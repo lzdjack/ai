@@ -1874,6 +1874,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/acceptance-checks/{id}/confirm": {
+      "post": {
+        "operationId": "postWorkspacesAiAcceptanceChecksByIdConfirm",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAcceptanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/approvals/{id}/decision": {
       "post": {
         "operationId": "postWorkspacesAiApprovalsByIdDecision",
@@ -12785,6 +12845,35 @@
           }
         }
       },
+      "AiClaim": {
+        "type": "object",
+        "required": [
+          "text",
+          "cites"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "cites": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "enum": [
+                "before",
+                "after",
+                "reversed",
+                "tests",
+                "build",
+                "typecheck"
+              ],
+              "type": "string"
+            }
+          }
+        }
+      },
       "AiCommand": {
         "oneOf": [
           {
@@ -13438,6 +13527,61 @@
             "items": {
               "$ref": "#/components/schemas/AiEgressEvent"
             }
+          }
+        }
+      },
+      "AiEvidence": {
+        "type": "object",
+        "required": [
+          "no",
+          "id",
+          "kind",
+          "repo",
+          "ok",
+          "commit_sha",
+          "command",
+          "exit_code",
+          "log_ref",
+          "producer",
+          "at"
+        ],
+        "properties": {
+          "no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "commit_sha": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer",
+            "nullable": true
+          },
+          "log_ref": {
+            "type": "string",
+            "nullable": true
+          },
+          "producer": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
           }
         }
       },
@@ -14547,6 +14691,7 @@
           "brief",
           "changes",
           "checks_run",
+          "result",
           "computer",
           "subtasks"
         ],
@@ -14570,6 +14715,14 @@
           },
           "checks_run": {
             "type": "boolean"
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskResult"
+              }
+            ],
+            "nullable": true
           },
           "computer": {
             "allOf": [
@@ -14625,6 +14778,202 @@
           },
           "removed": {
             "type": "integer"
+          }
+        }
+      },
+      "AiTaskResult": {
+        "type": "object",
+        "required": [
+          "verdict_id",
+          "result",
+          "level",
+          "reasons",
+          "commit",
+          "checked_at",
+          "round_no",
+          "ticket_id",
+          "evidence",
+          "claims",
+          "files",
+          "second_review",
+          "stage",
+          "acceptance"
+        ],
+        "properties": {
+          "verdict_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "result": {
+            "enum": [
+              "pass",
+              "fail",
+              "needs_human"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "L0",
+              "L1",
+              "L2"
+            ],
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "commit": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiEvidence"
+            }
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "text",
+                "evidence",
+                "unverified"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "unverified": {
+                  "enum": [
+                    "no_cite",
+                    "not_this_commit",
+                    "conflict"
+                  ],
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "added",
+                "removed",
+                "protected"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "added": {
+                  "type": "integer"
+                },
+                "removed": {
+                  "type": "integer"
+                },
+                "protected": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "second_review": {
+            "type": "string",
+            "nullable": true
+          },
+          "stage": {
+            "enum": [
+              "review",
+              "merge",
+              "release",
+              "retest",
+              "fixed",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "acceptance": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "author_kind",
+              "expected",
+              "tests",
+              "confirmed_by",
+              "confirmed_at",
+              "need_confirm",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "enum": [
+                  "repro",
+                  "acceptance"
+                ],
+                "type": "string"
+              },
+              "author_kind": {
+                "enum": [
+                  "human",
+                  "blind_session"
+                ],
+                "type": "string"
+              },
+              "expected": {
+                "type": "string"
+              },
+              "tests": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "confirmed_by": {
+                "type": "string",
+                "nullable": true
+              },
+              "confirmed_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "need_confirm": {
+                "type": "boolean"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
           }
         }
       },
@@ -15811,6 +16160,18 @@
           }
         }
       },
+      "ConfirmAcceptanceRequest": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "ConfirmCard": {
         "type": "object",
         "required": [
@@ -16488,7 +16849,8 @@
           "risk_level",
           "risk_reasons",
           "delivery_digest",
-          "model"
+          "model",
+          "claims"
         ],
         "properties": {
           "round_no": {
@@ -16635,6 +16997,12 @@
           },
           "diagnosis": {
             "$ref": "#/components/schemas/DiagnosisFacts"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiClaim"
+            }
           }
         }
       },

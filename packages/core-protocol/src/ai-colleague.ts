@@ -239,6 +239,30 @@ export const ACCEPTANCE_CHECK_KINDS = ['repro', 'acceptance'] as const;
 export const ACCEPTANCE_CHECK_AUTHORS = ['human', 'blind_session'] as const;
 export const GATE_RESULTS = ['pass', 'fail', 'needs_human'] as const;
 export const GATE_LEVELS = ['L0', 'L1', 'L2'] as const;
+/**
+ * AI 说明里一句话靠哪项检查证明（§16.12 第 8 步）：请求检查时证据还没有，AI 引用的是检查项；判定出来后系统把它
+ * 对到这次提交的证据上。before / after / reversed 是验收检查（Bug 是复现检查）在改之前、改之后、撤掉改动再跑。
+ */
+export const AI_CLAIM_CITES = [
+  'before',
+  'after',
+  'reversed',
+  'tests',
+  'build',
+  'typecheck',
+] as const;
+export type AiClaimCite = (typeof AI_CLAIM_CITES)[number];
+/** 每项检查的证据种类（evidence_items.kind）：AI 写的复现测试、盲写的验收检查、浏览器复现都算 */
+export const CLAIM_CITE_KINDS: Record<AiClaimCite, readonly string[]> = {
+  before: ['base-accept', 'base-repro', 'browser-base'],
+  after: ['head-accept', 'head-repro', 'browser-head'],
+  reversed: ['reverse-accept', 'reverse-repro'],
+  tests: ['head-tests'],
+  build: ['head-build'],
+  typecheck: ['head-typecheck'],
+};
+/** 一句说明为什么没核实：没引用、这次提交没有这项检查、引用的检查没过（和检查结果对不上） */
+export const AI_CLAIM_UNVERIFIED = ['no_cite', 'not_this_commit', 'conflict'] as const;
 
 export const USER_CHANGE_KINDS = [
   'session_created',

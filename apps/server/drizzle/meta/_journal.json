@@ -596,6 +596,13 @@
       "when": 1797360815422,
       "tag": "0084_brief_betty_ross",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797365411292,
+      "tag": "0085_parched_firestar",
+      "breakpoints": true
     }
   ]
 }

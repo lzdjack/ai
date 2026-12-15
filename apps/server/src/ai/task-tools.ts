@@ -1,6 +1,6 @@
 // AI 同事的任务工具（docs/06 §16.2 D6）：在主对话或话题里开任务、在任务里报做到哪一步、停下来问人、拆子任务。
 // 开任务和拆子任务都先出确认卡（人确认后才开电脑、才拆）；状态由系统推算，这里没有改状态的工具。
-import { AI_TASK_AI_STEPS, DIAGNOSIS_CATEGORIES } from '@cloudcraft/core-protocol';
+import { AI_CLAIM_CITES, AI_TASK_AI_STEPS, DIAGNOSIS_CATEGORIES } from '@cloudcraft/core-protocol';
 import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiSessions, aiTasks } from '../db/schema/index.ts';
@@ -235,12 +235,19 @@ const requestCheckTool = (d: WorkToolDeps) =>
     name: REQUEST_CHECK_TOOL,
     version: '1',
     description:
-      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change.",
+      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). In claims, write your explanation for the reviewer one finding per sentence, each with the system checks that will show it: before (the check fails on the code before the change), after (it passes on your change), reversed (it fails again with your change taken back out), tests (the existing tests), build, typecheck. The system matches each sentence to the results of those checks on your commit; a sentence with no check, or whose check does not hold, is shown as not verified. When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change.",
     parameters: obj({
       root_cause: str({ minLength: 1, maxLength: 4000 }),
       summary: str({ minLength: 1, maxLength: 4000 }),
       verification: str({ minLength: 1, maxLength: 4000 }),
       repro_tests: arr(str({ minLength: 1, maxLength: 400 }), { maxItems: 20 }),
+      claims: arr(
+        obj({
+          text: str({ minLength: 1, maxLength: 1000 }),
+          cites: arr(oneOf(AI_CLAIM_CITES), { maxItems: 6 }),
+        }),
+        { minItems: 1, maxItems: 12 },
+      ),
       no_code: opt(
         obj({
           category: oneOf(DIAGNOSIS_CATEGORIES, {
@@ -275,6 +282,7 @@ const requestCheckTool = (d: WorkToolDeps) =>
             summary: a.summary,
             verification: a.verification,
             repro_tests: a.repro_tests,
+            claims: a.claims,
             ...(a.no_code ? { diagnosis: a.no_code } : {}),
           }),
         );

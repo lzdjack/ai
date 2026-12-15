@@ -326,6 +326,8 @@ export const reviews = projectTable(
     /** pictures sent back with the comment (M3d-3): [{id, name}] of evidences */
     attachments: jsonb().notNull().default([]),
     textSnapshot: text(),
+    /** the check runner's verdict the reviewer saw (gate_verdicts, 06 §16.12 step 9); a person's hand-over has none */
+    gateVerdictId: uuid(),
   },
   (t) => [
     foreignKey({

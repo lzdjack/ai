@@ -43,6 +43,7 @@ const detail = (over: Record<string, unknown>) =>
           screenshots: [],
           videos: [],
           touched_tests: [],
+          claims: [],
           risk_level: 'L1',
           risk_reasons: ['no_code_fix'],
           delivery_digest: 'x',

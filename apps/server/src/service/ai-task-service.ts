@@ -21,7 +21,6 @@ import {
   aiSessionViews,
   aiSettings,
   aiTasks,
-  gateVerdicts,
   repos,
   repoTargets,
   tickets,
@@ -32,6 +31,7 @@ import { taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
 import { asReader } from '../ai/read.ts';
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
+import { taskResult } from './ai-result.ts';
 import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
@@ -375,7 +375,8 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
     const stuck = await stuckMinutes(r.orm);
     const now = new Date();
     const byRepo = new Map<string, AiTaskRepoChange>();
-    for (const c of await taskFileChanges(r.orm, f.durableSessionId)) {
+    const files = await taskFileChanges(r.orm, f.durableSessionId);
+    for (const c of files) {
       const repo = repoOf(c.path);
       const x = byRepo.get(repo) ?? { repo, files: 0, added: 0, removed: 0 };
       x.files += 1;
@@ -386,17 +387,14 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
     const [env] = f.task.envId
       ? await r.orm.select().from(aiEnvironments).where(eq(aiEnvironments.id, f.task.envId))
       : [];
-    const [run] = await r.orm
-      .select({ id: gateVerdicts.id })
-      .from(gateVerdicts)
-      .where(eq(gateVerdicts.taskId, f.task.id))
-      .limit(1);
+    const result = await taskResult(r.orm, f.task, files);
     const kids = await factsOf(r.orm, eq(aiTasks.parentTaskId, f.task.id));
     return {
       task: summaryOf(f, stuck, now),
       brief: await taskBriefOf(r.orm, f.durableSessionId),
       changes: [...byRepo.values()],
-      checks_run: !!run,
+      checks_run: !!result,
+      result,
       computer: env ? computerSummary(env) : null,
       subtasks: kids
         .sort((a, b) => a.task.createdAt.getTime() - b.task.createdAt.getTime())

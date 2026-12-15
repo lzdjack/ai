@@ -7,6 +7,7 @@ import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
+import { AiClaim } from './api-ai-task.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -180,6 +181,11 @@ export interface RiskRules {
    */
   mobile_l2_approve?: boolean;
   /**
+   * a person confirms the acceptance check before approving an L1 or L2 round (06 §16.12 step 2);
+   * true (default): an L0 round too, false: an L0 round without it
+   */
+  l0_acceptance_confirm?: boolean;
+  /**
    * the weakest isolation an executor may run a round of each risk level in (06 §5.3, §13.6 item 15).
    * A round's level is known once it is delivered; until then it counts as the highest level an earlier
    * round of the ticket was delivered at, L0 for the first one
@@ -222,6 +228,7 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   ratchet_skip: ['approach_rejected'],
   ratchet: true,
   mobile_l2_approve: false,
+  l0_acceptance_confirm: true,
   // a ticket whose fix was L2 before is fixed again only where keys and the network are fenced
   isolation: { L0: 'process', L1: 'process', L2: 'process_sandboxed' },
 };
@@ -322,6 +329,8 @@ export const DeliveryCard = Type.Object({
   skills: Type.Optional(Type.Array(UsedSkill)),
   /** no code has to change (rounds.delivery_mode no_code_fix); absent: a code fix */
   diagnosis: Type.Optional(DiagnosisFacts),
+  /** the task's explanation, sentence by sentence with the checks it cites (06 §16.12 step 8); a person's hand-over has none */
+  claims: Type.Array(AiClaim),
 });
 export type DeliveryCard = Static<typeof DeliveryCard>;
 
