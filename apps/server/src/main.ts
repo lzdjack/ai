@@ -77,6 +77,7 @@ if (role === 'app' || role === 'all') {
     },
     accounts: accountSettings(c),
     sources: sources!,
+    egress: computerSettings(c).egress,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
@@ -124,9 +125,10 @@ if (role === 'sys' || role === 'all')
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
 const computers = computerSettings(c);
-if ((role === 'sys' || role === 'all') && computers.provider) {
-  // the egress proxy sits with the controller: the only place the secrets of server computers are opened
-  const ca = await egressCa(sources!.masterKey);
+// the egress proxy sits with the controller: the only place the secrets of AI computers are opened. Server
+// computers reach it through their relay, the sandbox on a member's own computer through the gateway (AC5-4c)
+const ca = role === 'sys' || role === 'all' ? await egressCa(sources!.masterKey) : null;
+if (ca)
   await startEgressProxy({
     db,
     masterKey: sources!.masterKey,
@@ -134,6 +136,7 @@ if ((role === 'sys' || role === 'all') && computers.provider) {
     settings: computers.egress,
     onError: (e) => console.error('cc-sys egress', e),
   });
+if (ca && computers.provider) {
   startEnvController({
     db,
     provider:

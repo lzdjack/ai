@@ -2,13 +2,18 @@
 // 网关认设备钥匙签的证明，到点要再签一次；连上以后，这个进程持有到这台电脑的连接，别的进程（ai-worker）发来的
 // 命令经 runner-relay 转到这里，下发前核对调用确实认领在这台电脑上、令牌还有效。电脑被移除或重新登记
 // （COMPUTER_CHANGED）时连着的执行器立刻重新认一遍，认不出的断开。看画面和接手（AC5-4）：主人取画面帧、接手、
-// 发操作、交还；人发来的命令下发前核对他是电脑主人、操作的是正接手着的人。
+// 发操作、交还；人发来的命令下发前核对他是电脑主人、操作的是正接手着的人。成员登记的本机用隔离工作区时（AC5-4c）：
+// 欢迎帧带上出口代理的 CA 和占位符，隔离区每条出网连接经 egress 通道拨上来，网关核对设备钥匙后带上令牌转给出口代理，
+// 和服务端电脑的中继做的一样。
+import net from 'node:net';
 import {
   COMPUTER_CLOSE,
+  COMPUTER_EGRESS_READY,
   COMPUTER_PATHS,
   COMPUTER_PROTOCOL,
   ComputerDeviceCode,
   ComputerEnrollAnswer,
+  ComputerEgressHello,
   ComputerEnrollRequest,
   ComputerHello,
   ComputerList,
@@ -35,6 +40,7 @@ import {
   type ComputerFrameHead,
   computerSeen,
   deviceCode,
+  deviceEgress,
   enrollComputer,
   keyFingerprint,
   listComputers,
@@ -48,6 +54,7 @@ import {
   takeOverComputer,
   viewComputer,
 } from '../service/computer-view.ts';
+import { egressCa } from '../service/egress-tls.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { linkTarget, type RelayFrame } from '../service/runner-relay.ts';
 
@@ -68,13 +75,35 @@ interface Socket {
   readyState: number;
 }
 
+/** 出网通道两头都传字节：要二进制帧和流控 */
+interface ByteSocket extends Socket {
+  send(data: Buffer | string, cb?: (err?: Error) => void): void;
+  on(event: 'message', fn: (data: Buffer, isBinary: boolean) => void): unknown;
+  on(event: 'close', fn: () => void): unknown;
+  pause(): void;
+  resume(): void;
+  bufferedAmount: number;
+}
+
+/** 出口代理在哪（cc-sys 起的，AC4d-3）；本机隔离工作区出网经网关转到这里 */
+export interface ComputerEgressSettings {
+  host: string;
+  port: number;
+}
+
+/** 出网通道里积压到这么多字节就先停一停读另一头 */
+const EGRESS_HIGH_WATER = 1 << 20;
+
 export function computerRoutes(
   app: FastifyInstance,
   db: Db,
   a: AccountSettings,
   masterKey: Buffer,
   notes: Notifications,
+  egress?: ComputerEgressSettings,
 ) {
+  let ca: ReturnType<typeof egressCa> | null = null;
+  const caPem = async () => (await (ca ??= egressCa(masterKey))).certPem;
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -265,12 +294,22 @@ export function computerRoutes(
           }
           return;
         }
+        // 本机的隔离工作区：出网照「AI 同事出网」的规则走（AC5-4c）；没有出口代理时隔离区连不了外面
+        let out: ComputerWelcome['egress'];
+        if (frame.isolation === 'sandbox' && egress)
+          try {
+            const d = await deviceEgress(db, masterKey, me.id, me.fpr);
+            if (d) out = { ca_pem: await caPem(), env: d.placeholders };
+          } catch (e) {
+            req.log.error(e);
+          }
         const refreshBefore = Date.now() + REFRESH_MS;
         due(REFRESH_MS, COMPUTER_CLOSE.stale, 'stale');
         send({
           type: 'welcome',
           protocol: Math.min(hi, COMPUTER_PROTOCOL.max),
           refresh_before: refreshBefore,
+          ...(out ? { egress: out } : {}),
         });
         unlink = linkTarget(computerTarget(me.id), command);
         recheck.set(socket, () =>
@@ -329,6 +368,76 @@ export function computerRoutes(
         if (!env) return;
         if (frame.type === 'reply') part(frame);
         else if (frame.type === 'refresh') void refresh(frame);
+      });
+    });
+
+    // 本机隔离工作区的一条出网连接（AC5-4c）：核对设备钥匙，带上令牌接到出口代理，之后只搬字节
+    f.get(COMPUTER_PATHS.egress, { websocket: true }, (raw, req) => {
+      const socket = raw as unknown as ByteSocket;
+      let up: net.Socket | null = null;
+      const end = () => {
+        up?.destroy();
+        if (socket.readyState <= 1) socket.close(1000, 'closed');
+      };
+      const deadline = setTimeout(
+        () => socket.close(COMPUTER_CLOSE.unauthorized, 'no hello'),
+        HELLO_MS,
+      );
+      socket.on('close', () => {
+        clearTimeout(deadline);
+        up?.destroy();
+      });
+
+      async function open(frame: unknown) {
+        if (
+          !egress ||
+          !Value.Check(ComputerEgressHello, frame) ||
+          !proofHolds(frame.env_id, frame.public_key, frame.proof)
+        )
+          return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+        let d: Awaited<ReturnType<typeof deviceEgress>>;
+        try {
+          d = await deviceEgress(db, masterKey, frame.env_id, keyFingerprint(frame.public_key));
+        } catch (e) {
+          req.log.error(e);
+          return socket.close(1011, 'error');
+        }
+        if (!d) return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+        if (socket.readyState !== 1) return;
+        const host = ['0.0.0.0', '::'].includes(egress.host) ? '127.0.0.1' : egress.host;
+        const conn = net.connect(egress.port, host, () => {
+          clearTimeout(deadline);
+          conn.write(`CC-EGRESS ${d.token}\n`);
+          socket.send(COMPUTER_EGRESS_READY);
+        });
+        up = conn;
+        conn.on('data', (chunk) => {
+          socket.send(chunk, () => {
+            if (socket.bufferedAmount < EGRESS_HIGH_WATER) conn.resume();
+          });
+          if (socket.bufferedAmount >= EGRESS_HIGH_WATER) conn.pause();
+        });
+        conn.on('drain', () => socket.resume());
+        conn.on('error', end);
+        conn.on('close', end);
+      }
+
+      let first = true;
+      socket.on('message', (data, isBinary) => {
+        if (first) {
+          first = false;
+          let frame: unknown;
+          try {
+            frame = JSON.parse(data.toString());
+          } catch {
+            return socket.close(1008, 'not json');
+          }
+          void open(frame);
+          return;
+        }
+        // 接通前不该有字节：执行器等到 ready 才开始传
+        if (!isBinary || !up || up.connecting) return socket.close(1008, 'bad frame');
+        if (!up.write(data)) socket.pause();
       });
     });
   });

@@ -65,9 +65,14 @@ export interface EgressIdentity {
   /** 电脑的主人：记录以他的身份写 */
   u: string;
   env: string;
-  kind: ServerComputerKind;
+  /** device：成员登记的本机，隔离工作区里的命令经网关转来（AC5-4c），按个人电脑的规则判、记成个人电脑 */
+  kind: ServerComputerKind | 'device';
   exp: number;
 }
+
+/** 按哪种电脑的规则判：本机和个人电脑一样，都是成员自己的电脑 */
+export const egressKindOf = (kind: EgressIdentity['kind']): ServerComputerKind =>
+  kind === 'device' ? 'personal' : kind;
 
 /** 中继报给出口代理的令牌：只在中继容器里，电脑里没有 */
 export const egressRelayToken = (masterKey: Buffer, id: Omit<EgressIdentity, 'exp'>) =>
@@ -89,9 +94,10 @@ export function egressPlaceholder(masterKey: Buffer, envId: string, ruleId: stri
 export function egressPlaceholders(
   masterKey: Buffer,
   envId: string,
-  kind: ServerComputerKind,
+  computerKind: EgressIdentity['kind'],
   stored: AiEgressStored | null,
 ): Record<string, string> {
+  const kind = egressKindOf(computerKind);
   if (kind === 'verify' || !stored) return {};
   return Object.fromEntries(
     stored.rules
@@ -133,10 +139,11 @@ export async function loadEgressPolicy(
       .from(aiEnvironments)
       .where(and(eq(aiEnvironments.id, id.env), isNull(aiEnvironments.deletedAt)));
     if (!env || env.kind !== id.kind) return null;
+    const kind = egressKindOf(id.kind);
     const [row] = await tx.select({ egress: aiSettings.egress }).from(aiSettings);
     const stored = row?.egress ?? null;
     const mine = (stored?.rules ?? []).filter(
-      (r) => id.kind !== 'verify' && r.kinds.includes(id.kind as AiEgressKind),
+      (r) => kind !== 'verify' && r.kinds.includes(kind as AiEgressKind),
     );
     const secretIds = mine.flatMap((r) => (r.secret_id ? [r.secret_id] : []));
     const secretRows = secretIds.length
@@ -160,11 +167,11 @@ export async function loadEgressPolicy(
         value: typeof open?.value === 'string' ? open.value : null,
       });
     }
-    const codeHosts = new Set(id.kind === 'personal' ? await codeHostsOf(tx) : []);
+    const codeHosts = new Set(kind === 'personal' ? await codeHostsOf(tx) : []);
     const codeHostWrite =
-      id.kind === 'personal' && !!env.owner && (await codeHostWriteOn(tx, env.owner));
+      kind === 'personal' && !!env.owner && (await codeHostWriteOn(tx, env.owner));
     return {
-      kind: id.kind,
+      kind,
       rules: mine.map((r) => {
         const [host, port] = r.host.split(':');
         return {
@@ -305,7 +312,7 @@ export async function startEgressProxy(o: {
     void withWorkspaceTx(db, { userId: id.u, workspaceId: id.ws }, (tx, ctx) =>
       insertRow(tx, ctx, aiEgressEvents, {
         envId: id.env,
-        computerKind: id.kind,
+        computerKind: egressKindOf(id.kind),
         method: e.method,
         host: e.host,
         path: e.path.slice(0, 500),

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { ComputerIsolation } from '@cloudcraft/core-protocol';
+import { type ComputerIsolation, egressRunEnv } from '@cloudcraft/core-protocol';
 import type { EnvConnect } from './env-provider.ts';
 
 const run = promisify(execFile);
@@ -68,22 +68,11 @@ export function localSandboxImage(executorDir: string): {
 
 /** 电脑里每个命令的出网设置：都经中继到出口代理，只认它的 CA；网关不走代理 */
 function runEnv(placeholders: Record<string, string>): Record<string, string> {
-  const proxy = `http://${RELAY}:3128`;
   return {
     ...placeholders,
-    HTTP_PROXY: proxy,
-    HTTPS_PROXY: proxy,
-    http_proxy: proxy,
-    https_proxy: proxy,
+    ...egressRunEnv(`http://${RELAY}:3128`, CA_FILE),
     NO_PROXY: RELAY,
     no_proxy: RELAY,
-    SSL_CERT_FILE: CA_FILE,
-    NODE_EXTRA_CA_CERTS: CA_FILE,
-    CURL_CA_BUNDLE: CA_FILE,
-    REQUESTS_CA_BUNDLE: CA_FILE,
-    GIT_SSL_CAINFO: CA_FILE,
-    NPM_CONFIG_CAFILE: CA_FILE,
-    PIP_CERT: CA_FILE,
   };
 }
 

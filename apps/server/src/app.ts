@@ -35,7 +35,7 @@ import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
-import { computerRoutes } from './routes/computer-routes.ts';
+import { type ComputerEgressSettings, computerRoutes } from './routes/computer-routes.ts';
 import { gitProxyRoutes } from './routes/git-proxy-routes.ts';
 import type { GitProxySettings } from './service/git-proxy.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
@@ -53,6 +53,8 @@ export function buildApp(o: {
   runner: RunnerSettings;
   accounts: AccountSettings;
   sources: SourceSettings;
+  /** the egress proxy (main: CC_EGRESS_*); without it a member's computer runs its sandbox offline (AC5-4c) */
+  egress?: ComputerEgressSettings;
   /** where evidence files are kept (main: <CC_DATA_DIR>/evidence) */
   evidenceDir?: string;
   /** where craft build artifacts are kept (main: <CC_DATA_DIR>/artifacts) */
@@ -164,7 +166,7 @@ export function buildApp(o: {
   questionRoutes(app, o.db, o.accounts);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
-  computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes);
+  computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

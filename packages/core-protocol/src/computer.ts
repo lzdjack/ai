@@ -12,6 +12,11 @@ export const COMPUTER_PATHS = {
   enroll: '/v1/computers/enroll',
   /** 执行器连上来的 WebSocket */
   connect: '/v1/computers/connect',
+  /**
+   * 本机隔离工作区出网的 WebSocket（AC5-4c）：执行器给隔离区开的本机出口每来一条连接，就拨一条上来，网关转给出口代理。
+   * 第一句是 `ComputerEgressHello`，网关接通出口代理后回一句 `ready`，之后两边只传字节（二进制帧）
+   */
+  egress: '/v1/computers/egress',
 } as const;
 
 /**
@@ -110,7 +115,43 @@ export interface ComputerWelcome {
   protocol: number;
   /** 这之前再签一次证明（`refresh`），否则网关断开（§16.8 每 15 分钟换一次） */
   refresh_before: number;
+  /**
+   * 成员登记的本机、用隔离工作区时（AC5-4c）：隔离区里的命令出网经 `egress` 通道到出口代理，只信它的 CA；
+   * env 是带密钥的规则的占位符（变量名 → 占位符），和服务端电脑一样由出口代理换成真值
+   */
+  egress?: { ca_pem: string; env: Record<string, string> };
 }
+
+/**
+ * 命令出网都经出口代理、只信它的 CA 时的环境变量（服务端电脑经中继，本机隔离工作区经执行器开的本机出口）：
+ * 常见工具认的代理变量和 CA 变量
+ */
+export function egressRunEnv(proxy: string, caFile: string): Record<string, string> {
+  return {
+    HTTP_PROXY: proxy,
+    HTTPS_PROXY: proxy,
+    http_proxy: proxy,
+    https_proxy: proxy,
+    SSL_CERT_FILE: caFile,
+    NODE_EXTRA_CA_CERTS: caFile,
+    CURL_CA_BUNDLE: caFile,
+    REQUESTS_CA_BUNDLE: caFile,
+    GIT_SSL_CAINFO: caFile,
+    NPM_CONFIG_CAFILE: caFile,
+    PIP_CERT: caFile,
+  };
+}
+
+/** 出网通道的第一句：和 hello 一样拿设备钥匙签一句带时间的话 */
+export const ComputerEgressHello = Type.Object({
+  type: Type.Literal('egress'),
+  env_id: Type.String({ format: 'uuid' }),
+  public_key: Type.String({ minLength: 1, maxLength: 200 }),
+  proof: Proof,
+});
+export type ComputerEgressHello = Static<typeof ComputerEgressHello>;
+/** 网关接通出口代理后回的一句；之后只传字节 */
+export const COMPUTER_EGRESS_READY = 'ready';
 export const ComputerRefresh = Type.Object({ type: Type.Literal('refresh'), proof: Proof });
 export type ComputerRefresh = Static<typeof ComputerRefresh>;
 
