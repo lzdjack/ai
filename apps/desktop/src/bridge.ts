@@ -2,6 +2,9 @@
 // main process. The renderer turns them into the HostPlatformAdapter (renderer/host.ts); the page
 // never sees Electron or Node.
 import type {
+  LocalComputerCheck,
+  LocalComputerMode,
+  LocalComputerStatus,
   LocalRunnerRole,
   LocalFolder,
   LocalRunnerStatus,
@@ -35,6 +38,16 @@ export const CHANNEL = {
   runnerBot: 'host:runner:bot',
   /** 数据加密 (M3r): this computer's executors' fingerprints */
   runnerFingerprints: 'host:runner:fingerprints',
+  /** 登记本机 (AC5-4b) */
+  computerStatus: 'host:computer:status',
+  computerCheck: 'host:computer:check',
+  computerRegister: 'host:computer:register',
+  computerSetMode: 'host:computer:set-mode',
+  computerForget: 'host:computer:forget',
+  computerResume: 'host:computer:resume',
+  computerInstall: 'host:computer:install',
+  /** main → page: this computer for a space changed state */
+  computerChanged: 'host:computer:changed',
   folderPick: 'host:folder:pick',
   folderScan: 'host:folder:scan',
   folderAllow: 'host:folder:allow',
@@ -87,4 +100,17 @@ export interface RunnerBridge {
   pickFolder(): Promise<string | null>;
   scanFolders(roots: string[]): Promise<LocalFolder[]>;
   allowFolders(ws: string, roots: string[]): Promise<void>;
+  /** 登记本机 (AC5-4b): this computer for the AI colleague */
+  computer: ComputerBridge;
+}
+
+export interface ComputerBridge {
+  status(ws: string): Promise<LocalComputerStatus>;
+  check(): Promise<LocalComputerCheck>;
+  register(ws: string, mode: LocalComputerMode, code: string): Promise<LocalComputerStatus>;
+  setMode(ws: string, mode: LocalComputerMode): Promise<LocalComputerStatus>;
+  forget(ws: string): Promise<void>;
+  resume(ws: string): Promise<void>;
+  install(tool: LocalRunnerTool): Promise<void>;
+  onChanged(fn: (ws: string, s: LocalComputerStatus) => void): () => void;
 }
