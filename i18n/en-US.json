@@ -6161,5 +6161,19 @@
   "mk.ai_wait": "Waiting for you",
   "mk.ai_wait_what": "v{version} added {tools}",
   "mk.ai_wait_sub": "Tools added by an upgrade start off; choose \"Ask first\" to let the AI use them",
-  "mk.ai_wait_tool": "\"{title}\""
+  "mk.ai_wait_tool": "\"{title}\"",
+  "ai.card.computer_run": "Run on my computer: {command}",
+  "ai.card.computer_output": "Read a command's output on my computer",
+  "ai.card.computer_stop": "Stop a command on my computer",
+  "ai.card.computer_read": "Read {path} on my computer",
+  "ai.card.computer_list": "List {path} on my computer",
+  "ai.card.computer_search": "Search my computer for \"{pattern}\"",
+  "ai.card.computer_write": "Write {path} on my computer",
+  "ai.card.computer_edit": "Edit {path} on my computer",
+  "ai.card.f.command": "Command",
+  "computer.code_invalid": "This code is wrong or has expired. Get a new one in the workbench.",
+  "computer.code_used": "This code has already been used. Get a new one.",
+  "computer.key_invalid": "This computer's device key is not valid. Reinstall and connect again.",
+  "computer.not_found": "This computer was not found. It may have been removed.",
+  "computer.unrecognised": "This computer is not recognised. Connect it again."
 }

@@ -210,6 +210,7 @@ async function aiTool(
     userId: who.userId,
     workspaceId: who.workspaceId,
     idempotencyKey: crypto.randomUUID(),
+    outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
     signal: new AbortController().signal,
   });
 }

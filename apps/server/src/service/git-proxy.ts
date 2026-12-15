@@ -10,7 +10,6 @@
 //
 // 数据加密: where the server cannot open the credential, the executor gets it sealed as before, with
 // the same rules to check on its own clone before it pushes, and reports the push (reportPush).
-import crypto from 'node:crypto';
 import {
   DEFAULT_RISK_RULES,
   isSealed,
@@ -47,6 +46,7 @@ import { insertRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
+import { readClaims, signClaims } from './signed-claims.ts';
 import { ApiFailure } from './errors.ts';
 import { codeSourceOf } from './plugins.ts';
 import { deliveryPushBranches } from './release-step-service.ts';
@@ -76,25 +76,7 @@ interface Claims {
   exp: number;
 }
 
-const keyOf = (masterKey: Buffer) =>
-  Buffer.from(crypto.hkdfSync('sha256', masterKey, Buffer.alloc(0), 'cloudcraft git proxy', 32));
-const macOf = (masterKey: Buffer, body: string) =>
-  crypto.createHmac('sha256', keyOf(masterKey)).update(body).digest('base64url');
-
-function tokenOf(masterKey: Buffer, c: Claims): string {
-  const body = Buffer.from(JSON.stringify(c)).toString('base64url');
-  return `${body}.${macOf(masterKey, body)}`;
-}
-
-function claimsOf(masterKey: Buffer, token: string): Claims | null {
-  const [body, mac] = token.split('.');
-  if (!body || !mac) return null;
-  const want = Buffer.from(macOf(masterKey, body));
-  const got = Buffer.from(mac);
-  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
-  const c = JSON.parse(Buffer.from(body, 'base64url').toString()) as Claims;
-  return c.exp > Date.now() ? c : null;
-}
+const TOKEN_LABEL = 'cloudcraft git proxy';
 
 // ---------- what a step may do with a repository ----------
 
@@ -257,7 +239,7 @@ export async function fetchGitAccess(
     if (g.credential.kind === 'none') return { access: { mode: 'none' } satisfies RunnerGitAccess };
     if (!sealedHere(g.credential) || g.credential.kind !== 'plugin') {
       const exp = Date.now() + TOKEN_MS;
-      const token = tokenOf(sources.masterKey, {
+      const token = signClaims<Claims>(sources.masterKey, TOKEN_LABEL, {
         ws: item.workspaceId,
         wi: item.id,
         lt: req.lease_token,
@@ -354,7 +336,7 @@ export async function proxiedStep(
   repo: string,
 ): Promise<ProxiedStep | null> {
   const bearer = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1];
-  const claims = bearer ? claimsOf(sources.masterKey, bearer) : null;
+  const claims = bearer ? readClaims<Claims>(sources.masterKey, TOKEN_LABEL, bearer) : null;
   if (!claims || claims.repo !== repo) return null;
   const step = await withLeaseTx(db, leaseOf(claims), async (tx) => {
     const [item] = await tx

@@ -11,7 +11,9 @@ import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
 import { aiReviewer } from './ai/reviewer.ts';
+import { computerTools } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
+import { relayFrom } from './service/runner-relay.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
@@ -117,17 +119,22 @@ if (role === 'sys' || role === 'all')
 if (role === 'ai-worker' || role === 'all') {
   const proxy = modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock'));
   const settings = aiWorkerSettings(c);
+  // commands to computers go to the cc-app holding the computer's connection (runner-relay)
+  relayFrom(db);
   const worker = await startAiWorker({
     db,
     settings,
     notifications: notifications(db),
-    tools: workTools({
-      db,
-      vault:
-        role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
-      plugins: pluginSettings(c),
-      evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
-    }),
+    tools: [
+      ...workTools({
+        db,
+        vault:
+          role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
+        plugins: pluginSettings(c),
+        evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+      }),
+      ...computerTools(db, { offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000 }),
+    ],
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),

@@ -42,6 +42,9 @@ import {
   AI_EFFECT_CLASSES,
   AI_ENV_HOLDER_KINDS,
   AI_ENV_KINDS,
+  COMPUTER_ISOLATIONS,
+  COMPUTER_PROVIDERS,
+  COMPUTER_STATES,
   AI_INBOX_CHANNELS,
   AI_INBOX_KINDS,
   AI_INBOX_STATUSES,
@@ -587,9 +590,12 @@ export const aiEnvironments = workspaceTable(
   },
   (t) => [
     enumCheck('ai_environments_kind_check', 'kind', AI_ENV_KINDS),
+    enumCheck('ai_environments_provider_check', 'provider', COMPUTER_PROVIDERS),
+    enumCheck('ai_environments_isolation_check', 'isolation_level', COMPUTER_ISOLATIONS),
+    enumCheck('ai_environments_state_check', 'state', COMPUTER_STATES),
     unique('ai_environments_key').on(t.workspaceId, t.envKey),
   ],
-  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+  { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
 );
 
 /** 电脑租约：多行；有任一未过期的就不休眠（检查和人工接手也会占着电脑） */

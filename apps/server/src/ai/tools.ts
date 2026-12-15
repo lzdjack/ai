@@ -56,6 +56,10 @@ export interface AiToolWho {
 export interface AiToolCall extends AiToolWho {
   /** 同一个调用每次都一样，目标系统靠它认出重来 */
   idempotencyKey: string;
+  /** 这次调用在出口认领时记下的：哪个写入单位、以哪个令牌、第几个调用；执行器网关拿它核对（§16.8） */
+  outlet: { durableSessionId: string; token: number; callKey: string };
+  /** 用的哪台电脑（`env` 说的） */
+  envId?: string;
   /** 停止或超时；真正在干活的一方应当跟着停 */
   signal: AbortSignal;
 }
@@ -70,6 +74,8 @@ export interface AiTool {
   classify?(args: object, who: AiToolWho): ActionClass | Promise<ActionClass>;
   /** 它返回的是外部内容：调用成功后这一回合算读过（§16.11） */
   taints?: AiTaintSource;
+  /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
+  env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object): string;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
@@ -170,23 +176,31 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
       // 不在这里等：pi-durable 已经记下这次调用开始了，此时停住再换人，不可逆的会被当成结果不确定
       const leave = d.door.begin();
       try {
+        const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId };
+        const envId = (await t.env?.(who)) ?? undefined;
+        const callKey = String(api.taskId);
         const work = throughOutlet(
           d.db,
           {
             lease: d.lease,
-            callKey: String(api.taskId),
+            callKey,
             sessionId,
             tool: { name: t.name, version: t.version, effect: t.effect },
             args,
             approvalId,
+            envId,
             signal,
           },
           async (idempotencyKey) => {
             const r = await t.run(args, {
-              sessionId,
-              userId: ownerUserId,
-              workspaceId: d.lease.workspaceId,
+              ...who,
               idempotencyKey,
+              outlet: {
+                durableSessionId: d.lease.durableSessionId,
+                token: d.lease.token,
+                callKey,
+              },
+              envId,
               signal,
             });
             return { value: r, resultRef: r.resultRef };

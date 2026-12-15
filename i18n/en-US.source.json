@@ -6161,5 +6161,19 @@
   "mk.ai_wait": "41f57997e234",
   "mk.ai_wait_what": "77c87da33e08",
   "mk.ai_wait_sub": "adf460471664",
-  "mk.ai_wait_tool": "527bb192e1df"
+  "mk.ai_wait_tool": "527bb192e1df",
+  "ai.card.computer_run": "cd3139746694",
+  "ai.card.computer_output": "e5281ce1aa0e",
+  "ai.card.computer_stop": "11463eb9172d",
+  "ai.card.computer_read": "d30d535eacd5",
+  "ai.card.computer_list": "acdad95a96ed",
+  "ai.card.computer_search": "31890941bfe2",
+  "ai.card.computer_write": "30e19cb015a2",
+  "ai.card.computer_edit": "4e70b2061315",
+  "ai.card.f.command": "928f87d4507b",
+  "computer.code_invalid": "13dba153e615",
+  "computer.code_used": "699f8ecf2348",
+  "computer.key_invalid": "2e0d63163702",
+  "computer.not_found": "eb21307ae753",
+  "computer.unrecognised": "b47c444c2de1"
 }
