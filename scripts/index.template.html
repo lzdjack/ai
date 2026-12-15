@@ -741,11 +741,11 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（136 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（140 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含手动建单 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>136</em></button>
-      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>29</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>140</em></button>
+      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>33</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>17</em></button>
@@ -759,6 +759,10 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-话题-亮色.png" alt="AI 同事 · 话题 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-话题-暗色.png" alt="AI 同事 · 话题 暗色"><figcaption><b>[AC3] AI 同事 · 话题</b> · 工作项话题：在工单、代码改动页里问 AI 都回到这里，和主对话共用记忆。较早的内容整理过但原文都在；用户的话上挂引用卡（文件、行号、第几轮）；只读的回答能重答、切换版本，动过代码的只能「从这里分叉」；回答进行中再发的话排队、读到前可撤回，输入框有「停下并发送」和停止键；右栏来源工作项、记住的要求（原话、范围、有效期）、引用过的内容</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务已停止-亮色.png" alt="AI 同事 · 任务已停止 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务已停止-暗色.png" alt="AI 同事 · 任务已停止 暗色"><figcaption><b>[AC3] AI 同事 · 任务已停止</b> · 停止后列出已完成 / 没做 / 不确定三栏，已做的不撤销；停止时待回答的问题作废；按钮换成「接着做」，左栏同一行同步为「已停止」</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-确认卡-亮色.png" alt="AI 同事 · 确认卡 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-确认卡-暗色.png" alt="AI 同事 · 确认卡 暗色"><figcaption><b>[AC4] AI 同事 · 确认卡</b> · 读过外部内容的一轮要发外部消息时出橙色卡，列出读过什么、只能本人点、自动审查不能放行；用到个人账号时只有本人能批；卡出来以后发生了什么写在卡上；跑命令的卡有「只这次 / 以后都允许」（只放一模一样的命令和环境）；作废、过期、在手机上批过的收成一行写明结果</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-看画面-AI在操作-亮色.png" alt="AI 同事 · 看画面 · AI 在操作 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-看画面-AI在操作-暗色.png" alt="AI 同事 · 看画面 · AI 在操作 暗色"><figcaption><b>[AC5-4] AI 同事 · 看画面 · AI 在操作</b> · 任务卡或任务详情点「看画面」打开这个任务的电脑：实时画面、地址栏，AI 刚点的位置画一个圈；上面一条写 AI 正在做什么和「接手」；右边是 AI 最近几步（第几步、几点做的）和这台电脑登录的是谁、开了多久、任务做完怎么处理</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-看画面-你在操作-亮色.png" alt="AI 同事 · 看画面 · 你在操作 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-看画面-你在操作-暗色.png" alt="AI 同事 · 看画面 · 你在操作 暗色"><figcaption><b>[AC5-4] AI 同事 · 看画面 · 你在操作</b> · 点「接手」后键盘鼠标交给你，画面加蓝框、标签换成「你在操作」，AI 停在当前一步、交还以前不动这台电脑；右边写 AI 停在哪一步、接手前在做什么、你接手了多久；交还时可以跟 AI 说一句（写进任务对话），AI 先看一眼现在的画面再接着做；也可以直接停止任务</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-我的电脑-亮色.png" alt="AI 同事 · 我的电脑六种状态 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-我的电脑-暗色.png" alt="AI 同事 · 我的电脑六种状态 暗色"><figcaption><b>[AC5-4] AI 同事 · 我的电脑</b> · 右栏「我的电脑」卡的六种状态：休眠中、正在唤醒、开着（看画面 / 接手）、排队中（同时开着的电脑满了，空出来自动唤醒）、用的是你的本机（隔离工作区，不休眠不排队）、还没登记本机（只在桌面端出现「登记本机」）</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-登记本机-亮色.png" alt="AI 同事 · 登记本机 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-登记本机-暗色.png" alt="AI 同事 · 登记本机 暗色"><figcaption><b>[AC5-4] AI 同事 · 登记本机</b> · 桌面端右栏点「登记本机」：选隔离的工作区（推荐，看不到你的文档、钥匙和浏览器资料，出网照规则走）或直接用这台电脑（每次跑命令、改文件先问你，管理员可以关掉这个选项）；下面检查工具、浏览器，点登记后自动连上服务器</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-手动新建工单-亮色.png" alt="手动新建工单 亮色"><img class="img-d" src="reference/images/pages/PC-手动新建工单-暗色.png" alt="手动新建工单 暗色"><figcaption><b>[链路第 1～2 步 · 独立建单] 手动新建工单</b> · 点列表顶部 <code>+</code> 直接建单（不依赖 Jira / Tita），自动生成 <code>M-105</code> 入队派给 Bot，不产生原平台确认待办</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-亮色.png" alt="工单 · Bot 修复中 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-暗色.png" alt="工单 · Bot 修复中 暗色"><figcaption><b>[链路第 3 步] 工单 · Bot 修复中</b> · 步骤条实时进度、正在做的事和实时画面、中途补充标「已采纳」、我来接手 / 停止本轮</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-等执行器-亮色.png" alt="工单 · 修复中等执行器 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-等执行器-暗色.png" alt="工单 · 修复中等执行器 暗色"><figcaption><b>[链路第 3 步 · 等执行器] 工单 · 修复中等执行器</b> · 写明这一轮要哪个引擎、由哪条选模型规则定的、在线的执行器跑的是别的；给「查看执行器」「改选模型规则」，右栏照旧「我来接手」「停止本轮」</figcaption></figure>
@@ -916,7 +920,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
 <!-- ========== 5 移动端 ========== -->
 <section class="pane" id="p-mobile" data-pane="mobile">
   <h2 class="ttl">第 5 步 · 移动端</h2>
-  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 27 张（82 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
+  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 29 张（88 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
   <p class="toggle-note">把鼠标移到红色编号上，下面对应的说明会高亮。</p>
   <div class="shot" id="mshot">
     <img class="img-l" src="reference/images/移动端-亮色.png" alt="移动端 亮色">
@@ -937,10 +941,11 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>其余功能页面（28 张 · 85 屏）</h3>
+    <h3>其余功能页面（29 张 · 88 屏）</h3>
     <div class="gal">
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-话题与任务-亮色.png" alt="AI 同事 · 话题与任务 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-话题与任务-暗色.png" alt="AI 同事 · 话题与任务 暗色"><figcaption><b>[AC3] AI 同事 · 话题与任务</b> · 主对话右上角进来的话题和任务列表（要你管的任务排前面）；任务在问你时点一个回答接着做；工作项话题带引用问、重答换版本、断线时写「回答中断，正在重试」、插话排队可撤回</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-确认卡-亮色.png" alt="AI 同事 · 确认卡 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-确认卡-暗色.png" alt="AI 同事 · 确认卡 暗色"><figcaption><b>[AC4] AI 同事 · 确认卡</b> · 读过外部内容的卡和 PC 内容一样、按钮 40 高；改团队规则只能在电脑上批（「在电脑上提醒我」），删数据这类不能撤回的要面容 ID；在电脑上发了新消息后再点，弹出「这张卡已作废」，动作没做</figcaption></figure>
+      <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-电脑与看画面-亮色.png" alt="AI 同事 · 电脑与看画面 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-电脑与看画面-暗色.png" alt="AI 同事 · 电脑与看画面 暗色"><figcaption><b>[AC5-4] AI 同事 · 电脑与看画面</b> · 主对话点「电脑休眠中」弹出电脑浮层：我的电脑（休眠中、上次用、登录状态）和任务用的电脑（看画面）；看画面在手机上只能看，写 AI 正在做哪一步，要接手到电脑上（「在电脑上提醒我」）；同时开着的电脑满了时胶囊换成「电脑排队中 · 第 1」，任务卡第一步写「等电脑」</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事出网-亮色.png" alt="AI 同事出网（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事出网-暗色.png" alt="AI 同事出网（3 屏） 暗色"><figcaption><b>[AC4d-3c] AI 同事出网（3 屏）</b> · 四种电脑各放什么、规则只看不改、上传上限和这周数字 / 出网记录按全部、换上密钥、拦下筛，写原因 / 一条规则的明细和密钥；加规则、填密钥、改上限到电脑上做</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-代码与审核-亮色.png" alt="代码与审核 亮色"><img class="img-d" src="reference/images/pages/移动端-代码与审核-暗色.png" alt="代码与审核 暗色"><figcaption><b>代码与审核</b> · 代码改动 · 打回 · Bot 在问你</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-代码改动-选中几行问AI-亮色.png" alt="选中几行问 AI 亮色"><img class="img-d" src="reference/images/pages/移动端-代码改动-选中几行问AI-暗色.png" alt="选中几行问 AI 暗色"><figcaption><b>选中几行问 AI</b> · 选中几行 · 问的是问题 · 说的是要改</figcaption></figure>

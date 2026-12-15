@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AI 同事 · 我的电脑</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.eb{position:absolute;inset:0;padding:26px 30px 28px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px 22px}
+.et{display:flex;flex-direction:column;min-height:0}
+.el{display:flex;align-items:center;gap:10px;height:34px;flex:none;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--text);font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center}
+html.dark .el .no{color:#111}
+html:not(.dark) .el .no{color:#fff}
+.el b{font-size:16px;font-weight:700}
+.el em{font-style:normal;font-size:13px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;overflow:hidden}
+.ml{width:200px;flex:none;border-right:1px solid var(--hair);padding:14px 10px 10px;display:flex;flex-direction:column}
+.ml .hd{display:flex;align-items:center;gap:6px;padding:0 6px 8px}
+.ml .hd b{font-size:16px;font-weight:700}
+.ph{border:1.5px dashed var(--hair);border-radius:12px;height:46px;margin:6px 4px 0}
+.ph.s{height:34px;opacity:.6}
+.bdj{width:18px;height:18px;border-radius:5px;color:#fff;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
+.ec{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:0 26px}
+.eh{font-size:19px;font-weight:800;margin-top:12px}
+.kv2{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0}
+.kv2+.kv2{border-top:1px solid var(--hair)}
+.chip{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:8px;background:var(--fill);font-size:12px;font-weight:600;color:var(--text-2);white-space:nowrap}
+.arr{color:var(--text-3);font-size:12px}
+.opt{flex:1;min-width:0;padding:12px;border-radius:14px;display:flex;flex-direction:column;gap:6px}
+
+.eb{grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr}
+.ep.pc{flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px}
+.ep.pc .card{width:290px}
+.ep.pc .why{width:290px;font-size:12.5px;line-height:1.65;color:var(--text-3)}
+</style>
+</head><body><div class="root">
+<div class="eb"><div class="et"><div class="el"><span class="no">1</span><b>休眠中</b><em>没有任务用电脑</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)"><i data-i="monitor" data-s="16"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">休眠中</span><span class="f12 t3">要开浏览器、跑命令时自动唤醒</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div><div class="kv2"><span class="t2">登录状态</span><span class="f12 t3">保留 Tita、Jira</span></div></div><div class="why">休眠时文件和登录状态都留着，不占同时开着的名额。很久没用会先提醒你，再连同文件一起回收。</div></section></div><div class="et"><div class="el"><span class="no">2</span><b>正在唤醒</b><em>AI 要用电脑</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#5AC8FA,#1F8FE0)"><i data-i="loader" data-s="16" data-w="2.4"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">正在唤醒</span><span class="f12 t3">复测 TK-20855 要用 · 一般 20 秒内</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div><div class="kv2"><span class="t2">登录状态</span><span class="f12 t3">保留 Tita、Jira</span></div></div><div class="why">任务卡上同时显示「正在打开电脑…」，开好后任务接着做，不用你点。</div></section></div><div class="et"><div class="el"><span class="no">3</span><b>开着</b><em>AI 在用</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#5AC8FA,#1F8FE0)"><i data-i="monitor" data-s="16"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">开着 · AI 在用</span><span class="f12 t3">复测 TK-20855 · 浏览器复测</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">开了多久</span><span class="f12 t3">6 分钟</span></div><div class="kv2"><span class="t2">登录状态</span><span class="f12 t3">保留 Tita、Jira</span></div><div class="row g8" style="margin-top:10px"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1"><i data-i="eye" data-s="13"></i>看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1"><i data-i="user" data-s="13"></i>接手</button></div></div><div class="why">「看画面」打开画面窗，只看不动；「接手」直接把键盘鼠标给你，AI 停在当前一步。没有任务用了会自动休眠。</div></section></div><div class="et"><div class="el"><span class="no">4</span><b>排队中</b><em>同时开着的电脑满了</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#C7CBD4,#9298A6)"><i data-i="monitor" data-s="16"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">排队中 · 第 1</span><span class="f12 t3">空间里同时开着的个人电脑满了</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">前面</span><span class="f12 t3">王某的电脑 · 还要用约 3 分钟</span></div><div class="kv2"><span class="t2">在等的任务</span><span class="f12 t3">复测 TK-20855</span></div><div style="border-top:1px solid var(--hair);margin-top:8px"></div><div class="f12 t3" style="padding-top:8px">空出来自动唤醒，任务接着做</div></div><div class="why">同时开几台由管理员在「设置 → 执行器」里定，推荐默认 2 台。排着的任务 30 秒没人再要就不排了，任务卡上写原因。</div></section></div><div class="et"><div class="el"><span class="no">5</span><b>用的是你的本机</b><em>桌面端登记过本机</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#34C759,#1E9E45)"><i data-i="monitor" data-s="16"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">这台 Mac · 在线</span><span class="f12 t3">在隔离的工作区里，不碰你自己的文件</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">在用</span><span class="f12 t3">复测 TK-20855</span></div><div class="kv2"><span class="t2">浏览器</span><span class="f12 t3">用你装的 Chrome，单独一份资料</span></div><div class="row g8" style="margin-top:10px"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1"><i data-i="eye" data-s="13"></i>看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1"><i data-i="settings" data-s="13"></i>设置</button></div></div><div class="why">本机不休眠也不排队；桌面端关掉或电脑合上就算不在线，要用电脑的任务等它回来。</div></section></div><div class="et"><div class="el"><span class="no">6</span><b>还没登记本机</b><em>只在桌面端出现</em></div><section class="glass ep pc"><div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)"><i data-i="monitor" data-s="16"></i></span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">休眠中</span><span class="f12 t3">要开浏览器、跑命令时自动唤醒</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div><div style="border-top:1px solid var(--hair);margin-top:8px"></div><div class="row g8" style="padding-top:8px"><span class="f12 t3 grow">也可以让 AI 用这台电脑</span><button class="cc-btn cc-btn-sm cc-btn-sec"><i data-i="plus" data-s="13"></i>登记本机</button></div></div><div class="why">网页版和手机上不出现这一行。点「登记本机」弹出说明，选好用法再登记。</div></section></div></div>
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>
