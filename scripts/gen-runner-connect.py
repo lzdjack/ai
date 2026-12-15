@@ -41,7 +41,7 @@ def ck(on=True):
 
 
 def inp(val, w=None, err=False, warn=False, mono=True, icon=None):
-    st = f"width:{w}px;flex:none" if w else "flex:1;min-width:0"
+    st = (f"width:{w}px;flex:none" if w else "flex:1 1 auto;min-width:0") + ";height:var(--ctl-sm);box-sizing:border-box"
     if err:
         st += ";border-color:var(--red)"
     if warn:
@@ -170,7 +170,7 @@ def addr_field(val=ADDR, state=""):
 
 
 def dialog_body(os_="Linux", cert=True, proxy=True):
-    name_role = f'''<div class="row g12"><div style="flex:1;min-width:0">{field("名称", inp("shanghai-ci-01", mono=False))}</div><div style="width:200px;flex:none">{field("用来做什么", '<div class="cc-seg cc-seg-sm" style="width:100%"><span class="on">修单</span><span>发布</span></div>')}</div></div>'''
+    name_role = f'''<div class="row g12" style="align-items:flex-start"><div style="flex:1;min-width:0">{field("名称", inp("shanghai-ci-01", mono=False))}</div><div style="flex:none">{field("用来做什么", '<div class="cc-seg cc-seg-sm" style="height:var(--ctl-sm);box-sizing:border-box"><span class="on">修单</span><span>发布</span></div>')}</div></div>'''
     return f'''{name_role}
 {addr_field()}
 {field("这台机器的系统", tabs(os_))}
@@ -180,7 +180,7 @@ def dialog_body(os_="Linux", cert=True, proxy=True):
 
 
 def dialog(body, ft, w=720):
-    return f'''<div class="scrim"></div><div class="cc-dialog" style="position:absolute;width:{w}px;border:1px solid var(--stroke)">
+    return f'''<style>.cc-dialog .cc-drawer-bd *{{flex-shrink:0}}.cc-dialog .cc-drawer-bd .grow{{flex-shrink:1}}</style><div class="scrim"></div><div class="cc-dialog" style="position:absolute;width:{w}px;border:1px solid var(--stroke)">
   <div class="cc-drawer-hd"><span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:{GRAD["green"]}">{I("terminal",18,2.2)}</span>
     <div class="col grow"><div class="f17 w7">接入执行器</div><div class="f12 t3" style="margin-top:2px">在要干活的那台机器上运行一行命令，装好后自己连上来</div></div>
     <span class="cc-close">{I("x",15,2.2)}</span></div>
