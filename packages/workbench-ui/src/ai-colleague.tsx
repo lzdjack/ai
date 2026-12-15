@@ -63,6 +63,7 @@ import {
   tOr,
   AI_TIER_ICON,
 } from './ai-cards.tsx';
+import { ComputerViewDialog, MyComputerCard, useMyComputer } from './ai-computer.tsx';
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -1060,6 +1061,10 @@ export function AiColleaguePage(p: {
           about: summary.about?.kind ?? null,
         };
   const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
+  const pc = useMyComputer(p.calls);
+  /** 画面窗开着：一打开就接手的是 true */
+  const [viewing, setViewing] = useState<boolean | null>(null);
+  const running = !!d?.turn;
 
   return (
     <>
@@ -1115,8 +1120,21 @@ export function AiColleaguePage(p: {
           {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
           <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
           {used.length ? <RefsUsed refs={used} /> : null}
+          {pc ? <MyComputerCard pc={pc} aiUsing={running} onView={setViewing} /> : null}
         </aside>
       )}
+      {pc && viewing !== null ? (
+        <ComputerViewDialog
+          calls={p.calls}
+          pc={pc}
+          takeOver={viewing}
+          items={d?.items ?? []}
+          running={running}
+          onSay={(text) => model.send(text)}
+          onStop={() => model.stop()}
+          onClose={() => setViewing(null)}
+        />
+      ) : null}
     </>
   );
 }

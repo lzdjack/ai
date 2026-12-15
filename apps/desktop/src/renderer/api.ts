@@ -127,6 +127,8 @@ import type {
   AiSessionGuard,
   AiSessionList,
   AiSessionSummary,
+  ComputerList,
+  ComputerView,
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
@@ -894,6 +896,15 @@ export function aiCalls(ws: string): AiCalls {
     remember: (body) => call<AiConstraint>('POST', `${a}/constraints`, body),
     change: (id, body) => call<AiConstraint>('PATCH', `${a}/constraints/${id}`, body),
     forget: (id) => call<unknown>('DELETE', `${a}/constraints/${id}`),
+    computers: () => call<ComputerList>('GET', `${a}/computers`),
+    computerView: (id, after) =>
+      call<ComputerView>(
+        'GET',
+        `${a}/computers/${id}/view${after === undefined ? '' : `?after=${after}`}`,
+      ),
+    takeOver: (id) => call<ComputerView>('POST', `${a}/computers/${id}/takeover`),
+    computerInput: (id, input) => call<unknown>('POST', `${a}/computers/${id}/input`, input),
+    handBack: (id) => call<unknown>('POST', `${a}/computers/${id}/handback`),
   };
 }
 
