@@ -374,7 +374,8 @@ export const userChanges = workspaceTable(
       .on(t.createdAt)
       .where(sql`user_seq is null`),
   ],
-  { audit: false, ownerColumn: 'user_id' },
+  // 中继的编号函数（definer）要看到所有人的待编号行
+  { audit: false, ownerColumn: 'user_id', definerAccess: true },
 );
 
 /**
