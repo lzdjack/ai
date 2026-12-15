@@ -204,7 +204,7 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
   it('moves the followers, locks with the own values kept aside, and brings them back', async () => {
     const as = await admin('owner');
     let list = (await as('GET', '/configs')).body.items as Item[];
-    expect(list.map((x) => x.key)).toHaveLength(8);
+    expect(list.map((x) => x.key)).toHaveLength(9);
     const prod = () => list.find((x) => x.key === 'release.prod_deployers')!;
     expect(prod()).toMatchObject({ value: null, locked: false, changed: 1, rev: 0 });
 

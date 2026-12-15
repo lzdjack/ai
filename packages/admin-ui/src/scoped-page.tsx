@@ -38,7 +38,9 @@ const RELEASE: ScopedConfigKey[] = [
   'release.main_reviewers',
   'release.prod_deployers',
 ];
-const RISK: ScopedConfigKey[] = ['risk.l0', 'risk.l1', 'risk.high_risk_paths'];
+const RISK: ScopedConfigKey[] = ['risk.l0', 'risk.l1', 'risk.high_risk_paths', 'risk.ci_paths'];
+/** settings that are a list of paths, edited one per line */
+const isPaths = (k: string) => k === 'risk.high_risk_paths' || k === 'risk.ci_paths';
 
 const nameOf = (members: Map<string, Member>, id: string) => members.get(id)?.display_name ?? '?';
 
@@ -54,7 +56,7 @@ function policyText(t: Translate, members: Map<string, Member>, p: ActorPolicyVi
 function valueText(t: Translate, members: Map<string, Member>, c: ScopedConfig) {
   const v = c.value ?? c.default;
   if (isReleaseConfigKey(c.key)) return policyText(t, members, v as ActorPolicyView);
-  if (c.key === 'risk.high_risk_paths') {
+  if (isPaths(c.key)) {
     const xs = v as string[];
     return {
       v:
@@ -416,9 +418,7 @@ function ValueDialog(p: {
   const lim = cur as RiskLimit;
   const [lines, setLines] = useState(() => (release ? '' : String(lim.lines ?? '')));
   const [files, setFiles] = useState(() => (release ? '' : String(lim.files ?? '')));
-  const [paths, setPaths] = useState(() =>
-    p.c.key === 'risk.high_risk_paths' ? (cur as string[]).join('\n') : '',
-  );
+  const [paths, setPaths] = useState(() => (isPaths(p.c.key) ? (cur as string[]).join('\n') : ''));
   const list = paths
     .split(/[\n,，、]/)
     .map((s) => s.trim())
@@ -426,12 +426,12 @@ function ValueDialog(p: {
   const value = (): unknown =>
     release
       ? { type: 'users', users }
-      : p.c.key === 'risk.high_risk_paths'
+      : isPaths(p.c.key)
         ? list
         : { lines: Number(lines), files: Number(files) };
   const ok = release
     ? users.length > 0
-    : p.c.key === 'risk.high_risk_paths'
+    : isPaths(p.c.key)
       ? list.length > 0
       : Number(lines) >= 1 && Number(files) >= 1;
   const num = (label: string, v: string, set: (s: string) => void) => (
@@ -495,7 +495,7 @@ function ValueDialog(p: {
                   })}
               </ScrollArea>
             </div>
-          ) : p.c.key === 'risk.high_risk_paths' ? (
+          ) : isPaths(p.c.key) ? (
             <div className="cc-field">
               <div className="cc-field-hd">
                 <span>{t('adm.cfg.dlg.paths')}</span>

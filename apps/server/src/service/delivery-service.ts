@@ -90,6 +90,7 @@ import {
   type PlanSkip,
 } from '../orchestrator/advance.ts';
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
+import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
@@ -2005,7 +2006,10 @@ async function openMr(
       c.direction === 'to_main' ? await stageTask(tx, flow.id, c.env_id, c.repo_id) : null;
     // what the trial merge before found (06 §6.5): already in, or a port/ branch to merge instead
     const trial = await doneOutput(tx, flow.id, node.key.replace('_mr_open', '_mr_trial'));
-    return { t: t!, slice, repo: repo!, target: target!, prod, trial };
+    // a Bot's own commit on the branch that merges: its upgrade, or its port/ branch (below)
+    const upgrade = unitNode(flow.plan as Plan, 'dep_upgrade', c.repo_id);
+    const upgraded = upgrade ? (await doneOutput(tx, flow.id, upgrade.key))?.head_sha : null;
+    return { t: t!, slice, repo: repo!, target: target!, prod, trial, upgraded };
   });
   const targetBranch =
     c.direction === 'to_main'
@@ -2038,6 +2042,16 @@ async function openMr(
     const now = await o.plugin.branchHead(o.config, o.credential, remote, port.branch);
     if (now !== port.head) throw new Error(`port branch moved: ${now ?? 'gone'}`);
   }
+  // a Bot's commits merge only as the Git proxy passed them (06 §16.13); the fix's own head was
+  // checked when it was delivered
+  const bot =
+    port ??
+    (typeof info.upgraded === 'string' ? { branch: info.slice.branch, head: info.upgraded } : null);
+  if (
+    bot &&
+    !(await withLeaseTx(db, lease, (tx) => pushedThroughProxy(tx, c.repo_id, bot.branch, bot.head)))
+  )
+    throw new Error(`not pushed through the Git proxy: ${bot.branch}`);
   const source = port?.branch ?? info.slice.branch;
   const no = ticketNo(info.t.seqNo);
   const mr = await o.plugin.openMergeRequest(o.config, o.credential, remote, {

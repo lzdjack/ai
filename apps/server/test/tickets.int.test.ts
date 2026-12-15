@@ -55,7 +55,7 @@ import { localVault } from '../src/service/vault.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
-import { rpc, runnerKeys } from './runner-rpc.ts';
+import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
 /** branch heads the platform reports: remote id + branch → sha */
@@ -126,6 +126,8 @@ const fake: CodeSourceConnector = {
 let t: TestDb;
 let db: Db;
 let su: pg.Client;
+/** the executor here pushes through the Git proxy to a fake platform (06 §16.13) */
+const rpc = viaGitProxy({ query: (q, v) => su.query(q, v) });
 let A: Space;
 let sys: SysLoop;
 let server: ReturnType<typeof buildApp>;

@@ -25,6 +25,11 @@ export const RUNNER_PATHS = {
    * not a control frame; signed in with RUNNER_MODEL_AUTH, the round token stays the request's own.
    */
   model: '/v1/runner/llm',
+  /**
+   * The Git proxy (06 §16.2 D9, §16.13; AC4d-2): `<git>/<repo_id>` stands for a repository of the step,
+   * reached with the short-lived token of RunnerGitAccess; pushes pass the step's push rules first.
+   */
+  git: '/v1/runner/git',
 } as const;
 
 /** The header an executor signs its model traffic with: `<runner_id>:<secret>` (M3j). */
@@ -38,6 +43,8 @@ export const RUNNER_RPCS = [
   'heartbeatAndPoll',
   'completeRoundStep',
   'fetchCredential',
+  'fetchGitAccess',
+  'reportPush',
   'fetchStepSecrets',
   'checkAncestry',
   'mergeOnServer',
@@ -317,7 +324,10 @@ export const RepoSpec = Type.Object({
    * origin, e.g. /assets/ (06 §5.2 DistAssetMatcher)
    */
   asset_url_patterns: Type.Optional(Type.Array(Type.String())),
-  /** secret the executor fetches as an envelope to clone and push (06 §2.10); none: public or local */
+  /**
+   * the repository's credential (06 §2.10): never handed out for git, which goes through the Git proxy
+   * (fetchGitAccess); none: public or local
+   */
   credential_ref: Type.Optional(Type.String({ format: 'uuid' })),
 });
 export type RepoSpec = Static<typeof RepoSpec>;
@@ -483,6 +493,60 @@ export const FetchCredentialRequest = Type.Object({
   secret_id: Type.String({ format: 'uuid' }),
 });
 export type FetchCredentialRequest = Static<typeof FetchCredentialRequest>;
+
+/** How a step's pushes are limited (06 §16.13): the Git proxy applies it, or the executor itself (direct). */
+export const GitPushPolicy = Type.Object({
+  /** the branches this step may push to, fast-forward only */
+  branches: Type.Array(Type.String()),
+  /** a first round may create `<numbered>-<n>` instead when its branch is taken */
+  numbered: Type.Optional(Type.String()),
+  /** paths a pushed commit may not change (git glob pathspecs, risk.ci_paths) */
+  ci_paths: Type.Array(Type.String()),
+});
+export type GitPushPolicy = Static<typeof GitPushPolicy>;
+
+/** git for a repository of the step this runner holds (AC4d-2). */
+export const GitAccessRequest = Type.Object({
+  work_item_id: Type.String({ format: 'uuid' }),
+  lease_token: Type.String({ format: 'uuid' }),
+  fence: Type.Integer(),
+  repo_id: Type.String({ format: 'uuid' }),
+});
+export type GitAccessRequest = Static<typeof GitAccessRequest>;
+
+/**
+ * proxy: through `RUNNER_PATHS.git/<repo_id>` on the server with this header, good until expires_at.
+ * direct (数据加密: the server cannot open the credential): the envelope as before, and the rules to
+ * check before each push, which is then reported. none: a repository with no credential and no
+ * connector (local drills).
+ */
+export const RunnerGitAccess = Type.Union([
+  Type.Object({
+    mode: Type.Literal('proxy'),
+    path: Type.String(),
+    header: Type.String(),
+    expires_at: Type.String(),
+  }),
+  Type.Object({
+    mode: Type.Literal('direct'),
+    envelope: CredentialEnvelope,
+    policy: GitPushPolicy,
+  }),
+  Type.Object({ mode: Type.Literal('none') }),
+]);
+export type RunnerGitAccess = Static<typeof RunnerGitAccess>;
+
+/** A push made directly (RunnerGitAccess direct), checked against its policy on the executor. */
+export const ReportPushRequest = Type.Object({
+  work_item_id: Type.String({ format: 'uuid' }),
+  lease_token: Type.String({ format: 'uuid' }),
+  fence: Type.Integer(),
+  repo_id: Type.String({ format: 'uuid' }),
+  ref: Type.String(),
+  old_sha: Type.String({ pattern: '^[0-9a-f]{40,64}$' }),
+  new_sha: Type.String({ pattern: '^[0-9a-f]{40,64}$' }),
+});
+export type ReportPushRequest = Static<typeof ReportPushRequest>;
 
 /** An evidence file of the step this runner holds; the server checks the lease and the sha256. */
 export const UploadEvidenceRequest = Type.Object({

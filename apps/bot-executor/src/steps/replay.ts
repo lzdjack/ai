@@ -42,7 +42,7 @@ import type { GitAuth } from '../runner/credentials.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import type { EnvSecret } from './env-login.ts';
-import { git } from './git.ts';
+import { git, pushBranch } from './git.ts';
 import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
 import { weakenedError, weakenedTests } from './test-guard.ts';
@@ -532,7 +532,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       const dir = path.join(ws.workDir, c.repo);
       // a person's commits are on the platform already: the check only reads them
       if (!human)
-        await git(dir, ['push', '-q', 'origin', `${c.head_sha}:refs/heads/${ws.state.branch}`], {
+        await pushBranch(dir, c.head_sha, ws.state.branch, c.repo, {
           ...(await o.gitAuth(step, spec.get(c.repo)!)),
           signal,
         });

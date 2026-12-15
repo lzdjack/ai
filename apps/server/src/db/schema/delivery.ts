@@ -343,3 +343,36 @@ export const rollbacks = projectTable(
     enumCheck('rollbacks_status_check', 'status', ROLLBACK_STATUSES),
   ],
 );
+
+/**
+ * Every push of a Bot step (06 §16.13, the Git proxy; AC4d-2): what the proxy passed on or refused,
+ * and what an executor of a 数据加密 workspace pushed directly and reported. A delivery takes a
+ * Bot's head only when it is here as `pushed`; a refused one says why (`reason`: the refusal code,
+ * then any CI paths it touched).
+ */
+export const gitPushes = projectTable(
+  'git_pushes',
+  {
+    repoId: uuid().notNull(),
+    nodeRunId: uuid().notNull(),
+    /** the executor that pushed directly; null through the proxy */
+    runnerId: uuid(),
+    ref: text().notNull(),
+    oldSha: text().notNull(),
+    newSha: text().notNull(),
+    outcome: text().notNull(),
+    reason: text(),
+    via: text().notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'git_pushes_repo_fk',
+      columns: [t.workspaceId, t.repoId],
+      foreignColumns: [repos.workspaceId, repos.id],
+    }),
+    index('git_pushes_head_idx').on(t.repoId, t.newSha),
+    enumCheck('git_pushes_outcome_check', 'outcome', ['pushed', 'refused']),
+    enumCheck('git_pushes_via_check', 'via', ['proxy', 'runner']),
+  ],
+  { appendOnly: true },
+);

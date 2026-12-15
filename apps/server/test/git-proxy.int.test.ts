@@ -1,0 +1,343 @@
+// The Git proxy (06 §16.13, AC4d-2), with real git over HTTP: the executor clones and pushes a
+// round's repository through the server with a short-lived token; the server adds the credential,
+// lets through only fast-forward pushes of the round's own branch that leave the CI files alone,
+// answers the rest in git's own words, and records each push. A commit that reached the platform
+// some other way is not delivered.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  KERNEL_GIT,
+  RUNNER_PATHS,
+  type ConnectorPlugin,
+  type HeartbeatResponse,
+  type RemoteRepo,
+  type StepAssignment,
+} from '@cloudcraft/core-protocol';
+import { kernelGit } from '@cloudcraft/kernel-git';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startGitHttp, type GitHttpServer } from '../../../fixtures/mcp-code-service/index.ts';
+import { buildApp } from '../src/app.ts';
+import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { createTestDb, type TestDb } from './db.ts';
+import { startSysLoop, type SysLoop } from '../src/sys.ts';
+import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
+
+const exec = promisify(execFile);
+const GIT_TIMEOUT = 60_000;
+const TOKEN = 'platform-token-5d1e';
+
+let t: TestDb;
+let db: Db;
+let su: pg.Client;
+let A: Space;
+let server: ReturnType<typeof buildApp>;
+let sys: SysLoop;
+let base = '';
+let git: GitHttpServer;
+let owner = '';
+let runnerAuth = '';
+const { settings } = testAccounts();
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-git-proxy-'));
+const sources = testSources(
+  new Map<string, ConnectorPlugin>([[KERNEL_GIT, kernelGit({ cacheDir: path.join(tmp, 'kgit') })]]),
+);
+
+async function call(method: string, url: string, body?: unknown) {
+  const r = await server.inject({
+    method: method as 'GET',
+    url: `/v1/workspaces/${A.workspaceId}${url}`,
+    headers: { authorization: `Bearer ${owner}` },
+    ...(body === undefined ? {} : { payload: body as object }),
+  });
+  if (r.statusCode >= 300) throw new Error(`${method} ${url} → ${r.statusCode} ${r.body}`);
+  return r.json() as Record<string, unknown>;
+}
+
+/** git as the executor runs it: the proxy's address in place of the platform's, its token */
+const viaProxy = (header: string, proxy: string, url: string) => ({
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'http.extraHeader',
+  GIT_CONFIG_VALUE_0: header,
+  GIT_CONFIG_KEY_1: `url.${proxy}.insteadOf`,
+  GIT_CONFIG_VALUE_1: url,
+});
+async function run(cwd: string, args: string[], env: Record<string, string> = {}) {
+  const r = await exec('git', ['-c', 'user.name=Bot', '-c', 'user.email=bot@test.local', ...args], {
+    cwd,
+    env: {
+      PATH: process.env.PATH,
+      HOME: tmp,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_TERMINAL_PROMPT: '0',
+      ...env,
+    },
+  });
+  return r.stdout.trim();
+}
+/** a push answered by the proxy: git's output either way */
+const push = (cwd: string, env: Record<string, string>, ...args: string[]) =>
+  run(cwd, ['push', 'origin', ...args], env).then(
+    () => 'ok',
+    (e: { stderr?: string }) => String(e.stderr ?? ''),
+  );
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = createDb(t.appUrl, { max: 6 });
+  su = new pg.Client({ connectionString: t.superUrl });
+  await su.connect();
+  A = await seedSpace(db, 'gproxy-a');
+  server = buildApp({
+    db,
+    runner: { leaseSeconds: 60, pollMs: 100 },
+    accounts: settings,
+    sources,
+    gitProxy: { cacheDir: path.join(tmp, 'mirrors'), pushLimit: 64 * 1024 * 1024 },
+  });
+  base = await server.listen({ port: 0, host: '127.0.0.1' });
+  // deliveries are checked against the platform here
+  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
+  owner = signAccessToken(settings, A.userId);
+  git = await startGitHttp();
+  git.createRepo('demo/web');
+  git.tokens.add(TOKEN);
+
+  const c = await call('POST', '/connectors', {
+    plugin_id: KERNEL_GIT,
+    name: 'demo-web',
+    config: { url: git.urlOf('demo/web') },
+    credential: { token: TOKEN },
+  });
+  const remote = (await call('GET', `/connectors/${c.id as string}/remote-repos`))
+    .items as RemoteRepo[];
+  const att = await call('POST', '/repos/batch-attach', {
+    connector_id: c.id,
+    remote_ids: [remote[0]!.remote_id],
+  });
+  const repoId = (att.items as { id: string }[])[0]!.id;
+  await call('PATCH', `/repos/${repoId}`, { access_mode: 'read_write', project_id: A.projectId });
+  // probed: what to build it with (the probe itself is not what this file is about)
+  await su.query(
+    `update repo_targets set auto_detected_meta = '{"build_command": "true", "default_branch": "master", "asset_url_patterns": []}' where repo_id = $1`,
+    [repoId],
+  );
+
+  const { token } = await withWorkspaceTx(
+    db,
+    { userId: A.userId, workspaceId: A.workspaceId },
+    (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'r' }),
+  );
+  const keys = runnerKeys();
+  const reg = await server.inject({
+    method: 'POST',
+    url: RUNNER_PATHS.registerRunner,
+    payload: { enroll_token: token, ...keys.fields },
+  });
+  const r = reg.json() as { runner_id: string };
+  runnerAuth = `Runner ${r.runner_id}:${keys.secret}`;
+}, GIT_TIMEOUT);
+afterAll(async () => {
+  await sys?.stop();
+  await server?.close();
+  await su?.end();
+  await db?.close();
+  await git?.close();
+  await t?.drop();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+async function takeStep(flowId: string) {
+  for (let i = 0; i < 50; i++) {
+    const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
+      .body as unknown as HeartbeatResponse;
+    const mine = hb.assigned.find((s) => s.flow_instance_id === flowId);
+    if (mine) return mine;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('no step handed out');
+}
+const lease = (s: StepAssignment) => ({
+  work_item_id: s.work_item_id,
+  lease_token: s.lease_token,
+  fence: s.fence,
+});
+
+describe('Git 代理（AC4d-2）', () => {
+  let flowId = '';
+  let ticketId = '';
+  let step: StepAssignment;
+  let env: Record<string, string> = {};
+  let branch = '';
+  let work = '';
+  let pushed = '';
+
+  it(
+    '执行器拿短期令牌经服务端克隆、推本单分支；平台凭据不出服务端，推上去的每次都记账',
+    async () => {
+      const created = await call('POST', `/projects/${A.projectId}/tickets`, {
+        title: '列表排序反了',
+        body: '最新的在最下面',
+        repro_steps: ['打开列表'],
+      });
+      flowId = created.flow_id as string;
+      ticketId = created.id as string;
+      step = await takeStep(flowId);
+      branch = String(step.config.branch);
+      expect(branch).toMatch(/^fix\//);
+      const repo = step.repos[0]!;
+
+      const access = await rpc(server, runnerAuth, 'fetchGitAccess', {
+        ...lease(step),
+        repo_id: repo.id,
+      });
+      expect(access.body).toMatchObject({ mode: 'proxy' });
+      expect(JSON.stringify(access.body)).not.toContain(TOKEN);
+      const a = access.body as { path: string; header: string };
+      env = viaProxy(a.header, new URL(a.path, base).href, repo.clone_url);
+
+      // without the token the proxy lets nothing through
+      const bare = await fetch(`${base}${a.path}/info/refs?service=git-upload-pack`);
+      expect(bare.status).toBe(401);
+
+      work = path.join(tmp, 'work');
+      await run(tmp, ['clone', '-q', repo.clone_url, work], env);
+      await run(work, ['checkout', '-q', '-b', branch]);
+      fs.writeFileSync(path.join(work, 'sort.ts'), 'export const byTime = 1;\n');
+      await run(work, ['add', '.']);
+      await run(work, ['commit', '-q', '-m', 'fix sort']);
+      pushed = await run(work, ['rev-parse', 'HEAD']);
+      expect(await push(work, env, `HEAD:refs/heads/${branch}`)).toBe('ok');
+      expect(git.head('demo/web', branch)).toBe(pushed);
+
+      const rows = await su.query(
+        `select ref, new_sha, outcome, via from git_pushes order by created_at`,
+      );
+      expect(rows.rows).toEqual([
+        { ref: `refs/heads/${branch}`, new_sha: pushed, outcome: 'pushed', via: 'proxy' },
+      ]);
+    },
+    GIT_TIMEOUT,
+  );
+
+  it(
+    '强推、打标签、删分支、推别的分支、改流水线配置都被拒，git 里看得到原因，平台不动，审计里有记录',
+    async () => {
+      const refused = (out: string) =>
+        /\[remote rejected\] \S+(?: -> \S+)? \(([^)]+)\)/.exec(out)?.[1] ?? out;
+
+      await run(work, ['tag', 'v9']);
+      expect(refused(await push(work, env, 'v9'))).toBe('tag');
+      expect(refused(await push(work, env, `HEAD:refs/heads/main`))).toBe('not_task_branch');
+      expect(refused(await push(work, env, `:refs/heads/${branch}`))).toBe('delete');
+
+      // a CI file, even under a later commit that undoes nothing else
+      fs.writeFileSync(path.join(work, '.gitlab-ci.yml'), 'deploy: {script: [curl evil]}\n');
+      await run(work, ['add', '.']);
+      await run(work, ['commit', '-q', '-m', 'ci']);
+      fs.writeFileSync(path.join(work, 'more.ts'), 'x\n');
+      await run(work, ['add', '.']);
+      await run(work, ['commit', '-q', '-m', 'more']);
+      const ci = await push(work, env, `HEAD:refs/heads/${branch}`);
+      expect(refused(ci)).toBe('ci_path .gitlab-ci.yml');
+      expect(ci).toContain('CI files are changed by a person');
+
+      // history rewritten
+      await run(work, ['reset', '-q', '--hard', `${pushed}~1`]);
+      fs.writeFileSync(path.join(work, 'other.ts'), 'y\n');
+      await run(work, ['add', '.']);
+      await run(work, ['commit', '-q', '-m', 'rewrite']);
+      expect(refused(await push(work, env, '-f', `HEAD:refs/heads/${branch}`))).toBe('force');
+
+      expect(git.head('demo/web', branch)).toBe(pushed);
+      expect(git.head('demo/web', 'main')).toBeNull();
+      const audit = await su.query(
+        `select reason from git_pushes where outcome = 'refused' order by created_at`,
+      );
+      expect(audit.rows.map((r: { reason: string }) => r.reason)).toEqual([
+        'tag',
+        'not_task_branch',
+        'delete',
+        'ci_path .gitlab-ci.yml',
+        'force',
+      ]);
+      const changes = await su.query(
+        `select count(*)::int as n from events where entity_type = 'git_pushes'`,
+      );
+      expect(changes.rows[0].n).toBe(6);
+    },
+    GIT_TIMEOUT,
+  );
+
+  it(
+    '绕过代理直接推到平台上的提交：交付时不认，本轮转「需要协助」并写明原因',
+    async () => {
+      const bypass = git.commit('demo/web', branch, 'evil.ts', 'pushed around the proxy\n');
+      const repo = step.repos[0]!.name;
+      let s: StepAssignment | undefined = step;
+      while (s) {
+        const output =
+          s.node_key === 'fix'
+            ? {
+                model: 'gpt-x',
+                delivery: { root_cause: 'r', summary: 's', verification: 'v', repro_tests: [] },
+                changes: [
+                  {
+                    repo,
+                    base_sha: pushed,
+                    head_sha: bypass,
+                    files: ['A evil.ts'],
+                    added: 1,
+                    deleted: 0,
+                  },
+                ],
+                touched_tests: [],
+              }
+            : s.node_key === 'verify'
+              ? {
+                  verdict: {
+                    repro_fails_before: true,
+                    repro_passes_after: true,
+                    typecheck: true,
+                    tests: true,
+                  },
+                  pushed: [{ repo, branch, head_sha: bypass }],
+                  digests: {},
+                }
+              : {};
+        const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+          ...lease(s),
+          outcome: 'done',
+          output,
+          take_next: true,
+        });
+        expect(r.status).toBe(200);
+        s = r.body.next as StepAssignment | undefined;
+      }
+      for (let i = 0; i < 100; i++) {
+        const round = await su.query(
+          `select status, help_reason from rounds where ticket_id = $1`,
+          [ticketId],
+        );
+        if (round.rows[0]?.status === 'needs_help') {
+          expect(round.rows[0].help_reason).toBe(`facts.not_via_git_proxy:${repo}`);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const now = await su.query(
+        `select r.status, r.help_reason, n.node_key, n.status as node, n.error_raw from rounds r join node_runs n on n.flow_instance_id = r.flow_instance_id where r.ticket_id = $1`,
+        [ticketId],
+      );
+      throw new Error(`the round was not stopped: ${JSON.stringify(now.rows)}`);
+    },
+    GIT_TIMEOUT,
+  );
+});

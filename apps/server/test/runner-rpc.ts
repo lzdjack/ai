@@ -7,6 +7,7 @@ import {
   attestedBytes,
   type CompleteStepRequest,
   type RunnerRpc,
+  type StepAssignment,
   type TunnelReply,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance } from 'fastify';
@@ -113,4 +114,52 @@ export async function rpc(
 /** Remembers the attest key of a runner whose keys a test replaced (rotateKeys). */
 export function rememberAttestKey(secret: string, key: crypto.KeyObject) {
   attestKeys.set(secret, key);
+}
+
+/**
+ * `rpc` for an executor whose pushes go through the Git proxy (06 §16.13) to a platform that is a
+ * fake: when it reports a push (a delivery's `pushed`, a trial merge's port/ branch, an upgrade
+ * commit) the proxy's record of it is written, as the proxy would have.
+ */
+export function viaGitProxy(su: { query: (q: string, v: unknown[]) => Promise<unknown> }) {
+  const steps = new Map<string, StepAssignment>();
+  const seen = (s: StepAssignment | undefined) => s && steps.set(s.work_item_id, s);
+  const record = async (
+    s: StepAssignment,
+    repo: string | undefined,
+    branch: string,
+    sha: string,
+  ) => {
+    const r = s.repos.find((x) => x.id === repo || x.name === repo);
+    if (!r || !branch || !sha) return;
+    await su.query(
+      `insert into git_pushes (workspace_id, project_id, repo_id, node_run_id, ref, old_sha, new_sha, outcome, via)
+       select workspace_id, project_id, $2, id, $3, $4, $5, 'pushed', 'proxy' from node_runs where id = $1`,
+      [s.node_run_id, r.id, `refs/heads/${branch}`, '0'.repeat(40), sha],
+    );
+  };
+  return async (
+    app: FastifyInstance,
+    auth: Auth,
+    method: RunnerRpc,
+    body: unknown,
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const b = body as CompleteStepRequest;
+    const s = method === 'completeRoundStep' ? steps.get(b.work_item_id) : undefined;
+    if (s && b.outcome === 'done') {
+      const out = (b.output ?? {}) as Record<string, unknown>;
+      const target = (s.config.repo_id ?? s.config.target_repo) as string | undefined;
+      for (const p of (out.pushed ?? []) as { repo: string; branch: string; head_sha: string }[])
+        await record(s, p.repo, p.branch, p.head_sha);
+      if (typeof out.port_branch === 'string')
+        await record(s, target, out.port_branch, String(out.port_head ?? ''));
+      if (s.config.action === 'dep_upgrade' && out.changed)
+        await record(s, target, String(s.config.branch), String(out.head_sha ?? ''));
+    }
+    const r = await rpc(app, auth, method, body);
+    if (method === 'heartbeatAndPoll')
+      for (const a of (r.body.assigned ?? []) as StepAssignment[]) seen(a);
+    seen(r.body.next as StepAssignment | undefined);
+    return r;
+  };
 }

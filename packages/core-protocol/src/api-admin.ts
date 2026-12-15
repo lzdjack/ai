@@ -3,6 +3,7 @@
 // /admin/api also carry the CSRF token. Wire fields are snake_case.
 import { Type, type Static } from 'typebox';
 import { Page } from './schema-kit.ts';
+import { DEFAULT_CI_PATHS } from './api-tickets.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -161,6 +162,7 @@ export const SCOPED_CONFIG_KEYS = [
   'risk.l0',
   'risk.l1',
   'risk.high_risk_paths',
+  'risk.ci_paths',
 ] as const;
 export type ScopedConfigKey = (typeof SCOPED_CONFIG_KEYS)[number];
 
@@ -199,6 +201,7 @@ export const SCOPED_CONFIG_DEFAULTS = {
     'migrations',
     'Dockerfile',
   ],
+  'risk.ci_paths': DEFAULT_CI_PATHS,
 } as const satisfies Record<ScopedConfigKey, unknown>;
 
 export const isReleaseConfigKey = (k: string): k is ReleaseConfigKey =>

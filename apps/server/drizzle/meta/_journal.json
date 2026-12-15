@@ -526,6 +526,13 @@
       "when": 1797259004250,
       "tag": "0074_flashy_metal_master",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797292373403,
+      "tag": "0075_reflective_the_hood",
+      "breakpoints": true
     }
   ]
 }

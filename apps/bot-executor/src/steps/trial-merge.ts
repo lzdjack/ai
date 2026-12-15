@@ -10,7 +10,7 @@ import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
-import { BOT_AUTHOR, clone, git } from './git.ts';
+import { BOT_AUTHOR, clone, git, pushBranch } from './git.ts';
 import { textSection } from './step-log.ts';
 import { resolutionOf, type Workspaces } from './workspace.ts';
 
@@ -155,7 +155,8 @@ async function port(
         error: `build failed after resolving conflicts: ${spec.name}\n${tail(b.output)}`,
       };
     const auth = { ...(await o.gitAuth(step, spec)), signal };
-    await git(repoDir, ['push', '-q', '-f', 'origin', `HEAD:refs/heads/${c.port_branch}`], auth);
+    // a new port branch each try (release-step-service portBranchOf): created, never forced
+    await pushBranch(repoDir, 'HEAD', c.port_branch, spec.name, auth);
     return {
       outcome: 'done',
       log,

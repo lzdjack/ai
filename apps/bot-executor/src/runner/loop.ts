@@ -13,6 +13,7 @@ import type {
   RunnerPluginSpec,
 } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
+import { PushRefused } from '../steps/git.ts';
 
 export interface StepResult {
   /** asked: an AI step stopped with a question for people (output.question) */
@@ -129,7 +130,7 @@ export function startRunnerLoop(o: {
         outcome: 'failed',
         output: {},
         error: (e as Error).message.slice(0, 4000),
-        retryable: true,
+        retryable: !(e instanceof PushRefused),
       };
     }
     if (abort.signal.aborted) return null;

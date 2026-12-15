@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import {
   DEFAULT_RISK_RULES,
   isSealed,
-  KERNEL_GIT,
   SEALED_PICK,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
@@ -41,7 +40,6 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
-  connectors,
   nodeRuns,
   projects,
   rounds,
@@ -54,9 +52,6 @@ import {
 import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { ENV_LOGIN, envAccountRefs, loginFinished } from './env-account-service.ts';
-import { codeSourceOf } from './plugins.ts';
-import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
-import { headerOf } from '@cloudcraft/kernel-git';
 import { carryOver, changed as encryptionChanged } from './encryption-service.ts';
 import { credentialOf, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -85,7 +80,6 @@ import {
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
-import { connectorsIn } from './workspace-connectors.ts';
 import { installedRows, mcpOf } from './custom-plugins.ts';
 /**
  * How long a round waits before it is offered again when this executor runs another engine or keeps
@@ -742,9 +736,10 @@ async function checkAttestation(
 }
 
 /**
- * The credential of a repo in the step this runner holds, sealed to its bot_exec key (06 §2.10). Only
- * secrets the step's plan references, never personal_exec, and every delivery is recorded so a stolen
- * executor's secrets can be re-issued.
+ * An environment account of the step this runner holds, sealed to its bot_exec key (06 §2.4, §2.10):
+ * the secret as it was typed, for the browser sign-in. Only accounts the step's plan references, and
+ * every delivery is recorded so a stolen executor's secrets can be re-issued. A repository's
+ * credential is never handed out here: git goes through the Git proxy (git-proxy.ts fetchGitAccess).
  */
 export async function fetchCredential(
   db: Db,
@@ -752,94 +747,46 @@ export async function fetchCredential(
   auth: { runnerId: string; secret: string },
   req: FetchCredentialRequest,
 ): Promise<CredentialEnvelope> {
-  const out = await withRunnerTx(db, auth, async (tx) => {
+  return withRunnerTx(db, auth, async (tx) => {
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
     const { flow } = await getNodeRunWithFlow(
       tx,
       (item.payload as { node_run_id: string }).node_run_id,
     );
-    const plan = flow.plan as Plan;
-    const envRef = envAccountRefs(plan).includes(req.secret_id);
-    const refs = (plan.repos ?? []).map((r) => r.credential_ref);
-    if (!envRef && !refs.includes(req.secret_id))
+    if (!envAccountRefs(flow.plan as Plan).includes(req.secret_id))
       throw new ApiFailure(403, 'runner.credential_not_in_step');
     const key = await botKeyOf(tx, auth.runnerId);
-    const record = (keyEpoch: number) =>
-      tx
-        .insert(secretDeliveries)
-        .values({
-          workspaceId: item.workspaceId,
-          secretId: req.secret_id,
-          runnerId: auth.runnerId,
-          keyEpoch,
-        })
-        .onConflictDoUpdate({
-          target: [
-            secretDeliveries.workspaceId,
-            secretDeliveries.secretId,
-            secretDeliveries.runnerId,
-          ],
-          set: { lastDeliveredAt: sql`now()`, keyEpoch },
-        });
-    if (envRef) {
-      // an environment account (06 §2.4): the secret as it was typed, for the browser sign-in
-      const [secret] = await tx.select().from(secretItems).where(eq(secretItems.id, req.secret_id));
-      const value = secret ? credentialOf(sources.masterKey, secret) : null;
-      if (!secret || !value) throw new ApiFailure(404, 'runner.credential_gone');
-      if (secret.credentialClass !== 'workspace_secret')
-        throw new ApiFailure(403, 'runner.credential_not_for_bot');
-      const env = sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
-        secret: isSealed(value)
-          ? { ...value, [SEALED_PICK]: 'secret' }
-          : String(value.secret ?? ''),
-      });
-      await record(secret.keyEpoch);
-      return env;
-    }
-    const [row] = await tx
-      .select({ secret: secretItems, connector: connectors })
-      .from(secretItems)
-      .innerJoin(connectors, eq(connectors.secretId, secretItems.id))
-      .where(eq(secretItems.id, req.secret_id));
-    const credential = row ? credentialOf(sources.masterKey, row.secret) : null;
-    if (!row || !credential) throw new ApiFailure(404, 'runner.credential_gone');
-    if (row.secret.credentialClass === 'personal_exec')
+    const [secret] = await tx.select().from(secretItems).where(eq(secretItems.id, req.secret_id));
+    const value = secret ? credentialOf(sources.masterKey, secret) : null;
+    if (!secret || !value) throw new ApiFailure(404, 'runner.credential_gone');
+    if (secret.credentialClass !== 'workspace_secret')
       throw new ApiFailure(403, 'runner.credential_not_for_bot');
-    const bound =
-      row.connector.pluginId === KERNEL_GIT ? bindingOf(row.connector.config as never) : null;
-    if (bound) {
-      // bound to a service: the way to the code it gives now, asked between the transactions
-      const svc = await slotServiceOf(tx, sources.masterKey, item.workspaceId, bound);
-      await record(row.secret.keyEpoch);
-      return { svc, key };
-    }
-    const plugin = codeSourceOf(await connectorsIn(tx, sources), row.connector.pluginId);
-    await record(row.secret.keyEpoch);
-    // the core's Git with a sealed token (数据加密): the executor opens it and makes the header itself
-    if (isSealed(credential) && row.connector.pluginId === KERNEL_GIT)
-      return sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
-        git_credential: credential,
-      });
-    // asked between the transactions: a connector of a service answers over the network (06 §12.5)
-    return { plugin, credential, key };
-  });
-  if ('plugin' in out && out.plugin && out.credential) {
-    const h = await out.plugin.gitAuth(out.credential);
-    // a connector service's answer for a sealed token comes sealed to the workspace key
-    return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
-      ...(isSealed(h) ? { git_auth: h } : { git_http_header: `${h.header}: ${h.value}` }),
+    await recordDelivery(tx, item.workspaceId, req.secret_id, auth.runnerId, secret.keyEpoch);
+    return sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
+      secret: isSealed(value) ? { ...value, [SEALED_PICK]: 'secret' } : String(value.secret ?? ''),
     });
-  }
-  if (!('svc' in out)) return out;
-  const header = headerOf((await accessOf(out.svc)).credential);
-  if (!header) throw new ApiFailure(409, 'code_slot.no_git_access');
-  return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
-    git_http_header: header,
   });
 }
 
-async function botKeyOf(tx: Tx, runnerId: string) {
+/** A secret handed to an executor, kept so a stolen executor's secrets can be re-issued. */
+export async function recordDelivery(
+  tx: Tx,
+  workspaceId: string,
+  secretId: string,
+  runnerId: string,
+  keyEpoch: number,
+) {
+  await tx
+    .insert(secretDeliveries)
+    .values({ workspaceId, secretId, runnerId, keyEpoch })
+    .onConflictDoUpdate({
+      target: [secretDeliveries.workspaceId, secretDeliveries.secretId, secretDeliveries.runnerId],
+      set: { lastDeliveredAt: sql`now()`, keyEpoch },
+    });
+}
+
+export async function botKeyOf(tx: Tx, runnerId: string) {
   const [key] = await tx
     .select()
     .from(runnerKeys)

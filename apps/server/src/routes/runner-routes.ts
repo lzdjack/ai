@@ -4,6 +4,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import {
+  GitAccessRequest,
+  ReportPushRequest,
+  RunnerGitAccess,
   ARTIFACT_LIMIT,
   ProviderCallRequest,
   ProviderCallResult,
@@ -62,6 +65,7 @@ import {
 } from '../service/release-step-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { fetchGitAccess, reportPush } from '../service/git-proxy.ts';
 
 const AUTH = /^Runner ([0-9a-f-]{36}):(\S+)$/;
 const MODEL_AUTH = /^([0-9a-f-]{36}):(\S+)$/;
@@ -187,6 +191,13 @@ export function runnerRoutes(
       (a, b) => fetchCredential(db, sources, a, b),
       CredentialEnvelope,
     ),
+    // git goes through the Git proxy (06 §16.13): the way to each repo of the step, pushes made directly
+    fetchGitAccess: rpc(
+      GitAccessRequest,
+      (a, b) => fetchGitAccess(db, sources, a, b),
+      RunnerGitAccess,
+    ),
+    reportPush: rpc(ReportPushRequest, (a, b) => reportPush(db, sources, a, b)),
     // delivery steps (06 §7.1): the release step's accounts, ancestry and merges on the platform
     fetchStepSecrets: rpc(
       HeldLease,

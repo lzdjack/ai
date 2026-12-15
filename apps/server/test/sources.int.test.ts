@@ -380,7 +380,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     expect(JSON.stringify(plan)).not.toContain(TOKEN);
   });
 
-  it('信封：持有租约的执行器拿到只有自己私钥能开的凭据；不在本步的、租约丢了的都拿不到；每次下发都记账', async () => {
+  it('仓库：持有租约的执行器只拿到经服务端代理的短期令牌，仓库凭据不出服务端；不在本步的仓库、租约丢了的都拿不到', async () => {
     const keys = runnerKeys();
     const { token } = await withWorkspaceTx(
       db,
@@ -395,39 +395,41 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     const hb = (await rpc(server, auth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
       .body as unknown as HeartbeatResponse;
     const step = hb.assigned.find((s) => s.flow_instance_id === flow) as StepAssignment;
-    const ref = step.repos[1]!.credential_ref!;
-    const req = {
+    const lease = {
       work_item_id: step.work_item_id,
       lease_token: step.lease_token,
       fence: step.fence,
-      secret_id: ref,
     };
+    const repo = step.repos[1]!;
 
-    const got = await rpc(server, auth, 'fetchCredential', req);
+    const got = await rpc(server, auth, 'fetchGitAccess', { ...lease, repo_id: repo.id });
     expect(got.status).toBe(200);
-    const pem = keys.execKey;
-    expect(openFromServer(pem, got.body as unknown as CredentialEnvelope)).toEqual({
-      git_http_header: `Authorization: Bearer ${TOKEN}`,
+    expect(got.body).toMatchObject({
+      mode: 'proxy',
+      path: `${RUNNER_PATHS.git}/${repo.id}`,
+      header: expect.stringMatching(/^Authorization: Bearer \S+$/),
     });
-    // someone else's private key opens nothing
-    const other = crypto
-      .generateKeyPairSync('x25519')
-      .privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
-    expect(() => openFromServer(other, got.body as unknown as CredentialEnvelope)).toThrow();
     expect(JSON.stringify(got.body)).not.toContain(TOKEN);
-
-    const notInStep = await rpc(server, auth, 'fetchCredential', {
-      ...req,
-      secret_id: crypto.randomUUID(),
+    // the credential itself is no longer handed out for a repository
+    const old = await rpc(server, auth, 'fetchCredential', {
+      ...lease,
+      secret_id: repo.credential_ref!,
     });
-    expect([notInStep.status, notInStep.body.code]).toEqual([403, 'runner.credential_not_in_step']);
-    const wrongLease = await rpc(server, auth, 'fetchCredential', {
-      ...req,
+    expect([old.status, old.body.code]).toEqual([403, 'runner.credential_not_in_step']);
+
+    const notInStep = await rpc(server, auth, 'fetchGitAccess', {
+      ...lease,
+      repo_id: crypto.randomUUID(),
+    });
+    expect([notInStep.status, notInStep.body.code]).toEqual([403, 'runner.repo_not_in_step']);
+    const wrongLease = await rpc(server, auth, 'fetchGitAccess', {
+      ...lease,
+      repo_id: repo.id,
       lease_token: crypto.randomUUID(),
     });
     expect(wrongLease.status).toBe(409);
-    const deliveries = await su.query('select runner_id from secret_deliveries');
-    expect(deliveries.rows).toEqual([{ runner_id: reg.body.runner_id }]);
+    // nothing secret left the server
+    expect((await su.query('select runner_id from secret_deliveries')).rows).toEqual([]);
   });
   describe('环境账号与体检（P3b-3）', () => {
     const PASSWORD = 'env-pass-7c1e9a';
