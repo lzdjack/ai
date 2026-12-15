@@ -38,6 +38,7 @@ import {
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 import { dockerProvider } from './service/docker-provider.ts';
+import { k8sProvider } from './service/k8s-provider.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
 import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
@@ -123,7 +124,7 @@ if (role === 'sys' || role === 'all')
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
 const computers = computerSettings(c);
-if ((role === 'sys' || role === 'all') && computers.docker) {
+if ((role === 'sys' || role === 'all') && computers.provider) {
   // the egress proxy sits with the controller: the only place the secrets of server computers are opened
   const ca = await egressCa(sources!.masterKey);
   await startEgressProxy({
@@ -135,7 +136,10 @@ if ((role === 'sys' || role === 'all') && computers.docker) {
   });
   startEnvController({
     db,
-    provider: dockerProvider(computers.docker),
+    provider:
+      computers.provider.kind === 'docker'
+        ? dockerProvider(computers.provider.docker)
+        : k8sProvider(computers.provider.k8s),
     masterKey: sources!.masterKey,
     ca,
     settings: computers.controller,

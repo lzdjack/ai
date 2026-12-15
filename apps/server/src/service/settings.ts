@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '@cloudcraft/config';
+import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
 import type { DockerProviderSettings } from './docker-provider.ts';
+import type { K8sProviderSettings } from './k8s-provider.ts';
 import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
 import type { OpsSettings } from './ops-service.ts';
@@ -159,26 +161,42 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
 });
 
+/** 服务端电脑由谁提供：docker（单机）、k8s（客户的 K8s）；none 时只有成员自己的电脑 */
+export type ProviderSettings =
+  { kind: 'docker'; docker: DockerProviderSettings } | { kind: 'k8s'; k8s: K8sProviderSettings };
+
 /** 服务端电脑（CC_COMPUTER_*，docs/06 §16.8、§16.14）：提供方、槽位、规格、休眠和回收；provider 为 none 时只有成员自己的电脑 */
 export function computerSettings(c: Config): {
-  docker: DockerProviderSettings | null;
+  provider: ProviderSettings | null;
   controller: EnvControllerSettings;
   tools: ComputerToolSettings;
   egress: EgressProxySettings;
 } {
-  const docker =
+  const executorDir =
+    c.CC_COMPUTER_EXECUTOR_DIR ??
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  const provider: ProviderSettings | null =
     c.CC_COMPUTER_PROVIDER === 'docker'
-      ? {
-          runtime: c.CC_COMPUTER_DOCKER_RUNTIME,
-          executorDir:
-            c.CC_COMPUTER_EXECUTOR_DIR ??
-            path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..'),
-        }
-      : null;
+      ? { kind: 'docker', docker: { runtime: c.CC_COMPUTER_DOCKER_RUNTIME, executorDir } }
+      : c.CC_COMPUTER_PROVIDER === 'k8s'
+        ? {
+            kind: 'k8s',
+            k8s: {
+              runtime: c.CC_COMPUTER_K8S_RUNTIME,
+              runtimeClass: c.CC_COMPUTER_K8S_RUNTIME_CLASS ?? null,
+              namespace: c.CC_COMPUTER_K8S_NAMESPACE,
+              context: c.CC_COMPUTER_K8S_CONTEXT ?? null,
+              image: c.CC_COMPUTER_K8S_IMAGE ?? null,
+              diskGb: c.CC_COMPUTER_K8S_DISK_GB,
+              storageClass: c.CC_COMPUTER_K8S_STORAGE_CLASS ?? null,
+              executorDir,
+            },
+          }
+        : null;
   const light = { memoryMb: c.CC_COMPUTER_LIGHT_MEMORY_MB, cpus: 1 };
   const build = { memoryMb: c.CC_COMPUTER_BUILD_MEMORY_MB, cpus: 2 };
   return {
-    docker,
+    provider,
     controller: {
       ...ENV_CONTROLLER_DEFAULTS,
       gatewayUrl: c.CC_COMPUTER_GATEWAY_URL ?? `http://host.docker.internal:${c.CC_APP_PORT}`,
@@ -206,9 +224,7 @@ export function computerSettings(c: Config): {
     tools: {
       offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000,
       leaseMs: c.CC_COMPUTER_LEASE_SECONDS * 1000,
-      servers: docker
-        ? { provider: 'docker', isolation: docker.runtime === 'runsc' ? 'gvisor' : 'container' }
-        : null,
+      servers: provider && { provider: provider.kind, isolation: isolationOf(provider) },
     },
     egress: {
       host: c.CC_EGRESS_HOST,
@@ -216,4 +232,10 @@ export function computerSettings(c: Config): {
       extraCaPem: extraCaOf(c.CC_EGRESS_EXTRA_CA),
     },
   };
+}
+
+/** 这种提供方的电脑隔离到什么程度（记在电脑上，界面照着写） */
+export function isolationOf(p: ProviderSettings): ComputerIsolation {
+  if (p.kind === 'docker') return p.docker.runtime === 'runsc' ? 'gvisor' : 'container';
+  return p.k8s.runtime === 'gvisor' ? 'gvisor' : p.k8s.runtime === 'kata' ? 'microvm' : 'container';
 }

@@ -113,12 +113,26 @@ export const ConfigSchema = Type.Object({
   // 服务端电脑（06 §16.2 D4、D5，§16.8、§16.14，AC5-2）。谁来提供（none = 不开服务端电脑，只能用成员自己的）；
   // Docker 用哪个运行时（单机部署默认 gVisor，本机开发设 runc，成员之间隔离较弱）；电脑里的执行器从哪连网关（默认
   // 经 host.docker.internal 连本机的接口服务）、执行器代码在哪（开发时是仓库根，只读挂进电脑）
-  CC_COMPUTER_PROVIDER: Type.Union([Type.Literal('docker'), Type.Literal('none')], {
-    default: 'docker',
-  }),
+  CC_COMPUTER_PROVIDER: Type.Union(
+    [Type.Literal('docker'), Type.Literal('k8s'), Type.Literal('none')],
+    { default: 'docker' },
+  ),
   CC_COMPUTER_DOCKER_RUNTIME: Type.Union([Type.Literal('runsc'), Type.Literal('runc')], {
     default: 'runsc',
   }),
+  // 电脑跑在 K8s 上（客户自部署在 K8s，AC5-3）：哪个命名空间、kubeconfig 的哪个上下文（不填：集群里用 Pod 自己的
+  // 身份，否则用当前上下文）、哪个运行时（默认 gVisor；kata 要 KVM 节点；runc 只给本机开发）和它的 RuntimeClass 名字
+  // （不填和运行时同名）、电脑镜像（不填用本机 Docker 现建的代码沙箱镜像，只在本机开发时）、每台的盘多大、用哪种存储
+  CC_COMPUTER_K8S_NAMESPACE: Type.String({ minLength: 1, default: 'cloudcraft-computers' }),
+  CC_COMPUTER_K8S_CONTEXT: Type.Optional(Type.String({ minLength: 1 })),
+  CC_COMPUTER_K8S_RUNTIME: Type.Union(
+    [Type.Literal('gvisor'), Type.Literal('kata'), Type.Literal('runc')],
+    { default: 'gvisor' },
+  ),
+  CC_COMPUTER_K8S_RUNTIME_CLASS: Type.Optional(Type.String({ minLength: 1 })),
+  CC_COMPUTER_K8S_IMAGE: Type.Optional(Type.String({ minLength: 1 })),
+  CC_COMPUTER_K8S_DISK_GB: Type.Integer({ minimum: 1, default: 20 }),
+  CC_COMPUTER_K8S_STORAGE_CLASS: Type.Optional(Type.String({ minLength: 1 })),
   CC_COMPUTER_GATEWAY_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_COMPUTER_EXECUTOR_DIR: Type.Optional(Type.String()),
   // 出口代理（06 §16.2 D9，AC4d-3）：服务端电脑出网都经它，跑在 cc-sys 里。监听在哪；电脑的中继从哪连它（默认经

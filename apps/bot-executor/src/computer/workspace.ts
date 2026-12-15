@@ -98,7 +98,7 @@ export interface Workspace {
 }
 
 /** where the computer runs things: a member's computer (sandboxed or not) or a server computer */
-export type WorkspaceIsolation = 'sandbox' | 'host' | 'container' | 'gvisor';
+export type WorkspaceIsolation = 'sandbox' | 'host' | 'container' | 'gvisor' | 'microvm';
 
 export function computerWorkspace(o: {
   root: string;

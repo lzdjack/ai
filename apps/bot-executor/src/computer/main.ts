@@ -36,6 +36,7 @@ const Env = Type.Object({
       Type.Literal('host'),
       Type.Literal('container'),
       Type.Literal('gvisor'),
+      Type.Literal('microvm'),
     ]),
   ),
   /** a server computer: uid:gid every run and file is, and its HOME */

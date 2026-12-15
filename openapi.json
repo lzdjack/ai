@@ -14852,7 +14852,8 @@
               "host",
               "sandbox",
               "container",
-              "gvisor"
+              "gvisor",
+              "microvm"
             ],
             "type": "string"
           }
