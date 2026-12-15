@@ -87,6 +87,8 @@ export function computerBrowser(o: {
   /** a server computer: the browser runs as this user, through the egress proxy */
   runAs?: { uid: number; gid: number; home: string };
   runEnv?: Record<string, string>;
+  /** a member's computer in a sandbox: the egress outlet, so pages follow the AI network rules (AC5-4c) */
+  proxy?: string;
   limits?: BrowserLimits;
 }): ComputerBrowser {
   const limits = o.limits ?? BROWSER_LIMITS;
@@ -136,7 +138,7 @@ export function computerBrowser(o: {
       }
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (o.runAs) fs.chownSync(profile, o.runAs.uid, o.runAs.gid);
-    const proxy = o.runEnv?.HTTPS_PROXY;
+    const proxy = o.proxy ?? o.runEnv?.HTTPS_PROXY;
     const args = [
       '--headless=new',
       '--remote-debugging-port=0',
@@ -149,7 +151,7 @@ export function computerBrowser(o: {
       '--lang=zh-CN',
       // a server computer: the computer itself is the sandbox (a container or a VM with no user
       // namespaces for Chromium's own); everything goes through the egress proxy, which checks the
-      // sites' certificates itself and shows the browser its own
+      // sites' certificates itself and shows the browser its own (so does a member's sandbox, AC5-4c)
       ...(o.runAs ? ['--no-sandbox'] : []),
       ...(proxy
         ? [

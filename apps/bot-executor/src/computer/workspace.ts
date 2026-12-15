@@ -121,6 +121,11 @@ export function computerWorkspace(o: {
   runEnv?: Record<string, string>;
   /** more paths a sandboxed run never reads (the desktop client: its profile, its other identities) */
   denyRead?: string[];
+  /**
+   * a member's computer in a sandbox: the one port its runs may connect to, and what they get on top to go
+   * through it (AC5-4c); without it a sandboxed run reaches nothing
+   */
+  egress?: { port: number; runEnv(): Record<string, string> };
   limits?: ComputerLimits;
   browserLimits?: BrowserLimits;
 }): Workspace {
@@ -128,6 +133,9 @@ export function computerWorkspace(o: {
   const browser = computerBrowser({
     dir: o.dir,
     ...(o.runAs ? { runAs: o.runAs, runEnv: o.runEnv ?? {} } : {}),
+    ...(o.isolation === 'sandbox' && o.egress
+      ? { proxy: `http://127.0.0.1:${o.egress.port}` }
+      : {}),
     ...(o.browserLimits ? { limits: o.browserLimits } : {}),
   });
   const root = fs.realpathSync(o.root);
@@ -190,6 +198,7 @@ export function computerWorkspace(o: {
       XDG_CACHE_HOME: path.join(home, '.cache'),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_TERMINAL_PROMPT: '0',
+      ...o.egress?.runEnv(),
     };
   }
 
@@ -208,7 +217,8 @@ export function computerWorkspace(o: {
         own: [],
         writable: [root, runDir],
         readonly: [],
-        network: 'bridge',
+        // out only through the egress outlet, under the AI network rules (AC5-4c)
+        network: o.egress ? `localhost:${o.egress.port}` : 'none',
       });
       argv = ['sandbox-exec', '-p', profile, ...argv];
     }

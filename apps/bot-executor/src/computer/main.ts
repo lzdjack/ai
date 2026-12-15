@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Type } from 'typebox';
 import Value from 'typebox/value';
+import { openComputerEgress } from './egress.ts';
 import { loadOrEnroll } from './identity.ts';
 import { connectComputer } from './link.ts';
 import { computerWorkspace } from './workspace.ts';
@@ -28,7 +29,8 @@ const Env = Type.Object({
   /** the one-time code from 「连上我的电脑」; only for the first start (or to connect again) */
   CC_COMPUTER_CODE: Type.Optional(Type.String()),
   /**
-   * sandbox: each run in the system's sandbox, the member's keys and logins out of reach (macOS only).
+   * sandbox: each run in the system's sandbox, the member's keys and logins out of reach, out to the
+   * network only under the AI network rules (macOS only).
    * host: directly on this computer, with the member's own environment.
    */
   CC_COMPUTER_ISOLATION: Type.Optional(
@@ -74,10 +76,14 @@ if (env.CC_COMPUTER_CA_PEM && env.CC_COMPUTER_CA_FILE)
 const runEnv = env.CC_COMPUTER_RUN_ENV
   ? (JSON.parse(env.CC_COMPUTER_RUN_ENV) as Record<string, string>)
   : {};
+// a member's computer in a sandbox: its runs go out only through the gateway, under the AI network rules
+const egress =
+  isolation === 'sandbox' && !env.CC_COMPUTER_RUN_AS ? await openComputerEgress({ id }) : null;
 const workspace = computerWorkspace({
   root: env.CC_COMPUTER_ROOT,
   dir,
   isolation,
+  ...(egress ? { egress } : {}),
   ...(env.CC_COMPUTER_DENY_READ
     ? { denyRead: env.CC_COMPUTER_DENY_READ.split(',').filter(Boolean) }
     : {}),
@@ -95,6 +101,7 @@ const link = connectComputer({
   workspace,
   version: VERSION,
   isolation,
+  onWelcome: (w) => egress?.welcome(w.egress),
   onState: (s) => {
     console.log(`computer ${id.envId}: ${s}`);
     // started by the desktop client (登记本机): it shows the state
@@ -104,6 +111,7 @@ const link = connectComputer({
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.once(signal, () => {
     link.stop();
+    egress?.close();
     void workspace.close().finally(() => process.exit(0));
   });
 const why = await link.refused;
