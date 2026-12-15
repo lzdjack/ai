@@ -164,7 +164,8 @@ export async function injectAll(repo: DemoRepo, dir: string, bugs: Bug[]): Promi
  * 否则在本进程临时起一个（同一份数据目录），用完关掉。
  */
 export async function withSim<T>(c: Config, fn: (base: string) => Promise<T>): Promise<T> {
-  const running = `http://127.0.0.1:${c.CC_SIM_PORT}`;
+  // what an executor on another machine reaches too, when this machine's LAN address is set
+  const running = `http://${c.CC_LAN_HOST ?? '127.0.0.1'}:${c.CC_SIM_PORT}`;
   const alive = await fetch(`${running}/__sim/faults`, { signal: AbortSignal.timeout(1000) })
     .then((r) => r.ok)
     .catch(() => false);
