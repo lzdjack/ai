@@ -1378,7 +1378,256 @@ def m_pc_queue():
     return _mhome(pill, card)
 
 
+# ============ 板：AI 同事 · 任务页（AC6-7，对应 PC 任务详情、任务已停止） ============
+_STOPX = f'<b class="ok" style="background:var(--btn-danger-bg)">{I("x",10,3)}</b>'
+
+
+def _taskhead(title, tag, sub, steps, btns, info=True):
+    """任务页头：标题 + 状态标签、负责人一行、步骤、按钮；info：下面一条「来源 · 改动 · 验收检查」点开看任务信息。"""
+    strip = (f'<div class="row g8 f12 t2" style="margin-top:10px;height:36px;padding:0 12px;border-radius:12px;background:var(--fill)">{I("list",13)}<span class="ell grow">R-112 · 改了 3 个文件 · 验收检查 3 项</span><span class="t3 row g4">任务信息{I("chevr",12)}</span></div>' if info else "")
+    return f'''{nav("话题和任务", "任务")}
+<div class="pad" style="padding-top:2px">
+  <div class="row g8"><span class="grow ell" style="font-size:18px;font-weight:700">{title}</span>{tag}</div>
+  <div class="f12 t3" style="margin-top:4px"><span class="t2" style="font-weight:600">负责人 林某</span> · AI 同事代办 · {sub}</div>
+  <div class="row g8" style="margin-top:10px;font-size:12px;color:var(--text-2)">{steps}</div>
+  <div class="row g8" style="margin-top:10px">{btns}</div>
+  {strip}
+</div>'''
+
+
+_BRIEF = '<div class="flat2" style="padding:10px 12px"><div class="row g8"><b style="font-size:13px">任务单</b><span class="grow"></span><span class="f11 t3">按需求 R-112 · 14:08</span></div><div class="f13 t2" style="margin-top:4px;line-height:1.5">审批单列表加「导出全部」，按当前筛选导出成表格。在审批中心前端和服务端改。</div></div>'
+
+
+def _did(*rows):
+    return '<div class="flat2" style="padding:4px 12px;font-size:13px">' + "".join(
+        f'<div class="row g8" style="height:32px">{I(ic,14,st="color:var(--text-3)")}<b style="font-weight:600">{t}</b><span class="t3 f12 ell grow">{s}</span>{I("chevr",13,st="color:var(--text-3)")}</div>' for ic, t, s in rows) + '</div>'
+
+
+_EYE = f'<span class="chip glass">{I("eye",13)}看画面</span>'
+_STOPC = '<span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">停止</span>'
+
+
+def _task_run(info_on=False):
+    head = _taskhead("R-112 审批单加导出", '<span class="tg tg-t">进行中</span>', "最后活动 14:20 · 已跑 12 分钟",
+                     f'<span class="sp2">{_OK}看需求</span><span class="sp2">{_OK}定改法</span><span class="sp2" style="color:var(--ink-teal);font-weight:600">{_RUN}改代码</span><span class="sp2 t3">{_TODO}测</span><span class="sp2 t3">{_TODO}交付</span>',
+                     _EYE + _STOPC)
+    if info_on:
+        head = head.replace('border-radius:12px;background:var(--fill)">', 'border-radius:12px;background:var(--fill);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)">', 1)
+    return head + _feed(262, 104, f"""
+  {_BRIEF}
+  {_ailine("AI 同事 · 14:11")}
+  <div style="font-size:14.5px;line-height:1.6">服务端加一个导出接口，列表页加按钮，沿用现有的查看权限。</div>
+  {_did(("file", "看了 9 个文件", "列表、导出、权限"), ("code", "改了 3 个文件", "+86 −4 · 还没提交"))}
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">导出的列跟列表显示的一致就行</span><span class="f11 t3">插话 · AI 已读，从下一步开始照做</span></div>
+  {_ailine("AI 同事 · 正在做")}
+  <div class="row g6 f13 t2">{I("loader",13,2.4,st="color:var(--ink-teal)")}正在跑类型检查 · 40 秒</div>""") + _aicmp("插话，AI 会在下一步读到…")
+
+
+def m_task_run():
+    return phone(_task_run())
+
+
+def m_task_info():
+    def chk(t):
+        return f'<div class="ir" style="min-height:42px">{_TODO}<span class="f14">{t}</span></div>'
+    sheet = f'''<div class="scrim"></div><div class="sheet" style="max-height:640px">
+  <div class="grab"></div>
+  <div class="ttl" style="padding:2px 4px 2px">任务信息</div>
+  <div class="gh">来源<em>看需求 ›</em></div>
+  <div class="grp glass"><div class="ir" style="min-height:56px"><span class="ii" style="background:var(--btn-pri-bg)">{I("list",15)}</span><div class="col grow" style="gap:2px;min-width:0"><span style="font-weight:600">R-112 审批单加导出</span><span class="f12 t3 ell">需求 · 陈晨 提 · 审批中心</span></div></div></div>
+  <div class="gh">代码改动<em>看改动 ›</em></div>
+  <div class="grp glass">
+    <div class="ir" style="min-height:44px"><span class="ii" style="background:var(--fill);color:var(--text-2)">{I("code",14)}</span><span class="grow">审批中心 · 前端</span><em>2 个文件 · +41 −4</em></div>
+    <div class="ir" style="min-height:44px"><span class="ii" style="background:var(--fill);color:var(--text-2)">{I("code",14)}</span><span class="grow">审批中心 · 服务端</span><em>1 个文件 · +45 −0</em></div>
+  </div>
+  <div class="gh">验收检查<em style="color:var(--text-3)">还没开始</em></div>
+  <div class="grp glass">{chk("能导出当前筛选出的全部审批单")}{chk("导出的列和列表显示的一致")}{chk("没权限看的单不会出现在表格里")}</div>
+  <div class="f12 t3" style="padding:6px 6px 0">由系统来跑，不由 AI 自己说通过。</div>
+  <div class="gh">这个任务的电脑</div>
+  <div class="grp glass"><div class="ir" style="min-height:56px"><span class="ii" style="background:linear-gradient(160deg,#5AC8FA,#1F8FE0)">{I("monitor",15)}</span><div class="col grow" style="gap:2px"><span style="font-weight:600">开着 · AI 在用</span><span class="f12 t3">任务结束前改动都在</span></div><span class="chip" style="background:var(--fill)">{I("eye",13)}看画面</span></div></div>
+</div>'''
+    return phone(_task_run(True), sheet)
+
+
+def m_task_stopask():
+    def li(ic, c, t):
+        return f'<div class="row g10" style="padding:8px 4px;align-items:flex-start"><span style="display:flex;color:{c};margin-top:1px">{I(ic,16,2.2)}</span><span class="f14 t2" style="line-height:1.5">{t}</span></div>'
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="col" style="align-items:center;text-align:center;padding:6px 6px 4px">
+    <span style="width:52px;height:52px;border-radius:16px;background:color-mix(in srgb,var(--red) 13%,transparent);display:flex;align-items:center;justify-content:center"><span style="width:16px;height:16px;border-radius:4px;background:var(--btn-danger-bg)"></span></span>
+    <div class="ttl" style="margin-top:12px">停止这个任务？</div>
+    <div class="f13 t3" style="margin-top:4px">AI 正在跑类型检查，会马上停下</div>
+  </div>
+  <div class="grp glass" style="margin-top:12px;padding:4px 10px">
+    {li("check", "var(--ink-green)", "已经做了的不撤销，改动留在这个任务的电脑上")}
+    {li("alert", "var(--ink-orange)", "正在跑的命令会被打断，停之前做到哪会列出来")}
+    {li("history", "var(--text-3)", "停了以后可以「接着做」，也可以换个做法")}
+  </div>
+  <button class="bigbtn" style="margin-top:14px;background:var(--btn-danger-bg);color:#fff">停止任务</button>
+  <button class="bigbtn" style="margin-top:8px;background:var(--fill);color:var(--text)">继续跑</button>
+</div>'''
+    return phone(_task_run(), sheet)
+
+
+def m_task_stopped():
+    grp = lambda title, c, bg, rows: f'<div style="padding:8px 12px;border-radius:12px;background:{bg}"><div class="f12" style="color:{c};font-weight:700">{title}</div>' + "".join(f'<div class="row g8 f13" style="margin-top:5px;line-height:1.45">{I(ic,13,st="color:var(--text-3);flex:none")}<span class="grow">{t}</span><span class="f12 t3">{s}</span></div>' for ic, t, s in rows) + '</div>'
+    inner = _taskhead("R-112 审批单加导出", '<span class="tg tg-r">已停止</span>', "你在 14:29 停的 · 跑了 21 分钟",
+                      f'<span class="sp2">{_OK}看需求</span><span class="sp2">{_OK}定改法</span><span class="sp2" style="color:var(--ink-red);font-weight:600">{_STOPX}停在改代码</span><span class="sp2 t3">{_TODO}测</span><span class="sp2 t3">{_TODO}交付</span>',
+                      _EYE + f'<span class="chip" style="background:var(--btn-pri-bg);color:#fff">{I("play",12)}接着做</span>', info=False) + _feed(236, 104, f"""
+  {_did(("file", "看了 9 个文件", ""), ("code", "改了 4 个文件", "+98 −7 · 还没提交"))}
+  <div class="dcard" style="margin:0;padding:10px 14px;opacity:.6"><div class="row g8"><span class="grow" style="font-size:14px;font-weight:600;text-decoration:line-through">导出要不要带附件？</span><span class="tg tg-n">已作废</span></div><div class="f12 t3" style="margin-top:4px;line-height:1.5">你停止了任务，这个问题不用再回答。接着做时需要的话，AI 会重新问。</div></div>
+  <div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--red) 40%,transparent)">
+    <div class="row g8"><span style="width:20px;height:20px;border-radius:6px;background:var(--btn-danger-bg);display:flex;align-items:center;justify-content:center;flex:none"><span style="width:8px;height:8px;border-radius:2px;background:#fff"></span></span><span class="grow" style="font-size:15px;font-weight:700">停之前做到哪了</span><span class="f11 t3">14:29</span></div>
+    <div class="col g6" style="margin-top:10px">
+      {grp("已完成", "var(--ink-green)", "var(--fill)", [("code", "改了 4 个文件", "还没提交"), ("terminal", "类型检查", "通过")])}
+      {grp("没做", "var(--text-2)", "var(--fill)", [("terminal", "构建", "排在后面"), ("shield", "自己测、系统检查", "")])}
+      {grp("不确定", "var(--ink-orange)", "color-mix(in srgb,var(--orange) 11%,transparent)", [("terminal", "装依赖", "停时正在跑")])}
+    </div>
+    <div class="f12 t3" style="margin-top:8px;line-height:1.5">装依赖可能只装了一部分，接着做时先检查一遍。已经做了的不会撤销。</div>
+  </div>""") + _aicmp("说一句就接着做，或者换个做法…")
+    return phone(inner)
+
+
+# ============ 板：AI 同事 · 改代码结果卡（AC6-6 手机版） ============
+def _mev(n):
+    return f'<span class="f11" style="flex:none;padding:1px 6px;border-radius:6px;background:var(--fill);border:1px solid var(--hair);color:var(--text-2);font-weight:600">证据 {n}</span>'
+
+
+def _munver(t):
+    return f'<span class="row g4 f11" style="flex:none;padding:1px 6px;border-radius:6px;color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 13%,transparent);font-weight:700">{I("alert",10,2.6)}未核实 · {t}</span>'
+
+
+_VD = {"pass": ("g", "check", "通过"), "human": ("o", "help", "需人判断"), "fail": ("r", "x", "不通过")}
+
+
+def _mverdict(k):
+    c, ic, t = _VD[k]
+    return f'<span class="tg tg-{c} row g4">{I(ic,11,2.8)}系统判定 · {t}</span>'
+
+
+def _mchk(state, name, res, n, hl=False):
+    g = {"ok": _OK, "warn": '<b class="ok" style="background:var(--btn-warn-bg)">!</b>', "bad": f'<b class="ok" style="background:var(--btn-danger-bg)">{I("x",9,3)}</b>'}[state]
+    rs = {"warn": "color:var(--ink-orange);font-weight:600", "bad": "color:var(--ink-red);font-weight:600"}.get(state, "color:var(--text-3)")
+    ring = ";margin:0 -8px;padding:0 8px;border-radius:10px;background:color-mix(in srgb,var(--blue) 10%,transparent)" if hl else ""
+    return f'<div class="row g8" style="height:34px{ring}">{g}<span class="f13" style="font-weight:600;flex:none">{name}</span><span class="f12 ell grow" style="{rs}">{res}</span>{_mev(n)}</div>'
+
+
+def _msys(t):
+    return f'<div class="row g8"><span style="width:22px;height:22px;border-radius:7px;background:linear-gradient(160deg,#8E9AAF,#5B6478);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">{I("shield",12)}</span><span class="f12 t3">{t}</span></div>'
+
+
+_RHEAD = _taskhead("TK-20871 第 2 轮", '<span class="tg tg-o">在问你</span>', "这一轮做完了 · 31 分钟",
+                   f'<span class="sp2">{_OK}看问题</span><span class="sp2">{_OK}改代码</span><span class="sp2">{_OK}自测</span><span class="sp2">{_OK}系统检查</span><span class="sp2" style="color:var(--ink-orange);font-weight:600">{_ASK}你来判断</span>',
+                   _EYE, info=False)
+
+_RDOCK = f'''<div class="dock2 glass">
+  <div class="row g6 f12" style="padding:0 4px;color:var(--ink-orange);font-weight:600">{I("lock",12,2.4)}L2 · 改了受保护的文件，要在电脑上逐个文件审</div>
+  <div class="row g12"><button class="abtn a-red" style="flex:1;height:44px;justify-content:center;border-radius:14px">{I("undo",15)}打回</button><button class="abtn" style="flex:1.3;height:44px;justify-content:center;border-radius:14px;background:var(--fill);color:var(--ink-blue)">{I("monitor",15)}在电脑上提醒我</button></div>
+</div>'''
+
+
+def _rtop(hl=False):
+    """结果卡上半：判定、L 等级、受保护提示、检查和证据。"""
+    return f'''<div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 50%,transparent)">
+    <div class="row g8"><span style="width:22px;height:22px;border-radius:7px;background:linear-gradient(160deg,#8E9AAF,#5B6478);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">{I("shield",12)}</span><span class="grow" style="font-size:15px;font-weight:700">第 2 轮的结果</span><span class="f11 t3">14:52</span></div>
+    <div class="row g6" style="margin-top:8px">{_mverdict("human")}<span class="tg tg-r">L2</span><span class="grow"></span><span class="f11 t3 mono">a3f9c21</span></div>
+    <div style="margin-top:9px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 11%,transparent)"><div class="row g6 f12" style="color:var(--ink-orange);font-weight:700">{I("lock",12,2.4)}改了受保护的文件</div><div class="f12 t2" style="margin-top:3px;line-height:1.5">group-list.test.tsx 是原有测试，被改过，系统没法替你判通过</div></div>
+    <div class="f12 t3" style="margin-top:10px;font-weight:600">检查 · 7 项 · 在新开的验证环境里跑</div>
+    {_mchk("ok", "复现 · 改之前", "失败，原因对得上", 1)}
+    {_mchk("ok", "复现 · 改之后", "通过", 2)}
+    {_mchk("ok", "撤掉改动再跑", "又失败了", 3, hl)}
+    {_mchk("warn", "原有测试", "1 项被这次改过", 4)}
+    {_mchk("ok", "构建", "通过", 5)}
+    {_mchk("ok", "代码规范", "通过", 6)}
+    {_mchk("ok", "团队加的检查", "2 项通过", 7)}
+  </div>'''
+
+
+def _top_feed(top, bottom, body):
+    """从上往下排的内容区（结果卡要先看到判定），底部羽化表示可以往下滑。"""
+    return f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:{bottom}px;display:flex;flex-direction:column;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent);mask-image:linear-gradient(180deg,#000 88%,transparent)">{body}</div>'
+
+
+def m_result_top():
+    return phone(_RHEAD + _top_feed(236, 150, f'{_msys("系统 · 结果由系统给出，不由 AI 自己说")}{_rtop()}'), _RDOCK)
+
+
+def m_result_more():
+    say = lambda t, *c, w=False: f'<div style="line-height:1.55;font-size:13.5px"><span style="{"text-decoration:underline dotted color-mix(in srgb,var(--orange) 70%,transparent);text-underline-offset:4px" if w else ""}">{t}</span> {" ".join(c)}</div>'
+    fl = lambda n, d, p=False: f'<div class="row g8" style="height:30px">{I("lock" if p else "file",13,2.2 if p else None,st="color:var(--ink-orange)" if p else "color:var(--text-3)")}<span class="mono f12 ell grow" style="{"color:var(--ink-orange);font-weight:600" if p else ""}">{n}</span><span class="mono f12 t3">{d}</span></div>'
+    body = f'''<div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 50%,transparent)">
+    <div class="row g8 f12 t3" style="font-weight:600"><span class="grow">改了哪些文件 · 审批中心前端</span><span style="color:var(--ink-blue)">看改动 ›</span></div>
+    {fl("group-list.tsx", "+18 −6")}{fl("use-group-list.ts", "+9 −2")}{fl("group-list.test.tsx", "+2 −2", True)}
+    <div class="col g8" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--purple) 8%,transparent)">
+      <div class="row g6 f13" style="color:var(--ink-purple);font-weight:700">{I("spark",12)}AI 的说明</div>
+      <div class="f11 t3" style="margin-top:-4px">系统核对过每句话引用的证据，对不上的标「未核实」</div>
+      {say("根因：切换分组时，上一个分组的列表晚回来，把新分组的盖掉了。", _mev(1))}
+      {say("改法：请求带上分组编号，回来时不是当前分组就丢掉。", _mev(2), _mev(3))}
+      {say("原有测试固定等 500 毫秒，偶尔失败，顺手改成等列表出现。", _munver("没有引用证据"), w=True)}
+      {say("撤回、考勤的分组列表没有同样的问题。", _munver("证据不是这次提交的"), w=True)}
+    </div>
+    <div class="row g6 f12 t3" style="margin-top:10px;line-height:1.5;align-items:flex-start">{I("eye",12,st="flex:none;margin-top:2px")}二次审查提醒：测试换了等待方式，可能把偶发的卡顿藏起来 · 只提醒，不改判定</div>
+  </div>
+  <div class="flat2" style="padding:10px 12px"><div class="f12 t3" style="font-weight:600">接下来</div><div class="row g6 f13" style="margin-top:6px;flex-wrap:wrap"><b style="color:var(--ink-orange)">你来审核</b><span class="t3">›</span>合入<span class="t3">›</span>发测试<span class="t3">›</span>复测通过才算修好</div></div>'''
+    inner = f'''{nav("话题和任务", "任务")}
+<div class="pad" style="position:absolute;left:0;right:0;top:100px;bottom:150px;display:flex;flex-direction:column;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 26px,#000 92%,transparent);mask-image:linear-gradient(180deg,transparent 0,#000 26px,#000 92%,transparent)">
+  <div style="height:4px"></div>{body}</div>'''
+    return phone(inner, _RDOCK)
+
+
+def m_result_ev():
+    kv = lambda k, v: f'<div class="ir" style="min-height:44px;align-items:flex-start;padding-top:11px;padding-bottom:11px"><span class="t3" style="width:64px;flex:none;font-size:13.5px">{k}</span><span class="grow" style="font-size:13.5px;line-height:1.5">{v}</span></div>'
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="row g8" style="padding:2px 4px 4px">{_mev(3)}<span class="ttl grow">撤掉改动再跑</span>{_OK}</div>
+  <div class="f13 t2" style="padding:0 4px;line-height:1.55">把这次改的代码撤掉（测试文件不撤），复现检查应该重新失败。它失败了，说明是这次改动修好的。</div>
+  <div class="grp glass" style="margin-top:12px">
+    {kv("结果", '<b style="color:var(--ink-green)">又失败了 · 符合预期</b>')}
+    {kv("撤掉了", "group-list.tsx、use-group-list.ts")}
+    {kv("在哪跑", "新开的验证环境，没有任何账号，跑完就删")}
+    {kv("哪次提交", '<span class="mono">a3f9c21</span> · 14:49 · 用时 48 秒')}
+  </div>
+  <div class="mono" style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--fill);font-size:11.5px;line-height:1.7;color:var(--text-2)">✗ 切到第二个分组后列表应更新<br>&nbsp;&nbsp;期望：第二个分组的 12 人<br>&nbsp;&nbsp;实际：还是第一个分组的 8 人<br>1 失败 · 0 通过</div>
+  <button class="bigbtn" style="margin-top:12px;background:var(--fill);color:var(--text)">{I("terminal",15)}看完整输出</button>
+</div>'''
+    return phone(_RHEAD + _top_feed(236, 150, f'{_msys("系统 · 结果由系统给出，不由 AI 自己说")}{_rtop(True)}'), _RDOCK + sheet)
+
+
+def m_result_home():
+    def card(src, title, k, lv, checks, why, foot, ring):
+        return f'''<div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,{ring} 45%,transparent)">
+    <div class="row g6"><span class="sc sc-{src[0].lower()}">{src}</span><span class="grow ell" style="font-size:14.5px;font-weight:700">{title}</span></div>
+    <div class="row g6" style="margin-top:7px">{_mverdict(k)}<span class="tg tg-{"b" if lv == "L1" else "r"}">{lv}</span></div>
+    <div class="row g10 f12" style="margin-top:8px;flex-wrap:wrap;row-gap:5px">{checks}</div>
+    <div style="margin-top:8px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,var(--purple) 8%,transparent);line-height:1.7">{why}</div>
+    {foot}</div>'''
+    ck = lambda s, t: f'<span class="sp2" style="{"color:var(--ink-red);font-weight:600" if s == "bad" else "color:var(--text-2)"}">{_OK if s == "ok" else "<b class=ok style=background:var(--btn-danger-bg)>" + I("x",9,3) + "</b>"}{t}</span>'
+    spark = f'<span style="color:var(--ink-purple);display:inline-flex;vertical-align:-1px;margin-right:4px">{I("spark",12)}</span>'
+    c1 = card("Tita", "修 TK-20855 · 进度条切换周期不刷新", "pass", "L1",
+              ck("ok", "复现：改前失败，改后通过") + ck("ok", "撤掉改动又失败") + ck("ok", "其余 3 项"),
+              f'{spark}<span class="f13">切换周期后没重新取进度，改成切换时重新取。</span> {_mev(1)} {_mev(2)}',
+              f'<div class="row g8" style="margin-top:10px"><span class="chip" style="flex:1;height:40px;justify-content:center;background:var(--fill)">看结果</span><span class="chip" style="flex:1.4;height:40px;justify-content:center;background:var(--btn-pri-bg);color:#fff">去审核</span></div>', "var(--green)")
+    c2 = card("Jira", "修 TK-20833 · 导出按钮点了没反应", "fail", "L1",
+              ck("ok", "改前失败") + ck("bad", "改后还是失败") + ck("bad", "原有测试 2 项没过"),
+              f'{spark}<span class="f13" style="text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 60%,transparent);color:var(--text-2)">改好了，检查都通过了。</span> <span class="f11" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:6px;color:var(--ink-red);background:color-mix(in srgb,var(--red) 12%,transparent);font-weight:700">{I("x",10,2.8)}和检查结果对不上</span>',
+              f'<div class="row g6 f12" style="margin-top:9px;color:var(--ink-teal);font-weight:600">{I("loader",12,2.4)}照没过的检查自动再改 · 第 1 / 2 次</div><div class="row g8" style="margin-top:8px"><span class="chip" style="flex:1;height:40px;justify-content:center;background:var(--fill)">看没过的检查</span><span class="chip" style="flex:1;height:40px;justify-content:center;background:var(--fill)">停下交给我</span></div>', "var(--red)")
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass" style="color:var(--ink-blue)"><span class="dt" style="background:var(--blue)"></span>等你决定 3</span><span class="chip glass" style="color:var(--ink-teal)"><span class="dt" style="background:var(--teal)"></span>进行中 1</span><span class="chip glass" style="color:var(--text-2)">{I("monitor",13)}电脑休眠中</span></div>
+</div>
+{_feed(156, 104, f"""
+  {_msys("系统 · 13:58 · 修 TK-20855 做完了一轮")}
+  {c1}
+  {_msys("系统 · 15:07 · 修 TK-20833 做完了一轮")}
+  {c2}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
 BOARDS = {
+    "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
+    "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
@@ -1405,7 +1654,7 @@ def board(title, phones):
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board">{cols}</div>
+</head><body><div class="board"{' style="width:1880px;gap:44px"' if len(phones) == 4 else ''}>{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
