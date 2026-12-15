@@ -1,7 +1,8 @@
 // 电脑（docs/06 §16.8，AC5-1）：成员拿登记码、看和移除自己的电脑；执行器拿码登记，再从电脑上连到执行器网关。
 // 网关认设备钥匙签的证明，到点要再签一次；连上以后，这个进程持有到这台电脑的连接，别的进程（ai-worker）发来的
 // 命令经 runner-relay 转到这里，下发前核对调用确实认领在这台电脑上、令牌还有效。电脑被移除或重新登记
-// （COMPUTER_CHANGED）时连着的执行器立刻重新认一遍，认不出的断开。
+// （COMPUTER_CHANGED）时连着的执行器立刻重新认一遍，认不出的断开。看画面和接手（AC5-4）：主人取画面帧、接手、
+// 发操作、交还；人发来的命令下发前核对他是电脑主人、操作的是正接手着的人。
 import {
   COMPUTER_CLOSE,
   COMPUTER_PATHS,
@@ -13,6 +14,9 @@ import {
   ComputerList,
   ComputerRefresh,
   ComputerReplyPart,
+  ComputerView,
+  ComputerViewQuery,
+  ViewInput,
   type ComputerCommand,
   type ComputerReply,
   type ComputerWelcome,
@@ -37,6 +41,13 @@ import {
   proofHolds,
   removeMyComputer,
 } from '../service/computer-service.ts';
+import {
+  computerViewAllowed,
+  handBackComputer,
+  sendViewInput,
+  takeOverComputer,
+  viewComputer,
+} from '../service/computer-view.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { linkTarget, type RelayFrame } from '../service/runner-relay.ts';
 
@@ -85,6 +96,43 @@ export function computerRoutes(
     { schema: { params: One, response: { 204: Type.Null() } } },
     async (req, reply) => {
       await removeMyComputer(db, who(req), (req.params as Static<typeof One>).id);
+      return reply.code(204).send();
+    },
+  );
+  app.get(
+    `${B}/:id/view`,
+    { schema: { params: One, querystring: ComputerViewQuery, response: { 200: ComputerView } } },
+    async (req) =>
+      viewComputer(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        (req.query as ComputerViewQuery).after,
+      ),
+  );
+  app.post(
+    `${B}/:id/takeover`,
+    { schema: { params: One, response: { 200: ComputerView } } },
+    async (req) => takeOverComputer(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.post(
+    `${B}/:id/input`,
+    { schema: { params: One, body: ViewInput, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await sendViewInput(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        req.body as ViewInput,
+      );
+      return reply.code(204).send();
+    },
+  );
+  app.post(
+    `${B}/:id/handback`,
+    { schema: { params: One, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await handBackComputer(db, who(req), (req.params as Static<typeof One>).id);
       return reply.code(204).send();
     },
   );
@@ -144,7 +192,12 @@ export function computerRoutes(
       /** 一条命令：先核对出口认领，再下发、等它的回答 */
       const command = async (f: RelayFrame, signal: AbortSignal): Promise<RelayFrame> => {
         const head = f.head as unknown as ComputerFrameHead;
-        if (!(await computerCallAllowed(db, env!.id, head.claim)))
+        const allowed =
+          'viewer' in head
+            ? await computerViewAllowed(db, env!.id, head.viewer, head.method)
+            : !head.method.startsWith('view.') &&
+              (await computerCallAllowed(db, env!.id, head.claim));
+        if (!allowed)
           return {
             head: { error: { code: 'denied', message: 'this call may not use the computer' } },
             body: Buffer.alloc(0),

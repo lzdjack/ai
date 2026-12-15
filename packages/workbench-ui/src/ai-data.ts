@@ -14,9 +14,12 @@ import type {
   AiSessionList,
   AiSessionSummary,
   AiWsEvent,
+  ComputerList,
+  ComputerView,
   CreateAiConstraintRequest,
   CreateAiTopicRequest,
   UpdateAiConstraintRequest,
+  ViewInput,
 } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -33,6 +36,12 @@ export interface AiCalls {
   remember(body: CreateAiConstraintRequest): Promise<AiConstraint>;
   change(id: string, body: UpdateAiConstraintRequest): Promise<AiConstraint>;
   forget(id: string): Promise<unknown>;
+  /** 我的电脑（AC5-4）：看画面（比 after 新的一帧才回）、接手（再调一次是续上）、接手时的操作、交还 */
+  computers(): Promise<ComputerList>;
+  computerView(id: string, after?: number): Promise<ComputerView>;
+  takeOver(id: string): Promise<ComputerView>;
+  computerInput(id: string, input: ViewInput): Promise<unknown>;
+  handBack(id: string): Promise<unknown>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

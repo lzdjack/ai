@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/computer.dart' show computersProvider, myComputer;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime, ticketsProvider;
@@ -17,6 +18,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart';
+import 'ai_computer_parts.dart' show AicComputerChip;
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
 
@@ -121,11 +123,18 @@ class AiColleagueTab extends ConsumerWidget {
             ],
           ),
         ),
-        if (waiting > 0 && !first)
+        if (!first &&
+            main != null &&
+            (waiting > 0 || myComputer(ref.watch(computersProvider).value ?? const []) != null))
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-            child: Row(
-              children: [_Chip(text: l.mAicDecide(waiting), dot: c.blue, ink: c.inkBlue)],
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (waiting > 0) _Chip(text: l.mAicDecide(waiting), dot: c.blue, ink: c.inkBlue),
+                AicComputerChip(sessionId: main.id),
+              ],
             ),
           ),
         Expanded(

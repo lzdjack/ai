@@ -707,7 +707,8 @@ String? decidedNote(AiApprovalOutcome out, L l) {
   };
 }
 
-String _tool(L l, String name) => switch (name) {
+/// 「做了一步」的说法（PC ai-cards.tsx aic.tool.*）
+String aicToolLabel(L l, String name) => switch (name) {
   'find_tickets' => l.aicToolFindTickets,
   'read_ticket' => l.aicToolReadTicket,
   'list_releases' => l.aicToolListReleases,
@@ -719,6 +720,17 @@ String _tool(L l, String name) => switch (name) {
   'plugin_act' => l.aicToolPluginAct,
   'search_history' => l.aicToolSearchHistory,
   'start_topic' => l.aicToolStartTopic,
+  'computer_run' => l.aicToolComputerRun,
+  'computer_output' => l.aicToolComputerOutput,
+  'computer_stop' => l.aicToolComputerStop,
+  'computer_read_file' => l.aicToolComputerReadFile,
+  'computer_list_files' => l.aicToolComputerListFiles,
+  'computer_search' => l.aicToolComputerSearch,
+  'computer_write_file' => l.aicToolComputerWriteFile,
+  'computer_edit_file' => l.aicToolComputerEditFile,
+  'computer_browser_open' => l.aicToolComputerBrowserOpen,
+  'computer_browser_look' => l.aicToolComputerBrowserLook,
+  'computer_browser_act' => l.aicToolComputerBrowserAct,
   _ => l.aicToolOther,
 };
 
@@ -898,7 +910,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '${_tool(l, x.tool?.name ?? '')}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
+                  '${aicToolLabel(l, x.tool?.name ?? '')}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
                   style: small,
                 ),
               ),

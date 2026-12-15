@@ -2160,6 +2160,211 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/computers/{id}/handback": {
+      "post": {
+        "operationId": "postWorkspacesAiComputersByIdHandback",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers/{id}/input": {
+      "post": {
+        "operationId": "postWorkspacesAiComputersByIdInput",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers/{id}/takeover": {
+      "post": {
+        "operationId": "postWorkspacesAiComputersByIdTakeover",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers/{id}/view": {
+      "get": {
+        "operationId": "getWorkspacesAiComputersByIdView",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/constraints": {
       "get": {
         "operationId": "getWorkspacesAiConstraints",
@@ -14939,6 +15144,88 @@
           }
         }
       },
+      "ComputerView": {
+        "type": "object",
+        "required": [
+          "env_id",
+          "state",
+          "seq",
+          "image",
+          "url",
+          "title",
+          "ai_point",
+          "holder",
+          "takeover"
+        ],
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "starting",
+              "online",
+              "offline",
+              "suspended",
+              "removed"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "image": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "ai_point": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ViewBox"
+              }
+            ],
+            "nullable": true
+          },
+          "holder": {
+            "enum": [
+              "none",
+              "ai",
+              "human"
+            ],
+            "type": "string"
+          },
+          "takeover": {
+            "type": "object",
+            "required": [
+              "user_id",
+              "since",
+              "mine"
+            ],
+            "properties": {
+              "user_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "mine": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
       "ConfirmCard": {
         "type": "object",
         "required": [
@@ -20774,27 +21061,11 @@
                   "type": "number"
                 },
                 "box": {
-                  "type": "object",
-                  "required": [
-                    "x",
-                    "y",
-                    "w",
-                    "h"
-                  ],
-                  "properties": {
-                    "x": {
-                      "type": "number"
-                    },
-                    "y": {
-                      "type": "number"
-                    },
-                    "w": {
-                      "type": "number"
-                    },
-                    "h": {
-                      "type": "number"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ViewBox"
                     }
-                  },
+                  ],
                   "nullable": true
                 },
                 "errors": {
@@ -25268,6 +25539,69 @@
           "credential": {
             "type": "object",
             "additionalProperties": {}
+          }
+        }
+      },
+      "ViewBox": {
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          }
+        }
+      },
+      "ViewInput": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "click",
+              "wheel",
+              "key",
+              "text"
+            ],
+            "type": "string"
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "delta_y": {
+            "type": "number",
+            "minimum": -5000,
+            "maximum": 5000
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 2000
           }
         }
       },

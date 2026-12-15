@@ -40,7 +40,7 @@ export {
   type ProviderStreams,
   type SessionModels,
 } from './models.ts';
-export { arr, bool, int, map, num, obj, opt, str, unknown } from '@earendil-works/pi-schema';
+export { arr, bool, int, map, num, obj, oneOf, opt, str, unknown } from '@earendil-works/pi-schema';
 
 /** 工具参数的类型，跟着它的 `parameters` 走 */
 export type ToolArgs<P extends object> = Parameters<ToolRegistration<P>['execute']>[0];

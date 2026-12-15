@@ -1289,9 +1289,99 @@ def m_card_void():
 </div>'''
     return phone(bg, sheet)
 
+# ============ 板：AI 同事 · 电脑与看画面（AC5-4） ============
+def _mhome(pill, card, sheet=""):
+    """AI 同事主对话首屏，只留胶囊、一句话和任务卡；pill：第三个胶囊（电脑状态）。"""
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass" style="color:var(--ink-blue)"><span class="dt" style="background:var(--blue)"></span>等你决定 3</span><span class="chip glass" style="color:var(--ink-teal)"><span class="dt" style="background:var(--teal)"></span>进行中 1</span>{pill}</div>
+</div>
+{_feed(156, 104, f"""
+  <div class="row" style="justify-content:flex-end"><span class="ubub">TK-20855 用普通员工再测一次</span></div>
+  {card}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner, sheet)
+
+
+def _mtask(steps, foot):
+    return f'''<div class="dcard" style="margin:0;padding:12px 14px">
+    <div class="row g6"><span class="sc sc-j">Jira</span><span class="grow ell" style="font-size:14.5px;font-weight:700">复测 TK-20855 · 独立电脑</span><span class="tg tg-t">进行中</span></div>
+    <div class="row g8" style="margin-top:9px;font-size:12px;color:var(--text-2)">{steps}</div>
+    <div class="f12 t3" style="margin-top:9px"><span class="t2" style="font-weight:600">负责人 林某</span> · AI 同事代办</div>
+    {foot}</div>'''
+
+
+def _pcrow(icon_bg, title, sub, right=""):
+    return f'<div class="ir" style="min-height:58px"><span class="ii" style="background:linear-gradient(160deg,{icon_bg})">{I("monitor",15)}</span><div class="col grow" style="gap:2px;min-width:0"><span style="font-weight:600">{title}</span><span class="f12 t3 ell">{sub}</span></div>{right}</div>'
+
+
+def _pckv(k, v):
+    """电脑浮层里的一行说明：和上面标题文字、分隔线同一起点。"""
+    return f'<div class="ir" style="padding-left:51px;min-height:44px"><span class="t2">{k}</span><em>{v}</em></div>'
+
+
+def m_pc_sheet():
+    card = _mtask(f'<span class="sp2">{_OK}开电脑</span><span class="sp2">{_OK}登录</span><span class="sp2" style="color:var(--ink-teal);font-weight:600">{_RUN}复测</span><span class="sp2 t3">{_TODO}判定</span>', "")
+    pill = f'<span class="chip glass" style="color:var(--text-2);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)">{I("monitor",13)}电脑休眠中</span>'
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="ttl" style="padding:6px 4px 10px">电脑</div>
+  <div class="gh">我的电脑</div>
+  <div class="grp glass">
+    {_pcrow("#8E9AAF,#5B6478", "休眠中", "要开浏览器、跑命令时自动唤醒")}
+    {_pckv("上次用", "昨天 18:20 · 打开测试环境")}
+    {_pckv("登录状态", "保留 Tita、Jira")}
+  </div>
+  <div class="gh" style="margin-top:14px">任务用的电脑</div>
+  <div class="grp glass">
+    {_pcrow("#5AC8FA,#1F8FE0", "复测 TK-20855", "开着 · AI 在操作 · 6 分钟", f'<span class="chip" style="background:var(--fill)">{I("eye",13)}看画面</span>')}
+  </div>
+  <div class="f12 t3" style="text-align:center;margin-top:12px;line-height:1.55">手机上可以看画面；要接手操作，请到电脑上</div>
+</div>'''
+    return _mhome(pill, card, sheet)
+
+
+def m_pc_view():
+    site_row = lambda n, o, p: f'<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid #EEF0F3"><span style="width:18px;height:18px;border-radius:50%;background:#E8EEF9;color:#3B5BA9;font-size:9px;display:flex;align-items:center;justify-content:center;flex:none">{o}</span><span style="flex:1;font-size:10px;color:#1F2329;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{n}</span><span style="width:60px;height:4px;border-radius:2px;background:#EEF0F3;overflow:hidden;flex:none"><i style="display:block;height:100%;width:{p}%;background:#3B82F6"></i></span><span style="width:26px;text-align:right;font-size:10px;color:#1F2329">{p}%</span></div>'
+    site = f'''<div style="position:relative;background:#F5F6F8;font-family:-apple-system,'PingFang SC',sans-serif;height:100%">
+    <div style="display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;background:#fff;border-bottom:1px solid #EEF0F3"><span style="width:14px;height:14px;border-radius:4px;background:#3B82F6"></span><span style="font-size:11px;font-weight:600;color:#1F2329">审批 · 测试环境</span></div>
+    <div style="padding:10px">
+      <div style="display:flex;align-items:center"><span style="font-size:13px;font-weight:600;color:#1F2329;flex:1">目标进度</span><span style="display:inline-flex;padding:2px;border-radius:6px;background:#E9EBEF"><span style="padding:2px 7px;font-size:9.5px;color:#646A73">第一周期</span><span style="padding:2px 7px;font-size:9.5px;color:#1F2329;background:#fff;border-radius:4px">第二周期</span></span></div>
+      <div style="margin-top:8px;border-radius:8px;background:#fff;border:1px solid #EEF0F3;overflow:hidden">
+        <div style="padding:6px 10px;font-size:9.5px;color:#8F959E">目标</div>
+        {site_row("第二周期 · 审批平均时长降到 1 天", "周", 40)}{site_row("第二周期 · 撤回后重新提交不丢附件", "林", 85)}{site_row("第二周期 · 审批单导出带附件", "张", 10)}{site_row("第二周期 · 移动端审批占比到 60%", "王", 25)}
+      </div>
+    </div>
+    <span style="position:absolute;right:18px;top:44px;width:22px;height:22px;border-radius:50%;border:2px solid var(--teal);background:color-mix(in srgb,var(--teal) 22%,transparent)"></span></div>'''
+    inner = f'''{nav("主对话", "看画面", "")}
+<div class="pad" style="padding-top:2px">
+  <div class="row g8"><span class="grow ell" style="font-size:18px;font-weight:700">复测 TK-20855</span><span class="tg tg-t">AI 在操作</span></div>
+  <div class="f12 t3" style="margin-top:4px">这个任务的电脑 · 独立的电脑，不是你的电脑</div>
+  <div style="margin-top:12px;border-radius:16px;overflow:hidden;border:1px solid var(--stroke);background:var(--glass-2)">
+    <div class="row g6" style="height:30px;padding:0 10px;border-bottom:1px solid var(--hair)">{I("globe",12,st="color:var(--text-3)")}<span class="f11 t3 ell mono">test.demo-web.local/okr/progress?cycle=2</span></div>
+    <div style="height:236px">{site}</div>
+  </div>
+  <div class="row g6 f12 t3" style="margin-top:8px"><span class="dt" style="background:var(--green)"></span>实时画面<span class="grow"></span>{I("expand",12)}横过来看</div>
+  <div class="gh" style="margin-top:14px">AI 正在</div>
+  <div class="grp glass">
+    <div class="ir" style="min-height:50px">{_RUN}<div class="col grow" style="gap:2px"><span class="f14" style="font-weight:600">等进度条刷新</span><span class="f12 t3">第二个目标还是 85%，再等 10 秒</span></div><span class="f12 t3">第 3 / 4 步</span></div>
+  </div>
+  <div class="row g8" style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--fill);font-size:13px;color:var(--text-2)">{I("monitor",14)}<span class="grow">要自己动手，请到电脑上接手</span><span style="color:var(--ink-blue);font-weight:600">在电脑上提醒我</span></div>
+</div>'''
+    return phone(inner)
+
+
+def m_pc_queue():
+    card = _mtask(f'<span class="sp2" style="color:var(--text-2);font-weight:600">{_TODO}等电脑 · 排第 1</span><span class="sp2 t3">{_TODO}登录</span><span class="sp2 t3">{_TODO}复测</span>',
+                  f'<div class="row g6 f12 t2" style="margin-top:9px;padding:8px 10px;border-radius:10px;background:var(--fill)">{I("clock",13)}<span class="grow">同时开着的电脑满了，空出来自动开始</span></div>')
+    pill = f'<span class="chip glass" style="color:var(--text-2)"><span class="dt" style="background:var(--text-3)"></span>电脑排队中 · 第 1</span>'
+    return _mhome(pill, card)
+
+
 BOARDS = {
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
+    "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
     "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),

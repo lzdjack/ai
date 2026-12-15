@@ -1,12 +1,14 @@
 // 成员自己的电脑（06 §16.2 D4、§16.8 local-host，AC5-1），用真的执行器进程：拿一次性码登记、连到执行器网关，
 // AI 的工具经出口认领、网关核对后在电脑的工作目录里跑命令、读写文件。隔离工作区里读不到宿主的钥匙和这台电脑
 // 自己的身份；A 空间的人和调用碰不到 B 空间的电脑；执行器中途被杀、重启连回来，跑着的命令还在，同一个调用
-// 再来一次不会起第二个进程；电脑被移除，执行器立刻被断开、不再重连。
+// 再来一次不会起第二个进程；电脑被移除，执行器立刻被断开、不再重连。浏览器、看画面和接手（AC5-4）：AI 在电脑的
+// 浏览器里开网页、看、操作；主人看得到画面，接手时 AI 的工具停在那一步，交还后等着的操作不照原样做、让 AI 先重看。
 import { spawn, type ChildProcess } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ComputerDeviceCode, ComputerList } from '@cloudcraft/core-protocol';
+import type { ComputerDeviceCode, ComputerList, ComputerView } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { COMPUTER_TOOL_DEFAULTS, computerTools } from '../src/ai/computer-tools.ts';
@@ -24,6 +26,15 @@ import { claimOnly, newAiSession, type AiSession } from './ai/seed.ts';
 const REPO = path.resolve(import.meta.dirname, '../../..');
 const MAIN = path.join(REPO, 'apps/bot-executor/src/computer/main.ts');
 const SANDBOX = process.platform === 'darwin';
+/** 本机有浏览器才测浏览器（执行器按同样的地方找） */
+const HAS_BROWSER =
+  !!process.env.CC_BROWSER_EXECUTABLE ||
+  [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+  ].some((p) => fs.existsSync(p));
 
 let t: TestDb;
 let db: Db;
@@ -41,6 +52,19 @@ async function api(s: Space, method: string, url: string, as: Space = s) {
     method: method as 'GET',
     url: `/v1/workspaces/${s.workspaceId}/ai/computers${url}`,
     headers: { authorization: `Bearer ${signAccessToken(settings, as.userId)}` },
+  });
+  return {
+    status: r.statusCode,
+    body: r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {},
+  };
+}
+
+async function post(s: Space, url: string, payload?: object, as: Space = s) {
+  const r = await server.inject({
+    method: 'POST',
+    url: `/v1/workspaces/${s.workspaceId}/ai/computers${url}`,
+    headers: { authorization: `Bearer ${signAccessToken(settings, as.userId)}` },
+    ...(payload ? { payload } : {}),
   });
   return {
     status: r.statusCode,
@@ -186,6 +210,16 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const c of children) c.kill('SIGKILL');
+  // 执行器被杀时它开的浏览器还在：按它记下的进程号收掉
+  for (const name of ['a', 'b']) {
+    const pid = path.join(tmp, name, 'identity', 'browser.pid');
+    if (fs.existsSync(pid))
+      try {
+        process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGKILL');
+      } catch {
+        // gone
+      }
+  }
   await server?.close();
   await su?.end();
   await db?.close();
@@ -342,6 +376,74 @@ describe('成员自己的电脑', () => {
     expect(again).toContain('finished');
     expect(fs.readFileSync(marker, 'utf8')).toBe('started\n');
   }, 60_000);
+
+  it.skipIf(!HAS_BROWSER)(
+    '浏览器：AI 开网页、看、操作；主人看画面、接手时 AI 停下，交还后 AI 先重看再接着做',
+    async () => {
+      const site = http.createServer((_req, res) => {
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        res.end(
+          '<title>测试页</title><input id="q" aria-label="搜索" autofocus>' +
+            '<button onclick="document.title=\'点过了\'">提交</button>',
+        );
+      });
+      await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+      const url = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
+      try {
+        const env = (await stateOf(A))!.id;
+        // 没开过浏览器：看画面只有状态
+        const blank = (await api(A, 'GET', `/${env}/view`)).body as unknown as ComputerView;
+        expect(blank).toMatchObject({ state: 'online', seq: 0, image: '', holder: 'none' });
+
+        expect(text(await useA('computer_browser_open', { url }))).toContain('测试页');
+        const look = text(await useA('computer_browser_look', {}));
+        const ref = /button "提交" \[ref=(\w+)\]/.exec(look)?.[1];
+        expect(ref, look).toBeTruthy();
+
+        const seen = (await api(A, 'GET', `/${env}/view`)).body as unknown as ComputerView;
+        expect(seen.seq).toBeGreaterThan(0);
+        expect(seen.image.length).toBeGreaterThan(1000);
+        expect(seen).toMatchObject({ title: '测试页', holder: 'ai', takeover: null });
+        // 别的空间的人看不到、碰不到
+        expect((await api(A, 'GET', `/${env}/view`, B)).status).toBe(404);
+        expect((await post(A, `/${env}/takeover`, undefined, B)).status).toBe(404);
+        // 没接手不能操作
+        expect((await post(A, `/${env}/input`, { kind: 'text', text: 'x' })).status).toBe(409);
+
+        const took = await post(A, `/${env}/takeover`);
+        expect(took.status).toBe(200);
+        expect(took.body).toMatchObject({ holder: 'human', takeover: { mine: true } });
+
+        // 接手着：AI 点按钮的这一步停住
+        let settled = false;
+        const clicking = useA('computer_browser_act', { ref, action: 'click' }).then((r) => {
+          settled = true;
+          return text(r);
+        });
+        expect((await post(A, `/${env}/input`, { kind: 'text', text: '人填的' })).status).toBe(204);
+        await new Promise((r) => setTimeout(r, 3_000));
+        expect(settled).toBe(false);
+
+        expect((await post(A, `/${env}/handback`)).status).toBe(204);
+        const after = await clicking;
+        expect(after).toContain('handed it back');
+        // 等着的那一下没照原样点
+        const back = (await api(A, 'GET', `/${env}/view`)).body as unknown as ComputerView;
+        expect(back).toMatchObject({ title: '测试页', takeover: null });
+
+        // AI 重看：看得到人填的字，再点
+        const again = text(await useA('computer_browser_look', {}));
+        expect(again).toContain('人填的');
+        const ref2 = /button "提交" \[ref=(\w+)\]/.exec(again)![1];
+        expect(text(await useA('computer_browser_act', { ref: ref2, action: 'click' }))).toContain(
+          '点过了',
+        );
+      } finally {
+        site.close();
+      }
+    },
+    90_000,
+  );
 
   it('移除电脑：执行器立刻被断开、不再重连', async () => {
     const env = (await stateOf(A))!.id;

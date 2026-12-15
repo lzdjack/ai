@@ -160,6 +160,11 @@ export const COMPUTER_METHODS = [
   'fs.search',
   'fs.write',
   'fs.edit',
+  'browser.open',
+  'browser.snapshot',
+  'browser.act',
+  'view.frame',
+  'view.input',
 ] as const;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
 
@@ -171,6 +176,8 @@ export const COMPUTER_ERRORS = [
   'too_large',
   'bad_request',
   'failed',
+  /** 这台电脑上找不到能用的浏览器 */
+  'no_browser',
 ] as const;
 export type ComputerErrorCode = (typeof COMPUTER_ERRORS)[number];
 
@@ -241,3 +248,116 @@ export interface FsWriteResult {
   sha256: string;
   size: number;
 }
+
+// ---------- 浏览器、画面和接手（§16.8，AC5-4） ----------
+// 电脑里一个无头浏览器，执行器开、关它；AI 看无障碍快照、按编号操作。画面按帧取：拿上次那帧的序号来问，有新
+// 的才回（最多等一会儿）。有人接手时（`human_takeover` 租约）AI 的电脑工具停下等着，键盘鼠标由网关转给浏览器。
+
+/** 浏览器的视口；画面帧也是这个大小 */
+export const COMPUTER_VIEWPORT = { width: 1280, height: 800 } as const;
+
+export interface BrowserOpenParams {
+  call_id: string;
+  url: string;
+}
+export interface BrowserPage {
+  url: string;
+  title: string;
+  /** 主文档的 HTTP 状态；没打开成是 0 */
+  status: number;
+}
+export interface BrowserSnapshotResult {
+  url: string;
+  title: string;
+  /** 无障碍快照，元素带 `[ref=e12]` 这样的编号 */
+  snapshot: string;
+  /** 比上限长，后面截掉了 */
+  truncated: boolean;
+}
+export const BROWSER_ACTIONS = ['click', 'fill', 'select', 'press'] as const;
+export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
+export interface BrowserActParams {
+  call_id: string;
+  ref: string;
+  action: BrowserAction;
+  /** fill / select 的值，press 的键名（Enter、Tab…） */
+  value?: string;
+}
+export interface BrowserActResult {
+  url: string;
+  title: string;
+  /** 编号没找到（页面变了），要重新看一眼 */
+  missing?: boolean;
+}
+
+/** 视口里的一块，按视口宽高的比例（0～1） */
+export const ViewBox = Type.Object({
+  x: Type.Number(),
+  y: Type.Number(),
+  w: Type.Number(),
+  h: Type.Number(),
+});
+export type ViewBox = Static<typeof ViewBox>;
+
+export interface ViewFrameParams {
+  /** 上次拿到的帧序号；有比它新的才回 */
+  after?: number;
+  wait_ms?: number;
+}
+export interface ViewFrameResult {
+  /** 0：浏览器还没开 */
+  seq: number;
+  /** JPEG 的 base64；没开时是空串 */
+  image: string;
+  url: string;
+  title: string;
+  /** AI 刚操作过的地方（几秒内），画面上画一个圈 */
+  ai_point: ViewBox | null;
+  /** AI 最近半分钟里用过这个浏览器 */
+  ai_active: boolean;
+}
+
+export const VIEW_INPUT_KINDS = ['click', 'wheel', 'key', 'text'] as const;
+/** 接手的人在画面上的一下操作；坐标按视口宽高的比例 */
+export const ViewInput = Type.Object({
+  kind: Type.Enum(VIEW_INPUT_KINDS),
+  x: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  y: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  /** wheel：往下滚多少像素（负数往上） */
+  delta_y: Type.Optional(Type.Number({ minimum: -5000, maximum: 5000 })),
+  /** key：键名（Enter、Backspace、ArrowDown…）；text：打的字 */
+  key: Type.Optional(Type.String({ maxLength: 32 })),
+  text: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+export type ViewInput = Static<typeof ViewInput>;
+
+/** 看画面：这台电脑现在谁在操作 */
+export const COMPUTER_VIEW_HOLDERS = ['none', 'ai', 'human'] as const;
+export const ComputerView = Type.Object({
+  env_id: Type.String({ format: 'uuid' }),
+  state: Type.Enum(COMPUTER_STATES),
+  seq: Type.Integer({ minimum: 0 }),
+  image: Type.String(),
+  url: Type.String(),
+  title: Type.String(),
+  ai_point: Type.Union([ViewBox, Type.Null()]),
+  holder: Type.Enum(COMPUTER_VIEW_HOLDERS),
+  /** 有人接手：谁、从什么时候起；只有接手的人能操作 */
+  takeover: Type.Union([
+    Type.Object({
+      user_id: Type.String({ format: 'uuid' }),
+      since: Type.String({ format: 'date-time' }),
+      mine: Type.Boolean(),
+    }),
+    Type.Null(),
+  ]),
+});
+export type ComputerView = Static<typeof ComputerView>;
+
+export const ComputerViewQuery = Type.Object({
+  after: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type ComputerViewQuery = Static<typeof ComputerViewQuery>;
+
+/** 接手要定期再说一次（续租约），不说了到点自动交还；交还时要跟 AI 说的话照常发消息（插话） */
+export const COMPUTER_TAKEOVER_MS = 60_000;

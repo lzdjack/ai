@@ -3672,8 +3672,218 @@ def p_connectors():
     return set_left("连接器") + main + right
 
 
+# =====================================================================
+# AI 同事 · 看画面 · 你在操作（AC5-4）：从任务卡「看画面」打开这个任务的电脑，接手后 AI 停下、交还后接着做
+# =====================================================================
+def remote_site(mine=True):
+    """电脑里浏览器显示的测试环境页面。这是远端网页本身的样子，亮暗模式下都不变。mine：你在操作时画你的鼠标；AI 在操作时画 AI 刚点的位置。"""
+    def okr(name, owner, pct):
+        bar = "#3B82F6"
+        mark = ""
+        return f'''<div style="display:flex;align-items:center;gap:14px;padding:13px 18px;border-top:1px solid #EEF0F3">
+      <span style="width:26px;height:26px;border-radius:50%;background:#E8EEF9;color:#3B5BA9;font-size:12px;display:flex;align-items:center;justify-content:center;flex:none">{owner}</span>
+      <span style="flex:1;font-size:13px;color:#1F2329">{name}{mark}</span>
+      <span style="width:220px;height:6px;border-radius:3px;background:#EEF0F3;overflow:hidden;flex:none"><i style="display:block;height:100%;width:{pct}%;background:{bar};border-radius:3px"></i></span>
+      <span style="width:40px;text-align:right;font-size:13px;color:#1F2329;font-variant-numeric:tabular-nums">{pct}%</span></div>'''
+    cursor = '<svg width="20" height="22" viewBox="0 0 20 22" style="position:absolute;right:58px;top:84px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))"><path d="M2 1.5v16l4.3-4 2.8 6.4 2.6-1.2-2.8-6.2h6z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>'
+    if not mine:
+        cursor = '<span style="position:absolute;right:40px;top:90px;width:34px;height:34px;border-radius:50%;border:2.5px solid var(--teal);background:color-mix(in srgb,var(--teal) 22%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--teal) 14%,transparent)"></span>'
+    return f'''<div style="position:relative;flex:1;min-height:0;background:#F5F6F8;font-family:-apple-system,'PingFang SC',sans-serif;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:10px;height:46px;padding:0 18px;background:#fff;border-bottom:1px solid #EEF0F3">
+      <span style="width:22px;height:22px;border-radius:6px;background:#3B82F6"></span><span style="font-size:14px;font-weight:600;color:#1F2329">审批 · 测试环境</span>
+      <span style="flex:1"></span><span style="font-size:12px;color:#646A73">普通员工 · 周某</span><span style="width:26px;height:26px;border-radius:50%;background:#D7E3F7"></span></div>
+    <div style="padding:18px 22px">
+      <div style="display:flex;align-items:center;gap:12px"><span style="font-size:17px;font-weight:600;color:#1F2329">目标进度</span><span style="flex:1"></span>
+        <span style="display:inline-flex;padding:3px;border-radius:8px;background:#E9EBEF"><span style="padding:4px 14px;font-size:12px;color:#646A73">第一周期</span><span style="padding:4px 14px;font-size:12px;color:#1F2329;background:#fff;border-radius:6px;box-shadow:0 1px 2px rgba(0,0,0,.08)">第二周期</span></span></div>
+      <div style="margin-top:14px;border-radius:10px;background:#fff;border:1px solid #EEF0F3;overflow:hidden">
+        <div style="display:flex;gap:14px;padding:10px 18px;font-size:12px;color:#8F959E"><span style="flex:1;padding-left:40px">目标</span><span style="width:220px">进度</span><span style="width:40px"></span></div>
+        {okr("第二周期 · 审批平均时长降到 1 天", "周", 40)}
+        {okr("第二周期 · 撤回后重新提交不丢附件", "林", 85)}
+        {okr("第二周期 · 审批单导出带附件", "张", 10)}
+        {okr("第二周期 · 抄送人能看到审批意见", "赵", 60)}
+        {okr("第二周期 · 移动端审批占比到 60%", "王", 25)}
+      </div>
+    </div>{cursor}</div>'''
+
+
+def p_aiview(mine=True):
+    """AI 同事 · 看画面：画面窗盖在主对话上。mine=False：AI 在操作，你在旁边看，能接手；mine=True：你接手了，AI 停在当前一步，交还时可以跟 AI 说一句。"""
+    if mine:
+        bar = f'''<div class="row g10" style="padding:10px 14px;border-radius:14px;background:color-mix(in srgb,var(--blue) 10%,transparent);border:1px solid color-mix(in srgb,var(--blue) 28%,transparent)">
+        <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--btn-pri-bg)">{I("user",14)}</span>
+        <div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">你在操作这台电脑，AI 停在「浏览器复测」这一步</span><span class="f12 t3">键盘和鼠标都给了你。交还以前 AI 不会动这台电脑</span></div>
+      </div>'''
+        frame = "border:2px solid var(--blue);box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 16%,transparent)"
+        tag = '<span class="tag tg-b" style="height:20px">你在操作</span>'
+    else:
+        bar = f'''<div class="row g10" style="padding:10px 14px;border-radius:14px;background:color-mix(in srgb,var(--teal) 10%,transparent);border:1px solid color-mix(in srgb,var(--teal) 28%,transparent)">
+        <span class="aid" style="width:28px;height:28px;border-radius:8px">{I("spark",14)}</span>
+        <div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">AI 在操作：点「第二周期」，等进度条刷新</span><span class="f12 t3">你可以一直看着。要自己动手就点「接手」，AI 先停下，等你交还再接着做</span></div>
+        <button class="cc-btn cc-btn-pri">{I("user",14)}接手</button>
+      </div>'''
+        frame = "border:1px solid var(--stroke)"
+        tag = '<span class="tag tg-t" style="height:20px">AI 在操作</span>'
+
+    screen = f'''<div class="col grow" style="min-width:0;gap:10px">
+      {bar}
+      <div class="col grow" style="min-height:0;border-radius:14px;overflow:hidden;{frame};background:var(--glass-2)">
+        <div class="row g8" style="height:38px;padding:0 10px;border-bottom:1px solid var(--hair)">
+          {I("chevl",14,style="color:var(--text-3)")}{I("chevr",14,style="color:var(--text-3)")}{I("refresh",13,style="color:var(--text-2)")}
+          <div class="row g6 grow" style="height:26px;padding:0 10px;border-radius:8px;background:var(--well);border:1px solid var(--hair);min-width:0">{I("globe",12,style="color:var(--text-3)")}<span class="f12 t2 ell mono">test.demo-web.local/okr/progress?cycle=2</span></div>
+        </div>
+        {remote_site(mine)}
+      </div>
+      <div class="row g8 f12 t3"><span class="row g6"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span>实时画面</span><span>·</span><span>1 个标签页</span><span class="grow"></span><span class="row g4">{I("copy",12)}复制网址</span><span style="width:10px"></span><span class="row g4">{I("expand",12)}全屏</span></div>
+    </div>'''
+
+    if mine:
+        side = f'''<div class="col g12" style="width:300px;flex:none">
+      <div class="card" style="padding:12px 14px">
+        <div class="mini">AI 停在这里</div>
+        <div class="row g8">{ai_step("浏览器复测", "ask")}<span class="grow"></span><span class="f12 t3">第 3 / 4 步</span></div>
+        <div class="f12 t2" style="margin-top:8px;line-height:1.6">你接手前 AI 在做：点「第二周期」，等进度条刷新。等了 20 秒，第二个目标还是第一周期的 85%。</div>
+        <div class="kv2" style="margin-top:6px"><span class="t2">你接手</span><span class="f12 t3">14:33 · 已 2 分钟</span></div>
+        <div class="kv2"><span class="t2">登录的是</span><span class="f12 t3">普通员工 · 周某</span></div>
+      </div>
+      <div class="card col g10" style="padding:12px 14px">
+        <div class="mini" style="margin:0">交还给 AI</div>
+        <div style="height:96px;padding:10px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)"><span class="f13 t3" style="line-height:1.6">跟 AI 说一句你做了什么（可不填），比如：我刷新了一次，进度条还是旧的</span></div>
+        <button class="cc-btn cc-btn-pri" style="width:100%">{I("spark",14)}交还给 AI，接着做</button>
+        <span class="f12 t3" style="line-height:1.6">交还后 AI 先看一眼现在的画面，再从「浏览器复测」接着做。你这句话会写进任务的对话里。</span>
+      </div>
+      <span class="grow"></span>
+      <div class="row g8"><span class="f12 t3 grow">不想让 AI 接着做了</span><button class="cc-btn cc-btn-sm cc-btn-red">停止任务</button></div>
+    </div>'''
+    else:
+        def act(t, s, txt):
+            return f'<div class="row g10" style="align-items:flex-start;padding:7px 0"><span class="f12 t3 mono" style="width:40px;flex:none;padding-top:1px">{t}</span><div class="col" style="gap:3px;min-width:0">{ai_step(s[0], s[1])}<span class="f12 t2" style="line-height:1.5">{txt}</span></div></div>'
+        side = f'''<div class="col g12" style="width:300px;flex:none">
+      <div class="card" style="padding:12px 14px">
+        <div class="row g8"><div class="mini grow" style="margin:0">AI 最近几步</div><span class="f12 t3">第 3 / 4 步</span></div>
+        <div style="margin-top:6px">
+          {act("14:31", ("打开测试环境", "ok"), "用「普通员工 · 周某」登录，进到目标进度页")}
+          {act("14:32", ("切到第二周期", "ok"), "第一个目标的数已经刷新")}
+          {act("14:33", ("等进度条刷新", "run"), "第二个目标还是 85%，再等 10 秒，不变就截图记下来")}
+          {act("", ("对照修复前录像", "todo"), "")}
+        </div>
+      </div>
+      <div class="card" style="padding:12px 14px">
+        <div class="mini">这台电脑</div>
+        <div class="kv2"><span class="t2">登录的是</span><span class="f12 t3">普通员工 · 周某</span></div>
+        <div class="kv2"><span class="t2">开了多久</span><span class="f12 t3">6 分钟</span></div>
+        <div class="kv2"><span class="t2">任务做完</span><span class="f12 t3">自动关掉，截图留在证据里</span></div>
+      </div>
+      <span class="grow"></span>
+      <div class="row g8"><span class="f12 t3 grow">接手后 AI 停在当前这一步</span><button class="cc-btn cc-btn-sm cc-btn-red">停止任务</button></div>
+    </div>'''
+
+    overlay = f'''<!--OVERLAY--><div class="scrim"></div>
+  <div class="dlg col" style="left:50%;top:50%;width:1160px;height:740px;transform:translate(-50%,-50%);padding:18px 20px 18px">
+    <div class="row g10" style="padding-bottom:14px">
+      <span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(160deg,#5AC8FA,#1F8FE0)">{I("monitor",17)}</span>
+      <div class="col grow" style="gap:2px;min-width:0"><span class="row g8"><span class="f16 w7 ell">复测 TK-20855 · 这个任务的电脑</span>{tag}</span>
+        <span class="f12 t3 ell">独立的电脑，不是你的电脑 · 开着 · 登录状态和改动留到任务结束</span></div>
+      <span class="cc-close">{I("x",15,2.2)}</span>
+    </div>
+    <div class="row g16 grow" style="min-height:0;align-items:stretch">{screen}{side}</div>
+  </div>'''
+    return p_ai() + overlay
+
+
+# =====================================================================
+# AI 同事 · 我的电脑（AC5-4）：右栏「我的电脑」的几种状态，和桌面端「登记本机」
+# =====================================================================
+def my_pc_card(icon_bg, title, sub, rows=(), foot="", loader=False):
+    """右栏「我的电脑」卡。icon_bg：图标底色渐变；rows：(左, 右) 行；foot：卡片底部一行（按钮或提示）。"""
+    ic = I("loader", 16, 2.4) if loader else I("monitor", 16)
+    kv = "".join(f'<div class="kv2"{" style=\"margin-top:6px\"" if i == 0 else ""}><span class="t2">{k}</span><span class="f12 t3">{v}</span></div>' for i, (k, v) in enumerate(rows))
+    return f'''<div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,{icon_bg})">{ic}</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">{title}</span><span class="f12 t3">{sub}</span></div></div>
+  {kv}{foot}</div>'''
+
+
+GRAY_PC = "#8E9AAF,#5B6478"
+TEAL_PC = "#5AC8FA,#1F8FE0"
+
+
+def p_aicomputer():
+    """AI 同事 · 我的电脑：右栏卡片的六种状态（服务器上的电脑四种，本机两种），每块写什么时候出现。"""
+    css = p_empty()[1] + """
+.eb{grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr}
+.ep.pc{flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px}
+.ep.pc .card{width:290px}
+.ep.pc .why{width:290px;font-size:12.5px;line-height:1.65;color:var(--text-3)}
+"""
+    def tile(no, name, when, card, why):
+        return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass ep pc">{card}<div class="why">{why}</div></section></div>'
+
+    sep = '<div style="border-top:1px solid var(--hair);margin-top:8px"></div>'
+    t1 = tile(1, "休眠中", "没有任务用电脑", my_pc_card(GRAY_PC, "休眠中", "要开浏览器、跑命令时自动唤醒", [("上次用", "昨天 18:20 · 打开测试环境"), ("登录状态", "保留 Tita、Jira")]),
+              "休眠时文件和登录状态都留着，不占同时开着的名额。很久没用会先提醒你，再连同文件一起回收。")
+    t2 = tile(2, "正在唤醒", "AI 要用电脑", my_pc_card(TEAL_PC, "正在唤醒", "复测 TK-20855 要用 · 一般 20 秒内", [("上次用", "昨天 18:20 · 打开测试环境"), ("登录状态", "保留 Tita、Jira")], loader=True),
+              "任务卡上同时显示「正在打开电脑…」，开好后任务接着做，不用你点。")
+    t3 = tile(3, "开着", "AI 在用", my_pc_card(TEAL_PC, "开着 · AI 在用", "复测 TK-20855 · 浏览器复测",
+              [("开了多久", "6 分钟"), ("登录状态", "保留 Tita、Jira")],
+              f'<div class="row g8" style="margin-top:10px"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("user",13)}接手</button></div>'),
+              "「看画面」打开画面窗，只看不动；「接手」直接把键盘鼠标给你，AI 停在当前一步。没有任务用了会自动休眠。")
+    t4 = tile(4, "排队中", "同时开着的电脑满了", my_pc_card("#C7CBD4,#9298A6", "排队中 · 第 1", "空间里同时开着的个人电脑满了",
+              [("前面", "王某的电脑 · 还要用约 3 分钟"), ("在等的任务", "复测 TK-20855")],
+              f'{sep}<div class="f12 t3" style="padding-top:8px">空出来自动唤醒，任务接着做</div>'),
+              "同时开几台由管理员在「设置 → 执行器」里定，推荐默认 2 台。排着的任务 30 秒没人再要就不排了，任务卡上写原因。")
+    t5 = tile(5, "用的是你的本机", "桌面端登记过本机", my_pc_card("#34C759,#1E9E45", "这台 Mac · 在线", "在隔离的工作区里，不碰你自己的文件",
+              [("在用", "复测 TK-20855"), ("浏览器", "用你装的 Chrome，单独一份资料")],
+              f'<div class="row g8" style="margin-top:10px"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("settings",13)}设置</button></div>'),
+              "本机不休眠也不排队；桌面端关掉或电脑合上就算不在线，要用电脑的任务等它回来。")
+    t6 = tile(6, "还没登记本机", "只在桌面端出现", my_pc_card(GRAY_PC, "休眠中", "要开浏览器、跑命令时自动唤醒",
+              [("上次用", "昨天 18:20 · 打开测试环境")],
+              f'{sep}<div class="row g8" style="padding-top:8px"><span class="f12 t3 grow">也可以让 AI 用这台电脑</span><button class="cc-btn cc-btn-sm cc-btn-sec">{I("plus",13)}登记本机</button></div>'),
+              "网页版和手机上不出现这一行。点「登记本机」弹出说明，选好用法再登记。")
+    return (f'<div class="eb">{t1}{t2}{t3}{t4}{t5}{t6}</div>', css)
+
+
+def p_ailocal():
+    """AI 同事 · 登记本机：桌面端右栏点「登记本机」弹出，说明 AI 能在这台电脑上做什么，选隔离工作区或直接用这台电脑。"""
+    def opt(on, icon, title, sub, pts, tag=""):
+        ring = "border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 7%,transparent)" if on else "border:1px solid var(--stroke);background:var(--glass-2)"
+        dot = f'<span style="width:18px;height:18px;border-radius:50%;flex:none;{"background:var(--btn-pri-bg);box-shadow:inset 0 0 0 5px var(--btn-pri-bg),inset 0 0 0 9px #fff" if on else "border:1.5px solid var(--text-4,var(--text-3))"}"></span>'
+        li = "".join(f'<div class="row g6 f12 t2" style="align-items:flex-start;line-height:1.55"><span style="color:var(--text-3);display:flex;padding-top:2px">{I(i,12)}</span><span>{t}</span></div>' for i, t in pts)
+        return f'''<div class="col g8" style="padding:14px 16px;border-radius:16px;{ring}">
+      <div class="row g10">{dot}<span style="color:var(--text-2);display:flex">{I(icon,16)}</span><span class="f14 w7 grow">{title}</span>{tag}</div>
+      <span class="f12 t3" style="padding-left:28px">{sub}</span>
+      <div class="col g4" style="padding-left:28px;margin-top:2px">{li}</div></div>'''
+
+    def chk(ok, t, sub):
+        mark = CK() if ok else EMPTY_CK
+        return f'<div class="row g8" style="height:30px">{mark}<span class="f13 w6">{t}</span><span class="f12 t3 grow ell">{sub}</span></div>'
+
+    overlay = f'''<!--OVERLAY--><div class="scrim"></div>
+  <div class="dlg col" style="left:50%;top:50%;width:640px;transform:translate(-50%,-50%);padding:22px 24px 20px;gap:16px">
+    <div class="row g10">
+      <span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(160deg,#34C759,#1E9E45)">{I("monitor",17)}</span>
+      <div class="col grow" style="gap:2px"><span class="f16 w7">让 AI 用这台电脑</span><span class="f12 t3">登记后，AI 要开浏览器、跑命令时用这台 Mac，不再用服务器上的电脑</span></div>
+      <span class="cc-close">{I("x",15,2.2)}</span>
+    </div>
+    {opt(True, "shield", "隔离的工作区", "AI 在单独的目录里干活",
+         [("folder", "只能读写自己的工作目录，看不到你的文档、钥匙和浏览器资料"), ("globe", "出网照「AI 同事出网」的规则走，和服务器上的电脑一样"), ("eye", "浏览器用你装的 Chrome，单独一份资料，你能看画面、接手")],
+         '<span class="tag tg-g">推荐</span>')}
+    {opt(False, "alert", "直接用这台电脑", "AI 能碰到你自己的文件和登录状态",
+         [("lock", "每次要跑命令、改文件都先问你"), ("users", "空间管理员可以关掉这个选项")])}
+    <div class="card flat col" style="padding:8px 14px">
+      {chk(True, "工具齐了", "git、node、pnpm、rg")}
+      {chk(True, "找到浏览器", "Google Chrome")}
+      {chk(False, "连上服务器", "点「登记本机」后自动连，不用复制码")}
+    </div>
+    <div class="row g10"><span class="f12 t3 grow">随时可以在这里改用法，或者移除本机</span><button class="cc-btn cc-btn-sec">取消</button><button class="cc-btn cc-btn-pri">登记本机</button></div>
+  </div>'''
+    return p_ai() + overlay
+
+
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
+    "ai-view": ("AI 同事 · 看画面 · 你在操作", "ai", p_aiview()),
+    "ai-view-ai": ("AI 同事 · 看画面 · AI 在操作", "ai", p_aiview(mine=False)),
+    "ai-computer": ("AI 同事 · 我的电脑", None, p_aicomputer()),
+    "ai-local": ("AI 同事 · 登记本机", "ai", p_ailocal()),
     "ai-task": ("AI 同事 · 任务详情", "ai", p_aitask()),
     "ai-topic": ("AI 同事 · 话题", "ai", p_aitopic()),
     "ai-stop": ("AI 同事 · 任务已停止", "ai", p_aistop()),

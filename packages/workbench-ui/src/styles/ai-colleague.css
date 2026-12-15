@@ -840,3 +840,236 @@
   flex: none;
   min-width: 4.5em;
 }
+
+/* —— 我的电脑和看画面（定稿图 PC-AI同事-我的电脑、PC-AI同事-看画面-*；AC5-4） —— */
+.aic-pc-ic.is-gray {
+  background: linear-gradient(160deg, #8e9aaf, #5b6478);
+}
+.aic-pc-ic.is-teal {
+  background: linear-gradient(160deg, #5ac8fa, #1f8fe0);
+}
+.aic-pc-ic.is-queue {
+  background: linear-gradient(160deg, #c7cbd4, #9298a6);
+}
+.aic-pc-ic.is-green {
+  background: linear-gradient(160deg, #34c759, #1e9e45);
+}
+.aic-pc-kv {
+  margin-top: 6px;
+}
+.aic-pc-btns {
+  margin-top: 10px;
+}
+.aic-pc-btns .cc-btn {
+  flex: 1;
+}
+.aic-pc-foot {
+  border-top: 1px solid var(--hair);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.aic-view {
+  width: min(1160px, calc(100vw - 48px));
+  height: min(740px, calc(100vh - 48px));
+  padding: 18px 20px;
+}
+.aic-view-hd {
+  padding-bottom: 14px;
+}
+.aic-view-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.aic-view-body {
+  min-height: 0;
+  align-items: stretch;
+}
+.aic-view-main {
+  min-width: 0;
+}
+.aic-view-side {
+  width: 300px;
+  flex: none;
+}
+.aic-view-bar {
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+.aic-view-bar.is-me {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.aic-view-bar.is-ai {
+  background: color-mix(in srgb, var(--teal) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--teal) 28%, transparent);
+}
+.aic-view-bar-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.aic-view-bar-ic.is-me {
+  background: var(--btn-pri-bg);
+}
+.aic-view-err {
+  color: var(--ink-red);
+}
+.aic-view-screen {
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--stroke);
+  background: var(--glass-2);
+}
+.aic-view-screen.is-me {
+  border: 2px solid var(--blue);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 16%, transparent);
+}
+.aic-view-url {
+  height: 38px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+}
+.aic-view-addr {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  min-width: 0;
+  color: var(--text-3);
+}
+.aic-view-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+}
+.aic-view-shot {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 1280 / 800;
+}
+.aic-view-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.aic-view-screen.is-me .aic-view-shot img {
+  cursor: default;
+}
+.aic-view-ring {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--teal);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--teal) 22%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.aic-view-empty {
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.aic-view-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.aic-view-dot.is-on {
+  background: var(--green);
+}
+.aic-step.is-ok {
+  color: var(--ink-green);
+}
+.aic-step.is-run {
+  color: var(--ink-teal);
+}
+.aic-step.is-ask {
+  color: var(--ink-orange);
+}
+.aic-step.is-failed {
+  color: var(--ink-red);
+}
+.aic-step-ck {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+}
+.aic-step.is-ok .aic-step-ck {
+  background: var(--green);
+}
+.aic-step.is-run .aic-step-ck {
+  background: var(--btn-run-bg);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 22%, transparent);
+}
+.aic-step.is-ask .aic-step-ck {
+  background: var(--btn-warn-bg);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--orange) 22%, transparent);
+}
+.aic-step.is-failed .aic-step-ck {
+  background: var(--btn-danger-bg);
+}
+.aic-view-act {
+  align-items: flex-start;
+  padding: 7px 0;
+}
+.aic-view-time {
+  width: 40px;
+  flex: none;
+  padding-top: 1px;
+}
+.aic-view-mini0 {
+  margin: 0;
+}
+.aic-view-note {
+  height: 96px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+.aic-view-note:focus {
+  border-color: color-mix(in srgb, var(--blue) 50%, transparent);
+}
+.aic-view-wide {
+  width: 100%;
+}
+.aic-view-hint {
+  line-height: 1.6;
+}
+/* 接手时收键盘的输入框：看不见，但能拿到焦点和输入法 */
+.aic-view-keys {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  resize: none;
+  pointer-events: none;
+}

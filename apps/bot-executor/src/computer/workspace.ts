@@ -13,6 +13,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  BrowserActParams,
+  BrowserOpenParams,
+  ViewFrameParams,
+  ViewInput,
   ComputerErrorCode,
   ComputerMethod,
   FsEditParams,
@@ -27,6 +31,7 @@ import type {
   ProcessStartParams,
   ProcessStartResult,
 } from '@cloudcraft/core-protocol/computer';
+import { computerBrowser, type BrowserLimits } from './browser.ts';
 import { BASE_ENV, HOME_SECRETS, KEEP_ENV, seatbeltProfile } from '../sandbox/process.ts';
 
 // no parameter properties here: in a server computer this runs from source with Node's type stripping
@@ -93,6 +98,8 @@ interface CallRecord {
 
 export interface Workspace {
   handle(method: ComputerMethod, params: Record<string, unknown>): Promise<unknown>;
+  /** closes the browser, if one is open */
+  close(): Promise<void>;
   /** forgets finished runs and call records past keepMs, all but the newest keepCount */
   prune(): void;
 }
@@ -113,8 +120,14 @@ export function computerWorkspace(o: {
   /** a server computer: on top of every run's environment (egress proxy, its CA, secret placeholders) */
   runEnv?: Record<string, string>;
   limits?: ComputerLimits;
+  browserLimits?: BrowserLimits;
 }): Workspace {
   const limits = o.limits ?? COMPUTER_LIMITS;
+  const browser = computerBrowser({
+    dir: o.dir,
+    ...(o.runAs ? { runAs: o.runAs, runEnv: o.runEnv ?? {} } : {}),
+    ...(o.browserLimits ? { limits: o.browserLimits } : {}),
+  });
   const root = fs.realpathSync(o.root);
   const runs = path.join(o.dir, 'runs');
   const calls = path.join(o.dir, 'calls');
@@ -405,9 +418,37 @@ export function computerWorkspace(o: {
     return recorded(p.call_id, file, Buffer.from(next), () => {});
   }
 
+  /**
+   * A browser command that changes something, once per call id: done again with the same id (the
+   * server sends it again after the connection broke) it answers what it answered the first time
+   */
+  async function once<T>(callId: string, fn: () => Promise<T>): Promise<T> {
+    const rec = path.join(calls, `${keyOf(callId)}.browser.json`);
+    const known = readJson<{ result: T }>(rec);
+    if (known) return known.result;
+    const result = await fn();
+    put(rec, { result });
+    return result;
+  }
+
   return {
+    close: () => browser.close(),
     async handle(method, params) {
       switch (method) {
+        case 'browser.open': {
+          const p = params as unknown as BrowserOpenParams;
+          return once(p.call_id, () => browser.open(p));
+        }
+        case 'browser.snapshot':
+          return browser.snapshot();
+        case 'browser.act': {
+          const p = params as unknown as BrowserActParams;
+          return once(p.call_id, () => browser.act(p));
+        }
+        case 'view.frame':
+          return browser.frame(params as ViewFrameParams);
+        case 'view.input':
+          return browser.input(params as unknown as ViewInput);
         case 'process.start':
           return start(params as unknown as ProcessStartParams);
         case 'process.read':
