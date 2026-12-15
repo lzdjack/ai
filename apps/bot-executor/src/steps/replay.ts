@@ -19,6 +19,7 @@ import {
   type SignInAccount,
 } from '@cloudcraft/browser-sandbox';
 import {
+  type AcceptanceHandover,
   type BotEnvAccount,
   EVIDENCE_TYPES,
   RECORDING_NAMES,
@@ -152,12 +153,72 @@ const CHECK_OF: Record<string, string> = {
   'head-tests': 'tests',
   'head-ratchet': 'ratchet',
   'reverse-repro': 'repro_fails_reversed',
+  'base-accept': 'acceptance_fails_before',
+  'head-accept': 'acceptance_passes_after',
+  'reverse-accept': 'acceptance_fails_reversed',
 };
 
 /** A run's tag: when (base, head, reverse: the fix taken back out), what, and the repo. */
 const TAG = /^((?:base|head|reverse)-[a-z]+)-(.+)$/;
-/** the runs that must fail: the repro before the fix, and again once the fix is taken back out */
-const mustFail = (tag: string) => tag.startsWith('base-repro-') || tag.startsWith('reverse-repro-');
+/**
+ * the runs that must fail: the repro and the acceptance check before the fix, and again once the fix
+ * is taken back out
+ */
+const mustFail = (tag: string) => /^(base|reverse)-(repro|accept)-/.test(tag);
+/**
+ * Verdicts that say the acceptance check itself does not hold, not the fix (06 §16.12 第 3 步): it
+ * does not fail on the base for the reason it gives, or passes with the fix taken out. A person
+ * decides; the round does not go back to the AI for them.
+ */
+const CHECK_DOUBTS = ['acceptance_fails_before', 'acceptance_fails_reversed'];
+
+/**
+ * The acceptance check written blind for the ticket, fetched next to the fix: its files per repo, or
+ * what is wrong with it. Its commit may add test files named in it and nothing else.
+ */
+async function acceptanceFiles(
+  o: ReplayOptions,
+  step: StepAssignment,
+  ws: Workspace,
+  a: AcceptanceHandover,
+  changes: RepoChange[],
+  signal: AbortSignal,
+): Promise<{ files: Map<string, string[]>; wrong: string[] }> {
+  const want = new Map<string, string[]>();
+  for (const p of a.tests) {
+    const [repo, ...rest] = p.split('/');
+    want.set(repo!, [...(want.get(repo!) ?? []), rest.join('/')]);
+  }
+  const files = new Map<string, string[]>();
+  const wrong: string[] = [];
+  for (const [repo, names] of want) {
+    const c = changes.find((x) => x.repo === repo);
+    const sha = a.heads[repo];
+    const spec = ws.repos.find((r) => r.name === repo);
+    // a repo the fix did not change: the check cannot pass after it
+    if (!c || !sha || !spec) continue;
+    const dir = path.join(ws.workDir, repo);
+    await git(dir, ['fetch', '-q', 'origin', a.branch], {
+      ...(await o.gitAuth(step, spec)),
+      signal,
+    });
+    try {
+      const from = (await git(dir, ['merge-base', c.base_sha, sha])).trim();
+      const lines = (await git(dir, ['diff', '--name-status', '--no-renames', from, sha]))
+        .split('\n')
+        .filter(Boolean);
+      for (const l of lines) {
+        const [st, f] = l.split('\t');
+        if (st !== 'A' || !names.includes(f!) || !isTest(f!)) wrong.push(`${st} ${repo}/${f}`);
+      }
+      for (const f of names) if (!lines.includes(`A\t${f}`)) wrong.push(`missing ${repo}/${f}`);
+    } catch {
+      wrong.push(`missing ${repo}@${sha}`);
+    }
+    files.set(repo, names);
+  }
+  return { files: wrong.length ? new Map() : files, wrong };
+}
 
 /** What did not hold, as the reviewer reads it: the check, its repo and what its log says first. */
 function failedChecks(bad: string[], log: StepLogSection[], page: string | null): FailedCheck[] {
@@ -293,6 +354,33 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const missing = [...repro.keys()].filter((r) => !spec.get(r)?.test_command);
     if (missing.length) return fail(`no test command for ${missing.join(', ')}`);
 
+    // the acceptance check written blind for the ticket (06 §16.12 第 2 步): laid over the base, the
+    // fix and the fix taken back out
+    const acceptance = (step.config as { acceptance?: AcceptanceHandover }).acceptance;
+    let accept = new Map<string, string[]>();
+    let acceptWrong: string[] = [];
+    if (acceptance) {
+      try {
+        ({ files: accept, wrong: acceptWrong } = await acceptanceFiles(
+          o,
+          step,
+          ws,
+          acceptance,
+          changes,
+          signal,
+        ));
+      } catch (e) {
+        return fail(
+          `the acceptance check could not be fetched: ${(e as Error).message}`,
+          {},
+          [],
+          true,
+        );
+      }
+      for (const r of accept.keys())
+        if (!spec.get(r)?.test_command) return fail(`no test command for ${r}`);
+    }
+
     // fingerprints of what decides the verdict, taken from the fix commit
     const digests: Record<string, string> = {};
     for (const c of changes) {
@@ -311,6 +399,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
       `grep -q AssertionError "\${TMPDIR:-/tmp}/${tag}.log" && echo "ASSERT ${tag}"; ` +
       `tail -c ${TAIL} "\${TMPDIR:-/tmp}/${tag}.log" | sed 's/^/LOG ${tag} /'; ` +
       `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/${tag}.log" >"$${OUT.env}/logs/${tag}.log"`;
+    const acceptRun = (when: string, repo: string) =>
+      `${run(`${when}-accept-${repo}`, repo, `${spec.get(repo)!.test_command} ${accept.get(repo)!.map(sh).join(' ')}`)}; ` +
+      `grep -qF -- ${sh(acceptance!.expected)} "\${TMPDIR:-/tmp}/${when}-accept-${repo}.log" && echo "EXPECT ${when}-accept-${repo}"`;
+    /** the acceptance check's files, from its own commit, over what is checked out */
+    const layAccept = (repo: string) =>
+      `git checkout -q ${acceptance!.heads[repo]} -- ${accept.get(repo)!.map(sh).join(' ')}`;
     // a browser repro needs the repo's build output at base and at the fix, copied out
     const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -332,8 +426,8 @@ export function replayStep(o: ReplayOptions): StepHandler {
       );
     // the fix's own code in each repo with a repro: what is not a test, a test config or a repro test
     const reversible = changes.flatMap((c) => {
-      const own = repro.get(c.repo);
-      const files = own
+      const own = [...(repro.get(c.repo) ?? []), ...(accept.get(c.repo) ?? [])];
+      const files = own.length
         ? c.files
             .map((f) => f.slice(2))
             .filter((f) => !isTest(f) && !isTestConfig(f) && !own.includes(f))
@@ -355,6 +449,10 @@ export function replayStep(o: ReplayOptions): StepHandler {
           }`,
       ),
       ...reproRuns('base'),
+      ...[...accept.keys()].map(
+        (repo) =>
+          `cd "$${WORK.env}"/${sh(repo)} && ${layAccept(repo)} && ${acceptRun('base', repo)}`,
+      ),
       // the base build is of the base code alone, without the repro tests
       ...(browser
         ? [
@@ -379,13 +477,32 @@ export function replayStep(o: ReplayOptions): StepHandler {
             : []),
         ];
       }),
-      // reverse (06 §16.12 第 5 步): the fix's code taken back out, its tests kept, the repro must fail
-      // again; a fix that only touched tests has nothing to take out
+      // the acceptance check on the fix, after its own tests ran without it
+      ...[...accept.keys()].map(
+        (repo) =>
+          `cd "$${WORK.env}"/${sh(repo)} && ${layAccept(repo)} && ${acceptRun('head', repo)}`,
+      ),
+      // reverse (06 §16.12 第 5 步): the fix's code taken back out, its tests kept, the repro and the
+      // acceptance check must fail again; a fix that only touched tests has nothing to take out
       ...reversible.map(
         ([c, files]) =>
           `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${c.head_sha} && ` +
           `if git diff --binary ${c.base_sha} ${c.head_sha} -- ${files.map(sh).join(' ')} | git apply -R; then ` +
-          `${run(`reverse-repro-${c.repo}`, c.repo, `${spec.get(c.repo)!.test_command} ${repro.get(c.repo)!.map(sh).join(' ')}`)}; fi`,
+          [
+            ...(repro.has(c.repo)
+              ? [
+                  run(
+                    `reverse-repro-${c.repo}`,
+                    c.repo,
+                    `${spec.get(c.repo)!.test_command} ${repro.get(c.repo)!.map(sh).join(' ')}`,
+                  ),
+                ]
+              : []),
+            ...(accept.has(c.repo)
+              ? [`${layAccept(c.repo)} && ${acceptRun('reverse', c.repo)}`]
+              : []),
+          ].join('; ') +
+          '; fi',
       ),
       // leave the work tree on the branch again, without what a build wrote
       ...changes.map(
@@ -407,12 +524,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
 
     const results: Record<string, number> = {};
     const asserted: string[] = [];
+    /** the acceptance runs whose log says what the check said it would */
+    const expected: string[] = [];
     const logs: Record<string, string> = {};
     for (const l of r.output.split('\n')) {
       const m = /^RESULT (\S+) (\d+)$/.exec(l);
       if (m) results[m[1]!] = Number(m[2]);
       const a = /^ASSERT (\S+)$/.exec(l);
       if (a) asserted.push(a[1]!);
+      const x = /^EXPECT (\S+)$/.exec(l);
+      if (x) expected.push(x[1]!);
       const g = /^LOG (\S+) (.*)$/.exec(l);
       if (g) logs[g[1]!] = `${logs[g[1]!] ?? ''}${g[2]}\n`;
     }
@@ -501,8 +622,31 @@ export function replayStep(o: ReplayOptions): StepHandler {
             repro_passes_after: repos.every((x) => passes(`head-repro-${x}`)),
           }
         : {}),
-      ...(reversible.length
-        ? { repro_fails_reversed: reversible.every(([c]) => fails(`reverse-repro-${c.repo}`)) }
+      ...(reversible.some(([c]) => repro.has(c.repo))
+        ? {
+            repro_fails_reversed: reversible
+              .filter(([c]) => repro.has(c.repo))
+              .every(([c]) => fails(`reverse-repro-${c.repo}`)),
+          }
+        : {}),
+      // before: it fails on an assertion, saying what it said it would; after: it passes in every
+      // repo it checks, those the fix did not change included
+      ...(acceptance && !acceptWrong.length
+        ? {
+            acceptance_fails_before: [...accept.keys()].every((x) =>
+              [asserted, expected].every((l) => l.includes(`base-accept-${x}`)),
+            ),
+            acceptance_passes_after: Object.keys(acceptance.heads).every((x) =>
+              passes(`head-accept-${x}`),
+            ),
+            ...(reversible.some(([c]) => accept.has(c.repo))
+              ? {
+                  acceptance_fails_reversed: reversible
+                    .filter(([c]) => accept.has(c.repo))
+                    .every(([c]) => fails(`reverse-accept-${c.repo}`)),
+                }
+              : {}),
+          }
         : {}),
       ...(browser
         ? {
@@ -519,7 +663,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
       ...general('tests', tests),
       ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
     };
-    const ok = r.exitCode !== null && Object.values(verdict).every(Boolean);
+    // an acceptance check that does not fail before says nothing about the fix either
+    const doubts =
+      verdict.acceptance_fails_before === false
+        ? [...CHECK_DOUBTS, 'acceptance_passes_after']
+        : CHECK_DOUBTS;
+    const ok =
+      r.exitCode !== null && Object.entries(verdict).every(([k, v]) => v || doubts.includes(k));
     let notHeld: FailedCheck[] = [];
     const output: Record<string, unknown> = {
       network: 'none',
@@ -537,6 +687,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
         : {}),
       // a repro that fails before the fix only because it does not compile proves little
       repro_failed_on_assertion: repos.filter((x) => asserted.includes(`base-repro-${x}`)),
+      ...(acceptance
+        ? {
+            acceptance_id: acceptance.id,
+            ...(acceptWrong.length ? { acceptance_wrong: acceptWrong.slice(0, 50) } : {}),
+          }
+        : {}),
       digests,
       ms: r.ms,
     };
@@ -555,6 +711,9 @@ export function replayStep(o: ReplayOptions): StepHandler {
           text,
         );
       }),
+      ...(acceptWrong.length
+        ? [textSection({ kind: 'accept-guard', ok: false }, acceptWrong.join('\n'))]
+        : []),
       ...(ratchet?.log ?? []),
       ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
       // what stopped the run itself: a time limit, a git error
@@ -573,7 +732,17 @@ export function replayStep(o: ReplayOptions): StepHandler {
     ];
     if (!ok) {
       const bad = [
-        ...Object.keys(results).filter((k) => (mustFail(k) ? !fails(k) : !passes(k))),
+        ...Object.keys(results).filter(
+          (k) =>
+            (mustFail(k) ? !fails(k) : !passes(k)) &&
+            !doubts.includes(CHECK_OF[TAG.exec(k)?.[1] ?? '']!),
+        ),
+        // the fix leaves a repo the acceptance check is about as it was
+        ...(verdict.acceptance_passes_after === false && !doubts.includes('acceptance_passes_after')
+          ? Object.keys(acceptance!.heads)
+              .filter((x) => !(`head-accept-${x}` in results))
+              .map((x) => `head-accept-${x}`)
+          : []),
         ...Object.entries(verdict)
           .filter(([k, v]) => !v && k.startsWith('browser_'))
           .map(([k]) => k),
