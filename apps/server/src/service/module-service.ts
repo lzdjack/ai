@@ -36,7 +36,9 @@ import {
   CALL_LIMIT_DEFAULTS,
   executorDeployable,
 } from '@cloudcraft/core-protocol';
+import { addressKind } from '@cloudcraft/egress-net';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import net from 'node:net';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -358,6 +360,7 @@ function serviceOf(
     service_url: manager ? (row?.serviceUrl ?? null) : null,
     executor:
       row?.runBy === 'executor' && row.runnerId ? executors(row.runnerId, p.moduleId) : null,
+    deploy_hosts: row?.runBy === 'executor' ? row.deployHosts : [],
   };
 }
 
@@ -365,6 +368,25 @@ interface ServiceChoice {
   runBy: RunBy;
   serviceUrl: string | null;
   runnerId: string | null;
+}
+
+/**
+ * The installer's addresses for a service run by an executor (AC4d-3c): only then, and never this
+ * machine or a cloud metadata address — the executor's egress would not let them out anyway (AC4d-3b).
+ */
+function deployHostsOf(runBy: RunBy, hosts: string[]): string[] {
+  if (!hosts.length) return [];
+  if (runBy !== 'executor') throw new ApiFailure(400, 'module.deploy_hosts_executor_only');
+  const local = hosts.filter((h) => {
+    const name = h.replace(/:\d+$/, '');
+    if (name === 'localhost' || name.endsWith('.localhost')) return true;
+    return (
+      net.isIP(name) !== 0 && addressKind(name) !== 'public' && addressKind(name) !== 'private'
+    );
+  });
+  if (local.length)
+    throw new ApiFailure(400, 'module.deploy_host_local', { hosts: local.join(', ') });
+  return [...new Set(hosts.map((h) => h.toLowerCase()))];
 }
 
 /**
@@ -762,6 +784,7 @@ const installing =
       req.deploy_env,
       req.sealed_deploy_env,
     );
+    const deployHosts = deployHostsOf(service.runBy, req.deploy_hosts ?? []);
     // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
     const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
     const strays = secrets.filter((k) => !secretFieldsOf(manifest).some((f) => f.key === k));
@@ -791,6 +814,7 @@ const installing =
       serviceUrl: service.serviceUrl,
       runnerId: service.runnerId,
       deploySecretId,
+      deployHosts,
     };
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
@@ -889,6 +913,10 @@ export function setModuleRuntime(
       req.deploy_env,
       req.sealed_deploy_env,
     );
+    const deployHosts = deployHostsOf(
+      service.runBy,
+      req.deploy_hosts ?? (service.runBy === 'executor' ? m.row.deployHosts : []),
+    );
     const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
     const row = await updateRow(
       tx,
@@ -900,6 +928,7 @@ export function setModuleRuntime(
         serviceUrl: service.serviceUrl,
         runnerId: service.runnerId,
         deploySecretId,
+        deployHosts,
         callLimits,
       },
       { expectedRev: req.rev },
@@ -909,8 +938,18 @@ export function setModuleRuntime(
     return {
       row,
       change: 'runtime',
-      before: { run_by: m.row.runBy, runner_id: m.row.runnerId, call_limits: m.row.callLimits },
-      after: { run_by: service.runBy, runner_id: service.runnerId, call_limits: callLimits },
+      before: {
+        run_by: m.row.runBy,
+        runner_id: m.row.runnerId,
+        deploy_hosts: m.row.deployHosts,
+        call_limits: m.row.callLimits,
+      },
+      after: {
+        run_by: service.runBy,
+        runner_id: service.runnerId,
+        deploy_hosts: deployHosts,
+        call_limits: callLimits,
+      },
       affected: [],
     };
   });

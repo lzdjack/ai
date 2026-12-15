@@ -80,7 +80,7 @@ import {
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
-import { installedRows, mcpOf } from './custom-plugins.ts';
+import { deployHosts, installedRows, mcpOf } from './custom-plugins.ts';
 /**
  * How long a round waits before it is offered again when this executor runs another engine or keeps
  * runs apart less strongly than the round's risk asks for.
@@ -325,6 +325,7 @@ async function pluginsToRun(
     .select({
       moduleId: workspaceModules.moduleId,
       secretId: workspaceModules.deploySecretId,
+      extraHosts: workspaceModules.deployHosts,
       workspaceId: workspaceModules.workspaceId,
     })
     .from(workspaceModules)
@@ -343,7 +344,11 @@ async function pluginsToRun(
     const p = pkgs.get(m.moduleId);
     const spec = p?.kind === 'mcp' ? mcpOf(p) : null;
     if (!p || !spec?.deploy?.port) continue;
-    const deploy = { run: spec.deploy.run, port: spec.deploy.port, hosts: spec.deploy.hosts ?? [] };
+    const deploy = {
+      run: spec.deploy.run,
+      port: spec.deploy.port,
+      hosts: deployHosts(spec.deploy.hosts, m.extraHosts),
+    };
     const [secret] = m.secretId
       ? await tx.select().from(secretItems).where(eq(secretItems.id, m.secretId))
       : [];

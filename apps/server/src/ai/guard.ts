@@ -60,6 +60,15 @@ export async function capabilitiesOff(tx: Orm, userId: string): Promise<AiCapabi
     []) as AiCapability[];
 }
 
+/** 本人在「我的账号」打开了：AI 同事在他的个人电脑上能往代码仓库网站写（默认关） */
+export async function codeHostWriteOn(tx: Orm, userId: string): Promise<boolean> {
+  const [p] = await tx
+    .select({ s: aiAgentProfiles.settings })
+    .from(aiAgentProfiles)
+    .where(and(eq(aiAgentProfiles.kind, 'personal'), eq(aiAgentProfiles.userId, userId)));
+  return (p?.s as { code_host_write?: boolean } | undefined)?.code_host_write === true;
+}
+
 /** 这一回合读过哪些外部内容；别的回合记的不算 */
 export async function taintOf(tx: Orm, sessionId: string, turn: number | undefined) {
   if (turn === undefined) return [];

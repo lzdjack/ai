@@ -4,9 +4,12 @@ import {
   AiBlockedItem,
   AiBlockedList,
   AiBlockedQuery,
+  AiEgressEventList,
+  AiEgressEventQuery,
   AiEgressView,
   AiGuardView,
   SetMyAiCapabilitiesRequest,
+  SetMyCodeHostWriteRequest,
   UpdateAiEgressRequest,
   UpdateAiGuardRequest,
   CreateRunnerRequest,
@@ -168,6 +171,15 @@ export function settingsRoutes(
       ),
   );
 
+  app.get(
+    `${E}/events`,
+    {
+      schema: { params: Ws, querystring: AiEgressEventQuery, response: { 200: AiEgressEventList } },
+    },
+    async (req) =>
+      egress.listAiEgressEvents(db, user(req), p(req).ws, req.query as AiEgressEventQuery),
+  );
+
   // ---------- 全局 AI · AI 同事能做什么 (AC4) ----------
   const G = '/v1/workspaces/:ws/ai-guard';
   const Guard = { 200: AiGuardView };
@@ -182,6 +194,12 @@ export function settingsRoutes(
     { schema: { params: Ws, body: SetMyAiCapabilitiesRequest, response: Guard } },
     async (req) =>
       guard.setMyAiCapabilities(db, user(req), p(req).ws, req.body as SetMyAiCapabilitiesRequest),
+  );
+  app.put(
+    `${G}/mine/code-host-write`,
+    { schema: { params: Ws, body: SetMyCodeHostWriteRequest, response: Guard } },
+    async (req) =>
+      guard.setMyCodeHostWrite(db, user(req), p(req).ws, req.body as SetMyCodeHostWriteRequest),
   );
   app.delete(`${G}/rules/:id`, { schema: { params: Item, response: Guard } }, async (req) =>
     guard.revokeAiAllowRule(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id),

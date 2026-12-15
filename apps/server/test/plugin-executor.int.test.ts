@@ -208,6 +208,7 @@ describe('插件跑在安装方执行器（M3t）', () => {
         run: 'ghcr.io/dev-tools/board:1.0',
         port: deadPort,
         env: [{ name: 'BOARD_TOKEN', description: '调用时要带的访问令牌', secret: true }],
+        hosts: ['board.dev-tools.example'],
       },
     });
     await ok('a', 'PUT', `/own-plugins/${plugin.id}/visibility`, { visibility: 'public' });
@@ -257,10 +258,25 @@ describe('插件跑在安装方执行器（M3t）', () => {
         deploy_env: { BOARD_TOKEN: KEY, OTHER: 'x' },
       }),
     ).toMatchObject({ status: 400, body: { code: 'module.deploy_env_not_declared' } });
+    // the installer's own addresses (AC4d-3c): never this machine or a cloud metadata address
+    for (const local of ['127.0.0.1:8080', 'localhost', '169.254.169.254'])
+      expect(
+        await install({
+          run_by: 'executor',
+          runner_id: runner.id,
+          deploy_env: { BOARD_TOKEN: KEY },
+          deploy_hosts: [local],
+        }),
+      ).toMatchObject({ status: 400, body: { code: 'module.deploy_host_local' } });
+    expect(await install({ run_by: 'author', deploy_hosts: ['sentry.b.example'] })).toMatchObject({
+      status: 400,
+      body: { code: 'module.deploy_hosts_executor_only' },
+    });
     const done = await install({
       run_by: 'executor',
       runner_id: runner.id,
       deploy_env: { BOARD_TOKEN: KEY },
+      deploy_hosts: ['sentry.b.example', 'board.dev-tools.example'],
     });
     expect(done.status).toBe(201);
     expect((done.body as unknown as ModuleRow).service).toMatchObject({
@@ -269,6 +285,7 @@ describe('插件跑在安装方执行器（M3t）', () => {
       service_url: null,
       // just enrolled, so seen, but the service is not running yet
       executor: { id: runner.id, name: 'b-office', state: 'starting' },
+      deploy_hosts: ['sentry.b.example', 'board.dev-tools.example'],
     });
     await withWorkspaceTx(db, { userId: B.userId, workspaceId: B.workspaceId }, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, roles, {
@@ -297,7 +314,12 @@ describe('插件跑在安装方执行器（M3t）', () => {
     const spec = first.plugins![0]!;
     expect(spec).toMatchObject({
       module_id: plugin.id,
-      deploy: { run: 'ghcr.io/dev-tools/board:1.0', port: deadPort },
+      deploy: {
+        run: 'ghcr.io/dev-tools/board:1.0',
+        port: deadPort,
+        // the author's and the installer's, once each
+        hosts: ['board.dev-tools.example', 'sentry.b.example'],
+      },
     });
     expect(openFromServer(keys.execKey, spec.deploy!.env as never)).toMatchObject({
       env: { BOARD_TOKEN: KEY },

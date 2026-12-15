@@ -96,6 +96,9 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/modules/{id}/views/{view}/render',
   'POST /v1/workspaces/{ws}/modules/{id}/tools/{tool}/call',
   'POST /v1/workspaces/{ws}/confirmations/{id}/decide',
+  // AI 同事出网（只看）
+  'GET /v1/workspaces/{ws}/ai-egress',
+  'GET /v1/workspaces/{ws}/ai-egress/events',
   'GET /v1/workspaces/{ws}/runners',
   'POST /v1/workspaces/{ws}/runners/{id}/revoke',
   'POST /v1/workspaces/{ws}/onboarding/health-check',

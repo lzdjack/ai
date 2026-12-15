@@ -37,6 +37,7 @@ import {
   AI_APPROVAL_STATUSES,
   AI_APPROVAL_VIA,
   AI_BLOCK_KINDS,
+  AI_EGRESS_OUTCOMES,
   AI_COMMITMENT_KINDS,
   AI_CONSTRAINT_SCOPES,
   AI_EFFECT_CLASSES,
@@ -602,8 +603,8 @@ export const aiEnvironments = workspaceTable(
 );
 
 /**
- * 出口代理记下的（D9、§16.13，AC4d-3）：换了真值放行的请求每次一条；拦下的同一台电脑、同一主机、同一原因一分钟
- * 记一条。只能追加，进安全审计。
+ * 出口代理记下的（D9、§16.13，AC4d-3）：换了真值放行的、本人打开后往代码仓库网站写的请求每次一条；拦下的同一台
+ * 电脑、同一主机、同一原因一分钟记一条。只能追加，进安全审计。
  */
 export const aiEgressEvents = workspaceTable(
   'ai_egress_events',
@@ -616,11 +617,13 @@ export const aiEgressEvents = workspaceTable(
     path: text().notNull(),
     outcome: text().notNull(),
     reason: text(),
-    /** 用了哪条规则的密钥 */
+    /** 用了哪条规则的密钥（带着别的规则的替身被拦下时也记那条规则） */
     ruleId: uuid(),
+    /** 上传超过上限时这次要传多少字节 */
+    uploadBytes: bigint({ mode: 'number' }),
   },
   (t) => [
-    enumCheck('ai_egress_events_outcome_check', 'outcome', ['secret', 'blocked']),
+    enumCheck('ai_egress_events_outcome_check', 'outcome', AI_EGRESS_OUTCOMES),
     sameWs('ai_egress_events_env_fk', t.workspaceId, t.envId, aiEnvironments),
     index('ai_egress_events_recent_idx').on(t.workspaceId, t.createdAt),
   ],
