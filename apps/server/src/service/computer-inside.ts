@@ -19,6 +19,8 @@ export const HOME = '/home/work';
 export const RUN_AS = '1000:1000';
 /** 电脑里看到的中继的名字；8080 到网关，3128 到出口代理 */
 export const RELAY = 'cc-relay';
+/** 电脑里看到的服务端地址（经中继到网关） */
+export const COMPUTER_SERVER = `http://${RELAY}:8080`;
 export const CA_FILE = '/tmp/cc-egress-ca.pem';
 /** 执行器以 root 跑，只留这些：切换到普通用户跑命令、替它把写下的东西改成它的、停掉命令 */
 export const EXECUTOR_CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'KILL', 'SETUID', 'SETGID'];
@@ -82,7 +84,7 @@ export function executorEnv(
   isolation: ComputerIsolation,
 ): Record<string, string> {
   return {
-    CC_COMPUTER_SERVER: `http://${RELAY}:8080`,
+    CC_COMPUTER_SERVER: COMPUTER_SERVER,
     CC_COMPUTER_CODE: connect.code,
     CC_COMPUTER_LIFE: connect.life,
     CC_COMPUTER_DIR: SYS_DIR,

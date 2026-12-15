@@ -27,7 +27,7 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(a === undefined ? undefined : JSON.stringify(a));
       };
-      let body: { c?: VaultPluginCall; ws?: string; userId?: string };
+      let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string };
       try {
         body = JSON.parse(text) as typeof body;
       } catch {
@@ -38,7 +38,13 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
           ? () => v.pluginCall(body.c!)
           : req.method === 'POST' && req.url === '/repo-guides' && body.ws && body.userId
             ? () => v.repoGuides(body.ws!, body.userId!)
-            : null;
+            : req.method === 'POST' &&
+                req.url === '/task-git' &&
+                body.ws &&
+                body.userId &&
+                body.taskId
+              ? () => v.taskGit(body.ws!, body.userId!, body.taskId!)
+              : null;
       if (!run) return send(404);
       run().then(
         (ok) => send(200, { ok }),
@@ -84,5 +90,6 @@ export function vaultClient(socketPath: string): Vault {
   return {
     pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
+    taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
   };
 }

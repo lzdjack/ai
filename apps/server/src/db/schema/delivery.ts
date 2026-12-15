@@ -8,6 +8,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
+  check,
   foreignKey,
   index,
   integer,
@@ -17,6 +18,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { aiTasks } from './ai-colleague.ts';
 import { connectors, repoTargets, repos } from './sources.ts';
 import { enumCheck, projectTable, users } from './tenant.ts';
 import { environments, rounds, tickets } from './tickets.ts';
@@ -345,16 +347,18 @@ export const rollbacks = projectTable(
 );
 
 /**
- * Every push of a Bot step (06 §16.13, the Git proxy; AC4d-2): what the proxy passed on or refused,
- * and what an executor of a 数据加密 workspace pushed directly and reported. A delivery takes a
- * Bot's head only when it is here as `pushed`; a refused one says why (`reason`: the refusal code,
- * then any CI paths it touched).
+ * Every push of a Bot step or of an AI colleague's task (06 §16.13, the Git proxy; AC4d-2, AC6-2):
+ * what the proxy passed on or refused, and what an executor of a 数据加密 workspace pushed directly
+ * and reported. A delivery takes a Bot's head only when it is here as `pushed`; a refused one says
+ * why (`reason`: the refusal code, then any CI paths it touched). Exactly one of node_run_id and
+ * task_id says whose push it was.
  */
 export const gitPushes = projectTable(
   'git_pushes',
   {
     repoId: uuid().notNull(),
-    nodeRunId: uuid().notNull(),
+    nodeRunId: uuid(),
+    taskId: uuid(),
     /** the executor that pushed directly; null through the proxy */
     runnerId: uuid(),
     ref: text().notNull(),
@@ -370,6 +374,12 @@ export const gitPushes = projectTable(
       columns: [t.workspaceId, t.repoId],
       foreignColumns: [repos.workspaceId, repos.id],
     }),
+    foreignKey({
+      name: 'git_pushes_task_fk',
+      columns: [t.workspaceId, t.taskId],
+      foreignColumns: [aiTasks.workspaceId, aiTasks.id],
+    }),
+    check('git_pushes_whose_check', sql`(node_run_id is null) <> (task_id is null)`),
     index('git_pushes_head_idx').on(t.repoId, t.newSha),
     enumCheck('git_pushes_outcome_check', 'outcome', ['pushed', 'refused']),
     enumCheck('git_pushes_via_check', 'via', ['proxy', 'runner']),

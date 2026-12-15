@@ -2,7 +2,8 @@
 // round's repository through the server with a short-lived token; the server adds the credential,
 // lets through only fast-forward pushes of the round's own branch that leave the CI files alone,
 // answers the rest in git's own words, and records each push. A commit that reached the platform
-// some other way is not delivered.
+// some other way is not delivered. An AI colleague's task workspace (AC6-2) checks the task's
+// repository out the same way, with a token of the task's that pushes only to the task's branch.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,7 +23,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startGitHttp, type GitHttpServer } from '../../../fixtures/mcp-code-service/index.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { checkoutScript } from '../src/ai/task-workspace.ts';
+import { createTask, taskBranch } from '../src/service/ai-task-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { localVault } from '../src/service/vault.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
@@ -337,6 +341,80 @@ describe('Git 代理（AC4d-2）', () => {
         [ticketId],
       );
       throw new Error(`the round was not stopped: ${JSON.stringify(now.rows)}`);
+    },
+    GIT_TIMEOUT,
+  );
+});
+
+describe('任务工作区经 Git 代理（AC6-2）', () => {
+  it(
+    '系统把任务的仓库检出到任务分支；只能推这条，推的记在任务名下；任务结束令牌就不认了',
+    async () => {
+      const who = { userId: A.userId, workspaceId: A.workspaceId };
+      const { taskId } = await withWorkspaceTx(db, who, (tx) =>
+        createTask(tx, who, {
+          title: '列表加导出',
+          goal: '列表加导出按钮',
+          ticket: null,
+          acceptance: [],
+          constraints: [],
+          repoPaths: ['demo/web'],
+          paths: [],
+          aiNotes: null,
+          parentTaskId: null,
+        }),
+      );
+      const g = (await localVault(db, sources, undefined).taskGit(
+        A.workspaceId,
+        A.userId,
+        taskId,
+      ))!;
+      expect(g.branch).toBe(taskBranch(taskId));
+      // 电脑里看到的服务端换成这里的地址；平台的地址和凭据都不在脚本里
+      const script = checkoutScript(g, base);
+      expect(script).not.toContain(TOKEN);
+      expect(script).not.toContain(git.urlOf('demo/web'));
+      const work = fs.mkdtempSync(path.join(tmp, 'task-'));
+      const sh = () =>
+        exec('sh', ['-c', script], {
+          cwd: work,
+          env: {
+            PATH: process.env.PATH,
+            HOME: tmp,
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+          },
+        });
+      expect((await sh()).stdout).toMatch(/^ready web [0-9a-f]{40}$/m);
+      // 再跑一遍（换令牌）不出错
+      await sh();
+      const d = path.join(work, 'web');
+      expect(await run(d, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe(g.branch);
+      fs.writeFileSync(path.join(d, 'export.txt'), 'export\n');
+      await run(d, ['add', '.']);
+      await run(d, ['commit', '-qm', 'export']);
+      const head = await run(d, ['rev-parse', 'HEAD']);
+      expect(await push(d, {})).toBe('ok');
+      expect(await push(d, {}, 'HEAD:refs/heads/master')).toMatch(/only this step's or task's/);
+      const rows = await su.query(
+        `select new_sha, outcome, node_run_id from git_pushes where task_id = $1 order by created_at`,
+        [taskId],
+      );
+      expect(rows.rows).toEqual([
+        { new_sha: head, outcome: 'pushed', node_run_id: null },
+        { new_sha: head, outcome: 'refused', node_run_id: null },
+      ]);
+      expect(git.head('demo/web', g.branch)).toBe(head);
+
+      // 任务做完：电脑里的令牌不再认
+      await su.query(`update ai_tasks set status = 'done' where id = $1`, [taskId]);
+      fs.writeFileSync(path.join(d, 'more.txt'), 'more\n');
+      await run(d, ['add', '.']);
+      await run(d, ['commit', '-qm', 'more']);
+      expect(await push(d, {})).not.toBe('ok');
+      expect(
+        await localVault(db, sources, undefined).taskGit(A.workspaceId, A.userId, taskId),
+      ).toBeNull();
     },
     GIT_TIMEOUT,
   );

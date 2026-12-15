@@ -20,7 +20,9 @@ import {
   type ProcessReadResult,
 } from '@cloudcraft/core-protocol';
 import { bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
-import type { Db } from '../db/client.ts';
+import { eq } from 'drizzle-orm';
+import { withWorkspaceTx, type Db } from '../db/client.ts';
+import { aiTasks } from '../db/schema/index.ts';
 import {
   computerFor,
   computerTarget,
@@ -31,6 +33,9 @@ import {
 import { takenOver } from '../service/computer-view.ts';
 import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
+import { COMPUTER_SERVER } from '../service/computer-inside.ts';
+import type { Vault } from '../service/vault.ts';
+import { checkoutNote, checkoutScript } from './task-workspace.ts';
 import { ownerOf, Refused } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
@@ -49,6 +54,9 @@ export const COMPUTER_TOOL_DEFAULTS: ComputerToolSettings = {
   servers: null,
   leaseMs: 300_000,
 };
+
+/** 检出任务的仓库最多等多久（第一次要整个克隆下来） */
+const CHECKOUT_MS = 10 * 60_000;
 
 /** 一次命令的回答最多等多久（读输出时再加上它要等的时长） */
 const ATTEMPT_MS = 30_000;
@@ -84,7 +92,12 @@ const sleep = (ms: number, signal: AbortSignal) =>
     );
   });
 
-export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DEFAULTS): AiTool[] {
+export function computerTools(
+  db: Db,
+  s: ComputerToolSettings = COMPUTER_TOOL_DEFAULTS,
+  /** 任务工作区检出仓库时要的令牌（凭据宿主签）；没有就不检出 */
+  vault: Pick<Vault, 'taskGit'> | null = null,
+): AiTool[] {
   const mine = (who: AiToolWho) => {
     const { userId, ws } = ownerOf(who);
     return computerFor(db, { userId, workspaceId: ws, sessionId: who.sessionId }, s.servers);
@@ -112,6 +125,62 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
   };
   /** 这次调用里等过接手的 */
   const tookOver = new WeakSet<AiToolCall>();
+  /** 这次调用前系统刚检出了任务的仓库：结果前面告诉模型 */
+  const checkedOut = new WeakMap<AiToolCall, string>();
+  /** 已经检出过的任务电脑（这个进程里）；正在检出的等同一次 */
+  const ready = new Map<string, Promise<void>>();
+
+  /**
+   * 任务的电脑第一次被用：先经 Git 代理检出任务的仓库、切到任务分支（task-workspace.ts）。失败了不记下，下次再来。
+   */
+  function readyFor(call: AiToolCall): Promise<void> {
+    const env = call.envId!;
+    let p = ready.get(env);
+    if (!p) {
+      p = checkout(call).catch((e: unknown) => {
+        ready.delete(env);
+        throw e;
+      });
+      ready.set(env, p);
+    }
+    return p;
+  }
+
+  async function checkout(call: AiToolCall) {
+    if (!vault) return;
+    const { userId, ws } = ownerOf(call);
+    const [task] = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
+      tx.select({ id: aiTasks.id }).from(aiTasks).where(eq(aiTasks.sessionId, call.sessionId)),
+    );
+    if (!task) return;
+    const g = await vault.taskGit(ws, userId, task.id);
+    if (!g) return;
+    const runId = `checkout:${call.idempotencyKey}`;
+    await send(call, 'process.start', {
+      call_id: runId,
+      command: checkoutScript(g, COMPUTER_SERVER),
+      timeout_ms: CHECKOUT_MS,
+    });
+    let offset = 0;
+    let out = '';
+    const until = Date.now() + CHECKOUT_MS;
+    for (;;) {
+      const r = await send<ProcessReadResult>(
+        call,
+        'process.read',
+        { call_id: runId, after_offset: offset, wait_ms: ATTEMPT_MS },
+        ATTEMPT_MS,
+      );
+      out = (out + r.data).slice(-4_000);
+      offset = r.offset;
+      if (r.exited) {
+        if (r.exited.code !== 0) throw new ComputerRefused(`task.checkout_failed ${out.trim()}`);
+        checkedOut.set(call, checkoutNote(g));
+        return;
+      }
+      if (Date.now() >= until) throw new ComputerRefused('task.checkout_failed timed out');
+    }
+  }
   const env = async (who: AiToolWho) => (who.userId ? ((await mine(who))?.id ?? null) : null);
 
   /**
@@ -119,6 +188,18 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
    * 认得出重来）。`holdMs`：服务端电脑至少占这么久（命令最晚结束的时间）
    */
   async function on<T>(
+    call: AiToolCall,
+    method: ComputerMethod,
+    params: Record<string, unknown>,
+    waitMs = 0,
+    holdMs = 0,
+  ): Promise<T> {
+    if (!call.envId) throw new ComputerRefused('computer.none');
+    await readyFor(call);
+    return send<T>(call, method, params, waitMs, holdMs);
+  }
+
+  async function send<T>(
     call: AiToolCall,
     method: ComputerMethod,
     params: Record<string, unknown>,
@@ -182,7 +263,9 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
   const refusing = async (call: AiToolCall, fn: () => Promise<{ text: string }>) => {
     try {
       const r = await fn();
-      return tookOver.has(call) ? { text: `${TAKEN_NOTE}\n${r.text}` } : r;
+      const first = checkedOut.get(call);
+      const notes = [first, tookOver.has(call) ? TAKEN_NOTE : undefined].filter(Boolean);
+      return notes.length ? { ...r, text: `${notes.join('\n')}\n${r.text}` } : r;
     } catch (e) {
       if (e instanceof ComputerRefused)
         return e.code === HANDED_BACK ? { text: HANDED_BACK } : Refused(e.code);

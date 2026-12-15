@@ -3,7 +3,10 @@
 // （vault-socket.ts），只拿回结果；插件答回来的东西里出现这次发出去的密钥值，一律抹掉再交给模型。
 import type { McpToolResult } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { aiTasks, repos, users } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
+import { taskGitAccess } from './git-proxy.ts';
 import { inWorkspace } from './iam-service.ts';
 import {
   assistantCatalog,
@@ -32,10 +35,30 @@ export interface VaultPluginCall {
 export type VaultPluginOutcome =
   { result: McpToolResult; error: null } | { result: null; error: string };
 
+/** One repository of a task as its task workspace reaches it (AC6-2): through the Git proxy only. */
+export interface TaskRepoAccess {
+  repo_id: string;
+  /** the repository's path on its platform, e.g. group/app */
+  path: string;
+  default_branch: string;
+  /** where on the server the Git proxy serves it, and the header with the task's token */
+  url_path: string;
+  header: string;
+}
+
+export interface TaskGit {
+  branch: string;
+  repos: TaskRepoAccess[];
+  /** who the commits are written as: the task's owner, through the AI colleague */
+  author: { name: string; email: string };
+}
+
 export interface Vault {
   pluginCall(c: VaultPluginCall): Promise<VaultPluginOutcome>;
   /** the guides kept in the repositories of the projects this person manages */
   repoGuides(ws: string, userId: string): Promise<RepoFile[]>;
+  /** an open task of this person's, its repositories and branch; null: no such task or no repository */
+  taskGit(ws: string, userId: string, taskId: string): Promise<TaskGit | null>;
 }
 
 /** What a secret is replaced with. */
@@ -93,5 +116,45 @@ export function localVault(
       return scrub(outcome, job.secrets);
     },
     repoGuides: (ws, userId) => repoGuides(db, sources, userId, ws),
+    taskGit: (ws, userId, taskId) =>
+      inWorkspace(db, userId, ws, async (tx) => {
+        // only an open task of this person's (the owner's row is all they see of ai_tasks)
+        const [task] = await tx
+          .select()
+          .from(aiTasks)
+          .where(
+            and(
+              eq(aiTasks.id, taskId),
+              eq(aiTasks.ownerUserId, userId),
+              eq(aiTasks.status, 'active'),
+            ),
+          );
+        if (!task?.branch || !task.repos.length) return null;
+        const rows = await tx
+          .select()
+          .from(repos)
+          .where(and(inArray(repos.id, task.repos), isNull(repos.deletedAt)));
+        const [me] = await tx
+          .select({ name: users.displayName, email: users.email })
+          .from(users)
+          .where(eq(users.id, userId));
+        return {
+          branch: task.branch,
+          repos: rows.map((r) => ({
+            repo_id: r.id,
+            path: r.path,
+            default_branch: r.defaultBranch,
+            ...(({ path, header }) => ({ url_path: path, header }))(
+              taskGitAccess(sources.masterKey, {
+                workspaceId: ws,
+                ownerUserId: userId,
+                taskId,
+                repoId: r.id,
+              }),
+            ),
+          })),
+          author: { name: me!.name, email: me!.email },
+        };
+      }),
   };
 }

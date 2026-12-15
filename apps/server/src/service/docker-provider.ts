@@ -27,7 +27,7 @@ import {
   relayForwards,
   sandboxDir,
 } from './computer-inside.ts';
-import type { EnvCapabilities, EnvConnect, EnvProvider } from './env-provider.ts';
+import type { EnvCapabilities, EnvConnect, EnvProvider, EnvSpec } from './env-provider.ts';
 
 export interface DockerProviderSettings {
   runtime: 'runsc' | 'runc';
@@ -90,6 +90,21 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     await sockets?.close();
   }
 
+  /** 配的运行时 Docker 上有没有（Docker Desktop 只有 runc）：没有就说清楚，不让电脑一直停在启动中 */
+  let runtimeChecked: Promise<void> | undefined;
+  const checkRuntime = () =>
+    (runtimeChecked ??= docker(['info', '--format', '{{json .Runtimes}}'])
+      .then((json) => {
+        if (!(s.runtime in (JSON.parse(json) as Record<string, unknown>)))
+          throw new Error(
+            `Docker has no "${s.runtime}" runtime: install gVisor, or set CC_COMPUTER_DOCKER_RUNTIME=runc (local development only)`,
+          );
+      })
+      .catch((e: unknown) => {
+        runtimeChecked = undefined;
+        throw e;
+      }));
+
   /** Linux 原生 Docker 上每台在跑的电脑的套接字目录：服务端重启后没了，电脑要重新开机 */
   const hostDirs = new Map<string, HostSockets>();
   let host: { native: boolean; user: string } | undefined;
@@ -141,76 +156,17 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         (!native || hostDirs.has(ref))
       )
         return ref;
+      await checkRuntime();
       await ensureImage();
       // a container that stopped (its executor ended) goes, and its relay and network; the volumes stay
       await down(ref);
-      const label = `${COMPUTER_LABEL}=${envId}`;
-      await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
-      const link = await relayLink(ref, connect, native);
-      await docker([
-        'run',
-        '-d',
-        '--rm',
-        '--init',
-        '--name',
-        relayOf(ref),
-        ...link.args,
-        '--label',
-        label,
-        `--user=${user}`,
-        '--cap-drop=ALL',
-        '--security-opt=no-new-privileges',
-        '--read-only',
-        '--memory=128m',
-        '--pids-limit=128',
-        `--volume=${path.join(sandboxDir(s.executorDir), 'egress-relay.mjs')}:/relay.mjs:ro`,
-        '--env',
-        `RELAY_FORWARDS=${link.forwards}`,
-        '--env',
-        `RELAY_TOKEN=${connect.egress.token}`,
-        image,
-        'node',
-        '/relay.mjs',
-      ]);
-      if (link.joinLater)
-        await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
-      const v = volumes(ref);
-      for (const name of Object.values(v))
-        await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
-      const env = executorEnv(connect, caps.isolation);
-      await docker([
-        'run',
-        '-d',
-        '--rm',
-        '--init',
-        '--name',
-        ref,
-        `--runtime=${s.runtime}`,
-        '--label',
-        label,
-        `--network=${netOf(ref)}`,
-        '--user=0:0',
-        '--cap-drop=ALL',
-        // the executor switches to the ordinary user for every run, owns what it writes for that user and
-        // stops runs; nothing else
-        ...EXECUTOR_CAPS.map((c) => `--cap-add=${c}`),
-        '--security-opt=no-new-privileges',
-        '--read-only',
-        '--tmpfs=/tmp:rw,exec,mode=1777,size=1g',
-        `--memory=${spec.memoryMb}m`,
-        `--memory-swap=${spec.memoryMb}m`,
-        `--cpus=${spec.cpus}`,
-        '--pids-limit=1024',
-        `--volume=${v.disk}:${ROOT}`,
-        `--volume=${v.home}:${HOME}`,
-        `--volume=${v.sys}:${SYS_DIR}`,
-        `--volume=${s.executorDir}:${EXECUTOR}:ro`,
-        ...Object.entries(env).flatMap(([k, val]) => ['--env', `${k}=${val}`]),
-        `--workdir=${ROOT}`,
-        image,
-        'node',
-        EXECUTOR_MAIN,
-      ]);
+      try {
+        await up(ref, envId, spec, connect, native, user);
+      } catch (e) {
+        // half started (the relay is up, the computer is not): nothing of it stays behind
+        await down(ref);
+        throw e;
+      }
       return ref;
     },
     async suspend(ref) {
@@ -221,4 +177,82 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       await docker(['volume', 'rm', '-f', ...Object.values(volumes(ref))]);
     },
   };
+
+  /** 网络、中继、卷和电脑本身 */
+  async function up(
+    ref: string,
+    envId: string,
+    spec: EnvSpec,
+    connect: EnvConnect,
+    native: boolean,
+    user: string,
+  ) {
+    const label = `${COMPUTER_LABEL}=${envId}`;
+    await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
+    const link = await relayLink(ref, connect, native);
+    await docker([
+      'run',
+      '-d',
+      '--rm',
+      '--init',
+      '--name',
+      relayOf(ref),
+      ...link.args,
+      '--label',
+      label,
+      `--user=${user}`,
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '--read-only',
+      '--memory=128m',
+      '--pids-limit=128',
+      `--volume=${path.join(sandboxDir(s.executorDir), 'egress-relay.mjs')}:/relay.mjs:ro`,
+      '--env',
+      `RELAY_FORWARDS=${link.forwards}`,
+      '--env',
+      `RELAY_TOKEN=${connect.egress.token}`,
+      image,
+      'node',
+      '/relay.mjs',
+    ]);
+    if (link.joinLater)
+      await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
+    const v = volumes(ref);
+    for (const name of Object.values(v))
+      await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
+    const env = executorEnv(connect, caps.isolation);
+    await docker([
+      'run',
+      '-d',
+      '--rm',
+      '--init',
+      '--name',
+      ref,
+      `--runtime=${s.runtime}`,
+      '--label',
+      label,
+      `--network=${netOf(ref)}`,
+      '--user=0:0',
+      '--cap-drop=ALL',
+      // the executor switches to the ordinary user for every run, owns what it writes for that user and
+      // stops runs; nothing else
+      ...EXECUTOR_CAPS.map((c) => `--cap-add=${c}`),
+      '--security-opt=no-new-privileges',
+      '--read-only',
+      '--tmpfs=/tmp:rw,exec,mode=1777,size=1g',
+      `--memory=${spec.memoryMb}m`,
+      `--memory-swap=${spec.memoryMb}m`,
+      `--cpus=${spec.cpus}`,
+      '--pids-limit=1024',
+      `--volume=${v.disk}:${ROOT}`,
+      `--volume=${v.home}:${HOME}`,
+      `--volume=${v.sys}:${SYS_DIR}`,
+      `--volume=${s.executorDir}:${EXECUTOR}:ro`,
+      ...Object.entries(env).flatMap(([k, val]) => ['--env', `${k}=${val}`]),
+      `--workdir=${ROOT}`,
+      image,
+      'node',
+      EXECUTOR_MAIN,
+    ]);
+  }
 }
