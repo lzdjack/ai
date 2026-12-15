@@ -1,0 +1,420 @@
+// What a computer does for the AI (docs/06 §16.8 数据面, AC5-1): runs commands and reads and writes
+// files, all inside one folder (the root). Every call that changes something has a call id, and what a
+// call id did is kept on disk: the same call again, after a lost connection or a restart of this
+// executor, gets the first answer back and starts nothing a second time.
+//
+// Isolation (§16.2 D4): `sandbox` wraps each run in macOS sandbox-exec, with a HOME of its own, a clean
+// environment, the user's keys and this computer's identity unreadable and writes only in the root and
+// the run's own folder; `host` runs with the member's own environment, as they asked for. File calls
+// stay inside the root either way, links included.
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  ComputerErrorCode,
+  ComputerMethod,
+  FsEditParams,
+  FsEntry,
+  FsReadResult,
+  FsSearchHit,
+  FsWriteParams,
+  FsWriteResult,
+  ProcessReadParams,
+  ProcessReadResult,
+  ProcessSignalParams,
+  ProcessStartParams,
+  ProcessStartResult,
+} from '@cloudcraft/core-protocol';
+import { BASE_ENV, HOME_SECRETS, KEEP_ENV, seatbeltProfile } from '../sandbox/process.ts';
+
+export class ComputerError extends Error {
+  constructor(
+    readonly code: ComputerErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ComputerLimits {
+  /** most of a file or of a run's output one call returns */
+  readBytes: number;
+  /** most a process.read waits for new output */
+  readWaitMs: number;
+  /** what searching looks at, and how much it returns */
+  searchFiles: number;
+  searchFileBytes: number;
+  searchHits: number;
+  /** how long finished runs and call records are kept, and how many at least (§16.8) */
+  keepMs: number;
+  keepCount: number;
+}
+
+export const COMPUTER_LIMITS: ComputerLimits = {
+  readBytes: 256 * 1024,
+  readWaitMs: 30_000,
+  searchFiles: 20_000,
+  searchFileBytes: 1024 * 1024,
+  searchHits: 200,
+  keepMs: 24 * 3_600_000,
+  keepCount: 4_096,
+};
+
+/** folders searching and listing never go into */
+const SKIP = new Set(['.git', 'node_modules']);
+const WRAPPER = path.join(import.meta.dirname, 'wrapper.ts');
+
+const sha256 = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+const keyOf = (callId: string) => sha256(callId).slice(0, 32);
+const under = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+
+function put(file: string, data: unknown) {
+  const fd = fs.openSync(`${file}.tmp`, 'w', 0o600);
+  fs.writeSync(fd, JSON.stringify(data));
+  fs.fsyncSync(fd);
+  fs.closeSync(fd);
+  fs.renameSync(`${file}.tmp`, file);
+}
+const readJson = <T>(file: string): T | null => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+};
+
+interface CallRecord {
+  /** what the file's sha256 is once the write is done */
+  after: string;
+  result?: FsWriteResult;
+}
+
+export interface Workspace {
+  handle(method: ComputerMethod, params: Record<string, unknown>): Promise<unknown>;
+  /** forgets finished runs and call records past keepMs, all but the newest keepCount */
+  prune(): void;
+}
+
+export function computerWorkspace(o: {
+  root: string;
+  /** this computer's own folder: identity, runs, call records */
+  dir: string;
+  isolation: 'sandbox' | 'host';
+  limits?: ComputerLimits;
+}): Workspace {
+  const limits = o.limits ?? COMPUTER_LIMITS;
+  const root = fs.realpathSync(o.root);
+  const runs = path.join(o.dir, 'runs');
+  const calls = path.join(o.dir, 'calls');
+  fs.mkdirSync(runs, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(calls, { recursive: true, mode: 0o700 });
+  const denyRead = [...HOME_SECRETS.map((s) => path.join(os.homedir(), s)), o.dir];
+
+  /** `rel` inside the root, by where it really is (links followed as far as they exist) */
+  function resolve(rel: string | undefined): string {
+    const abs = path.resolve(root, rel ?? '.');
+    let probe = abs;
+    while (!fs.existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
+    const real = path.join(fs.realpathSync(probe), path.relative(probe, abs));
+    if (!under(abs, root) || !under(real, root))
+      throw new ComputerError('outside_workspace', `${rel} is outside the working folder`);
+    return real;
+  }
+  const relOf = (abs: string) => path.relative(root, abs) || '.';
+
+  /** the run's environment, its HOME and temp dir in `runDir`, made in `making` (moved there after) */
+  function envOf(runDir: string, making: string): Record<string, string> {
+    if (o.isolation === 'host') return { ...(process.env as Record<string, string>) };
+    const home = path.join(runDir, 'home');
+    const tmp = path.join(runDir, 'tmp');
+    fs.mkdirSync(path.join(making, 'home'));
+    fs.mkdirSync(path.join(making, 'tmp'));
+    return {
+      ...Object.fromEntries(KEEP_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
+      ...BASE_ENV,
+      HOME: home,
+      TMPDIR: tmp,
+      XDG_CONFIG_HOME: path.join(home, '.config'),
+      XDG_CACHE_HOME: path.join(home, '.cache'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+    };
+  }
+
+  function start(p: ProcessStartParams): ProcessStartResult {
+    const runDir = path.join(runs, keyOf(p.call_id));
+    if (fs.existsSync(runDir)) return { started: false };
+    const cwd = resolve(p.cwd);
+    // made aside and moved into place in one step: the folder is the record, so the same call id never
+    // starts a second run, and a folder that is there always has its spec
+    const tmp = fs.mkdtempSync(path.join(runs, '.new-'));
+    let argv = ['sh', '-c', p.command];
+    if (o.isolation === 'sandbox') {
+      const profile = seatbeltProfile({
+        denyRead,
+        shared: [],
+        own: [],
+        writable: [root, runDir],
+        readonly: [],
+        network: 'bridge',
+      });
+      argv = ['sandbox-exec', '-p', profile, ...argv];
+    }
+    put(path.join(tmp, 'spec.json'), {
+      argv,
+      cwd,
+      env: envOf(runDir, tmp),
+      timeout_ms: p.timeout_ms,
+    });
+    try {
+      fs.renameSync(tmp, runDir);
+    } catch (e) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      if (['EEXIST', 'ENOTEMPTY'].includes((e as NodeJS.ErrnoException).code ?? ''))
+        return { started: false };
+      throw e;
+    }
+    const wrapper = spawn(process.execPath, [WRAPPER, runDir], { detached: true, stdio: 'ignore' });
+    wrapper.unref();
+    return { started: true };
+  }
+
+  /** how a run ended; also when whatever watched it is gone (killed, or never got to start it) */
+  function exitOf(runDir: string): ProcessReadResult['exited'] {
+    const exited = readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json'));
+    if (exited) return exited;
+    const pid = readJson<{ pid: number }>(path.join(runDir, 'pid.json'))?.pid;
+    const lost = { code: null, signal: null, timed_out: false };
+    if (!pid) {
+      const age = Date.now() - fs.statSync(path.join(runDir, 'spec.json')).mtimeMs;
+      return age > 30_000 ? lost : undefined;
+    }
+    try {
+      process.kill(pid, 0);
+      return undefined;
+    } catch {
+      // the watcher wrote no exit and its run is gone; one last look, it may have just written it
+      return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
+    }
+  }
+
+  async function read(p: ProcessReadParams): Promise<ProcessReadResult> {
+    const runDir = path.join(runs, keyOf(p.call_id));
+    if (!fs.existsSync(runDir)) throw new ComputerError('not_found', 'no such run');
+    const log = path.join(runDir, 'out.log');
+    const from = p.after_offset ?? 0;
+    const until = Date.now() + Math.min(p.wait_ms ?? 0, limits.readWaitMs);
+    for (;;) {
+      const exited = exitOf(runDir);
+      const size = fs.existsSync(log) ? fs.statSync(log).size : 0;
+      if (size > from || exited || Date.now() >= until) {
+        const n = Math.max(0, Math.min(size - from, limits.readBytes));
+        const buf = Buffer.alloc(n);
+        if (n) {
+          const fd = fs.openSync(log, 'r');
+          fs.readSync(fd, buf, 0, n, from);
+          fs.closeSync(fd);
+        }
+        const more = from + n < size;
+        return {
+          offset: from + n,
+          data: buf.toString('utf8'),
+          more,
+          ...(exited && !more ? { exited } : {}),
+        };
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
+  function signal(p: ProcessSignalParams): { sent: boolean } {
+    const runDir = path.join(runs, keyOf(p.call_id));
+    const pid = readJson<{ pid: number }>(path.join(runDir, 'pid.json'))?.pid;
+    if (!pid || exitOf(runDir)) return { sent: false };
+    try {
+      process.kill(-pid, p.signal === 'KILL' ? 'SIGKILL' : 'SIGTERM');
+      return { sent: true };
+    } catch {
+      return { sent: false };
+    }
+  }
+
+  function readFile(p: { path: string }): FsReadResult {
+    const file = resolve(p.path);
+    if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
+    if (!fs.statSync(file).isFile())
+      throw new ComputerError('bad_request', `${p.path} is not a file`);
+    const all = fs.readFileSync(file);
+    const truncated = all.length > limits.readBytes;
+    return {
+      content: all.subarray(0, limits.readBytes).toString('utf8'),
+      sha256: sha256(all),
+      size: all.length,
+      truncated,
+    };
+  }
+
+  function list(p: { path?: string }): { entries: FsEntry[] } {
+    const dir = resolve(p.path);
+    if (!fs.existsSync(dir))
+      throw new ComputerError('not_found', `${p.path ?? '.'} does not exist`);
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .slice(0, 1_000)
+      .map((d): FsEntry => {
+        const kind = d.isFile()
+          ? 'file'
+          : d.isDirectory()
+            ? 'dir'
+            : d.isSymbolicLink()
+              ? 'link'
+              : 'other';
+        return {
+          name: d.name,
+          kind,
+          size: kind === 'file' ? fs.statSync(path.join(dir, d.name)).size : 0,
+        };
+      });
+    return { entries };
+  }
+
+  function search(p: { pattern: string; path?: string; regex?: boolean }): {
+    hits: FsSearchHit[];
+    more: boolean;
+  } {
+    let re: RegExp;
+    try {
+      re = p.regex
+        ? new RegExp(p.pattern)
+        : new RegExp(p.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    } catch {
+      throw new ComputerError('bad_request', 'not a valid regular expression');
+    }
+    const hits: FsSearchHit[] = [];
+    let files = 0;
+    const walk = (dir: string): boolean => {
+      for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (SKIP.has(d.name)) continue;
+        const full = path.join(dir, d.name);
+        if (d.isDirectory()) {
+          if (!walk(full)) return false;
+          continue;
+        }
+        if (!d.isFile()) continue;
+        if (++files > limits.searchFiles) return false;
+        if (fs.statSync(full).size > limits.searchFileBytes) continue;
+        const text = fs.readFileSync(full, 'utf8');
+        if (text.includes('\0')) continue;
+        const lines = text.split('\n');
+        for (let i = 0; i < lines.length; i++)
+          if (re.test(lines[i]!)) {
+            hits.push({ path: relOf(full), line: i + 1, text: lines[i]!.slice(0, 300) });
+            if (hits.length >= limits.searchHits) return false;
+          }
+      }
+      return true;
+    };
+    const complete = walk(resolve(p.path));
+    return { hits, more: !complete };
+  }
+
+  /** a write under a call id: the intent first, then the write, then the result */
+  function recorded(callId: string, file: string, next: Buffer, check: () => void): FsWriteResult {
+    const rec = path.join(calls, `${keyOf(callId)}.json`);
+    const before = readJson<CallRecord>(rec);
+    if (before?.result) return before.result;
+    const now = fs.existsSync(file) ? sha256(fs.readFileSync(file)) : '';
+    const result = { sha256: sha256(next), size: next.length };
+    // started before and the file is already what it was going to be: it was done
+    if (before && now === before.after) {
+      put(rec, { after: before.after, result });
+      return result;
+    }
+    check();
+    put(rec, { after: result.sha256 });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.cc-tmp`;
+    fs.writeFileSync(tmp, next);
+    fs.renameSync(tmp, file);
+    put(rec, { after: result.sha256, result });
+    return result;
+  }
+
+  function write(p: FsWriteParams): FsWriteResult {
+    const file = resolve(p.path);
+    return recorded(p.call_id, file, Buffer.from(p.content), () => {
+      if (p.expected_sha256 === undefined) return;
+      const now = fs.existsSync(file) ? sha256(fs.readFileSync(file)) : '';
+      if (now !== p.expected_sha256)
+        throw new ComputerError('changed', `${p.path} changed since it was read`);
+    });
+  }
+
+  function edit(p: FsEditParams): FsWriteResult {
+    const file = resolve(p.path);
+    const rec = readJson<CallRecord>(path.join(calls, `${keyOf(p.call_id)}.json`));
+    if (rec?.result) return rec.result;
+    if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
+    const text = fs.readFileSync(file, 'utf8');
+    const at = text.indexOf(p.old);
+    // already done by this call before a restart: the file is what the edit made of it
+    if (rec && sha256(text) === rec.after)
+      return recorded(p.call_id, file, Buffer.from(text), () => {});
+    if (at < 0) throw new ComputerError('not_found', 'the text to replace is not in the file');
+    if (text.indexOf(p.old, at + 1) >= 0)
+      throw new ComputerError('not_unique', 'the text to replace is in the file more than once');
+    const next = text.slice(0, at) + p.new + text.slice(at + p.old.length);
+    return recorded(p.call_id, file, Buffer.from(next), () => {});
+  }
+
+  return {
+    async handle(method, params) {
+      switch (method) {
+        case 'process.start':
+          return start(params as unknown as ProcessStartParams);
+        case 'process.read':
+          return read(params as unknown as ProcessReadParams);
+        case 'process.signal':
+          return signal(params as unknown as ProcessSignalParams);
+        case 'fs.read':
+          return readFile(params as { path: string });
+        case 'fs.list':
+          return list(params as { path?: string });
+        case 'fs.search':
+          return search(params as { pattern: string; path?: string; regex?: boolean });
+        case 'fs.write':
+          return write(params as unknown as FsWriteParams);
+        case 'fs.edit':
+          return edit(params as unknown as FsEditParams);
+      }
+    },
+    prune() {
+      const old = Date.now() - limits.keepMs;
+      const done: { at: number; drop: () => void }[] = [];
+      for (const name of fs.readdirSync(runs)) {
+        const dir = path.join(runs, name);
+        if (name.startsWith('.new-')) {
+          // a start that never got to move it into place
+          if (fs.statSync(dir).mtimeMs < Date.now() - 60_000)
+            fs.rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
+        const exit = path.join(dir, 'exit.json');
+        // still running: kept whatever its age
+        if (fs.existsSync(exit))
+          done.push({
+            at: fs.statSync(exit).mtimeMs,
+            drop: () => fs.rmSync(dir, { recursive: true, force: true }),
+          });
+      }
+      for (const name of fs.readdirSync(calls)) {
+        const file = path.join(calls, name);
+        done.push({ at: fs.statSync(file).mtimeMs, drop: () => fs.rmSync(file, { force: true }) });
+      }
+      done.sort((x, y) => y.at - x.at);
+      for (const d of done.slice(limits.keepCount)) if (d.at < old) d.drop();
+    },
+  };
+}

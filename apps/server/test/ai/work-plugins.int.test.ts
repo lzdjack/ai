@@ -253,6 +253,7 @@ describe('AI 同事用插件的工具', () => {
           userId: A.userId,
           workspaceId: A.workspaceId,
           idempotencyKey: 'direct',
+          outlet: { durableSessionId: A.workspaceId, token: 1, callKey: 'direct' },
           signal: new AbortController().signal,
         });
     const read = { tool: STATUS, ticket: 'M-7' };

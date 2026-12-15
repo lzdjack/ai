@@ -1253,3 +1253,48 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function app_ai_guard_counts(timestamptz) from public;
 grant execute on function app_ai_guard_counts(timestamptz) to cc_app;
+
+-- ---------- 电脑（06 §16.8，AC5-1） ----------
+
+-- 执行器连上来：设备公钥的指纹认出是哪台电脑，进它所在的空间、以电脑主人的身份。移除了的认不出。
+-- 签名由调用方拿公钥验；这里只认指纹，所以每次进库都要带上。
+create or replace function app_enter_computer(p_env uuid, p_fpr text)
+returns table (workspace_id uuid, owner_user_id uuid)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  ws uuid;
+  owner uuid;
+begin
+  select a.workspace_id, a.owner_user_id into ws, owner from ai_environments a
+  where a.id = p_env and a.device_key_fpr = p_fpr and a.state <> 'removed' and a.deleted_at is null;
+  if ws is null then
+    raise exception 'computer not recognised' using errcode = '28000';
+  end if;
+  perform set_config('app.current_workspace_id', ws::text, true);
+  perform set_config('app.current_user_id', coalesce(owner::text, ''), true);
+  perform set_config('app.visible_project_ids', '{}', true);
+  return query select ws, owner;
+end $$;
+
+-- 网关下发一条命令前核对（06 §16.5 第 4、7 条）：这个调用在出口认领过、认领在这台电脑上、认领时的令牌仍是
+-- 会话当前的，会话的主人就是电脑的主人。旧 worker 醒来、别人的会话、别的空间的调用都下发不了。
+create or replace function sys_computer_call_ok(
+  p_workspace uuid, p_env uuid, p_durable_session uuid, p_token bigint, p_call text
+) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from ai_outlet_claims c
+    join ai_durable_sessions d on d.id = c.durable_session_id and d.workspace_id = c.workspace_id
+    join ai_environments e on e.id = c.env_id and e.workspace_id = c.workspace_id
+    where c.workspace_id = p_workspace and c.env_id = p_env and c.durable_session_id = p_durable_session
+      and c.call_key = p_call and c.lease_token = p_token and c.status in ('claimed', 'in_doubt')
+      and d.lease_token = p_token and d.lease_owner is not null
+      and e.state <> 'removed' and e.deleted_at is null
+      and (e.owner_user_id is null or e.owner_user_id = d.owner_user_id)
+  )
+$$;
+
+revoke all on function app_enter_computer(uuid, text) from public;
+revoke all on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) from public;
+grant execute on function app_enter_computer(uuid, text) to cc_app;
+grant execute on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) to cc_app;

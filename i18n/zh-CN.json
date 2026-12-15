@@ -6161,5 +6161,19 @@
   "mk.ai_wait": "等你批准",
   "mk.ai_wait_what": "v{version} 新加了{tools}",
   "mk.ai_wait_sub": "升级后新加的工具先不给用，选了「要确认」才能用",
-  "mk.ai_wait_tool": "「{title}」"
+  "mk.ai_wait_tool": "「{title}」",
+  "ai.card.computer_run": "在我的电脑上运行：{command}",
+  "ai.card.computer_output": "看我的电脑上命令的输出",
+  "ai.card.computer_stop": "停止我的电脑上的命令",
+  "ai.card.computer_read": "读我的电脑上的 {path}",
+  "ai.card.computer_list": "看我的电脑上 {path} 里有什么",
+  "ai.card.computer_search": "在我的电脑上搜索「{pattern}」",
+  "ai.card.computer_write": "在我的电脑上写入 {path}",
+  "ai.card.computer_edit": "在我的电脑上修改 {path}",
+  "ai.card.f.command": "命令",
+  "computer.code_invalid": "这串码不对或已过期，请在工作台重新获取",
+  "computer.code_used": "这串码已经用过了，请重新获取",
+  "computer.key_invalid": "这台电脑的设备钥匙不对，请重新安装后再连",
+  "computer.not_found": "找不到这台电脑，可能已经移除",
+  "computer.unrecognised": "认不出这台电脑，请重新连接"
 }

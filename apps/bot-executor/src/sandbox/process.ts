@@ -50,17 +50,26 @@ export interface ProcessSandboxOptions {
 const MAX_OUTPUT = 1024 * 1024;
 
 /** What the code image sets for every run (infra/sandbox/Dockerfile), engines aside. */
-const BASE_ENV = {
+export const BASE_ENV = {
   CI: 'true',
   NPM_CONFIG_UPDATE_NOTIFIER: 'false',
   PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: 'false',
 };
 
 /** Host variables a run keeps; everything else stays out. */
-const KEEP_ENV = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SystemRoot', 'COMSPEC', 'PATHEXT'];
+export const KEEP_ENV = [
+  'PATH',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'SystemRoot',
+  'COMSPEC',
+  'PATHEXT',
+];
 
 /** The user's own keys and logins (under HOME) a run never reads. */
-const HOME_SECRETS = [
+export const HOME_SECRETS = [
   '.ssh',
   '.aws',
   '.gnupg',
@@ -141,7 +150,7 @@ function ancestorsWithin(own: string[], shared: string[]): string[] {
 }
 
 /** sandbox-exec profile; the last matching rule wins. */
-function seatbeltProfile(o: {
+export function seatbeltProfile(o: {
   denyRead: string[];
   shared: string[];
   /** its own directories and mounts: readable inside `shared` */
@@ -199,7 +208,7 @@ function restore(overlays: Overlay[]) {
 }
 
 /** kills a run's whole process tree (it leads its own group) */
-function killTree(pid: number | undefined) {
+export function killTree(pid: number | undefined) {
   if (!pid) return;
   try {
     if (process.platform === 'win32')

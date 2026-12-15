@@ -1,0 +1,3 @@
+ALTER TABLE "ai_environments" ADD CONSTRAINT "ai_environments_provider_check" CHECK (provider in ('local-host', 'docker', 'k8s'));--> statement-breakpoint
+ALTER TABLE "ai_environments" ADD CONSTRAINT "ai_environments_isolation_check" CHECK (isolation_level in ('host', 'sandbox', 'container', 'gvisor', 'microvm'));--> statement-breakpoint
+ALTER TABLE "ai_environments" ADD CONSTRAINT "ai_environments_state_check" CHECK (state in ('online', 'offline', 'starting', 'suspended', 'removed'));

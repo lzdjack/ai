@@ -108,6 +108,8 @@ export const ConfigSchema = Type.Object({
   CC_AI_MODEL_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
   /** 经 Git 代理的一次推送最大多少（MB），超过的拒收（§16.13） */
   CC_GIT_PUSH_LIMIT_MB: Type.Integer({ minimum: 1, default: 512 }),
+  /** AI 用成员自己的电脑时，电脑离线（休眠、断网、执行器重启）最多等它多久（§16.8） */
+  CC_COMPUTER_OFFLINE_WAIT_SECONDS: Type.Integer({ minimum: 0, default: 300 }),
   // 确认卡多久过期：有人在看的会话、没人看着的后台会话
   CC_AI_APPROVAL_MINUTES: Type.Integer({ minimum: 1, default: 1440 }),
   CC_AI_APPROVAL_BACKGROUND_MINUTES: Type.Integer({ minimum: 1, default: 30 }),

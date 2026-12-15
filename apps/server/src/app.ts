@@ -35,6 +35,7 @@ import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
+import { computerRoutes } from './routes/computer-routes.ts';
 import { gitProxyRoutes } from './routes/git-proxy-routes.ts';
 import type { GitProxySettings } from './service/git-proxy.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
@@ -109,8 +110,8 @@ export function buildApp(o: {
     return send(500, { code: 'common.internal', message: 'internal error' });
   });
 
-  // one WebSocket server for the client change stream and the executors' control tunnel; nothing
-  // either receives is bigger than a control frame
+  // one WebSocket server for the client change stream, the executors' control tunnel and the computers'
+  // connections; nothing any of them receives is bigger than a control frame
   app.register(websocket, { options: { maxPayload: RUNNER_FRAME_LIMIT } });
   // the process's one LISTEN connection, for the change stream, sign-outs and executor revocations
   const notes = notifications(o.db);
@@ -163,6 +164,7 @@ export function buildApp(o: {
   questionRoutes(app, o.db, o.accounts);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
+  computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

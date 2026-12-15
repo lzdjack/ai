@@ -1,0 +1,221 @@
+// 电脑和执行器协议（docs/06 §16.2 D4、§16.8，AC5-1）。执行器在电脑里（或成员自己的电脑上）主动连出到执行器网关，
+// 网关下发命令、执行器回结果。带副作用的命令都有调用编号（AI 工具调用的 call_key），执行器按它记账：同一个编号
+// 再来一次，回的是第一次的结果，进程不会起第二个。
+import { Type, type Static } from 'typebox';
+import { AI_ENV_KINDS } from './ai-colleague.ts';
+
+/** 网关和执行器都认的协议版本；握手时取两边都支持的最高一个 */
+export const COMPUTER_PROTOCOL = { min: 1, max: 1 } as const;
+
+export const COMPUTER_PATHS = {
+  /** 执行器拿一次性登记码换电脑身份 */
+  enroll: '/v1/computers/enroll',
+  /** 执行器连上来的 WebSocket */
+  connect: '/v1/computers/connect',
+} as const;
+
+/**
+ * 电脑隔离到什么程度（§16.8 capabilities.isolation）。`sandbox` 是成员自己电脑上的隔离工作区（系统自带沙箱，
+ * 读不到钥匙和登录），`host` 是直接在电脑上跑；后三种是服务端电脑（AC5-2 起）。
+ */
+export const COMPUTER_ISOLATIONS = ['host', 'sandbox', 'container', 'gvisor', 'microvm'] as const;
+export type ComputerIsolation = (typeof COMPUTER_ISOLATIONS)[number];
+
+/** 电脑在哪个状态；`offline` 只有成员自己的电脑有 */
+export const COMPUTER_STATES = ['online', 'offline', 'starting', 'suspended', 'removed'] as const;
+export type ComputerState = (typeof COMPUTER_STATES)[number];
+
+/** 电脑是谁提供的（§16.8）：成员自己的电脑、Docker、K8s；firecracker 是二期 */
+export const COMPUTER_PROVIDERS = ['local-host', 'docker', 'k8s'] as const;
+export type ComputerProvider = (typeof COMPUTER_PROVIDERS)[number];
+
+// ---------- 数据面（执行器协议） ----------
+
+/** 设备证明签的是这句话；`ts` 是毫秒，网关只认前后一分钟内的 */
+export const computerProofText = (envId: string, ts: number) =>
+  `cloudcraft computer ${envId} ${ts}`;
+
+export const ComputerEnrollRequest = Type.Object({
+  code: Type.String({ minLength: 1, maxLength: 2000 }),
+  /** ed25519 公钥，SPKI DER 的 base64 */
+  public_key: Type.String({ minLength: 1, maxLength: 200 }),
+  /** 这台电脑能隔离到什么程度：有系统沙箱是 sandbox，没有是 host */
+  isolation: Type.Enum(['host', 'sandbox']),
+});
+export type ComputerEnrollRequest = Static<typeof ComputerEnrollRequest>;
+export const ComputerEnrollAnswer = Type.Object({
+  env_id: Type.String({ format: 'uuid' }),
+  workspace_id: Type.String({ format: 'uuid' }),
+});
+export type ComputerEnrollAnswer = Static<typeof ComputerEnrollAnswer>;
+
+/** 「连上我的电脑」：把这串码交给电脑上的执行器，10 分钟内有效、用一次 */
+export const ComputerDeviceCode = Type.Object({
+  code: Type.String(),
+  expires_at: Type.String({ format: 'date-time' }),
+});
+export type ComputerDeviceCode = Static<typeof ComputerDeviceCode>;
+
+export const ComputerSummary = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  kind: Type.Enum(AI_ENV_KINDS),
+  provider: Type.Enum(COMPUTER_PROVIDERS),
+  state: Type.Enum(COMPUTER_STATES),
+  isolation: Type.Enum(COMPUTER_ISOLATIONS),
+  executor_version: Type.Union([Type.String(), Type.Null()]),
+  last_active_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+});
+export type ComputerSummary = Static<typeof ComputerSummary>;
+export const ComputerList = Type.Object({ items: Type.Array(ComputerSummary) });
+export type ComputerList = Static<typeof ComputerList>;
+
+const Proof = Type.Object({ ts: Type.Integer(), sig: Type.String({ maxLength: 200 }) });
+
+/** 执行器连上后的第一句（§16.8 env.hello）：拿设备钥匙签一句带时间的话，证明自己是登记过的那台 */
+export const ComputerHello = Type.Object({
+  type: Type.Literal('hello'),
+  env_id: Type.String({ format: 'uuid' }),
+  public_key: Type.String({ minLength: 1, maxLength: 200 }),
+  proof: Proof,
+  executor_version: Type.String({ maxLength: 64 }),
+  protocol: Type.Tuple([Type.Integer(), Type.Integer()]),
+  isolation: Type.Enum(['host', 'sandbox']),
+  platform: Type.String({ maxLength: 64 }),
+});
+export type ComputerHello = Static<typeof ComputerHello>;
+export interface ComputerWelcome {
+  type: 'welcome';
+  protocol: number;
+  /** 这之前再签一次证明（`refresh`），否则网关断开（§16.8 每 15 分钟换一次） */
+  refresh_before: number;
+}
+export const ComputerRefresh = Type.Object({ type: Type.Literal('refresh'), proof: Proof });
+export type ComputerRefresh = Static<typeof ComputerRefresh>;
+
+/** 网关断开执行器时的关闭码 */
+export const COMPUTER_CLOSE = {
+  /** 认不出、证明不对：别重连，重新登记 */
+  unauthorized: 4401,
+  /** 电脑被移除了：别重连 */
+  removed: 4403,
+  /** 到点没换证明 */
+  stale: 4408,
+  /** 协议版本对不上：升级执行器 */
+  protocol: 4426,
+} as const;
+
+/** 网关下发的命令 */
+export interface ComputerCommand {
+  type: 'call';
+  id: number;
+  method: ComputerMethod;
+  params: Record<string, unknown>;
+}
+/** 执行器的回答（拼好以后） */
+export interface ComputerReply {
+  id: number;
+  result?: unknown;
+  error?: { code: ComputerErrorCode; message: string };
+}
+/** 回答按 JSON 文本切成段发：网关收的每一帧都有上限（RUNNER_FRAME_LIMIT） */
+export const ComputerReplyPart = Type.Object({
+  type: Type.Literal('reply'),
+  id: Type.Integer(),
+  part: Type.Integer({ minimum: 0 }),
+  parts: Type.Integer({ minimum: 1, maximum: 256 }),
+  data: Type.String({ maxLength: 48 * 1024 }),
+});
+export type ComputerReplyPart = Static<typeof ComputerReplyPart>;
+/** 一段最多多少个字符；转成 UTF-8 再加上帧头也在帧上限以内 */
+export const COMPUTER_PART_CHARS = 16 * 1024;
+
+export const COMPUTER_METHODS = [
+  'process.start',
+  'process.read',
+  'process.signal',
+  'fs.read',
+  'fs.list',
+  'fs.search',
+  'fs.write',
+  'fs.edit',
+] as const;
+export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
+
+export const COMPUTER_ERRORS = [
+  'not_found',
+  'outside_workspace',
+  'changed',
+  'not_unique',
+  'too_large',
+  'bad_request',
+  'failed',
+] as const;
+export type ComputerErrorCode = (typeof COMPUTER_ERRORS)[number];
+
+/** 起一个进程；`call_id` 相同的再来一次不起第二个，回的还是第一次那个 */
+export interface ProcessStartParams {
+  call_id: string;
+  /** 交给 sh -c */
+  command: string;
+  /** 相对工作目录 */
+  cwd?: string;
+  timeout_ms: number;
+}
+export interface ProcessStartResult {
+  /** 这一次才起的；false：这个编号早起过了 */
+  started: boolean;
+}
+export interface ProcessReadParams {
+  call_id: string;
+  after_offset?: number;
+  /** 没有新输出、也没结束时最多等这么久 */
+  wait_ms?: number;
+}
+export interface ProcessReadResult {
+  /** 下次从这里接着读 */
+  offset: number;
+  data: string;
+  /** 还有没读完的 */
+  more: boolean;
+  exited?: { code: number | null; signal: string | null; timed_out: boolean };
+}
+export interface ProcessSignalParams {
+  call_id: string;
+  signal: 'TERM' | 'KILL';
+}
+
+export interface FsEntry {
+  name: string;
+  kind: 'file' | 'dir' | 'link' | 'other';
+  size: number;
+}
+export interface FsReadResult {
+  content: string;
+  sha256: string;
+  size: number;
+  /** 文件比上限长，只给了前面一段 */
+  truncated: boolean;
+}
+export interface FsSearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+/** 写文件：`expected_sha256` 给了就只在文件还是那个样子时写，没给就覆盖；新文件给空串 */
+export interface FsWriteParams {
+  call_id: string;
+  path: string;
+  content: string;
+  expected_sha256?: string;
+}
+/** 改文件：`old` 在文件里必须正好出现一次 */
+export interface FsEditParams {
+  call_id: string;
+  path: string;
+  old: string;
+  new: string;
+}
+export interface FsWriteResult {
+  sha256: string;
+  size: number;
+}

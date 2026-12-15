@@ -593,6 +593,46 @@
         }
       }
     },
+    "/v1/computers/enroll": {
+      "post": {
+        "operationId": "postComputersEnroll",
+        "tags": [
+          "computers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerEnrollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerEnrollAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/groups/{org}/admin-handoff": {
       "post": {
         "operationId": "postGroupsByOrgAdminHandoff",
@@ -1773,6 +1813,131 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers": {
+      "get": {
+        "operationId": "getWorkspacesAiComputers",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers/device-code": {
+      "post": {
+        "operationId": "postWorkspacesAiComputersDeviceCode",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerDeviceCode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/computers/{id}": {
+      "delete": {
+        "operationId": "deleteWorkspacesAiComputersById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
           },
           "default": {
             "description": "ApiError",
@@ -14155,6 +14320,145 @@
         "properties": {
           "confirm_unfinished": {
             "type": "boolean"
+          }
+        }
+      },
+      "ComputerDeviceCode": {
+        "type": "object",
+        "required": [
+          "code",
+          "expires_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ComputerEnrollAnswer": {
+        "type": "object",
+        "required": [
+          "env_id",
+          "workspace_id"
+        ],
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ComputerEnrollRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "public_key",
+          "isolation"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "public_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "isolation": {
+            "enum": [
+              "host",
+              "sandbox"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "ComputerList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComputerSummary"
+            }
+          }
+        }
+      },
+      "ComputerSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "provider",
+          "state",
+          "isolation",
+          "executor_version",
+          "last_active_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "personal",
+              "task",
+              "verify",
+              "scratch",
+              "device"
+            ],
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "local-host",
+              "docker",
+              "k8s"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "online",
+              "offline",
+              "starting",
+              "suspended",
+              "removed"
+            ],
+            "type": "string"
+          },
+          "isolation": {
+            "enum": [
+              "host",
+              "sandbox",
+              "container",
+              "gvisor",
+              "microvm"
+            ],
+            "type": "string"
+          },
+          "executor_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_active_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         }
       },
