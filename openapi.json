@@ -14377,7 +14377,9 @@
           "isolation": {
             "enum": [
               "host",
-              "sandbox"
+              "sandbox",
+              "container",
+              "gvisor"
             ],
             "type": "string"
           }
@@ -14433,9 +14435,10 @@
           },
           "state": {
             "enum": [
+              "queued",
+              "starting",
               "online",
               "offline",
-              "starting",
               "suspended",
               "removed"
             ],

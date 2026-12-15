@@ -1,0 +1,202 @@
+// 环境控制器（docs/06 §16.2 D4、D5，§16.8，AC5-2）：服务端电脑的起、休眠、回收和排队，只在这里调提供方。跑在
+// cc-sys 里（单机 all 也是它）：Docker 的接口等于宿主的 root，不进跑回合的进程。AI 用电脑时只在库里把电脑记成
+// 排队并发 NOTIFY（computer-service.ts useComputer），这里醒来按槽位先来先起；每隔一会儿也看一遍该休眠、该回收、
+// 起了没连上的。跨空间的查找都在 sys_computer* 函数里（functions.sql）。
+import crypto from 'node:crypto';
+import type { Db } from '../db/client.ts';
+import { withWorkspaceTx } from '../db/client.ts';
+import { notifications } from '../realtime/notifications.ts';
+import { COMPUTER_WANTED, serverComputerCode } from './computer-service.ts';
+import type { EnvProvider, EnvSpec, ServerComputerKind } from './env-provider.ts';
+import { tr } from './i18n.ts';
+import { notify } from './notify-service.ts';
+
+export interface EnvControllerSettings {
+  /** 电脑里的执行器从哪连网关 */
+  gatewayUrl: string;
+  /** 每种同时醒着几台，超出的排队 */
+  slots: Record<ServerComputerKind, number>;
+  spec: Record<ServerComputerKind, Omit<EnvSpec, 'kind'>>;
+  /** 没人占着、空闲多久就休眠（验证环境不休眠：用完即毁） */
+  idleMs: Record<Exclude<ServerComputerKind, 'verify'>, number>;
+  /** 多久回收：个人电脑、草稿沙箱、验证环境按多久没用，任务工作区按任务结束了多久 */
+  keepDays: Record<ServerComputerKind, number>;
+  /** 个人电脑提前几天通知要回收了 */
+  noticeDays: number;
+  /** 起了这么久执行器还没连上、或掉了这么久，又有人占着：重新起 */
+  lostMs: number;
+  /** 多久看一遍该休眠、该回收的 */
+  sweepMs: number;
+}
+
+export const ENV_CONTROLLER_DEFAULTS: Omit<EnvControllerSettings, 'gatewayUrl'> = {
+  slots: { personal: 2, task: 2, verify: 1, scratch: 2 },
+  spec: {
+    personal: { memoryMb: 1229, cpus: 1 },
+    task: { memoryMb: 3072, cpus: 2 },
+    verify: { memoryMb: 3072, cpus: 2 },
+    scratch: { memoryMb: 1229, cpus: 1 },
+  },
+  idleMs: { personal: 10 * 60_000, task: 10 * 60_000, scratch: 5 * 60_000 },
+  keepDays: { personal: 90, task: 3, scratch: 1, verify: 1 },
+  noticeDays: 7,
+  lostMs: 120_000,
+  sweepMs: 30_000,
+};
+
+const KINDS: ServerComputerKind[] = ['verify', 'task', 'personal', 'scratch'];
+
+interface Waiting {
+  workspace_id: string;
+  env_id: string;
+  env_key: string;
+  owner_user_id: string;
+  isolation_level: string;
+  provider_ref?: string | null;
+}
+
+export interface EnvController {
+  /** 看一遍：排队的、该休眠的、该回收的、起了没连上的（测试和 NOTIFY 都走它） */
+  tick(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export function startEnvController(o: {
+  db: Db;
+  provider: EnvProvider;
+  masterKey: Buffer;
+  settings: EnvControllerSettings;
+  onError?: (e: unknown) => void;
+}): EnvController {
+  const { db, provider, settings: s } = o;
+  const q = <T extends object>(text: string, args: unknown[] = []) =>
+    db.pool.query<T & Record<string, unknown>>(text, args).then((r) => r.rows);
+  const mark = (
+    env: string,
+    state: string | null,
+    ref: string | null,
+    clear = false,
+    forget = false,
+  ) => q('select sys_computer_mark($1, $2, $3, $4, $5)', [env, state, ref, clear, forget]);
+
+  /** 起一台（或重新起）：先作废上次开机的钥匙，再带一串只认这台、这次开机的码起执行器 */
+  async function start(w: Waiting, kind: ServerComputerKind) {
+    try {
+      const code = serverComputerCode(o.masterKey, {
+        workspaceId: w.workspace_id,
+        ownerUserId: w.owner_user_id,
+        envId: w.env_id,
+      });
+      const ref = await provider.ensure(
+        w.env_id,
+        { kind, ...s.spec[kind] },
+        { gatewayUrl: s.gatewayUrl, code, life: crypto.randomUUID() },
+      );
+      // the executor may already be online: only the name is written here
+      await mark(w.env_id, null, ref);
+    } catch (e) {
+      await mark(w.env_id, 'suspended', null, false, true).catch(() => undefined);
+      o.onError?.(e);
+    }
+  }
+
+  async function sweep() {
+    // 到点回收的标成移除，连同之前移除的一起删掉容器和磁盘
+    const k = s.keepDays;
+    for (const r of await q<{ env_id: string }>(
+      'select * from sys_computers_expired($1, $2, $3, $4)',
+      [k.personal, k.task, k.scratch, k.verify],
+    ))
+      await mark(r.env_id, 'removed', null, false, true);
+    for (const r of await q<{ env_id: string; provider_ref: string }>(
+      'select * from sys_computers_to_destroy()',
+    )) {
+      await provider.destroy(r.provider_ref);
+      await mark(r.env_id, null, null, true);
+    }
+    // 个人电脑快到回收的时候告诉主人一次（再用一次就重新算）
+    if (s.noticeDays > 0)
+      for (const r of await q<{
+        workspace_id: string;
+        env_id: string;
+        owner_user_id: string;
+        last_active_at: Date;
+      }>('select * from sys_computers_expiring($1, $2)', [k.personal, s.noticeDays])) {
+        const on = new Date(r.last_active_at.getTime() + k.personal * 86_400_000);
+        await withWorkspaceTx(
+          db,
+          { userId: r.owner_user_id, workspaceId: r.workspace_id },
+          (tx, ctx) =>
+            notify(tx, ctx, r.owner_user_id, {
+              eventType: 'computer_expiring',
+              dedupeKey: `computer_expiring:${r.env_id}:${r.last_active_at.getTime()}`,
+              title: tr('computer.expiring_title'),
+              body: tr('computer.expiring_body', { date: on.toISOString().slice(0, 10) }),
+              refType: 'computer',
+              refId: r.env_id,
+            }),
+        );
+      }
+    // 没人占着、空闲过了时长的休眠：删掉容器、留下磁盘
+    for (const kind of ['personal', 'task', 'scratch'] as const)
+      for (const r of await q<{ env_id: string; provider_ref: string | null }>(
+        'select * from sys_computers_idle($1, $2)',
+        [kind, Math.round(s.idleMs[kind] / 1000)],
+      )) {
+        await mark(r.env_id, 'suspended', null, false, true);
+        if (r.provider_ref) await provider.suspend(r.provider_ref);
+      }
+    // 有人占着、执行器却一直没连上：重新起
+    for (const r of await q<Waiting>('select * from sys_computers_lost($1)', [
+      Math.round(s.lostMs / 1000),
+    ])) {
+      await mark(r.env_id, 'starting', null, false, true);
+      if (r.provider_ref) await provider.suspend(r.provider_ref);
+      await start(r, kindOf(r.env_key));
+    }
+  }
+
+  /** 槽位空着就按排队先后起 */
+  async function admit() {
+    for (const kind of KINDS)
+      for (;;) {
+        const [w] = await q<Waiting>('select * from sys_computer_take_slot($1, $2)', [
+          kind,
+          s.slots[kind],
+        ]);
+        if (!w) break;
+        await start(w, kind);
+      }
+  }
+
+  let chain: Promise<void> = Promise.resolve();
+  let lastSweep = 0;
+  const tick = () =>
+    (chain = chain.then(async () => {
+      try {
+        if (Date.now() - lastSweep >= s.sweepMs) {
+          lastSweep = Date.now();
+          await sweep();
+        }
+        await admit();
+      } catch (e) {
+        o.onError?.(e);
+      }
+    }));
+  const timer = setInterval(() => void tick(), Math.min(s.sweepMs, 5_000));
+  const notes = notifications(db);
+  void notes.on(COMPUTER_WANTED, () => void tick()).catch((e: unknown) => o.onError?.(e));
+  return {
+    tick: async () => {
+      lastSweep = 0;
+      await tick();
+    },
+    async stop() {
+      clearInterval(timer);
+      await notes.close();
+      await chain;
+    },
+  };
+}
+
+const kindOf = (envKey: string) => envKey.split(':')[0] as ServerComputerKind;

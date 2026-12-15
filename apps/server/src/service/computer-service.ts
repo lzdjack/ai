@@ -15,12 +15,18 @@ import {
 import { sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import {
+  computerById,
   computerByKey,
   deviceKey,
   enrollDevice,
+  enrollServerComputer,
   myComputers,
   removeComputer,
+  serverComputer,
+  sessionTask,
   setComputerState,
+  setTaskComputer,
+  wantComputer,
 } from '../repo/computer-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -32,6 +38,8 @@ const CODE_MS = 10 * 60_000;
 const PROOF_SKEW_MS = 60_000;
 /** NOTIFY：电脑被移除或重新登记了，网关马上重新认一遍连着的执行器，认不出的断开 */
 export const COMPUTER_CHANGED = 'cc_computer_changed';
+/** NOTIFY：有服务端电脑排上队了，叫醒环境控制器（AC5-2） */
+export const COMPUTER_WANTED = 'cc_computer_wanted';
 
 /** 到一台电脑的连接上，命令转过来时带的：调什么、参数，和据以核对的出口认领 */
 export interface ComputerFrameHead {
@@ -46,6 +54,8 @@ export const computerTarget = (envId: string) => `computer:${envId}`;
 interface CodeClaims {
   ws: string;
   u: string;
+  /** 服务端电脑这一次开机的码：登记的就是这台 */
+  env?: string;
   iat: number;
   exp: number;
 }
@@ -109,6 +119,14 @@ export async function enrollComputer(
   const c = readClaims<CodeClaims>(masterKey, CODE_LABEL, body.code);
   if (!c) throw new ApiFailure(401, 'computer.code_invalid');
   if (!ed25519Of(body.public_key)) throw new ApiFailure(400, 'computer.key_invalid');
+  const env = c.env;
+  if (env)
+    // 电脑主人离开了空间就进不去；钥匙只在环境控制器起它以后、第一次登记时记得上
+    return inWorkspace(db, c.u, c.ws, async (tx) => {
+      if (!(await enrollServerComputer(tx, env, keyFingerprint(body.public_key))))
+        throw new ApiFailure(409, 'computer.code_used');
+      return { env_id: env, workspace_id: c.ws };
+    });
   // 成员在码发出以后离开了空间，这里就进不去
   return inWorkspace(db, c.u, c.ws, async (tx) => {
     const now = await computerByKey(tx, deviceKey(c.u));
@@ -124,6 +142,21 @@ export async function enrollComputer(
     // 换了钥匙：还连着的旧执行器提交时被断开
     if (now) await tx.execute(sql`select pg_notify(${COMPUTER_CHANGED}, ${id})`);
     return { env_id: id, workspace_id: c.ws };
+  });
+}
+
+/** 环境控制器起一台服务端电脑时给它的执行器的码：只认这台、只在这次开机用一次 */
+export function serverComputerCode(
+  masterKey: Buffer,
+  o: { workspaceId: string; ownerUserId: string; envId: string },
+): string {
+  const iat = Date.now();
+  return signClaims<CodeClaims>(masterKey, CODE_LABEL, {
+    ws: o.workspaceId,
+    u: o.ownerUserId,
+    env: o.envId,
+    iat,
+    exp: iat + CODE_MS,
   });
 }
 
@@ -217,4 +250,87 @@ export async function ownComputer(
     state: row.state as ComputerState,
     isolation: row.isolationLevel as ComputerIsolation,
   };
+}
+
+/** 服务端电脑由谁提供、隔离到什么程度（环境控制器那边的配置）；没有服务端电脑时为 null */
+export interface ServerComputers {
+  provider: ComputerProvider;
+  isolation: ComputerIsolation;
+}
+
+export interface ComputerTarget {
+  id: string;
+  kind: string;
+  state: ComputerState;
+  isolation: ComputerIsolation;
+  /** 服务端电脑：要用时排队、叫醒，用一次占一次 */
+  server: boolean;
+}
+
+/**
+ * AI 在这个会话里用哪台电脑（D4，AC5-2）：任务会话用任务的工作区；其余先用成员自己登记的电脑，没有就用个人电脑。
+ * 服务端电脑没有就建一行（休眠着，不叫醒）。以会话主人的身份读写：别的空间、别人的碰不到
+ */
+export async function computerFor(
+  db: Db,
+  who: Who & { sessionId: string },
+  servers: ServerComputers | null,
+): Promise<ComputerTarget | null> {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    const target = (r: Awaited<ReturnType<typeof computerById>>): ComputerTarget | null =>
+      r && {
+        id: r.id,
+        kind: r.kind,
+        state: r.state as ComputerState,
+        isolation: r.isolationLevel as ComputerIsolation,
+        server: r.provider !== 'local-host',
+      };
+    const s = await sessionTask(tx, who.sessionId);
+    if (s.kind === 'task') {
+      if (!s.taskId || !servers) return null;
+      if (s.taskEnvId) return target(await computerById(tx, s.taskEnvId));
+      const row = await serverComputer(tx, {
+        workspaceId: who.workspaceId,
+        envKey: `task:${s.taskId}`,
+        ownerUserId: who.userId,
+        kind: 'task',
+        provider: servers.provider,
+        isolation: servers.isolation,
+      });
+      await setTaskComputer(tx, s.taskId, row.id);
+      return target(row);
+    }
+    const device = await computerByKey(tx, deviceKey(who.userId));
+    if (device && device.state !== 'removed') return target(device);
+    if (!servers) return null;
+    return target(
+      await serverComputer(tx, {
+        workspaceId: who.workspaceId,
+        envKey: `personal:${who.userId}`,
+        ownerUserId: who.userId,
+        kind: 'personal',
+        provider: servers.provider,
+        isolation: servers.isolation,
+      }),
+    );
+  });
+}
+
+/** 会话要用这台服务端电脑：占到 `until`，休眠着的排上队并叫醒环境控制器；返回现在的状态 */
+export async function useComputer(
+  db: Db,
+  who: Who & { sessionId: string },
+  envId: string,
+  until: Date,
+): Promise<ComputerState> {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    const state = await wantComputer(tx, {
+      workspaceId: who.workspaceId,
+      envId,
+      sessionId: who.sessionId,
+      until,
+    });
+    if (state === 'queued') await tx.execute(sql`select pg_notify(${COMPUTER_WANTED}, ${envId})`);
+    return state;
+  });
 }

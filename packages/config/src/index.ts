@@ -110,6 +110,36 @@ export const ConfigSchema = Type.Object({
   CC_GIT_PUSH_LIMIT_MB: Type.Integer({ minimum: 1, default: 512 }),
   /** AI 用成员自己的电脑时，电脑离线（休眠、断网、执行器重启）最多等它多久（§16.8） */
   CC_COMPUTER_OFFLINE_WAIT_SECONDS: Type.Integer({ minimum: 0, default: 300 }),
+  // 服务端电脑（06 §16.2 D4、D5，§16.8、§16.14，AC5-2）。谁来提供（none = 不开服务端电脑，只能用成员自己的）；
+  // Docker 用哪个运行时（单机部署默认 gVisor，本机开发设 runc，成员之间隔离较弱）；电脑里的执行器从哪连网关（默认
+  // 经 host.docker.internal 连本机的接口服务）、执行器代码在哪（开发时是仓库根，只读挂进电脑）
+  CC_COMPUTER_PROVIDER: Type.Union([Type.Literal('docker'), Type.Literal('none')], {
+    default: 'docker',
+  }),
+  CC_COMPUTER_DOCKER_RUNTIME: Type.Union([Type.Literal('runsc'), Type.Literal('runc')], {
+    default: 'runsc',
+  }),
+  CC_COMPUTER_GATEWAY_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  CC_COMPUTER_EXECUTOR_DIR: Type.Optional(Type.String()),
+  // 每种电脑同时醒着几台（槽位，超出的排队），默认紧凑档：验证环境 1 台就是构建槽（§16.14）
+  CC_COMPUTER_SLOTS_PERSONAL: Type.Integer({ minimum: 0, default: 2 }),
+  CC_COMPUTER_SLOTS_TASK: Type.Integer({ minimum: 0, default: 2 }),
+  CC_COMPUTER_SLOTS_VERIFY: Type.Integer({ minimum: 0, default: 1 }),
+  CC_COMPUTER_SLOTS_SCRATCH: Type.Integer({ minimum: 0, default: 2 }),
+  // 每台多少内存：跑构建的（任务工作区、验证环境）和轻的（个人电脑、草稿沙箱），按 §5.3a 的构建槽、浏览器槽
+  CC_COMPUTER_BUILD_MEMORY_MB: Type.Integer({ minimum: 256, default: 3072 }),
+  CC_COMPUTER_LIGHT_MEMORY_MB: Type.Integer({ minimum: 256, default: 1229 }),
+  // 会话用一次电脑占它多久（后台还在跑的命令占到它最晚结束）；没人占着又空闲多久就休眠（D5）
+  CC_COMPUTER_LEASE_SECONDS: Type.Integer({ minimum: 10, default: 300 }),
+  CC_COMPUTER_IDLE_MINUTES_PERSONAL: Type.Integer({ minimum: 1, default: 10 }),
+  CC_COMPUTER_IDLE_MINUTES_TASK: Type.Integer({ minimum: 1, default: 10 }),
+  CC_COMPUTER_IDLE_MINUTES_SCRATCH: Type.Integer({ minimum: 1, default: 5 }),
+  // 多久回收（D5）：个人电脑多久没用（提前几天通知）、任务结束后几天、草稿沙箱多久没用、验证环境漏删的兜底
+  CC_COMPUTER_KEEP_DAYS_PERSONAL: Type.Integer({ minimum: 1, default: 90 }),
+  CC_COMPUTER_EXPIRY_NOTICE_DAYS: Type.Integer({ minimum: 0, default: 7 }),
+  CC_COMPUTER_KEEP_DAYS_TASK: Type.Integer({ minimum: 0, default: 3 }),
+  CC_COMPUTER_KEEP_DAYS_SCRATCH: Type.Integer({ minimum: 0, default: 1 }),
+  CC_COMPUTER_KEEP_DAYS_VERIFY: Type.Integer({ minimum: 0, default: 1 }),
   // 确认卡多久过期：有人在看的会话、没人看着的后台会话
   CC_AI_APPROVAL_MINUTES: Type.Integer({ minimum: 1, default: 1440 }),
   CC_AI_APPROVAL_BACKGROUND_MINUTES: Type.Integer({ minimum: 1, default: 30 }),

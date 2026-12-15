@@ -6175,5 +6175,7 @@
   "computer.code_used": "This code has already been used. Get a new one.",
   "computer.key_invalid": "This computer's device key is not valid. Reinstall and connect again.",
   "computer.not_found": "This computer was not found. It may have been removed.",
-  "computer.unrecognised": "This computer is not recognised. Connect it again."
+  "computer.unrecognised": "This computer is not recognised. Connect it again.",
+  "computer.expiring_title": "Your AI's personal computer will be recycled soon",
+  "computer.expiring_body": "It hasn't been used for a long time and will be recycled with its files on {date}. Using it once resets the timer."
 }

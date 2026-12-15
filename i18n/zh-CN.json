@@ -6175,5 +6175,7 @@
   "computer.code_used": "这串码已经用过了，请重新获取",
   "computer.key_invalid": "这台电脑的设备钥匙不对，请重新安装后再连",
   "computer.not_found": "找不到这台电脑，可能已经移除",
-  "computer.unrecognised": "认不出这台电脑，请重新连接"
+  "computer.unrecognised": "认不出这台电脑，请重新连接",
+  "computer.expiring_title": "AI 的个人电脑快要回收了",
+  "computer.expiring_body": "它很久没用了，{date} 会连同里面的文件一起回收。再用一次就会重新计时。"
 }

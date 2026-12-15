@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { ComputerDeviceCode, ComputerList } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { computerTools } from '../src/ai/computer-tools.ts';
+import { COMPUTER_TOOL_DEFAULTS, computerTools } from '../src/ai/computer-tools.ts';
 import { throughOutlet } from '../src/ai/outlet.ts';
 import type { AiSessionLease } from '../src/ai/sessions.ts';
 import { buildApp } from '../src/app.ts';
@@ -126,7 +126,9 @@ async function use(
   args: object,
   callKey: string,
 ) {
-  const tool = computerTools(db, { offlineWaitMs: 20_000 }).find((x) => x.name === name)!;
+  const tool = computerTools(db, { ...COMPUTER_TOOL_DEFAULTS, offlineWaitMs: 20_000 }).find(
+    (x) => x.name === name,
+  )!;
   const who = {
     sessionId: session.sessionId,
     userId: owner.userId,

@@ -2,8 +2,12 @@
 import { AI_WORKER_DEFAULTS, type AiWorkerSettings } from '../ai/settings.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
+import type { ComputerToolSettings } from '../ai/computer-tools.ts';
+import type { DockerProviderSettings } from './docker-provider.ts';
+import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
@@ -153,3 +157,55 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   keepRecentTokens: c.CC_AI_KEEP_RECENT_TOKENS,
   compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
 });
+
+/** 服务端电脑（CC_COMPUTER_*，docs/06 §16.8、§16.14）：提供方、槽位、规格、休眠和回收；provider 为 none 时只有成员自己的电脑 */
+export function computerSettings(c: Config): {
+  docker: DockerProviderSettings | null;
+  controller: EnvControllerSettings;
+  tools: ComputerToolSettings;
+} {
+  const docker =
+    c.CC_COMPUTER_PROVIDER === 'docker'
+      ? {
+          runtime: c.CC_COMPUTER_DOCKER_RUNTIME,
+          executorDir:
+            c.CC_COMPUTER_EXECUTOR_DIR ??
+            path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..'),
+        }
+      : null;
+  const light = { memoryMb: c.CC_COMPUTER_LIGHT_MEMORY_MB, cpus: 1 };
+  const build = { memoryMb: c.CC_COMPUTER_BUILD_MEMORY_MB, cpus: 2 };
+  return {
+    docker,
+    controller: {
+      ...ENV_CONTROLLER_DEFAULTS,
+      gatewayUrl: c.CC_COMPUTER_GATEWAY_URL ?? `http://host.docker.internal:${c.CC_APP_PORT}`,
+      slots: {
+        personal: c.CC_COMPUTER_SLOTS_PERSONAL,
+        task: c.CC_COMPUTER_SLOTS_TASK,
+        verify: c.CC_COMPUTER_SLOTS_VERIFY,
+        scratch: c.CC_COMPUTER_SLOTS_SCRATCH,
+      },
+      spec: { personal: light, scratch: light, task: build, verify: build },
+      idleMs: {
+        personal: c.CC_COMPUTER_IDLE_MINUTES_PERSONAL * 60_000,
+        task: c.CC_COMPUTER_IDLE_MINUTES_TASK * 60_000,
+        scratch: c.CC_COMPUTER_IDLE_MINUTES_SCRATCH * 60_000,
+      },
+      keepDays: {
+        personal: c.CC_COMPUTER_KEEP_DAYS_PERSONAL,
+        task: c.CC_COMPUTER_KEEP_DAYS_TASK,
+        scratch: c.CC_COMPUTER_KEEP_DAYS_SCRATCH,
+        verify: c.CC_COMPUTER_KEEP_DAYS_VERIFY,
+      },
+      noticeDays: c.CC_COMPUTER_EXPIRY_NOTICE_DAYS,
+    },
+    tools: {
+      offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000,
+      leaseMs: c.CC_COMPUTER_LEASE_SECONDS * 1000,
+      servers: docker
+        ? { provider: 'docker', isolation: docker.runtime === 'runsc' ? 'gvisor' : 'container' }
+        : null,
+    },
+  };
+}
