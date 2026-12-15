@@ -91,6 +91,16 @@ export function runnerRoutes(
   proxy?: ModelProxy,
 ) {
   const opts = { bodyLimit: RUNNER_FRAME_LIMIT };
+  // 一行命令接入 (01 §14.5): the install scripts the enrollment command fetches; no sign-in, nothing secret
+  for (const [file, type] of [
+    ['install.sh', 'text/x-shellscript; charset=utf-8'],
+    ['install.ps1', 'text/plain; charset=utf-8'],
+  ] as const) {
+    const body = fs.readFileSync(new URL(`../runner-install/${file}`, import.meta.url));
+    app.get(`/runner/${file}`, (_req, reply) =>
+      reply.header('content-type', type).header('cache-control', 'no-store').send(body),
+    );
+  }
   app.post<{ Body: RegisterRunnerRequest }>(
     RUNNER_PATHS.registerRunner,
     { ...opts, schema: { body: RegisterRunnerRequest, response: { 200: RegisterRunnerResponse } } },

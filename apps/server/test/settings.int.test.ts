@@ -1,12 +1,20 @@
 // 设置 → 执行器 / 全局 AI (docs/01 §10; 06 §2.4, §2.10, §5.4; 07 P11b): issuing the one-time token that
 // enrolls an executor, renaming and revoking one; the workspace's AI settings, what a round's AI steps
 // carry from them, and the model credential that only the model proxy can open.
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import https from 'node:https';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import {
   RUNNER_PATHS,
   type AiSettingsView,
   type CredentialEnvelope,
   type HeartbeatResponse,
+  type RunnerConnectCheck,
+  type RunnerConnectInfo,
   type RunnerEnrollment,
   type RunnerHost,
   type RunnerSummary,
@@ -257,6 +265,108 @@ describe('设置 → 执行器', () => {
     expect(rel.body.runner.roles).toEqual(['release']);
     expect((await enroll(rel.body.token)).status).toBe(400);
     expect((await enroll(rel.body.token, true)).status).toBe(200);
+  });
+});
+
+describe('设置 → 执行器连的地址', () => {
+  it('管理员保存地址、留操作记录，格式不对 400，普通成员不能看；安装脚本不用登录就能取', async () => {
+    const none = await call<RunnerConnectInfo>('GET', `${ws()}/runners/connect`);
+    expect(none.body).toMatchObject({ url: null, source: 'none' });
+    expect((await call('GET', `${ws()}/runners/connect`, { token: member })).status).toBe(403);
+    const bad = await call('PUT', `${ws()}/runners/connect`, {
+      body: { url: 'https://cc.example.com/?a=1' },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe('runner.connect_url_invalid');
+
+    const saved = await call<RunnerConnectInfo>('PUT', `${ws()}/runners/connect`, {
+      body: { url: 'https://cc.example.com/cc/' },
+    });
+    expect(saved.body).toMatchObject({ url: 'https://cc.example.com/cc', source: 'workspace' });
+    const audit = await asUser((tx) =>
+      tx.execute(
+        sql`select after_snapshot as after from ${events} where entity_type = 'workspaces' and event_category = 'security_audit' order by seq desc limit 1`,
+      ),
+    );
+    expect(audit.rows[0]).toMatchObject({
+      after: { runner_server_url: 'https://cc.example.com/cc' },
+    });
+    const cleared = await call<RunnerConnectInfo>('PUT', `${ws()}/runners/connect`, {
+      body: { url: null },
+    });
+    expect(cleared.body.source).toBe('none');
+
+    for (const f of ['install.sh', 'install.ps1']) {
+      const res = await server.inject({ method: 'GET', url: `/runner/${f}` });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain('CC_RUNNER_ENROLL_TOKEN');
+    }
+  });
+
+  it('检查能否打开：自签证书给出指纹，链顶证书的指纹和安装脚本核对的一致；打不开时说原因', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-rc-'));
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=127.0.0.1',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1',
+        '-keyout',
+        path.join(dir, 'k.pem'),
+        '-out',
+        path.join(dir, 'c.pem'),
+      ],
+      { stdio: 'ignore' },
+    );
+    const cert = fs.readFileSync(path.join(dir, 'c.pem'));
+    const site = https.createServer(
+      { key: fs.readFileSync(path.join(dir, 'k.pem')), cert },
+      (req, res) => {
+        res.statusCode = req.url === '/runner/install.sh' ? 200 : 404;
+        res.end('#!/bin/sh');
+      },
+    );
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    const url = `https://127.0.0.1:${(site.address() as AddressInfo).port}`;
+    try {
+      const ok = await call<RunnerConnectCheck>('POST', `${ws()}/runners/connect/check`, {
+        body: { url },
+      });
+      expect(ok.body.reachable).toBe(true);
+      const x = new crypto.X509Certificate(cert);
+      expect(ok.body.self_signed).toEqual({
+        ca_sha256: x.fingerprint256,
+        leaf_sha256: x.fingerprint256,
+        pin_sha256: crypto
+          .createHash('sha256')
+          .update(x.publicKey.export({ type: 'spki', format: 'der' }))
+          .digest('base64'),
+      });
+      const wrong = await call<RunnerConnectCheck>('POST', `${ws()}/runners/connect/check`, {
+        body: { url: `${url}/nope` },
+      });
+      expect(wrong.body).toMatchObject({ reachable: false, error: 'not_cloudcraft' });
+    } finally {
+      site.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const down = await call<RunnerConnectCheck>('POST', `${ws()}/runners/connect/check`, {
+      body: { url: 'http://127.0.0.1:1' },
+    });
+    expect(down.body.reachable).toBe(false);
+    expect(down.body.error).toBeTruthy();
+    expect(
+      (await call('POST', `${ws()}/runners/connect/check`, { token: member, body: { url } }))
+        .status,
+    ).toBe(403);
   });
 });
 

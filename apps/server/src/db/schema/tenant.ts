@@ -187,6 +187,8 @@ export const workspaces = pgTable(
     name: text().notNull(),
     timezone: text().notNull().default('Asia/Shanghai'),
     organizationId: uuid().references(() => organizations.id),
+    /** 执行器连的地址 (01 §14.5): what enrollment commands point executors at; null = the deployment's */
+    runnerServerUrl: text(),
     ...audited(),
   },
   () => [enumCheck('workspaces_kind_check', 'kind', ['personal', 'organization'])],

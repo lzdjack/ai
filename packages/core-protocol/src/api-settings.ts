@@ -307,3 +307,60 @@ export interface EvidenceRetentionView extends EvidenceRetention {
 export interface EvidenceRetentionPreview extends Omit<EvidenceUsage, 'oldest_at'> {
   tickets: number;
 }
+
+/**
+ * 执行器连的地址 (01 §14.5): the one address executors connect to. `url` null = nothing saved and no
+ * deployment address either; the page then offers the browser's own address.
+ */
+export const RunnerConnectInfo = Type.Object({
+  url: Type.Union([Type.String(), Type.Null()]),
+  source: Type.Union([Type.Literal('workspace'), Type.Literal('deployment'), Type.Literal('none')]),
+  updated_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+});
+export type RunnerConnectInfo = Static<typeof RunnerConnectInfo>;
+
+/** Saving it; null clears it back to the deployment's address. */
+export const SaveRunnerConnectRequest = Type.Object(
+  { url: Type.Union([Type.String({ pattern: '^https?://', maxLength: 300 }), Type.Null()]) },
+  closed,
+);
+export type SaveRunnerConnectRequest = Static<typeof SaveRunnerConnectRequest>;
+
+export const CheckRunnerConnectRequest = Type.Object(
+  { url: Type.String({ pattern: '^https?://', maxLength: 300 }) },
+  closed,
+);
+export type CheckRunnerConnectRequest = Static<typeof CheckRunnerConnectRequest>;
+
+/**
+ * 检查能否打开: whether the server reaches the address (it serves the install script there), and,
+ * for an https address whose certificate the usual roots do not trust, the fingerprints the
+ * enrollment command carries: `ca_sha256` of the certificate to trust (the top of the chain the
+ * address sends), `pin_sha256` of the address's own public key for the first download (curl's
+ * --pinnedpubkey, base64) and `leaf_sha256` of its certificate (Windows checks that one).
+ * `error` says why it would not open, as a kind the page words for people: `not_cloudcraft` is an
+ * address that answers but is not this deployment (no install script there).
+ */
+export const RunnerConnectError = Type.Union([
+  Type.Literal('dns'),
+  Type.Literal('refused'),
+  Type.Literal('unreachable'),
+  Type.Literal('timeout'),
+  Type.Literal('tls'),
+  Type.Literal('not_cloudcraft'),
+  Type.Literal('other'),
+]);
+export type RunnerConnectError = Static<typeof RunnerConnectError>;
+export const RunnerConnectCheck = Type.Object({
+  reachable: Type.Boolean(),
+  error: Type.Union([RunnerConnectError, Type.Null()]),
+  self_signed: Type.Union([
+    Type.Object({
+      ca_sha256: Type.String(),
+      pin_sha256: Type.String(),
+      leaf_sha256: Type.String(),
+    }),
+    Type.Null(),
+  ]),
+});
+export type RunnerConnectCheck = Static<typeof RunnerConnectCheck>;

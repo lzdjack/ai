@@ -13,6 +13,10 @@ import {
   UpdateAiEgressRequest,
   UpdateAiGuardRequest,
   CreateRunnerRequest,
+  CheckRunnerConnectRequest,
+  RunnerConnectCheck,
+  RunnerConnectInfo,
+  SaveRunnerConnectRequest,
   CreateThisComputerRequest,
   EvidenceRetentionPreviewQuery,
   SaveEvidenceRetentionRequest,
@@ -44,6 +48,7 @@ import * as retention from '../service/evidence-retention-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { checkPersonalAccount, removePersonalAccount } from '../service/personal-accounts.ts';
 import * as admin from '../service/runner-admin-service.ts';
+import * as connect from '../service/runner-connect-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -70,6 +75,42 @@ export function settingsRoutes(
   const R = '/v1/workspaces/:ws/runners';
   app.get(R, { schema: { params: Ws, response: { 200: RunnerList } } }, async (req) =>
     admin.listRunners(db, user(req), p(req).ws),
+  );
+  // 执行器连的地址 (01 §14.5)
+  const deployment = a.deploymentUrl ?? null;
+  app.get(`${R}/connect`, { schema: { params: Ws, response: { 200: RunnerConnectInfo } } }, (req) =>
+    connect.runnerConnect(db, deployment, user(req), p(req).ws),
+  );
+  app.put(
+    `${R}/connect`,
+    {
+      schema: { params: Ws, body: SaveRunnerConnectRequest, response: { 200: RunnerConnectInfo } },
+    },
+    (req) =>
+      connect.saveRunnerConnect(
+        db,
+        deployment,
+        user(req),
+        p(req).ws,
+        req.body as SaveRunnerConnectRequest,
+      ),
+  );
+  app.post(
+    `${R}/connect/check`,
+    {
+      schema: {
+        params: Ws,
+        body: CheckRunnerConnectRequest,
+        response: { 200: RunnerConnectCheck },
+      },
+    },
+    (req) =>
+      connect.checkRunnerConnect(
+        db,
+        user(req),
+        p(req).ws,
+        (req.body as CheckRunnerConnectRequest).url,
+      ),
   );
   app.post(
     R,

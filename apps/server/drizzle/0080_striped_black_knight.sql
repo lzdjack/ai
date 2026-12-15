@@ -1,0 +1,1 @@
+ALTER TABLE "workspaces" ADD COLUMN "runner_server_url" text;
