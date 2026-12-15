@@ -540,6 +540,13 @@
       "when": 1797297396350,
       "tag": "0076_lively_wasp",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797300706481,
+      "tag": "0077_mean_sunfire",
+      "breakpoints": true
     }
   ]
 }

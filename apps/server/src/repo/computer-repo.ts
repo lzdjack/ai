@@ -3,7 +3,7 @@
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ComputerIsolation, ComputerState } from '@cloudcraft/core-protocol';
 import type { Tx } from '../db/client.ts';
-import { aiEnvironments } from '../db/schema/index.ts';
+import { aiEnvironments, aiSessions, aiTasks } from '../db/schema/index.ts';
 
 export type ComputerRow = typeof aiEnvironments.$inferSelect;
 
@@ -52,7 +52,10 @@ export async function enrollDevice(
   return r.rows[0]!.id;
 }
 
-/** 执行器连上、断开时：在不在线、它说自己是哪个版本、能隔离到什么程度 */
+/**
+ * 执行器连上、断开时：在不在线、它说自己是哪个版本、能隔离到什么程度（服务端电脑的隔离程度由环境控制器定，不按
+ * 执行器说的改）。断开只把在线的记成离线：环境控制器让它休眠、删掉时已经记过了
+ */
 export async function setComputerState(
   tx: Tx,
   envId: string,
@@ -63,11 +66,117 @@ export async function setComputerState(
     .set({
       state: o.state,
       ...(o.executorVersion ? { executorVersion: o.executorVersion } : {}),
-      ...(o.isolation ? { isolationLevel: o.isolation } : {}),
+      ...(o.isolation
+        ? {
+            isolationLevel: sql`case when ${aiEnvironments.provider} = 'local-host' then ${o.isolation} else ${aiEnvironments.isolationLevel} end`,
+          }
+        : {}),
       lastActiveAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(and(eq(aiEnvironments.id, envId), ne(aiEnvironments.state, 'removed')));
+    .where(
+      and(
+        eq(aiEnvironments.id, envId),
+        o.state === 'offline'
+          ? eq(aiEnvironments.state, 'online')
+          : ne(aiEnvironments.state, 'removed'),
+      ),
+    );
+}
+
+export async function computerById(tx: Tx, envId: string): Promise<ComputerRow | null> {
+  const [row] = await tx
+    .select()
+    .from(aiEnvironments)
+    .where(and(eq(aiEnvironments.id, envId), isNull(aiEnvironments.deletedAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+/** 服务端电脑的执行器拿登记码登记：记下这次开机的钥匙（环境控制器起它时清空过，所以一串码只用一次） */
+export async function enrollServerComputer(tx: Tx, envId: string, fpr: string): Promise<boolean> {
+  const rows = await tx
+    .update(aiEnvironments)
+    .set({ deviceKeyFpr: fpr, updatedAt: new Date() })
+    .where(
+      and(
+        eq(aiEnvironments.id, envId),
+        ne(aiEnvironments.provider, 'local-host'),
+        eq(aiEnvironments.state, 'starting'),
+        isNull(aiEnvironments.deviceKeyFpr),
+      ),
+    )
+    .returning({ id: aiEnvironments.id });
+  return rows.length > 0;
+}
+
+/** 一台服务端电脑（没有就建一行、休眠着）；建在调用方的空间、以 owner 的名义 */
+export async function serverComputer(
+  tx: Tx,
+  o: {
+    workspaceId: string;
+    envKey: string;
+    ownerUserId: string;
+    kind: string;
+    provider: string;
+    isolation: ComputerIsolation;
+  },
+): Promise<ComputerRow> {
+  await tx.execute(sql`
+    insert into ai_environments (workspace_id, env_key, owner_user_id, kind, provider, isolation_level,
+      state, last_active_at)
+    values (${o.workspaceId}, ${o.envKey}, ${o.ownerUserId}, ${o.kind}, ${o.provider}, ${o.isolation},
+      'suspended', now())
+    on conflict (workspace_id, env_key) do nothing`);
+  return (await computerByKey(tx, o.envKey))!;
+}
+
+/**
+ * 会话要用这台服务端电脑：占着它到 `until`（会话一行，用一次续一次），记一次「用过」；休眠着、回收了的排上队。
+ * 返回现在的状态
+ */
+export async function wantComputer(
+  tx: Tx,
+  o: { workspaceId: string; envId: string; sessionId: string; until: Date },
+): Promise<ComputerState> {
+  await tx.execute(sql`
+    insert into ai_env_leases (workspace_id, env_id, holder_kind, holder_id, expires_at)
+    values (${o.workspaceId}, ${o.envId}, 'session', ${o.sessionId}, ${o.until})
+    on conflict (workspace_id, env_id, holder_kind, holder_id) do update
+    set expires_at = greatest(ai_env_leases.expires_at, excluded.expires_at), updated_at = now()`);
+  const r = await tx.execute<{ state: ComputerState }>(sql`
+    update ai_environments set
+      state = case when state in ('suspended', 'removed') then 'queued' else state end,
+      queued_at = case when state in ('suspended', 'removed') then now() else queued_at end,
+      last_active_at = now(),
+      -- only a change of state counts: the controller reads it as how long since it was started
+      updated_at = case when state in ('suspended', 'removed') then now() else updated_at end
+    where id = ${o.envId} and provider <> 'local-host'
+    returning state`);
+  return r.rows[0]!.state;
+}
+
+/** 会话是哪种、是哪个任务的（任务会话用任务的工作区） */
+export async function sessionTask(
+  tx: Tx,
+  sessionId: string,
+): Promise<{ kind: string; taskId: string | null; taskEnvId: string | null }> {
+  const [s] = await tx
+    .select({ kind: aiSessions.kind })
+    .from(aiSessions)
+    .where(eq(aiSessions.id, sessionId))
+    .limit(1);
+  const [t] = await tx
+    .select({ id: aiTasks.id, envId: aiTasks.envId })
+    .from(aiTasks)
+    .where(and(eq(aiTasks.sessionId, sessionId), isNull(aiTasks.deletedAt)))
+    .orderBy(aiTasks.createdAt)
+    .limit(1);
+  return { kind: s?.kind ?? '', taskId: t?.id ?? null, taskEnvId: t?.envId ?? null };
+}
+
+export async function setTaskComputer(tx: Tx, taskId: string, envId: string): Promise<void> {
+  await tx.update(aiTasks).set({ envId, updatedAt: new Date() }).where(eq(aiTasks.id, taskId));
 }
 
 /** 移除：钥匙作废，执行器再也认不出；行留着，回收和审计还要用 */

@@ -20,9 +20,22 @@ export const COMPUTER_PATHS = {
  */
 export const COMPUTER_ISOLATIONS = ['host', 'sandbox', 'container', 'gvisor', 'microvm'] as const;
 export type ComputerIsolation = (typeof COMPUTER_ISOLATIONS)[number];
+/** 执行器自己报得出的隔离程度（microvm 二期） */
+export const COMPUTER_EXECUTOR_ISOLATIONS = ['host', 'sandbox', 'container', 'gvisor'] as const;
 
-/** 电脑在哪个状态；`offline` 只有成员自己的电脑有 */
-export const COMPUTER_STATES = ['online', 'offline', 'starting', 'suspended', 'removed'] as const;
+/**
+ * 电脑在哪个状态。成员自己的电脑只有在线、离线、移除；服务端电脑（AC5-2）：要用时排队（`queued`，槽位满了就
+ * 一直排着）→ 环境控制器起它（`starting`）→ 执行器连上（`online`）；执行器掉了是 `offline`；没人用了休眠
+ * （`suspended`，只留磁盘）；回收或用完即毁是 `removed`
+ */
+export const COMPUTER_STATES = [
+  'queued',
+  'starting',
+  'online',
+  'offline',
+  'suspended',
+  'removed',
+] as const;
 export type ComputerState = (typeof COMPUTER_STATES)[number];
 
 /** 电脑是谁提供的（§16.8）：成员自己的电脑、Docker、K8s；firecracker 是二期 */
@@ -39,8 +52,11 @@ export const ComputerEnrollRequest = Type.Object({
   code: Type.String({ minLength: 1, maxLength: 2000 }),
   /** ed25519 公钥，SPKI DER 的 base64 */
   public_key: Type.String({ minLength: 1, maxLength: 200 }),
-  /** 这台电脑能隔离到什么程度：有系统沙箱是 sandbox，没有是 host */
-  isolation: Type.Enum(['host', 'sandbox']),
+  /**
+   * 这台电脑能隔离到什么程度：成员的电脑有系统沙箱是 sandbox，没有是 host；服务端电脑由环境控制器定、执行器
+   * 照着报（登记时服务端不按它改）
+   */
+  isolation: Type.Enum(COMPUTER_EXECUTOR_ISOLATIONS),
 });
 export type ComputerEnrollRequest = Static<typeof ComputerEnrollRequest>;
 export const ComputerEnrollAnswer = Type.Object({
@@ -79,7 +95,7 @@ export const ComputerHello = Type.Object({
   proof: Proof,
   executor_version: Type.String({ maxLength: 64 }),
   protocol: Type.Tuple([Type.Integer(), Type.Integer()]),
-  isolation: Type.Enum(['host', 'sandbox']),
+  isolation: Type.Enum(COMPUTER_EXECUTOR_ISOLATIONS),
   platform: Type.String({ maxLength: 64 }),
 });
 export type ComputerHello = Static<typeof ComputerHello>;

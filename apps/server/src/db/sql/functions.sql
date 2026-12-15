@@ -1294,7 +1294,137 @@ language sql stable security definer set search_path = public, pg_temp as $$
   )
 $$;
 
+-- 环境控制器（06 §16.2 D5、§16.8，AC5-2）：服务端电脑的排队、休眠、回收要跨空间看，只在下面几个函数里做。
+-- 醒着 = starting / online / offline，槽位按电脑种类数；排着的一方 30 秒没再来问（last_active_at 没更新）就
+-- 不占队。成员自己的电脑（local-host）不归控制器管。
+create or replace function sys_computer_take_slot(p_kind text, p_limit int)
+returns table (workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid, isolation_level text)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  awake int;
+begin
+  perform pg_advisory_xact_lock(hashtext('cc_computer_slot:' || p_kind));
+  update ai_environments e set state = 'suspended', queued_at = null, updated_at = now()
+  where e.kind = p_kind and e.state = 'queued' and e.last_active_at < now() - interval '30 seconds';
+  select count(*) into awake from ai_environments e
+  where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
+    and e.state in ('starting', 'online', 'offline');
+  if awake >= p_limit then
+    return;
+  end if;
+  return query
+  update ai_environments e set state = 'starting', queued_at = null, device_key_fpr = null,
+    updated_at = now()
+  where e.id = (
+    select q.id from ai_environments q
+    where q.kind = p_kind and q.state = 'queued' and q.deleted_at is null
+    order by q.queued_at, q.id limit 1 for update skip locked)
+  returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level;
+end $$;
+
+-- 醒着、没人占着、空闲过了时长的：该休眠了
+create or replace function sys_computers_idle(p_kind text, p_idle_seconds int)
+returns table (env_id uuid, provider_ref text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select e.id, e.provider_ref from ai_environments e
+  where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
+    and e.state in ('starting', 'online', 'offline')
+    and e.last_active_at < now() - make_interval(secs => p_idle_seconds)
+    and not exists (
+      select 1 from ai_env_leases l
+      where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
+        and l.deleted_at is null)
+$$;
+
+-- 有人占着、执行器却这么久没连上（起不来或掉了）的：重新起
+create or replace function sys_computers_lost(p_seconds int)
+returns table (workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid, isolation_level text,
+  provider_ref text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level, e.provider_ref
+  from ai_environments e
+  where e.provider <> 'local-host' and e.deleted_at is null and e.state in ('starting', 'offline')
+    and e.updated_at < now() - make_interval(secs => p_seconds)
+    and exists (
+      select 1 from ai_env_leases l
+      where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
+        and l.deleted_at is null)
+$$;
+
+-- 到了回收的时候（D5）：个人电脑、草稿沙箱、验证环境按多久没用，任务工作区按任务结束了多久；有人占着的不收
+create or replace function sys_computers_expired(
+  p_personal_days int, p_task_days int, p_scratch_days int, p_verify_days int
+) returns table (env_id uuid)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select e.id from ai_environments e
+  where e.provider <> 'local-host' and e.deleted_at is null and e.state <> 'removed'
+    and not exists (
+      select 1 from ai_env_leases l
+      where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
+        and l.deleted_at is null)
+    and (
+      (e.kind = 'personal' and e.last_active_at < now() - make_interval(days => p_personal_days))
+      or (e.kind = 'scratch' and e.last_active_at < now() - make_interval(days => p_scratch_days))
+      or (e.kind = 'verify' and e.last_active_at < now() - make_interval(days => p_verify_days))
+      or (e.kind = 'task' and e.last_active_at < now() - make_interval(days => p_task_days)
+        and not exists (
+          select 1 from ai_tasks t
+          where t.workspace_id = e.workspace_id and t.env_id = e.id and t.deleted_at is null
+            and (t.status = 'active' or t.updated_at > now() - make_interval(days => p_task_days)))))
+$$;
+
+-- 个人电脑快到回收的时候，给主人发一次通知（提前 p_notice_days 天）
+create or replace function sys_computers_expiring(p_personal_days int, p_notice_days int)
+returns table (workspace_id uuid, env_id uuid, owner_user_id uuid, last_active_at timestamptz)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select e.workspace_id, e.id, e.owner_user_id, e.last_active_at from ai_environments e
+  where e.kind = 'personal' and e.provider <> 'local-host' and e.deleted_at is null
+    and e.state <> 'removed' and e.owner_user_id is not null
+    and e.last_active_at < now() - make_interval(days => p_personal_days - p_notice_days)
+$$;
+
+-- 移除了、提供方那边的容器和磁盘还在的：删掉
+create or replace function sys_computers_to_destroy()
+returns table (env_id uuid, provider_ref text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select e.id, e.provider_ref from ai_environments e
+  where e.provider <> 'local-host' and e.state = 'removed' and e.provider_ref is not null
+$$;
+
+-- 控制器记下一台服务端电脑：p_state 为空时状态不动；p_ref 非空时记提供方那边叫它什么，p_clear_ref 清掉（删干净
+-- 了）；p_forget_key 作废执行器这次开机的钥匙，网关马上断开它（休眠、删掉、重新起之前）
+create or replace function sys_computer_mark(
+  p_env uuid, p_state text, p_ref text, p_clear_ref boolean, p_forget_key boolean
+) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  update ai_environments e set
+    state = coalesce(p_state, e.state),
+    provider_ref = case when p_clear_ref then null else coalesce(p_ref, e.provider_ref) end,
+    device_key_fpr = case when p_forget_key then null else e.device_key_fpr end,
+    queued_at = case when coalesce(p_state, e.state) = 'queued' then coalesce(e.queued_at, now()) end,
+    updated_at = now(), rev = e.rev + 1
+  where e.id = p_env and e.provider <> 'local-host';
+  if p_forget_key then
+    perform pg_notify('cc_computer_changed', p_env::text);
+  end if;
+end $$;
+
 revoke all on function app_enter_computer(uuid, text) from public;
 revoke all on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) from public;
 grant execute on function app_enter_computer(uuid, text) to cc_app;
 grant execute on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) to cc_app;
+revoke all on function sys_computer_take_slot(text, int) from public;
+grant execute on function sys_computer_take_slot(text, int) to cc_app;
+revoke all on function sys_computers_idle(text, int) from public;
+grant execute on function sys_computers_idle(text, int) to cc_app;
+revoke all on function sys_computers_lost(int) from public;
+grant execute on function sys_computers_lost(int) to cc_app;
+revoke all on function sys_computers_expired(int, int, int, int) from public;
+grant execute on function sys_computers_expired(int, int, int, int) to cc_app;
+revoke all on function sys_computers_expiring(int, int) from public;
+grant execute on function sys_computers_expiring(int, int) to cc_app;
+revoke all on function sys_computers_to_destroy() from public;
+grant execute on function sys_computers_to_destroy() to cc_app;
+revoke all on function sys_computer_mark(uuid, text, text, boolean, boolean) from public;
+grant execute on function sys_computer_mark(uuid, text, text, boolean, boolean) to cc_app;

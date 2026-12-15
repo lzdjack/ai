@@ -65,12 +65,13 @@ drop trigger if exists cc_append_only on ai_durable_sessions;
 drop trigger if exists cc_visible_to_creator on ai_durable_sessions;
 drop trigger if exists cc_audit_probe on ai_durable_sessions;
 
--- ai_env_leases (workspace)
+-- ai_env_leases (workspace, definer)
 alter table ai_env_leases enable row level security;
 alter table ai_env_leases force row level security;
 drop policy if exists cc_tenant on ai_env_leases;
 create policy cc_tenant on ai_env_leases using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on ai_env_leases;
+create policy cc_definer on ai_env_leases to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_env_leases;
 drop trigger if exists cc_visible_to_creator on ai_env_leases;
 drop trigger if exists cc_audit_probe on ai_env_leases;
@@ -209,12 +210,13 @@ drop trigger if exists cc_append_only on ai_settings;
 drop trigger if exists cc_visible_to_creator on ai_settings;
 drop trigger if exists cc_audit_probe on ai_settings;
 
--- ai_tasks (workspace)
+-- ai_tasks (workspace, definer)
 alter table ai_tasks enable row level security;
 alter table ai_tasks force row level security;
 drop policy if exists cc_tenant on ai_tasks;
 create policy cc_tenant on ai_tasks using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on ai_tasks;
+create policy cc_definer on ai_tasks to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_tasks;
 drop trigger if exists cc_visible_to_creator on ai_tasks;
 drop trigger if exists cc_audit_probe on ai_tasks;

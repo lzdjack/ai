@@ -586,7 +586,10 @@ export const aiEnvironments = workspaceTable(
     deviceKeyFpr: text(),
     /** 二期 firecracker 内存快照 */
     snapshotRef: text(),
+    /** 服务端电脑最后一次被用（或排队的一方最后一次来问）的时间：空闲休眠、回收、排队失效都按它 */
     lastActiveAt: ts(),
+    /** 排上队的时间，先来先给槽位；不在排队时为空（AC5-2） */
+    queuedAt: ts(),
   },
   (t) => [
     enumCheck('ai_environments_kind_check', 'kind', AI_ENV_KINDS),
@@ -612,8 +615,11 @@ export const aiEnvLeases = workspaceTable(
     enumCheck('ai_env_leases_holder_kind_check', 'holder_kind', AI_ENV_HOLDER_KINDS),
     sameWs('ai_env_leases_env_fk', t.workspaceId, t.envId, aiEnvironments),
     index('ai_env_leases_env_idx').on(t.envId, t.expiresAt),
+    // 一个持有方在一台电脑上一行，用一次续一次
+    uniqueIndex('ai_env_leases_holder_key').on(t.workspaceId, t.envId, t.holderKind, t.holderId),
   ],
-  { audit: false },
+  // 环境控制器跨空间看有没有人占着电脑（sys_computers_*）
+  { audit: false, definerAccess: true },
 );
 
 // ---------- 任务、检查与判定 ----------
@@ -658,7 +664,8 @@ export const aiTasks = workspaceTable(
         sql`kind = 'code' and parent_task_id is null and status = 'active' and work_item_id is not null`,
       ),
   ],
-  { audit: false, ownerColumn: 'owner_user_id' },
+  // 环境控制器按任务结束的时间回收它的工作区（sys_computers_expired）
+  { audit: false, ownerColumn: 'owner_user_id', definerAccess: true },
 );
 
 /** 验收检查（§16.12）：Bug 的验收检查就是复现检查（kind=repro） */

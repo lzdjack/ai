@@ -1,8 +1,9 @@
-// AI 同事用成员自己的电脑（docs/06 §16.2 D4、D10，§16.8 local-host，AC5-1）：在登记过的那台电脑的工作目录里
-// 跑命令、读写文件。命令经执行器网关下发，网关只给认领在这台电脑上、令牌还有效的调用转；会改东西的都带调用
+// AI 同事用电脑（docs/06 §16.2 D4、D10，§16.8，AC5-1、AC5-2）：在电脑的工作目录里跑命令、读写文件。任务会话用
+// 任务的工作区；其余先用成员自己登记的电脑，没有就用个人电脑（服务端电脑，要用时排队、叫醒，用一次占一次）。命令经执行器网关下发，网关只给认领在这台电脑上、令牌还有效的调用转；会改东西的都带调用
 // 编号（幂等键），断线重连、换 worker 重来都不会做第二次。
-// 档位按电脑的隔离程度定：隔离工作区里跑和写是「工作区内」、要「本机隔离运行」开着；直接在本机是「超出工作区」、
-// 要「本机直接改」开着。读也要开关开着：关了 AI 就碰不到这台电脑。
+// 档位按电脑的隔离程度定：成员电脑的隔离工作区里跑和写是「工作区内」、要「本机隔离运行」开着；直接在本机是
+// 「超出工作区」、要「本机直接改」开着；服务端电脑是「工作区内」、要「用电脑」开着。读也要开关开着：关了 AI 就碰
+// 不到这台电脑。
 import {
   COMPUTER_PART_CHARS,
   type ComputerMethod,
@@ -15,9 +16,11 @@ import {
 import { bool, int, obj, opt, str } from '@cloudcraft/durable-session';
 import type { Db } from '../db/client.ts';
 import {
+  computerFor,
   computerTarget,
-  ownComputer,
+  useComputer,
   type ComputerFrameHead,
+  type ServerComputers,
 } from '../service/computer-service.ts';
 import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
@@ -26,11 +29,19 @@ import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 export interface ComputerToolSettings {
-  /** 电脑离线（休眠、断网、执行器重启）时等它回来最多等多久 */
+  /** 电脑离线（休眠、断网、执行器重启）或排队时等它最多等多久 */
   offlineWaitMs: number;
+  /** 服务端电脑：谁提供、隔离程度；null = 没有服务端电脑，只能用成员自己的 */
+  servers: ServerComputers | null;
+  /** 用一次服务端电脑占它多久（后台还在跑的命令占到它最晚结束） */
+  leaseMs: number;
 }
 
-export const COMPUTER_TOOL_DEFAULTS: ComputerToolSettings = { offlineWaitMs: 300_000 };
+export const COMPUTER_TOOL_DEFAULTS: ComputerToolSettings = {
+  offlineWaitMs: 300_000,
+  servers: null,
+  leaseMs: 300_000,
+};
 
 /** 一次命令的回答最多等多久（读输出时再加上它要等的时长） */
 const ATTEMPT_MS = 30_000;
@@ -62,7 +73,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
 export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DEFAULTS): AiTool[] {
   const mine = (who: AiToolWho) => {
     const { userId, ws } = ownerOf(who);
-    return ownComputer(db, { userId, workspaceId: ws });
+    return computerFor(db, { userId, workspaceId: ws, sessionId: who.sessionId }, s.servers);
   };
 
   /** 读：什么隔离程度都只是读；写和跑：按隔离程度分档、用不同的开关 */
@@ -70,6 +81,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     (changes: boolean) =>
     async (_a: object, who: AiToolWho): Promise<ActionClass> => {
       const c = who.userId ? await mine(who) : null;
+      if (c?.server) return { tier: changes ? 'workspace' : 'read', capability: 'computer' };
       const direct = c?.isolation === 'host';
       return {
         tier: !changes ? 'read' : direct ? 'beyond' : 'workspace',
@@ -78,12 +90,16 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     };
   const env = async (who: AiToolWho) => (who.userId ? ((await mine(who))?.id ?? null) : null);
 
-  /** 一条命令；电脑不在线时等它回来，断了就用同一个编号再发（会改东西的命令执行器按编号认得出重来） */
+  /**
+   * 一条命令；电脑不在线时等它回来（服务端电脑排队、叫醒），断了就用同一个编号再发（会改东西的命令执行器按编号
+   * 认得出重来）。`holdMs`：服务端电脑至少占这么久（命令最晚结束的时间）
+   */
   async function on<T>(
     call: AiToolCall,
     method: ComputerMethod,
     params: Record<string, unknown>,
     waitMs = 0,
+    holdMs = 0,
   ): Promise<T> {
     if (!call.envId) throw new ComputerRefused('computer.none');
     const head: ComputerFrameHead = {
@@ -94,8 +110,19 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     const giveUp = Date.now() + s.offlineWaitMs;
     for (;;) {
       const now = await mine(call);
-      if (!now) throw new ComputerRefused('computer.none');
-      if (now.state === 'online') {
+      // 认领记的是哪台就只用哪台（中途换了电脑，这次调用不改投）
+      if (!now || now.id !== call.envId || (!now.server && now.state === 'removed'))
+        throw new ComputerRefused('computer.none');
+      const { userId, ws } = ownerOf(call);
+      const state = now.server
+        ? await useComputer(
+            db,
+            { userId, workspaceId: ws, sessionId: call.sessionId },
+            now.id,
+            new Date(Date.now() + Math.max(s.leaseMs, holdMs + waitMs + ATTEMPT_MS)),
+          )
+        : now.state;
+      if (state === 'online') {
         try {
           const r = await relayFrame(
             computerTarget(call.envId),
@@ -110,7 +137,8 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
           // 断了、没回答：等它重新连上再发
         }
       }
-      if (Date.now() >= giveUp) throw new ComputerRefused('computer.offline');
+      if (Date.now() >= giveUp)
+        throw new ComputerRefused(state === 'queued' ? 'computer.busy' : 'computer.offline');
       await sleep(POLL_MS, call.signal);
     }
   }
@@ -191,12 +219,19 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     run: (a, call) =>
       refusing(async () => {
         const runId = call.idempotencyKey;
-        await on(call, 'process.start', {
-          call_id: runId,
-          command: a.command,
-          ...(a.cwd ? { cwd: a.cwd } : {}),
-          timeout_ms: (a.timeout_seconds ?? 600) * 1000,
-        });
+        const timeoutMs = (a.timeout_seconds ?? 600) * 1000;
+        await on(
+          call,
+          'process.start',
+          {
+            call_id: runId,
+            command: a.command,
+            ...(a.cwd ? { cwd: a.cwd } : {}),
+            timeout_ms: timeoutMs,
+          },
+          0,
+          timeoutMs,
+        );
         const r = await follow(call, runId, 0, Date.now() + (a.wait_seconds ?? 120) * 1000);
         const status = r.exited
           ? exitLine(r.exited)

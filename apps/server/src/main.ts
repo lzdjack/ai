@@ -27,6 +27,7 @@ import { serveVault, vaultClient } from './service/vault-socket.ts';
 import {
   accountSettings,
   aiWorkerSettings,
+  computerSettings,
   appSandboxHosts,
   appSandboxSettings,
   opsSettings,
@@ -36,6 +37,8 @@ import {
   sourceSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
+import { dockerProvider } from './service/docker-provider.ts';
+import { startEnvController } from './service/env-controller.ts';
 
 const role = process.argv[2] ?? 'all';
 const c = loadConfig();
@@ -116,6 +119,16 @@ if (role === 'sys' || role === 'all')
     },
     onError: (e) => console.error('cc-sys', e),
   });
+// the only process that drives the provider: its socket is root on the host (06 §16.14)
+const computers = computerSettings(c);
+if ((role === 'sys' || role === 'all') && computers.docker)
+  startEnvController({
+    db,
+    provider: dockerProvider(computers.docker),
+    masterKey: sources!.masterKey,
+    settings: computers.controller,
+    onError: (e) => console.error('cc-sys computers', e),
+  });
 if (role === 'ai-worker' || role === 'all') {
   const proxy = modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock'));
   const settings = aiWorkerSettings(c);
@@ -133,7 +146,7 @@ if (role === 'ai-worker' || role === 'all') {
         plugins: pluginSettings(c),
         evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
       }),
-      ...computerTools(db, { offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000 }),
+      ...computerTools(db, computerSettings(c).tools),
     ],
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),

@@ -9,7 +9,7 @@ import {
   computerProofText,
   type ComputerEnrollAnswer,
   type ComputerEnrollRequest,
-} from '@cloudcraft/core-protocol';
+} from '@cloudcraft/core-protocol/computer';
 
 export interface ComputerIdentity {
   server: string;

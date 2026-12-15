@@ -12,7 +12,7 @@ import {
   type ComputerReply,
   type ComputerReplyPart,
   type ComputerWelcome,
-} from '@cloudcraft/core-protocol';
+} from '@cloudcraft/core-protocol/computer';
 import type { ComputerIdentity } from './identity.ts';
 import { ComputerError, type Workspace } from './workspace.ts';
 
