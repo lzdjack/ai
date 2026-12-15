@@ -20,8 +20,14 @@ export const COMPUTER_PATHS = {
  */
 export const COMPUTER_ISOLATIONS = ['host', 'sandbox', 'container', 'gvisor', 'microvm'] as const;
 export type ComputerIsolation = (typeof COMPUTER_ISOLATIONS)[number];
-/** 执行器自己报得出的隔离程度（microvm 二期） */
-export const COMPUTER_EXECUTOR_ISOLATIONS = ['host', 'sandbox', 'container', 'gvisor'] as const;
+/** 执行器自己报得出的隔离程度（microvm：K8s 上的 Kata，AC5-3） */
+export const COMPUTER_EXECUTOR_ISOLATIONS = [
+  'host',
+  'sandbox',
+  'container',
+  'gvisor',
+  'microvm',
+] as const;
 
 /**
  * 电脑在哪个状态。成员自己的电脑只有在线、离线、移除；服务端电脑（AC5-2）：要用时排队（`queued`，槽位满了就
