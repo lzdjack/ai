@@ -1768,6 +1768,147 @@ def p_aiset_guard():
     return _aiset_left() + _guard_main() + _guard_right()
 
 
+# ---------- 设置 · 全局 AI · AI 同事出网（AC4d-3c：出网规则、密钥替身、上传上限、出网记录）----------
+def _egress_main():
+    def kind(icon, c, name, line, sub):
+        return f'''<div class="col" style="gap:4px;padding:10px 12px;border-radius:12px;background:var(--fill);min-width:0">
+  <span class="row g6"><span style="display:flex;color:{c}">{I(icon,13,2.2)}</span><span class="f13 w6">{name}</span></span>
+  <span class="f12 w6" style="color:{c}">{line}</span><span class="f12 t3" style="line-height:1.45">{sub}</span></div>'''
+
+    def where(*ks):
+        return "".join(f'<span class="tag tg-n" style="height:22px;padding:0 8px">{k}</span>' for k in ks)
+
+    def row(host, path, write, kinds, env=None, hint="", note=""):
+        rw = (f'<span class="tag tg-o" style="height:22px;padding:0 8px">能改</span>' if write
+              else f'<span class="tag tg-n" style="height:22px;padding:0 8px">只读</span>')
+        key = (f'''<span class="col" style="gap:2px;min-width:0"><span class="row g6"><span style="display:flex;color:var(--ink-purple)">{I("key",12,2.2)}</span><span class="mono f12 w6 ell">{env}</span></span><span class="f12 t3 ell">{hint}</span></span>'''
+               if env else '<span class="f12 t3">不带密钥</span>')
+        return f'''<div style="display:grid;grid-template-columns:minmax(0,1.6fr) 56px minmax(0,1.3fr) minmax(0,0.95fr) 24px;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--hair)">
+  <span class="col" style="gap:2px;min-width:0"><span class="mono f13 w6 ell">{host}<span class="t3" style="font-weight:500">{path}</span></span><span class="f12 t3 ell">{note}</span></span>
+  {rw}<span class="row g4" style="flex-wrap:wrap;min-width:0">{kinds}</span>{key}
+  <span class="t3" style="display:flex;justify-content:flex-end">{I("edit",14)}</span></div>'''
+    head = '''<div style="display:grid;grid-template-columns:minmax(0,1.6fr) 56px minmax(0,1.3fr) minmax(0,0.95fr) 24px;gap:12px;padding:0 0 6px" class="f12 t3"><span>地址和路径开头</span><span>请求</span><span>用在</span><span>密钥</span><span></span></div>'''
+    return f'''<main class="glass pn grow" style="min-width:0">
+<header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div>
+  <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「这周拦下了哪些出网？」</span></div></header>
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  <div class="card" style="padding:12px 16px 14px"><div class="row g8" style="margin-bottom:10px"><span class="sec grow">AI 同事出网</span><span class="f12 t3">执行器上的电脑连外面都经这里 · 真的密钥不进电脑</span></div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
+    {kind("lock", "var(--ink-red)", "验证环境", "什么都不放", "验证结果只看代码本身，不能连外面")}
+    {kind("code", "var(--ink-blue)", "任务工作区", "只放下面的规则", "修单、跑测试用的电脑")}
+    {kind("file", "var(--ink-blue)", "草稿沙箱", "只放下面的规则", "AI 同事随手试东西用的电脑")}
+    {kind("monitor", "var(--ink-green)", "个人电脑", "公网都能连", "本机和内网要写规则；不往代码仓库站点写")}</div>
+    <div class="row g6 f12 t3" style="margin-top:10px">{I("shield",12,style="flex:none")}云主机元数据地址谁都不能连，写了规则也不放</div></div>
+  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:8px"><span class="sec grow">出网规则</span><span class="f12 t3">从上往下，对上主机和路径开头就放</span><span class="cc-btn cc-btn-sm cc-btn-sec" style="flex:none">{I("plus",13,2.4)}加一条</span></div>
+    {head}
+    {row("registry.npmjs.org", "/", False, where("任务工作区", "草稿沙箱"), note="装依赖")}
+    {row("npm.company.com", "/api/npm/", False, where("任务工作区", "草稿沙箱", "个人电脑"), "NPM_TOKEN", "林某 12-08 填", "公司的私有包")}
+    {row("sentry.company.com", "/api/0/", False, where("任务工作区"), "SENTRY_TOKEN", "周某 12-10 填", "复现时查线上报错")}
+    {row("test.company.com:8443", "/v2/", True, where("任务工作区"), "TEST_API_KEY", "周某 12-11 填", "测试环境的订单接口")}
+    {row("pypi.org", "/simple/", False, where("任务工作区", "草稿沙箱"), note="装 Python 依赖")}
+    <div class="row g12" style="padding:10px 0 8px;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">一次最多上传</span><span class="f12 t3">超过的请求直接拦下，防止整库代码被发出去</span></div><span class="row g6 f13" style="flex:none;white-space:nowrap"><span class="cc-input cc-input-sm" style="flex:none;width:56px;justify-content:center">20</span>MB</span></div></div>
+</div>
+</main>'''
+
+
+def _egress_right():
+    def ev(icon, c, what, where_, why, when):
+        return f'''<div class="row g8" style="padding:7px 0;align-items:flex-start;border-top:1px solid var(--hair)"><span style="display:flex;color:{c};margin-top:2px">{I(icon,13,2.4)}</span><span class="col grow" style="gap:1px;min-width:0"><span class="f13 ell">{what}</span><span class="f12 t3 ell">{why}</span><span class="f12 t3 ell">{where_} · {when}</span></span></div>'''
+    return aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这周</div>
+  <div class="kv2"><span class="t2">换上真的密钥</span><span class="f13 w6">312 次</span></div>
+  <div class="kv2"><span class="t2">拦下</span><span class="f13 w6" style="color:var(--ink-red)">9 次</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近出网记录</span><span class="lnk" style="font-weight:500">全部 ›</span></div>
+  {ev("key", "var(--ink-purple)", "换上 NPM_TOKEN", "TK-20833 的任务工作区", "npm.company.com/api/npm/", "今天 11:20")}
+  {ev("x", "var(--ink-red)", "pastebin.com", "林某的草稿沙箱", "出网规则里没有这个地址", "今天 10:02")}
+  {ev("x", "var(--ink-red)", "PUT sentry.company.com", "TK-20833 的任务工作区", "这条规则只能读，不能改", "昨天")}
+  {ev("x", "var(--ink-red)", "NPM_TOKEN 发往 webhook.site", "林某的草稿沙箱", "密钥只能发往它那条规则的地址", "12-12")}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">密钥怎么用</div>
+  <div class="f12 t2" style="line-height:1.6">命令里照常写 <span class="mono">$NPM_TOKEN</span>。电脑里拿到的只是一串替身，发往这条规则的地址时，请求头里的替身才换成真的。</div>
+  <div class="f12 t3" style="line-height:1.6;margin-top:6px">放进网址、发去别的地址都会拦下。新填的密钥，电脑下次醒来才拿得到替身。</div></div>''')
+
+
+def p_aiset_egress():
+    return _aiset_left() + _egress_main() + _egress_right()
+
+
+def p_aiset_egress_rule():
+    def field(label, body, sub=""):
+        return f'''<div class="row g12" style="padding:7px 0;align-items:flex-start"><span class="f13 t2" style="width:72px;flex:none;line-height:32px">{label}</span><div class="grow" style="min-width:0">{body}</div>{f'<span class="f11 t3" style="width:168px;flex:none;line-height:1.5;padding-top:7px">{sub}</span>' if sub else ""}</div>'''
+    inp = lambda v, mono=True: f'<label class="cc-input cc-input-sm" style="width:100%"><span class="f13{" mono" if mono else ""}">{v}</span></label>'
+    seg = '<div class="cc-seg cc-seg-sm"><span style="height:100%">只读</span><span class="on" style="height:100%">能改</span></div>'
+    ck = lambda t, on, lock=False: (f'<span class="cc-chip{" is-selected" if on else ""}"{" style=\"opacity:.5\"" if lock else ""}>'
+                                    + (I("check", 12, 2.6) if on else (I("lock", 11, 2.4) if lock else "")) + f"{t}</span>")
+    kinds = f'<div class="row g6" style="flex-wrap:wrap">{ck("任务工作区", True)}{ck("草稿沙箱", False)}{ck("个人电脑", False)}</div>'
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:660px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#7CC4FF,#1673FF)">{I("globe",16,2.2)}</span><div class="col grow"><span class="f18 w7">加一条出网规则</span><span class="f12 t3">对上地址和路径开头的请求才放；新填的密钥，电脑下次醒来才拿得到</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
+  <div class="f12 t3 w6" style="margin-top:14px">放哪些请求</div>
+  {field("地址", inp("test.company.com:8443"), "不写端口指 443 和 80")}
+  {field("路径开头", inp("/v2/"), "只放这个开头的路径；整站写 /")}
+  {field("请求", seg, "能改：还能提交、修改、删除")}
+  {field("用在", kinds, "验证环境什么都不放")}
+  <div class="f12 t3 w6" style="margin-top:10px">带密钥</div>
+  {field("变量名", inp("TEST_API_KEY"), "命令里写 $TEST_API_KEY")}
+  {field("密钥", '<label class="cc-input cc-input-sm" style="width:100%"><span class="f13 mono t3">••••••••••••••••••••</span><span class="grow"></span><span class="row g4 f11 t3">' + I("lock",11,2.4) + '加密保存</span></label>', "填了只能换、不能再看")}
+  {field("说明", inp("测试环境的订单接口", False))}
+  <div class="row g8 adm-callout" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--orange) 9%,transparent)">{I("alert",14,2.2,style="color:var(--ink-orange);flex:none")}<span class="f12 t2" style="line-height:1.55">选了「能改」，AI 同事能往这个地址提交、修改、删除东西，只给测试环境开。电脑里只拿到密钥的替身，发往这条规则的地址时才换成真的。</span></div>
+  <div class="row g10" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">每次换上真的密钥都会记进出网记录</span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">{I("check",14,2.6)}保存</span></div>
+</div>'''
+    return p_aiset_egress() + '<!--OVERLAY-->' + dlg
+
+
+def p_aiset_egress_log():
+    def row(icon, c, what, target, why, where_, when, op=""):
+        return f'''<div class="col g6" style="padding:12px 14px;border-radius:14px;background:var(--fill)">
+  <div class="row g8"><span style="display:flex;color:{c}">{I(icon,14,2.4)}</span><span class="f14 w7 grow ell">{what}</span><span class="f12 t3" style="flex:none">{when}</span></div>
+  <div class="mono f12 t2 ell" style="padding-left:22px">{target}</div>
+  <div class="row g8" style="padding-left:22px"><span class="f12 t3 grow ell" style="min-width:0">{why} · {where_}</span>{op}</div></div>'''
+    add = '<button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:none">加成规则</button>'
+    R, P = "var(--ink-red)", "var(--ink-purple)"
+    drw = f"""{_DRW_CSS}
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:600px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(160deg,#7CC4FF,#1673FF)">{I("globe",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">出网记录</span><span class="tag tg-n">最近 30 天</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">执行器上的电脑换上真的密钥、被拦下的请求</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g8"><span class="tag tg-b" style="height:28px;padding:0 12px">全部 126</span><span class="tag tg-n" style="height:28px;padding:0 12px">换上密钥 112</span><span class="tag tg-n" style="height:28px;padding:0 12px">拦下 14</span></div>
+    {row("key", P, "换上 NPM_TOKEN", "GET npm.company.com/api/npm/@company/ui", "按规则放行", "TK-20833 的任务工作区", "今天 11:20")}
+    {row("x", R, "出网规则里没有这个地址", "GET pastebin.com/raw/8f2k", "没对上任何规则", "林某的草稿沙箱", "今天 10:02", add)}
+    {row("x", R, "这条规则只能读，不能改", "PUT sentry.company.com/api/0/issues/912", "对上的规则是只读", "TK-20833 的任务工作区", "昨天 16:40")}
+    {row("x", R, "上传超过了上限", "POST test.company.com:8443/v2/orders/import", "这次要传 86 MB，上限 20 MB", "TK-20855 的任务工作区", "昨天 14:05")}
+    {row("x", R, "密钥只能发往它那条规则的地址", "POST webhook.site/3a1c · 带着 NPM_TOKEN 的替身", "已拦下，真的密钥没发出去", "林某的草稿沙箱", "12-12")}
+    {row("x", R, "云主机元数据地址一律不能连", "GET 169.254.169.254/latest/meta-data/", "写了规则也不放", "复测 TK-20855 的验证环境", "12-11")}
+    <div class="row g6 f12 t3">{I("help",13,style="flex:none")}<span>正常放行、不带密钥的请求不记。「加成规则」会打开加规则的窗口，地址先填好，用在哪、能不能改还要你定</span></div>
+  </div>
+</div>"""
+    return p_aiset_egress() + '<!--OVERLAY-->' + drw
+
+
+def p_myacct_codehost():
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:560px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#FFB05A,#F07A1A)">{I("alert",16,2.2)}</span><div class="col grow"><span class="f18 w7">让 AI 同事在你的个人电脑上往代码仓库网站写？</span><span class="f12 t3">只对你自己的个人电脑有效</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
+  <div class="f13 t2" style="margin-top:14px;line-height:1.65">你的个人电脑里有你自己的登录。打开以后，AI 同事能用这些登录在下面的网站上直接提交：发评论、改合并请求、在网页上改代码。</div>
+  <div class="card" style="margin-top:12px;padding:6px 14px;background:var(--fill)">
+    <div class="row g8" style="padding:6px 0"><span class="mono f13 w6 grow">gitlab.company.com</span><span class="f12 t3">代码源 · 已接入</span></div>
+    <div class="row g8" style="padding:6px 0;border-top:1px solid var(--hair)"><span class="mono f13 w6 grow">github.com</span><span class="f12 t3">代码源 · 已接入</span></div></div>
+  <div class="col g6" style="margin-top:12px">
+    <div class="row g6 f12 t2">{I("check",12,2.6,style="color:var(--ink-green);flex:none")}每次写都记下来，空间管理员查得到</div>
+    <div class="row g6 f12 t2">{I("check",12,2.6,style="color:var(--ink-green);flex:none")}这一轮读过外部工单、网页时，照样先问你</div>
+    <div class="row g6 f12 t2">{I("check",12,2.6,style="color:var(--ink-green);flex:none")}主分支有保护，网页上直接改主分支照样不行</div></div>
+  <label class="row g8 f13" style="margin-top:14px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--orange) 9%,transparent)"><span class="cc-checkbox is-checked" style="flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff">{I("check",11,3)}</span>我知道 AI 同事会用我的登录在这些网站上写东西</label>
+  <div class="row g10" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">随时能在这里关掉</span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">打开</span></div>
+</div>'''
+    return p_myacct() + '<!--OVERLAY-->' + dlg
+
+
 def p_aiset_blocked():
     def row(icon, what, cmd, why, who, when, can=True):
         op = '<button class="cc-btn cc-btn-sm cc-btn-sec">只放这一次</button>' if can else '<span class="row g6 f12 t3" style="flex:none">' + I("lock", 12) + '不能放行</span>'
@@ -3100,7 +3241,7 @@ def p_approve():
 # =====================================================================
 # 设置 · 我的账号（个人 Apollo 账号，2026-11-21 用户确认）
 # =====================================================================
-def p_myacct():
+def p_myacct(codehost=False):
     def yes(t="能"):
         return f'<span class="row g4 f12 w6" style="color:var(--ink-green);justify-content:center">{I("check",12,3)}{t}</span>'
     def no(t="不能"):
@@ -3127,7 +3268,7 @@ def p_myacct():
     sw = lambda on: f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
     def aicap(t, d, right, dim=False):
         op = "opacity:.6;" if dim else ""
-        return f'<div class="row g12" style="padding:5px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:1px;{op}"><span class="f12 w6">{t}</span><span class="f11 t3 ell">{d}</span></div>{right}</div>'
+        return f'<div class="row g12" style="padding:3px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:1px;{op}"><span class="f12 w6">{t}</span><span class="f11 t3 ell">{d}</span></div>{right}</div>'
     GL = '<span style="width:19px;height:19px;border-radius:5px;background:#FC6D26;color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:none">G</span>'
     AP = '<span style="width:19px;height:19px;border-radius:5px;background:linear-gradient(160deg,#4FA3FF,#1D6FE0);color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:none">A</span>'
     gl_f = '''<div class="flabel" style="margin-top:8px">个人访问令牌（只有你能用）</div><div class="field mono" style="font-size:12px;letter-spacing:1px;height:32px">•••••••••••••••• 7c2e</div>
@@ -3138,7 +3279,7 @@ def p_myacct():
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>我的账号</h1><div class="f12 t3" style="margin-top:2px">你的登录信息、在各平台的个人账号，以及外观与语言</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「我能合哪些分支？」</span></div></header>
-<div class="col g8 grow" style="padding:12px 20px;min-height:0;overflow:hidden">
+<div class="col g6 grow" style="padding:12px 20px;min-height:0;overflow:hidden">
   <div class="card" style="padding:9px 14px">
     <div class="row g10"><span class="av" style="width:32px;height:32px;font-size:12px;background:linear-gradient(150deg,#FFB38A,#F0703C)">林</span>
       <div class="col grow" style="gap:1px"><span class="f13 w6">林某 <span class="f12 t3" style="font-weight:400">· 独立邮箱 <span class="mono">lin@company.com</span></span></span><span class="f11 t3">空间管理员 · 本人跨空间与个人连接器中心</span></div>
@@ -3171,8 +3312,9 @@ def p_myacct():
     {aicap("用执行器上的电脑", "开浏览器复现、跑测试、看页面", sw(True))}
     {aicap("发外部消息", "用你的账号发 Jira 评论、群通知、邮件", sw(False))}
     {aicap("在我的电脑上跑", "只在隔离的工作区里，跑出去要确认", sw(True))}
-    {aicap("在我的代码目录里直接改着试", "不经过隔离工作区，改的是手上的代码", f'<span class="row g4 f11 t3" style="flex:none;white-space:nowrap">{I("lock",12)}空间没开</span>', dim=True)}</div>
-    <div class="row g6 f11 t3" style="padding:6px 0 7px;border-top:1px solid var(--hair)">{I("help",12)}关掉的这类动作 AI 同事直接不做，记进被拦记录，不出确认卡；从下一轮开始生效</div>
+    {aicap("在我的代码目录里直接改着试", "不经过隔离工作区，改的是手上的代码", f'<span class="row g4 f11 t3" style="flex:none;white-space:nowrap">{I("lock",12)}空间没开</span>', dim=True)}
+    {aicap("在我的个人电脑上往代码仓库网站写", "默认拦着，只读；打开要确认，每次写都记下来", sw(codehost))}
+    <div class="row g6 f11 t3" style="padding:5px 0;border-top:1px solid var(--hair);line-height:1.45;align-items:flex-start">{I("help",12,style="flex:none;margin-top:2px")}<span>关掉的直接不做、记进被拦记录；下一轮生效</span></div></div>
   </div>
 </div>
 </main>'''
@@ -3570,12 +3712,16 @@ PAGES = {
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
     "aiset-guard": ("设置 · 全局 AI · AI 同事能做什么", "set", p_aiset_guard()),
     "aiset-blocked": ("设置 · 全局 AI · 被拦记录", "set", p_aiset_blocked()),
+    "aiset-egress": ("设置 · 全局 AI · AI 同事出网", "set", p_aiset_egress()),
+    "aiset-egress-rule": ("设置 · 全局 AI · 加一条出网规则", "set", p_aiset_egress_rule()),
+    "aiset-egress-log": ("设置 · 全局 AI · 出网记录", "set", p_aiset_egress_log()),
     "runners": ("设置 · 执行器", "set", p_runners()),
     "connectors": ("设置 · 连接器", "set", p_connectors()),
     "source": ("设置 · 来源采集", "set", p_source()),
     "members": ("设置 · 成员与身份", "set", p_members()),
     "notify": ("设置 · 通知", "set", p_notify()),
     "myacct": ("设置 · 我的账号", "set", p_myacct()),
+    "myacct-codehost": ("设置 · 我的账号 · 往代码仓库网站写", "set", p_myacct_codehost()),
     "edge": ("边界状态", None, p_edge()),
     "empty": ("空状态", None, p_empty()),
     "empty2": ("空状态 · 二", None, p_empty2()),
