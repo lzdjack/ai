@@ -24,6 +24,13 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago, dayTime } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
+import {
+  AiEgressCards,
+  AiEgressDrawer,
+  AiEgressRail,
+  AiEgressRuleDialog,
+  useAiEgress,
+} from './settings-ai-egress.tsx';
 import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
@@ -52,6 +59,8 @@ export function SettingsAi(p: {
   const t = useT();
   const { platform } = p;
   const guard = useAiGuard(platform);
+  const egress = useAiEgress(platform);
+  const [egressLog, setEgressLog] = useState(false);
   const [blocked, setBlocked] = useState(!!p.blocked);
   useEffect(() => setBlocked(!!p.blocked), [p.blocked]);
   const [ai, setAi] = useState<AiSettingsView | null>(null);
@@ -403,6 +412,7 @@ export function SettingsAi(p: {
             </Card>
             {guard.error ? <div className="ob-err">{guard.error}</div> : null}
             <AiGuardCards g={guard} />
+            <AiEgressCards g={egress} />
           </div>
         </ScrollArea>
       </main>
@@ -410,6 +420,7 @@ export function SettingsAi(p: {
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g12" style={{ padding: '16px 14px' }}>
             <AiGuardRail g={guard} onBlocked={() => setBlocked(true)} />
+            <AiEgressRail g={egress} onLog={() => setEgressLog(true)} />
             <Card style={{ padding: '12px 14px 4px' }}>
               <div className="wb-mini">{t('ai.run')}</div>
               {kv(
@@ -466,6 +477,15 @@ export function SettingsAi(p: {
             p.onBlockedClosed?.();
             void guard.reload();
           }}
+        />
+      ) : null}
+      {egressLog ? (
+        <AiEgressDrawer platform={platform} g={egress} onClose={() => setEgressLog(false)} />
+      ) : null}
+      {egress.editing ? (
+        <AiEgressRuleDialog
+          key={egress.editing.rule?.id ?? `new:${egress.editing.host ?? ''}`}
+          g={egress}
         />
       ) : null}
       {connect ? (

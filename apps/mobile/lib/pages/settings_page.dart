@@ -1,6 +1,6 @@
 // 设置 (定稿图 `移动端-Skills与设置` screen 3, opened from the avatar): who is signed in, 「收单」 (each ticket
 // platform's collection), 「AI 与插件」 and 「我自己」 (07 M3f). 全局 AI, 连接器, 项目 and 来源采集 are set on
-// the PC; their rows say the phone does not have them yet.
+// the PC; their rows say the phone does not have them yet. AI 同事出网 is shown read only (AC4d-3c).
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,6 +15,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'account_page.dart';
+import 'egress_page.dart';
 import 'market_page.dart';
 import 'notify_page.dart';
 import 'org_page.dart';
@@ -88,6 +89,12 @@ class SettingsPage extends ConsumerWidget {
                 CcGroup(
                   rows: [
                     CcIconRow(icon: CupertinoIcons.sparkles, color: c.purple, label: l.setNavAi, onTap: onUnbuilt),
+                    CcIconRow(
+                      icon: CupertinoIcons.globe,
+                      color: c.blue,
+                      label: l.aegTitle,
+                      onTap: () => go(EgressPage(back: l.setTitle)),
+                    ),
                     CcIconRow(
                       icon: CupertinoIcons.square_grid_2x2_fill,
                       color: c.teal,

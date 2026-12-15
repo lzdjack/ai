@@ -2,11 +2,16 @@
 // menu, and the header every page starts with.
 import type {
   AiBlockedItem,
+  AiEgressEventList,
+  AiEgressEventQuery,
+  AiEgressView,
   AiBlockedList,
   AiBlockedQuery,
   AiGuardView,
   UpdateAiGuardRequest,
   SetMyAiCapabilitiesRequest,
+  SetMyCodeHostWriteRequest,
+  UpdateAiEgressRequest,
   AiSettingsView,
   AiTryResult,
   CreateRunnerRequest,
@@ -67,6 +72,12 @@ export interface PlatformCalls {
   revokeAiRule(id: string): Promise<AiGuardView>;
   aiBlocked(q: AiBlockedQuery): Promise<AiBlockedList>;
   releaseAiBlocked(id: string): Promise<AiBlockedItem>;
+  /** 我的账号 → 让 AI 同事在我的个人电脑上往代码仓库网站写 (AC4d-3c) */
+  setMyCodeHostWrite(body: SetMyCodeHostWriteRequest): Promise<AiGuardView>;
+  /** 全局 AI → AI 同事出网 (AC4d-3c) */
+  aiEgress(): Promise<AiEgressView>;
+  saveAiEgress(body: UpdateAiEgressRequest): Promise<AiEgressView>;
+  aiEgressEvents(q: AiEgressEventQuery): Promise<AiEgressEventList>;
   /** projects and their repositories, to pick which tickets a route takes */
   projects(): Promise<ProjectRow[]>;
   repos(): Promise<RepoRow[]>;

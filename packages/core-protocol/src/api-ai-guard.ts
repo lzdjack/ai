@@ -80,6 +80,13 @@ export const SetMyAiCapabilitiesRequest = Type.Object(
 );
 export type SetMyAiCapabilitiesRequest = Static<typeof SetMyAiCapabilitiesRequest>;
 
+/** 我的账号：让 AI 同事在我的个人电脑上往代码仓库网站写；打开要勾「我知道」 */
+export const SetMyCodeHostWriteRequest = Type.Object(
+  { on: Type.Boolean(), acknowledged: Type.Optional(Type.Literal(true)) },
+  closed,
+);
+export type SetMyCodeHostWriteRequest = Static<typeof SetMyCodeHostWriteRequest>;
+
 /** 确认卡上点「以后都允许」生成的规则：只放一模一样的动作 */
 export const AiAllowRule = Type.Object({
   id: Type.String(),
@@ -141,6 +148,10 @@ export const AiGuardView = Type.Object({
   guard: AiGuard,
   /** 我自己关掉的 */
   my_off: Type.Array(Type.Enum(AI_CAPABILITIES)),
+  /** 我打开了个人电脑往代码仓库网站写（默认关） */
+  my_code_host_write: Type.Boolean(),
+  /** 空间接入的代码仓库所在的网站 */
+  code_hosts: Type.Array(Type.String()),
   /** 这周：直接做的、自动审查放行、人批的、被拦下 */
   week: Type.Object({
     direct: Type.Integer(),

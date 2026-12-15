@@ -78,6 +78,14 @@ export const workspaceModules = workspaceTable(
     serviceUrl: text(),
     runnerId: uuid(),
     deploySecretId: uuid(),
+    /**
+     * run_by executor: the addresses the installer added to the author's hosts (AC4d-3c) — a service
+     * the workspace runs itself (a self-hosted Sentry) the author could not name
+     */
+    deployHosts: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     /** 调用配额 (06 §12.6 第 5 条); null: the defaults (CALL_LIMIT_DEFAULTS) */
     callLimits: jsonb().$type<{
       timeout_seconds: number;

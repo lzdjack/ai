@@ -13,6 +13,7 @@ import {
   type AiSessionGuard,
   type AiSettledCard,
   type SetMyAiCapabilitiesRequest,
+  type SetMyCodeHostWriteRequest,
   type UpdateAiGuardRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
@@ -27,8 +28,10 @@ import {
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { NotFoundError, updateRow } from '../db/write.ts';
+import { codeHostWriteOn } from '../ai/guard.ts';
+import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
+import { codeHostsOf } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -64,6 +67,8 @@ async function view(tx: Tx, userId: string): Promise<AiGuardView> {
     can_edit: admin,
     guard: row?.guard ?? AI_GUARD_DEFAULTS,
     my_off: await myOff(tx, userId),
+    my_code_host_write: await codeHostWriteOn(tx, userId),
+    code_hosts: await codeHostsOf(tx),
     week: {
       direct: Number(c?.direct ?? 0),
       auto_review: Number(c?.auto_review ?? 0),
@@ -124,6 +129,51 @@ export async function setMyAiCapabilities(
           updatedAt: sql`now()`,
         },
       });
+    return view(tx, userId);
+  });
+}
+
+/**
+ * 我的账号：让 AI 同事在我的个人电脑上往代码仓库网站写（§16.13，AC4d-3c）。个人电脑里是本人的登录，只有本人能开；
+ * 打开要勾「我知道」，开关记进安全审计，打开后每次写都记进出网记录。出口代理缓存着规则，下一轮生效。
+ */
+export async function setMyCodeHostWrite(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: SetMyCodeHostWriteRequest,
+): Promise<AiGuardView> {
+  if (req.on && !req.acknowledged) throw new ApiFailure(400, 'ai.code_host_write_unacknowledged');
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const before = await codeHostWriteOn(tx, userId);
+    if (before !== req.on) {
+      const [row] = await tx
+        .insert(aiAgentProfiles)
+        .values({
+          workspaceId: ws,
+          kind: 'personal',
+          userId,
+          displayName: '',
+          settings: { code_host_write: req.on },
+        })
+        .onConflictDoUpdate({
+          target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
+          targetWhere: sql`kind = 'personal'`,
+          set: {
+            settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ code_host_write: req.on })}::jsonb`,
+            updatedAt: sql`now()`,
+          },
+        })
+        .returning({ id: aiAgentProfiles.id });
+      await recordEvent(tx, ctx, {
+        category: 'security_audit',
+        action: 'update',
+        entityType: 'ai_agent_profiles',
+        entityId: row!.id,
+        before: { code_host_write: before },
+        after: { code_host_write: req.on },
+      });
+    }
     return view(tx, userId);
   });
 }

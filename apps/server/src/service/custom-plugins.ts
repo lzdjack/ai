@@ -649,6 +649,11 @@ export function signedTarget(
   };
 }
 
+/** What a service run by an executor may connect to: the author's hosts and the installer's (AC4d-3c). */
+export const deployHosts = (author: string[] | undefined, installer: string[]) => [
+  ...new Set([...(author ?? []), ...installer]),
+];
+
 /**
  * The plugin services the workspace's executors are to run (M3t), or the one of `moduleId`: each with
  * the revision it is to run, null when its package gives no port.
@@ -658,6 +663,7 @@ export async function executorRuns(tx: Tx, moduleId?: string) {
     .select({
       runnerId: workspaceModules.runnerId,
       moduleId: workspaceModules.moduleId,
+      deployHosts: workspaceModules.deployHosts,
       secretId: secretItems.id,
       keyEpoch: secretItems.keyEpoch,
     })
@@ -683,7 +689,7 @@ export async function executorRuns(tx: Tx, moduleId?: string) {
             ? pluginRevision(
                 r.moduleId,
                 p.version,
-                { run: d.run, port: d.port, hosts: d.hosts ?? [] },
+                { run: d.run, port: d.port, hosts: deployHosts(d.hosts, r.deployHosts) },
                 secret,
               )
             : null,

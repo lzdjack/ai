@@ -48,3 +48,15 @@ String ago(L l, String iso, [DateTime? now]) {
   if (min < 24 * 60) return l.ikAgoHour(min ~/ 60);
   return l.ikAgoDay(min ~/ 1440);
 }
+
+/// AI 同事出网 (定稿图 `移动端-AI同事出网`, AC4d-3c): the rules, the upload limit and this week's numbers; the
+/// phone only looks, they are changed on the computer.
+final aiEgressProvider = FutureProvider.autoDispose<AiEgressView>(
+  (ref) => _get(ref, (api, ws) => api.aiEgress.getWorkspacesAiEgress(ws: ws)),
+);
+
+/// 出网记录 of the last 30 days, all of them or one kind (null: all).
+final aiEgressEventsProvider = FutureProvider.autoDispose.family<AiEgressEventList, AiEgressLogFilter?>(
+  (ref, outcome) =>
+      _get(ref, (api, ws) => api.aiEgress.getWorkspacesAiEgressEvents(ws: ws, outcome: outcome, limit: 100)),
+);

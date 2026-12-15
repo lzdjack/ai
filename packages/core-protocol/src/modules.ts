@@ -3,6 +3,7 @@
 // `manifest.permissions`; the core registers those as `ext:<plugin_id>:<action>`, grants them to no
 // existing role, and decides every gate from the module's state in the workspace.
 import { AI_PLUGIN_TOOL_MODES } from './ai-colleague.ts';
+import { EgressHost } from './api-ai-egress.ts';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
@@ -499,8 +500,16 @@ export const ModuleService = Type.Object({
    * connected, so the plugin cannot be used. null otherwise
    */
   executor: Type.Union([ModuleServiceExecutor, Type.Null()]),
+  /** run_by executor: the addresses the installer added to the author's hosts */
+  deploy_hosts: Type.Array(Type.String()),
 });
 export type ModuleService = Static<typeof ModuleService>;
+
+/**
+ * run_by executor: addresses the installer adds to the author's hosts (AC4d-3c), for a service of the
+ * workspace's own the author could not name. Never this machine or a cloud metadata address
+ */
+export const DeployHosts = Type.Array(EgressHost, { maxItems: 30, uniqueItems: true });
 
 /**
  * run_by executor: the values of the deployment's environment variables (06 §12.6 第 4 条), each by its
@@ -685,6 +694,8 @@ export const InstallModuleRequest = Type.Object({
   runner_id: Type.Optional(Type.String({ format: 'uuid' })),
   /** run_by executor: the deployment's environment, every variable it lists */
   deploy_env: Type.Optional(DeployEnvValues),
+  /** run_by executor: addresses the service may also connect to, on top of the author's hosts */
+  deploy_hosts: Type.Optional(DeployHosts),
   /** 数据加密 on: the same sealed on the client to the workspace key (`{ env }`), in its place */
   sealed_deploy_env: Type.Optional(CredentialEnvelope),
   /**
@@ -705,6 +716,8 @@ export const SetModuleRuntimeRequest = Type.Object(
     runner_id: Type.Optional(Type.String({ format: 'uuid' })),
     /** left out when the executor stays the same: the values kept */
     deploy_env: Type.Optional(DeployEnvValues),
+    /** run_by executor: the installer's addresses; left out: kept */
+    deploy_hosts: Type.Optional(DeployHosts),
     sealed_deploy_env: Type.Optional(CredentialEnvelope),
     call_limits: Type.Optional(Type.Union([CallLimits, Type.Null()])),
     rev: Type.Optional(Type.Integer()),

@@ -1290,6 +1290,73 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-egress/events": {
+      "get": {
+        "operationId": "getWorkspacesAiEgressEvents",
+        "tags": [
+          "ai-egress"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AiEgressLogFilter"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiEgressEventList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai-guard": {
       "get": {
         "operationId": "getWorkspacesAiGuard",
@@ -1524,6 +1591,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SetMyAiCapabilitiesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGuardView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai-guard/mine/code-host-write": {
+      "put": {
+        "operationId": "putWorkspacesAiGuardMineCodeHostWrite",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMyCodeHostWriteRequest"
               }
             }
           }
@@ -12662,12 +12780,16 @@
         "required": [
           "id",
           "computer_kind",
+          "computer_ticket",
+          "computer_owner",
           "method",
           "host",
           "path",
           "outcome",
           "reason",
           "reason_text",
+          "secret_env",
+          "upload_bytes",
           "at"
         ],
         "properties": {
@@ -12676,6 +12798,14 @@
           },
           "computer_kind": {
             "type": "string"
+          },
+          "computer_ticket": {
+            "type": "string",
+            "nullable": true
+          },
+          "computer_owner": {
+            "type": "string",
+            "nullable": true
           },
           "method": {
             "type": "string"
@@ -12687,11 +12817,12 @@
             "type": "string"
           },
           "outcome": {
-            "type": "string",
             "enum": [
               "secret",
-              "blocked"
-            ]
+              "blocked",
+              "code_host_write"
+            ],
+            "type": "string"
           },
           "reason": {
             "type": "string",
@@ -12701,10 +12832,76 @@
             "type": "string",
             "nullable": true
           },
+          "secret_env": {
+            "type": "string",
+            "nullable": true
+          },
+          "upload_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
           "at": {
             "type": "string"
           }
         }
+      },
+      "AiEgressEventList": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiEgressEvent"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "all",
+              "secret",
+              "blocked"
+            ],
+            "properties": {
+              "all": {
+                "type": "integer"
+              },
+              "secret": {
+                "type": "integer"
+              },
+              "blocked": {
+                "type": "integer"
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiEgressKindSchema": {
+        "enum": [
+          "task",
+          "scratch",
+          "personal"
+        ],
+        "type": "string"
+      },
+      "AiEgressLogFilter": {
+        "enum": [
+          "secret",
+          "blocked"
+        ],
+        "type": "string"
       },
       "AiEgressRule": {
         "type": "object",
@@ -12740,19 +12937,17 @@
             "minItems": 1,
             "uniqueItems": true,
             "items": {
-              "enum": [
-                "task",
-                "scratch",
-                "personal"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/AiEgressKindSchema"
             }
           },
           "secret": {
             "type": "object",
             "required": [
               "env",
-              "hint"
+              "hint",
+              "set_by_name",
+              "set_at",
+              "week_uses"
             ],
             "properties": {
               "env": {
@@ -12762,6 +12957,17 @@
               },
               "hint": {
                 "type": "string"
+              },
+              "set_by_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "set_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "week_uses": {
+                "type": "integer"
               }
             },
             "additionalProperties": false,
@@ -12781,6 +12987,7 @@
           "can_edit",
           "rules",
           "upload_limit_mb",
+          "week",
           "recent"
         ],
         "properties": {
@@ -12798,6 +13005,21 @@
           },
           "upload_limit_mb": {
             "type": "integer"
+          },
+          "week": {
+            "type": "object",
+            "required": [
+              "secret",
+              "blocked"
+            ],
+            "properties": {
+              "secret": {
+                "type": "integer"
+              },
+              "blocked": {
+                "type": "integer"
+              }
+            }
           },
           "recent": {
             "type": "array",
@@ -12999,6 +13221,8 @@
           "can_edit",
           "guard",
           "my_off",
+          "my_code_host_write",
+          "code_hosts",
           "week",
           "recent_blocked",
           "rules"
@@ -13022,6 +13246,15 @@
                 "local_run",
                 "local_direct"
               ],
+              "type": "string"
+            }
+          },
+          "my_code_host_write": {
+            "type": "boolean"
+          },
+          "code_hosts": {
+            "type": "array",
+            "items": {
               "type": "string"
             }
           },
@@ -16834,6 +17067,16 @@
           "deploy_env": {
             "$ref": "#/components/schemas/DeployEnvValues"
           },
+          "deploy_hosts": {
+            "type": "array",
+            "maxItems": 30,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 260,
+              "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$"
+            }
+          },
           "sealed_deploy_env": {
             "$ref": "#/components/schemas/CredentialEnvelope"
           },
@@ -18031,7 +18274,8 @@
           "deploy",
           "run_by",
           "service_url",
-          "executor"
+          "executor",
+          "deploy_hosts"
         ],
         "properties": {
           "hosted": {
@@ -18065,6 +18309,12 @@
               }
             ],
             "nullable": true
+          },
+          "deploy_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -22749,6 +22999,16 @@
           "deploy_env": {
             "$ref": "#/components/schemas/DeployEnvValues"
           },
+          "deploy_hosts": {
+            "type": "array",
+            "maxItems": 30,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 260,
+              "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$"
+            }
+          },
           "sealed_deploy_env": {
             "$ref": "#/components/schemas/CredentialEnvelope"
           },
@@ -22802,6 +23062,21 @@
               ],
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetMyCodeHostWriteRequest": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "acknowledged": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -24515,12 +24790,7 @@
                   "minItems": 1,
                   "uniqueItems": true,
                   "items": {
-                    "enum": [
-                      "task",
-                      "scratch",
-                      "personal"
-                    ],
-                    "type": "string"
+                    "$ref": "#/components/schemas/AiEgressKindSchema"
                   }
                 },
                 "secret_env": {

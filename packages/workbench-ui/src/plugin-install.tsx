@@ -20,6 +20,8 @@ import {
 import {
   CheckBoldIcon,
   ChevronDownIcon,
+  CloseIcon,
+  PlusIcon,
   ClockIcon,
   DownloadIcon,
   KeyIcon,
@@ -291,6 +293,8 @@ export interface ServiceChoice {
   url: string;
   runner: string;
   env: Record<string, string>;
+  /** run_by executor: the addresses the installer adds to the author's hosts */
+  hosts: string[];
 }
 
 /** What a drawer starts from: what is in use once installed, else the author's when on offer. */
@@ -304,6 +308,7 @@ export function firstChoice(s: Service, executorOnly = false): ServiceChoice {
     url: s.service_url ?? '',
     runner: s.executor?.id ?? '',
     env: {},
+    hosts: s.deploy_hosts,
   };
 }
 
@@ -340,6 +345,7 @@ export function choiceBody(s: Service, c: ServiceChoice) {
   return {
     run_by: c.runBy,
     runner_id: c.runner,
+    deploy_hosts: c.hosts,
     ...(kept
       ? {}
       : { deploy_env: Object.fromEntries(env.map((e) => [e.name, c.env[e.name] ?? ''])) }),
@@ -735,6 +741,87 @@ function EnvFields(p: {
   );
 }
 
+/** host or host:port, as the executor's egress takes them (EgressHost) */
+const HOST_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
+
+/**
+ * 服务要连外面的 (AC4d-3c): the author's hosts, locked, and the ones the installer adds — a service of
+ * their own the author could not name. Nothing else gets out of the executor for it.
+ */
+function HostsField(p: { s: Service; value: ServiceChoice; onChange: (v: ServiceChoice) => void }) {
+  const t = useT();
+  const [adding, setAdding] = useState<string | null>(null);
+  const c = p.value;
+  if (c.runBy !== 'executor') return null;
+  const author = p.s.deploy?.hosts ?? [];
+  const add = () => {
+    const h = (adding ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '');
+    if (h && HOST_RE.test(h) && !author.includes(h) && !c.hosts.includes(h))
+      p.onChange({ ...c, hosts: [...c.hosts, h] });
+    setAdding(null);
+  };
+  return (
+    <div className="col g10">
+      <div className="row">
+        <span className="mk-sec grow">{t('mk.svc.hosts_title')}</span>
+        <span className="f12 t3">{t('mk.svc.hosts_sub')}</span>
+      </div>
+      <div className="row g6" style={{ flexWrap: 'wrap' }}>
+        {author.map((h) => (
+          <span key={h} className="cc-chip mono">
+            <LockIcon width={11} height={11} />
+            {h}
+          </span>
+        ))}
+        {c.hosts.map((h) => (
+          <span key={h} className="cc-chip mono is-selected">
+            {h}
+            <span className="f11 mk-host-mine">{t('mk.svc.hosts_mine')}</span>
+            <button
+              type="button"
+              className="mk-host-x"
+              aria-label={t('mk.svc.hosts_remove', { host: h })}
+              onClick={() => p.onChange({ ...c, hosts: c.hosts.filter((x) => x !== h) })}
+            >
+              <CloseIcon width={11} height={11} />
+            </button>
+          </span>
+        ))}
+        {adding === null ? (
+          <button type="button" className="cc-chip" onClick={() => setAdding('')}>
+            <PlusIcon width={12} height={12} />
+            {t('mk.svc.hosts_add')}
+          </button>
+        ) : (
+          <label className="ob-dinp mk-host-in">
+            <input
+              autoFocus
+              className="mono"
+              value={adding}
+              placeholder={t('mk.svc.hosts_ph')}
+              aria-label={t('mk.svc.hosts_add')}
+              onChange={(e) => setAdding(e.target.value)}
+              onBlur={add}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') add();
+                if (e.key === 'Escape') setAdding(null);
+              }}
+            />
+          </label>
+        )}
+      </div>
+      <div className="row g6 f12 t3" style={{ alignItems: 'flex-start', lineHeight: 1.55 }}>
+        <ShieldIcon width={12} height={12} style={{ flex: 'none', marginTop: 3 }} />
+        <span>{t('mk.svc.hosts_note')}</span>
+      </div>
+    </div>
+  );
+}
+
 /** 用谁的服务 and, on an executor, what its service starts with. */
 export function ServiceSection(p: {
   s: Service;
@@ -751,6 +838,7 @@ export function ServiceSection(p: {
         <span className="mk-sec">{t('mk.svc.title')}</span>
         <ServicePicker {...p} />
       </div>
+      <HostsField {...p} />
       <EnvFields {...p} />
     </>
   );
@@ -790,7 +878,7 @@ export function InstallDrawer(p: {
   const [choice, setChoice] = useState<ServiceChoice>(() =>
     service
       ? firstChoice(service, executorOnly)
-      : { runBy: 'author', url: '', runner: '', env: {} },
+      : { runBy: 'author', url: '', runner: '', env: {}, hosts: [] },
   );
   const executors = useExecutors(service, p.loadExecutors);
   const noService = service ? choiceProblem(service, choice, t, executorOnly) : null;

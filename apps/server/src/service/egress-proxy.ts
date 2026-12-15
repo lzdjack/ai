@@ -13,10 +13,15 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import { AI_EGRESS_DEFAULT_UPLOAD_MB, type AiEgressKind } from '@cloudcraft/core-protocol';
+import {
+  AI_EGRESS_DEFAULT_UPLOAD_MB,
+  type AiEgressKind,
+  type AiEgressOutcome,
+} from '@cloudcraft/core-protocol';
 import { addressKind, pinnedLookup, resolveHost } from '@cloudcraft/egress-net';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { codeHostWriteOn } from '../ai/guard.ts';
+import type { Db, Orm } from '../db/client.ts';
 import { withWorkspaceTx } from '../db/client.ts';
 import {
   aiEgressEvents,
@@ -112,6 +117,8 @@ interface Policy {
   secrets: Map<string, { ruleId: string; value: string | null }>;
   /** 已接入的代码仓库所在的主机 */
   codeHosts: Set<string>;
+  /** 个人电脑的主人在「我的账号」打开了往代码仓库网站写 */
+  codeHostWrite: boolean;
   uploadBytes: number;
 }
 
@@ -122,7 +129,7 @@ export async function loadEgressPolicy(
 ): Promise<Policy | null> {
   return withWorkspaceTx(db, { userId: id.u, workspaceId: id.ws }, async (tx) => {
     const [env] = await tx
-      .select({ kind: aiEnvironments.kind })
+      .select({ kind: aiEnvironments.kind, owner: aiEnvironments.ownerUserId })
       .from(aiEnvironments)
       .where(and(eq(aiEnvironments.id, id.env), isNull(aiEnvironments.deletedAt)));
     if (!env || env.kind !== id.kind) return null;
@@ -153,15 +160,9 @@ export async function loadEgressPolicy(
         value: typeof open?.value === 'string' ? open.value : null,
       });
     }
-    const codeHosts = new Set<string>();
-    if (id.kind === 'personal')
-      for (const r of await tx
-        .select({ url: repos.cloneUrl })
-        .from(repos)
-        .where(isNull(repos.deletedAt))) {
-        const h = hostOfCloneUrl(r.url);
-        if (h) codeHosts.add(h);
-      }
+    const codeHosts = new Set(id.kind === 'personal' ? await codeHostsOf(tx) : []);
+    const codeHostWrite =
+      id.kind === 'personal' && !!env.owner && (await codeHostWriteOn(tx, env.owner));
     return {
       kind: id.kind,
       rules: mine.map((r) => {
@@ -176,9 +177,23 @@ export async function loadEgressPolicy(
       }),
       secrets,
       codeHosts,
+      codeHostWrite,
       uploadBytes: (stored?.upload_limit_mb ?? AI_EGRESS_DEFAULT_UPLOAD_MB) * 1024 * 1024,
     };
   });
+}
+
+/** 空间接入的代码仓库所在的网站 */
+export async function codeHostsOf(tx: Orm): Promise<string[]> {
+  const hosts = new Set<string>();
+  for (const r of await tx
+    .select({ url: repos.cloneUrl })
+    .from(repos)
+    .where(isNull(repos.deletedAt))) {
+    const h = hostOfCloneUrl(r.url);
+    if (h) hosts.add(h);
+  }
+  return [...hosts].sort();
 }
 
 /** https://git.example.com/a/b.git、git@git.example.com:a/b.git 都给 git.example.com */
@@ -218,7 +233,11 @@ const matches = (r: Rule, host: string, port: number, path: string) =>
     path.startsWith(r.pathPrefix.endsWith('/') ? r.pathPrefix : `${r.pathPrefix}/`));
 
 class Blocked extends Error {
-  constructor(readonly reason: EgressBlock) {
+  constructor(
+    readonly reason: EgressBlock,
+    /** 带着哪条规则的替身、这次要传多少字节：记进出网记录 */
+    readonly more: { ruleId?: string; uploadBytes?: number } = {},
+  ) {
     super(reason);
   }
 }
@@ -270,9 +289,10 @@ export async function startEgressProxy(o: {
       method: string;
       host: string;
       path: string;
-      outcome: 'secret' | 'blocked';
+      outcome: AiEgressOutcome;
       reason?: string;
       ruleId?: string;
+      uploadBytes?: number;
     },
   ) {
     if (e.outcome === 'blocked') {
@@ -292,6 +312,7 @@ export async function startEgressProxy(o: {
         outcome: e.outcome,
         reason: e.reason ?? null,
         ruleId: e.ruleId ?? null,
+        uploadBytes: e.uploadBytes ?? null,
       }),
     ).catch((err: unknown) => o.onError?.(err));
   }
@@ -327,11 +348,15 @@ export async function startEgressProxy(o: {
     path: string,
     search: string,
     headers: http.IncomingHttpHeaders,
-  ): { headers: http.OutgoingHttpHeaders; secretRule: string | null } {
+  ): { headers: http.OutgoingHttpHeaders; secretRule: string | null; codeHostWrite: boolean } {
     const rule = p.rules.find((r) => matches(r, host, port, path));
+    let codeHostWrite = false;
     if (!rule) {
       if (p.kind !== 'personal') throw new Blocked('egress.not_allowed');
-      if (!SAFE.has(method) && p.codeHosts.has(host)) throw new Blocked('egress.code_host_write');
+      if (!SAFE.has(method) && p.codeHosts.has(host)) {
+        if (!p.codeHostWrite) throw new Blocked('egress.code_host_write');
+        codeHostWrite = true;
+      }
     } else if (!rule.write && !SAFE.has(method)) throw new Blocked('egress.read_only');
     if ((path + search).includes(PLACEHOLDER_PREFIX)) throw new Blocked('egress.secret_in_url');
     const used = { rule: null as string | null };
@@ -340,8 +365,9 @@ export async function startEgressProxy(o: {
       if (!v.includes(PLACEHOLDER_PREFIX)) return v;
       return v.replace(/ccph_[A-Za-z0-9_-]{40}/g, (ph) => {
         const s = p.secrets.get(ph);
-        if (!s || !rule || s.ruleId !== rule.id) throw new Blocked('egress.secret_elsewhere');
-        if (s.value === null) throw new Blocked('egress.secret_unavailable');
+        if (!s || !rule || s.ruleId !== rule.id)
+          throw new Blocked('egress.secret_elsewhere', s ? { ruleId: s.ruleId } : {});
+        if (s.value === null) throw new Blocked('egress.secret_unavailable', { ruleId: s.ruleId });
         used.rule = s.ruleId;
         return s.value;
       });
@@ -359,7 +385,7 @@ export async function startEgressProxy(o: {
       };
       out[k] = Array.isArray(v) ? v.map(one) : one(v);
     }
-    return { headers: out, secretRule: used.rule };
+    return { headers: out, secretRule: used.rule, codeHostWrite };
   }
 
   /** 拦下：403，原因写在头里，电脑里的命令看得到 */
@@ -401,8 +427,10 @@ export async function startEgressProxy(o: {
       const ips = await addressFor(p, host, port);
       const d = decide(p, method, host, port, u.pathname, u.search, req.headers);
       const length = Number(req.headers['content-length'] ?? 0);
-      if (length > p.uploadBytes) throw new Blocked('egress.upload_too_large');
+      if (length > p.uploadBytes)
+        throw new Blocked('egress.upload_too_large', { uploadBytes: length });
       if (d.secretRule) record(id, { ...shown, outcome: 'secret', ruleId: d.secretRule });
+      if (d.codeHostWrite) record(id, { ...shown, outcome: 'code_host_write' });
       d.headers.host =
         req.headers.host ?? (port === (scheme === 'https' ? 443 : 80) ? host : `${host}:${port}`);
       const opts: https.RequestOptions & Pick<net.TcpNetConnectOpts, 'autoSelectFamily'> = {
@@ -448,7 +476,7 @@ export async function startEgressProxy(o: {
         o.onError?.(e);
         return refuse(req, res, 'egress.not_allowed');
       }
-      record(id, { ...shown, outcome: 'blocked', reason: e.reason });
+      record(id, { ...shown, outcome: 'blocked', reason: e.reason, ...e.more });
       refuse(req, res, e.reason);
     }
   }

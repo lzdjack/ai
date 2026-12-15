@@ -8,7 +8,12 @@ import tls from 'node:tls';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type Db } from '../src/db/client.ts';
-import { getAiEgress, updateAiEgress } from '../src/service/ai-egress-service.ts';
+import {
+  getAiEgress,
+  listAiEgressEvents,
+  updateAiEgress,
+} from '../src/service/ai-egress-service.ts';
+import { setMyCodeHostWrite } from '../src/service/ai-guard-service.ts';
 import {
   egressPlaceholder,
   egressRelayToken,
@@ -66,9 +71,11 @@ async function viaHttps(
     body?: Buffer;
     /** 隧道里走明文 HTTP（有的客户端连 http:// 也开隧道） */
     plain?: boolean;
+    /** 另一台同种电脑的令牌 */
+    token?: string;
   },
 ): Promise<Got> {
-  const s = await relayed(kind);
+  const s = await relayed(kind, o.token);
   s.write(`CONNECT ${host}:${port} HTTP/1.1\r\nhost: ${host}:${port}\r\n\r\n`);
   const head = await new Promise<string>((resolve) => {
     let buf = '';
@@ -205,7 +212,13 @@ afterAll(async () => {
 describe('出口代理', () => {
   it('设置页只给末四位；规则写的路径放行，占位符在请求头里换成真值并记一条', async () => {
     const v = await getAiEgress(db, A.userId, A.workspaceId);
-    expect(v.rules[0]!.secret).toEqual({ env: 'API_TOKEN', hint: '0001' });
+    expect(v.rules[0]!.secret).toEqual({
+      env: 'API_TOKEN',
+      hint: '0001',
+      set_by_name: 'egress',
+      set_at: expect.any(String),
+      week_uses: 0,
+    });
     expect(JSON.stringify(v)).not.toContain('real-token');
 
     const ph = egressPlaceholder(masterKey, envs.task!, apiRule);
@@ -337,6 +350,125 @@ describe('出口代理', () => {
       status: 403,
       reason: 'egress.not_allowed',
     });
+  });
+
+  it('个人电脑往代码仓库网站写：默认拦下；本人确认打开后放行、每次记一条，开关进安全审计；记录按种类筛', async () => {
+    // 代码仓库网站是本机的上游；个人电脑连本机要有规则，规则只放 /only/，别的路径照个人电脑的规矩判
+    const was = await getAiEgress(db, A.userId, A.workspaceId);
+    await updateAiEgress(db, masterKey, A.userId, A.workspaceId, {
+      rev: was.rev,
+      upload_limit_mb: was.upload_limit_mb,
+      rules: [
+        ...was.rules.map((r) => ({
+          id: r.id,
+          host: r.host,
+          path_prefix: r.path_prefix,
+          write: r.write,
+          kinds: r.kinds,
+          secret_env: r.secret?.env ?? null,
+          note: r.note,
+        })),
+        {
+          host: `localhost:${upPort}`,
+          path_prefix: '/only/',
+          write: false,
+          kinds: ['personal'],
+          secret_env: null,
+          note: '',
+        },
+      ],
+    });
+    await su.query(
+      `insert into repos (workspace_id, path, clone_url, default_branch)
+       values ($1, 'demo/app', $2, 'main')`,
+      [A.workspaceId, `https://localhost:${upPort}/demo/app.git`],
+    );
+    // 每台电脑的放行规则缓存一会儿：每一步用一台新的个人电脑
+    const fresh = async (key: string) => {
+      const env = (
+        await su.query<{ id: string }>(
+          `insert into ai_environments (workspace_id, env_key, owner_user_id, kind, provider, isolation_level, state)
+           values ($1, $2, $3, 'personal', 'docker', 'container', 'online') returning id`,
+          [A.workspaceId, key, A.userId],
+        )
+      ).rows[0]!.id;
+      return egressRelayToken(masterKey, {
+        ws: A.workspaceId,
+        u: A.userId,
+        env,
+        kind: 'personal',
+      });
+    };
+    const write = (token: string) =>
+      viaHttps('personal', 'localhost', upPort, {
+        method: 'POST',
+        path: '/demo/app/-/merge_requests/1/notes',
+        body: Buffer.from('{}'),
+        token,
+      });
+
+    const off = await fresh('personal-off');
+    expect(await write(off)).toMatchObject({ status: 403, reason: 'egress.code_host_write' });
+    // 只读照常
+    expect(
+      await viaHttps('personal', 'localhost', upPort, { path: '/demo/app', token: off }),
+    ).toMatchObject({ status: 200 });
+
+    // 打开要本人确认「我知道」
+    await expect(
+      setMyCodeHostWrite(db, A.userId, A.workspaceId, { on: true }),
+    ).rejects.toMatchObject({ code: 'ai.code_host_write_unacknowledged' });
+    const v = await setMyCodeHostWrite(db, A.userId, A.workspaceId, {
+      on: true,
+      acknowledged: true,
+    });
+    expect(v).toMatchObject({ my_code_host_write: true });
+    expect(v.code_hosts).toContain('localhost');
+    const audit = await su.query<{ n: number }>(
+      `select count(*)::int as n from events
+       where workspace_id = $1 and event_category = 'security_audit' and entity_type = 'ai_agent_profiles'`,
+      [A.workspaceId],
+    );
+    expect(audit.rows[0]!.n).toBe(1);
+
+    const on = await fresh('personal-on');
+    const before = seen.length;
+    expect(await write(on)).toMatchObject({ status: 200 });
+    expect(seen.length).toBe(before + 1);
+    await expect
+      .poll(async () => (await events()).filter((r) => r.outcome === 'code_host_write'))
+      .toEqual([
+        expect.objectContaining({ host: 'localhost', path: '/demo/app/-/merge_requests/1/notes' }),
+      ]);
+    // 关掉照样拦
+    await setMyCodeHostWrite(db, A.userId, A.workspaceId, { on: false });
+    expect(await write(await fresh('personal-off-again'))).toMatchObject({
+      status: 403,
+      reason: 'egress.code_host_write',
+    });
+
+    await expect
+      .poll(
+        async () => (await events()).filter((r) => r.reason === 'egress.code_host_write').length,
+      )
+      .toBe(2);
+    // 出网记录：全部里有放行的写，按「拦下」筛只剩拦下的，数和列表对得上
+    const all = await listAiEgressEvents(db, A.userId, A.workspaceId, { limit: 100 });
+    expect(all.items.some((e) => e.outcome === 'code_host_write')).toBe(true);
+    const blocked = await listAiEgressEvents(db, A.userId, A.workspaceId, {
+      outcome: 'blocked',
+      limit: 100,
+    });
+    expect(blocked.items.every((e) => e.outcome === 'blocked')).toBe(true);
+    expect(blocked.items.length).toBe(all.counts.blocked);
+    expect(all.counts.all).toBe(all.items.length);
+    const page = await listAiEgressEvents(db, A.userId, A.workspaceId, { limit: 2 });
+    const next = await listAiEgressEvents(db, A.userId, A.workspaceId, {
+      limit: 2,
+      cursor: page.next_cursor!,
+    });
+    expect(page.has_more).toBe(true);
+    expect(next.items[0]!.id).toBe(all.items[2]!.id);
   });
 
   it('没有中继令牌、令牌对不上的连接直接断', async () => {

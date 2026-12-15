@@ -35,6 +35,9 @@ export interface AiEgressStored {
     kinds: AiEgressKind[];
     secret_env: string | null;
     secret_id: string | null;
+    /** 谁、什么时候填的这个值 */
+    secret_set_by: string | null;
+    secret_set_at: string | null;
     note: string;
   }[];
 }
