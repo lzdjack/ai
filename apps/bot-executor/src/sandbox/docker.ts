@@ -1,12 +1,16 @@
 // The container sandbox (docs/06 §5.3): every run in its own container — non-root, all capabilities
 // dropped, read-only rootfs, resource limits, no network unless the step's phase allows it.
-// A round that needs the model and host tools gets an --internal network whose only other member is a
-// relay container (§5.3 item 3, Docker Desktop / OrbStack); the relay also sits on the default bridge
-// so it can reach the host services it forwards to. Linux servers: a per-round Unix socket instead
-// (not implemented yet).
-import { spawn, spawnSync } from 'node:child_process';
+// A round that needs the model and host tools reaches them only through a relay that checks the round
+// token (§5.3 item 3). Docker Desktop / OrbStack: an --internal network whose only other member is a
+// relay container, which also sits on the default bridge so it can reach the host services it forwards
+// to. Linux's own Docker: the relay is a host process listening on a Unix socket in a directory of the
+// round's own; the run stays --network=none, gets that directory mounted and a bridge from its
+// 127.0.0.1:8080 to the socket. There containers also run as the executor's own user, so they can
+// write what the executor made (Docker Desktop maps owners itself, Linux does not).
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { BROWSER_IMAGE } from '@cloudcraft/browser-sandbox';
 import { OWNER_LABEL, RUNNER_LABEL, ownerGone, parseOwner } from './orphans.ts';
@@ -24,6 +28,11 @@ import {
 const MAX_OUTPUT = 1024 * 1024;
 const RELAY_ALIAS = 'cc-relay';
 const RELAY_PORT = 8080;
+/** RunOptions.network of a run served by a round socket: this prefix, then the round's directory */
+const ROUND_SOCKET = 'uds:';
+/** where the round's directory and the bridge are inside the run */
+const ROUND_DIR = '/run/cc-round';
+const ROUND_BRIDGE = '/opt/cc-round-bridge.mjs';
 
 /**
  * The container ends itself this long after the host should have killed it: when the executor is gone,
@@ -89,6 +98,27 @@ function orphansOf(args: string[]): string[] {
   });
 }
 
+/**
+ * Linux's own Docker: no VM between the executor and its containers, so a host Unix socket can be
+ * mounted into one, and files keep the owner a container writes them with.
+ */
+let native: boolean | undefined;
+export function nativeLinuxDocker(): boolean {
+  if (process.platform !== 'linux') return false;
+  native ??= !/docker desktop/i.test(docker(['info', '--format', '{{.OperatingSystem}}']));
+  return native;
+}
+
+/** Who containers run as: the image's user, or the executor's own on Linux's own Docker. */
+export function containerUser(native: boolean): string {
+  if (!native) return '1000:1000';
+  const uid = process.getuid!();
+  // a root executor would make every container root on the host's files
+  if (uid === 0)
+    throw new Error('the executor must not run as root with Linux Docker: use its own user');
+  return `${uid}:${process.getgid!()}`;
+}
+
 export interface DockerSandbox extends Sandbox {
   /** how long building the code image took when this sandbox was made (0: it was there) */
   readonly builtMs: number;
@@ -97,6 +127,8 @@ export interface DockerSandbox extends Sandbox {
 /** @param contextDir infra/sandbox: the code image's Dockerfile and relay.mjs */
 export function dockerSandbox(contextDir: string): DockerSandbox {
   const code = ensureSandboxImage(contextDir);
+  const native = nativeLinuxDocker();
+  const user = containerUser(native);
   let browserReady = false;
   const imageOf = (o: RunOptions) => {
     if (o.image === 'code') return code.tag;
@@ -113,6 +145,7 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
       ...o.env,
       ...mountEnv(o.mounts, (m) => m.container),
     };
+    const round = o.network.startsWith(ROUND_SOCKET) ? o.network.slice(ROUND_SOCKET.length) : null;
     return [
       'run',
       '--rm',
@@ -121,8 +154,8 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
       ...(interactive ? ['-i'] : []),
       '--name',
       name,
-      `--network=${o.network}`,
-      '--user=1000:1000',
+      `--network=${round ? 'none' : o.network}`,
+      `--user=${user}`,
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges',
       '--read-only',
@@ -134,10 +167,17 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
       `--pids-limit=${limits.pids}`,
       ...Object.entries(o.labels ?? {}).map(([k, v]) => `--label=${k}=${v}`),
       ...o.mounts.map((m) => `--volume=${m.host}:${m.container}${m.readonly ? ':ro' : ''}`),
+      ...(round
+        ? [
+            `--volume=${round}:${ROUND_DIR}:ro`,
+            `--volume=${path.join(contextDir, 'round-bridge.mjs')}:${ROUND_BRIDGE}:ro`,
+          ]
+        : []),
       ...Object.entries(env).flatMap(([k, v]) => ['--env', `${k}=${v}`]),
       `--workdir=${o.workdir ?? WORK.container}`,
       imageOf(o),
       ...selfLimited(limits.timeoutMs),
+      ...(round ? ['node', ROUND_BRIDGE, `${ROUND_DIR}/relay.sock`] : []),
       'sh',
       '-c',
       o.script,
@@ -202,6 +242,7 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
       };
     },
     async openRoundNetwork(o): Promise<RoundNetwork> {
+      if (native) return roundSocket(contextDir, o);
       const id = crypto.randomBytes(6).toString('hex');
       const network = `cc-round-${id}`;
       const relay = `cc-relay-${id}`;
@@ -225,7 +266,7 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
           relay,
           '--network=bridge',
           '--add-host=host.docker.internal:host-gateway',
-          '--user=1000:1000',
+          `--user=${user}`,
           '--cap-drop=ALL',
           '--security-opt=no-new-privileges',
           '--read-only',
@@ -272,5 +313,58 @@ export function dockerSandbox(contextDir: string): DockerSandbox {
       if (networks.length) spawnSync('docker', ['network', 'rm', ...networks], { stdio: 'ignore' });
       return containers.length;
     },
+  };
+}
+
+/**
+ * Linux's own Docker (§5.3 item 3): the relay runs on the host and listens only on a Unix socket in a
+ * directory of this round's own (0700, the executor's user); the run gets that directory, nothing else.
+ */
+async function roundSocket(
+  contextDir: string,
+  o: Parameters<Sandbox['openRoundNetwork']>[0],
+): Promise<RoundNetwork> {
+  const token = o.token ?? crypto.randomBytes(32).toString('hex');
+  const routes = Object.entries(o.routes)
+    .map(([prefix, port]) => `${prefix}=http://127.0.0.1:${port}`)
+    .join(',');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-round-'));
+  fs.chmodSync(dir, 0o700);
+  const relay: ChildProcess = spawn(process.execPath, [path.join(contextDir, 'relay.mjs')], {
+    env: {
+      // the executor may run on Electron as Node (06 §5.3a M3j)
+      ELECTRON_RUN_AS_NODE: '1',
+      RELAY_TOKEN: token,
+      RELAY_ROUTES: routes,
+      RELAY_SOCKET: path.join(dir, 'relay.sock'),
+      RELAY_WITH_PARENT: '1',
+    },
+    // stdin open: the relay ends with the executor
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const timer = setTimeout(() => relay.kill('SIGKILL'), o.timeoutMs ?? DEFAULT_LIMITS.timeoutMs);
+  timer.unref();
+  const close = () => {
+    clearTimeout(timer);
+    relay.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  const ready = await new Promise<boolean>((resolve) => {
+    let out = '';
+    relay.stdout!.on('data', (c: Buffer) => {
+      out += c.toString();
+      if (out.includes('listening')) resolve(true);
+    });
+    relay.on('close', () => resolve(false));
+  });
+  if (!ready) {
+    close();
+    throw new Error('relay did not start');
+  }
+  return {
+    network: `${ROUND_SOCKET}${dir}`,
+    relayUrl: `http://127.0.0.1:${RELAY_PORT}`,
+    token,
+    close,
   };
 }

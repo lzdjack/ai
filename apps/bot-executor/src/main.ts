@@ -25,6 +25,7 @@ import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
 import { defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
+import { useServerNetwork } from './runner/network.ts';
 import { pluginHost } from './runner/plugins.ts';
 import { sealedOpener, type SealedOpener } from './runner/sealed.ts';
 import { cachesDir, workspaceCaches } from './sandbox/caches.ts';
@@ -56,6 +57,11 @@ import { Workspaces } from './steps/workspace.ts';
 
 const Env = Type.Object({
   CC_RUNNER_SERVER: Type.String({ pattern: '^https?://', default: 'http://127.0.0.1:4100' }),
+  /**
+   * the server's certificate, when the machine does not already trust its issuer (a company's own CA);
+   * PEM, one or more certificates
+   */
+  CC_RUNNER_CA_FILE: Type.Optional(Type.String()),
   CC_DATA_DIR: Type.String({ default: path.join(os.homedir(), '.cloudcraft-dev') }),
   /** where this executor keeps its identity; defaults to <data dir>/runner */
   CC_RUNNER_DIR: Type.Optional(Type.String()),
@@ -123,6 +129,7 @@ const raw = Object.fromEntries(
   Object.keys(Env.properties).flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
 );
 const env = Value.Default(Env, Value.Convert(Env, raw)) as Env;
+useServerNetwork({ caFile: env.CC_RUNNER_CA_FILE });
 if (!Value.Check(Env, env)) {
   console.error(
     'invalid executor config:',

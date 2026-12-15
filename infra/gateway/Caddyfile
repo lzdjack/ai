@@ -1,0 +1,13 @@
+# 开发用 HTTPS 入口（docs/07 §4.6）：相当于客户在服务端前面放的反向代理（nginx、负载均衡）。
+# 证书由 Caddy 自己的内部 CA 签，执行器把它当「公司自己的 CA」信任（CC_RUNNER_CA_FILE），
+# 和客户内网用公司自签证书是同一种情况。服务端照旧只听本机，只有这个入口对局域网开放。
+{
+	admin off
+	skip_install_trust
+	default_sni {$CC_LAN_HOST}
+}
+
+https://{$CC_LAN_HOST} {
+	tls internal
+	reverse_proxy host.docker.internal:{$CC_APP_PORT}
+}

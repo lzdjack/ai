@@ -15,10 +15,16 @@ import { loadOrEnroll, rotateIdentity } from '../runner/identity.ts';
 import { startRunnerLoop } from '../runner/loop.ts';
 import { sealedOpener } from '../runner/sealed.ts';
 import { runnerTransport } from '../runner/transport.ts';
+import { useServerNetwork } from '../runner/network.ts';
 import { releaseHandlers } from './steps.ts';
 
 const Env = Type.Object({
   CC_RUNNER_SERVER: Type.String({ pattern: '^https?://', default: 'http://127.0.0.1:4100' }),
+  /**
+   * the server's certificate, when the machine does not already trust its issuer (a company's own CA);
+   * PEM, one or more certificates
+   */
+  CC_RUNNER_CA_FILE: Type.Optional(Type.String()),
   CC_DATA_DIR: Type.String({ default: path.join(os.homedir(), '.cloudcraft-dev') }),
   /** where this executor keeps its identity; defaults to <data dir>/release-runner */
   CC_RUNNER_DIR: Type.Optional(Type.String()),
@@ -31,6 +37,7 @@ const raw = Object.fromEntries(
   Object.keys(Env.properties).flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
 );
 const env = Value.Default(Env, Value.Convert(Env, raw)) as Env;
+useServerNetwork({ caFile: env.CC_RUNNER_CA_FILE });
 if (!Value.Check(Env, env)) {
   console.error(
     'invalid release executor config:',
