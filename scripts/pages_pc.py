@@ -3290,8 +3290,8 @@ def p_myacct(codehost=False):
     {acct(AP, "Apollo 个人账号", "连接器 · 已启用", "已连通", ap_f, "试登录", "停用回滚插件仅隐藏回滚项")}
   </div>
   <div class="card" style="padding:10px 14px;gap:8px">
-    <div class="row g8"><span class="sec">外观与语言</span><span class="grow"></span><span class="f11 t3">全局界面语言：</span>
-      <span class="cc-select cc-select-xs" style="width:142px;flex:none"><span class="cc-sel-val">简体中文 (zh-CN)</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></span>
+    <div class="row g8"><span class="sec">外观与语言</span><span class="grow"></span><span class="f12 t3">界面语言</span>
+      <span class="cc-select cc-select-sm" style="width:172px;flex:none"><span class="cc-sel-val">简体中文 (zh-CN)</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></span>
     </div>
     <div class="row g8">
       {swatch("默认苹果毛玻璃", "linear-gradient(135deg,#BFD5FF,#FFD3E6)", True)}
