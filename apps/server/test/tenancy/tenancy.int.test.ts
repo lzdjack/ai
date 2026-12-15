@@ -109,6 +109,8 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
 /** nullable columns a table's checks still ask for on an ordinary row (an evidence not uploaded by a person has its step) */
 const PAIRED: Record<string, string[]> = {
   evidences: ['node_run_id'],
+  // a push is either a step's or an AI colleague task's
+  git_pushes: ['node_run_id'],
   // the first allowed scope is a holder's own key, which has its owner and wrapped private half
   recovery_keys: ['owner_user_id', 'encrypted_private_key'],
   // the first allowed kind or scope is a personal one, which names its person or its session

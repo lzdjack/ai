@@ -45,6 +45,10 @@ describe('凭据宿主', () => {
         return { result: { content: [{ type: 'text', text: 'done' }] }, error: null };
       },
       repoGuides: async () => [{ label: 'r/README.md', text: 'hi' }],
+      taskGit: async (_ws, _u, taskId) =>
+        taskId === 't'
+          ? { branch: 'ai/t', repos: [], author: { name: 'n', email: 'e@x.test' } }
+          : null,
     };
     server = await serveVault(at, v);
     const client = vaultClient(at);
@@ -61,6 +65,8 @@ describe('凭据宿主', () => {
     });
     expect(seen).toEqual([call]);
     expect(await client.repoGuides('w', 'u')).toEqual([{ label: 'r/README.md', text: 'hi' }]);
+    expect(await client.taskGit('w', 'u', 't')).toMatchObject({ branch: 'ai/t' });
+    expect(await client.taskGit('w', 'u', 'other')).toBeNull();
     await expect(
       client.pluginCall({ ...call, target: { moduleId: 'm', tool: 'gone' } }),
     ).rejects.toMatchObject({ status: 403, code: 'capability.not_found' });

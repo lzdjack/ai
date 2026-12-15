@@ -10,6 +10,11 @@
 //
 // 数据加密: where the server cannot open the credential, the executor gets it sealed as before, with
 // the same rules to check on its own clone before it pushes, and reports the push (reportPush).
+//
+// An AI colleague's task (06 §16.2 D4, D9; AC6-2) reaches the repositories of the task the same way
+// from its task workspace: a token for the task and one repository, good while the task is open, that
+// pushes only to the task's own branch under the same rules. The workspace never holds the
+// credential. A 数据加密 workspace's credential the server cannot open, so its tasks cannot use git.
 import {
   DEFAULT_RISK_RULES,
   isSealed,
@@ -18,7 +23,6 @@ import {
   type RunnerGitAccess,
   type GitAccessRequest,
   type GitPushPolicy,
-  type RepoSpec,
   type ReportPushRequest,
   type RiskRules,
 } from '@cloudcraft/core-protocol';
@@ -31,17 +35,28 @@ import {
   type PushRefusal,
   type RefUpdate,
 } from '@cloudcraft/kernel-git/push';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import {
   LeaseLostError,
   withLeaseTx,
   withRunnerTx,
+  withWorkspaceTx,
   type ActorCtx,
   type Db,
   type Lease,
   type Tx,
 } from '../db/client.ts';
-import { connectors, gitPushes, projects, secretItems, workItems } from '../db/schema/index.ts';
+import {
+  aiTasks,
+  connectors,
+  gitPushes,
+  projects,
+  repoTargets,
+  repos,
+  secretItems,
+  tickets,
+  workItems,
+} from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
@@ -67,7 +82,8 @@ const TOKEN_MS = 15 * 60_000;
 
 // ---------- the token ----------
 
-interface Claims {
+/** a Bot step's: good while the executor holds the step's lease */
+interface StepClaims {
   ws: string;
   wi: string;
   lt: string;
@@ -75,6 +91,18 @@ interface Claims {
   repo: string;
   exp: number;
 }
+
+/** an AI colleague task's: good while the task is open; acts as the task's owner */
+interface TaskClaims {
+  ws: string;
+  u: string;
+  task: string;
+  repo: string;
+  exp: number;
+}
+
+type Claims = StepClaims | TaskClaims;
+const forTask = (c: Claims): c is TaskClaims => 'task' in c;
 
 const TOKEN_LABEL = 'cloudcraft git proxy';
 
@@ -99,8 +127,10 @@ type Credential =
 
 interface StepGit {
   projectId: string;
-  nodeRunId: string;
-  spec: RepoSpec;
+  /** whose pushes: a Bot step's node run, or an AI colleague's task */
+  nodeRunId: string | null;
+  taskId: string | null;
+  cloneUrl: string;
   policy: GitPushPolicy;
   credential: Credential;
 }
@@ -196,10 +226,65 @@ async function stepGitOf(
   return {
     projectId: flow.projectId,
     nodeRunId: run.id,
-    spec,
+    taskId: null,
+    cloneUrl: spec.clone_url,
     policy: await policyOf(tx, run, flow),
     credential: await credentialIn(tx, sources, item.workspaceId, spec.credential_ref),
   };
+}
+
+/** A token's task, while it is open: the repository as the task's owner sees it, the task's branch. */
+async function taskGitOf(tx: Tx, sources: SourceSettings, c: TaskClaims): Promise<StepGit | null> {
+  const [task] = await tx
+    .select()
+    .from(aiTasks)
+    .where(and(eq(aiTasks.id, c.task), eq(aiTasks.status, 'active')));
+  if (!task?.branch || !task.repos.includes(c.repo)) return null;
+  // the project the pushes are recorded under: the work item's when the repo is in it, else the first
+  const rows = await tx
+    .select({ repo: repos, secretId: connectors.secretId, projectId: repoTargets.projectId })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .leftJoin(connectors, eq(connectors.id, repos.connectorId))
+    .where(and(eq(repos.id, c.repo), isNull(repos.deletedAt), isNull(repoTargets.deletedAt)))
+    .orderBy(asc(repoTargets.createdAt));
+  if (!rows.length) return null;
+  const [item] = task.workItemId
+    ? await tx
+        .select({ projectId: tickets.projectId })
+        .from(tickets)
+        .where(eq(tickets.id, task.workItemId))
+    : [];
+  const row = rows.find((r) => r.projectId === item?.projectId) ?? rows[0]!;
+  return {
+    projectId: row.projectId,
+    nodeRunId: null,
+    taskId: task.id,
+    cloneUrl: row.repo.cloneUrl,
+    policy: { branches: [task.branch], ci_paths: await ciPathsOf(tx, row.projectId) },
+    credential: await credentialIn(tx, sources, c.ws, row.secretId ?? undefined),
+  };
+}
+
+/** How long a task's token is good for: it sits in the task workspace's git config (taskGitAccess) */
+const TASK_TOKEN_MS = 7 * 24 * 3_600_000;
+
+/**
+ * A task workspace's way to one repository of the task (AC6-2): the path under the server and the
+ * header git sends. Asked as the task's owner; the token stays good only while the task is open.
+ */
+export function taskGitAccess(
+  masterKey: Buffer,
+  t: { workspaceId: string; ownerUserId: string; taskId: string; repoId: string },
+): { path: string; header: string } {
+  const token = signClaims<TaskClaims>(masterKey, TOKEN_LABEL, {
+    ws: t.workspaceId,
+    u: t.ownerUserId,
+    task: t.taskId,
+    repo: t.repoId,
+    exp: Date.now() + TASK_TOKEN_MS,
+  });
+  return { path: `${RUNNER_PATHS.git}/${t.repoId}`, header: `Authorization: Bearer ${token}` };
 }
 
 /** The header the platform takes, made here (the network, outside any transaction). */
@@ -313,7 +398,7 @@ export async function reportPush(
 
 // ---------- the proxy ----------
 
-const leaseOf = (c: Claims): Lease => ({
+const leaseOf = (c: StepClaims): Lease => ({
   workspaceId: c.ws,
   workItemId: c.wi,
   leaseToken: c.lt,
@@ -338,20 +423,25 @@ export async function proxiedStep(
   const bearer = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1];
   const claims = bearer ? readClaims<Claims>(sources.masterKey, TOKEN_LABEL, bearer) : null;
   if (!claims || claims.repo !== repo) return null;
-  const step = await withLeaseTx(db, leaseOf(claims), async (tx) => {
-    const [item] = await tx
-      .select({ workspaceId: workItems.workspaceId, payload: workItems.payload })
-      .from(workItems)
-      .where(eq(workItems.id, claims.wi));
-    if (!item) throw new LeaseLostError();
-    return stepGitOf(tx, sources, item, claims.repo);
-  });
+  const step = forTask(claims)
+    ? await withWorkspaceTx(db, { userId: claims.u, workspaceId: claims.ws }, (tx) =>
+        taskGitOf(tx, sources, claims),
+      )
+    : await withLeaseTx(db, leaseOf(claims), async (tx) => {
+        const [item] = await tx
+          .select({ workspaceId: workItems.workspaceId, payload: workItems.payload })
+          .from(workItems)
+          .where(eq(workItems.id, claims.wi));
+        if (!item) throw new LeaseLostError();
+        return stepGitOf(tx, sources, item, claims.repo);
+      });
+  if (!step) return null;
   // 数据加密: the server cannot open the credential; the executor pushes directly
   if (sealedHere(step.credential)) throw new ApiFailure(409, 'git_proxy.sealed');
   return {
     claims,
     step,
-    reach: { url: step.spec.clone_url, header: await headerFor(step.credential) },
+    reach: { url: step.cloneUrl, header: await headerFor(step.credential) },
   };
 }
 
@@ -361,12 +451,14 @@ async function recordPushes(
   rows: { u: RefUpdate; refused?: PushRefusal }[],
 ) {
   if (!rows.length) return;
-  await withLeaseTx(db, leaseOf(p.claims), async (tx, ctx: ActorCtx) => {
+  const c = p.claims;
+  const write = async (tx: Tx, ctx: ActorCtx) => {
     for (const { u, refused } of rows)
       await insertRow(tx, ctx, gitPushes, {
         projectId: p.step.projectId,
-        repoId: p.claims.repo,
+        repoId: c.repo,
         nodeRunId: p.step.nodeRunId,
+        taskId: p.step.taskId,
         runnerId: null,
         ref: u.ref,
         oldSha: u.old,
@@ -375,15 +467,17 @@ async function recordPushes(
         reason: refused ? [refused.reason, ...(refused.paths ?? [])].join(' ') : null,
         via: 'proxy',
       });
-  });
+  };
+  if (forTask(c)) await withWorkspaceTx(db, { userId: c.u, workspaceId: c.ws }, write);
+  else await withLeaseTx(db, leaseOf(c), write);
 }
 
 const MESSAGE: Record<PushRefusal['reason'], string> = {
   tag: 'CloudCraft: tags are not pushed from here',
-  not_task_branch: "CloudCraft: only this step's own branch can be pushed",
+  not_task_branch: "CloudCraft: only this step's or task's own branch can be pushed",
   delete: 'CloudCraft: branches are not deleted from here',
   force: 'CloudCraft: the branch can only move forward (no force push)',
-  ci_path: 'CloudCraft: CI files are changed by a person, not by the Bot',
+  ci_path: 'CloudCraft: CI files are changed by a person, not by the Bot or the AI',
 };
 
 /**

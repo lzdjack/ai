@@ -568,6 +568,13 @@
       "when": 1797331338130,
       "tag": "0080_striped_black_knight",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797349728368,
+      "tag": "0081_silly_firebrand",
+      "breakpoints": true
     }
   ]
 }

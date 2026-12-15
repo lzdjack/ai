@@ -169,7 +169,7 @@ if (role === 'ai-worker' || role === 'all') {
     tools: [
       ...workTools(workDeps),
       ...taskTools(workDeps),
-      ...computerTools(db, computerSettings(c).tools),
+      ...computerTools(db, computerSettings(c).tools, workDeps.vault),
     ],
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),

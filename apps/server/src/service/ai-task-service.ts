@@ -1,5 +1,6 @@
 // AI 同事的任务（docs/06 §16.2 D6、§16.12）：开任务、拆子任务、任务卡上的状态、任务详情右栏。
 // 任务有自己的会话和电脑，负责人是开它的人，AI 是代办；状态由系统按记录推算（自上而下取第一个符合的），模型报不了。
+import crypto from 'node:crypto';
 import type {
   AiSessionView,
   AiTaskBrief,
@@ -89,6 +90,9 @@ async function reposOf(
   return [];
 }
 
+/** 任务分支的名字：`ai/` 加任务编号的前 8 位 */
+export const taskBranch = (taskId: string) => `ai/${taskId.slice(0, 8)}`;
+
 /**
  * 开一个任务：建任务行和它的会话，把系统拼装的任务单作为第一条输入交给 worker。同一张单同时只有一个在做的顶层
  * 改代码任务（单一写者，D6）；子任务挂在父任务下面，不占这个名额。以负责人的身份在他的事务里写。
@@ -116,9 +120,11 @@ export async function createTask(
   try {
     // 撞上单一写者时只退回这一步，调用方的事务还能接着用
     taskId = await tx.transaction(async (sp) => {
+      const id = crypto.randomUUID();
       const [row] = await sp
         .insert(aiTasks)
         .values({
+          id,
           workspaceId: who.workspaceId,
           ownerUserId: who.userId,
           workItemKind,
@@ -126,6 +132,8 @@ export async function createTask(
           parentTaskId: parent?.id ?? null,
           kind: 'code',
           repos: rs.map((r) => r.id),
+          // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）
+          branch: rs.length ? taskBranch(id) : null,
           // 一次拆出的几个子任务在同一个事务里建，按真实先后排
           createdAt: sql`clock_timestamp()`,
           lastActivityAt: sql`now()`,
