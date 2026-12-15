@@ -112,7 +112,8 @@ export const ConfigSchema = Type.Object({
   CC_COMPUTER_OFFLINE_WAIT_SECONDS: Type.Integer({ minimum: 0, default: 300 }),
   // 服务端电脑（06 §16.2 D4、D5，§16.8、§16.14，AC5-2）。谁来提供（none = 不开服务端电脑，只能用成员自己的）；
   // Docker 用哪个运行时（单机部署默认 gVisor，本机开发设 runc，成员之间隔离较弱）；电脑里的执行器从哪连网关（默认
-  // 经 host.docker.internal 连本机的接口服务）、执行器代码在哪（开发时是仓库根，只读挂进电脑）
+  // 经 host.docker.internal 连本机的接口服务；Linux 原生 Docker 上服务端经套接字转给中继，host.docker.internal 当本机）、
+  // 执行器代码在哪（开发时是仓库根，只读挂进电脑）
   CC_COMPUTER_PROVIDER: Type.Union(
     [Type.Literal('docker'), Type.Literal('k8s'), Type.Literal('none')],
     { default: 'docker' },
@@ -136,8 +137,7 @@ export const ConfigSchema = Type.Object({
   CC_COMPUTER_GATEWAY_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_COMPUTER_EXECUTOR_DIR: Type.Optional(Type.String()),
   // 出口代理（06 §16.2 D9，AC4d-3）：服务端电脑出网都经它，跑在 cc-sys 里。监听在哪；电脑的中继从哪连它（默认经
-  // host.docker.internal，Linux 原生 Docker 要监听到网桥能到的地址并设这一项）；公司内网站点用自己的 CA 时，给上游
-  // 证书多认的 CA 文件
+  // host.docker.internal，同网关）；公司内网站点用自己的 CA 时，给上游证书多认的 CA 文件
   CC_EGRESS_HOST: Type.String({ default: '127.0.0.1' }),
   CC_EGRESS_PORT: Port(4160),
   CC_COMPUTER_EGRESS_ADDRESS: Type.Optional(Type.String({ pattern: '^[^:/]+:[0-9]+$' })),
