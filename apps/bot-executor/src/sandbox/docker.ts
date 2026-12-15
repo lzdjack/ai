@@ -102,13 +102,15 @@ function orphansOf(args: string[]): string[] {
  * Linux's own Docker: no VM between the executor and its containers, so a host Unix socket can be
  * mounted into one, and files keep the owner a container writes them with.
  */
-function nativeLinuxDocker(): boolean {
+let native: boolean | undefined;
+export function nativeLinuxDocker(): boolean {
   if (process.platform !== 'linux') return false;
-  return !/docker desktop/i.test(docker(['info', '--format', '{{.OperatingSystem}}']));
+  native ??= !/docker desktop/i.test(docker(['info', '--format', '{{.OperatingSystem}}']));
+  return native;
 }
 
 /** Who containers run as: the image's user, or the executor's own on Linux's own Docker. */
-function containerUser(native: boolean): string {
+export function containerUser(native: boolean): string {
   if (!native) return '1000:1000';
   const uid = process.getuid!();
   // a root executor would make every container root on the host's files
