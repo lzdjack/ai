@@ -43,6 +43,7 @@ export * from './sealed.tsx';
 export * from './settings-ai.tsx';
 export * from './ai-data.ts';
 export * from './ai-colleague.tsx';
+export type { ThisComputer } from './ai-computer.tsx';
 export * from './ai-cards.tsx';
 export * from './ai-colleague-map.ts';
 export * from './plugin-slots.tsx';

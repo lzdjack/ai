@@ -85,6 +85,19 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
     adminHandoff: adminInBrowser,
     // none in a client with no executors to run (a checkout without them, a package built without)
     localRunner: b.runner ? localRunner(b.runner) : missing('not_in_this_host'),
+    localComputer: b.runner
+      ? {
+          available: true,
+          status: b.runner.computer.status,
+          onStatus: b.runner.computer.onChanged,
+          check: b.runner.computer.check,
+          register: b.runner.computer.register,
+          setMode: b.runner.computer.setMode,
+          forget: b.runner.computer.forget,
+          resume: b.runner.computer.resume,
+          installTool: b.runner.computer.install,
+        }
+      : missing('not_in_this_host'),
     userPresence: b.verifyMe
       ? { available: true, verify: b.verifyMe }
       : missing('not_in_this_host'),
@@ -166,6 +179,7 @@ function webHost(): HostPlatformAdapter {
     windowChrome: missing('not_in_this_host'),
     adminHandoff: adminInBrowser,
     localRunner: missing('not_in_this_host'),
+    localComputer: missing('not_in_this_host'),
     userPresence: missing('not_in_this_host'),
   };
 }

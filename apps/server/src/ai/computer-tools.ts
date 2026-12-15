@@ -97,10 +97,11 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
       const c = who.userId ? await mine(who) : null;
       if (c?.server) return { tier: changes ? 'workspace' : 'read', capability: 'computer' };
       const direct = c?.isolation === 'host';
-      return {
-        tier: !changes ? 'read' : direct ? 'beyond' : 'workspace',
-        capability: direct ? 'local_direct' : 'local_run',
-      };
+      if (!changes) return { tier: 'read', capability: direct ? 'local_direct' : 'local_run' };
+      // 直接用这台电脑（登记本机时选的，AC5-4b）：每次跑命令、改文件都先问本人，「以后都允许」也不放
+      return direct
+        ? { tier: 'beyond', capability: 'local_direct', ask: true }
+        : { tier: 'workspace', capability: 'local_run' };
     };
   /** 浏览器有自己的资料目录，碰不到本机的文件：成员电脑上什么隔离程度都算「本机隔离运行」 */
   const browserClass = async (_a: object, who: AiToolWho): Promise<ActionClass> => {

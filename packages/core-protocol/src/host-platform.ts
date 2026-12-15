@@ -122,6 +122,47 @@ export interface HostLocalRunner {
   allowFolders(workspaceId: string, roots: string[]): Promise<void>;
 }
 
+/** 登记本机（AC5-4b）的两种用法：隔离的工作区（macOS 沙箱）、直接用这台电脑 */
+export type LocalComputerMode = 'sandbox' | 'host';
+
+export interface LocalComputerStatus {
+  /** none：这台电脑没为这个空间登记过；starting：正在连；failed：连不上或起不来（detail 是原因） */
+  state: 'none' | 'starting' | 'online' | 'offline' | 'failed';
+  mode: LocalComputerMode | null;
+  detail: string | null;
+}
+
+/** 登记前的检查：AI 干活要用的命令、浏览器、这个系统有没有隔离的工作区 */
+export interface LocalComputerCheck {
+  missing: LocalRunnerTool[];
+  /** 找到的浏览器名（Google Chrome、Microsoft Edge…）；null：没找到 */
+  browser: string | null;
+  sandbox: boolean;
+}
+
+/**
+ * 登记本机（AC5-4b，06 §16.8 local-host）：桌面端自己跑 AI 同事用的电脑执行器。页面拿登记码（它有登录态），
+ * 宿主起执行器、守着它；移除时页面先在服务端移除，再叫宿主删掉这台电脑的身份。
+ */
+export interface HostLocalComputer {
+  status(workspaceId: string): Promise<LocalComputerStatus>;
+  onStatus(fn: (workspaceId: string, s: LocalComputerStatus) => void): () => void;
+  check(): Promise<LocalComputerCheck>;
+  /** 用一次性码登记并起执行器；连上（或失败）才返回 */
+  register(
+    workspaceId: string,
+    mode: LocalComputerMode,
+    code: string,
+  ): Promise<LocalComputerStatus>;
+  /** 换用法：按新的用法重起 */
+  setMode(workspaceId: string, mode: LocalComputerMode): Promise<LocalComputerStatus>;
+  /** 停掉并删掉这台电脑在这个空间的身份 */
+  forget(workspaceId: string): Promise<void>;
+  /** 新开客户端：登记过的接着连 */
+  resume(workspaceId: string): Promise<void>;
+  installTool(tool: LocalRunnerTool): Promise<void>;
+}
+
 /**
  * 验证本人（06 D10：不能撤回的动作要本机生物识别）：系统的触控 ID 窗口。unavailable 是这台电脑没有
  * 或没设置生物识别，failed 是没通过或取消。
@@ -139,6 +180,7 @@ export interface HostPlatformAdapter {
   windowChrome: HostCapability<HostWindowChrome>;
   adminHandoff: HostCapability<HostAdminHandoff>;
   localRunner: HostCapability<HostLocalRunner>;
+  localComputer: HostCapability<HostLocalComputer>;
   userPresence: HostCapability<HostUserPresence>;
 }
 

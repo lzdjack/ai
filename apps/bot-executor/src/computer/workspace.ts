@@ -119,6 +119,8 @@ export function computerWorkspace(o: {
   runAs?: { uid: number; gid: number; home: string };
   /** a server computer: on top of every run's environment (egress proxy, its CA, secret placeholders) */
   runEnv?: Record<string, string>;
+  /** more paths a sandboxed run never reads (the desktop client: its profile, its other identities) */
+  denyRead?: string[];
   limits?: ComputerLimits;
   browserLimits?: BrowserLimits;
 }): Workspace {
@@ -133,7 +135,11 @@ export function computerWorkspace(o: {
   const calls = path.join(o.dir, 'calls');
   fs.mkdirSync(runs, { recursive: true, mode: 0o700 });
   fs.mkdirSync(calls, { recursive: true, mode: 0o700 });
-  const denyRead = [...HOME_SECRETS.map((s) => path.join(os.homedir(), s)), o.dir];
+  const denyRead = [
+    ...HOME_SECRETS.map((s) => path.join(os.homedir(), s)),
+    o.dir,
+    ...(o.denyRead ?? []),
+  ];
   /** runs started in an earlier life of this computer (a server computer made anew) are not alive */
   const life = process.env.CC_COMPUTER_LIFE ?? '';
   const owned = (p: string) => {

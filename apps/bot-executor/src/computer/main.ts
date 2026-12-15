@@ -4,6 +4,7 @@
 // the system has one (macOS), or directly on this computer when the member chose that.
 // The same executor runs in every server computer (AC5-2): the environment controller starts it in the
 // container as root with a fresh code each time it makes the container, and every run is CC_COMPUTER_RUN_AS.
+// The desktop client starts it too (登记本机, AC5-4b), and hears from it over IPC whether it is online.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +48,8 @@ const Env = Type.Object({
   /** a server computer: the egress proxy's CA, written to CC_COMPUTER_CA_FILE for runs to trust */
   CC_COMPUTER_CA_PEM: Type.Optional(Type.String()),
   CC_COMPUTER_CA_FILE: Type.Optional(Type.String()),
+  /** more paths a sandboxed run never reads, comma-separated (the desktop client's profile) */
+  CC_COMPUTER_DENY_READ: Type.Optional(Type.String()),
 });
 
 const env = Value.Parse(Env, { ...process.env });
@@ -75,6 +78,9 @@ const workspace = computerWorkspace({
   root: env.CC_COMPUTER_ROOT,
   dir,
   isolation,
+  ...(env.CC_COMPUTER_DENY_READ
+    ? { denyRead: env.CC_COMPUTER_DENY_READ.split(',').filter(Boolean) }
+    : {}),
   ...(env.CC_COMPUTER_RUN_AS
     ? {
         runAs: { uid: uid!, gid: gid!, home: env.CC_COMPUTER_HOME ?? env.CC_COMPUTER_ROOT },
@@ -89,7 +95,11 @@ const link = connectComputer({
   workspace,
   version: VERSION,
   isolation,
-  onState: (s) => console.log(`computer ${id.envId}: ${s}`),
+  onState: (s) => {
+    console.log(`computer ${id.envId}: ${s}`);
+    // started by the desktop client (登记本机): it shows the state
+    process.send?.({ cc_computer: s });
+  },
 });
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.once(signal, () => {

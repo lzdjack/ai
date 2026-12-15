@@ -1,10 +1,26 @@
 // AI 同事 · 我的电脑和看画面（docs/06 §16.8，AC5-4；定稿图 PC-AI同事-我的电脑、PC-AI同事-看画面-你在操作 / -AI在操作）。
 // 右栏一张「我的电脑」卡：服务器上的电脑休眠、唤醒、排队、开着，或者用的是成员登记过的本机。画面窗盖在主对话上：
 // 一直取新的一帧；接手后键盘鼠标给你，AI 的电脑工具停在当前一步，接手要一直续着，交还时可以跟 AI 说一句（照常发消息）。
-import type { AiItem, ComputerSummary, ComputerView, ViewInput } from '@cloudcraft/core-protocol';
+// 桌面端多一样（AC5-4b，定稿图 PC-AI同事-登记本机）：「登记本机」让 AI 用这台电脑，选隔离的工作区或直接用这台电脑。
+import type {
+  AiItem,
+  ComputerSummary,
+  ComputerView,
+  LocalComputerCheck,
+  LocalComputerMode,
+  LocalComputerStatus,
+  LocalRunnerTool,
+  ViewInput,
+} from '@cloudcraft/core-protocol';
 import {
   CloseIcon,
   CopyIcon,
+  FolderIcon,
+  GearIcon,
+  LockIcon,
+  PlusIcon,
+  ShieldIcon,
+  UsersIcon,
   EyeIcon,
   ExpandIcon,
   GlobeIcon,
@@ -26,6 +42,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import type { AiCalls } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
@@ -38,7 +55,11 @@ const RENEW_MS = 25_000;
 const LIST_MS = 10_000;
 
 /** 我的电脑：登记过的本机优先，其余取最近用过的那台服务器电脑 */
-export function useMyComputer(calls: AiCalls): ComputerSummary | null {
+export function useMyComputer(
+  calls: AiCalls,
+  /** 变了就马上重读（桌面端登记、移除本机后） */
+  again?: unknown,
+): ComputerSummary | null {
   const [pc, setPc] = useState<ComputerSummary | null>(null);
   useEffect(() => {
     let live = true;
@@ -60,7 +81,7 @@ export function useMyComputer(calls: AiCalls): ComputerSummary | null {
       live = false;
       clearInterval(timer);
     };
-  }, [calls]);
+  }, [calls, again]);
   return pc;
 }
 
@@ -95,46 +116,114 @@ function lookOf(pc: ComputerSummary, aiUsing: boolean, t: Translate): Look {
   return { tone: 'gray', title: t('aic.pc.asleep'), sub: t('aic.pc.asleep_sub') };
 }
 
+/** 登记本机（AC5-4b）：桌面端给的这台电脑，已经绑在这个空间上；网页版没有 */
+export interface ThisComputer {
+  /** 说「这台 Mac」还是「这台电脑」 */
+  platform: 'mac' | 'windows' | 'linux';
+  status(): Promise<LocalComputerStatus>;
+  onStatus(fn: (s: LocalComputerStatus) => void): () => void;
+  check(): Promise<LocalComputerCheck>;
+  register(mode: LocalComputerMode, code: string): Promise<LocalComputerStatus>;
+  setMode(mode: LocalComputerMode): Promise<LocalComputerStatus>;
+  forget(): Promise<void>;
+  installTool(tool: LocalRunnerTool): Promise<void>;
+}
+
+/** 这台电脑在这个空间登记的状态，跟着桌面端变 */
+export function useThisComputer(tc: ThisComputer | undefined): LocalComputerStatus | null {
+  const [s, setS] = useState<LocalComputerStatus | null>(null);
+  useEffect(() => {
+    if (!tc) return;
+    let live = true;
+    tc.status().then(
+      (x) => live && setS(x),
+      () => {},
+    );
+    const off = tc.onStatus((x) => live && setS(x));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [tc]);
+  return s;
+}
+
+const deviceWord = (platform: ThisComputer['platform'], t: Translate) =>
+  t(platform === 'mac' ? 'aic.reg.mac' : 'aic.reg.pc');
+
 /** 右栏「我的电脑」 */
 export function MyComputerCard(p: {
-  pc: ComputerSummary;
+  pc: ComputerSummary | null;
   /** 这个话题正在跑一个回合（AI 可能在用电脑） */
   aiUsing: boolean;
   onView: (takeOver: boolean) => void;
+  /** 桌面端：这台电脑登记的状态；登记或改用法 */
+  here?: { platform: ThisComputer['platform']; status: LocalComputerStatus; onOpen: () => void };
 }) {
   const t = useT();
-  const x = lookOf(p.pc, p.aiUsing, t);
-  const on = p.pc.state === 'online';
-  const device = p.pc.kind === 'device';
+  const here = p.here;
+  const registered = !!here && here.status.state !== 'none';
+  // 这台电脑登记过：卡片说的就是它（服务端那一行可能还没刷新到）
+  const pc = p.pc;
+  if (!pc && !here) return null;
+  const x = pc ? lookOf(pc, p.aiUsing, t) : null;
+  const on = pc?.state === 'online';
+  const device = pc?.kind === 'device';
+  const mine = registered && device;
+  const title =
+    mine && x
+      ? t(on ? 'aic.reg.this_on' : 'aic.reg.this_off', { device: deviceWord(here.platform, t) })
+      : x?.title;
   return (
     <div className="card aic-mini">
       <div className="wb-mini">{t('aic.pc.title')}</div>
-      <div className="row g10">
-        <span className={`ic-box aic-pc-ic is-${x.tone}`}>
-          {x.spin ? (
-            <LoaderIcon width={16} height={16} strokeWidth={2.4} />
-          ) : (
-            <MonitorIcon width={16} height={16} />
-          )}
-        </span>
-        <span className="col grow aic-row-txt">
-          <span className="f13 w6">{x.title}</span>
-          <span className="f12 t3">{x.sub}</span>
-        </span>
-      </div>
-      {device ? (
-        <div className="wb-kv aic-pc-kv">
-          <span className="t2">{t('aic.pc.browser')}</span>
-          <span className="f12 t3">{t('aic.pc.browser_own')}</span>
-        </div>
-      ) : p.pc.last_active_at ? (
-        <div className="wb-kv aic-pc-kv">
-          <span className="t2">{t('aic.pc.last_used')}</span>
-          <span className="f12 t3">{shortTime(p.pc.last_active_at, t)}</span>
-        </div>
+      {pc && x ? (
+        <>
+          <div className="row g10">
+            <span className={`ic-box aic-pc-ic is-${x.tone}`}>
+              {x.spin ? (
+                <LoaderIcon width={16} height={16} strokeWidth={2.4} />
+              ) : (
+                <MonitorIcon width={16} height={16} />
+              )}
+            </span>
+            <span className="col grow aic-row-txt">
+              <span className="f13 w6">{title}</span>
+              <span className="f12 t3">{x.sub}</span>
+            </span>
+          </div>
+          {device ? (
+            <div className="wb-kv aic-pc-kv">
+              <span className="t2">{t('aic.pc.browser')}</span>
+              <span className="f12 t3">{t('aic.pc.browser_own')}</span>
+            </div>
+          ) : pc.last_active_at ? (
+            <div className="wb-kv aic-pc-kv">
+              <span className="t2">{t('aic.pc.last_used')}</span>
+              <span className="f12 t3">{shortTime(pc.last_active_at, t)}</span>
+            </div>
+          ) : null}
+        </>
       ) : null}
-      {p.pc.state === 'queued' ? (
+      {pc?.state === 'queued' ? (
         <div className="f12 t3 aic-pc-foot">{t('aic.pc.queued_foot')}</div>
+      ) : mine ? (
+        <div className="row g8 aic-pc-btns">
+          {on ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-sec"
+              onClick={() => p.onView(false)}
+            >
+              <EyeIcon width={13} height={13} />
+              {t('aic.pc.view')}
+            </button>
+          ) : null}
+          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={here.onOpen}>
+            <GearIcon width={13} height={13} />
+            {t('aic.reg.settings')}
+          </button>
+        </div>
       ) : on ? (
         <div className="row g8 aic-pc-btns">
           <button
@@ -155,7 +244,273 @@ export function MyComputerCard(p: {
           </button>
         </div>
       ) : null}
+      {here && !registered ? (
+        <div className={`row g8 ${pc ? 'aic-pc-foot' : ''}`}>
+          <span className="f12 t3 grow">{t('aic.reg.offer')}</span>
+          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={here.onOpen}>
+            <PlusIcon width={13} height={13} />
+            {t('aic.reg.register')}
+          </button>
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * 「让 AI 用这台电脑」：没登记时登记本机，登记过是改用法或移除。两种用法：隔离的工作区（推荐，只有 macOS 有）、
+ * 直接用这台电脑（空间管理员打开了才能选；每次跑命令、改文件都先问本人）。下面三行检查：工具、浏览器、连服务器。
+ */
+export function RegisterComputerDialog(p: {
+  tc: ThisComputer;
+  calls: AiCalls;
+  status: LocalComputerStatus;
+  /** 登记过的这台电脑在服务端的那一行（移除用） */
+  pc: ComputerSummary | null;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const registered = p.status.state !== 'none';
+  const [check, setCheck] = useState<LocalComputerCheck | null>(null);
+  const [direct, setDirect] = useState<boolean | null>(null);
+  const [mode, setMode] = useState<LocalComputerMode | null>(p.status.mode);
+  const [busy, setBusy] = useState<'connect' | 'remove' | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    p.tc.check().then(
+      (c) => live && setCheck(c),
+      () => {},
+    );
+    p.calls.aiGuard().then(
+      (g) =>
+        live && setDirect(g.guard.capabilities.local_direct && !g.my_off.includes('local_direct')),
+      () => live && setDirect(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [p.tc, p.calls]);
+  // 没选过：能隔离就选隔离（推荐）
+  useEffect(() => {
+    if (mode || !check || direct === null) return;
+    if (check.sandbox) setMode('sandbox');
+    else if (direct) setMode('host');
+  }, [mode, check, direct]);
+
+  const word = deviceWord(p.tc.platform, t);
+  const canSandbox = check?.sandbox ?? true;
+  const canDirect = direct ?? false;
+
+  async function go() {
+    if (!mode) return;
+    setBusy('connect');
+    setFailed(null);
+    try {
+      const s = registered
+        ? await p.tc.setMode(mode)
+        : await p.tc.register(mode, (await p.calls.deviceCode()).code);
+      if (s.state === 'online') return p.onClose();
+      setFailed(s.detail ?? t('aic.reg.not_connected'));
+    } catch (e) {
+      setFailed((e as Error).message || String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function remove() {
+    setBusy('remove');
+    setFailed(null);
+    try {
+      if (p.pc?.kind === 'device') await p.calls.removeComputer(p.pc.id);
+      await p.tc.forget();
+      p.onClose();
+    } catch (e) {
+      setFailed((e as Error).message || String(e));
+      setBusy(null);
+    }
+  }
+
+  const option = (
+    value: LocalComputerMode,
+    icon: ReactNode,
+    title: string,
+    sub: string,
+    points: [ReactNode, string][],
+    ok: boolean,
+    tag?: ReactNode,
+  ) => (
+    <button
+      type="button"
+      className={`col g8 aic-reg-opt${mode === value ? ' is-on' : ''}`}
+      disabled={!ok || !!busy}
+      aria-pressed={mode === value}
+      onClick={() => setMode(value)}
+    >
+      <span className="row g10">
+        <span
+          className={`cc-radio${mode === value ? ' is-checked' : ''}${ok ? '' : ' is-disabled'}`}
+        />
+        <span className="aic-reg-ic">{icon}</span>
+        <span className="f14 w7 grow">{title}</span>
+        {tag}
+      </span>
+      <span className="f12 t3 aic-reg-in">{sub}</span>
+      <span className="col g4 aic-reg-in">
+        {points.map(([i, text]) => (
+          <span key={text} className="row g6 f12 t2 aic-reg-pt">
+            <span className="aic-reg-pt-ic">{i}</span>
+            <span>{text}</span>
+          </span>
+        ))}
+      </span>
+    </button>
+  );
+
+  const row = (state: 'ok' | 'warn' | 'idle' | 'run' | 'bad', title: string, sub: ReactNode) => (
+    <div className="row g8 aic-reg-chk">
+      <span className={`aic-reg-mark is-${state}`}>
+        {state === 'ok' ? (
+          <CheckIcon width={12} height={12} strokeWidth={3} />
+        ) : state === 'run' ? (
+          <LoaderIcon width={12} height={12} strokeWidth={2.6} />
+        ) : state === 'warn' || state === 'bad' ? (
+          <WarnIcon width={12} height={12} />
+        ) : null}
+      </span>
+      <span className="f13 w6">{title}</span>
+      <span className="f12 t3 grow ell">{sub}</span>
+    </div>
+  );
+
+  const missing = check?.missing ?? [];
+  const connectRow =
+    busy === 'connect'
+      ? row('run', t('aic.reg.connect'), t('aic.reg.connecting'))
+      : failed
+        ? row('bad', t('aic.reg.connect_failed'), failed.split('\n')[0])
+        : registered && p.status.state === 'online'
+          ? row('ok', t('aic.reg.connected'), t('aic.reg.connected_sub'))
+          : row('idle', t('aic.reg.connect'), t('aic.reg.connect_sub'));
+
+  return (
+    <>
+      <div className="cc-scrim" onClick={busy ? undefined : p.onClose} />
+      <div className="cc-dialog wb-dlg col g16 aic-reg" role="dialog" aria-modal="true">
+        <div className="row g10">
+          <span className="ic-box aic-pc-ic is-green aic-view-ic">
+            <MonitorIcon width={17} height={17} />
+          </span>
+          <div className="col grow aic-row-txt">
+            <span className="f16 w7">{t('aic.reg.title')}</span>
+            <span className="f12 t3">{t('aic.reg.sub', { device: word })}</span>
+          </div>
+          <button
+            type="button"
+            className="cc-close"
+            aria-label={t('ob.cancel')}
+            disabled={!!busy}
+            onClick={p.onClose}
+          >
+            <CloseIcon width={15} height={15} strokeWidth={2.2} />
+          </button>
+        </div>
+        {option(
+          'sandbox',
+          <ShieldIcon width={16} height={16} />,
+          t('aic.reg.sandbox'),
+          t('aic.reg.sandbox_sub'),
+          [
+            [<FolderIcon key="f" width={12} height={12} />, t('aic.reg.sandbox_p1')],
+            // 定稿图第二行「出网照 AI 同事出网的规则走」要等本机隔离区接上出网规则（AC5-4c）再露出
+            [<EyeIcon key="e" width={12} height={12} />, t('aic.reg.sandbox_p3')],
+            ...(canSandbox
+              ? []
+              : ([[<LockIcon key="l" width={12} height={12} />, t('aic.reg.sandbox_none')]] as [
+                  ReactNode,
+                  string,
+                ][])),
+          ],
+          canSandbox,
+          <Pill tone="green">{t('aic.reg.recommended')}</Pill>,
+        )}
+        {option(
+          'host',
+          <WarnIcon width={16} height={16} />,
+          t('aic.reg.host'),
+          t('aic.reg.host_sub'),
+          [
+            [<LockIcon key="l" width={12} height={12} />, t('aic.reg.host_p1')],
+            [
+              <UsersIcon key="u" width={12} height={12} />,
+              t(canDirect || direct === null ? 'aic.reg.host_p2' : 'aic.reg.host_off'),
+            ],
+          ],
+          canDirect,
+        )}
+        <div className="card flat col aic-reg-chks">
+          {!check
+            ? row('run', t('aic.reg.tools'), t('aic.reg.checking'))
+            : missing.length
+              ? row(
+                  'warn',
+                  t('aic.reg.tools_missing'),
+                  <span className="row g6">
+                    {missing.join(t('aic.reg.sep'))}
+                    {missing.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className="aic-reg-lnk f12"
+                        onClick={() => void p.tc.installTool(m)}
+                      >
+                        {t('aic.reg.install', { tool: m })}
+                      </button>
+                    ))}
+                  </span>,
+                )
+              : row('ok', t('aic.reg.tools_ok'), t('aic.reg.tools_list'))}
+          {!check
+            ? row('run', t('aic.reg.browser'), t('aic.reg.checking'))
+            : check.browser
+              ? row('ok', t('aic.reg.browser_ok'), check.browser)
+              : row('warn', t('aic.reg.browser_none'), t('aic.reg.browser_none_sub'))}
+          {connectRow}
+        </div>
+        <div className="row g10">
+          {registered ? (
+            <span className="grow">
+              <button
+                type="button"
+                className="aic-reg-lnk f12 aic-reg-remove"
+                disabled={!!busy}
+                onClick={() => void remove()}
+              >
+                {t(busy === 'remove' ? 'aic.reg.removing' : 'aic.reg.remove')}
+              </button>
+            </span>
+          ) : (
+            <span className="f12 t3 grow">{t('aic.reg.foot')}</span>
+          )}
+          <button type="button" className="cc-btn cc-btn-sec" disabled={!!busy} onClick={p.onClose}>
+            {t('ob.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-pri"
+            disabled={
+              !!busy ||
+              !mode ||
+              (mode === 'sandbox' ? !canSandbox : !canDirect) ||
+              (registered && mode === p.status.mode && p.status.state === 'online')
+            }
+            onClick={() => void go()}
+          >
+            {t(registered ? 'aic.reg.save' : 'aic.reg.register')}
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 

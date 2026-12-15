@@ -254,9 +254,27 @@ describe('成员自己的电脑', () => {
     expect(await of('computer_run').classify!({}, who)).toEqual(
       SANDBOX
         ? { tier: 'workspace', capability: 'local_run' }
-        : { tier: 'beyond', capability: 'local_direct' },
+        : { tier: 'beyond', capability: 'local_direct', ask: true },
     );
     expect((await of('computer_read_file').classify!({}, who)).tier).toBe('read');
+    // 登记本机时换成「直接用这台电脑」（AC5-4b，执行器下次连上报的隔离程度）：跑命令、改文件每次都问本人
+    const was = listed!.isolation;
+    await su.query(`update ai_environments set isolation_level = 'host' where id = $1`, [
+      listed!.id,
+    ]);
+    expect(await of('computer_write_file').classify!({}, who)).toEqual({
+      tier: 'beyond',
+      capability: 'local_direct',
+      ask: true,
+    });
+    expect(await of('computer_read_file').classify!({}, who)).toEqual({
+      tier: 'read',
+      capability: 'local_direct',
+    });
+    await su.query(`update ai_environments set isolation_level = $2 where id = $1`, [
+      listed!.id,
+      was,
+    ]);
   });
 
   it('在工作目录里跑命令、读写文件；出不了工作目录', async () => {

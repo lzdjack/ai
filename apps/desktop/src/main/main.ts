@@ -30,6 +30,7 @@ import type { LocalRunnerRole, LocalRunnerTool } from '@cloudcraft/core-protocol
 import messages from '../../../../i18n/zh-CN.json';
 import { CHANNEL, HOME_ARG, RUNNER_ARG, titleBarOf } from '../bridge.ts';
 import { scanFolders } from '@cloudcraft/kernel-git/local';
+import { localComputers } from './local-computer.ts';
 import { localRunners } from './local-runner.ts';
 import { guardPage } from './page-guard.ts';
 import { startUpdater, type Updater } from './updater.ts';
@@ -137,6 +138,8 @@ function writeStore(s: Record<string, string>) {
 
 /** set once the app is ready (its profile directory follows its name); none without executors to run */
 let runners: ReturnType<typeof localRunners> | null = null;
+/** 登记本机 (AC5-4b): this computer for the AI colleague; there wherever the executors are */
+let computers: ReturnType<typeof localComputers> | null = null;
 
 function computerName(): string {
   if (process.platform === 'darwin')
@@ -197,6 +200,13 @@ function startRunners() {
     // the page's session lives in the app's profile
     denyRead: [app.getPath('userData'), ...from.denyRead],
     changed: (ws, s) => win?.webContents.send(CHANNEL.runnerChanged, ws, s),
+    openExternal: (url) => void shell.openExternal(url),
+  });
+  computers = localComputers({
+    ...from,
+    server: PAGE.origin,
+    denyRead: [app.getPath('userData'), ...from.denyRead],
+    changed: (ws, s) => win?.webContents.send(CHANNEL.computerChanged, ws, s),
     openExternal: (url) => void shell.openExternal(url),
   });
 }
@@ -323,6 +333,29 @@ handle(CHANNEL.runnerFail, (ws: string, detail: string) =>
 handle(CHANNEL.runnerResume, (ws: string) => runnerOf().resume(wsArg(ws)));
 handle(CHANNEL.runnerInstall, (tool: string) =>
   runnerOf().install(text(tool, 10) as LocalRunnerTool),
+);
+
+// 登记本机 (AC5-4b)
+const computerOf = () => {
+  if (!computers) throw new Error('no executors in this build');
+  return computers;
+};
+const modeArg = (v: unknown) => {
+  if (v !== 'sandbox' && v !== 'host') throw new Error('bad argument');
+  return v;
+};
+handle(CHANNEL.computerStatus, (ws: string) => computerOf().status(wsArg(ws)));
+handle(CHANNEL.computerCheck, () => computerOf().check());
+handle(CHANNEL.computerRegister, (ws: string, mode: string, code: string) =>
+  computerOf().register(wsArg(ws), modeArg(mode), text(code, 2000)),
+);
+handle(CHANNEL.computerSetMode, (ws: string, mode: string) =>
+  computerOf().setMode(wsArg(ws), modeArg(mode)),
+);
+handle(CHANNEL.computerForget, (ws: string) => computerOf().forget(wsArg(ws)));
+handle(CHANNEL.computerResume, (ws: string) => computerOf().resume(wsArg(ws)));
+handle(CHANNEL.computerInstall, (tool: string) =>
+  computerOf().install(text(tool, 10) as LocalRunnerTool),
 );
 
 // 本机代码目录 (M3k): folders are picked in the system window; only those (and ones allowed before)
@@ -499,7 +532,10 @@ void app.whenReady().then(() => {
     else show();
   });
 });
-app.on('before-quit', () => runners?.stopAll());
+app.on('before-quit', () => {
+  runners?.stopAll();
+  computers?.stopAll();
+});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

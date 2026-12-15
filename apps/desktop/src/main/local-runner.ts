@@ -28,14 +28,14 @@ import {
 } from '@cloudcraft/core-protocol';
 import { allowFolders, allowedFolders } from '@cloudcraft/kernel-git/local';
 
-const TOOLS: LocalRunnerTool[] = ['git', 'node', 'pnpm', 'rg'];
+export const TOOLS: LocalRunnerTool[] = ['git', 'node', 'pnpm', 'rg'];
 const ROLES: LocalRunnerRole[] = ['bot', 'release'];
 const ENTRY: Record<LocalRunnerRole, string> = {
   bot: 'apps/bot-executor/src/main.ts',
   release: 'apps/bot-executor/src/release/main.ts',
 };
 /** where a missing tool is got; Git on macOS comes with the system's command line tools instead */
-const DOWNLOAD: Record<LocalRunnerTool, string> = {
+export const DOWNLOAD: Record<LocalRunnerTool, string> = {
   git: 'https://git-scm.com/downloads',
   node: 'https://nodejs.org/zh-cn/download',
   pnpm: 'https://pnpm.io/zh/installation',
@@ -52,7 +52,7 @@ const RESTART_WINDOW = 10 * 60_000;
 /** lines of an executor's output kept for 复制出错信息 */
 const TAIL = 40;
 /** what of the app's environment the executors get */
-const KEEP_ENV = [
+export const KEEP_ENV = [
   'HOME',
   'USER',
   'LOGNAME',
@@ -374,13 +374,7 @@ export function localRunners(o: LocalRunnerOptions) {
     }, RESTART_MS);
   }
 
-  async function install(tool: LocalRunnerTool) {
-    if (!TOOLS.includes(tool)) throw new Error('bad tool');
-    // the command line tools bring Git; the system puts up its own installer
-    if (tool === 'git' && process.platform === 'darwin')
-      spawn('xcode-select', ['--install'], { stdio: 'ignore', detached: true }).unref();
-    else o.openExternal(DOWNLOAD[tool]);
-  }
+  const install = (tool: LocalRunnerTool) => installTool(tool, o.openExternal);
 
   function envPath(): Promise<string> {
     return (searchPath ??= loginPath().then((p) =>
@@ -462,26 +456,34 @@ export function localRunners(o: LocalRunnerOptions) {
   };
 }
 
-function keep(tail: string[], text: string) {
+/** Git: the system's installer (the command line tools bring it); the others: their download page */
+export function installTool(tool: LocalRunnerTool, openExternal: (url: string) => void) {
+  if (!TOOLS.includes(tool)) throw new Error('bad tool');
+  if (tool === 'git' && process.platform === 'darwin')
+    spawn('xcode-select', ['--install'], { stdio: 'ignore', detached: true }).unref();
+  else openExternal(DOWNLOAD[tool]);
+}
+
+export function keep(tail: string[], text: string) {
   for (const line of text.split(/\r?\n|\r/)) if (line.trim()) tail.push(line);
   tail.splice(0, Math.max(0, tail.length - TAIL));
 }
 
-function childEnv(PATH: string): Record<string, string> {
+export function childEnv(PATH: string): Record<string, string> {
   const env: Record<string, string> = { PATH };
   for (const k of KEEP_ENV) if (process.env[k]) env[k] = process.env[k]!;
   return env;
 }
 
 /** The directories on PATH of the tools a package carries. */
-function carried(dir: string | undefined): string[] {
+export function carried(dir: string | undefined): string[] {
   if (!dir) return [];
   const t = JSON.parse(fs.readFileSync(path.join(dir, 'tools.json'), 'utf8')) as { path: string[] };
   return t.path.map((d) => path.join(dir, d));
 }
 
 /** The login shell's PATH with the app's own: an app opened from the Dock gets a bare one. */
-async function loginPath(): Promise<string> {
+export async function loginPath(): Promise<string> {
   const own = (process.env.PATH ?? '').split(path.delimiter);
   if (process.platform === 'win32') return own.join(path.delimiter);
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh');
@@ -515,7 +517,7 @@ function onPath(cmd: string, PATH: string): string | null {
   return null;
 }
 
-async function usable(tool: LocalRunnerTool, PATH: string): Promise<boolean> {
+export async function usable(tool: LocalRunnerTool, PATH: string): Promise<boolean> {
   const file = onPath(tool, PATH);
   if (!file) return false;
   // macOS's /usr/bin/git is a stand-in until the command line tools are installed (running it
@@ -528,7 +530,7 @@ async function usable(tool: LocalRunnerTool, PATH: string): Promise<boolean> {
 }
 
 /** An installed Chrome or Edge, which browser steps launch instead of downloading Chromium. */
-function installedBrowser(PATH: string): string | null {
+export function installedBrowser(PATH: string): string | null {
   const home = os.homedir();
   const files =
     process.platform === 'darwin'

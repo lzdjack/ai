@@ -36,6 +36,20 @@ const runner: RunnerBridge | undefined = runnerArg
         ipcRenderer.on(CHANNEL.runnerChanged, on);
         return () => void ipcRenderer.off(CHANNEL.runnerChanged, on);
       },
+      computer: {
+        status: (ws) => ipcRenderer.invoke(CHANNEL.computerStatus, ws),
+        check: () => ipcRenderer.invoke(CHANNEL.computerCheck),
+        register: (ws, mode, code) => ipcRenderer.invoke(CHANNEL.computerRegister, ws, mode, code),
+        setMode: (ws, mode) => ipcRenderer.invoke(CHANNEL.computerSetMode, ws, mode),
+        forget: (ws) => ipcRenderer.invoke(CHANNEL.computerForget, ws),
+        resume: (ws) => ipcRenderer.invoke(CHANNEL.computerResume, ws),
+        install: (tool) => ipcRenderer.invoke(CHANNEL.computerInstall, tool),
+        onChanged(fn) {
+          const on = (_: unknown, ws: string, s: Parameters<typeof fn>[1]) => fn(ws, s);
+          ipcRenderer.on(CHANNEL.computerChanged, on);
+          return () => void ipcRenderer.off(CHANNEL.computerChanged, on);
+        },
+      },
     }
   : undefined;
 

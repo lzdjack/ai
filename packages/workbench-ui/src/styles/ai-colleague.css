@@ -842,6 +842,12 @@
 }
 
 /* —— 我的电脑和看画面（定稿图 PC-AI同事-我的电脑、PC-AI同事-看画面-*；AC5-4） —— */
+.aic-pc-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: #fff;
+}
 .aic-pc-ic.is-gray {
   background: linear-gradient(160deg, #8e9aaf, #5b6478);
 }
@@ -1072,4 +1078,98 @@
   padding: 0;
   resize: none;
   pointer-events: none;
+}
+
+/* —— 让 AI 用这台电脑（定稿图 PC-AI同事-登记本机；AC5-4b） —— */
+.aic-reg {
+  width: min(640px, calc(100vw - 48px));
+  padding: 22px 24px 20px;
+}
+.aic-reg-opt {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--stroke);
+  background: var(--glass-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.aic-reg-opt.is-on {
+  border: 2px solid var(--blue);
+  padding: 13px 15px;
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+}
+.aic-reg-opt:disabled {
+  cursor: not-allowed;
+}
+.aic-reg-opt:disabled .aic-reg-in,
+.aic-reg-opt:disabled .aic-reg-ic,
+.aic-reg-opt:disabled .f14 {
+  opacity: 0.55;
+}
+.aic-reg-opt .cc-radio {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.aic-reg-ic {
+  display: flex;
+  color: var(--text-2);
+}
+.aic-reg-in {
+  padding-left: 28px;
+}
+.aic-reg-pt {
+  align-items: flex-start;
+  line-height: 1.55;
+}
+.aic-reg-pt-ic {
+  display: flex;
+  padding-top: 3px;
+  color: var(--text-3);
+}
+.aic-reg-chks {
+  padding: 8px 14px;
+}
+.aic-reg-chk {
+  min-height: 30px;
+}
+.aic-reg-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--fill);
+}
+.aic-reg-mark.is-ok {
+  background: var(--btn-ok-bg);
+}
+.aic-reg-mark.is-warn {
+  background: var(--btn-warn-bg);
+}
+.aic-reg-mark.is-bad {
+  background: var(--btn-danger-bg);
+}
+.aic-reg-mark.is-run {
+  color: var(--text-3);
+}
+.aic-reg-lnk {
+  color: var(--ink-blue);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.aic-reg-lnk:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.aic-reg-lnk.aic-reg-remove {
+  color: var(--ink-red);
 }

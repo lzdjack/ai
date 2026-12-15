@@ -63,7 +63,14 @@ import {
   tOr,
   AI_TIER_ICON,
 } from './ai-cards.tsx';
-import { ComputerViewDialog, MyComputerCard, useMyComputer } from './ai-computer.tsx';
+import {
+  ComputerViewDialog,
+  MyComputerCard,
+  RegisterComputerDialog,
+  useMyComputer,
+  useThisComputer,
+  type ThisComputer,
+} from './ai-computer.tsx';
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -982,6 +989,8 @@ export function AiColleaguePage(p: {
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
   onBlocked?: () => void;
+  /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
+  thisComputer?: ThisComputer;
 }) {
   const t = useT();
   const list = useAiSessions(p.calls);
@@ -1061,7 +1070,9 @@ export function AiColleaguePage(p: {
           about: summary.about?.kind ?? null,
         };
   const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
-  const pc = useMyComputer(p.calls);
+  const here = useThisComputer(p.thisComputer);
+  const pc = useMyComputer(p.calls, here ? `${here.state}:${here.mode}` : null);
+  const [registering, setRegistering] = useState(false);
   /** 画面窗开着：一打开就接手的是 true */
   const [viewing, setViewing] = useState<boolean | null>(null);
   const running = !!d?.turn;
@@ -1120,7 +1131,20 @@ export function AiColleaguePage(p: {
           {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
           <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
           {used.length ? <RefsUsed refs={used} /> : null}
-          {pc ? <MyComputerCard pc={pc} aiUsing={running} onView={setViewing} /> : null}
+          <MyComputerCard
+            pc={pc}
+            aiUsing={running}
+            onView={setViewing}
+            here={
+              p.thisComputer && here
+                ? {
+                    platform: p.thisComputer.platform,
+                    status: here,
+                    onOpen: () => setRegistering(true),
+                  }
+                : undefined
+            }
+          />
         </aside>
       )}
       {pc && viewing !== null ? (
@@ -1133,6 +1157,15 @@ export function AiColleaguePage(p: {
           onSay={(text) => model.send(text)}
           onStop={() => model.stop()}
           onClose={() => setViewing(null)}
+        />
+      ) : null}
+      {registering && p.thisComputer && here ? (
+        <RegisterComputerDialog
+          tc={p.thisComputer}
+          calls={p.calls}
+          status={here}
+          pc={pc}
+          onClose={() => setRegistering(false)}
         />
       ) : null}
     </>
