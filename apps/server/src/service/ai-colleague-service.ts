@@ -17,6 +17,7 @@ import {
   type AiSessionList,
   type AiSessionSummary,
   type AiSessionView,
+  type AiTaskSummary,
   type AiTurnState,
   type CreateAiTopicRequest,
   type AiInboxKind,
@@ -55,6 +56,7 @@ import {
 } from '../ai/read.ts';
 import { askOf, resolveRefs, type Ask } from '../ai/refs.ts';
 import type { AiWaker } from '../ai/wake.ts';
+import { taskSummaries } from './ai-task-service.ts';
 
 export interface Who {
   userId: string;
@@ -83,11 +85,11 @@ async function profileOf(tx: AnyTx, who: Who): Promise<string> {
 /** 话题是关于什么的（§16.1）：一张单、一份 Skill、这个空间的开工向导；至多一样 */
 type About = Partial<Pick<SessionRow, 'workItemId' | 'aboutKind' | 'aboutId'>>;
 
-/** 新开一个写入单位和它的根对话对应的会话 */
-async function newSession(
+/** 新开一个写入单位和它的根对话对应的会话；任务会话带上是哪个任务 */
+export async function newSession(
   tx: AnyTx,
   who: Who,
-  o: { kind: AiSessionKind; title?: string | null; about?: About },
+  o: { kind: AiSessionKind; title?: string | null; about?: About; taskId?: string },
 ): Promise<SessionRow> {
   const agentProfileId = await profileOf(tx, who);
   const [durable] = await tx
@@ -103,6 +105,7 @@ async function newSession(
       agentProfileId,
       kind: o.kind,
       title: o.title ?? null,
+      taskId: o.taskId ?? null,
       ...o.about,
     })
     .returning();
@@ -143,7 +146,7 @@ export async function ensureMain(db: Db, who: Who): Promise<void> {
  * 快照里的确认卡以确认卡表为准：答过、过期、作废的卡在 worker 重写快照之前就不再下发（06 §16.10），
  * 不然刚答完的卡会随下一次推送闪回来。卡都没了而快照还写着在等卡，回合就是接着在跑。
  */
-async function settled(
+export async function settled(
   orm: Orm | Tx,
   views: (AiSessionView | null)[],
 ): Promise<(AiSessionView | null)[]> {
@@ -172,7 +175,11 @@ async function settled(
 const stateOf = (view: AiSessionView | null | undefined): AiTurnState =>
   view?.turn ? view.turn.state : 'idle';
 
-function summary(row: SessionRow, view: AiSessionView | null | undefined): AiSessionSummary {
+function summary(
+  row: SessionRow,
+  view: AiSessionView | null | undefined,
+  task: AiTaskSummary | null = null,
+): AiSessionSummary {
   return {
     id: row.id,
     kind: row.kind as AiSessionKind,
@@ -187,6 +194,7 @@ function summary(row: SessionRow, view: AiSessionView | null | undefined): AiSes
       : null,
     turn_state: stateOf(view),
     pending_cards: view?.approvals?.length ?? 0,
+    task,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
@@ -226,8 +234,12 @@ export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise
       tx,
       items.map((x) => x.view as AiSessionView | null),
     );
+    const tasks = await taskSummaries(
+      tx,
+      new Map(items.flatMap((x, i) => (x.s.kind === 'task' ? [[x.s.id, views[i] ?? null]] : []))),
+    );
     return {
-      items: items.map((x, i) => summary(x.s, views[i])),
+      items: items.map((x, i) => summary(x.s, views[i], tasks.get(x.s.id))),
       has_more: rows.length > PAGE,
       next_cursor: rows.length > PAGE && last ? `${last.updatedAt.toISOString()}|${last.id}` : null,
     };
@@ -395,8 +407,9 @@ export async function readAiSession(
       limit: q.limit ?? 200,
     });
     const live = await liveState(r, sessionId);
+    const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {
-      session: summary(row, live.view),
+      session: summary(row, live.view, tasks.get(sessionId)),
       turn: live.turn,
       last_end: live.last_end,
       queued: live.queued,

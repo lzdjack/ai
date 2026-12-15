@@ -3,6 +3,7 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  AiTaskDetail,
   ReleaseRunnerKeyList,
   DomainJoin,
   RegisterResult,
@@ -915,6 +916,7 @@ export function aiCalls(ws: string): AiCalls {
     deviceCode: () => call<ComputerDeviceCode>('POST', `${a}/computers/device-code`),
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
+    task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),
   };
 }
 

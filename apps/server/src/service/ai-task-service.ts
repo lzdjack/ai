@@ -1,0 +1,358 @@
+// AI 同事的任务（docs/06 §16.2 D6、§16.12）：开任务、拆子任务、任务卡上的状态、任务详情右栏。
+// 任务有自己的会话和电脑，负责人是开它的人，AI 是代办；状态由系统按记录推算（自上而下取第一个符合的），模型报不了。
+import type {
+  AiSessionView,
+  AiTaskBrief,
+  AiTaskDetail,
+  AiTaskRepoChange,
+  AiTaskState,
+  AiTaskStep,
+  AiTaskSummary,
+} from '@cloudcraft/core-protocol';
+import { AI_LIMIT_DEFAULTS } from '@cloudcraft/core-protocol';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { Db, Orm, Tx } from '../db/client.ts';
+import {
+  aiDurableSessions,
+  aiEnvironments,
+  aiSessions,
+  aiSessionViews,
+  aiSettings,
+  aiTasks,
+  gateVerdicts,
+  repos,
+  repoTargets,
+  tickets,
+  users,
+} from '../db/schema/index.ts';
+import { NotFoundError } from '../db/write.ts';
+import { taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
+import { asReader } from '../ai/read.ts';
+import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
+import { postAiInbox } from '../ai/inbox.ts';
+import { ticketName } from './ticket-action.ts';
+import { computerSummary } from './computer-service.ts';
+import { ApiFailure, pgCode } from './errors.ts';
+import { newSession, settled, type Who } from './ai-colleague-service.ts';
+
+type AnyTx = Tx | Orm;
+type Ticket = typeof tickets.$inferSelect;
+
+export interface NewTask {
+  title: string;
+  goal: string;
+  /** 来源工作项；主对话里一句话开的任务为空 */
+  ticket: Ticket | null;
+  acceptance: string[];
+  constraints: string[];
+  /** 在哪几个仓库改（仓库路径）；空：工作项所在项目的仓库，子任务沿用父任务的 */
+  repoPaths: string[];
+  /** 子任务只改这些路径 */
+  paths: string[];
+  aiNotes: string | null;
+  /** 从哪个任务拆出来的 */
+  parentTaskId: string | null;
+}
+
+type RepoRow = typeof repos.$inferSelect;
+
+/** 任务在哪几个仓库：点了名的按路径找；没点名的用工作项所在项目的仓库，子任务沿用父任务的 */
+async function reposOf(
+  tx: AnyTx,
+  n: NewTask,
+  parent: { repos: string[] } | null,
+): Promise<RepoRow[]> {
+  const live = isNull(repos.deletedAt);
+  if (n.repoPaths.length) {
+    const rows = await tx
+      .select()
+      .from(repos)
+      .where(and(live, inArray(repos.path, n.repoPaths)));
+    const unknown = n.repoPaths.filter((p) => !rows.some((r) => r.path === p));
+    if (unknown.length) throw new ApiFailure(404, 'task.repo_not_found', { repo: unknown[0]! });
+    return rows;
+  }
+  if (parent?.repos.length)
+    return tx
+      .select()
+      .from(repos)
+      .where(and(live, inArray(repos.id, parent.repos)));
+  if (n.ticket?.projectId)
+    return tx
+      .selectDistinct({ r: repos })
+      .from(repoTargets)
+      .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+      .where(
+        and(live, isNull(repoTargets.deletedAt), eq(repoTargets.projectId, n.ticket.projectId)),
+      )
+      .then((x) => x.map((y) => y.r));
+  return [];
+}
+
+/**
+ * 开一个任务：建任务行和它的会话，把系统拼装的任务单作为第一条输入交给 worker。同一张单同时只有一个在做的顶层
+ * 改代码任务（单一写者，D6）；子任务挂在父任务下面，不占这个名额。以负责人的身份在他的事务里写。
+ */
+export async function createTask(
+  tx: Tx,
+  who: Who,
+  n: NewTask,
+): Promise<{ taskId: string; sessionId: string }> {
+  const [parent] = n.parentTaskId
+    ? await tx.select().from(aiTasks).where(eq(aiTasks.id, n.parentTaskId))
+    : [];
+  if (n.parentTaskId && !parent) throw new NotFoundError();
+  const rs = await reposOf(tx, n, parent ?? null);
+  // 子任务的任务单也写上来源工作项
+  const [t = null] = n.ticket
+    ? [n.ticket]
+    : parent?.workItemId
+      ? await tx.select().from(tickets).where(eq(tickets.id, parent.workItemId))
+      : [];
+  const workItemKind =
+    parent?.workItemKind ?? (t ? (t.kind === 'requirement' ? 'requirement' : 'bug') : 'none');
+  const workItemId = parent?.workItemId ?? t?.id ?? null;
+  let taskId: string;
+  try {
+    // 撞上单一写者时只退回这一步，调用方的事务还能接着用
+    taskId = await tx.transaction(async (sp) => {
+      const [row] = await sp
+        .insert(aiTasks)
+        .values({
+          workspaceId: who.workspaceId,
+          ownerUserId: who.userId,
+          workItemKind,
+          workItemId,
+          parentTaskId: parent?.id ?? null,
+          kind: 'code',
+          repos: rs.map((r) => r.id),
+          // 一次拆出的几个子任务在同一个事务里建，按真实先后排
+          createdAt: sql`clock_timestamp()`,
+          lastActivityAt: sql`now()`,
+        })
+        .returning({ id: aiTasks.id });
+      return row!.id;
+    });
+  } catch (e) {
+    if (pgCode(e) === '23505') throw new ApiFailure(409, 'task.single_writer');
+    throw e;
+  }
+  const session = await newSession(tx, who, {
+    kind: 'task',
+    title: n.title,
+    taskId,
+    about: workItemId ? { workItemId } : undefined,
+  });
+  await tx.update(aiTasks).set({ sessionId: session.id }).where(eq(aiTasks.id, taskId));
+  const brief: AiTaskBrief = {
+    title: n.title,
+    goal: n.goal,
+    work_item: t
+      ? {
+          id: t.id,
+          no: ticketName(t),
+          title: t.title,
+          kind: workItemKind === 'requirement' ? 'requirement' : 'bug',
+        }
+      : null,
+    repro: t?.reproSteps.length ? t.reproSteps.map((s, i) => `${i + 1}. ${s}`).join('\n') : null,
+    acceptance: n.acceptance,
+    constraints: n.constraints,
+    repos: rs.map((r) => ({
+      id: r.id,
+      path: r.path,
+      clone_url: r.cloneUrl,
+      default_branch: r.defaultBranch,
+    })),
+    paths: n.paths,
+    ai_notes: n.aiNotes,
+    parent_task_id: parent?.id ?? null,
+    at: new Date().toISOString(),
+  };
+  await postAiInbox(tx, {
+    sessionId: session.id,
+    kind: 'message',
+    clientMsgId: `task:${taskId}`,
+    payload: { brief },
+  });
+  return { taskId, sessionId: session.id };
+}
+
+// ---------- 状态推算（D6） ----------
+
+/** 推算要用的一份记录：任务行、会话投影、写入单位的租约和待办、电脑、判定 */
+interface TaskFacts {
+  sessionId: string;
+  title: string | null;
+  durableSessionId: string;
+  task: typeof aiTasks.$inferSelect;
+  view: AiSessionView | null;
+  viewAt: Date | null;
+  /** AI 最近报的做到哪一步：从会话记录里现算 */
+  step: AiTaskStep | null;
+  /** 收件箱里有没人接的消息 */
+  inboxQueued: boolean;
+  leaseOwner: string | null;
+  leaseExpiresAt: Date | null;
+  envState: string | null;
+  passed: boolean;
+  ownerName: string;
+  children: number;
+}
+
+/**
+ * 自上而下取第一个符合的：已停止 / 出错 → 待审核 → 在问你 → 排队中 → 可能卡住 → 进行中。
+ * 一轮做完了、没在等活：AI 交回给人了，算「在问你」；有活还没人接（worker 没起来、电脑在排队）算排队中。
+ */
+export function taskState(f: TaskFacts, stuckMinutes: number, now: Date): AiTaskState {
+  const st = f.task.status;
+  if (st === 'cancelled' || st === 'failed' || st === 'done') return st;
+  // worker 空闲时还占着会话、wake_at 不清，有没有活要看收件箱和已经交给 AI 还没读到的
+  const idle = !f.view?.turn;
+  const settled = idle && !f.inboxQueued && !f.view?.queued.length;
+  const end = f.view?.last_end;
+  if (settled && end) return end.reason === 'stopped' ? 'stopped' : 'failed';
+  if (f.passed) return 'review';
+  if (settled || f.view?.turn?.state === 'waiting') return 'asking';
+  const held = !!f.leaseOwner && !!f.leaseExpiresAt && f.leaseExpiresAt > now;
+  if (f.envState === 'queued' || !held) return 'queued';
+  const last = f.task.lastActivityAt;
+  if (last && now.getTime() - last.getTime() > stuckMinutes * 60_000) return 'stuck';
+  return 'running';
+}
+
+/** 「可能卡住」多久没有新活动算（空间的 AI 设置，默认 10 分钟） */
+export async function stuckMinutes(tx: AnyTx): Promise<number> {
+  const [r] = await tx.select({ limits: aiSettings.limits }).from(aiSettings);
+  return r?.limits?.task_stuck_minutes ?? AI_LIMIT_DEFAULTS.task_stuck_minutes!;
+}
+
+async function factsOf(tx: AnyTx, where: ReturnType<typeof eq>): Promise<TaskFacts[]> {
+  const children = sql<number>`(select count(*)::int from ai_tasks c
+    where c.parent_task_id = ${aiTasks.id} and c.deleted_at is null)`;
+  // 当前提交判过通过：检查运行器写判定（AC6-2），在那之前一直是假
+  const passed = sql<boolean>`exists (select 1 from gate_verdicts g
+    where g.task_id = ${aiTasks.id} and g.commit_sha = ${aiTasks.headSha} and g.result = 'pass')`;
+  const step = sql<AiTaskStep | null>`(select e.record->'model'->0->'details'->>'step'
+    from ai_record_entries e
+    where e.durable_session_id = ${aiSessions.durableSessionId} and e.record->>'kind' = 'pi.tool-result'
+      and e.record->'model'->0->>'toolName' = ${TASK_STEP_TOOL}
+      and coalesce(e.record->'model'->0->>'isError', 'false') <> 'true'
+    order by e.id desc limit 1)`;
+  const inboxQueued = sql<boolean>`exists (select 1 from ai_inbox i
+    where i.session_id = ${aiSessions.id} and i.status = 'queued' and i.kind in ('message', 'steer'))`;
+  const rows = await tx
+    .select({
+      sessionId: aiSessions.id,
+      title: aiSessions.title,
+      durableSessionId: aiSessions.durableSessionId,
+      task: aiTasks,
+      view: aiSessionViews.view,
+      viewAt: aiSessionViews.updatedAt,
+      step,
+      inboxQueued,
+      leaseOwner: aiDurableSessions.leaseOwner,
+      leaseExpiresAt: aiDurableSessions.leaseExpiresAt,
+      envState: aiEnvironments.state,
+      passed,
+      ownerName: users.displayName,
+      children,
+    })
+    .from(aiSessions)
+    .innerJoin(aiTasks, eq(aiTasks.id, aiSessions.taskId))
+    .innerJoin(aiDurableSessions, eq(aiDurableSessions.id, aiSessions.durableSessionId))
+    .innerJoin(users, eq(users.id, aiTasks.ownerUserId))
+    .leftJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiSessions.id))
+    .leftJoin(aiEnvironments, eq(aiEnvironments.id, aiTasks.envId))
+    .where(and(where, isNull(aiTasks.deletedAt)));
+  return rows.map((r) => ({ ...r, view: r.view as AiSessionView | null }));
+}
+
+function summaryOf(f: TaskFacts, stuck: number, now: Date): AiTaskSummary {
+  const state = taskState(f, stuck, now);
+  return {
+    id: f.task.id,
+    state,
+    step: f.step,
+    owner_name: f.ownerName,
+    work_item_id: f.task.workItemId,
+    parent_task_id: f.task.parentTaskId,
+    children: f.children,
+    started_at: f.task.createdAt.toISOString(),
+    last_activity_at: f.task.lastActivityAt?.toISOString() ?? null,
+    stopped_at: state === 'stopped' ? (f.viewAt?.toISOString() ?? null) : null,
+  };
+}
+
+/**
+ * 这些会话里任务会话的任务卡（列表、会话头用）；不是任务会话的不在结果里。投影用调用方核对过确认卡的那份，
+ * 和同一行上的回合状态一致
+ */
+export async function taskSummaries(
+  tx: AnyTx,
+  views: Map<string, AiSessionView | null>,
+): Promise<Map<string, AiTaskSummary>> {
+  if (!views.size) return new Map();
+  const facts = await factsOf(tx, inArray(aiSessions.id, [...views.keys()]));
+  if (!facts.length) return new Map();
+  const stuck = await stuckMinutes(tx);
+  const now = new Date();
+  return new Map(
+    facts.map((f) => [
+      f.sessionId,
+      summaryOf({ ...f, view: views.get(f.sessionId) ?? null }, stuck, now),
+    ]),
+  );
+}
+
+/** 路径的第一段是仓库（电脑上每个仓库检出在工作目录下自己的目录里） */
+const repoOf = (path: string) => {
+  const p = path.replace(/^\.?\//, '');
+  const at = p.indexOf('/');
+  return at < 0 ? '' : p.slice(0, at);
+};
+
+/** 任务详情右栏：来源、代码改动、验收检查、这个任务的电脑、子任务 */
+export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<AiTaskDetail> {
+  return asReader(db, who, async (r) => {
+    const [raw] = await factsOf(r.orm, eq(aiSessions.id, sessionId));
+    if (!raw) throw new NotFoundError();
+    // 和会话头上的回合状态一样，以确认卡表为准
+    const [view = null] = await settled(r.orm, [raw.view]);
+    const f = { ...raw, view };
+    const stuck = await stuckMinutes(r.orm);
+    const now = new Date();
+    const byRepo = new Map<string, AiTaskRepoChange>();
+    for (const c of await taskFileChanges(r.orm, f.durableSessionId)) {
+      const repo = repoOf(c.path);
+      const x = byRepo.get(repo) ?? { repo, files: 0, added: 0, removed: 0 };
+      x.files += 1;
+      x.added += c.added;
+      x.removed += c.removed;
+      byRepo.set(repo, x);
+    }
+    const [env] = f.task.envId
+      ? await r.orm.select().from(aiEnvironments).where(eq(aiEnvironments.id, f.task.envId))
+      : [];
+    const [run] = await r.orm
+      .select({ id: gateVerdicts.id })
+      .from(gateVerdicts)
+      .where(eq(gateVerdicts.taskId, f.task.id))
+      .limit(1);
+    const kids = await factsOf(r.orm, eq(aiTasks.parentTaskId, f.task.id));
+    return {
+      task: summaryOf(f, stuck, now),
+      brief: await taskBriefOf(r.orm, f.durableSessionId),
+      changes: [...byRepo.values()],
+      checks_run: !!run,
+      computer: env ? computerSummary(env) : null,
+      subtasks: kids
+        .sort((a, b) => a.task.createdAt.getTime() - b.task.createdAt.getTime())
+        .map((k) => ({
+          session_id: k.sessionId,
+          title: k.title,
+          state: taskState(k, stuck, now),
+        })),
+    };
+  });
+}

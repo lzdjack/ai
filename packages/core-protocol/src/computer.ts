@@ -288,6 +288,9 @@ export interface FsEditParams {
 export interface FsWriteResult {
   sha256: string;
   size: number;
+  /** 比写之前多了几行、少了几行（按行比，任务详情的「代码改动」用） */
+  added: number;
+  removed: number;
 }
 
 // ---------- 浏览器、画面和接手（§16.8，AC5-4） ----------

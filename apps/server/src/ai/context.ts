@@ -4,6 +4,7 @@ import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/
 import { and, desc, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiTasks, constraints, memoryItems, skills, tickets } from '../db/schema/index.ts';
+import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { AiToolSession } from './tools.ts';
@@ -32,6 +33,8 @@ async function readBackground(
   s: Pick<AiWorkerSettings, 'memoryItems' | 'activeTasks'>,
 ): Promise<Background> {
   if (!session.ownerUserId) return { standing: '', tasks: '' };
+  const list = (title: string, lines: string[]) =>
+    lines.length ? `${title}\n${lines.map((x) => `- ${x}`).join('\n')}` : '';
   const owner = session.ownerUserId;
   const rules = await tx
     .select({ text: constraints.text, expiresAt: constraints.expiresAt })
@@ -46,6 +49,17 @@ async function readBackground(
       ),
     )
     .orderBy(constraints.createdAt);
+  const ruleLines = rules.map((x) =>
+    x.expiresAt ? `${flat(x.text)} (until ${x.expiresAt.toISOString()})` : flat(x.text),
+  );
+  // 任务会话（D6）：照任务单做，不读长期记忆、不看别的任务；单子要用时自己查
+  if (session.kind === 'task')
+    return {
+      standing: [TASK_BACKGROUND, list('Standing instructions from the person:', ruleLines)]
+        .filter(Boolean)
+        .join('\n\n'),
+      tasks: '',
+    };
   const memories = await tx
     .select({ text: memoryItems.text, trust: memoryItems.sourceTrust, at: memoryItems.updatedAt })
     .from(memoryItems)
@@ -70,8 +84,6 @@ async function readBackground(
     .where(and(eq(aiTasks.ownerUserId, owner), eq(aiTasks.status, 'active')))
     .orderBy(desc(aiTasks.createdAt))
     .limit(s.activeTasks);
-  const list = (title: string, lines: string[]) =>
-    lines.length ? `${title}\n${lines.map((x) => `- ${x}`).join('\n')}` : '';
   // 工作项话题（§16.1）：在哪张单上问的；单子的内容随时会变，要用时让模型自己查
   const [about] = session.workItemId
     ? await tx
@@ -94,12 +106,7 @@ async function readBackground(
       session.aboutKind === 'setup'
         ? 'This topic is about setting up this workspace for the first time: connect the AI, connect code and ticket sources, bring in repositories, run the first check. Look at setup_status before you say what is done or missing. Only the person can fill the forms and enter tokens; never ask for a token or password.'
         : '',
-      list(
-        'Standing instructions from the person:',
-        rules.map((x) =>
-          x.expiresAt ? `${flat(x.text)} (until ${x.expiresAt.toISOString()})` : flat(x.text),
-        ),
-      ),
+      list('Standing instructions from the person:', ruleLines),
       list(
         'Memories:',
         memories.map(

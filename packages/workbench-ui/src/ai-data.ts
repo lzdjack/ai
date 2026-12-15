@@ -1,6 +1,7 @@
 // AI 同事的一个会话在客户端的样子（docs/06 §16.9）：先读一次，再在同一条 WebSocket 上订阅它，之后的条目、回合现状、
 // 待确认卡由会话事件补上，正在生成的那段由逐字增量拼出来。命令都带客户端编号，回执说没收下时告诉用户为什么。
 import type {
+  AiTaskDetail,
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
@@ -48,6 +49,8 @@ export interface AiCalls {
   deviceCode(): Promise<ComputerDeviceCode>;
   removeComputer(id: string): Promise<unknown>;
   aiGuard(): Promise<AiGuardView>;
+  /** 任务详情右栏（§16.2 D6）：来源、代码改动、验收检查、这个任务的电脑、子任务 */
+  task(sessionId: string): Promise<AiTaskDetail>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

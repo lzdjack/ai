@@ -19,7 +19,13 @@ import {
 } from '@cloudcraft/durable-session';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import { aiApprovals, aiDurableSessions, aiSessions, aiSessionViews } from '../db/schema/index.ts';
+import {
+  aiApprovals,
+  aiDurableSessions,
+  aiSessions,
+  aiSessionViews,
+  aiTasks,
+} from '../db/schema/index.ts';
 import type { AiSessionLease } from './sessions.ts';
 import { endReason } from './turn-end.ts';
 
@@ -121,6 +127,11 @@ export class SessionView {
       }
     const { lease, sessionId } = this.o;
     await this.o.inTx(async (tx) => {
+      // 任务的「新活动」（D6）：模型有输出、工具开始或结束都会走到这里；可能卡住按它算
+      await tx
+        .update(aiTasks)
+        .set({ lastActivityAt: sql`now()` })
+        .where(and(eq(aiTasks.sessionId, sessionId), eq(aiTasks.status, 'active')));
       const cards = await tx
         .select({
           id: aiApprovals.id,

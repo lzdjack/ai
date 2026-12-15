@@ -6,7 +6,13 @@
 // 是这个话题的（各个版本）、哪些是分出去的别的话题，只看会话记录就能算出来，不另存。
 import {
   AI_FORK_ENTRY,
+  AI_TASK_BRIEF_ENTRY,
   AI_TURN_END_ENTRY,
+  type AiCommandRun,
+  type AiFileChange,
+  type AiQuestion,
+  type AiTaskBrief,
+  type AiTaskStep,
   type AiExplanation,
   type AiItem,
   type AiSuggestion,
@@ -220,9 +226,21 @@ export function latestWithin(
 export const TOPIC_TOOL = 'start_topic';
 
 /** 工具除了给模型的文字，另外交出来给人看的卡（pi-durable 存在结果的 details 里，模型看不到） */
+/** 工具交给人看的几样，原样带到条目上 */
+const pick = <K extends keyof ToolCards>(c: ToolCards | undefined, keys: K[]) =>
+  Object.fromEntries(keys.flatMap((k) => (c?.[k] === undefined ? [] : [[k, c[k]]]))) as Pick<
+    ToolCards,
+    K
+  >;
+
 export interface ToolCards {
   suggestion?: AiSuggestion;
   explanation?: AiExplanation;
+  change?: AiFileChange;
+  command?: AiCommandRun;
+  question?: AiQuestion;
+  step?: AiTaskStep;
+  task_session_id?: string;
 }
 
 /** 一页会话记录整理成显示用的条目；最早的在前 */
@@ -327,6 +345,10 @@ export async function transcript(
       seq: seqs.get(Number(e.id)) ?? 0,
       at: typeof ts === 'number' ? new Date(ts).toISOString() : null,
     };
+    if (e.kind === AI_TASK_BRIEF_ENTRY) {
+      items.push({ ...base, kind: 'brief', text: '', brief: e.data as unknown as AiTaskBrief });
+      continue;
+    }
     const asked = askOf(e);
     if (asked) {
       const own = o.forkedFrom === null || Number(e.id) > o.forkedFrom;
@@ -382,6 +404,7 @@ export async function transcript(
         tool: { name: tr.toolName ?? '', failed: tr.isError === true },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
+        ...pick(tr.details, ['change', 'command', 'question', 'step', 'task_session_id']),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {
       const d = e.data as unknown as AiTurnEnd;

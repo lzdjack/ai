@@ -24,6 +24,7 @@ import {
   type AiCallOutcome,
   type AiFork,
   type AiRef,
+  type AiTaskBrief,
   type AiSessionKind,
   type AiTurnEndReason,
 } from '@cloudcraft/core-protocol';
@@ -52,6 +53,7 @@ import {
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
 import { askInput, type Ask } from './refs.ts';
+import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
 import { toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
@@ -398,6 +400,7 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
   const payload = m.payload as {
     text?: string;
     refs?: AiRef[];
+    brief?: AiTaskBrief;
     voided?: string[];
     call_key?: string;
     client_msg_id?: string;
@@ -431,7 +434,9 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
         await conversation.submit(
           {
             type: 'input',
-            ...askInput({ text: payload.text ?? '', refs: payload.refs }),
+            ...(payload.brief
+              ? briefInput(payload.brief)
+              : askInput({ text: payload.text ?? '', refs: payload.refs })),
             requestId: m.id,
             whenBusy: m.kind === 'steer' ? 'steer' : 'followUp',
             // 停止只停正在做的；排队的留着，等下一条消息一起处理，或者由用户撤回

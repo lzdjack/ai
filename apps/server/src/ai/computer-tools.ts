@@ -274,7 +274,12 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
         const status = r.exited
           ? exitLine(r.exited)
           : `Still running. run_id: ${runId}, read more from offset ${r.offset}.`;
-        return { text: `${status}\n${r.out}` };
+        // 给「做过的事」：跑了哪条、退出码（还在跑、被信号杀掉的为空）
+        const exit = r.exited && !r.exited.timed_out ? r.exited.code : null;
+        return {
+          text: `${status}\n${r.out}`,
+          cards: { command: { line: a.command.slice(0, 500), exit_code: exit } },
+        };
       }),
   });
 
@@ -416,7 +421,10 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
           content: a.content,
           ...(a.expected_sha256 !== undefined ? { expected_sha256: a.expected_sha256 } : {}),
         });
-        return { text: `Written, ${r.size} bytes, sha256 ${r.sha256}.` };
+        return {
+          text: `Written, ${r.size} bytes, sha256 ${r.sha256}.`,
+          cards: { change: { path: a.path, added: r.added, removed: r.removed } },
+        };
       }),
   });
 
@@ -442,7 +450,10 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
           old: a.old,
           new: a.new,
         });
-        return { text: `Edited, sha256 ${r.sha256}.` };
+        return {
+          text: `Edited, sha256 ${r.sha256}.`,
+          cards: { change: { path: a.path, added: r.added, removed: r.removed } },
+        };
       }),
   });
 

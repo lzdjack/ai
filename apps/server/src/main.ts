@@ -13,6 +13,7 @@ import { sessionStreams } from './ai/models.ts';
 import { aiReviewer } from './ai/reviewer.ts';
 import { computerTools } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
+import { taskTools } from './ai/task-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
@@ -155,18 +156,19 @@ if (role === 'ai-worker' || role === 'all') {
   const settings = aiWorkerSettings(c);
   // commands to computers go to the cc-app holding the computer's connection (runner-relay)
   relayFrom(db);
+  const workDeps = {
+    db,
+    vault: role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
+    plugins: pluginSettings(c),
+    evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+  };
   const worker = await startAiWorker({
     db,
     settings,
     notifications: notifications(db),
     tools: [
-      ...workTools({
-        db,
-        vault:
-          role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
-        plugins: pluginSettings(c),
-        evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
-      }),
+      ...workTools(workDeps),
+      ...taskTools(workDeps),
       ...computerTools(db, computerSettings(c).tools),
     ],
     reviewer: aiReviewer(proxy),

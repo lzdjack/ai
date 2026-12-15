@@ -92,7 +92,7 @@ type Look = {
   spin?: boolean;
 };
 
-function lookOf(pc: ComputerSummary, aiUsing: boolean, t: Translate): Look {
+export function lookOf(pc: ComputerSummary, aiUsing: boolean, t: Translate): Look {
   if (pc.kind === 'device') {
     const on = pc.state === 'online';
     return {

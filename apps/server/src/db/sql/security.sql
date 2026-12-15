@@ -1023,12 +1023,13 @@ drop trigger if exists cc_visible_to_creator on triggers;
 drop trigger if exists cc_audit_probe on triggers;
 create trigger cc_audit_probe after insert or update or delete on triggers for each row execute function cc_audit_probe('workspace_id');
 
--- user_changes (workspace)
+-- user_changes (workspace, definer)
 alter table user_changes enable row level security;
 alter table user_changes force row level security;
 drop policy if exists cc_tenant on user_changes;
 create policy cc_tenant on user_changes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on user_changes;
+create policy cc_definer on user_changes to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on user_changes;
 drop trigger if exists cc_visible_to_creator on user_changes;
 drop trigger if exists cc_audit_probe on user_changes;

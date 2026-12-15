@@ -1,5 +1,6 @@
 // /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执、答复确认卡、记住的要求。实时的会话事件、逐字输出走 /v1/ws。
 import {
+  AiTaskDetail,
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
@@ -25,6 +26,7 @@ import type { Db } from '../db/client.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { aiSessionGuard } from '../service/ai-guard-service.ts';
+import { readAiTask } from '../service/ai-task-service.ts';
 import {
   aiCommand,
   aiReceipt,
@@ -81,6 +83,11 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         (req.params as Static<typeof One>).id,
         req.query as Static<typeof AiSessionQuery>,
       ),
+  );
+  app.get(
+    `${B}/sessions/:id/task`,
+    { schema: { params: One, response: { 200: AiTaskDetail } } },
+    async (req) => readAiTask(db, who(req), (req.params as Static<typeof One>).id),
   );
   app.get(
     `${B}/sessions/:id/guard`,

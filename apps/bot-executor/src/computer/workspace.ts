@@ -386,13 +386,36 @@ export function computerWorkspace(o: {
     return { hits, more: !complete };
   }
 
+  /**
+   * how many lines a write adds and removes, counted like a diff of the two line lists without their
+   * order (cheap, and the same as git for edits that do not move lines around)
+   */
+  function lineDelta(before: Buffer | undefined, after: Buffer) {
+    const lines = (b: Buffer) => {
+      const t = b.toString('utf8');
+      return t ? t.replace(/\n$/, '').split('\n') : [];
+    };
+    const left = new Map<string, number>();
+    for (const l of before ? lines(before) : []) left.set(l, (left.get(l) ?? 0) + 1);
+    let added = 0;
+    for (const l of lines(after)) {
+      const n = left.get(l) ?? 0;
+      if (n) left.set(l, n - 1);
+      else added++;
+    }
+    let removed = 0;
+    for (const n of left.values()) removed += n;
+    return { added, removed };
+  }
+
   /** a write under a call id: the intent first, then the write, then the result */
   function recorded(callId: string, file: string, next: Buffer, check: () => void): FsWriteResult {
     const rec = path.join(calls, `${keyOf(callId)}.json`);
     const before = readJson<CallRecord>(rec);
     if (before?.result) return before.result;
-    const now = fs.existsSync(file) ? sha256(fs.readFileSync(file)) : '';
-    const result = { sha256: sha256(next), size: next.length };
+    const old = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+    const now = old ? sha256(old) : '';
+    const result = { sha256: sha256(next), size: next.length, ...lineDelta(old, next) };
     // started before and the file is already what it was going to be: it was done
     if (before && now === before.after) {
       put(rec, { after: before.after, result });
