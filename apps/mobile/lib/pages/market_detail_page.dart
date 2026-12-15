@@ -503,6 +503,9 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
   /// what the service is started with on an executor: every name the deploy notes list
   late final _env = {for (final e in widget.m.service?.deploy?.env ?? const <Env>[]) e.name: TextEditingController()};
   String? _runner;
+
+  /// 服务要连外面的: the addresses added here to the author's hosts (AC4d-3c)
+  final _hosts = <String>[];
   var _busy = false;
   String? _error;
 
@@ -578,6 +581,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
               serviceUrl: m.service != null && _runBy == 'self' ? _url.text.trim() : null,
               runnerId: runner,
               deployEnv: key == null ? env : null,
+              deployHosts: exec && _hosts.isNotEmpty ? _hosts : null,
               sealedDeployEnv: key != null && env != null ? await sealedDeployEnv(key, ws, m.id, env) : null,
             ),
           );
@@ -587,6 +591,62 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 加一个: host or host:port, as the executor's egress takes them (packages/workbench-ui/src/plugin-install.tsx)
+  Future<void> _addHost() async {
+    final l = L.of(context);
+    final text = TextEditingController();
+    final re = RegExp(r'^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$');
+    final author = widget.m.service?.deploy?.hosts ?? const <String>[];
+    var bad = false;
+    final typed = await showCupertinoDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => CupertinoAlertDialog(
+          title: Text(l.mkSvcHostsAdd),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              children: [
+                CupertinoTextField(
+                  controller: text,
+                  autofocus: true,
+                  placeholder: l.mkSvcHostsPh,
+                  autocorrect: false,
+                  keyboardType: TextInputType.url,
+                  style: const TextStyle(fontSize: 14),
+                ),
+                if (bad) ...[
+                  const SizedBox(height: 6),
+                  Text(l.mMkHostsBad, style: TextStyle(fontSize: 12, color: ctx.cc.inkRed)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.plActionCancel)),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () {
+                final h = text.text
+                    .trim()
+                    .toLowerCase()
+                    .replaceFirst(RegExp(r'^https?://'), '')
+                    .replaceFirst(RegExp(r'/.*$'), '');
+                if (!re.hasMatch(h)) return set(() => bad = true);
+                Navigator.of(ctx).pop(h);
+              },
+              child: Text(l.mMkHostsAdd),
+            ),
+          ],
+        ),
+      ),
+    );
+    text.dispose();
+    if (typed == null || author.contains(typed) || _hosts.contains(typed)) return;
+    setState(() => _hosts.add(typed));
   }
 
   @override
@@ -679,12 +739,22 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
           ],
           if (only) _Note(icon: CupertinoIcons.lock_shield, text: l.e2eSvcNote, orange: true),
         ],
-        if (_runBy == 'executor' && env.isNotEmpty) ...[
+        if (_runBy == 'executor' && s != null) ...[
           for (final e in env) ...[
             _EnvLabel(e),
             _Field(controller: _env[e.name]!, secret: e.secret ?? false, mono: true),
           ],
-          _Note(icon: CupertinoIcons.lock, text: l.mMkEnvSealed),
+          _Label(l.mkSvcHostsTitle),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final h in s.deploy?.hosts ?? const <String>[]) CcChip(label: h, icon: CupertinoIcons.lock_fill),
+              for (final h in _hosts) CcChip(label: h, on: true, onTap: () => setState(() => _hosts.remove(h))),
+              CcChip(label: l.mMkHostsAdd, icon: CupertinoIcons.plus, onTap: _addHost),
+            ],
+          ),
+          _Note(icon: CupertinoIcons.lock, text: env.isNotEmpty ? l.mMkHostsNote : l.mkSvcHostsSub),
         ],
         for (final f in _ours) ...[
           _Label(f.title, required: f.required, note: l.mMkOursSub),
