@@ -8,13 +8,13 @@
 // 某条规则的占位符、又正好发往这条规则的主机和路径时，换成真值放行并记一条；发往别处就拦下。上传超过上限拦下。
 // 跑在 cc-sys（单机 all）里，和环境控制器在一起；真值只在这里解开。
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { AI_EGRESS_DEFAULT_UPLOAD_MB, type AiEgressKind } from '@cloudcraft/core-protocol';
+import { addressKind, pinnedLookup, resolveHost } from '@cloudcraft/egress-net';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { withWorkspaceTx } from '../db/client.ts';
@@ -194,48 +194,6 @@ function hostOfCloneUrl(url: string): string | null {
 
 // ---------- 地址 ----------
 
-/** 谁都不放：云元数据、链路本地、未指定 */
-const NEVER = new net.BlockList();
-NEVER.addSubnet('169.254.0.0', 16, 'ipv4');
-NEVER.addSubnet('0.0.0.0', 8, 'ipv4');
-NEVER.addAddress('100.100.100.200', 'ipv4');
-NEVER.addSubnet('fe80::', 10, 'ipv6');
-NEVER.addAddress('fd00:ec2::254', 'ipv6');
-NEVER.addAddress('::', 'ipv6');
-/** 只有规则写了才放：本机、私网、运营商私网、组播 */
-const PRIVATE = new net.BlockList();
-for (const [a, n] of [
-  ['127.0.0.0', 8],
-  ['10.0.0.0', 8],
-  ['172.16.0.0', 12],
-  ['192.168.0.0', 16],
-  ['100.64.0.0', 10],
-  ['224.0.0.0', 4],
-] as const)
-  PRIVATE.addSubnet(a, n, 'ipv4');
-PRIVATE.addAddress('::1', 'ipv6');
-PRIVATE.addSubnet('fc00::', 7, 'ipv6');
-PRIVATE.addSubnet('ff00::', 8, 'ipv6');
-
-const familyOf = (ip: string) => (net.isIPv6(ip) ? 'ipv6' : 'ipv4');
-/** ::ffff:a.b.c.d 按 IPv4 看 */
-const plain = (ip: string) =>
-  ip.startsWith('::ffff:') && net.isIPv4(ip.slice(7)) ? ip.slice(7) : ip;
-
-async function resolve(host: string): Promise<string[]> {
-  if (net.isIP(host)) return [plain(host)];
-  return (await dns.lookup(host, { all: true, verbatim: true })).map((a) => plain(a.address));
-}
-
-/** 连接只用查过的地址 */
-const pinned =
-  (ips: string[]): net.LookupFunction =>
-  (_host, opts, cb) => {
-    const all = ips.map((address) => ({ address, family: net.isIPv6(address) ? 6 : 4 }));
-    if ((opts as { all?: boolean }).all) (cb as (e: null, a: typeof all) => void)(null, all);
-    else cb(null, all[0]!.address, all[0]!.family);
-  };
-
 // ---------- 判定 ----------
 
 export type EgressBlock =
@@ -347,14 +305,15 @@ export async function startEgressProxy(o: {
     if (!ruled && p.kind !== 'personal') throw new Blocked('egress.not_allowed');
     let ips: string[];
     try {
-      ips = await resolve(host);
+      ips = await resolveHost(host);
     } catch {
       throw new Blocked('egress.unresolved');
     }
     if (!ips.length) throw new Blocked('egress.unresolved');
     for (const ip of ips) {
-      if (NEVER.check(ip, familyOf(ip))) throw new Blocked('egress.metadata_address');
-      if (!ruled && PRIVATE.check(ip, familyOf(ip))) throw new Blocked('egress.private_address');
+      const k = addressKind(ip);
+      if (k === 'never') throw new Blocked('egress.metadata_address');
+      if (!ruled && k !== 'public') throw new Blocked('egress.private_address');
     }
     return ips;
   }
@@ -449,7 +408,7 @@ export async function startEgressProxy(o: {
       const opts: https.RequestOptions & Pick<net.TcpNetConnectOpts, 'autoSelectFamily'> = {
         // only the addresses checked above, so a second lookup can't answer differently
         host,
-        lookup: pinned(ips),
+        lookup: pinnedLookup(ips),
         autoSelectFamily: true,
         port,
         method,

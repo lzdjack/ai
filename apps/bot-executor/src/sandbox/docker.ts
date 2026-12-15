@@ -54,7 +54,7 @@ function sandboxImageTag(contextDir: string): string {
 }
 
 /** Builds the code image when its Dockerfile changed; how long that took (0 when it was there). */
-function ensureSandboxImage(contextDir: string): { tag: string; builtMs: number } {
+export function ensureSandboxImage(contextDir: string): { tag: string; builtMs: number } {
   const tag = sandboxImageTag(contextDir);
   const started = Date.now();
   if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0)

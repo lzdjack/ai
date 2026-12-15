@@ -225,6 +225,8 @@ export const RunnerPluginSpec = Type.Object({
     Type.Object({
       run: Type.String({ maxLength: 300 }),
       port: Type.Integer({ minimum: 1, maximum: 65535 }),
+      /** what it may connect to (McpDeploy.hosts): the executor's egress for it lets nothing else out */
+      hosts: Type.Array(Type.String({ maxLength: 260 }), { maxItems: 30 }),
       env: Type.Union([CredentialEnvelope, Type.Null()]),
     }),
   ),

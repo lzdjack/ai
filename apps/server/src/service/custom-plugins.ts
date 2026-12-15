@@ -680,7 +680,12 @@ export async function executorRuns(tx: Tx, moduleId?: string) {
         moduleId: r.moduleId,
         revision:
           p && d?.port
-            ? pluginRevision(r.moduleId, p.version, { run: d.run, port: d.port }, secret)
+            ? pluginRevision(
+                r.moduleId,
+                p.version,
+                { run: d.run, port: d.port, hosts: d.hosts ?? [] },
+                secret,
+              )
             : null,
       };
     }),

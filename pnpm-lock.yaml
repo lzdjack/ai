@@ -233,6 +233,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/egress-net':
+        specifier: workspace:*
+        version: link:../../packages/egress-net
       '@cloudcraft/kernel-git':
         specifier: workspace:*
         version: link:../../packages/kernel-git
@@ -321,6 +324,9 @@ importers:
       '@cloudcraft/durable-session':
         specifier: workspace:*
         version: link:../../packages/durable-session
+      '@cloudcraft/egress-net':
+        specifier: workspace:*
+        version: link:../../packages/egress-net
       '@cloudcraft/kernel-git':
         specifier: workspace:*
         version: link:../../packages/kernel-git
@@ -483,6 +489,8 @@ importers:
       '@earendil-works/pi-schema':
         specifier: 1.10.0
         version: 1.10.0
+
+  packages/egress-net: {}
 
   packages/kernel-git:
     dependencies:

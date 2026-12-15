@@ -186,14 +186,6 @@ const creds = await loadOrEnroll({
 log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 const opener = sealedOpener({ transport, creds, keyFile: path.join(dir, 'bot_exec.key') });
 sealed = opener;
-const pluginsAt = pluginHost({
-  dir: path.join(env.CC_DATA_DIR, 'plugins', creds.runnerId),
-  sealed: opener,
-  runnerId: creds.runnerId,
-  ...(env.CC_NPM_REGISTRY ? { registry: env.CC_NPM_REGISTRY } : {}),
-  log,
-});
-plugins = pluginsAt;
 
 // a previous run of this executor may have died mid-step: its runs and work dirs are stale
 // (the server reclaims its leases on its own)
@@ -201,20 +193,22 @@ const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
 const caches = workspaceCaches(env.CC_DATA_DIR, creds.workspaceId);
 const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
 const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
+// the executor's identity and key, the dev secrets
+const denyRead = [
+  dir,
+  path.join(env.CC_DATA_DIR, '.env'),
+  ...env.CC_EXECUTOR_DENY_READ.split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
+];
+// every workspace's caches and every executor's work dirs on this machine: a run reads only its own
+const shared = [cachesDir(env.CC_DATA_DIR), sandboxesDir];
 let sandbox: Sandbox;
 try {
   sandbox = openSandbox(
     {
       isolation: env.CC_EXECUTOR_ISOLATION,
       seatbelt: env.CC_EXECUTOR_SEATBELT,
-      denyRead: [
-        // the executor's identity and key, the dev secrets
-        dir,
-        path.join(env.CC_DATA_DIR, '.env'),
-        ...env.CC_EXECUTOR_DENY_READ.split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
-      ],
-      // every workspace's caches and every executor's work dirs on this machine: a run reads only its own
-      shared: [cachesDir(env.CC_DATA_DIR), sandboxesDir],
+      denyRead,
+      shared,
       ...(env.CC_BROWSER_EXECUTABLE ? { browserExecutable: env.CC_BROWSER_EXECUTABLE } : {}),
     },
     { sandboxesDir, contextDir: sandboxDir },
@@ -234,6 +228,18 @@ if (
 if (sandbox.isolation === 'process')
   log('steps run as processes on this machine without sandbox-exec: their network is not fenced');
 log(`isolation: ${sandbox.isolation}`);
+const pluginsAt = pluginHost({
+  dir: path.join(env.CC_DATA_DIR, 'plugins', creds.runnerId),
+  sealed: opener,
+  runnerId: creds.runnerId,
+  ...(env.CC_NPM_REGISTRY ? { registry: env.CC_NPM_REGISTRY } : {}),
+  isolation: sandbox.isolation,
+  contextDir: sandboxDir,
+  denyRead,
+  shared,
+  log,
+});
+plugins = pluginsAt;
 const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
 shutdown = (code) => {
   sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
