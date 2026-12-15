@@ -16,6 +16,8 @@
 //   within (an AI session's rows): the parent row must be readable too, for reads and writes
 //   appendOnly: runtime account loses UPDATE/DELETE/TRUNCATE and a trigger rejects them anyway.
 //   readOnly: runtime account loses every write; only the definer functions write (ai_outlet_claims).
+//   checkerWrites: runtime account loses every write; the check runner's account reads and adds rows
+//     (evidence and verdicts, 06 §16.12), under the same workspace policy.
 //   audit: trigger cc_audit_probe records (table, row, actor, txid) for the events cross-check.
 import { BUILTIN_ROLES } from '@cloudcraft/core-protocol';
 import { TENANT_TABLES, type TenantTableMeta } from './schema/tenant.ts';
@@ -24,6 +26,7 @@ import './events.ts';
 
 export const APP_ROLE = 'cc_app';
 export const MIGRATOR_ROLE = 'cc_migrator';
+export const CHECKER_ROLE = 'cc_checker';
 
 const WS = `nullif(current_setting('app.current_workspace_id', true), '')::uuid`;
 const VISIBLE = `coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')`;
@@ -63,6 +66,7 @@ export function securitySql(): string {
     '-- Re-applied after every migration run; must stay idempotent.',
     `grant select, insert, update, delete on all tables in schema public to ${APP_ROLE};`,
     `grant usage, select on all sequences in schema public to ${APP_ROLE};`,
+    `grant usage on schema public to ${CHECKER_ROLE};`,
   ];
   const tables = [...TENANT_TABLES].sort((a, b) => a.name.localeCompare(b.name));
   for (const t of tables) {
@@ -70,7 +74,7 @@ export function securitySql(): string {
     const check = predicate(t, false);
     out.push(
       '',
-      `-- ${t.name} (${[t.scope, t.audit && 'audit', t.appendOnly && 'append-only', t.readOnly && 'read-only', t.definerAccess && 'definer'].filter(Boolean).join(', ')})`,
+      `-- ${t.name} (${[t.scope, t.audit && 'audit', t.appendOnly && 'append-only', t.readOnly && 'read-only', t.checkerWrites && 'checker writes', t.definerAccess && 'definer'].filter(Boolean).join(', ')})`,
       `alter table ${t.name} enable row level security;`,
       `alter table ${t.name} force row level security;`,
       `drop policy if exists cc_tenant on ${t.name};`,
@@ -87,8 +91,9 @@ export function securitySql(): string {
         `revoke update, delete, truncate on ${t.name} from ${APP_ROLE};`,
         `create trigger cc_append_only before update or delete on ${t.name} for each row execute function cc_reject_change();`,
       );
-    if (t.readOnly)
+    if (t.readOnly || t.checkerWrites)
       out.push(`revoke insert, update, delete, truncate on ${t.name} from ${APP_ROLE};`);
+    if (t.checkerWrites) out.push(`grant select, insert on ${t.name} to ${CHECKER_ROLE};`);
     out.push(`drop trigger if exists cc_visible_to_creator on ${t.name};`);
     if (t.visibleColumn)
       out.push(

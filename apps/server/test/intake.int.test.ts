@@ -218,6 +218,7 @@ beforeAll(async () => {
     streamIntervalMs: 50,
     collectIntervalMs: 50,
     sources,
+    checker: createDb(t.checkerUrl, { max: 2 }),
   });
   owner = signAccessToken(settings, A.userId);
 

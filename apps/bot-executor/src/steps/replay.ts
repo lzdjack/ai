@@ -46,7 +46,7 @@ import type { EnvSecret } from './env-login.ts';
 import { git, pushBranch } from './git.ts';
 import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
-import { weakenedError, weakenedTests } from './test-guard.ts';
+import { isTest, weakenedError, weakenedTests } from './test-guard.ts';
 import {
   changesOf,
   diagnosisChanges,
@@ -151,12 +151,18 @@ const CHECK_OF: Record<string, string> = {
   'head-typecheck': 'typecheck',
   'head-tests': 'tests',
   'head-ratchet': 'ratchet',
+  'reverse-repro': 'repro_fails_reversed',
 };
+
+/** A run's tag: when (base, head, reverse: the fix taken back out), what, and the repo. */
+const TAG = /^((?:base|head|reverse)-[a-z]+)-(.+)$/;
+/** the runs that must fail: the repro before the fix, and again once the fix is taken back out */
+const mustFail = (tag: string) => tag.startsWith('base-repro-') || tag.startsWith('reverse-repro-');
 
 /** What did not hold, as the reviewer reads it: the check, its repo and what its log says first. */
 function failedChecks(bad: string[], log: StepLogSection[], page: string | null): FailedCheck[] {
   return bad.map((name) => {
-    const [, kind, repo] = /^((?:base|head)-[a-z]+)-(.+)$/.exec(name) ?? [];
+    const [, kind, repo] = TAG.exec(name) ?? [];
     const section = log.find((s) =>
       kind
         ? s.kind === kind && s.repo === repo && s.ok === false
@@ -324,6 +330,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
           `${spec.get(repo)!.test_command} ${files.map(sh).join(' ')}`,
         ),
       );
+    // the fix's own code in each repo with a repro: what is not a test, a test config or a repro test
+    const reversible = changes.flatMap((c) => {
+      const own = repro.get(c.repo);
+      const files = own
+        ? c.files
+            .map((f) => f.slice(2))
+            .filter((f) => !isTest(f) && !isTestConfig(f) && !own.includes(f))
+        : [];
+      return files.length ? [[c, files] as const] : [];
+    });
     const typechecks = (r: RepoSpec) => wants('typecheck') && !!r.typecheck_command;
     const tests = (r: RepoSpec) => wants('unit') && !!r.test_command;
     const builds = (r: RepoSpec) => wants('build') && !!r.build_command;
@@ -363,6 +379,14 @@ export function replayStep(o: ReplayOptions): StepHandler {
             : []),
         ];
       }),
+      // reverse (06 §16.12 第 5 步): the fix's code taken back out, its tests kept, the repro must fail
+      // again; a fix that only touched tests has nothing to take out
+      ...reversible.map(
+        ([c, files]) =>
+          `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${c.head_sha} && ` +
+          `if git diff --binary ${c.base_sha} ${c.head_sha} -- ${files.map(sh).join(' ')} | git apply -R; then ` +
+          `${run(`reverse-repro-${c.repo}`, c.repo, `${spec.get(c.repo)!.test_command} ${repro.get(c.repo)!.map(sh).join(' ')}`)}; fi`,
+      ),
       // leave the work tree on the branch again, without what a build wrote
       ...changes.map(
         (c) =>
@@ -477,6 +501,9 @@ export function replayStep(o: ReplayOptions): StepHandler {
             repro_passes_after: repos.every((x) => passes(`head-repro-${x}`)),
           }
         : {}),
+      ...(reversible.length
+        ? { repro_fails_reversed: reversible.every(([c]) => fails(`reverse-repro-${c.repo}`)) }
+        : {}),
       ...(browser
         ? {
             browser_fails_before: !!runs?.base.failed_on_assert,
@@ -515,7 +542,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
     };
     const log = [
       ...Object.entries(results).map(([tag, code]) => {
-        const { kind, repo } = /^(?<kind>(?:base|head)-[a-z]+)-(?<repo>.+)$/.exec(tag)!.groups!;
+        const [, kind, repo] = TAG.exec(tag)!;
         const file = path.join(outDir, 'logs', `${tag}.log`);
         const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : (logs[tag] ?? '');
         return textSection(
@@ -523,7 +550,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
             kind: kind!,
             repo,
             exit_code: code,
-            ok: kind === 'base-repro' ? code !== 0 : code === 0,
+            ok: mustFail(tag) ? code !== 0 : code === 0,
           },
           text,
         );
@@ -546,9 +573,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
     ];
     if (!ok) {
       const bad = [
-        ...Object.keys(results).filter((k) =>
-          k.startsWith('base-') && !k.startsWith('base-build-') ? !fails(k) : !passes(k),
-        ),
+        ...Object.keys(results).filter((k) => (mustFail(k) ? !fails(k) : !passes(k))),
         ...Object.entries(verdict)
           .filter(([k, v]) => !v && k.startsWith('browser_'))
           .map(([k]) => k),

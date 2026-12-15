@@ -188,6 +188,7 @@ beforeAll(async () => {
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,
+    checker: createDb(t.checkerUrl, { max: 2 }),
     plugins,
     onError: (e) => {
       console.error(e);

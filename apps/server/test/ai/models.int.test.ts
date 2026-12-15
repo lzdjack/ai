@@ -141,6 +141,7 @@ const REQUIRED = Object.fromEntries(
     'PG_SUPERUSER_PASSWORD',
     'PG_MIGRATOR_PASSWORD',
     'PG_APP_PASSWORD',
+    'PG_CHECKER_PASSWORD',
     'AUTH_SECRET',
     'OTP_PEPPER',
   ].map((k) => [`CC_${k}`, crypto.randomBytes(32).toString('hex')]),

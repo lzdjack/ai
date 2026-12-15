@@ -1,6 +1,6 @@
 // pnpm dev:up：起本地基础设施并自检（docs/07 §4.4）。可重复执行。
 import { databaseUrls } from '@cloudcraft/config';
-import { migrateDatabase } from '@cloudcraft/server';
+import { ensureCheckerRole, migrateDatabase } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { seedDemoRepos } from '../fixtures/seed.ts';
 import { seedPlatform } from './seed-platform.ts';
@@ -54,6 +54,11 @@ const mail = await fetch(`http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}/api/v1/info`)
 must('mailpit 自检', { ok: !!mail?.ok, out: `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT} 无响应` });
 console.log('✓ mailpit 可用');
 
+// 检查运行器的账号：之前建的数据目录里还没有（超级账号补上），迁移给它授权
+await ensureCheckerRole(
+  `postgres://postgres:${encodeURIComponent(c.CC_PG_SUPERUSER_PASSWORD)}@${c.CC_PG_HOST}:${c.CC_PG_PORT}/${c.CC_PG_DATABASE}`,
+  c.CC_PG_CHECKER_PASSWORD,
+).catch((e: Error) => must('检查运行器账号', { ok: false, out: e.message }));
 // 迁移（迁移账号）→ 种子数据（运行账号，走产品写入函数）
 await migrateDatabase(databaseUrls(c).migrator).catch((e: Error) =>
   must('数据库迁移', { ok: false, out: e.message }),

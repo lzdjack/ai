@@ -311,7 +311,12 @@ beforeAll(async () => {
   });
   // plugins run in their own threads and call back over the network
   plugins.hostUrl = `${await server.listen({ port: 0, host: '127.0.0.1' })}/v1/host`;
-  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
+  sys = startSysLoop(db, {
+    reapIntervalMs: 60_000,
+    streamIntervalMs: 50,
+    sources,
+    checker: createDb(t.checkerUrl, { max: 2 }),
+  });
   owner = signAccessToken(settings, A.userId);
 
   const conn = await call('POST', `${ws()}/connectors`, {
@@ -3204,6 +3209,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       reapIntervalMs: 60_000,
       streamIntervalMs: 50,
       sources,
+      checker: createDb(t.checkerUrl, { max: 2 }),
       plugins,
     });
     const flowId = await withWorkspaceTx(

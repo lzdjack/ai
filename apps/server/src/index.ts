@@ -56,7 +56,7 @@ export {
   type Lease,
   type Tx,
 } from './db/client.ts';
-export { migrateDatabase } from './db/migrate.ts';
+export { ensureCheckerRole, migrateDatabase } from './db/migrate.ts';
 export * as schema from './db/schema/index.ts';
 export { events } from './db/events.ts';
 export {

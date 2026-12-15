@@ -19,6 +19,7 @@ import {
   SEND_TO_PC,
   evidenceName,
   RECORDING_NAMES,
+  STEP_LOG_NAME,
   type CreateTicketRequest,
   type DeliveryCard,
   type DiagnosisFacts,
@@ -121,6 +122,7 @@ import type { Attestation } from './runner-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
+import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -1885,8 +1887,34 @@ export async function retryIn(
 }
 
 const DEPS = /(^|\/)(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json)$/;
+/** generated and minified files (06 §16.12 第 6 步): nobody reads them in a review */
+const GENERATED =
+  /(\.min\.(js|css)|\.map|\.generated\.[a-z]+|\.pb\.go|_pb2\.py)$|(^|\/)__generated__\//;
 
-/** L0–L2 by the project's rules (06 §5.7 item 2), defaults of 06 §13.6 for what they leave out. */
+/** A git glob pathspec of risk.ci_paths as a regex: `**` any depth, `*` and `?` within a segment. */
+function pathspec(glob: string): RegExp {
+  const body = glob
+    .replace(/^\/+/, '')
+    .split(/(\*\*\/?|\*|\?)/)
+    .map((part) =>
+      part === '**/'
+        ? '(?:.*/)?'
+        : part === '**'
+          ? '.*'
+          : part === '*'
+            ? '[^/]*'
+            : part === '?'
+              ? '[^/]'
+              : part.replace(/[.+^${}()|[\]\\]/g, '\\$&'),
+    )
+    .join('');
+  return new RegExp(`^${body}$`);
+}
+
+/**
+ * L0–L2 by the project's rules (06 §5.7 item 2), defaults of 06 §13.6 for what they leave out. Every
+ * reason makes it L2; besides multi_repo and large_change they are protected paths (check-runner.ts).
+ */
 export function riskOf(
   repos: DeliveryRepoFacts[],
   touchedTests: string[],
@@ -1906,6 +1934,10 @@ export function riskOf(
   if (touchedTests.length) reasons.push('touched_existing_tests');
   if (files.some(highRisk)) reasons.push('high_risk_path');
   if (files.some((f) => DEPS.test(f))) reasons.push('dependency_change');
+  // a person's change may reach these; the Git proxy refuses them to an AI (06 §16.13)
+  const ci = r.ci_paths.map(pathspec);
+  if (files.some((f) => ci.some((re) => re.test(f)))) reasons.push('ci_config');
+  if (files.some((f) => GENERATED.test(f))) reasons.push('generated_file');
   if (lines > r.l1_max_lines || files.length > r.l1_max_files) reasons.push('large_change');
   if (reasons.length) return { level: 'L2', reasons };
   if (lines > r.l0_max_lines || files.length > r.l0_max_files)
@@ -1916,6 +1948,7 @@ export function riskOf(
 /** cc-sys: finishes queued deliveries. Network only between the two lease transactions. */
 export async function deliverRounds(
   db: Db,
+  checker: Db,
   sources: SourceSettings,
   owner: string,
   second?: SecondReviewSettings,
@@ -1927,7 +1960,7 @@ export async function deliverRounds(
     leaseSeconds: 120,
   });
   for (const lease of leases)
-    await deliverOne(db, sources, lease, second).catch((e: unknown) => {
+    await deliverOne(db, checker, sources, lease, second).catch((e: unknown) => {
       // a person took the round over in the meantime: their work takes its place
       if (!(e instanceof LeaseLostError)) throw e;
     });
@@ -1961,10 +1994,13 @@ interface Pending {
   /** the executor's signature of the replay result; none when a person replayed it */
   attestation: Attestation | null;
   rules: RiskRules;
+  /** what the check runner judges: a task's change (06 §16.12); a person's and a diagnosis are not */
+  check: Omit<CheckRun, 'risk' | 'mismatch'> | null;
 }
 
 async function deliverOne(
   db: Db,
+  checker: Db,
   sources: SourceSettings,
   lease: Lease,
   second?: SecondReviewSettings,
@@ -2084,7 +2120,7 @@ async function deliverOne(
       screenshots?: { name: string; sha256: string }[];
       recording?: { duration_ms: number };
     };
-    const browser = vo.browser as { base?: Side; head?: Side } | undefined;
+    const browser = vo.browser as { repo?: string; base?: Side; head?: Side } | undefined;
     // a recording counts once its video arrived
     const video = (side: 'base' | 'head') => {
       const rec = browser?.[side]?.recording;
@@ -2097,13 +2133,37 @@ async function deliverOne(
           ]
         : [];
     };
+    // the review levels the workspace sets apply to every project (配置下发)
+    const rules = { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) };
+    const attestation = item!.payload.attestation ?? null;
+    const [stepLog] = await tx
+      .select({ id: evidences.id })
+      .from(evidences)
+      .where(and(eq(evidences.nodeRunId, verify.id), eq(evidences.name, STEP_LOG_NAME)));
     return {
       round,
       verifyNodeRunId: verify.id,
       verifyIsolation: verify.isolationTier,
-      attestation: item!.payload.attestation ?? null,
-      // the review levels the workspace sets apply to every project (配置下发)
-      rules: { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) },
+      attestation,
+      rules,
+      check:
+        task && !human && !diag
+          ? {
+              taskId: task.task_id,
+              repos: repoFacts,
+              specs: plan.repos ?? [],
+              reproTests: task.repro_tests,
+              results: (vo.results ?? {}) as Record<string, number>,
+              checks: verdict,
+              ...(browser?.repo ? { browser: { repo: browser.repo as string } } : {}),
+              logId: stepLog?.id ?? null,
+              producer: attestation ? `runner:${attestation.runner_id}` : 'unsigned',
+              policyVersion: policyVersion(
+                rules,
+                plan.nodes.find((n) => n.key === verify.nodeKey)?.config,
+              ),
+            }
+          : null,
       verdict,
       digests: (vo.digests ?? {}) as Record<string, unknown>,
       checks,
@@ -2159,7 +2219,15 @@ async function deliverOne(
     }
   }
 
-  // 3. record the outcome with the lease
+  // 3. the check runner judges a task's change, on its own connection (06 §16.12)
+  if (pending?.check)
+    await recordVerdict(checker, lease.workspaceId, {
+      ...pending.check,
+      risk: deliveryRisk(pending.round, pending),
+      mismatch,
+    });
+
+  // 4. record the outcome with the lease
   await withLeaseTx(db, lease, async (tx, ctx) => {
     // the item before the round, like a takeover, which takes the item back (takeover-service)
     await tx.execute(sql`select id from work_items where id = ${lease.workItemId} for update`);
@@ -2196,13 +2264,11 @@ function roundUsedSkills(plan: Plan, runs: (typeof nodeRuns.$inferSelect)[]): Us
   return [...seen.values()];
 }
 
-async function recordDelivery(
-  tx: Tx,
-  ctx: ActorCtx,
+/** A delivery's review level: the project's rules, then what the round went through before. */
+function deliveryRisk(
   round: typeof rounds.$inferSelect,
   p: Pending,
-  second?: SecondReviewSettings,
-) {
+): { level: RiskLevel; reasons: string[] } {
   const noCode = !!p.card.diagnosis;
   // closing without a change is a person's judgement, never the quick review of small changes (L0)
   const risk: { level: RiskLevel; reasons: string[] } = noCode
@@ -2214,11 +2280,23 @@ async function recordDelivery(
     risk.reasons.push(STOPPED_FOR_TESTS);
   }
   // a check did not hold and the template lets it through: not a quick review either
-  const failed = p.card.failed_checks ?? [];
-  if (failed.length && risk.level === 'L0') {
+  if (p.card.failed_checks?.length && risk.level === 'L0') {
     risk.level = 'L1';
     risk.reasons.push('checks_failed');
   }
+  return risk;
+}
+
+async function recordDelivery(
+  tx: Tx,
+  ctx: ActorCtx,
+  round: typeof rounds.$inferSelect,
+  p: Pending,
+  second?: SecondReviewSettings,
+) {
+  const noCode = !!p.card.diagnosis;
+  const risk = deliveryRisk(round, p);
+  const failed = p.card.failed_checks ?? [];
   const digest = crypto
     .createHash('sha256')
     .update(
