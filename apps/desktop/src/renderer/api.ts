@@ -917,6 +917,8 @@ export function aiCalls(ws: string): AiCalls {
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),
+    confirmAcceptance: (id, version) =>
+      call<unknown>('POST', `${a}/acceptance-checks/${id}/confirm`, { version }),
   };
 }
 
