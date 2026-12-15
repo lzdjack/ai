@@ -16,7 +16,7 @@
 //   proxy port to its egress and publishes its service port on this machine's loopback. On Linux's own
 //   Docker a container cannot reach the host's loopback, so the egress is also put on a Unix socket in
 //   a directory of its own, mounted into the relay alone; containers run as the executor's user there,
-//   which can reach that socket (sandbox/docker.ts).
+//   which can reach that socket (@cloudcraft/egress-net, as the server computers' relays do).
 // - Under macOS sandbox-exec where the executor's steps do (process_sandboxed): the user's keys, the
 //   executor's identity and the other services' homes unreadable, writes only in its own home, and
 //   network out to its egress's port only.
@@ -41,7 +41,13 @@ import {
   type RunnerPluginSpec,
   type RunnerPluginState,
 } from '@cloudcraft/core-protocol';
-import { containerUser, ensureSandboxImage, nativeLinuxDocker } from '../sandbox/docker.ts';
+import {
+  containerUser,
+  hostSockets,
+  nativeLinuxDocker,
+  type HostSockets,
+} from '@cloudcraft/egress-net';
+import { ensureSandboxImage } from '../sandbox/docker.ts';
 import { HOME_SECRETS, seatbeltProfile } from '../sandbox/process.ts';
 import { pluginEgress, type PluginEgress } from './plugin-egress.ts';
 import type { SealedOpener } from './sealed.ts';
@@ -84,7 +90,7 @@ interface Running {
     container: string;
     relay: string;
     network: string;
-    socket?: { dir: string; server: net.Server };
+    socket?: HostSockets;
   } | null;
   egress: PluginEgress | null;
   /** set once it is to stop: an exit after that is not a failure */
@@ -146,10 +152,7 @@ export function pluginHost(o: PluginHostOptions) {
       if (d) {
         await docker(['rm', '-f', d.container, d.relay]).catch(() => {});
         await docker(['network', 'rm', d.network]).catch(() => {});
-        if (d.socket) {
-          await new Promise((done) => d.socket!.server.close(done));
-          fs.rmSync(d.socket.dir, { recursive: true, force: true });
-        }
+        await d.socket?.close();
       }
       const egress = r.egress;
       r.egress = null;
@@ -243,7 +246,10 @@ export function pluginHost(o: PluginHostOptions) {
     const native = nativeLinuxDocker();
     const user = containerUser(native);
     const [uid, gid] = user.split(':');
-    if (native) d.socket = await egressSocket(egressPort);
+    if (native)
+      d.socket = await hostSockets('cc-egress-', {
+        [EGRESS_SOCKET]: { host: '127.0.0.1', port: egressPort },
+      });
     const toEgress = d.socket
       ? `unix:${EGRESS_DIR}/${EGRESS_SOCKET}`
       : `host.docker.internal:${egressPort}`;
@@ -658,33 +664,4 @@ async function download(url: string, file: string) {
   // readable by a container's user too; the other services cannot read it (their sandboxes deny o.dir)
   await pipeline(body, fs.createWriteStream(part, { mode: 0o755 }));
   fs.renameSync(part, file);
-}
-
-/**
- * The egress of one service on a Unix socket, for Linux's own Docker: in a directory only the executor's
- * user can enter, passed byte for byte to the egress on loopback.
- */
-async function egressSocket(egressPort: number): Promise<{ dir: string; server: net.Server }> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-egress-'));
-  fs.chmodSync(dir, 0o700);
-  const sock = path.join(dir, EGRESS_SOCKET);
-  const server = net.createServer((client) => {
-    const up = net.connect(egressPort, '127.0.0.1');
-    const end = () => {
-      client.destroy();
-      up.destroy();
-    };
-    client.on('error', end).on('close', end);
-    up.on('error', end).on('close', end);
-    client.pipe(up);
-    up.pipe(client);
-  });
-  try {
-    await new Promise<void>((done, reject) => server.once('error', reject).listen(sock, done));
-  } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    throw e;
-  }
-  fs.chmodSync(sock, 0o600);
-  return { dir, server };
 }

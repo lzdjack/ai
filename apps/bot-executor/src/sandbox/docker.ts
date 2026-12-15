@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BROWSER_IMAGE } from '@cloudcraft/browser-sandbox';
+import { containerUser, nativeLinuxDocker } from '@cloudcraft/egress-net';
 import { OWNER_LABEL, RUNNER_LABEL, ownerGone, parseOwner } from './orphans.ts';
 import {
   DEFAULT_LIMITS,
@@ -96,27 +97,6 @@ function orphansOf(args: string[]): string[] {
     const [id, owner] = l.split('\t');
     return id && ownerGone(parseOwner(owner ?? '')) ? [id] : [];
   });
-}
-
-/**
- * Linux's own Docker: no VM between the executor and its containers, so a host Unix socket can be
- * mounted into one, and files keep the owner a container writes them with.
- */
-let native: boolean | undefined;
-export function nativeLinuxDocker(): boolean {
-  if (process.platform !== 'linux') return false;
-  native ??= !/docker desktop/i.test(docker(['info', '--format', '{{.OperatingSystem}}']));
-  return native;
-}
-
-/** Who containers run as: the image's user, or the executor's own on Linux's own Docker. */
-export function containerUser(native: boolean): string {
-  if (!native) return '1000:1000';
-  const uid = process.getuid!();
-  // a root executor would make every container root on the host's files
-  if (uid === 0)
-    throw new Error('the executor must not run as root with Linux Docker: use its own user');
-  return `${uid}:${process.getgid!()}`;
 }
 
 export interface DockerSandbox extends Sandbox {
