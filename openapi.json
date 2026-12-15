@@ -9724,6 +9724,147 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/runners/connect": {
+      "get": {
+        "operationId": "getWorkspacesRunnersConnect",
+        "tags": [
+          "runners"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerConnectInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesRunnersConnect",
+        "tags": [
+          "runners"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRunnerConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerConnectInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/runners/connect/check": {
+      "post": {
+        "operationId": "postWorkspacesRunnersConnectCheck",
+        "tags": [
+          "runners"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRunnerConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerConnectCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/runners/this-computer": {
       "post": {
         "operationId": "postWorkspacesRunnersThisComputer",
@@ -14876,6 +15017,20 @@
             "maxLength": 200
           }
         }
+      },
+      "CheckRunnerConnectRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 300,
+            "pattern": "^https?://"
+          }
+        },
+        "additionalProperties": false
       },
       "CheckYamlRequest": {
         "type": "object",
@@ -22221,6 +22376,86 @@
         },
         "additionalProperties": false
       },
+      "RunnerConnectCheck": {
+        "type": "object",
+        "required": [
+          "reachable",
+          "error",
+          "self_signed"
+        ],
+        "properties": {
+          "reachable": {
+            "type": "boolean"
+          },
+          "error": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunnerConnectError"
+              }
+            ],
+            "nullable": true
+          },
+          "self_signed": {
+            "type": "object",
+            "required": [
+              "ca_sha256",
+              "pin_sha256",
+              "leaf_sha256"
+            ],
+            "properties": {
+              "ca_sha256": {
+                "type": "string"
+              },
+              "pin_sha256": {
+                "type": "string"
+              },
+              "leaf_sha256": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "RunnerConnectError": {
+        "type": "string",
+        "enum": [
+          "dns",
+          "refused",
+          "unreachable",
+          "timeout",
+          "tls",
+          "not_cloudcraft",
+          "other"
+        ]
+      },
+      "RunnerConnectInfo": {
+        "type": "object",
+        "required": [
+          "url",
+          "source",
+          "updated_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "deployment",
+              "none"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
       "RunnerEnrollment": {
         "type": "object",
         "required": [
@@ -22717,6 +22952,21 @@
             "additionalProperties": {}
           }
         }
+      },
+      "SaveRunnerConnectRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 300,
+            "pattern": "^https?://",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "SaveSkillDraftRequest": {
         "type": "object",

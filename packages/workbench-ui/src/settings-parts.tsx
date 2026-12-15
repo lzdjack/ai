@@ -31,6 +31,8 @@ import type {
   ProjectRow,
   ReleaseRunnerKey,
   RepoRow,
+  RunnerConnectCheck,
+  RunnerConnectInfo,
   SaveEngineRouteRequest,
 } from '@cloudcraft/core-protocol';
 import type { ReactNode } from 'react';
@@ -38,6 +40,10 @@ import type { ReactNode } from 'react';
 export interface PlatformCalls {
   runners(): Promise<RunnerSummary[]>;
   createRunner(body: CreateRunnerRequest): Promise<RunnerEnrollment>;
+  /** 执行器连的地址 (01 §14.5) */
+  runnerConnect(): Promise<RunnerConnectInfo>;
+  saveRunnerConnect(url: string | null): Promise<RunnerConnectInfo>;
+  checkRunnerConnect(url: string): Promise<RunnerConnectCheck>;
   renameRunner(id: string, name: string, rev: number): Promise<RunnerSummary>;
   drainRunner(id: string, on: boolean): Promise<unknown>;
   revokeRunner(id: string, rev: number): Promise<RevokeRunnerResult>;

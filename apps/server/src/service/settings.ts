@@ -40,6 +40,7 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
     rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
     mailer: smtpMailer(smtpOptions(c)),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
+    deploymentUrl: c.CC_PUBLIC_URL ?? null,
     deployMode: c.CC_DEPLOY_MODE,
     registerMode: c.CC_REGISTER_MODE,
     smtpEnabled: c.CC_SMTP_ENABLED,
