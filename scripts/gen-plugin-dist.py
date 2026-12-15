@@ -267,6 +267,9 @@ ex_body = f'''<div class="flab">用谁的服务</div>
   {vis("server", "用开发者的服务", "装上就能用。调用时报错内容、工单标题会经过 dev-tools 团队的服务器")}
   {vis("shield", "用我们自己部署的", "照作者的部署说明部署一份，数据只到你们自己的服务器")}
   {vis("monitor", "跑在我们的执行器上", "执行器照作者的部署说明把服务起在那台机器上，不用另找服务器、不用开端口，数据不出你们的机器", on=True, extra=runner_pick)}
+  <div class="flab">服务要连外面的<span>只放这些地址，别处都拦下</span></div>
+  <div class="row g6" style="flex-wrap:wrap"><span class="cc-chip mono">{I("lock",11,2.4)}sentry.io</span><span class="cc-chip mono is-selected">sentry.tita.cloud<span class="f11" style="font-family:var(--font);opacity:.75">你加的</span>{I("x",11,2.4)}</span><span class="cc-chip">{I("plus",12,2.4)}加一个地址</span></div>
+  <div class="row g6 f12 t3" style="margin-top:8px;line-height:1.55">{I("shield",12,2.3,"flex:none")}<span>带锁的是作者写的；你们自己部署的服务地址在这里加。本机和云主机元数据不放</span></div>
   <div class="flab">服务启动要填的<span>作者的部署说明里列的</span></div>
   {envf("你们的 Sentry 地址", "SENTRY_URL", "https://sentry.tita.cloud")}
   <div style="margin-top:10px">{envf("能读事件的访问令牌", "SENTRY_TOKEN", "••••••••••••••••••••", secret=True, hint="在 Sentry 的个人设置里生成")}</div>
@@ -652,6 +655,7 @@ def m_deploy():
   <div class="card2" style="padding:2px 14px;margin-top:4px">
     <div class="mkv"><span class="f13 t2" style="flex:none">运行</span><span class="grow mono f12 ell" style="text-align:right">docker run -p 8080:8080 devtools/sentry-intake</span></div>
     <div class="mkv"><span class="f13 t2 grow">端口</span><span class="mono f12">8080</span></div>
+    <div class="mkv"><span class="f13 t2 grow">要连外面的</span><span class="mono f12">sentry.io</span></div>
   </div>
   <div class="flb">环境变量</div>
   <div class="card2" style="padding:2px 14px">
@@ -682,7 +686,9 @@ def m_install_exec():
     <div class="cc-m-select" style="margin-top:8px"><span class="cc-sel-val row g6"><span class="cc-dot" style="background:var(--green)"></span>测试组构建机</span><span class="cc-sel-sub">在线</span><span class="cc-sel-caret">{I("chevd", 14)}</span></div></div></div>
   {env("你们的 Sentry 地址", "SENTRY_URL", "https://sentry.tita.cloud")}
   {env("能读事件的访问令牌", "SENTRY_TOKEN", "••••••••••••••••", True)}
-  <div class="minfo" style="margin-top:12px">{I("lock", 14, 2, "color:var(--ink-blue);flex:none;margin-top:2px")}<span>加密后只交给这台执行器，平台和作者看不到</span></div>
+  <div class="flb">服务要连外面的</div>
+  <div class="mchips" style="margin-top:0"><span class="mchip mono">{I("lock", 11, 2.4)}sentry.io</span><span class="mchip on mono">sentry.tita.cloud</span><span class="mchip">{I("plus", 12, 2.4)}加一个</span></div>
+  <div class="minfo" style="margin-top:12px">{I("lock", 14, 2, "color:var(--ink-blue);flex:none;margin-top:2px")}<span>密钥只交给这台执行器；服务只能连上面的地址</span></div>
   <button class="bigbtn" style="margin-top:14px;background:var(--btn-pri-bg);color:#fff">{I("download", 16, 2.2)}安装</button>
 </div>'''
     return mphone(f'{mnav("插件市场", "插件详情")}<div class="pad" style="opacity:.9">{gh("社区", 128)}</div>', sheet)
@@ -732,6 +738,78 @@ def m_detail_exec():
     return mphone(inner)
 
 
+# ---------- 移动端 · AI 同事出网（AC4d-3c）：手机只看不改，规则和上限到电脑上改；状态和 PC 一样 ----------
+def m_egress():
+    """设置 · 全局 AI · AI 同事出网：四种电脑各放什么、规则只读列表、上传上限、这周数字。"""
+    def kv(k, v, c=""):
+        st = f' style="color:{c}"' if c else ""
+        return f'<div class="mkv"><span class="grow f13 t2">{k}</span><span class="f13 w6"{st}>{v}</span></div>'
+
+    def rule(host, path, sub, rw, key=""):
+        k = f'<span class="tag tg-n" style="color:var(--ink-purple)">{I("key", 10, 2.2)}{key}</span>' if key else ""
+        t = mtag("能改", "o") if rw else mtag("只读", "n")
+        return (f'<div class="mrow" style="min-height:56px"><div class="col grow" style="min-width:0;gap:3px">'
+                f'<span class="mono f13 w6 ell">{host}<span class="t3" style="font-weight:500">{path}</span></span>'
+                f'<span class="row g6" style="min-width:0">{t}{k}<span class="f12 t3 ell">{sub}</span></span></div>{CHEV}</div>')
+    inner = f'''{mnav("全局 AI", "AI 同事出网")}
+<div class="pad mfeather" style="height:700px">
+  <div class="card2" style="padding:2px 14px;margin-top:4px">
+    {kv("验证环境", "什么都不放", "var(--ink-red)")}{kv("任务工作区、草稿沙箱", "只放下面的规则", "var(--ink-blue)")}{kv("个人电脑", "公网都能连", "var(--ink-green)")}</div>
+  <div class="sec2">出网规则 · 5 条</div>
+  <div class="grp glass">
+    {rule("registry.npmjs.org", "/", "任务工作区、草稿沙箱", False)}
+    {rule("npm.company.com", "/api/npm/", "三种电脑", False, "NPM_TOKEN")}
+    {rule("sentry.company.com", "/api/0/", "任务工作区", False, "SENTRY_TOKEN")}
+    {rule("test.company.com:8443", "/v2/", "任务工作区", True, "TEST_API_KEY")}
+    {rule("pypi.org", "/simple/", "任务工作区、草稿沙箱", False)}
+  </div>
+  <div class="card2" style="padding:2px 14px;margin-top:10px">{kv("一次最多上传", "20 MB")}{kv("这周换上真的密钥", "312 次")}<div class="mkv"><span class="grow f13 t2">这周拦下</span><span class="f13 w6" style="color:var(--ink-red)">9 次</span>{CHEV}</div></div>
+  <div class="f12 t3" style="margin:12px 6px 0;line-height:1.55">加规则、填密钥、改上限，到电脑上做。</div>
+</div>'''
+    return mphone(inner)
+
+
+def m_egress_log():
+    """出网记录：换上密钥和拦下的混在一起，分段筛；拦下的写原因和哪台电脑。"""
+    def rec(icon, c, what, target, where_, when):
+        return (f'<div class="mrow" style="min-height:72px;align-items:flex-start;padding-top:11px;padding-bottom:11px">'
+                f'<span style="display:flex;color:{c};margin-top:2px;flex:none">{I(icon, 15, 2.4)}</span>'
+                f'<div class="col grow" style="min-width:0;gap:3px"><div class="row g6"><span class="f14 w6 grow ell">{what}</span><span class="f12 t3" style="flex:none">{when}</span></div>'
+                f'<span class="mono f12 t2 ell">{target}</span><span class="f12 t3 ell">{where_}</span></div></div>')
+    R, P = "var(--ink-red)", "var(--ink-purple)"
+    inner = f'''{mnav("AI 同事出网", "出网记录")}
+<div class="pad mfeather" style="height:700px">
+  <div class="cc-m-seg" style="margin-top:4px"><span class="on">全部 126</span><span>换上密钥 112</span><span>拦下 14</span></div>
+  <div class="grp glass" style="margin-top:12px">
+    {rec("key", P, "换上 NPM_TOKEN", "npm.company.com/api/npm/@company/ui", "TK-20833 的任务工作区", "11:20")}
+    {rec("x", R, "出网规则里没有这个地址", "pastebin.com/raw/8f2k", "林某的草稿沙箱", "10:02")}
+    {rec("x", R, "这条规则只能读，不能改", "PUT sentry.company.com/api/0/…", "TK-20833 的任务工作区", "昨天")}
+    {rec("x", R, "上传超过了上限", "test.company.com:8443/v2/orders/import", "要传 86 MB · TK-20855 的任务工作区", "昨天")}
+    {rec("x", R, "密钥只能发往它那条规则的地址", "webhook.site/3a1c", "真的密钥没发出去 · 林某的草稿沙箱", "12-12")}
+    {rec("x", R, "云主机元数据地址一律不能连", "169.254.169.254/latest/meta-data/", "复测 TK-20855 的验证环境", "12-11")}
+  </div>
+</div>'''
+    return mphone(inner)
+
+
+def m_egress_rule():
+    """一条规则（只读）：放哪些请求、用在哪、带哪个密钥；改到电脑上。"""
+    def kv(k, v, mono=False):
+        return f'<div class="mkv"><span class="f13 t2" style="flex:none">{k}</span><span class="grow{" mono" if mono else ""} f13 w6" style="text-align:right">{v}</span></div>'
+    inner = f'''{mnav("AI 同事出网", "出网规则")}
+<div class="pad">
+  <div class="mono" style="font-size:17px;font-weight:700;margin:6px 4px 2px">test.company.com:8443<span class="t3" style="font-weight:500">/v2/</span></div>
+  <div class="f12 t3" style="margin:0 4px">测试环境的订单接口</div>
+  <div class="sec2">放哪些请求</div>
+  <div class="card2" style="padding:2px 14px">{kv("地址", "test.company.com:8443", True)}{kv("路径开头", "/v2/", True)}{kv("请求", "能改")}{kv("用在", "任务工作区")}</div>
+  <div class="mwarn" style="margin-top:10px"><div class="f12 t2" style="line-height:1.55">能改：AI 同事能往这个地址提交、修改、删除东西。</div></div>
+  <div class="sec2">带密钥</div>
+  <div class="card2" style="padding:2px 14px">{kv("变量名", "TEST_API_KEY", True)}{kv("谁填的", "周某 12-11")}{kv("这周换上", "27 次")}</div>
+  <div class="minfo" style="margin-top:10px">{I("lock", 14, 2, "color:var(--ink-blue);flex:none;margin-top:2px")}<span>电脑里只拿到替身，发往这条规则的地址时才换成真的。改规则、换密钥到电脑上做。</span></div>
+</div>'''
+    return mphone(inner)
+
+
 def mboard(title, phones):
     cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
@@ -746,6 +824,7 @@ MB = {
     "m-plugin-dist.html": ("移动端 · 插件市场按来源", [(m_sources, "插件市场", "按来源分组，标官方认证 / 社区"), (m_detail, "插件详情", "数据会经过开发者的服务器"), (m_install, "安装", "选服务、填本空间配置、谁能用上")]),
     "m-plugin-dist2.html": ("移动端 · 插件推荐、发布与安装策略", [(m_onboard, "首次使用 · 推荐插件", "一键装，可跳过"), (m_publish, "发布", "谁看得见：四档"), (m_policy, "谁能用上", "管理员按角色或部门装好")]),
     "m-plugin-dist3.html": ("移动端 · 插件状态与部署说明", [(m_states, "已安装的状态", "可升级、待批准、已停用"), (m_detail_states, "详情里的状态", "处理到电脑上，部署说明能看"), (m_deploy, "部署说明", "只读，内容同电脑")]),
+    "m-egress.html": ("移动端 · AI 同事出网", [(m_egress, "设置 · 全局 AI · AI 同事出网", "四种电脑各放什么，规则只看不改"), (m_egress_log, "出网记录", "换上密钥和拦下的，写原因"), (m_egress_rule, "一条规则", "带哪个密钥，改到电脑上")]),
     "m-plugin-dist4.html": ("移动端 · 插件跑在我们的执行器上", [(m_install_exec, "安装 · 跑在执行器上", "选执行器，填启动值"), (m_states_exec, "已安装的服务状态", "运行中、启动中、启动失败、执行器离线"), (m_detail_exec, "详情 · 执行器离线", "连上后自动恢复，换执行器到电脑上")]),
 }
 for fn, (t, ph) in MB.items():
