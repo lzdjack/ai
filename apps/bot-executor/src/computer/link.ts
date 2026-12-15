@@ -31,6 +31,8 @@ export function connectComputer(o: {
   version: string;
   isolation: ComputerHello['isolation'];
   onState?: (s: 'online' | 'offline') => void;
+  /** each welcome: what the gateway says about the sandbox's egress (AC5-4c) */
+  onWelcome?: (w: ComputerWelcome) => void;
 }): ComputerLink {
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -99,6 +101,7 @@ export function connectComputer(o: {
       }
       if (frame.type === 'welcome') {
         attempt = 0;
+        o.onWelcome?.(frame);
         o.onState?.('online');
         // sign again halfway to the deadline, so a slow moment does not cost the connection
         const every = Math.max(1_000, (frame.refresh_before - Date.now()) / 2);

@@ -3,9 +3,12 @@
 // 自己的身份；A 空间的人和调用碰不到 B 空间的电脑；执行器中途被杀、重启连回来，跑着的命令还在，同一个调用
 // 再来一次不会起第二个进程；电脑被移除，执行器立刻被断开、不再重连。浏览器、看画面和接手（AC5-4）：AI 在电脑的
 // 浏览器里开网页、看、操作；主人看得到画面，接手时 AI 的工具停在那一步，交还后等着的操作不照原样做、让 AI 先重看。
+// 隔离工作区出网（AC5-4c）：命令和浏览器只能经执行器的本机出口、网关到出口代理，照个人电脑的出网规则放行或拦下，
+// 带密钥的规则在请求里换成真值，出网记录记成个人电脑；直连、连本机别的套接字都不通。
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { ComputerDeviceCode, ComputerList, ComputerView } from '@cloudcraft/core-protocol';
@@ -17,7 +20,10 @@ import type { AiSessionLease } from '../src/ai/sessions.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { updateAiEgress } from '../src/service/ai-egress-service.ts';
 import { computerTarget } from '../src/service/computer-service.ts';
+import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.ts';
+import { egressCa } from '../src/service/egress-tls.ts';
 import { relayFrame } from '../src/service/runner-relay.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -44,8 +50,13 @@ let B: Space;
 let server: ReturnType<typeof buildApp>;
 let base = '';
 const { settings } = testAccounts();
+const sources = testSources();
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-computer-')));
 const children: ChildProcess[] = [];
+let proxy: EgressProxy;
+/** 本机的网页：出网规则放了它，AI 开它、命令连它 */
+let site: http.Server;
+let siteUrl = '';
 
 async function api(s: Space, method: string, url: string, as: Space = s) {
   const r = await server.inject({
@@ -196,11 +207,46 @@ beforeAll(async () => {
   await su.connect();
   A = await seedSpace(db, 'computer-a');
   B = await seedSpace(db, 'computer-b');
+  site = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (req.url === '/echo') return res.end(`auth=${req.headers.authorization ?? ''}`);
+    res.end(
+      '<title>测试页</title><input id="q" aria-label="搜索" autofocus>' +
+        '<button onclick="document.title=\'点过了\'">提交</button>',
+    );
+  });
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+  const sitePort = (site.address() as net.AddressInfo).port;
+  siteUrl = `http://127.0.0.1:${sitePort}/`;
+  // 个人电脑连本机要写规则：放这个网页，带一个密钥（执行器连上时拿到占位符）
+  await updateAiEgress(db, sources.masterKey, A.userId, A.workspaceId, {
+    rev: 0,
+    upload_limit_mb: 1,
+    rules: [
+      {
+        host: `127.0.0.1:${sitePort}`,
+        path_prefix: '/',
+        write: true,
+        kinds: ['personal'],
+        secret_env: 'SITE_TOKEN',
+        secret_value: 'real-site-token',
+        note: '',
+      },
+    ],
+  });
+  proxy = await startEgressProxy({
+    db,
+    masterKey: sources.masterKey,
+    ca: await egressCa(sources.masterKey),
+    settings: { host: '127.0.0.1', port: 0, extraCaPem: undefined },
+    onError: (e) => console.error('egress', e),
+  });
   server = buildApp({
     db,
     runner: { leaseSeconds: 60, pollMs: 100 },
     accounts: settings,
-    sources: testSources(),
+    sources,
+    egress: { host: '127.0.0.1', port: proxy.port },
   });
   base = await server.listen({ port: 0, host: '127.0.0.1' });
   a = await connect(A, 'a');
@@ -221,6 +267,8 @@ afterAll(async () => {
       }
   }
   await server?.close();
+  await proxy?.close();
+  site?.close();
   await su?.end();
   await db?.close();
   await t?.drop();
@@ -398,16 +446,9 @@ describe('成员自己的电脑', () => {
   it.skipIf(!HAS_BROWSER)(
     '浏览器：AI 开网页、看、操作；主人看画面、接手时 AI 停下，交还后 AI 先重看再接着做',
     async () => {
-      const site = http.createServer((_req, res) => {
-        res.setHeader('content-type', 'text/html; charset=utf-8');
-        res.end(
-          '<title>测试页</title><input id="q" aria-label="搜索" autofocus>' +
-            '<button onclick="document.title=\'点过了\'">提交</button>',
-        );
-      });
-      await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
-      const url = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
-      try {
+      // 隔离工作区里浏览器也只经出口：这个网页是出网规则放了的
+      const url = siteUrl;
+      {
         const env = (await stateOf(A))!.id;
         // 没开过浏览器：看画面只有状态
         const blank = (await api(A, 'GET', `/${env}/view`)).body as unknown as ComputerView;
@@ -456,11 +497,74 @@ describe('成员自己的电脑', () => {
         expect(text(await useA('computer_browser_act', { ref: ref2, action: 'click' }))).toContain(
           '点过了',
         );
-      } finally {
-        site.close();
       }
     },
     90_000,
+  );
+
+  it.skipIf(!SANDBOX)(
+    '隔离工作区出网照 AI 同事出网的规则走：经出口按规则放行、密钥换成真值；没写规则的、直连的都被拦，记成个人电脑',
+    async () => {
+      const env = (await stateOf(A))!.id;
+      const echo = `${siteUrl}echo`;
+      // 经出口：规则放了这个网页，占位符在请求里换成真值
+      const via = text(
+        await useA('computer_run', {
+          command: `test -s "$SSL_CERT_FILE" && echo ca-ok; curl -s -m 10 -H "authorization: Bearer $SITE_TOKEN" ${echo}`,
+        }),
+      );
+      expect(via).toContain('ca-ok');
+      expect(via).toContain('auth=Bearer real-site-token');
+      // 命令里只看得到占位符
+      expect(text(await useA('computer_run', { command: 'echo "$SITE_TOKEN"' }))).not.toContain(
+        'real-site-token',
+      );
+      // 同一台机器上没写规则的端口：出口代理拦下
+      const other = net.createServer().listen(0, '127.0.0.1');
+      await new Promise((r) => other.once('listening', r));
+      const otherPort = (other.address() as net.AddressInfo).port;
+      const blocked = text(
+        await useA('computer_run', {
+          command: `curl -s -m 10 -o /dev/null -w 'status=%{http_code}' http://127.0.0.1:${otherPort}/`,
+        }),
+      );
+      expect(blocked).toContain('status=403');
+      other.close();
+      // 不经代理直连：沙箱不放
+      const direct = text(
+        await useA('computer_run', {
+          command: `curl -s -m 5 --noproxy '*' ${echo} || echo direct-failed`,
+        }),
+      );
+      expect(direct).toContain('direct-failed');
+      expect(direct).not.toContain('auth=');
+      // 本机别的套接字（比如 Docker 的）也连不上
+      const sock = path.join(tmp, 'other.sock');
+      const unix = http.createServer((_q, r) => r.end('unix-reached')).listen(sock);
+      await new Promise((r) => unix.once('listening', r));
+      const viaSock = text(
+        await useA('computer_run', {
+          command: `curl -s -m 5 --unix-socket ${sock} http://x/ || echo sock-failed`,
+        }),
+      );
+      expect(viaSock).toContain('sock-failed');
+      expect(viaSock).not.toContain('unix-reached');
+      unix.close();
+
+      const rows = await until('egress records', async () => {
+        const r = await su.query<{ computer_kind: string; outcome: string; host: string }>(
+          'select computer_kind, outcome, host from ai_egress_events where env_id = $1',
+          [env],
+        );
+        return r.rows.some((x) => x.outcome === 'blocked') &&
+          r.rows.some((x) => x.outcome !== 'blocked')
+          ? r.rows
+          : null;
+      });
+      expect(new Set(rows.map((x) => x.computer_kind))).toEqual(new Set(['personal']));
+      expect(rows.some((x) => x.host === '127.0.0.1' && x.outcome !== 'blocked')).toBe(true);
+    },
+    60_000,
   );
 
   it('移除电脑：执行器立刻被断开、不再重连', async () => {

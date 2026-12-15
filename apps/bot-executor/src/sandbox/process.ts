@@ -173,7 +173,11 @@ export function seatbeltProfile(o: {
   if (o.writable.length) rules.push(`(allow file-write* ${subpaths(o.writable)})`);
   if (o.readonly.length) rules.push(`(deny file-write* ${subpaths(o.readonly)})`);
   if (o.network !== 'bridge') {
-    rules.push('(deny network-outbound)', '(allow network-outbound (remote unix-socket))');
+    // of the local sockets only name lookups: any other (Docker's above all) is a way round the network rules
+    rules.push(
+      '(deny network-outbound)',
+      '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+    );
     const port = /^localhost:(\d+)$/.exec(o.network)?.[1];
     if (port) rules.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
   }

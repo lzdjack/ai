@@ -2,11 +2,15 @@
 // 要先 pnpm dev:up 和 pnpm dev（cc-app、页面、模拟服务都在跑）。不跑 AI 回合，不调模型。
 //   1. 新注册一个账号，起客户端（独立的用户目录）登录，选「使用这台电脑」进工作台
 //   2. AI 同事右栏「我的电脑」：还没有电脑，底部一行「也可以让 AI 用这台电脑 · 登记本机」
-//   3. 点「登记本机」：弹窗两种用法，默认隔离的工作区（macOS）；「直接用这台电脑」空间没打开，不能选
+//   3. 点「登记本机」：弹窗两种用法，默认隔离的工作区（macOS），出网照「AI 同事出网」的规则走；
+//      「直接用这台电脑」空间没打开，不能选
 //   4. 点「登记本机」：一步连上（不用终端、不复制码），服务端多一台 local-host 电脑，隔离程度对得上
+//   4b. 隔离工作区出网（AC5-4c）：经执行器的本机出口连本机的服务被出口代理拦下（个人电脑连本机要写规则），
+//       「全局 AI」的出网记录里看得到这台电脑，记成个人电脑；不经出口直连在沙箱里不通
 //   5. 管理员打开「直接用这台电脑」，在「设置」里换成直接用、保存：执行器重连，服务端看到 host
 //   6. 「移除本机」：服务端那台电脑没了，这台电脑上的身份被删掉，卡片回到登记前
 // 窗口截图（亮色、暗色）放在 ~/.cloudcraft-dev/qa/AC5-4b/。
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -131,6 +135,33 @@ const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
 let app: ElectronApplication | null = null;
 let page: Page | null = null;
 
+/** the executor the client started (a child of Electron's main process) and the loopback port it opened for the sandbox */
+function egressOutlet(electronPid: number): number {
+  const kids = (pid: number): number[] => {
+    const out = (() => {
+      try {
+        return execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' });
+      } catch {
+        return '';
+      }
+    })();
+    const ids = out.split('\n').filter(Boolean).map(Number);
+    return ids.flatMap((k) => [k, ...kids(k)]);
+  };
+  for (const pid of kids(electronPid)) {
+    const cmd = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+    if (!cmd.includes('computer/main.ts')) continue;
+    const lsof = execFileSync(
+      'lsof',
+      ['-nP', '-a', '-p', String(pid), '-iTCP@127.0.0.1', '-sTCP:LISTEN'],
+      { encoding: 'utf8' },
+    );
+    const port = /127\.0\.0\.1:(\d+) \(LISTEN\)/.exec(lsof)?.[1];
+    if (port) return Number(port);
+  }
+  return fail('没找到执行器给隔离区开的本机出口');
+}
+
 const shot = async (page: Page, name: string) => {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -179,6 +210,7 @@ try {
   if (!(await hostOpt.isDisabled())) fail('空间没打开时「直接用这台电脑」还能选');
   if (SANDBOX && (await sandboxOpt.getAttribute('aria-pressed')) !== 'true')
     fail('默认没选隔离的工作区');
+  await sandboxOpt.getByText('出网照「AI 同事出网」的规则走').waitFor({ timeout: 5_000 });
   await shot(page, '2-登记弹窗');
   ok.push(
     `✓ 弹窗：默认${SANDBOX ? '隔离的工作区' : '（这台不是 Mac，不能隔离）'}；「直接用这台电脑」空间没打开，不能选`,
@@ -204,6 +236,67 @@ try {
   await shot(page, '3-本机在线');
   ok.push(
     `✓ 点「登记本机」${((Date.now() - t0) / 1000).toFixed(1)}s 连上；服务端：本机、隔离的工作区、在线`,
+  );
+
+  // ---------- 4b. the sandbox goes out only under the AI network rules ----------
+  const outlet = egressOutlet(app!.process().pid!);
+  const target = `http://127.0.0.1:${c.CC_APP_PORT}/healthz`;
+  const via = execFileSync(
+    'curl',
+    [
+      '-s',
+      '-m',
+      '10',
+      '-o',
+      '/dev/null',
+      '-w',
+      '%{http_code}',
+      '-x',
+      `http://127.0.0.1:${outlet}`,
+      target,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (via !== '403') fail(`经本机出口连本机服务应被拦下（403），看到 ${via}`);
+  const direct = execFileSync(
+    'sandbox-exec',
+    [
+      '-p',
+      `(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:${outlet}"))`,
+      'sh',
+      '-c',
+      `curl -s -m 5 --noproxy '*' ${target} || echo direct-failed`,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (!direct.includes('direct-failed')) fail(`沙箱里直连居然通了：${direct}`);
+  const evs = await waitFor(
+    '出网记录里的本机',
+    async () => {
+      const r = (await call('GET', `${ws}/ai-egress/events`)) as {
+        items: {
+          computer_kind: string;
+          computer_owner: string | null;
+          host: string;
+          outcome: string;
+        }[];
+      };
+      return r.items.filter((e) => e.host === '127.0.0.1' && e.outcome === 'blocked');
+    },
+    20_000,
+  );
+  if (evs[0]!.computer_kind !== 'personal' || !evs[0]!.computer_owner)
+    fail(`出网记录应记成个人电脑、带主人，看到 ${JSON.stringify(evs[0])}`);
+  await page.getByRole('button', { name: '全局 AI' }).click();
+  await page.getByText('最近出网记录').waitFor({ timeout: 20_000 });
+  await page.locator('.aig-all').last().click();
+  await page.getByText('登记本机验收').first().waitFor({ timeout: 20_000 });
+  await shot(page, '3b-出网记录');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '对话' }).click();
+  await card.waitFor({ timeout: 20_000 });
+  ok.push(
+    `✓ 隔离工作区出网：经本机出口（${outlet}）连本机服务被拦下，出网记录记成个人电脑、${evs[0]!.computer_owner}；沙箱里直连不通`,
   );
 
   // ---------- 5. the admin opens 直接用这台电脑, the member switches ----------

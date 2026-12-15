@@ -28,6 +28,8 @@ import {
   setTaskComputer,
   wantComputer,
 } from '../repo/computer-repo.ts';
+import { aiSettings } from '../db/schema/index.ts';
+import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
@@ -338,4 +340,35 @@ export async function useComputer(
     if (state === 'queued') await tx.execute(sql`select pg_notify(${COMPUTER_WANTED}, ${envId})`);
     return state;
   });
+}
+
+/**
+ * 成员登记的本机出网的身份（AC5-4c）：出口代理认的令牌（按个人电脑的规则判、记在电脑主人名下）和带密钥规则的
+ * 占位符。不是成员登记的本机（服务端电脑经中继出网）、认不出、没有主人都是 null
+ */
+export async function deviceEgress(
+  db: Db,
+  masterKey: Buffer,
+  envId: string,
+  fpr: string,
+): Promise<{ token: string; placeholders: Record<string, string> } | null> {
+  try {
+    return await withComputerTx(db, envId, fpr, async (tx, at) => {
+      const env = await computerById(tx, envId);
+      if (env?.kind !== 'device' || !at.ownerUserId) return null;
+      const [row] = await tx.select({ egress: aiSettings.egress }).from(aiSettings);
+      return {
+        token: egressRelayToken(masterKey, {
+          ws: at.workspaceId,
+          u: at.ownerUserId,
+          env: envId,
+          kind: 'device',
+        }),
+        placeholders: egressPlaceholders(masterKey, envId, 'device', row?.egress ?? null),
+      };
+    });
+  } catch (e) {
+    if (e instanceof ApiFailure) return null;
+    throw e;
+  }
 }
