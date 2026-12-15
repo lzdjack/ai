@@ -368,6 +368,76 @@ describe('设置 → 执行器连的地址', () => {
         .status,
     ).toBe(403);
   });
+
+  it('检查能否打开：入口只发网站证书和中间证书、不发根证书时，按中间证书核对也打得开', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-rc-'));
+    const f = (n: string) => path.join(dir, n);
+    const ssl = (...a: string[]) => execFileSync('openssl', a, { stdio: 'ignore' });
+    fs.writeFileSync(
+      f('ca.ext'),
+      'basicConstraints=critical,CA:true\nkeyUsage=keyCertSign,cRLSign\n',
+    );
+    fs.writeFileSync(f('leaf.ext'), 'subjectAltName=IP:127.0.0.1\n');
+    ssl(
+      ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=root'],
+      ...['-keyout', f('root.key'), '-out', f('root.pem')],
+    );
+    for (const [name, issuer, ext] of [
+      ['mid', 'root', 'ca.ext'],
+      ['leaf', 'mid', 'leaf.ext'],
+    ] as const) {
+      ssl(
+        ...[
+          'req',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-subj',
+          `/CN=${name === 'leaf' ? '127.0.0.1' : name}`,
+        ],
+        ...['-keyout', f(`${name}.key`), '-out', f(`${name}.csr`)],
+      );
+      ssl(
+        ...['x509', '-req', '-in', f(`${name}.csr`), '-days', '1', '-CA', f(`${issuer}.pem`)],
+        ...[
+          '-CAkey',
+          f(`${issuer}.key`),
+          '-CAcreateserial',
+          '-extfile',
+          f(ext),
+          '-out',
+          f(`${name}.pem`),
+        ],
+      );
+    }
+    const leaf = fs.readFileSync(f('leaf.pem'));
+    const mid = fs.readFileSync(f('mid.pem'));
+    const site = https.createServer(
+      { key: fs.readFileSync(f('leaf.key')), cert: Buffer.concat([leaf, mid]) },
+      (req, res) => {
+        res.statusCode = req.url === '/runner/install.sh' ? 200 : 404;
+        res.end('#!/bin/sh');
+      },
+    );
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    const url = `https://127.0.0.1:${(site.address() as AddressInfo).port}`;
+    try {
+      const ok = await call<RunnerConnectCheck>('POST', `${ws()}/runners/connect/check`, {
+        body: { url },
+      });
+      expect(ok.body).toMatchObject({
+        reachable: true,
+        error: null,
+        self_signed: {
+          ca_sha256: new crypto.X509Certificate(mid).fingerprint256,
+          leaf_sha256: new crypto.X509Certificate(leaf).fingerprint256,
+        },
+      });
+    } finally {
+      site.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('设置 → 全局 AI', () => {
