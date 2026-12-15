@@ -4,6 +4,7 @@
 // treat them alike.
 import { Type, type Static } from 'typebox';
 import type { PluginActionField } from './capabilities.ts';
+import { EgressHost } from './api-ai-egress.ts';
 import { HostScopeSchema } from './host-api.ts';
 import { APP_SLOTS } from './plugin-apps.ts';
 
@@ -164,6 +165,11 @@ export const McpDeploy = Type.Object(
       { maxItems: 30 },
     ),
     notes: Type.Optional(Type.String({ maxLength: 2000 })),
+    /**
+     * the hosts the service connects to (`host` or `host:port`; without a port, 443 and 80). Run on an
+     * executor (M3t) it reaches these and nothing else (AC4d-3b); none: no network at all.
+     */
+    hosts: Type.Optional(Type.Array(EgressHost, { maxItems: 30 })),
   },
   { additionalProperties: false },
 );

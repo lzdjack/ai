@@ -20,7 +20,7 @@ type ExecutorPlugin = NonNullable<ModuleService['executor']>;
 export const pluginRevision = (
   moduleId: string,
   version: string,
-  deploy: { run: string; port: number },
+  deploy: { run: string; port: number; hosts: string[] },
   secret: { id: string; keyEpoch: number } | null,
 ) =>
   crypto

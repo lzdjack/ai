@@ -7,12 +7,24 @@
 // (sealed.ts), and an answer that carries a credential goes back sealed to it.
 // Nothing listens anywhere but 127.0.0.1: the platform reaches the service only through the tunnel.
 //
-// A service runs as a process of the executor's user with a clean environment: PATH, its own HOME and
-// the variables of its notes, PORT among them; an image runs in Docker with its port published on
-// loopback only. A service that exits or never answers on its port is failed, and started again later.
+// Each service is kept apart from the executor and from the other services (06 §16.13, AC4d-3b): it
+// cannot read the executor's keys, and reaches only the hosts its notes declare, through its own
+// egress (plugin-egress.ts).
+// - In a container — always for an image, and for an npm package or executable where the executor's
+//   steps run in containers (npx and the executable in the code image): on its own --internal
+//   network, whose only other member is a relay (infra/sandbox/egress-relay.mjs) that forwards its
+//   proxy port to its egress and publishes its service port on this machine's loopback.
+// - Under macOS sandbox-exec where the executor's steps do (process_sandboxed): the user's keys, the
+//   executor's identity and the other services' homes unreadable, writes only in its own home, and
+//   network out to its egress's port only.
+// - An executor that isolates nothing (process without sandbox-exec) starts no npm package or
+//   executable: it fails, saying so.
+// Its environment is clean: the variables of its notes, PORT among them, and the proxy variables. A
+// service that exits or never answers on its port is failed, and started again later.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -22,9 +34,13 @@ import {
   SEAL_ANSWER,
   deployRunOf,
   hasSealed,
+  type IsolationTier,
   type RunnerPluginSpec,
   type RunnerPluginState,
 } from '@cloudcraft/core-protocol';
+import { ensureSandboxImage } from '../sandbox/docker.ts';
+import { HOME_SECRETS, seatbeltProfile } from '../sandbox/process.ts';
+import { pluginEgress, type PluginEgress } from './plugin-egress.ts';
 import type { SealedOpener } from './sealed.ts';
 import type { PluginCall, PluginReply } from './tunnel.ts';
 
@@ -37,6 +53,14 @@ const FILE_LIMIT = 512 * 1024 * 1024;
 /** a failed service is started again after this, doubling up to RETRY_MAX_MS */
 const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
+/** the relay's port for the service's proxy, on its internal network (another when the service has it) */
+const PROXY_PORT = 3128;
+/** the relay's name on a service's internal network */
+const RELAY = 'cc-relay';
+/** the service's name on its internal network */
+const SERVICE = 'cc-plugin';
+/** npm's own registry, which npx downloads from unless the executor names another */
+const NPM_REGISTRY = 'https://registry.npmjs.org/';
 
 type Deploy = NonNullable<RunnerPluginSpec['deploy']>;
 
@@ -49,8 +73,9 @@ interface Running {
   state: RunnerPluginState['state'];
   error?: string;
   child: ChildProcess | null;
-  /** the container of an image */
-  container: string | null;
+  /** its container, the relay's and their network */
+  docker: { container: string; relay: string; network: string } | null;
+  egress: PluginEgress | null;
   /** set once it is to stop: an exit after that is not a failure */
   stopping: boolean;
   retryAt: number;
@@ -67,6 +92,14 @@ export interface PluginHostOptions {
   runnerId: string;
   /** npm registry for npx; default npm's own */
   registry?: string;
+  /** how the executor's steps are isolated: a service is kept apart at least as well */
+  isolation: IsolationTier;
+  /** infra/sandbox: the code image's Dockerfile and egress-relay.mjs */
+  contextDir: string;
+  /** under sandbox-exec: what a service must not read besides the user's keys (the executor's identity, …) */
+  denyRead: string[];
+  /** under sandbox-exec: directories shared on this machine, read by a service only where they are its own */
+  shared: string[];
   log: (m: string) => void;
 }
 
@@ -97,7 +130,15 @@ export function pluginHost(o: PluginHostOptions) {
       const child = r.child;
       r.child = null;
       // the container first: its process may not heed a signal passed on by the docker client
-      if (r.container) await docker(['rm', '-f', r.container]).catch(() => {});
+      const d = r.docker;
+      r.docker = null;
+      if (d) {
+        await docker(['rm', '-f', d.container, d.relay]).catch(() => {});
+        await docker(['network', 'rm', d.network]).catch(() => {});
+      }
+      const egress = r.egress;
+      r.egress = null;
+      await egress?.close();
       if (child && child.exitCode === null && child.signalCode === null) {
         const exited = new Promise((done) => child.once('exit', done));
         child.kill('SIGTERM');
@@ -113,52 +154,25 @@ export function pluginHost(o: PluginHostOptions) {
   async function start(r: Running) {
     const home = path.join(o.dir, tagOf(r.moduleId));
     fs.mkdirSync(path.join(home, 'home'), { recursive: true });
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH,
-      HOME: path.join(home, 'home'),
-      LANG: 'C.UTF-8',
-      PORT: String(r.deploy.port),
-      ...r.values,
-    };
-    if (!(await portFree(r.deploy.port))) throw new Error(`port ${r.deploy.port} is in use`);
     const kind = deployRunOf(r.deploy.run);
-    let child: ChildProcess;
-    if (kind === 'image') {
-      r.container = tagOf(r.moduleId);
-      await docker(['rm', '-f', r.container]).catch(() => {});
-      // fetched before the wait for its port starts: a large image may take longer than that
-      await docker(['image', 'inspect', r.deploy.run]).catch(() => docker(['pull', r.deploy.run]));
-      // values by name only: the docker client hands them over from its own environment, never in argv
-      child = spawn(
-        'docker',
-        [
-          'run',
-          '--rm',
-          '--init',
-          '--name',
-          r.container,
-          '--label',
-          `cloudcraft.runner=${o.runnerId}`,
-          '-p',
-          `127.0.0.1:${r.deploy.port}:${r.deploy.port}`,
-          ...Object.keys(env)
-            .filter((k) => k !== 'PATH' && k !== 'HOME')
-            .flatMap((k) => ['-e', k]),
-          r.deploy.run,
-        ],
-        { env: { ...process.env, ...env, PATH: process.env.PATH, HOME: process.env.HOME } },
+    const contained = kind === 'image' || o.isolation === 'container';
+    if (!contained && o.isolation !== 'process_sandboxed')
+      throw new Error(
+        'this executor isolates nothing (no containers, no sandbox-exec): it starts no plugin service but an image',
       );
-    } else if (kind === 'npm') {
-      const pkg = r.deploy.run.replace(/^npm:/, '');
-      child = spawn('npx', ['--yes', pkg], {
-        cwd: home,
-        env: { ...env, ...(o.registry ? { npm_config_registry: o.registry } : {}) },
-      });
-    } else {
-      const file = path.join(home, `service-${r.revision}`);
-      if (!fs.existsSync(file)) await download(r.deploy.run, file);
-      child = spawn(file, [], { cwd: home, env });
-    }
+    if (!(await portFree(r.deploy.port))) throw new Error(`port ${r.deploy.port} is in use`);
+    const registry = o.registry ?? NPM_REGISTRY;
+    r.egress = await pluginEgress({
+      name: r.moduleId,
+      hosts: r.deploy.hosts,
+      whileStarting: kind === 'npm' ? [hostOf(registry)] : [],
+      log: o.log,
+    });
+    const file = path.join(home, `service-${r.revision}`);
+    if (kind === 'file' && !fs.existsSync(file)) await download(r.deploy.run, file);
+    const child = contained
+      ? await inContainer(r, kind, file, registry, r.egress.port)
+      : sandboxed(r, kind, home, file, registry, r.egress.port);
     r.child = child;
     const keep = (b: Buffer) => (r.tail = (r.tail + b.toString()).slice(-2000));
     child.stdout?.on('data', keep);
@@ -169,6 +183,7 @@ export function pluginHost(o: PluginHostOptions) {
     while (r.child === child && !r.stopping) {
       if (await answers(r.deploy.port)) {
         r.state = 'running';
+        r.egress?.started();
         r.failures = 0;
         delete r.error;
         o.log(`plugin ${r.moduleId}: running on 127.0.0.1:${r.deploy.port}`);
@@ -177,6 +192,151 @@ export function pluginHost(o: PluginHostOptions) {
       if (Date.now() > end) return fail(r, 'never answered on its port');
       await new Promise((done) => setTimeout(done, 500));
     }
+  }
+
+  /** the variables that send a service's traffic to its proxy */
+  const proxied = (proxy: string): Record<string, string> => ({
+    HTTP_PROXY: proxy,
+    HTTPS_PROXY: proxy,
+    http_proxy: proxy,
+    https_proxy: proxy,
+    npm_config_proxy: proxy,
+    npm_config_https_proxy: proxy,
+    NODE_USE_ENV_PROXY: '1',
+  });
+
+  /** On its own --internal network; the relay publishes its port on loopback and forwards its proxy. */
+  async function inContainer(
+    r: Running,
+    kind: 'npm' | 'file' | 'image',
+    file: string,
+    registry: string,
+    egressPort: number,
+  ): Promise<ChildProcess> {
+    const tag = tagOf(r.moduleId);
+    const d = {
+      container: tag,
+      relay: `${tag.slice(0, 57)}-relay`,
+      network: `${tag.slice(0, 59)}-net`,
+    };
+    const label = `cloudcraft.runner=${o.runnerId}`;
+    const port = r.deploy.port;
+    const proxyPort = port === PROXY_PORT ? PROXY_PORT + 1 : PROXY_PORT;
+    await docker(['rm', '-f', d.container, d.relay]).catch(() => {});
+    await docker(['network', 'rm', d.network]).catch(() => {});
+    r.docker = d;
+    const code = ensureSandboxImage(o.contextDir).tag;
+    // fetched before the wait for its port starts: a large image may take longer than that
+    if (kind === 'image')
+      await docker(['image', 'inspect', r.deploy.run]).catch(() => docker(['pull', r.deploy.run]));
+    await docker(['network', 'create', '--internal', '--label', label, d.network]);
+    await docker([
+      'run',
+      '-d',
+      '--rm',
+      '--init',
+      '--name',
+      d.relay,
+      '--network=bridge',
+      '--add-host=host.docker.internal:host-gateway',
+      '-p',
+      `127.0.0.1:${port}:${port}`,
+      '--label',
+      label,
+      '--user=1000:1000',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '--read-only',
+      '--memory=128m',
+      '--pids-limit=64',
+      `--volume=${path.join(o.contextDir, 'egress-relay.mjs')}:/relay.mjs:ro`,
+      '--env',
+      `RELAY_FORWARDS=${proxyPort}=host.docker.internal:${egressPort},${port}=${SERVICE}:${port}`,
+      code,
+      'node',
+      '/relay.mjs',
+    ]);
+    await docker(['network', 'connect', '--alias', RELAY, d.network, d.relay]);
+    const env: Record<string, string> = {
+      PORT: String(port),
+      ...r.values,
+      ...proxied(`http://${RELAY}:${proxyPort}`),
+      ...(kind === 'npm' ? { npm_config_registry: registry } : {}),
+    };
+    const own =
+      kind === 'image'
+        ? // the author's image, as it is built to run; only raw sockets are taken away
+          ['--cap-drop=NET_RAW']
+        : [
+            '--user=1000:1000',
+            '--cap-drop=ALL',
+            '--read-only',
+            '--tmpfs=/tmp',
+            '--tmpfs=/home/node:uid=1000,gid=1000',
+            '--workdir=/home/node',
+            '--env',
+            'HOME=/home/node',
+            ...(kind === 'file' ? [`--volume=${file}:/plugin/service:ro`] : []),
+          ];
+    const command =
+      kind === 'image'
+        ? [r.deploy.run]
+        : kind === 'npm'
+          ? [code, 'npx', '--yes', r.deploy.run.replace(/^npm:/, '')]
+          : [code, '/plugin/service'];
+    // values by name only: the docker client hands them over from its own environment, never in argv
+    return spawn(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--init',
+        '--name',
+        d.container,
+        `--network=${d.network}`,
+        '--network-alias',
+        SERVICE,
+        '--label',
+        label,
+        '--security-opt=no-new-privileges',
+        ...own,
+        ...Object.keys(env).flatMap((k) => ['-e', k]),
+        ...command,
+      ],
+      { env: { ...process.env, ...env } },
+    );
+  }
+
+  /** A process under sandbox-exec (macOS): its own home only, and out to its proxy only. */
+  function sandboxed(
+    r: Running,
+    kind: 'npm' | 'file' | 'image',
+    home: string,
+    file: string,
+    registry: string,
+    egressPort: number,
+  ): ChildProcess {
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      HOME: path.join(home, 'home'),
+      TMPDIR: path.join(home, 'home'),
+      LANG: 'C.UTF-8',
+      PORT: String(r.deploy.port),
+      ...r.values,
+      ...proxied(`http://127.0.0.1:${egressPort}`),
+      ...(kind === 'npm' ? { npm_config_registry: registry } : {}),
+    };
+    const profile = seatbeltProfile({
+      denyRead: [...HOME_SECRETS.map((x) => path.join(os.homedir(), x)), ...o.denyRead],
+      // the other services' homes too
+      shared: [...o.shared, o.dir],
+      own: [home],
+      writable: [home],
+      readonly: [],
+      network: `localhost:${egressPort}`,
+    });
+    const argv = kind === 'npm' ? ['npx', '--yes', r.deploy.run.replace(/^npm:/, '')] : [file];
+    return spawn('sandbox-exec', ['-p', profile, ...argv], { cwd: home, env });
   }
 
   /** Starts it in place of `before`, which lets go of its port first; listed as starting at once. */
@@ -194,7 +354,8 @@ export function pluginHost(o: PluginHostOptions) {
       values,
       state: 'starting',
       child: null,
-      container: null,
+      docker: null,
+      egress: null,
       stopping: false,
       retryAt: 0,
       failures: running.get(moduleId)?.failures ?? 0,
@@ -425,6 +586,11 @@ const answers = async (port: number) => {
   }
 };
 
+const hostOf = (url: string) => {
+  const u = new URL(url);
+  return u.port ? `${u.hostname}:${u.port}` : u.hostname;
+};
+
 const portFree = (port: number) =>
   new Promise<boolean>((done) => {
     const s = net.createServer();
@@ -465,6 +631,7 @@ async function download(url: string, file: string) {
     size += c.length;
     if (size > FILE_LIMIT) body.destroy(new Error('download: too large'));
   });
-  await pipeline(body, fs.createWriteStream(part, { mode: 0o700 }));
+  // readable by a container's user too; the other services cannot read it (their sandboxes deny o.dir)
+  await pipeline(body, fs.createWriteStream(part, { mode: 0o755 }));
   fs.renameSync(part, file);
 }

@@ -31,10 +31,12 @@ export const AI_EGRESS_RESERVED_ENV = [
 
 export const AI_EGRESS_DEFAULT_UPLOAD_MB = 20;
 
-const Host = Type.String({
+/** a host name or address, lower case, with a port or without (then 443 and 80) */
+export const EgressHost = Type.String({
   pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$',
   maxLength: 260,
 });
+const Host = EgressHost;
 const PathPrefix = Type.String({ pattern: '^/', maxLength: 500 });
 const EnvName = Type.String({ pattern: '^[A-Za-z_][A-Za-z0-9_]*$', maxLength: 64 });
 

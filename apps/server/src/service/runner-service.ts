@@ -343,7 +343,7 @@ async function pluginsToRun(
     const p = pkgs.get(m.moduleId);
     const spec = p?.kind === 'mcp' ? mcpOf(p) : null;
     if (!p || !spec?.deploy?.port) continue;
-    const deploy = { run: spec.deploy.run, port: spec.deploy.port };
+    const deploy = { run: spec.deploy.run, port: spec.deploy.port, hosts: spec.deploy.hosts ?? [] };
     const [secret] = m.secretId
       ? await tx.select().from(secretItems).where(eq(secretItems.id, m.secretId))
       : [];
