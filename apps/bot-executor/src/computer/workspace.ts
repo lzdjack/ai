@@ -26,15 +26,15 @@ import type {
   ProcessSignalParams,
   ProcessStartParams,
   ProcessStartResult,
-} from '@cloudcraft/core-protocol';
+} from '@cloudcraft/core-protocol/computer';
 import { BASE_ENV, HOME_SECRETS, KEEP_ENV, seatbeltProfile } from '../sandbox/process.ts';
 
+// no parameter properties here: in a server computer this runs from source with Node's type stripping
 export class ComputerError extends Error {
-  constructor(
-    readonly code: ComputerErrorCode,
-    message: string,
-  ) {
+  readonly code: ComputerErrorCode;
+  constructor(code: ComputerErrorCode, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
@@ -97,11 +97,19 @@ export interface Workspace {
   prune(): void;
 }
 
+/** where the computer runs things: a member's computer (sandboxed or not) or a server computer */
+export type WorkspaceIsolation = 'sandbox' | 'host' | 'container' | 'gvisor';
+
 export function computerWorkspace(o: {
   root: string;
   /** this computer's own folder: identity, runs, call records */
   dir: string;
-  isolation: 'sandbox' | 'host';
+  isolation: WorkspaceIsolation;
+  /**
+   * a server computer: the executor is root and runs and files are this user's, so a run can neither
+   * read nor change the executor's key and records (§16.8); its HOME stays on the computer's disk
+   */
+  runAs?: { uid: number; gid: number; home: string };
   limits?: ComputerLimits;
 }): Workspace {
   const limits = o.limits ?? COMPUTER_LIMITS;
@@ -111,6 +119,18 @@ export function computerWorkspace(o: {
   fs.mkdirSync(runs, { recursive: true, mode: 0o700 });
   fs.mkdirSync(calls, { recursive: true, mode: 0o700 });
   const denyRead = [...HOME_SECRETS.map((s) => path.join(os.homedir(), s)), o.dir];
+  /** runs started in an earlier life of this computer (a server computer made anew) are not alive */
+  const life = process.env.CC_COMPUTER_LIFE ?? '';
+  const owned = (p: string) => {
+    if (o.runAs) fs.chownSync(p, o.runAs.uid, o.runAs.gid);
+  };
+  // a fresh disk belongs to root; the executor's own folder stays out of the runs' reach
+  if (o.runAs) {
+    fs.chmodSync(o.dir, 0o700);
+    fs.mkdirSync(o.runAs.home, { recursive: true });
+    owned(root);
+    owned(o.runAs.home);
+  }
 
   /** `rel` inside the root, by where it really is (links followed as far as they exist) */
   function resolve(rel: string | undefined): string {
@@ -127,6 +147,14 @@ export function computerWorkspace(o: {
   /** the run's environment, its HOME and temp dir in `runDir`, made in `making` (moved there after) */
   function envOf(runDir: string, making: string): Record<string, string> {
     if (o.isolation === 'host') return { ...(process.env as Record<string, string>) };
+    if (o.runAs)
+      return {
+        ...BASE_ENV,
+        HOME: o.runAs.home,
+        TMPDIR: '/tmp',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_TERMINAL_PROMPT: '0',
+      };
     const home = path.join(runDir, 'home');
     const tmp = path.join(runDir, 'tmp');
     fs.mkdirSync(path.join(making, 'home'));
@@ -167,6 +195,7 @@ export function computerWorkspace(o: {
       cwd,
       env: envOf(runDir, tmp),
       timeout_ms: p.timeout_ms,
+      ...(o.runAs ? { uid: o.runAs.uid, gid: o.runAs.gid } : {}),
     });
     try {
       fs.renameSync(tmp, runDir);
@@ -185,8 +214,10 @@ export function computerWorkspace(o: {
   function exitOf(runDir: string): ProcessReadResult['exited'] {
     const exited = readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json'));
     if (exited) return exited;
-    const pid = readJson<{ pid: number }>(path.join(runDir, 'pid.json'))?.pid;
+    const started = readJson<{ pid: number; life?: string }>(path.join(runDir, 'pid.json'));
+    const pid = (started?.life ?? '') === life ? started?.pid : undefined;
     const lost = { code: null, signal: null, timed_out: false };
+    if (started && !pid) return lost;
     if (!pid) {
       const age = Date.now() - fs.statSync(path.join(runDir, 'spec.json')).mtimeMs;
       return age > 30_000 ? lost : undefined;
@@ -334,9 +365,11 @@ export function computerWorkspace(o: {
     }
     check();
     put(rec, { after: result.sha256 });
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const made = fs.mkdirSync(path.dirname(file), { recursive: true });
+    for (let d = path.dirname(file); made && under(d, made); d = path.dirname(d)) owned(d);
     const tmp = `${file}.cc-tmp`;
     fs.writeFileSync(tmp, next);
+    owned(tmp);
     fs.renameSync(tmp, file);
     put(rec, { after: result.sha256, result });
     return result;

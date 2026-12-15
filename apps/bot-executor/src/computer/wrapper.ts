@@ -12,6 +12,9 @@ interface Spec {
   cwd: string;
   env: Record<string, string>;
   timeout_ms: number;
+  /** in a server computer the executor is root and every run is the ordinary user's */
+  uid?: number;
+  gid?: number;
 }
 
 const dir = process.argv[2]!;
@@ -34,13 +37,14 @@ const child = spawn(command, args, {
   env: spec.env,
   detached: true,
   stdio: ['ignore', out, out],
+  ...(spec.uid === undefined ? {} : { uid: spec.uid, gid: spec.gid }),
 });
 child.on('error', (e) => {
   fs.writeSync(out, `${e.message}\n`);
   put('exit.json', { code: 127, signal: null, timed_out: false });
   process.exit(0);
 });
-if (child.pid) put('pid.json', { pid: child.pid });
+if (child.pid) put('pid.json', { pid: child.pid, life: process.env.CC_COMPUTER_LIFE ?? '' });
 const timer = setTimeout(() => {
   timedOut = true;
   try {

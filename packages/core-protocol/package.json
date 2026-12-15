@@ -6,7 +6,8 @@
   "description": "唯一契约：TypeBox 定义、UI Block、RunnerTransport、AgentRuntimePlugin",
   "exports": {
     ".": "./src/index.ts",
-    "./envelope": "./src/envelope.ts"
+    "./envelope": "./src/envelope.ts",
+    "./computer": "./src/computer.ts"
   },
   "dependencies": {
     "@cloudcraft/slot-contract": "workspace:*",
