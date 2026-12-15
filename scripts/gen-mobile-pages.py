@@ -1312,7 +1312,12 @@ def _mtask(steps, foot):
 
 
 def _pcrow(icon_bg, title, sub, right=""):
-    return f'<div class="ir" style="min-height:58px"><span style="width:34px;height:34px;border-radius:10px;background:linear-gradient(160deg,{icon_bg});color:#fff;display:flex;align-items:center;justify-content:center;flex:none">{I("monitor",17)}</span><div class="col grow" style="gap:2px;min-width:0"><span class="f14" style="font-weight:600">{title}</span><span class="f12 t3 ell">{sub}</span></div>{right}</div>'
+    return f'<div class="ir" style="min-height:58px"><span class="ii" style="background:linear-gradient(160deg,{icon_bg})">{I("monitor",15)}</span><div class="col grow" style="gap:2px;min-width:0"><span style="font-weight:600">{title}</span><span class="f12 t3 ell">{sub}</span></div>{right}</div>'
+
+
+def _pckv(k, v):
+    """电脑浮层里的一行说明：和上面标题文字、分隔线同一起点。"""
+    return f'<div class="ir" style="padding-left:51px;min-height:44px"><span class="t2">{k}</span><em>{v}</em></div>'
 
 
 def m_pc_sheet():
@@ -1324,8 +1329,8 @@ def m_pc_sheet():
   <div class="gh">我的电脑</div>
   <div class="grp glass">
     {_pcrow("#8E9AAF,#5B6478", "休眠中", "要开浏览器、跑命令时自动唤醒")}
-    <div class="ir" style="min-height:44px"><span class="f14 t2 grow">上次用</span><span class="f13 t3">昨天 18:20 · 打开测试环境</span></div>
-    <div class="ir" style="min-height:44px"><span class="f14 t2 grow">登录状态</span><span class="f13 t3">保留 Tita、Jira</span></div>
+    {_pckv("上次用", "昨天 18:20 · 打开测试环境")}
+    {_pckv("登录状态", "保留 Tita、Jira")}
   </div>
   <div class="gh" style="margin-top:14px">任务用的电脑</div>
   <div class="grp glass">
