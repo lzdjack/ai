@@ -3293,7 +3293,7 @@ def p_myacct(codehost=False):
     <div class="row g8"><span class="sec">外观与语言</span><span class="grow"></span><span class="f12 t3">界面语言</span>
       <span class="cc-select cc-select-sm" style="width:172px;flex:none"><span class="cc-sel-val">简体中文 (zh-CN)</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></span>
     </div>
-    <div class="row g8">
+    <div class="row g8" style="margin-top:12px">
       {swatch("默认苹果毛玻璃", "linear-gradient(135deg,#BFD5FF,#FFD3E6)", True)}
       {swatch("亮眼高对比 (官方)", "linear-gradient(135deg,#E2E8F0,#64748B)")}
       {swatch("深空暗夜霓虹 (市场插件)", "linear-gradient(135deg,#1E1B4B,#6D28D9)")}
