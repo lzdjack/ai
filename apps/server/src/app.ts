@@ -16,7 +16,12 @@ import { adminRoutes } from './routes/admin-routes.ts';
 import { encryptionRoutes } from './routes/encryption-routes.ts';
 import { ssoRoutes } from './routes/sso-routes.ts';
 import { adminWebRoutes } from './routes/admin-web.ts';
-import { desktopUpdateRoutes, desktopWebRoutes, mobileHostRoutes } from './routes/desktop-web.ts';
+import {
+  desktopUpdateRoutes,
+  desktopWebRoutes,
+  filesFrom,
+  mobileHostRoutes,
+} from './routes/desktop-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
@@ -79,6 +84,8 @@ export function buildApp(o: {
   mobileHostFile?: string;
   /** the desktop client's update feed, served under /desktop/updates/ (main: CC_DESKTOP_UPDATES_DIR); none: not served */
   desktopUpdatesDir?: string;
+  /** the executor packages the enrollment command installs, under /runner/bundle/ (main: CC_RUNNER_BUNDLE_DIR); none: not served */
+  runnerBundleDir?: string;
   logger?: boolean;
   /** each route as it is declared: what the API description is made from (pnpm gen, openapi.ts) */
   onRoute?: (r: RouteOptions) => void;
@@ -146,6 +153,7 @@ export function buildApp(o: {
       'workbench page not built; run pnpm --filter @cloudcraft/desktop build',
     );
   if (o.desktopUpdatesDir) desktopUpdateRoutes(app, o.desktopUpdatesDir);
+  if (o.runnerBundleDir) filesFrom(app, '/runner/bundle/', o.runnerBundleDir);
   if (o.mobileHostFile && !mobileHostRoutes(app, o.mobileHostFile, apps.url))
     app.log.warn(
       { file: o.mobileHostFile },

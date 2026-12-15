@@ -106,7 +106,7 @@ CMDS = {
               "装成系统服务，开机自启 · 需要 sudo"),
     "macOS": ("macOS", f'curl -fsSL {ADDR}/runner/install.sh | sh -s -- {TOKEN} --name mac-mini-02', "装成当前用户的后台服务，登录后自启"),
     "Windows": ("Windows", f'& ([scriptblock]::Create((irm {ADDR}/runner/install.ps1))) -Token {TOKEN} -Name build-win-01', "在「以管理员身份运行」的 PowerShell 里执行 · 装成 Windows 服务"),
-    "Docker": ("Docker", f'docker run -d --name cloudcraft-runner --restart unless-stopped -v cc-runner:/data -e CC_RUNNER_SERVER={ADDR} -e CC_RUNNER_ENROLL_TOKEN={TOKEN} {ADDR.replace("https://", "")}/runner/image:1.4', "数据卷 cc-runner 存接入身份，删容器不用重新接入"),
+    "Docker": ("Docker", f'curl -fsSLk --pinnedpubkey sha256//P3Ga…Mw= {ADDR}/runner/install.sh | sh -s -- {TOKEN} --name ci-docker-01 --ca-sha256 {FP} --docker', "Linux 上起成容器，跟着 Docker 自启 · 当前用户要能用 Docker"),
 }
 
 
@@ -209,8 +209,7 @@ def p_states():
         return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass ep">{body}</section></div>'
 
     t1 = tile(1, "Windows 页签", "PowerShell 一行，装成 Windows 服务", f'''{field("这台机器的系统", tabs("Windows"))}{field("在那台机器上运行", cmd_block("Windows"))}{opts(False, False)}''')
-    t2 = tile(2, "Docker 页签", "环境变量写在命令里", f'''{field("这台机器的系统", tabs("Docker"))}{field("在那台机器上运行", cmd_block("Docker"))}
-<div class="cc-card-flat col g6"><span class="f12 w7">命令里这几项是什么</span><span class="f12 t2"><span class="mono">CC_RUNNER_SERVER</span> · 执行器连的地址</span><span class="f12 t2"><span class="mono">CC_RUNNER_ENROLL_TOKEN</span> · 一次性令牌，接入后换成长期身份</span></div>''')
+    t2 = tile(2, "Docker 页签", "和 Linux 同一个安装脚本，起成容器", f'''{field("这台机器的系统", tabs("Docker"))}{field("在那台机器上运行", cmd_block("Docker"))}''')
     t3 = tile(3, "地址是本机", "没配地址、在 localhost 上打开云匠时", f'''{addr_field("http://localhost:3000", "local")}<div class="f12 t2" style="line-height:1.7">管理员可以去「设置 → 执行器 → 执行器连的地址」填一次，以后接入命令都用它。</div>''')
     t4 = tile(4, "地址填错", "当场改地址时格式不对", f'''{addr_field("cc.acme-corp.com:3000", "bad")}<div class="f12 t3" style="line-height:1.7">格式不对时下面的命令先不更新，复制按钮也灰掉，免得复制一条连不上的命令。</div>''')
     t5 = tile(5, "令牌过期 / 等太久", "过了 15 分钟，或 5 分钟还没上线", f'''{token_bar(expired=True)}

@@ -46,6 +46,7 @@
     "runner": "node --import tsx apps/bot-executor/src/main.ts",
     "computer": "node --import tsx apps/bot-executor/src/computer/main.ts",
     "release-runner": "node --import tsx apps/bot-executor/src/release/main.ts",
+    "runner:pack": "node tools/runner/pack.mjs",
     "runner:fingerprint": "node --import tsx apps/bot-executor/src/fingerprint.ts",
     "runner:try": "tsx tools/runner/try.ts",
     "runner:fix": "tsx tools/runner/fix.ts",

@@ -18,6 +18,8 @@ interface Stored {
   runnerId: string;
   workspaceId: string;
   secret: string;
+  /** sha256 of the one-time token this identity was enrolled with */
+  enrolledWith?: string;
 }
 
 /** A fresh identity, before the server knows it. */
@@ -79,8 +81,10 @@ export async function loadOrEnroll(o: {
 }): Promise<RunnerCredentials & { enrolled: boolean; workspaceId: string }> {
   const role = o.keyRole ?? 'bot_exec';
   const p = files(o.dir, role);
-  if (fs.existsSync(p.cred) && !o.enrollToken) {
-    const c = JSON.parse(fs.readFileSync(p.cred, 'utf8')) as Stored;
+  // an installed service keeps its token in the environment: the same token again is a restart,
+  // a different one is a reinstall that enrolls anew
+  const c = fs.existsSync(p.cred) ? (JSON.parse(fs.readFileSync(p.cred, 'utf8')) as Stored) : null;
+  if (c && (!o.enrollToken || c.enrolledWith === sha256(o.enrollToken))) {
     if (c.server === o.server) {
       // a rotation was cut short: keep whichever identity the server accepts
       if (fs.existsSync(p.next)) {
@@ -120,7 +124,13 @@ export async function loadOrEnroll(o: {
   save(
     o.dir,
     role,
-    { server: o.server, runnerId: r.runner_id, workspaceId: r.workspace_id, secret: f.secret },
+    {
+      server: o.server,
+      runnerId: r.runner_id,
+      workspaceId: r.workspace_id,
+      secret: f.secret,
+      enrolledWith: sha256(o.enrollToken),
+    },
     f,
   );
   return {

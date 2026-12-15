@@ -60,22 +60,25 @@ function toolsFor(platform, arch) {
     'darwin-arm64': 'darwin-arm64',
     'darwin-x64': 'darwin-x64',
     'linux-x64': 'linux-x64',
+    'linux-arm64': 'linux-arm64',
     'win32-x64': 'win-x64',
   }[key];
   const rg = {
     'darwin-arm64': 'aarch64-apple-darwin',
     'darwin-x64': 'x86_64-apple-darwin',
     'linux-x64': 'x86_64-unknown-linux-musl',
+    'linux-arm64': 'aarch64-unknown-linux-musl',
     'win32-x64': 'x86_64-pc-windows-msvc',
   }[key];
   const git = {
     'darwin-arm64': 'macOS-arm64',
     'darwin-x64': 'macOS-x64',
     'linux-x64': 'ubuntu-x64',
+    'linux-arm64': 'ubuntu-arm64',
     'win32-x64': 'windows-x64',
   }[key];
-  const exe = { 'darwin-arm64': 1, 'darwin-x64': 1, 'linux-x64': 1, 'win32-x64': 1 }[key] && key;
-  if (!node || !rg || !git || !exe) throw new Error(`no tools for ${key}`);
+  if (!node || !rg || !git) throw new Error(`no tools for ${key}`);
+  const exe = key;
   const win = platform === 'win32';
   const nodeFile = `node-v${NODE_VERSION}-${node}.${win ? 'zip' : 'tar.xz'}`;
   const rgFile = `ripgrep-${RG_VERSION}-${rg}.${win ? 'zip' : 'tar.gz'}`;
@@ -258,9 +261,18 @@ export async function stageTools(dataDir, platform = process.platform, arch = pr
 /**
  * The executors as they run from the repository, with production dependencies only: the workspace
  * projects they use (sources, no tests) and what they read beside them, in `dest`. Installed from the
- * lockfile, offline: every package is already in the store of the checkout it is packed from.
+ * lockfile, offline: every package is already in the store of the checkout it is packed from. For
+ * another system (the executor packages, RC1-b) the packages built for it (esbuild's program) are not
+ * in that store: they are fetched from the registry, still as the lockfile pins them.
  */
-export function stageExecutor(root, dest, pnpm = 'pnpm') {
+export function stageExecutor(
+  root,
+  dest,
+  pnpm = 'pnpm',
+  platform = process.platform,
+  arch = process.arch,
+) {
+  const here = platform === process.platform && arch === process.arch;
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
   const projects = workspaceProjects(root);
@@ -279,7 +291,8 @@ export function stageExecutor(root, dest, pnpm = 'pnpm') {
       'install',
       '--frozen-lockfile',
       '--prod',
-      '--offline',
+      ...(here ? ['--offline'] : ['--os', platform, '--cpu', arch]),
+      ...(here || platform !== 'linux' ? [] : ['--libc', 'glibc']),
       '--ignore-scripts',
       '--config.node-linker=hoisted',
       '--filter',

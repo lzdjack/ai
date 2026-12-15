@@ -93,6 +93,7 @@ if (role === 'app' || role === 'all') {
     desktopWebDir:
       c.CC_DESKTOP_WEB_DIR ?? fileURLToPath(new URL('../../desktop/dist', import.meta.url)),
     desktopUpdatesDir: c.CC_DESKTOP_UPDATES_DIR ?? path.join(c.CC_DATA_DIR, 'desktop-updates'),
+    runnerBundleDir: c.CC_RUNNER_BUNDLE_DIR ?? path.join(c.CC_DATA_DIR, 'runner-bundles'),
     mobileHostFile: fileURLToPath(
       new URL('../../../packages/workbench-ui/dist/app-host-mobile.html', import.meta.url),
     ),

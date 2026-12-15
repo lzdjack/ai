@@ -7,7 +7,7 @@
 // round's own; the run stays --network=none, gets that directory mounted and a bridge from its
 // 127.0.0.1:8080 to the socket. There containers also run as the executor's own user, so they can
 // write what the executor made (Docker Desktop maps owners itself, Linux does not).
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,9 +48,18 @@ const selfLimited = (timeoutMs: number) => [
   String(Math.ceil(timeoutMs / 1000) + SELF_LIMIT_MARGIN_S),
 ];
 
+/** Why a docker command failed: not on PATH (a service gets a short one), or what it said. */
+function why(r: SpawnSyncReturns<string>): string {
+  if (r.error)
+    return (r.error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? `no docker command on PATH (${process.env.PATH ?? ''})`
+      : r.error.message;
+  return r.stderr.trim();
+}
+
 function docker(args: string[]): string {
   const r = spawnSync('docker', args, { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`docker ${args[0]} failed: ${r.stderr.trim()}`);
+  if (r.status !== 0) throw new Error(`docker ${args[0]} failed: ${why(r)}`);
   return r.stdout.trim();
 }
 
@@ -70,7 +79,7 @@ export function ensureSandboxImage(contextDir: string): { tag: string; builtMs: 
   if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0)
     return { tag, builtMs: 0 };
   const r = spawnSync('docker', ['build', '-q', '-t', tag, contextDir], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`sandbox image build failed: ${r.stderr.trim()}`);
+  if (r.status !== 0) throw new Error(`sandbox image build failed: ${why(r)}`);
   return { tag, builtMs: Date.now() - started };
 }
 
@@ -78,7 +87,7 @@ export function ensureSandboxImage(contextDir: string): { tag: string; builtMs: 
 function ensureImage(tag: string): void {
   if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0) return;
   const r = spawnSync('docker', ['pull', '-q', tag], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`docker pull ${tag} failed: ${r.stderr.trim()}`);
+  if (r.status !== 0) throw new Error(`docker pull ${tag} failed: ${why(r)}`);
 }
 
 function orphansOf(args: string[]): string[] {

@@ -81,18 +81,6 @@ export function runnerCommand(c: CommandInput): string {
   const url = trimUrl(c.url);
   const proxy = c.proxy.trim();
   const noProxy = c.noProxy.trim();
-  if (c.system === 'docker')
-    return [
-      `docker run -d --name cloudcraft-runner-${c.role} --restart unless-stopped`,
-      `-v cc-runner-${c.role}:/data`,
-      `-e CC_RUNNER_SERVER=${url}`,
-      `-e CC_RUNNER_ENROLL_TOKEN=${c.token}`,
-      `-e CC_RUNNER_ROLE=${c.role}`,
-      ...(c.cert ? [`-e CC_RUNNER_CA_SHA256=${c.cert.ca_sha256}`] : []),
-      ...(proxy ? [`-e HTTPS_PROXY=${proxy}`] : []),
-      ...(noProxy ? [`-e NO_PROXY=${noProxy}`] : []),
-      `${new URL(url).host}/runner/image`,
-    ].join(' ');
   if (c.system === 'windows') {
     const leaf = c.cert?.leaf_sha256.replace(/:/g, '');
     return [
@@ -122,6 +110,7 @@ export function runnerCommand(c: CommandInput): string {
     ...(c.cert ? [`--ca-sha256 ${c.cert.ca_sha256}`] : []),
     ...(proxy ? [`--proxy ${proxy}`] : []),
     ...(noProxy ? [`--no-proxy ${noProxy}`] : []),
+    ...(c.system === 'docker' ? ['--docker'] : []),
   ].join(' ');
 }
 

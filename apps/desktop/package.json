@@ -1,5 +1,8 @@
 {
   "name": "@cloudcraft/desktop",
+  "exports": {
+    "./pack-local-runner": "./pack-local-runner.mjs"
+  },
   "version": "0.1.0",
   "private": true,
   "type": "module",
