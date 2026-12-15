@@ -97,14 +97,14 @@ if (role === 'app' || role === 'all') {
       new URL('../../../packages/workbench-ui/dist/app-host-mobile.html', import.meta.url),
     ),
   });
-  await app.listen({ host: '127.0.0.1', port: c.CC_APP_PORT });
+  await app.listen({ host: c.CC_APP_HOST, port: c.CC_APP_PORT });
   // plugin interfaces render on an origin of their own (06 §12.2 「两种渲染」)
   await buildSandboxApp({
     hosts: appSandboxHosts(c),
     url: appSandboxSettings(c).url,
     logger: true,
   }).listen({
-    host: '127.0.0.1',
+    host: c.CC_APP_HOST,
     port: c.CC_APP_SANDBOX_PORT,
   });
 }

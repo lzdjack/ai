@@ -32,3 +32,18 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # 开发用 HTTPS 入口（docs/07 §4.6）：只由 pnpm dev:lan 起，dev:up 不带它
+  gateway:
+    image: caddy:2.10.2-alpine
+    profiles: ['lan']
+    environment:
+      CC_LAN_HOST: ${CC_LAN_HOST:-}
+      CC_APP_PORT: ${CC_APP_PORT:-4100}
+    ports:
+      - '${CC_LAN_HOST:-127.0.0.1}:443:443'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CC_DATA_DIR:?}/gateway:/data

@@ -145,8 +145,12 @@ export function composeEnv(c: Config): NodeJS.ProcessEnv {
     'CC_PG_APP_PASSWORD',
     'CC_MAILPIT_SMTP_PORT',
     'CC_MAILPIT_UI_PORT',
+    'CC_APP_PORT',
+    'CC_LAN_HOST',
   ] as const;
-  const picked = Object.fromEntries(keys.map((k) => [k, String(c[k])]));
+  const picked = Object.fromEntries(
+    keys.flatMap((k) => (c[k] === undefined ? [] : [[k, String(c[k])]])),
+  );
   return { PATH: process.env.PATH, HOME: process.env.HOME, ...picked };
 }
 

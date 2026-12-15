@@ -39,7 +39,17 @@ export const ConfigSchema = Type.Object({
   /** 本机测试邮箱 mailpit 收信和网页的端口 */
   CC_MAILPIT_SMTP_PORT: Port(1025),
   CC_MAILPIT_UI_PORT: Port(8025),
+  /**
+   * 接口服务监听的地址。默认只听本机，前面放反向代理（HTTPS 在代理上）；服务端跑在容器里时填 0.0.0.0，
+   * 由容器的端口映射和代理决定谁能连到（06 §16.14）
+   */
+  CC_APP_HOST: Type.String({ default: '127.0.0.1' }),
   CC_APP_PORT: Port(4100),
+  /**
+   * 开发：本机在局域网里的地址（如 10.128.8.52）。执行器放在另一台机器上演练真实部署时填：
+   * 模拟服务连同局域网一起听、给出的地址用它，`pnpm dev:lan` 在它的 443 端口起 HTTPS 入口（07 §4）
+   */
+  CC_LAN_HOST: Type.Optional(Type.String({ minLength: 1 })),
   CC_SIM_PORT: Port(4200),
   /** sim 的测试环境站点（demo-web 部署在这里） */
   CC_SIM_ENV_PORT: Port(4201),
