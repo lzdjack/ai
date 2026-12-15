@@ -18,6 +18,7 @@ import { ensureDomainRechecks, runDomainRechecks } from './service/domain-servic
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
+import { startAiNodes } from './service/ai-node-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
@@ -96,6 +97,19 @@ export function startSysLoop(
         });
       }, 1000)
     : null;
+  // a round's AI steps (06 §16.2 D6): open the task that does one, or stop it; quick, a few at a time
+  let noding: Promise<unknown> = Promise.resolve();
+  const node = setInterval(() => {
+    noding = noding.then(async () => {
+      try {
+        await Promise.all(
+          (await startAiNodes(db, owner, 8)).map((p) => p.catch((e: unknown) => o.onError?.(e))),
+        );
+      } catch (e) {
+        o.onError?.(e);
+      }
+    });
+  }, 500);
   // the second look at deliveries (06 §5.7 item 6): slow, so nothing above waits for it
   let looking: Promise<unknown> = Promise.resolve();
   const look = o.second
@@ -257,6 +271,7 @@ export function startSysLoop(
       clearInterval(timer);
       clearInterval(relay);
       if (deliver) clearInterval(deliver);
+      clearInterval(node);
       if (look) clearInterval(look);
       if (collect) clearInterval(collect);
       if (watch) clearInterval(watch);
@@ -281,6 +296,7 @@ export function startSysLoop(
       await collecting;
       await relaying;
       await delivering;
+      await noding;
       await looking;
     },
   };

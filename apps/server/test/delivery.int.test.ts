@@ -42,6 +42,8 @@ import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { ensureDigests, runDigests } from '../src/service/platform-digest-service.ts';
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
+import * as aiStep from './ai-step.ts';
+import type { TaskPlay } from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
@@ -411,6 +413,48 @@ async function waitNode(ticketId: string, key: string, status: string) {
 }
 
 /**
+ * Plays a round from `first`: the executor's steps with `out` (prepare reports the plan's branch,
+ * the replay reads what the task pushed), the AI step's task with `fix` (06 §16.2 D6).
+ */
+async function playSteps(
+  /** the executor's first step, or the flow when the AI step is next */
+  first: StepAssignment | string,
+  fix: TaskPlay,
+  out: (s: StepAssignment) => Record<string, unknown> = () => ({}),
+) {
+  const flowId = typeof first === 'string' ? first : first.flow_instance_id;
+  const read = fix.diagnosis
+    ? {}
+    : {
+        delivery: fix.delivery,
+        changes: fix.changes ?? [],
+        touched_tests: fix.touched_tests ?? [],
+      };
+  let step = typeof first === 'string' ? undefined : first;
+  for (;;) {
+    while (step) {
+      const output =
+        step.node_key === 'prepare'
+          ? { branch: step.config.branch, ...out(step) }
+          : step.config.action === 'replay'
+            ? { ...read, ...out(step) }
+            : out(step);
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output,
+        take_next: true,
+      });
+      expect(r.status).toBe(200);
+      step = r.body.next as StepAssignment | undefined;
+    }
+    if (!(await aiStep.aiStepRunning(su, flowId))) return;
+    await aiStep.playTask(su, db, flowId, fix);
+    step = await take(botAuth, flowId);
+  }
+}
+
+/**
  * Plays the Bot executor's trial merge before an MR (06 §6.5) — by default it merges cleanly — and
  * waits for the MR's review.
  */
@@ -433,45 +477,37 @@ async function atReview(
  * that keeps the earlier round's AI step pushes the commit already on the branch (`head`).
  */
 async function finishRound(
-  first: StepAssignment,
+  first: StepAssignment | string,
   branch: string,
   head = sha(),
   checked: object = {},
 ) {
-  let step: StepAssignment | undefined = first;
-  while (step) {
-    const output =
-      step.node_key === 'fix'
-        ? {
-            delivery: { root_cause: 'r', summary: 's', verification: 'v' },
-            changes: [
-              {
-                repo: 'demo-web',
-                base_sha: sha(),
-                head_sha: head,
-                files: ['M a.ts'],
-                added: 1,
-                deleted: 0,
-              },
-            ],
-            touched_tests: [],
-          }
-        : step.node_key === 'verify'
-          ? (heads.set(`31:${branch}`, head),
-            {
-              verdict: { repro_fails_before: true, repro_passes_after: true },
-              pushed: [{ repo: 'demo-web', branch, head_sha: head }],
-              ...checked,
-            })
-          : {};
-    const r = await rpc(server, botAuth, 'completeRoundStep', {
-      ...lease(step),
-      outcome: 'done',
-      output,
-      take_next: true,
-    });
-    step = r.body.next as StepAssignment | undefined;
-  }
+  await playSteps(
+    first,
+    {
+      delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+      changes: [
+        {
+          repo: 'demo-web',
+          base_sha: sha(),
+          head_sha: head,
+          files: ['M a.ts'],
+          added: 1,
+          deleted: 0,
+        },
+      ],
+      touched_tests: [],
+    },
+    (step) =>
+      step.node_key === 'verify'
+        ? (heads.set(`31:${branch}`, head),
+          {
+            verdict: { repro_fails_before: true, repro_passes_after: true },
+            pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+            ...checked,
+          })
+        : {},
+  );
   return head;
 }
 
@@ -1051,14 +1087,10 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     ]);
     const s = await take(botAuth, r2.flow_id);
     expect(s.config.branch).toBe(branch);
-    const fix = await rpc(server, botAuth, 'completeRoundStep', {
-      ...lease(s),
-      outcome: 'done',
-      output: {},
-      take_next: true,
-    });
-    const next = fix.body.next as StepAssignment;
-    expect((next.config.material as { review: unknown }).review).toEqual({
+    await complete(botAuth, s, { branch });
+    // the task of the AI step is given the comment (06 §16.2 D6)
+    await aiStep.nodeTask(su, r2.flow_id);
+    expect((await aiStep.nodeMaterial(su, r2.flow_id)).review).toEqual({
       round_no: 1,
       comment: '测试分支上冲突的写法不对',
       category: 'mr_rejected',
@@ -1068,7 +1100,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
 
     // round 2 approved: the release now shown is the new round's, not started yet; round 1 stays
     // readable as it ended, and offers nothing to do
-    await finishRound(next, branch);
+    await finishRound(r2.flow_id, branch);
     await approve(id, 2);
     const now = await view(id);
     expect([now.flow, now.can.start_test]).toEqual([null, true]);
@@ -1307,7 +1339,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     const check =
       (after.body.next as StepAssignment | undefined) ?? (await take(botAuth, r2.flow_id));
     expect(check.node_key).toBe('verify');
-    expect(check.config.inherited).toMatchObject({ delivery: { root_cause: 'r' } });
+    expect(check.config.task_delivery).toMatchObject({ root_cause: 'r' });
     // round 2 prepared from fix/, which already has round 1's commit: the check pushes that head
     await finishRound(check, branch, head);
     expect(await stepStatus(r2.flow_id)).toMatchObject({
@@ -1913,15 +1945,9 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     ]);
     const prep = await take(botAuth, r2.flow_id);
     expect(prep.config.branch).toBe(a.branch);
-    const fix = (
-      await rpc(server, botAuth, 'completeRoundStep', {
-        ...lease(prep),
-        outcome: 'done',
-        output: {},
-        take_next: true,
-      })
-    ).body.next as StepAssignment;
-    const material = fix.config.material as {
+    await complete(botAuth, prep, { branch: a.branch });
+    await aiStep.nodeTask(su, r2.flow_id);
+    const material = (await aiStep.nodeMaterial(su, r2.flow_id)) as {
       merge: Record<string, string>;
       review: { category: string; comment: string };
     };
@@ -2037,37 +2063,29 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     const id = created.body.id as string;
     const branch = `fix/main/${created.body.no as string}`;
     const head: Record<string, string> = Object.fromEntries(changed.map((r) => [r, sha()]));
-    let step: StepAssignment | undefined = await take(botAuth, created.body.flow_id as string);
-    while (step) {
-      const output =
-        step.node_key === 'fix'
-          ? {
-              delivery: { root_cause: 'r', summary: 's', verification: 'v' },
-              changes: changed.map((repo) => ({
-                repo,
-                base_sha: sha(),
-                head_sha: head[repo],
-                files: ['M a.ts'],
-                added: 1,
-                deleted: 0,
-              })),
-              touched_tests: [],
-            }
-          : step.node_key === 'verify'
-            ? (changed.forEach((repo) => heads.set(`${REMOTE[repo]}:${branch}`, head[repo]!)),
-              {
-                verdict: { repro_fails_before: true, repro_passes_after: true },
-                pushed: changed.map((repo) => ({ repo, branch, head_sha: head[repo] })),
-              })
-            : {};
-      const r = await rpc(server, botAuth, 'completeRoundStep', {
-        ...lease(step),
-        outcome: 'done',
-        output,
-        take_next: true,
-      });
-      step = r.body.next as StepAssignment | undefined;
-    }
+    await playSteps(
+      await take(botAuth, created.body.flow_id as string),
+      {
+        delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+        changes: changed.map((repo) => ({
+          repo,
+          base_sha: sha(),
+          head_sha: head[repo]!,
+          files: ['M a.ts'],
+          added: 1,
+          deleted: 0,
+        })),
+        touched_tests: [],
+      },
+      (step) =>
+        step.node_key === 'verify'
+          ? (changed.forEach((repo) => heads.set(`${REMOTE[repo]}:${branch}`, head[repo]!)),
+            {
+              verdict: { repro_fails_before: true, repro_passes_after: true },
+              pushed: changed.map((repo) => ({ repo, branch, head_sha: head[repo] })),
+            })
+          : {},
+    );
     await approve(id, 1);
     return { id, branch, head };
   }
@@ -2309,39 +2327,31 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     const id = created.body.id as string;
     const branch = `fix/main/${created.body.no as string}`;
     const head = sha();
-    let step: StepAssignment | undefined = await take(botAuth, created.body.flow_id as string);
-    while (step) {
-      const output =
-        step.node_key === 'fix'
-          ? {
-              delivery: { root_cause: 'r', summary: 's', verification: 'v' },
-              changes: [
-                {
-                  repo: 'demo-kit',
-                  base_sha: sha(),
-                  head_sha: head,
-                  files: ['M a.ts'],
-                  added: 1,
-                  deleted: 0,
-                },
-              ],
-              touched_tests: [],
-            }
-          : step.node_key === 'verify'
-            ? (heads.set(`${REMOTE['demo-kit']}:${branch}`, head),
-              {
-                verdict: { repro_fails_before: true, repro_passes_after: true },
-                pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
-              })
-            : {};
-      const r = await rpc(server, botAuth, 'completeRoundStep', {
-        ...lease(step),
-        outcome: 'done',
-        output,
-        take_next: true,
-      });
-      step = r.body.next as StepAssignment | undefined;
-    }
+    await playSteps(
+      await take(botAuth, created.body.flow_id as string),
+      {
+        delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+        changes: [
+          {
+            repo: 'demo-kit',
+            base_sha: sha(),
+            head_sha: head,
+            files: ['M a.ts'],
+            added: 1,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      (step) =>
+        step.node_key === 'verify'
+          ? (heads.set(`${REMOTE['demo-kit']}:${branch}`, head),
+            {
+              verdict: { repro_fails_before: true, repro_passes_after: true },
+              pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
+            })
+          : {},
+    );
     await approve(id, 1);
     return { id, branch, head };
   }
@@ -2619,30 +2629,13 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     }
     // closed without a change (M1d): nothing to confirm either, and nothing to release
     const q = await collected(tita, 'OKR-413');
-    let step: StepAssignment | undefined = await take(botAuth, q.flowId);
-    while (step) {
-      const r = await rpc(server, botAuth, 'completeRoundStep', {
-        ...lease(step),
-        outcome: 'done',
-        output:
-          step.node_key === 'fix'
-            ? {
-                diagnosis: {
-                  category: 'third_party',
-                  root_cause: 'r',
-                  summary: 's',
-                  attempts: ['a'],
-                },
-                changes: [],
-                touched_tests: [],
-              }
-            : step.node_key === 'verify'
-              ? { diagnosis: true, verdict: {} }
-              : {},
-        take_next: true,
-      });
-      step = r.body.next as StepAssignment | undefined;
-    }
+    await playSteps(
+      await take(botAuth, q.flowId),
+      {
+        diagnosis: { category: 'third_party', root_cause: 'r', summary: 's', attempts: ['a'] },
+      },
+      (step) => (step.node_key === 'verify' ? { diagnosis: true, verdict: {} } : {}),
+    );
     await approve(q.id, 1);
     d = await detail(q.id);
     expect(d).toMatchObject({

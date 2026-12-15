@@ -6,6 +6,7 @@ import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
+import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -379,7 +380,8 @@ export const TicketSummary = Type.Object({
   reporter_name: Nullable(Type.String()),
   /** why the current round needs help */
   help_reason: Nullable(Type.String()),
-  /** the Bot asked a question that waits for an answer (06 §5.6; group 「Bot 在问你」) */
+  /** the Bot asked a question that waits for an answer (06 §5.6; group 「Bot 在问你」), or the task doing the
+   * round's AI step asks its owner (06 §16.2 D6) */
   question_open: Type.Boolean(),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
@@ -392,8 +394,6 @@ export const TicketSummary = Type.Object({
   platform_pending: Type.Boolean(),
   /** an emergency rollback took its change off production (the release tab's 「已回滚」) */
   prod_rolled_back: Type.Boolean(),
-  /** the round waits for an executor that runs its engine (按单选模型): since when; null otherwise */
-  waiting_runner_since: Nullable(Type.String()),
   updated_at: Type.String(),
 });
 export type TicketSummary = Static<typeof TicketSummary>;
@@ -401,23 +401,15 @@ export const TicketList = Page(TicketSummary);
 export type TicketList = Static<typeof TicketList>;
 
 /**
- * Why a round has not started (the conversation's 「等执行器」 card): the engine its route picked has no
- * online executor taking new work.
+ * The AI colleague's task that does the current round's AI step (06 §16.2 D6): asking, the step it is at,
+ * and where to answer it.
  */
-export const WaitingRunnerView = Type.Object({
-  engine_id: Type.String(),
-  /** as executors report it; the id when none ever did */
-  engine_name: Type.String(),
-  /** which rule of 「全局 AI · 按单选模型」 picked it (1 = the first) */
-  route_no: Nullable(Type.Integer()),
-  /** when the round started waiting */
-  since: Type.String(),
-  /** an online executor that runs another engine, and won't take it; null: none is online */
-  online_name: Nullable(Type.String()),
-  /** the last executor that ran this engine, and when it was last seen; null: none ever did */
-  last: Nullable(Type.Object({ name: Type.String(), at: Type.String() })),
+export const RoundTaskView = Type.Object({
+  session_id: Type.String(),
+  state: Type.Enum(AI_TASK_STATES),
+  step: Nullable(Type.Enum(AI_TASK_STEPS)),
 });
-export type WaitingRunnerView = Static<typeof WaitingRunnerView>;
+export type RoundTaskView = Static<typeof RoundTaskView>;
 
 /**
  * 待原平台确认 (06 §2.7, 05 step 13): made when a ticket collected from a platform that wants it
@@ -571,8 +563,8 @@ export const TicketDetail = Type.Object({
    * releases not started yet wait until a fixer keeps it going (kept_*) or cancels the ticket.
    */
   source_recall: Nullable(SourceRecallView),
-  /** the current round waits for an executor that runs its engine; null otherwise */
-  waiting_runner: Nullable(WaitingRunnerView),
+  /** the task doing the current round's AI step; null when none is (yet) */
+  round_task: Nullable(RoundTaskView),
   /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
   plugin_cards: Type.Array(PluginCard),
   /** one per enabled plugin that set it */

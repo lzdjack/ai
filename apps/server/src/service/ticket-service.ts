@@ -14,6 +14,7 @@ import {
   type AnswerQuestionRequest,
   type CompleteTicketRequest,
   type RetryRoundRequest,
+  AI_TASK_AI_STEPS,
   DEFAULT_RISK_RULES,
   SEND_TO_PC,
   evidenceName,
@@ -30,13 +31,14 @@ import {
   isCodeReview,
   type RestartChoices,
   type ReviewRequest,
+  type TaskDelivery,
   type TicketAttachment,
   type RiskLevel,
   type RatchetTest,
   type RiskRules,
   type RoundExecutor,
   type TicketDetail,
-  type WaitingRunnerView,
+  type RoundTaskView,
   workflowChain,
   type WorkflowGraph,
   type UsedSkill,
@@ -80,8 +82,8 @@ import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { botAccounts } from './env-account-service.ts';
 import { retireMergeRequests } from './merge-cleanup.ts';
 import { pushedThroughProxy } from '../repo/git-push-repo.ts';
-import { listRunnerRows } from '../repo/runner-repo.ts';
-import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import { roundTasks } from './ai-task-service.ts';
+import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
@@ -894,6 +896,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           reporter: users.displayName,
           reason: rounds.helpReason,
           executorType: rounds.executorType,
+          flowId: rounds.flowInstanceId,
           platformPending: sql<boolean>`exists (
             select 1 from platform_confirms pc
              where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
@@ -926,9 +929,10 @@ export function listTickets(db: Db, userId: string, ws: string) {
         tx,
         rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
       );
-      const waitingEngine = await roundsWaitingEngine(
+      // the task doing the round's AI step asks its owner (06 §16.2 D6)
+      const tasks = await roundTasks(
         tx,
-        rows.filter((r) => r.t.status === 'fixing').map((r) => r.t.id),
+        rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : [])),
       );
       return {
         items: rows.map((r) => ({
@@ -939,14 +943,14 @@ export function listTickets(db: Db, userId: string, ws: string) {
             : (r.reporter ?? null),
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
-          question_open: asking.has(r.t.id),
+          question_open:
+            asking.has(r.t.id) || (!!r.flowId && tasks.get(r.flowId)?.state === 'asking'),
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
           prod_rolled_back: rolledBack.has(r.t.id),
-          waiting_runner_since: waitingEngine.get(r.t.id)?.since.toISOString() ?? null,
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -1001,35 +1005,15 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   return out;
 }
 
-/**
- * The 「等执行器」 card of a ticket whose round waits for an executor that runs its engine: the
- * engine's name as executors report it, an online executor on another engine, the last one that ran it.
- */
-async function waitingRunnerOf(tx: Tx, ticketId: string): Promise<WaitingRunnerView | null> {
-  const w = (await roundsWaitingEngine(tx, [ticketId])).get(ticketId);
-  if (!w) return null;
-  const rows = (await listRunnerRows(tx)).filter(
-    (x) => x.runner_roles.includes('bot') && x.status !== 'pending',
-  );
-  // raw rows carry the timestamp as text
-  const seen = (x: { last_heartbeat_at: Date | null }) =>
-    x.last_heartbeat_at ? new Date(x.last_heartbeat_at).getTime() : 0;
-  const ran = rows
-    .filter((x) => x.host?.engine?.id === w.engine_id)
-    .sort((a, b) => seen(b) - seen(a))[0];
-  const other = rows
-    .filter((x) => x.online && x.status === 'online' && !x.drain_mode)
-    .sort((a, b) => seen(b) - seen(a))[0];
-  return {
-    engine_id: w.engine_id,
-    engine_name: ran?.host?.engine?.name ?? w.engine_id,
-    route_no: w.route_no,
-    since: w.since.toISOString(),
-    online_name: other?.name ?? null,
-    last: ran?.last_heartbeat_at
-      ? { name: ran.name, at: new Date(ran.last_heartbeat_at).toISOString() }
-      : null,
-  };
+/** The task doing the current round's AI step, while the round is being fixed (06 §16.2 D6). */
+async function roundTaskOf(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  rs: (typeof rounds.$inferSelect)[],
+): Promise<RoundTaskView | null> {
+  const r = rs.find((x) => x.roundNo === t.currentRound);
+  if (t.status !== 'fixing' || r?.status !== 'fixing' || !r.flowInstanceId) return null;
+  return (await roundTasks(tx, [r.flowInstanceId])).get(r.flowInstanceId) ?? null;
 }
 
 export function ticketDetail(
@@ -1096,24 +1080,40 @@ export function ticketDetail(
       const runs = flowIds.length
         ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
         : [];
+      const roundTask = await roundTaskOf(tx, t, rs);
       const handedOver = (flowId: string | null) =>
         (flows.find((f) => f.id === flowId)?.plan as Plan | undefined)?.nodes.some(
           (n) => n.config?.human_delivery,
         ) ?? false;
       const stepsOf = (flowId: string | null) => {
-        const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
+        const flow = flows.find((f) => f.id === flowId);
+        const plan = flow?.plan as Plan | undefined;
         return (plan?.nodes ?? [])
           .filter((n) => n.kind === 'auto')
           .map((n) => {
             const last = runs
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
-            const milestones = (n.config?.milestones as string[] | undefined) ?? [];
+            // a round's AI step is done by a task (06 §16.2 D6): its progress is the task's steps
+            const byTask = n.node_kind === 'ai_agent' && flow?.kind === 'round';
+            const milestones = byTask
+              ? AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`))
+              : ((n.config?.milestones as string[] | undefined) ?? []);
+            const at = byTask && last?.status === 'running' ? roundTask?.step : undefined;
             return {
               key: n.key,
               title: n.title ?? null,
               status: last?.status ?? 'pending',
-              ...(milestones.length ? { milestones, milestone: last?.milestone ?? null } : {}),
+              ...(milestones.length
+                ? {
+                    milestones,
+                    milestone: byTask
+                      ? at
+                        ? tr(`aic.task.step.${at}`)
+                        : null
+                      : (last?.milestone ?? null),
+                  }
+                : {}),
             };
           });
       };
@@ -1180,7 +1180,7 @@ export function ticketDetail(
             : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
-        waiting_runner: t.status === 'fixing' ? await waitingRunnerOf(tx, t.id) : null,
+        round_task: roundTask,
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
         rounds: rs.map((r) => {
@@ -2009,12 +2009,19 @@ async function deliverOne(
       .find(Boolean);
     const verify = runs.find((r) => r.id === item!.payload.verify_node_run_id)!;
     const vo = (verify.structuredOutput ?? {}) as Record<string, unknown>;
-    // a person's change is read by the check itself, from the branch they pushed
-    const fo = human ? vo : ((fix?.structuredOutput ?? {}) as Record<string, unknown>);
+    // a person's change, and a task's, is read by the check itself, from the branch they pushed
+    const fo =
+      human || Array.isArray(vo.changes)
+        ? vo
+        : ((fix?.structuredOutput ?? {}) as Record<string, unknown>);
+    // what the AI step's task asked to be checked (06 §16.2 D6)
+    const task = (fix?.structuredOutput as { task_delivery?: TaskDelivery } | null)?.task_delivery;
     // the Bot concluded that no code has to change, and the replay checked that, not a change
     const diag =
       !human && vo.diagnosis === true
-        ? (fo.diagnosis as SubmittedDiagnosis | undefined)
+        ? task?.diagnosis
+          ? { ...task.diagnosis, root_cause: task.root_cause, summary: task.summary }
+          : (fo.diagnosis as SubmittedDiagnosis | undefined)
         : undefined;
     const d = (diag ?? fo.delivery ?? {}) as Record<string, unknown>;
     const changes = (diag ? [] : (fo.changes ?? [])) as {
@@ -2117,7 +2124,7 @@ async function deliverOne(
         touched_tests: diag ? [] : ((fo.touched_tests as string[]) ?? []),
         executor: executorOf(round),
         by: taker?.name ?? null,
-        model: typeof fo.model === 'string' ? fo.model : null,
+        model: human ? null : typeof fo.model === 'string' ? fo.model : (task?.model ?? null),
         skills: human ? [] : roundUsedSkills(plan, runs),
         ...(diag
           ? {

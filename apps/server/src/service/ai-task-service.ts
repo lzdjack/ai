@@ -9,9 +9,10 @@ import type {
   AiTaskState,
   AiTaskStep,
   AiTaskSummary,
+  RoundTaskView,
 } from '@cloudcraft/core-protocol';
 import { AI_LIMIT_DEFAULTS } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Db, Orm, Tx } from '../db/client.ts';
 import {
   aiDurableSessions,
@@ -53,6 +54,10 @@ export interface NewTask {
   aiNotes: string | null;
   /** 从哪个任务拆出来的 */
   parentTaskId: string | null;
+  /**
+   * 工作流的 AI 节点开的（ai-node-service.ts）：哪一轮的哪个节点，任务分支就是这一轮的分支（§16.12「本轮分支」）
+   */
+  node?: { flowId: string; nodeRunId: string; roundNo: number; branch: string };
 }
 
 type RepoRow = typeof repos.$inferSelect;
@@ -133,7 +138,14 @@ export async function createTask(
           kind: 'code',
           repos: rs.map((r) => r.id),
           // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）
-          branch: rs.length ? taskBranch(id) : null,
+          branch: rs.length ? (n.node?.branch ?? taskBranch(id)) : null,
+          ...(n.node
+            ? {
+                workflowInstanceId: n.node.flowId,
+                nodeRunId: n.node.nodeRunId,
+                roundNo: n.node.roundNo,
+              }
+            : {}),
           // 一次拆出的几个子任务在同一个事务里建，按真实先后排
           createdAt: sql`clock_timestamp()`,
           lastActivityAt: sql`now()`,
@@ -175,6 +187,7 @@ export async function createTask(
     paths: n.paths,
     ai_notes: n.aiNotes,
     parent_task_id: parent?.id ?? null,
+    ...(n.node ? { workflow_round: n.node.roundNo } : {}),
     at: new Date().toISOString(),
   };
   await postAiInbox(tx, {
@@ -235,7 +248,7 @@ export async function stuckMinutes(tx: AnyTx): Promise<number> {
   return r?.limits?.task_stuck_minutes ?? AI_LIMIT_DEFAULTS.task_stuck_minutes!;
 }
 
-async function factsOf(tx: AnyTx, where: ReturnType<typeof eq>): Promise<TaskFacts[]> {
+async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
   const children = sql<number>`(select count(*)::int from ai_tasks c
     where c.parent_task_id = ${aiTasks.id} and c.deleted_at is null)`;
   // 当前提交判过通过：检查运行器写判定（AC6-2），在那之前一直是假
@@ -309,6 +322,30 @@ export async function taskSummaries(
     facts.map((f) => [
       f.sessionId,
       summaryOf({ ...f, view: views.get(f.sessionId) ?? null }, stuck, now),
+    ]),
+  );
+}
+
+/**
+ * 正在做这些流程 AI 节点的任务（工单页、工单列表用，06 §16.2 D6）：在问人没有、到了哪一步、去哪个会话回答。
+ * 只算还在做的；请求检查之后、停掉之后都不算。
+ */
+export async function roundTasks(
+  tx: AnyTx,
+  flowIds: string[],
+): Promise<Map<string, RoundTaskView>> {
+  if (!flowIds.length) return new Map();
+  const facts = await factsOf(
+    tx,
+    and(inArray(aiTasks.workflowInstanceId, flowIds), eq(aiTasks.status, 'active'))!,
+  );
+  if (!facts.length) return new Map();
+  const stuck = await stuckMinutes(tx);
+  const now = new Date();
+  return new Map(
+    facts.map((f) => [
+      f.task.workflowInstanceId!,
+      { session_id: f.sessionId, state: taskState(f, stuck, now), step: f.step },
     ]),
   );
 }

@@ -82,10 +82,10 @@ import {
 } from '../repo/runner-repo.ts';
 import { deployHosts, installedRows, mcpOf } from './custom-plugins.ts';
 /**
- * How long a round waits before it is offered again when this executor runs another engine or keeps
- * runs apart less strongly than the round's risk asks for.
+ * How long a round waits before it is offered again when this executor keeps runs apart less strongly
+ * than the round's risk asks for.
  */
-const ENGINE_WAIT_SECONDS = 15;
+const ISOLATION_WAIT_SECONDS = 15;
 /** how soon a step on a computer's local folders is offered again when another executor took it */
 const LOCAL_WAIT_SECONDS = 10;
 
@@ -439,6 +439,28 @@ export async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promis
 }
 
 /**
+ * What the task of the round's AI step handed over (ai-node-service.ts `requestCheck`): the latest
+ * finished AI step, or the one this round kept from the earlier round.
+ */
+async function taskDeliveryOf(tx: Tx, flowId: string, plan: Plan) {
+  const keys = plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key);
+  if (!keys.length) return null;
+  const [r] = await tx
+    .select({ out: nodeRuns.structuredOutput })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flowId),
+        inArray(nodeRuns.nodeKey, keys),
+        inArray(nodeRuns.status, ['done', 'skipped_inherited']),
+      ),
+    )
+    .orderBy(desc(nodeRuns.createdAt))
+    .limit(1);
+  return (r?.out as { task_delivery?: Record<string, unknown> } | null)?.task_delivery ?? null;
+}
+
+/**
  * The weakest isolation a round may run in (06 §5.3, §13.6 item 15): the project's rule for the
  * ticket's risk. A round's own level is known only once it is delivered, so the ticket counts at the
  * highest level an earlier round of it was delivered at, L0 before any.
@@ -491,21 +513,24 @@ async function assignment(
   }
   const [r] = await tx.select({ host: runners.host }).from(runners).where(eq(runners.id, runnerId));
   const host = r?.host as RunnerHost | null;
-  // 按单选模型 (M2f-2): a round whose route names an engine starts only on an executor that runs it;
-  // the rest of the segment stays there (next)
   if (flow.kind === 'round' && !next) {
-    const engine = plan.nodes.find((n) => n.node_kind === 'ai_agent' && n.config?.engine_id)?.config
-      ?.engine_id;
-    if (typeof engine === 'string' && host?.engine?.id !== engine) {
-      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
-      return null;
-    }
     // 按风险匹配隔离等级 (M3m): a segment starts only on an executor that keeps runs apart at least
     // as strongly as the project asks for the ticket's risk; one that never said counts as the weakest
     if (!isolationAtLeast(host?.isolation ?? 'process', await isolationNeeded(tx, flow))) {
-      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+      await defer(tx, item.id, ISOLATION_WAIT_SECONDS);
       return null;
     }
+  }
+  // the replay checks what the task of the round's AI step pushed (06 §16.2 D6); a person's
+  // hand-over brings its own
+  if (
+    flow.kind === 'round' &&
+    node.node_kind === 'deterministic_verify' &&
+    config.action === 'replay' &&
+    !config.human_delivery
+  ) {
+    const task = await taskDeliveryOf(tx, flow.id, plan);
+    if (task) config = { ...config, task_delivery: task };
   }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
   // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken
@@ -594,7 +619,7 @@ async function assignment(
  * of what each printed, for the AI step that does the work again. Null when the last check stopped
  * for another reason.
  */
-async function lastRejection(tx: Tx, flowId: string) {
+export async function lastRejection(tx: Tx, flowId: string) {
   const [last] = await tx
     .select({ error: nodeRuns.errorRaw, output: nodeRuns.structuredOutput })
     .from(nodeRuns)

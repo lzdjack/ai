@@ -142,7 +142,8 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   final text = switch (d.status) {
     TicketDetailStatus.pending => l.wbStatusPending,
     _ when queued(d) => l.wbStatusPending,
-    _ when d.waitingRunner != null && last?.status == TicketRoundStatus.fixing => l.wbStatusWaitingRunner(round),
+    _ when d.roundTask?.state == AiTaskStateT.asking && last?.status == TicketRoundStatus.fixing =>
+      l.wbStatusTaskAsking,
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
     TicketDetailStatus.needsHelp => asking ? l.wbStatusAsking : l.wbStatusNeedsHelp(round),
     TicketDetailStatus.inReview =>
@@ -285,9 +286,8 @@ class FlowQuestion extends FlowItem {
 
 /// 排队中: the round has not started.
 class FlowQueued extends FlowItem {
-  const FlowQueued({required this.round, this.since});
+  const FlowQueued({required this.round});
   final int round;
-  final String? since;
 }
 
 String _stepTitle(L l, Steps2 s) =>
@@ -332,7 +332,7 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
       }
     }
     if (r.status == TicketRoundStatus.queued) {
-      out.add(FlowQueued(round: r.roundNo, since: d.waitingRunner == null ? null : at(d.waitingRunner!.since)));
+      out.add(FlowQueued(round: r.roundNo));
       continue;
     }
     final steps = r.steps.isEmpty

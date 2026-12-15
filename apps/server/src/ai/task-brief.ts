@@ -6,6 +6,7 @@ export const START_TASK_TOOL = 'start_task';
 export const TASK_STEP_TOOL = 'task_step';
 export const ASK_PERSON_TOOL = 'ask_person';
 export const SPLIT_TASK_TOOL = 'split_task';
+export const REQUEST_CHECK_TOOL = 'request_check';
 
 const list = (title: string, xs: string[]) =>
   xs.length ? [`${title}:`, ...xs.map((x) => `- ${x}`)] : [];
@@ -18,6 +19,9 @@ export function briefText(b: AiTaskBrief): string {
     `Task: ${b.title}`,
     w ? `For ${w.kind} ${w.no}: ${w.title} (read it with read_ticket for the full text)` : '',
     b.parent_task_id ? 'This is a sub-task: change only the paths listed below.' : '',
+    b.workflow_round
+      ? `This task does the AI step of round ${b.workflow_round} of the ticket's workflow. Work on the task branch; when the change is committed and pushed there, call ${REQUEST_CHECK_TOOL}.`
+      : '',
     `Goal: ${b.goal}`,
     ...(b.repro ? ['Steps to reproduce, from the ticket:', b.repro] : []),
     ...list('Acceptance criteria', b.acceptance),

@@ -20,6 +20,8 @@ import {
   type StoredSupplement,
 } from '../db/schema/index.ts';
 import { redact, updateRow } from '../db/write.ts';
+import { AI_TASK_STEP } from '../orchestrator/flow.ts';
+import { enqueueWork } from '../orchestrator/queue.ts';
 import { leaseOwner } from '../repo/runner-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
@@ -35,7 +37,7 @@ const rank = (s: string) =>
     ? SUPPLEMENT_STATUSES.indexOf('read') + 0.5
     : SUPPLEMENT_STATUSES.indexOf(s as (typeof SUPPLEMENT_STATUSES)[number]);
 
-async function publishTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect) {
+export async function publishTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect) {
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: t.id,
@@ -90,6 +92,13 @@ export async function addSupplement(
   await updateRow(tx, ctx, rounds, round.id, {
     supplements: [...round.supplements, note],
   } as never);
+  // the task doing the round's AI step gets it as a message (06 §16.2 D6, ai-node-service.ts)
+  if (round.flowInstanceId)
+    await enqueueWork(tx, ctx, {
+      kind: AI_TASK_STEP,
+      singletonKey: `supplement:${note.id}`,
+      payload: { flow_instance_id: round.flowInstanceId, supplement_id: note.id },
+    });
   await publishTicket(tx, ctx, t);
 }
 

@@ -1127,18 +1127,3 @@
   flex: 1;
   justify-content: center;
 }
-/* 等执行器 (PC-工单-修复中-等执行器) */
-.wb-waiting {
-  padding: 14px 16px;
-  border-radius: 20px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 45%, transparent);
-}
-.wb-icbox.is-orange {
-  background: var(--btn-warn-bg);
-}
-.wb-waiting-last {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--fill);
-}

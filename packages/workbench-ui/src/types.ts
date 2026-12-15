@@ -215,19 +215,6 @@ export type FlowItemVM =
       /** a fixer may give it back to the Bot */
       canGiveBack: boolean;
     }
-  /** 等执行器 (PC-工单-修复中-等执行器): the engine the round's route picked has no online executor */
-  | {
-      kind: 'waiting';
-      engine: string;
-      /** which rule picked it, e.g. 第 1 条 */
-      rule: string;
-      /** an online executor on another engine; null: none is online */
-      online: string | null;
-      /** e.g. 最后一台跑 Pi 的执行器 Bot-01，今天 13:40 离线 */
-      last: string;
-      /** e.g. 今天 14:05 */
-      since: string;
-    }
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
   | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
 
@@ -303,11 +290,10 @@ export interface TicketDetailVM {
       rules: string | null;
     };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
-    /** 接下来: what happens next; engine: the one a waiting round needs */
+    /** 接下来: what happens next */
     next?: {
       round: number;
-      now: 'fixing' | 'stuck' | 'asking' | 'waiting' | 'stopped';
-      engine?: string;
+      now: 'fixing' | 'stuck' | 'asking' | 'stopped';
     };
     /** 两种选择: the report was withdrawn or closed and a fixer decides */
     recallTip?: boolean;

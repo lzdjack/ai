@@ -34,6 +34,7 @@ import {
   type RepoSpec,
   type StepAssignment,
   type StepLogSection,
+  type TaskDelivery,
   type VerifyCheck,
 } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
@@ -48,12 +49,14 @@ import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
 import { weakenedError, weakenedTests } from './test-guard.ts';
 import {
   changesOf,
+  diagnosisChanges,
   isTestConfig,
   touchedTests,
   type RepoChange,
   type Workspace,
   type Workspaces,
   type WorkspaceState,
+  WorkspaceError,
 } from './workspace.ts';
 
 export interface ReplayOptions {
@@ -79,21 +82,58 @@ export interface ReplayOptions {
 const TAIL = 1500;
 
 /** What the replay needs of a delivery; a person's hand-over brings no repro. */
-type Delivered = HumanDelivery | NonNullable<WorkspaceState['delivery']>;
+type Delivered = HumanDelivery | TaskDelivery | NonNullable<WorkspaceState['delivery']>;
+
+/** What the task of a workflow AI step handed over, and the branch it pushed it to (06 §16.12 step 4). */
+type TaskHandover = TaskDelivery & { branch: string };
 
 /**
- * What a person's branch changes, or why it cannot be checked: pushed to again after it was handed
- * over, or no change against the base.
+ * What a branch someone else pushed changes — a person's hand-over or an AI colleague's task — or
+ * why it cannot be checked: pushed to again after it was handed over, or no change against the base.
  */
-async function humanChanges(ws: Workspace, human: HumanDelivery): Promise<RepoChange[] | string> {
+async function branchChanges(
+  ws: Workspace,
+  by: 'human' | 'task',
+  heads: Record<string, string>,
+): Promise<RepoChange[] | string> {
   for (const r of ws.repos) {
-    const want = human.heads[r.name];
+    const want = heads[r.name];
     if (!want) continue;
     const head = (await git(path.join(ws.workDir, r.name), ['rev-parse', 'HEAD'])).trim();
-    if (head !== want) return `human.head_moved:${r.name}`;
+    if (head !== want) return `${by}.head_moved:${r.name}`;
   }
   const changes = await changesOf(ws);
-  return changes.length ? changes : 'human.no_changes';
+  return changes.length ? changes : `${by}.no_changes`;
+}
+
+/**
+ * The workspace on what the task pushed: the round's workspace here, or a new one when this executor
+ * has none, each repository the task changed reset to the task branch as the platform has it.
+ */
+async function onTaskBranch(
+  o: ReplayOptions,
+  step: StepAssignment,
+  task: TaskHandover,
+  signal: AbortSignal,
+): Promise<Workspace> {
+  const ws =
+    o.workspaces.get(step) ??
+    (
+      await o.workspaces.ensure(
+        { ...step, config: { ...step.config, branch: task.branch } },
+        signal,
+      )
+    ).ws;
+  for (const r of ws.repos) {
+    if (!task.heads[r.name]) continue;
+    const dir = path.join(ws.workDir, r.name);
+    const auth = { ...(await o.gitAuth(step, r)), signal };
+    await git(dir, ['fetch', '-q', 'origin', task.branch], auth);
+    await git(dir, ['checkout', '-q', '-f', '-B', task.branch, 'FETCH_HEAD']);
+  }
+  ws.state.branch = task.branch;
+  ws.save();
+  return ws;
 }
 
 /** The verdicts that take the page opened with the fix's build. */
@@ -136,7 +176,18 @@ function failedChecks(bad: string[], log: StepLogSection[], page: string | null)
 
 export function replayStep(o: ReplayOptions): StepHandler {
   return async (step, signal): Promise<StepResult> => {
-    const ws = o.workspaces.get(step);
+    // the task of the AI step pushed its change through the Git proxy (06 §16.2 D6): check that
+    const task = (step.config as { task_delivery?: TaskHandover }).task_delivery;
+    // it concluded no code has to change and wrote no test for it: nothing to run
+    if (task?.diagnosis && !Object.keys(task.heads).length)
+      return { outcome: 'done', output: { network: 'none', diagnosis: true, verdict: {} } };
+    let ws: Workspace | null;
+    try {
+      ws = task ? await onTaskBranch(o, step, task, signal) : o.workspaces.get(step);
+    } catch (e) {
+      if (!(e instanceof WorkspaceError)) throw e;
+      return { outcome: 'failed', output: {}, error: e.message, retryable: true, log: [] };
+    }
     const fail = (
       error: string,
       output: Record<string, unknown> = {},
@@ -149,18 +200,26 @@ export function replayStep(o: ReplayOptions): StepHandler {
       log,
       ...(retryable ? { retryable } : {}),
     });
-    // the delivery lives in the workspace the AI node left on this executor — or, when this round
-    // keeps an earlier round's AI step (skipped_inherited), comes with the step; its commits are on
-    // the branch this round prepared from
-    const kept = (step.config as { inherited?: Pick<WorkspaceState, 'delivery' | 'changes'> })
-      .inherited;
     // a person handed the branch over (06 §3.1 我来接手): their words, and what git says they changed
     const human = (step.config as { human_delivery?: HumanDelivery }).human_delivery;
-    const own = ws && human ? await humanChanges(ws, human) : null;
+    const own =
+      ws && human
+        ? await branchChanges(ws, 'human', human.heads)
+        : ws && task
+          ? await branchChanges(ws, 'task', task.heads)
+          : null;
     if (typeof own === 'string') return fail(own);
-    if (!human && ws?.state.diagnosis) return replayDiagnosis(o, step, ws, signal);
-    const delivery: Delivered | undefined = human ?? ws?.state.delivery ?? kept?.delivery;
-    const changes = own ?? ws?.state.changes ?? kept?.changes;
+    if (task?.diagnosis && ws && own) {
+      // a diagnosis brings its new tests and nothing else (06 §5.7 no_code_fix)
+      const code = diagnosisChanges(own, task.repro_tests);
+      if (code.length) return fail(`task.diagnosis_changed:${code.join(', ')}`);
+      return replayDiagnosis(o, step, ws, task.repro_tests, signal);
+    }
+    if (!human && !task && ws?.state.diagnosis)
+      return replayDiagnosis(o, step, ws, ws.state.diagnosis.repro_tests ?? [], signal);
+    // a round that keeps an earlier round's AI step (skipped_inherited) brings that task's delivery
+    const delivery: Delivered | undefined = human ?? task ?? ws?.state.delivery;
+    const changes = own ?? ws?.state.changes;
     if (!ws || !delivery || !changes)
       return fail(`${WORKSPACE_LOST}: no delivery here`, {}, [], true);
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
@@ -530,8 +589,8 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const pushed = [];
     for (const c of changes) {
       const dir = path.join(ws.workDir, c.repo);
-      // a person's commits are on the platform already: the check only reads them
-      if (!human)
+      // a person's or a task's commits are on the platform already: the check only reads them
+      if (!human && !task)
         await pushBranch(dir, c.head_sha, ws.state.branch, c.repo, {
           ...(await o.gitAuth(step, spec.get(c.repo)!)),
           signal,
@@ -560,15 +619,17 @@ export function replayStep(o: ReplayOptions): StepHandler {
         }
       }
     }
-    const read = human
+    const by = human ?? task;
+    const read = by
       ? {
           delivery: {
-            root_cause: human.root_cause,
-            summary: human.summary,
-            verification: human.verification,
+            root_cause: by.root_cause,
+            summary: by.summary,
+            verification: by.verification,
+            ...(task ? { repro_tests: task.repro_tests } : {}),
           },
           changes,
-          touched_tests: touchedTests(changes, []),
+          touched_tests: touchedTests(changes, task?.repro_tests ?? []),
         }
       : {};
     return {
@@ -593,9 +654,9 @@ async function replayDiagnosis(
   o: ReplayOptions,
   step: StepAssignment,
   ws: Workspace,
+  tests: string[],
   signal: AbortSignal,
 ): Promise<StepResult> {
-  const tests = ws.state.diagnosis!.repro_tests ?? [];
   if (!tests.length)
     return { outcome: 'done', output: { network: 'none', diagnosis: true, verdict: {} } };
   const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));

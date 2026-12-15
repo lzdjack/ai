@@ -1,10 +1,11 @@
 // AI 同事的任务工具（docs/06 §16.2 D6）：在主对话或话题里开任务、在任务里报做到哪一步、停下来问人、拆子任务。
 // 开任务和拆子任务都先出确认卡（人确认后才开电脑、才拆）；状态由系统推算，这里没有改状态的工具。
-import { AI_TASK_AI_STEPS } from '@cloudcraft/core-protocol';
+import { AI_TASK_AI_STEPS, DIAGNOSIS_CATEGORIES } from '@cloudcraft/core-protocol';
 import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiSessions, aiTasks } from '../db/schema/index.ts';
 import { inRead } from '../service/assistant-tools.ts';
+import { requestCheck } from '../service/ai-node-service.ts';
 import { createTask } from '../service/ai-task-service.ts';
 import { tr } from '../service/i18n.ts';
 import {
@@ -17,13 +18,21 @@ import {
   type WorkToolDeps,
 } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
-import { ASK_PERSON_TOOL, SPLIT_TASK_TOOL, START_TASK_TOOL, TASK_STEP_TOOL } from './task-brief.ts';
+import {
+  ASK_PERSON_TOOL,
+  REQUEST_CHECK_TOOL,
+  SPLIT_TASK_TOOL,
+  START_TASK_TOOL,
+  TASK_STEP_TOOL,
+} from './task-brief.ts';
 import { defineAiTool, type AiTool, type AiToolWho } from './tools.ts';
 
 /** 开任务、拆子任务：在任务自己的电脑上干活，每次都问人 */
 const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', ask: true };
 /** 这次调用只会被退回（开在了不该开的地方、路径重叠），不出卡 */
 const NOTHING: ActionClass = { tier: 'read' };
+/** 请求检查：和在任务电脑上推送同一档，不出卡 */
+const ON_COMPUTER: ActionClass = { tier: 'workspace', capability: 'computer' };
 
 /** 发起调用的会话是哪种、属于哪个任务 */
 async function sessionOf(d: WorkToolDeps, who: AiToolWho) {
@@ -218,9 +227,66 @@ const splitTask = (d: WorkToolDeps) =>
       }),
   });
 
+/** 工作流 AI 节点的任务交出改动（§16.12 第 4 步）：提交号由系统按 Git 代理的记录取，节点做完、交给机器检查 */
+const requestCheckTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: REQUEST_CHECK_TOOL,
+    version: '1',
+    description:
+      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change.",
+    parameters: obj({
+      root_cause: str({ minLength: 1, maxLength: 4000 }),
+      summary: str({ minLength: 1, maxLength: 4000 }),
+      verification: str({ minLength: 1, maxLength: 4000 }),
+      repro_tests: arr(str({ minLength: 1, maxLength: 400 }), { maxItems: 20 }),
+      no_code: opt(
+        obj({
+          category: oneOf(DIAGNOSIS_CATEGORIES, {
+            description:
+              'data: wrong business data; config: wrong environment or settings; third_party: another system; by_design: the code does what was asked for; not_reproduced: you followed the report and could not make it happen.',
+          }),
+          attempts: arr(str({ minLength: 4, maxLength: 1000 }), {
+            minItems: 1,
+            maxItems: 20,
+            description: 'Each step of the report you followed and what you saw.',
+          }),
+          next_step: opt(
+            str({
+              maxLength: 1000,
+              description: 'What people should do now, e.g. which record or setting to correct.',
+            }),
+          ),
+        }),
+      ),
+    }),
+    effect: 'idempotent',
+    classify: () => ON_COMPUTER,
+    describe: (a) => a.summary,
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const taskId = s.taskId;
+        const out = await acting(d, call, (tx, ctx) =>
+          requestCheck(tx, ctx, taskId, {
+            root_cause: a.root_cause,
+            summary: a.summary,
+            verification: a.verification,
+            repro_tests: a.repro_tests,
+            ...(a.no_code ? { diagnosis: a.no_code } : {}),
+          }),
+        );
+        const heads = Object.entries(out.heads).map(([r, h]) => `${r} ${h.slice(0, 12)}`);
+        return {
+          text: `Handed to the checks: ${heads.join(', ') || 'no code to change'}. End your turn; do not say it passed.`,
+        };
+      }),
+  });
+
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskStep(d),
   askPerson,
   splitTask(d),
+  requestCheckTool(d),
 ];

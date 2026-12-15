@@ -517,7 +517,8 @@ describe('设置 → 全局 AI', () => {
     await asUser((tx, ctx) =>
       pgOrchestrator.startFlow(tx, ctx, {
         projectId: A.projectId,
-        kind: 'round',
+        // an executor's AI step (a ticket's round gives it to a task instead, 06 §16.2 D6)
+        kind: 'eval',
         plan: {
           plan_schema_version: PLAN_SCHEMA_VERSION,
           nodes: [{ key: 'fix', kind: 'auto', node_kind: 'ai_agent' }],
@@ -559,7 +560,8 @@ describe('设置 → 全局 AI', () => {
     const flow = await asUser((tx, ctx) =>
       pgOrchestrator.startFlow(tx, ctx, {
         projectId: A.projectId,
-        kind: 'round',
+        // an executor's AI step (a ticket's round gives it to a task instead, 06 §16.2 D6)
+        kind: 'eval',
         plan: {
           plan_schema_version: PLAN_SCHEMA_VERSION,
           nodes: [{ key: 'fix', kind: 'auto', node_kind: 'ai_agent' }],

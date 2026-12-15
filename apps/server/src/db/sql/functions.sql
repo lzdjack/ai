@@ -1428,3 +1428,16 @@ revoke all on function sys_computers_to_destroy() from public;
 grant execute on function sys_computers_to_destroy() to cc_app;
 revoke all on function sys_computer_mark(uuid, text, text, boolean, boolean) from public;
 grant execute on function sys_computer_mark(uuid, text, text, boolean, boolean) to cc_app;
+
+-- 工作流的 AI 节点（AC6-3）：这个流程里在做的任务是谁的。任务只有负责人自己看得见，系统停任务、转补充说明前
+-- 用它找到负责人，再以负责人的身份去做
+create or replace function sys_flow_task(p_flow uuid)
+returns table (task_id uuid, owner_user_id uuid, session_id uuid, node_run_id uuid)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select t.id, t.owner_user_id, t.session_id, t.node_run_id from ai_tasks t
+  where t.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+    and t.workflow_instance_id = p_flow and t.status = 'active' and t.parent_task_id is null
+    and t.deleted_at is null
+$$;
+revoke all on function sys_flow_task(uuid) from public;
+grant execute on function sys_flow_task(uuid) to cc_app;
