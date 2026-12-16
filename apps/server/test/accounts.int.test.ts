@@ -723,6 +723,85 @@ describe('账号与空间（P2）', () => {
     expect([over.statusCode, over.json().code]).toEqual([429, 'auth.rate_limited']);
     await app.close();
   });
+
+  it('连续输错锁定（DP10）：输错到上限锁这个邮箱，对的密码也不收；没注册的邮箱一模一样；输对清零；重设密码解锁', async () => {
+    const lock = testAccounts({ loginLock: { failures: 3, minutes: 15 } });
+    const app = buildApp({
+      db,
+      runner: { leaseSeconds: 60, pollMs: 5000 },
+      accounts: { ...lock.settings, mailer: settings.mailer },
+      sources: testSources(),
+    });
+    await signUp('lock@test.local', '锁');
+    await signUp('steady@test.local', '稳');
+    const login = (email: string, password: string) =>
+      app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password } });
+    const right = 'correct horse battery 9';
+    const answer = async (email: string, password: string) => {
+      const r = await login(email, password);
+      return [r.statusCode, r.json().code ?? 'ok', r.headers['retry-after'] ?? null];
+    };
+    for (const email of ['lock@test.local', 'nobody@test.local']) {
+      expect(await answer(email, 'wrong 1')).toEqual([401, 'auth.login_failed', null]);
+      expect(await answer(email, 'wrong 2')).toEqual([401, 'auth.login_failed', null]);
+      // the third miss locks: same answer whether the address has an account or not
+      expect(await answer(email, 'wrong 3')).toEqual([429, 'auth.locked', '900']);
+      expect(await answer(email, right)).toEqual([429, 'auth.locked', '900']);
+    }
+    expect((await login('nobody@test.local', 'x')).json().message).toContain('15');
+    // a right password in between starts the count again
+    expect((await answer('steady@test.local', 'wrong'))[0]).toBe(401);
+    expect((await answer('steady@test.local', 'wrong'))[0]).toBe(401);
+    expect((await answer('steady@test.local', right))[0]).toBe(200);
+    expect((await answer('steady@test.local', 'wrong'))[0]).toBe(401);
+    expect((await answer('steady@test.local', 'wrong'))[0]).toBe(401);
+    expect((await answer('steady@test.local', right))[0]).toBe(200);
+    // the owner resets the password by mail and is let in at once
+    const otp = { email: 'lock@test.local', purpose: 'password_reset' };
+    expect((await call('POST', '/v1/auth/otp', otp)).status).toBe(202);
+    const reset = await call('POST', '/v1/auth/password-reset', {
+      email: 'lock@test.local',
+      code: codeFor('lock@test.local'),
+      password: 'brand new pass 7',
+    });
+    expect(reset.status).toBe(200);
+    expect((await answer('lock@test.local', 'brand new pass 7'))[0]).toBe(200);
+    await app.close();
+  });
+
+  it('来源地址（DP10）：本机反向代理转来的按 X-Forwarded-For 分人计数；别的来源自带的不信；按 IP 的上限和按邮箱的分开', async () => {
+    const tight = testAccounts({ ipRateLimitPerHour: 2, rateLimitPerHour: 1000 });
+    const app = buildApp({
+      db,
+      runner: { leaseSeconds: 60, pollMs: 5000 },
+      accounts: tight.settings,
+      sources: testSources(),
+      trustProxy: 'loopback',
+    });
+    let n = 0;
+    const login = (remoteAddress: string, forwarded?: string) =>
+      app
+        .inject({
+          method: 'POST',
+          url: '/v1/auth/login',
+          remoteAddress,
+          headers: forwarded ? { 'x-forwarded-for': forwarded } : {},
+          payload: { email: `ip${n++}@test.local`, password: 'wrong' },
+        })
+        .then((r) => r.statusCode);
+    // two people behind the same local proxy (Funnel) each have their own budget
+    expect([
+      await login('127.0.0.1', '203.0.113.1'),
+      await login('127.0.0.1', '203.0.113.1'),
+    ]).toEqual([401, 401]);
+    expect(await login('127.0.0.1', '203.0.113.1')).toBe(429);
+    expect(await login('127.0.0.1', '203.0.113.2')).toBe(401);
+    // a direct caller cannot pick a fresh address by sending the header itself
+    expect(await login('198.51.100.7', '203.0.113.50')).toBe(401);
+    expect(await login('198.51.100.7', '203.0.113.51')).toBe(401);
+    expect(await login('198.51.100.7', '203.0.113.52')).toBe(429);
+    await app.close();
+  });
 });
 
 describe('私有部署档（M2l，06 §10.1）', () => {

@@ -19,6 +19,45 @@ export async function hitRateLimit(db: Exec, keyHashes: string[]): Promise<numbe
   return max;
 }
 
+/** Seconds the address's password sign-in stays locked; 0: not locked (CC_LOGIN_LOCK_*). */
+export async function loginLockedSeconds(db: Exec, keyHash: string): Promise<number> {
+  const r = await db.execute<{ s: number }>(sql`
+    select ceil(extract(epoch from locked_until - now()))::int as s from auth_login_failures
+    where key_hash = ${keyHash} and locked_until > now()`);
+  return r.rows[0]?.s ?? 0;
+}
+
+/**
+ * Counts one wrong password in a row; at the limit the address locks for the set minutes and the
+ * count starts over. A miss older than the lock time starts the count again. Returns the seconds of
+ * a lock this miss set, else 0.
+ */
+export async function countLoginFailure(
+  db: Exec,
+  keyHash: string,
+  lock: { failures: number; minutes: number },
+): Promise<number> {
+  const r = await db.execute<{ failures: number }>(sql`
+    insert into auth_login_failures as f (key_hash, failures, last_failed_at)
+    values (${keyHash}, 1, now())
+    on conflict (key_hash) do update set
+      failures = case when f.last_failed_at < now() - make_interval(mins => ${lock.minutes})
+        then 1 else f.failures + 1 end,
+      last_failed_at = now()
+    returning failures`);
+  if (r.rows[0]!.failures < lock.failures) return 0;
+  await db.execute(sql`
+    update auth_login_failures
+    set failures = 0, locked_until = now() + make_interval(mins => ${lock.minutes})
+    where key_hash = ${keyHash}`);
+  return lock.minutes * 60;
+}
+
+/** A right password, or a new one, forgets the misses. */
+export async function clearLoginFailures(db: Exec, keyHash: string): Promise<void> {
+  await db.execute(sql`delete from auth_login_failures where key_hash = ${keyHash}`);
+}
+
 /**
  * Locks the newest live code for (email, purpose) and counts the try whatever the outcome, in one
  * statement (06 §2.9). The caller compares the hash and marks it used.

@@ -190,6 +190,14 @@ export const ConfigSchema = Type.Object({
   CC_AUTH_SECRET: Secret,
   CC_OTP_PEPPER: Secret,
   CC_AUTH_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 10 }),
+  // 按来源 IP 计的上限另算：公司或家里一个出口 IP 后面有好几个人，和按邮箱、账号的分开
+  CC_AUTH_IP_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 60 }),
+  // 密码连续输错几次锁定这个邮箱的密码登录、锁几分钟（不管邮箱有没有账号都一样，不露出账号在不在）
+  CC_LOGIN_LOCK_FAILURES: Type.Integer({ minimum: 1, default: 5 }),
+  CC_LOGIN_LOCK_MINUTES: Type.Integer({ minimum: 1, default: 15 }),
+  // 信任哪些反向代理转来的来源地址（X-Forwarded-For），逗号分隔的地址、网段或 loopback；
+  // 默认只信本机：Tailscale Funnel、nginx 这类代理都在本机转进来。填 none 一个都不信
+  CC_TRUST_PROXY: Type.String({ default: 'loopback' }),
   CC_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   /**
    * 企业的 MCP 服务回调我们接口（Host API）用的地址，要是它那台机器访问得到的，如

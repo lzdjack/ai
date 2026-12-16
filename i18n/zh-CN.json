@@ -160,6 +160,7 @@
   "error.auth.password_weak": "密码要 8 位以上，同时有字母和数字",
   "error.auth.account_exists": "这个邮箱已经注册过，请直接登录",
   "error.auth.rate_limited": "操作太频繁，请一小时后再试",
+  "error.auth.locked": "密码连续输错太多次，这个邮箱暂时不能用密码登录。请 {minutes} 分钟后再试，或者重设密码",
   "error.auth.password_change_required": "请先改掉初始密码",
   "error.auth.password_change_expired": "改密码的时间过了，请重新登录",
   "error.auth.password_same": "新密码不能和初始密码一样",

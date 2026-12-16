@@ -31,7 +31,10 @@ import {
 import { createWorkspace } from '../db/write.ts';
 import {
   announceSignOut,
+  clearLoginFailures,
+  countLoginFailure,
   hitRateLimit,
+  loginLockedSeconds,
   myWorkspaces,
   previewInvitation,
   takeOtpAttempt,
@@ -60,7 +63,12 @@ import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
 
 export interface AccountSettings extends AuthSecrets {
+  /** per hour and per e-mail / account (CC_AUTH_RATE_LIMIT_PER_HOUR) */
   rateLimitPerHour: number;
+  /** per hour and per source IP, which several people may share (CC_AUTH_IP_RATE_LIMIT_PER_HOUR) */
+  ipRateLimitPerHour: number;
+  /** wrong passwords in a row that lock an address's password sign-in, and for how long (CC_LOGIN_LOCK_*) */
+  loginLock: { failures: number; minutes: number };
   mailer: Mailer;
   /** base of invitation links, e.g. https://cloudcraft.example */
   publicUrl: string;
@@ -91,6 +99,10 @@ const OTP_TTL_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
 const PURPOSE = { register: 'register_otp', password_reset: 'self_password_reset_otp' } as const;
 
+const loginLockKey = (email: string) => sha256(`login_lock:${email}`);
+const loginLocked = (seconds: number) =>
+  new ApiFailure(429, 'auth.locked', { minutes: String(Math.ceil(seconds / 60)) }, seconds);
+
 /** Throws 429 once any of the keys (IP, e-mail, account …) went over this hour's budget. */
 export async function limit(
   db: Db,
@@ -98,8 +110,13 @@ export async function limit(
   action: string,
   keys: (string | undefined)[],
 ) {
-  const hashes = keys.filter(Boolean).map((k) => sha256(`${action}:${k}`));
-  if ((await hitRateLimit(db.orm, hashes)) > s.rateLimitPerHour)
+  const given = keys.filter((k): k is string => !!k);
+  const hashes = (ip: boolean) =>
+    given.filter((k) => k.startsWith('ip:') === ip).map((k) => sha256(`${action}:${k}`));
+  if (
+    (await hitRateLimit(db.orm, hashes(true))) > s.ipRateLimitPerHour ||
+    (await hitRateLimit(db.orm, hashes(false))) > s.rateLimitPerHour
+  )
     throw new ApiFailure(429, 'auth.rate_limited', undefined, 3600);
 }
 
@@ -304,6 +321,8 @@ export async function resetPassword(
       .where(and(sql`lower(${users.email}) = ${email}`, eq(users.status, 'active')))
       .returning({ id: users.id });
     if (!user) throw new ApiFailure(400, 'auth.code_invalid');
+    // a new password lifts the wrong-password lock: the owner proved the mailbox
+    await clearLoginFailures(tx, loginLockKey(email));
     await endSessions(tx, user.id);
     return user.id;
   });
@@ -397,12 +416,20 @@ export async function login(
 ): Promise<TokenPair> {
   const email = normEmail(req.email);
   await limit(db, s, 'login', [`ip:${ip}`, `email:${email}`]);
+  // the lock is kept per address, account or not, so being locked tells nothing about an account
+  const lockKey = loginLockKey(email);
+  const lockedFor = await loginLockedSeconds(db.orm, lockKey);
+  if (lockedFor > 0) throw loginLocked(lockedFor);
   const [user] = await db.orm
     .select()
     .from(users)
     .where(sql`lower(${users.email}) = ${email}`);
   const ok = await verifyPassword(req.password, user?.passwordHash ?? null);
-  if (!ok || !user || user.status !== 'active') throw new ApiFailure(401, 'auth.login_failed');
+  if (!ok || !user || user.status !== 'active') {
+    const locked = await countLoginFailure(db.orm, lockKey, s.loginLock);
+    throw locked > 0 ? loginLocked(locked) : new ApiFailure(401, 'auth.login_failed');
+  }
+  await clearLoginFailures(db.orm, lockKey);
   // the first admin of an empty instance gets no session until the initial password is replaced:
   // only a short token that can do nothing but that (06 §10.1)
   if (user.systemBootstrapState === 'password_change_required')
@@ -614,8 +641,9 @@ export async function useResetLink(
         updatedAt: sql`now()`,
       })
       .where(and(eq(users.id, id), eq(users.status, 'active')))
-      .returning({ id: users.id });
+      .returning({ id: users.id, email: users.email });
     if (!user) throw new ApiFailure(410, 'auth.reset_link_invalid');
+    await clearLoginFailures(tx, loginLockKey(normEmail(user.email)));
     await endSessions(tx, id);
     return id;
   });

@@ -160,6 +160,7 @@
   "error.auth.password_weak": "844cfaeebe7f",
   "error.auth.account_exists": "fa7e9d022b2f",
   "error.auth.rate_limited": "94c3bda3c605",
+  "error.auth.locked": "92dbe62b8c68",
   "error.auth.password_change_required": "343766bba013",
   "error.auth.password_change_expired": "9398a8f33681",
   "error.auth.password_same": "4b612c2c831e",

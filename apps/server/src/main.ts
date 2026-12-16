@@ -71,6 +71,7 @@ if (role === 'app' || role === 'all') {
   const app = buildApp({
     db,
     logger: true,
+    trustProxy: c.CC_TRUST_PROXY,
     runner: {
       leaseSeconds: c.CC_RUNNER_LEASE_SECONDS,
       pollMs: c.CC_RUNNER_POLL_MS,
