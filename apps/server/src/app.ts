@@ -130,6 +130,9 @@ export function buildApp(o: {
     if (err.validation) return send(400, { code: 'common.invalid_request', message: err.message });
     if (err.statusCode === 413)
       return send(413, { code: 'common.payload_too_large', message: err.message });
+    // a file route asked for a folder or a hidden file: not there, and nothing for the error log
+    if (err.statusCode === 403 || err.statusCode === 404)
+      return send(404, { code: 'common.not_found', message: 'not found' });
     req.log.error(err);
     return send(500, { code: 'common.internal', message: 'internal error' });
   });

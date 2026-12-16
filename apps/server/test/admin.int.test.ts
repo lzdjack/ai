@@ -343,6 +343,8 @@ describe('desktop client page and update feed served by cc-app (06 §1.3)', () =
     // 404 is what install.sh tells apart: 「这套部署还没放 … 的执行器安装包」
     const url = '/runner/bundle/linux-x64.tar.gz';
     expect((await server.inject({ url })).statusCode).toBe(404);
+    // the folder itself is not there either (it used to answer 500 and write the error log)
+    expect((await server.inject({ url: '/runner/bundle/' })).statusCode).toBe(404);
     fs.writeFileSync(path.join(bundleDir, 'linux-x64.tar.gz.part'), 'half');
     expect((await server.inject({ url: `${url}.part` })).statusCode).toBe(404);
     fs.renameSync(
