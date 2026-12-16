@@ -17,10 +17,10 @@ export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {
   currentSkillsOf,
   readEvalCases,
-  replayPlanOf,
+  replayOf,
   type CaseFilter,
   type FrozenCase,
-  type ReplayTarget,
+  type CaseReplay,
 } from './service/eval-replay-service.ts';
 export {
   evalCasesOfRuns,

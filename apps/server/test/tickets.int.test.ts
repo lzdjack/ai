@@ -44,7 +44,7 @@ import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
 import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
-import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
+import { readEvalCases, replayOf } from '../src/service/eval-replay-service.ts';
 import {
   evalCasesOfRuns,
   findEvalRuns,
@@ -1169,7 +1169,12 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       },
     });
     const head1 = sha();
-    await playRound(created.body.flow_id as string, round(head1));
+    const ACCEPT = 'demo-web/src/export.acceptance.test.ts';
+    const first = round(head1);
+    await playRound(created.body.flow_id as string, {
+      ...first,
+      fix: { ...first.fix, acceptance: { tests: [ACCEPT], expected_failure: 'not called' } },
+    });
     let d = await waitStatus(id, 'in_review');
     type Round = {
       round_no: number;
@@ -1306,7 +1311,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
         title: '导出按钮没反应',
       },
     ]);
-    // P10e: read in the workspace's own transaction and replayed as a first look at the ticket
+    // P10e: read in the workspace's own transaction; replayed as a new ticket, a first look (AC6-7b2)
     const cases = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
@@ -1314,21 +1319,17 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     );
     const frozen = cases.find((x) => x.ticket_id === id)!;
     expect(frozen).toMatchObject({ round_no: 1, reject_cause: 'code_rejected' });
-    expect(frozen.plan?.nodes.length).toBeGreaterThan(0);
-    const replay = replayPlanOf(frozen, {
-      repo: (s) => ({ clone_url: `http://sim.test/eval/case-${s.name}.git`, ref: 'main' }),
-      branch: 'fix/eval/case-1',
-      envUrl: null,
+    // AC6-7b2: its acceptance check is frozen with the commits it sits on, for the replay to check with
+    expect(frozen.repro.acceptance).toEqual({
+      tests: [ACCEPT],
+      heads: { 'demo-web': expect.stringMatching(/^[0-9a-f]{40}$/) },
     });
-    expect(replay.repos!.every((r) => r.clone_url.startsWith('http://sim.test/eval/'))).toBe(true);
-    expect(replay.repos!.some((r) => 'credential_ref' in r)).toBe(false);
-    expect(replay.nodes.map((n) => n.kind)).toEqual([
-      ...replay.nodes.slice(0, -1).map(() => 'auto'),
-      'human',
-    ]);
-    expect(replay.nodes.some((n) => n.auto_retry !== undefined || n.hold_on_fail)).toBe(false);
-    const ai = replay.nodes.find((n) => n.node_kind === 'ai_agent')!;
-    expect(ai.config!.material).toEqual({ title: '导出按钮没反应', body: expect.any(String) });
+    expect(frozen.plan?.nodes.length).toBeGreaterThan(0);
+    const replay = replayOf(frozen);
+    expect(replay.ticket).toMatchObject({ title: '导出按钮没反应', priority: expect.any(String) });
+    expect(replay.repos.length).toBeGreaterThan(0);
+    expect(replay.repos.every((r) => r.clone_url && r.ref)).toBe(true);
+    expect(JSON.stringify(replay)).not.toContain('credential_ref');
     expect(JSON.stringify(replay)).not.toContain('管理员账号点了还是没反应');
     // M2f-1: each batch keeps its scores under its configuration; batches compare in SQL
     const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
@@ -1452,6 +1453,17 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     });
     const card2 = (d.rounds as Round[])[1]!.delivery;
     expect(card2.risk_level).toBe('L1');
+    // L1 is approved with its acceptance check confirmed (AC6-6)
+    const [check] = (
+      await su.query('select id, version from acceptance_checks where work_item_id = $1', [id])
+    ).rows as { id: string; version: number }[];
+    expect(
+      (
+        await call('POST', `${ws()}/ai/acceptance-checks/${check!.id}/confirm`, {
+          version: check!.version,
+        })
+      ).status,
+    ).toBe(200);
 
     const ok = await review({
       decision: 'approve',

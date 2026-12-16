@@ -49,31 +49,69 @@ function expectedFailure(bug: Bug, test: string): string {
   return /describe\(\s*['"`]([^'"`]+)['"`]/.exec(test)?.[1] ?? bug.id;
 }
 
-function blindSteps(bug: Bug): Step[] {
+/**
+ * What the fake model plays for one ticket, found by its title in the conversation: a bug of the bank
+ * (bugSubject), or a frozen eval case replayed with the person's final change (eval:cases).
+ */
+export interface DrillSubject {
+  id: string;
+  title: string;
+  /** the blind task's test, a new file in repo; null: it says no test can check this ticket */
+  acceptance: { repo: string; path: string; content: string; expected_failure: string } | null;
+  /** what the code task commits: a unified diff per repository */
+  patches: [repo: string, diff: string][];
+  texts: { root_cause: string; summary: string; verification: string };
+  repro_tests: string[];
+}
+
+export function bugSubject(bug: Bug): DrillSubject {
   const test = fs.readFileSync(path.join(BUGS_DIR, bug.verify.unit), 'utf8');
-  const file = `${bug.runIn}/${acceptancePath(bug)}`;
+  return {
+    id: bug.id,
+    title: bug.title,
+    acceptance: {
+      repo: bug.runIn,
+      path: acceptancePath(bug),
+      content: test,
+      expected_failure: expectedFailure(bug, test),
+    },
+    patches: [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]),
+    texts: drillTexts(bug),
+    repro_tests: [],
+  };
+}
+
+function blindSteps(x: DrillSubject): Step[] {
+  const a = x.acceptance;
+  if (!a)
+    return [
+      {
+        tool: 'submit_acceptance_check',
+        args: { cannot: '演练：这张单没有能先写好的测试' },
+      },
+      { text: `演练：${x.id} 写不出验收检查。` },
+    ];
+  const file = `${a.repo}/${a.path}`;
   return [
-    { tool: 'computer_write_file', args: { path: file, content: test } },
+    { tool: 'computer_write_file', args: { path: file, content: a.content } },
     {
       tool: 'computer_run',
       args: {
-        command: `cd ${sh(bug.runIn)} && git add ${sh(acceptancePath(bug))} && git commit -qm ${sh(`验收检查：${bug.title}`)} && git push -q 2>&1`,
+        command: `cd ${sh(a.repo)} && git add ${sh(a.path)} && git commit -qm ${sh(`验收检查：${x.title}`)} && git push -q 2>&1`,
         wait_seconds: 120,
       },
     },
     {
       tool: 'submit_acceptance_check',
-      args: { tests: [file], expected_failure: expectedFailure(bug, test) },
+      args: { tests: [file], expected_failure: a.expected_failure },
     },
-    { text: `演练：交了 ${bug.id} 的验收检查。` },
+    { text: `演练：交了 ${x.id} 的验收检查。` },
   ];
 }
 
-function fixSteps(bug: Bug, again: boolean, play: DrillPlay): Step[] {
+function fixSteps(x: DrillSubject, again: boolean, play: DrillPlay): Step[] {
   const own = play.change?.();
-  const patches: [string, string][] = own
-    ? Object.entries(own.patches)
-    : [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]);
+  const patches: [string, string][] = own ? Object.entries(own.patches) : x.patches;
   const commit = (msg: string, extra = '') =>
     patches
       .map(
@@ -81,19 +119,19 @@ function fixSteps(bug: Bug, again: boolean, play: DrillPlay): Step[] {
           `(cd ${sh(repo)}${extra ? ` && ${extra}` : ''} && git add -A && git commit -q --allow-empty -m ${sh(msg)} && git push -q 2>&1)`,
       )
       .join(' && ');
-  const texts = drillTexts(bug);
+  const texts = x.texts;
   const check: Step = {
     tool: 'request_check',
     args: {
       ...texts,
-      repro_tests: own?.repro_tests ?? [],
+      repro_tests: own?.repro_tests ?? x.repro_tests,
       claims: [
         { text: texts.root_cause, cites: ['before', 'after', 'reversed'] },
         { text: '演练：原有测试照样通过', cites: ['tests'] },
       ],
     },
   };
-  // 打回、退回再做：参考修复已经在分支上，补一个提交说明照意见看过了（剧本里的改动每轮都打）
+  // 打回、退回再做：改动已经在分支上，补一个提交说明照意见看过了（剧本里的改动每轮都打）
   if (again && !own)
     return [
       {
@@ -111,17 +149,22 @@ function fixSteps(bug: Bug, again: boolean, play: DrillPlay): Step[] {
     {
       tool: 'computer_run',
       args: {
-        command: commit(`修复：${bug.title}`, 'git apply .cc-drill.patch && rm .cc-drill.patch'),
+        command: commit(`修复：${x.title}`, 'git apply .cc-drill.patch && rm .cc-drill.patch'),
         wait_seconds: 120,
       },
     },
     check,
-    { text: `演练：打上了 ${bug.id} 的参考修复，请求检查了。` },
+    { text: `演练：打上了 ${x.id} 的改动，请求检查了。` },
   ];
 }
 
 /** 这一次该怎么答 */
-export function drillAnswer(bugs: Bug[], messages: Msg[], play: DrillPlay = {}, body = ''): Step {
+export function drillAnswer(
+  subjects: DrillSubject[],
+  messages: Msg[],
+  play: DrillPlay = {},
+  body = '',
+): Step {
   const system = messages.filter((m) => m.role === 'system' || m.role === 'developer').map(textOf);
   if (system.some((s) => s.startsWith('You check one action')))
     return { text: JSON.stringify({ allow: true, reason: '演练：放行' }) };
@@ -132,10 +175,10 @@ export function drillAnswer(bugs: Bug[], messages: Msg[], play: DrillPlay = {}, 
     .map(textOf)
     .join('\n');
   // 长的题目先比，免得一个题目是另一个的前缀
-  const bug = [...bugs]
+  const x = [...subjects]
     .sort((a, b) => b.title.length - a.title.length)
     .find((b) => said.includes(b.title));
-  if (!bug) return { text: '演练：这里没有我能做的。' };
+  if (!x) return { text: '演练：这里没有我能做的。' };
   const last = messages.findLastIndex((m) => m.role === 'user');
   // 这一轮做成了几步：电脑在排队、掉线的那步再做一次；别的没做成就收尾，演练看得出卡在哪
   let done = 0;
@@ -150,7 +193,7 @@ export function drillAnswer(bugs: Bug[], messages: Msg[], play: DrillPlay = {}, 
   const asked = (name: string) =>
     messages.slice(0, last).some((m) => m.tool_calls?.some((c) => c.function.name === name));
   const blind = said.includes('acceptance check for the ticket before anyone changes the code');
-  const steps = blind ? blindSteps(bug) : fixSteps(bug, asked('request_check'), play);
+  const steps = blind ? blindSteps(x) : fixSteps(x, asked('request_check'), play);
   return steps[Math.min(done, steps.length - 1)]!;
 }
 
@@ -162,7 +205,10 @@ export interface DrillModel {
   close: () => Promise<void>;
 }
 
-export async function startDrillModel(bugs: Bug[], play: DrillPlay = {}): Promise<DrillModel> {
+export async function startDrillModel(
+  subjects: DrillSubject[],
+  play: DrillPlay = {},
+): Promise<DrillModel> {
   let calls = 0;
   const server = http.createServer((req, res) => {
     let body = '';
@@ -174,7 +220,7 @@ export async function startDrillModel(bugs: Bug[], play: DrillPlay = {}): Promis
       }
       calls++;
       const { messages } = JSON.parse(body) as { messages: Msg[] };
-      const step = drillAnswer(bugs, messages, play, body);
+      const step = drillAnswer(subjects, messages, play, body);
       const chunk = (delta: object, finish: string | null = null) =>
         JSON.stringify({
           id: `drill-${calls}`,
@@ -245,9 +291,18 @@ export interface DrillAi {
  */
 export async function startDrillAi(
   c: Config,
-  o: { bugs: Bug[]; model: boolean; dir: string; play?: DrillPlay },
+  o: {
+    bugs: Bug[];
+    /** what it plays in place of the bugs, read as it changes (eval:cases puts each case in before its ticket) */
+    subjects?: DrillSubject[];
+    model: boolean;
+    dir: string;
+    play?: DrillPlay;
+  },
 ): Promise<DrillAi> {
-  const drill = o.model ? null : await startDrillModel(o.bugs, o.play);
+  const drill = o.model
+    ? null
+    : await startDrillModel(o.subjects ?? o.bugs.map(bugSubject), o.play);
   const llmProxySocket = path.join(o.dir, 'llm-proxy.sock');
   const proxy = await startLlmProxy({
     upstream: drill
@@ -328,7 +383,7 @@ export async function drillGateway(
         controlSocket: llmProxySocket(c),
         keyFile: path.join(dir, 'llm-proxy.key'),
       });
-  const drill = await startDrillModel(bugs, play);
+  const drill = await startDrillModel(bugs.map(bugSubject), play);
   const now = await call('GET', `${ws}/ai-settings`);
   await call('PUT', `${ws}/ai-settings/gateway`, {
     rev: now.rev,

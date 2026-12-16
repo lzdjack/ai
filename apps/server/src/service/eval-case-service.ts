@@ -4,9 +4,16 @@
 // because a later retest or MR review can still send it back. A round approved although a check did not
 // hold (06 §5.7 gate 'soft') is no pass: a replay has nothing to tell a good fix from a bad one by.
 import type { DeliveryCard } from '@cloudcraft/core-protocol';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { evalCases, reviews, rounds, tickets, verifyRuns } from '../db/schema/index.ts';
+import {
+  acceptanceChecks,
+  evalCases,
+  reviews,
+  rounds,
+  tickets,
+  verifyRuns,
+} from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 
 export type RejectCause = 'code_rejected' | 'test_rejected' | 'mr_rejected';
@@ -49,6 +56,14 @@ export async function freezeEvalCase(
     .where(eq(verifyRuns.roundId, round.id))
     .orderBy(desc(verifyRuns.createdAt))
     .limit(1);
+  // a Bug's acceptance check is its repro (06 §16.12); its tests sit on the blind task's commits,
+  // not necessarily on the delivered ones, so a replay takes them from there
+  const [check] = await tx
+    .select({ heads: acceptanceChecks.heads, tests: acceptanceChecks.tests })
+    .from(acceptanceChecks)
+    .where(and(eq(acceptanceChecks.workItemId, round.ticketId), isNull(acceptanceChecks.deletedAt)))
+    .orderBy(desc(acceptanceChecks.createdAt))
+    .limit(1);
   return insertRow(tx, ctx, evalCases, {
     projectId: round.projectId,
     ticketId: round.ticketId,
@@ -68,6 +83,7 @@ export async function freezeEvalCase(
     repro: {
       tests: card.repro.tests,
       browser: card.repro.browser,
+      acceptance: check?.tests.length ? check : null,
       verdict: verify?.verdict ?? null,
       digests: verify?.digests ?? {},
     },
