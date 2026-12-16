@@ -34,8 +34,11 @@ export async function setupDemoProject(o: {
   simBase: string;
   botToken: string;
   testEnvUrl: string;
+  /** the demo repos' namespace on the simulated GitLab (default demo) */
+  namespace?: string;
 }) {
   const { call, ws, simBase } = o;
+  const namespace = o.namespace ?? DEMO_NAMESPACE;
   await ensurePlugin(call, ws, 'connector-gitlab');
   const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
   const conn =
@@ -49,8 +52,8 @@ export async function setupDemoProject(o: {
       credential: { token: o.botToken },
     }));
   const remote = (
-    (await call('GET', `${ws}/connectors/${conn.id}/remote-repos?q=demo`)).items as Json[]
-  ).filter((r) => DEMO_REPOS.some((n) => r.path === `${DEMO_NAMESPACE}/${n}`));
+    (await call('GET', `${ws}/connectors/${conn.id}/remote-repos?q=${namespace}`)).items as Json[]
+  ).filter((r) => DEMO_REPOS.some((n) => r.path === `${namespace}/${n}`));
   const attached = (
     (await call('POST', `${ws}/repos/batch-attach`, {
       connector_id: conn.id,
@@ -112,4 +115,58 @@ export function drillEngineFile(bug: Bug, dir: string): string {
     }),
   );
   return file;
+}
+
+/**
+ * The simulated Apollo's TEST and PRO set to what the drill's demo-web main runs before a release
+ * drill starts: the drill pushes its repos afresh (drill-db.ts DRILL_NAMESPACE), so a version an
+ * earlier drill released is in no history of them and every release would stop as superseded
+ * (06 §7.4.2 never backwards). Same config value with the commit and version changed, released as
+ * the simulator's release account; nothing when an environment has never been released to.
+ */
+export async function apolloBaseline(simBase: string, namespace: string, botToken: string) {
+  const head = (await (
+    await fetch(
+      `${simBase}/api/v4/projects/${encodeURIComponent(`${namespace}/demo-web`)}/repository/branches/main`,
+      { headers: { 'PRIVATE-TOKEN': botToken } },
+    )
+  ).json()) as { commit: { id: string } };
+  const signin = await fetch(`${simBase}/signin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ username: 'qa-releaser', password: 'sim-apollo-pass' }),
+    redirect: 'manual',
+  });
+  const cookie = signin.headers.get('set-cookie')?.split(';')[0];
+  if (!cookie) throw new Error(`模拟 Apollo 登录失败：${signin.status}`);
+  const done: string[] = [];
+  for (const env of ['TEST', 'PRO']) {
+    const ns = `${simBase}/apps/demo-web/envs/${env}/clusters/default/namespaces/application`;
+    const items = (
+      (await (await fetch(ns, { headers: { cookie } })).json()) as {
+        items: { item: { key: string; value: string } }[];
+      }
+    ).items;
+    const raw = items.find((i) => i.item.key === 'demo-web')?.item.value;
+    if (!raw) continue;
+    const v = JSON.parse(raw) as Json;
+    if (v.CommitId === head.commit.id) continue;
+    const value = JSON.stringify({
+      ...v,
+      Version: `drill-${head.commit.id.slice(0, 7)}`,
+      CommitId: head.commit.id,
+    });
+    const send = async (method: string, p: string, body: Json) => {
+      const r = await fetch(`${ns}${p}`, {
+        method,
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error(`模拟 Apollo ${env} ${method} ${p}：${r.status}`);
+    };
+    await send('PUT', '/item', { key: 'demo-web', value });
+    await send('POST', '/releases', { releaseTitle: '演练起点' });
+    done.push(env);
+  }
+  return done;
 }

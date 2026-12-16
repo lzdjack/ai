@@ -26,9 +26,10 @@ import {
   type SourceSettings,
 } from '@cloudcraft/server';
 import type { RepoSpec } from '@cloudcraft/core-protocol';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { DEMO_NAMESPACE, ROOT, type DemoRepo } from '../fixtures/lib.ts';
+import { drillConfig } from './drill-db.ts';
 
 export const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 export const fail = (msg: string): never => {
@@ -162,6 +163,77 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | null | fals
   }
 }
 
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const probe = net.createServer().listen(0, '127.0.0.1', () => {
+      const a = probe.address() as net.AddressInfo;
+      probe.close(() => resolve(a.port));
+    });
+  });
+
+/**
+ * A whole server of its own for a drill whose AI step is done by a task session (AC6-7a): `main.ts all`
+ * on the drill database, on ports of its own and with the model proxy the drill started, so the AI turns,
+ * the task computers and the egress proxy run as they do when deployed. The developer's own server keeps
+ * running: it sees another database. Mail goes to the local Mailpit, as in development.
+ */
+async function serverOf(
+  base: Config,
+  c: Config,
+  o: { llmProxySocket: string; leaseSeconds: number },
+): Promise<{ url: string; proc: ChildProcess }> {
+  const [port, sandboxPort, egressPort] = [await freePort(), await freePort(), await freePort()];
+  const url = `http://127.0.0.1:${port}`;
+  // what the drill changed of the configuration (the integrations' market), as the server reads it
+  const changed = Object.fromEntries(
+    Object.entries(c).flatMap(([k, v]) =>
+      v !== undefined && v !== (base as Record<string, unknown>)[k] ? [[k, String(v)]] : [],
+    ),
+  );
+  const proc = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/main.ts', 'all'], {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      ...changed,
+      CC_APP_HOST: '127.0.0.1',
+      CC_APP_PORT: String(port),
+      CC_APP_SANDBOX_PORT: String(sandboxPort),
+      CC_EGRESS_PORT: String(egressPort),
+      CC_PUBLIC_URL: url,
+      CC_LLM_PROXY_SOCKET: o.llmProxySocket,
+      CC_RUNNER_LEASE_SECONDS: String(o.leaseSeconds),
+      CC_RUNNER_POLL_MS: '500',
+      CC_SYS_REAP_INTERVAL_MS: '1000',
+      CC_SMTP_HOST: '127.0.0.1',
+      CC_SMTP_PORT: String(c.CC_MAILPIT_SMTP_PORT),
+      CC_SMTP_SECURITY: 'none',
+      // Docker Desktop has no gVisor (07 §9 走查任务界面)
+      ...(process.platform === 'darwin' && !process.env.CC_COMPUTER_DOCKER_RUNTIME
+        ? { CC_COMPUTER_DOCKER_RUNTIME: 'runc' }
+        : {}),
+    },
+  });
+  const out = (d: Buffer) =>
+    d
+      .toString()
+      .split('\n')
+      .filter((l) => l && !l.startsWith('{"level":30'))
+      .forEach((l) => console.log(`    [服务端] ${l.slice(0, 400)}`));
+  proc.stdout!.on('data', out);
+  proc.stderr!.on('data', out);
+  process.on('exit', () => proc.kill('SIGTERM'));
+  await waitFor(
+    '演练服务端启动',
+    async () => {
+      if (proc.exitCode !== null) fail(`演练服务端退出了（${proc.exitCode}）`);
+      return (await fetch(`${url}/healthz`).catch(() => null))?.ok ?? false;
+    },
+    120_000,
+  );
+  return { url, proc };
+}
+
 /**
  * The official integrations service (06 §12.5): GitLab, Jira, Tita, Apollo and the official plugins are
  * no part of the core but the plugins of its preset market, so a drill that needs them runs the service
@@ -177,12 +249,7 @@ async function integrationsFor(c: Config): Promise<{ c: Config; proc: ChildProce
     fail(
       `没有官方集成服务：把 cloudcraft-integrations 检出到 ${dir}（或设 CC_INTEGRATIONS_DIR），装好依赖后重跑`,
     );
-  const port = await new Promise<number>((resolve) => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const a = probe.address() as net.AddressInfo;
-      probe.close(() => resolve(a.port));
-    });
-  });
+  const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const proc = spawn(process.execPath, ['src/main.ts'], {
     cwd: dir,
@@ -253,40 +320,53 @@ export async function startHarness(
     second?: Parameters<typeof startSysLoop>[1]['second'];
     /** the drill uses GitLab, Jira, Tita, Apollo or an official plugin */
     integrations?: boolean;
+    /**
+     * the AI step is done by task sessions (AC6-7a): a whole server of its own on the drill database
+     * (drill-db.ts), its AI turns going to the model proxy on this control socket
+     */
+    tasks?: { llmProxySocket: string };
   },
 ) {
   const svc = o.integrations
     ? await integrationsFor(config)
     : { c: { ...config, CC_PLUGIN_MARKET: '' }, proc: null };
-  const c = svc.c;
+  const c = o.tasks ? await drillConfig(svc.c) : svc.c;
   const team = await demoTeam(c);
   const db = createDb(databaseUrls(c).app, { max: 6 });
   const sources = sourceSettings(c);
   if (o.integrations) await awaitPreset(db, sources);
   const plugins = pluginSettings(c);
-  const app = buildApp({
-    db,
-    runner: { leaseSeconds: o.leaseSeconds, pollMs: 500 },
-    accounts: accountSettings(c),
-    sources,
-    plugins,
-    evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
-    artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
-  });
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const addr = app.server.address();
-  const server = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  const child = o.tasks
+    ? await serverOf(config, c, { ...o.tasks, leaseSeconds: o.leaseSeconds })
+    : null;
+  const app = child
+    ? null
+    : buildApp({
+        db,
+        runner: { leaseSeconds: o.leaseSeconds, pollMs: 500 },
+        accounts: accountSettings(c),
+        sources,
+        plugins,
+        evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+        artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
+      });
+  await app?.listen({ host: '127.0.0.1', port: 0 });
+  const addr = app?.server.address();
+  const server =
+    child?.url ?? `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
   plugins.hostUrl = `${server}/v1/host`;
   // a connector service fetches built files from where this server listens
   sources.artifactLinkBase = server;
-  const sys = startSysLoop(db, {
-    reapIntervalMs: 1000,
-    sources,
-    checker: createDb(databaseUrls(c).checker, { max: 2 }),
-    plugins,
-    ...(o.second ? { second: o.second } : {}),
-    onError: (e) => console.error(e),
-  });
+  const sys = child
+    ? null
+    : startSysLoop(db, {
+        reapIntervalMs: 1000,
+        sources,
+        checker: createDb(databaseUrls(c).checker, { max: 2 }),
+        plugins,
+        ...(o.second ? { second: o.second } : {}),
+        onError: (e) => console.error(e),
+      });
   const asOwner = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
     withWorkspaceTx(db, { userId: team.user, workspaceId: team.ws }, fn);
   const runnerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-runner-'));
@@ -342,6 +422,15 @@ export async function startHarness(
     team,
     server,
     asOwner,
+    /** the acceptance check the blind task of a ticket handed in (AC6-5), to confirm before the review */
+    acceptanceOf: async (ticketId: string) =>
+      (
+        await asOwner((tx) =>
+          tx.execute<{ id: string; version: number }>(
+            sql`select id, version from acceptance_checks where work_item_id = ${ticketId} and deleted_at is null`,
+          ),
+        )
+      ).rows[0],
     startExecutor,
     killExecutor,
     /** where the Bot executor keeps its identity (credentials.json, keys) */
@@ -370,8 +459,13 @@ export async function startHarness(
       await kill('release', 'SIGTERM');
       svc.proc?.kill('SIGTERM');
       fs.rmSync(releaseDir, { recursive: true, force: true });
-      await sys.stop();
-      await app.close();
+      await sys?.stop();
+      await app?.close();
+      if (child && child.proc.exitCode === null) {
+        const exited = new Promise((r) => child.proc.once('exit', r));
+        child.proc.kill('SIGTERM');
+        await exited;
+      }
       await db.close();
       // this drill's executor identity is thrown away, and with it its work root
       const cred = path.join(runnerDir, 'credentials.json');

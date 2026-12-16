@@ -1,10 +1,12 @@
 // pnpm tickets:try [B001] [--model] —— P4 验收（docs/07 P4，06 §3.1、§3.2、§5.7；05 步骤 3）：
 //   1. 演示团队接入模拟 GitLab（已接过就复用）、demo 两仓设为可修改并探测、项目登记测试环境
 //   2. 用题库手建一张单（接口，和页面上「手动新建工单」同一个）：拿到 M-<序号>，第 1 轮直接派给 Bot
-//   3. 真实执行器跑内置「标准前端修 Bug」：准备 → AI 修题 → 宿主机回放判定（含浏览器复现）→ 等人审核
-//      AI 修题默认用演练引擎（打参考修复、交参考浏览器复现物，不调模型）；--model 换成真实模型（Pi）
+//   3. 内置「标准前端修 Bug」：准备 → AI 步（任务会话：先盲写验收检查，再改代码、推送、请求检查）→ 执行器回放、
+//      检查运行器判定 → 等人审核。演练有自己的库和一整套服务端（harness.ts tasks，AC6-7a）；AI 默认是本机假模型
+//      （drill-model.ts：交题目的隐藏测试当验收检查、打参考修复，不调模型）；--model 换成真实模型
 //   4. 后台核对事实后进「待我审核」：交付卡上的提交号和模拟 GitLab 上 fix/ 分支的头一致
-//   5. P5 审核：修前修后截图能从接口取回；打回（带意见）→ 第 2 轮在同一分支上带着意见修 → 再交付 → 通过
+//   5. P5 审核：修前修后截图能从接口取回；打回（带意见）→ 第 2 轮在同一分支上带着意见修 → 再交付 →
+//      确认验收检查（AC6-6）→ 通过
 // 需要 Docker 和 pnpm dev:up；--model 还要 ~/.cloudcraft-dev/.env 里的模型接入。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,19 +14,13 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DeliveryCard } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import {
-  DEMO_NAMESPACE,
-  ROOT,
-  browserReproOf,
-  loadBugs,
-  withSim,
-  drillTexts,
-} from '../fixtures/lib.ts';
+import { loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
+import { DRILL_NAMESPACE } from './drill-db.ts';
+import { confirmAcceptance, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const argv = process.argv.slice(2);
@@ -36,23 +32,17 @@ if (useModel && (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY))
   fail('--model 需要先在 .env 里填好模型接入');
 type Json = Record<string, unknown>;
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-tickets-'));
-  const proxy = await startLlmProxy({
-    upstream: useModel
-      ? {
-          api: c.CC_LLM_API ?? 'openai-responses',
-          baseUrl: c.CC_LLM_BASE_URL!,
-          apiKey: c.CC_LLM_API_KEY!,
-          model: c.CC_LLM_MODEL!,
-        }
-      : { api: 'openai-responses', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', model: 'none' },
-    port: 0,
-    controlSocket: path.join(scratch, 'llm-proxy.sock'),
+  const ai = await startDrillAi(c, { bugs: loadBugs(), model: useModel, dir: scratch });
+  const h = await startHarness(c, {
+    leaseSeconds: 30,
+    integrations: true,
+    tasks: { llmProxySocket: ai.llmProxySocket },
   });
-  const h = await startHarness(c, { leaseSeconds: 30 });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {
@@ -71,9 +61,7 @@ await withSim(c, async (simBase) => {
   const ok: string[] = [];
   try {
     console.log(`· ${bug.id} [${bug.level}] ${bug.title}`);
-    console.log(
-      `· AI 修题：${useModel ? `真实模型 ${proxy.info.model}` : '演练引擎（参考修复，不调模型）'}`,
-    );
+    console.log(`· AI 步：${ai.label}`);
     const bot = await botToken(simBase);
 
     // 1. connector, repos, environment (reused when they exist)
@@ -83,34 +71,12 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: bot,
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
     console.log(`· 项目已就绪：两仓可修改，测试环境 ${env.url}`);
 
-    // 2. the executor, with the drill engine or Pi
-    const engineFile = path.join(scratch, 'engine.json');
-    fs.writeFileSync(
-      engineFile,
-      JSON.stringify({
-        patches: Object.fromEntries(
-          [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]),
-        ),
-        delivery: {
-          ...drillTexts(bug),
-          repro_tests: [],
-          ...(browserReproOf(bug) ? { browser_repro: browserReproOf(bug) } : {}),
-        },
-      }),
-    );
-    h.startExecutor({
-      CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('tickets:try'),
-      CC_LLM_PROXY_SOCKET: path.join(scratch, 'llm-proxy.sock'),
-      ...(useModel
-        ? {}
-        : {
-            CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-            CC_PATCH_ENGINE_FILE: engineFile,
-          }),
-    });
+    // 2. the executor: the prepare and replay steps (the AI step is the task session's)
+    h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('tickets:try') });
 
     // 3. the ticket, created the way the "new ticket" dialog does
     const t0 = Date.now();
@@ -143,7 +109,7 @@ await withSim(c, async (simBase) => {
     // 4. the commit on the card is the head of the fix/ branch on the platform
     for (const r of card.repos) {
       const res = await fetch(
-        `${simBase}/api/v4/projects/${encodeURIComponent(`${DEMO_NAMESPACE}/${r.repo}`)}/repository/branches/${encodeURIComponent(r.branch)}`,
+        `${simBase}/api/v4/projects/${encodeURIComponent(`${DRILL_NAMESPACE}/${r.repo}`)}/repository/branches/${encodeURIComponent(r.branch)}`,
         { headers: { 'PRIVATE-TOKEN': bot } },
       );
       const head = ((await res.json()) as { commit?: { id: string } }).commit?.id;
@@ -203,6 +169,7 @@ await withSim(c, async (simBase) => {
       );
     if (card2.repos.some((r) => !card.repos.some((c) => c.branch === r.branch)))
       fail('第 2 轮换了分支');
+    await confirmAcceptance(h.acceptanceOf, call, ws, ticket.id as string);
     const passed = await call('POST', `${ws}/tickets/${ticket.id}/review`, {
       decision: 'approve',
       round_no: 2,
@@ -213,11 +180,12 @@ await withSim(c, async (simBase) => {
     ok.push(`✓ 打回 → 第 2 轮在同一 fix/ 分支上带着意见修完 → 审核通过（${sec(Date.now() - t1)}）`);
     console.log(`\n${ok.join('\n')}`);
   } catch (e) {
-    console.error(`\n✗ ${(e as Error).message}`);
+    // a failed fetch says only "fetch failed": where, and why (refused, reset), is in the stack and the cause
+    console.error(`\n✗ ${(e as Error).stack}`, (e as Error).cause ?? '');
     process.exitCode = 1;
   } finally {
     await h.close();
-    await proxy.close();
+    await ai.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
