@@ -1322,18 +1322,28 @@ begin
   returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level;
 end $$;
 
--- 醒着、没人占着、空闲过了时长的：该休眠了
+-- 醒着、没人占着、空闲过了时长的：该休眠了。任务工作区的任务已经结束（交了、取消了）的不等：它的会话不会再干活，
+-- 占着的槽位马上让给排队的任务（盲写验收检查交了，改代码的任务紧接着就要电脑）；任务重新开始时再叫醒，磁盘还在
 create or replace function sys_computers_idle(p_kind text, p_idle_seconds int)
 returns table (env_id uuid, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
   select e.id, e.provider_ref from ai_environments e
   where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline')
-    and e.last_active_at < now() - make_interval(secs => p_idle_seconds)
-    and not exists (
-      select 1 from ai_env_leases l
-      where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
-        and l.deleted_at is null)
+    and (
+      (e.last_active_at < now() - make_interval(secs => p_idle_seconds)
+        and not exists (
+          select 1 from ai_env_leases l
+          where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
+            and l.deleted_at is null))
+      or (e.kind = 'task'
+        and exists (
+          select 1 from ai_tasks t
+          where t.workspace_id = e.workspace_id and t.env_id = e.id and t.deleted_at is null)
+        and not exists (
+          select 1 from ai_tasks t
+          where t.workspace_id = e.workspace_id and t.env_id = e.id and t.deleted_at is null
+            and t.status = 'active')))
 $$;
 
 -- 有人占着、执行器却这么久没连上（起不来或掉了）的：重新起

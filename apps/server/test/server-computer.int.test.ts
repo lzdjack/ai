@@ -208,6 +208,15 @@ describe('服务端电脑', () => {
     await useComputer(db, who(p1), c!.id, new Date(Date.now() + 300_000));
     await controller.tick();
     expect(calls).toEqual([`ensure ${c!.id} task 3072`]);
+    // 任务结束了，会话还占着、也刚用过：不等空闲时长，马上休眠，槽位让给排队的任务
+    await online(c!.id);
+    calls.length = 0;
+    await controller.tick();
+    expect((await row(c!.id)).state).toBe('online');
+    await su.query(`update ai_tasks set status = 'done' where id = $1`, [task!.id]);
+    await controller.tick();
+    expect(calls).toEqual([`suspend fake-${c!.id}`]);
+    expect((await row(c!.id)).state).toBe('suspended');
     await su.query(`update ai_sessions set kind = 'topic' where id = $1`, [p1.session.sessionId]);
   });
 
