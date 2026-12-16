@@ -38,7 +38,8 @@ import { inWorkspace } from './iam-service.ts';
 import { lastRejection, preparedBranch } from './runner-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
-import type { AiSessionView, SkillsSnapshot, UsedSkill } from '@cloudcraft/core-protocol';
+import type { AiSessionView, NodeSkills, SkillsSnapshot } from '@cloudcraft/core-protocol';
+import { aiStepUsage } from '../repo/ai-repo.ts';
 import { usedSkills } from './skill-service.ts';
 
 interface Payload {
@@ -78,6 +79,13 @@ async function ownerOf(tx: Tx, t: typeof tickets.$inferSelect): Promise<string |
   return a?.userId ?? t.createdBy ?? null;
 }
 
+function stepSkills(k: NodeSkills) {
+  return {
+    rules: k.rules,
+    catalog: k.catalog.map(({ ref, name, summary }) => ({ ref, name, summary })),
+  };
+}
+
 /** 节点配置里交给做事的一方的部分（workflow-compile.ts 编进计划，本轮冻结）；引擎、限额这些不归任务 */
 function guideOf(c: Record<string, unknown>) {
   // 标题和描述在任务单里已经有了
@@ -91,7 +99,8 @@ function guideOf(c: Record<string, unknown>) {
     ...said,
     ...(c.instructions ? { instructions: c.instructions } : {}),
     ...(c.shared_prompt ? { shared_prompt: c.shared_prompt } : {}),
-    ...(c.skills ? { skills: c.skills } : {}),
+    // 加载的 Skills 带全文；目录里的只给名字和一句话，要用时 read_skill 按 ref 读冻结的那一版，读了才算用到
+    ...(c.skills ? { skills: stepSkills(c.skills as NodeSkills) } : {}),
     // 打回前证实过的复现测试，不能改弱（§5.7 第 3 项）
     ...(c.ratchet ? { protected_tests: c.ratchet } : {}),
     ...(c.require_repro === false ? { require_repro: false } : {}),
@@ -125,18 +134,48 @@ async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   };
 }
 
-/** 节点结束：结果记在节点上，工作流往下走（和插件步骤、执行器写回同一条路） */
+/**
+ * 节点结束：结果记在节点上，工作流往下走（和插件步骤、执行器写回同一条路）。这一步的任务会话用了多少（用量、
+ * 模型）记在结果里，「运行情况」和 Token 费用按单明细从这里读；用到的 Skills 是本轮冻结时随这一步加载的，加上
+ * 任务按需读过的（§5.9），交付卡列出来
+ */
 async function finishNode(
   tx: Tx,
   ctx: ActorCtx,
   flowId: string,
   runId: string,
   outcome: 'done' | 'failed',
-  o: { output?: Record<string, unknown>; error?: string; used?: UsedSkill[] },
+  o: { output?: Record<string, unknown>; error?: string },
 ) {
+  const [run] = await tx
+    .select({
+      nodeKey: nodeRuns.nodeKey,
+      startedAt: nodeRuns.startedAt,
+      createdAt: nodeRuns.createdAt,
+    })
+    .from(nodeRuns)
+    .where(eq(nodeRuns.id, runId));
+  const [round] = await tx
+    .select({ ticketId: rounds.ticketId, snapshot: rounds.skillsSnapshot })
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, flowId));
+  const step =
+    run && round ? await aiStepUsage(tx, round.ticketId, run.startedAt ?? run.createdAt) : null;
+  const skills = run ? (round?.snapshot as SkillsSnapshot | null)?.[run.nodeKey] : undefined;
+  const read = new Set(step?.skillsRead ?? []);
+  const used = usedSkills(
+    skills,
+    (skills ?? [])
+      .filter((e) => read.has(e.version_id) || read.has(e.name))
+      .map((e) => e.version_id),
+  );
+  const output = {
+    ...o.output,
+    ...(step ? { usage: step.usage, ...(step.model ? { model: step.model } : {}) } : {}),
+  };
   await updateRow(tx, ctx, nodeRuns, runId, {
-    ...(o.output ? { structuredOutput: o.output } : {}),
-    ...(o.used?.length ? { usedSkillVersions: o.used } : {}),
+    ...(Object.keys(output).length ? { structuredOutput: output } : {}),
+    ...(used.length ? { usedSkillVersions: used } : {}),
     ...(o.error ? { errorRaw: o.error } : {}),
   } as never);
   await pgOrchestrator.signal(tx, ctx, flowId, {
@@ -153,7 +192,7 @@ function materialText(roundNo: number, again: boolean, material: Record<string, 
     ? `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`
     : `This task does round ${roundNo} of this ticket's workflow.`;
   return Object.keys(material).length
-    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills, tests you must keep, the environment, review comments, checks that did not pass, answers, notes):\n${JSON.stringify(material, null, 2)}`
+    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills — read one of skills.catalog with read_skill and its ref when the task needs it — tests you must keep, the environment, review comments, checks that did not pass, answers, notes):\n${JSON.stringify(material, null, 2)}`
     : head;
 }
 
@@ -667,14 +706,8 @@ export async function requestCheck(
     .update(aiTasks)
     .set({ status: 'done', lastActivityAt: sql`now()` })
     .where(eq(aiTasks.id, taskId));
-  // 交付卡列出这一步用到的 Skills：本轮冻结时随这一步加载的那些（§5.9）
-  const [round] = await tx
-    .select({ snapshot: rounds.skillsSnapshot })
-    .from(rounds)
-    .where(eq(rounds.flowInstanceId, t.workflowInstanceId));
   await finishNode(tx, ctx, t.workflowInstanceId, run.id, 'done', {
     output: { task_delivery: { ...delivery, branch: t.branch } },
-    used: usedSkills((round?.snapshot as SkillsSnapshot | null)?.[run.nodeKey], []),
   });
   return delivery;
 }
