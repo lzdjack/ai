@@ -15,7 +15,6 @@ import {
   ENGINE_ROUTE_CAUSES,
   ENGINE_THINKING,
   type AiLimits,
-  type AiStopRule,
   type AiGuard,
   type AiTryResult,
   type AiEgressKind,
@@ -57,8 +56,7 @@ export const aiSettings = workspaceTable(
     /** goes into every AI step of every project */
     prompt: text().notNull().default(''),
     browserRepro: boolean().notNull().default(true),
-    /** null: the defaults (AI_STOP_DEFAULTS, AI_LIMIT_DEFAULTS) */
-    stopRules: jsonb().$type<AiStopRule[]>(),
+    /** null: the defaults (AI_LIMIT_DEFAULTS) */
     limits: jsonb().$type<AiLimits>(),
     lastTry: jsonb().$type<AiTryResult>(),
     /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */

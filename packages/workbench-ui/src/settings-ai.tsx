@@ -1,25 +1,21 @@
 // 设置 → 全局 AI (P11b; design PC-设置-全局AI, 01 §10.5): the model every project's Bot thinks with, what it
-// may do on its own, when it stops and asks people, the limits of one run and the prompt every ticket
-// carries. Members may look; the address and the token only administrators change.
+// may do on its own, the limits of one fix and the prompt every ticket carries (when to stop and ask
+// people is written there). Members may look; the address and the token only administrators change.
 import {
   MODEL_APIS,
   type AiLimits,
   type AiSettingsView,
-  type AiStopRule,
   type SetAiGatewayRequest,
   type UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
 import {
   Card,
   CheckBoldIcon,
-  CloseIcon,
   LockIcon,
   PencilIcon,
-  PlusIcon,
   RefreshIcon,
   ScrollArea,
   useT,
-  type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago, dayTime } from './intake-parts.tsx';
@@ -38,13 +34,10 @@ import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 type Api = (typeof MODEL_APIS)[number];
 
-const ruleText = (t: Translate, r: AiStopRule) =>
-  r.kind === 'text' ? r.text : t(`ai.rule.${r.kind}`, { n: r.count });
 /** what the stored columns are called on the page */
 const FIELD: Record<string, string> = {
   prompt: 'prompt',
   browser_repro: 'repro',
-  stop_rules: 'rules',
   limits: 'limits',
 };
 
@@ -68,7 +61,6 @@ export function SettingsAi(p: {
   const [trying, setTrying] = useState(false);
   const [connect, setConnect] = useState(false);
   const [reset, setReset] = useState(false);
-  const [addRule, setAddRule] = useState(false);
   const [limits, setLimits] = useState(false);
   const [prompt, setPrompt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -283,39 +275,6 @@ export function SettingsAi(p: {
             </Card>
             <Card style={{ padding: '12px 16px' }}>
               <div className="row g8">
-                <span className="wb-sec grow">{t('ai.rules')}</span>
-                {edit ? (
-                  <button type="button" className="ob-lnk f12" onClick={() => setAddRule(true)}>
-                    <PlusIcon width={11} height={11} strokeWidth={2.6} /> {t('ai.rules.add')}
-                  </button>
-                ) : null}
-              </div>
-              <div className="row g8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                {ai.stop_rules.length ? (
-                  ai.stop_rules.map((r, i) => (
-                    <span key={ruleText(t, r)} className="cc-tag cc-tag-b st-rule">
-                      {ruleText(t, r)}
-                      {edit ? (
-                        <button
-                          type="button"
-                          aria-label={t('ai.rules.drop', { rule: ruleText(t, r) })}
-                          disabled={busy}
-                          onClick={() =>
-                            void save({ stop_rules: ai.stop_rules.filter((_, k) => k !== i) })
-                          }
-                        >
-                          <CloseIcon width={10} height={10} strokeWidth={2.6} />
-                        </button>
-                      ) : null}
-                    </span>
-                  ))
-                ) : (
-                  <span className="f12 t3">{t('ai.rules.none')}</span>
-                )}
-              </div>
-            </Card>
-            <Card style={{ padding: '12px 16px' }}>
-              <div className="row g8">
                 <span className="wb-sec grow">{t('ai.lim')}</span>
                 <span className="f12 t3">{t('ai.lim.sub')}</span>
                 {edit ? (
@@ -326,13 +285,9 @@ export function SettingsAi(p: {
               </div>
               <div className="st-lims">
                 {(Object.keys(RANGE) as (keyof typeof RANGE)[]).map((k) => (
-                  <div key={k} className="col" style={{ gap: 2, minWidth: 0 }}>
-                    <span className="f15 w7 ell">
-                      {ai.limits[k] === null
-                        ? t('ai.lim.unlimited')
-                        : ai.limits[k]!.toLocaleString('zh-CN')}
-                    </span>
-                    <span className="f11 t3">{t(`ai.lim.${k}`)}</span>
+                  <div key={k} className="row g8 st-lim">
+                    <span className="f12 t3 ell">{t(`ai.lim.${k}`)}</span>
+                    <span className="f15 w7">{ai.limits[k].toLocaleString('zh-CN')}</span>
                   </div>
                 ))}
               </div>
@@ -489,22 +444,6 @@ export function SettingsAi(p: {
           }}
         />
       ) : null}
-      {addRule ? (
-        <RuleDialog
-          rules={ai.stop_rules}
-          busy={busy}
-          onClose={() => setAddRule(false)}
-          onAdd={(r) =>
-            void save({
-              // one number per built-in rule: a new one takes the old one's place
-              stop_rules: [
-                ...ai.stop_rules.filter((x) => r.kind === 'text' || x.kind !== r.kind),
-                r,
-              ],
-            }).then((ok) => ok && setAddRule(false))
-          }
-        />
-      ) : null}
       {limits ? (
         <LimitsDialog
           limits={ai.limits}
@@ -656,101 +595,9 @@ function ResetDialog(p: {
   );
 }
 
-const SUGGESTED = ['account', 'contract'] as const;
-
-function RuleDialog(p: {
-  rules: AiStopRule[];
-  busy: boolean;
-  onClose: () => void;
-  onAdd: (r: AiStopRule) => void;
-}) {
-  const t = useT();
-  const [kind, setKind] = useState<AiStopRule['kind']>('same_error');
-  const [count, setCount] = useState({ same_error: 2, files: 10 });
-  const [text, setText] = useState('');
-  const n = kind === 'text' ? 0 : count[kind];
-  const [min, max] = kind === 'files' ? [1, 100] : [2, 10];
-  const ready =
-    kind === 'text'
-      ? text.trim().length >= 2 && !p.rules.some((r) => r.kind === 'text' && r.text === text.trim())
-      : Number.isInteger(n) && n >= min && n <= max;
-  return (
-    <SmallDialog
-      title={t('ai.rules.title')}
-      body={
-        <div className="col g12" style={{ marginTop: 12 }}>
-          <div className="cc-seg">
-            {(['same_error', 'files', 'text'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={kind === k ? 'on' : undefined}
-                onClick={() => setKind(k)}
-              >
-                {t(`ai.rk.${k}`)}
-              </button>
-            ))}
-          </div>
-          {kind === 'text' ? (
-            <>
-              <input
-                className="wb-input wb-acct-input"
-                aria-label={t('ai.rk.text')}
-                maxLength={120}
-                value={text}
-                placeholder={t('ai.rk.text.ph')}
-                onChange={(e) => setText(e.target.value)}
-              />
-              <div className="row g8" style={{ flexWrap: 'wrap' }}>
-                {SUGGESTED.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className="cc-tag cc-tag-n cn-add"
-                    onClick={() => setText(t(`ai.suggest.${k}`))}
-                  >
-                    {t(`ai.suggest.${k}`)}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <label className="row g8 f13">
-              {t(`ai.rk.${kind}.before`)}
-              <input
-                className="wb-input"
-                type="number"
-                style={{ width: 84 }}
-                min={min}
-                max={max}
-                value={n || ''}
-                onChange={(e) => setCount({ ...count, [kind]: Number(e.target.value) })}
-              />
-              {t(`ai.rk.${kind}.after`)}
-            </label>
-          )}
-          <span className="f12 t3" style={{ lineHeight: 1.6 }}>
-            {t(`ai.rk.${kind}.d`)}
-          </span>
-        </div>
-      }
-      action={t('ai.rules.go')}
-      cancel={t('ob.cancel')}
-      busy={p.busy}
-      disabled={!ready}
-      onClose={p.onClose}
-      onSubmit={() =>
-        p.onAdd(kind === 'text' ? { kind, text: text.trim() } : { kind, count: count[kind] })
-      }
-    />
-  );
-}
-
 const RANGE = {
   timeout_minutes: [5, 240],
-  max_turns: [10, 1000],
   max_requests: [10, 1000],
-  max_tokens: [10_000, 100_000_000],
   auto_retry: [0, 3],
 } as const;
 
@@ -764,10 +611,9 @@ function LimitsDialog(p: {
   const t = useT();
   const keys = Object.keys(RANGE) as (keyof typeof RANGE)[];
   const [v, setV] = useState<Record<string, string>>(
-    Object.fromEntries(keys.map((k) => [k, p.limits[k] === null ? '' : String(p.limits[k])])),
+    Object.fromEntries(keys.map((k) => [k, String(p.limits[k])])),
   );
   const ok = (k: keyof typeof RANGE) => {
-    if (k === 'max_tokens' && !v[k]) return true;
     const n = Number(v[k]);
     return Number.isInteger(n) && n >= RANGE[k][0] && n <= RANGE[k][1];
   };
@@ -785,11 +631,10 @@ function LimitsDialog(p: {
                 min={RANGE[k][0]}
                 max={RANGE[k][1]}
                 value={v[k]}
-                placeholder={k === 'max_tokens' ? t('ai.lim.unlimited') : undefined}
                 onChange={(e) => setV({ ...v, [k]: e.target.value })}
               />
               <span className={`f12 ${ok(k) ? 't3' : 'cn-bad'}`} style={{ marginTop: 4 }}>
-                {t(k === 'max_tokens' ? 'ai.lim.range_or_none' : 'ai.lim.range', {
+                {t('ai.lim.range', {
                   min: RANGE[k][0].toLocaleString('zh-CN'),
                   max: RANGE[k][1].toLocaleString('zh-CN'),
                 })}
@@ -808,9 +653,7 @@ function LimitsDialog(p: {
       onSubmit={() =>
         p.onSave({
           timeout_minutes: Number(v.timeout_minutes),
-          max_turns: Number(v.max_turns),
           max_requests: Number(v.max_requests),
-          max_tokens: v.max_tokens ? Number(v.max_tokens) : null,
           auto_retry: Number(v.auto_retry),
         })
       }

@@ -40,8 +40,7 @@ const STOPS = new Set([
   'no_delivery',
   'model_unreachable',
   'timeout',
-  'max_turns',
-  'tool_errors',
+  'max_requests',
   'engine_crashed',
   'aborted',
 ]);

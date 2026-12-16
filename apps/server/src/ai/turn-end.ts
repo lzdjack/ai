@@ -26,15 +26,21 @@ const REASONS: Partial<Record<RunFailure['reason'], AiTurnEndReason>> = {
   no_model: 'no_model',
 };
 export const endReason = (f: RunFailure): AiTurnEndReason =>
-  f.detail?.includes(NO_MODEL) ? 'no_model' : (REASONS[f.reason] ?? 'interrupted');
+  f.detail?.includes(NO_MODEL)
+    ? 'no_model'
+    : f.detail?.includes(STEP_REQUESTS)
+      ? 'step_limit'
+      : (REASONS[f.reason] ?? 'interrupted');
 
 /** models.ts 在没有可用模型时给出的错误 */
 export const NO_MODEL = 'cc.no_model';
+/** models.ts 在工作流 AI 步请求模型的次数到了上限时给出的错误 */
+export const STEP_REQUESTS = 'cc.step_requests';
 
 const WHY: Record<AiTurnEndReason, string> = {
   stopped: 'The user stopped this turn.',
   time_limit: 'This turn was stopped: it ran for too long.',
-  step_limit: 'This turn was stopped: it took too many steps.',
+  step_limit: 'This turn was stopped: it took too many steps or model requests.',
   same_call_failed: 'This turn was stopped: the same call kept failing.',
   too_many_blocks: 'This turn was stopped: too many actions were blocked by policy.',
   model_error: 'This turn ended early: the model did not answer.',

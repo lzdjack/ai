@@ -1,7 +1,7 @@
 // What the AI steps cost today (docs/06 §2.4; 设置 → 全局 AI 「运行情况」), from the usage the model proxy
 // counted for each step (only AI steps report one).
 import { sql } from 'drizzle-orm';
-import type { Tx } from '../db/client.ts';
+import type { Orm, Tx } from '../db/client.ts';
 
 export async function aiUsageToday(tx: Tx, timezone: string) {
   const r = await tx.execute<{ requests: number; failed: number; ms: number; timed: number }>(sql`
@@ -71,7 +71,7 @@ export async function assistantUsageSince(tx: Tx, since: string, timezone: strin
  * model of the last one and the Skills it read with read_skill. Through app_ai_step_usage, which reads
  * the sessions' totals only: the step may be finished by someone else than the sessions' owner.
  */
-export async function aiStepUsage(tx: Tx, ticketId: string, since: Date) {
+export async function aiStepUsage(tx: Tx | Orm, ticketId: string, since: Date) {
   const r = await tx.execute<{
     requests: number;
     failed: number;

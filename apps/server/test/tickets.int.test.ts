@@ -33,7 +33,7 @@ import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import { botAccounts } from '../src/service/env-account-service.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { requestCheck, sessionModel } from '../src/service/ai-node-service.ts';
+import { requestCheck, sessionStep } from '../src/service/ai-node-service.ts';
 import { createTask } from '../src/service/ai-task-service.ts';
 import { workTools } from '../src/ai/work-tools.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -2848,6 +2848,85 @@ describe('我来接手（M1b）', () => {
     expect(await assistant()).toBe(before);
   });
 
+  it('一次修复的上限（全局 AI）：请求模型的次数到了、时间到了，任务停下，这一步交给人', async () => {
+    const answer = (sessionId: string, id: number) =>
+      su.query(
+        `insert into ai_record_entries (workspace_id, durable_session_id, id, conversation_id, commit_seq, record)
+         select s.workspace_id, s.durable_session_id, $2, 1, $2, $3::json
+           from ai_sessions s where s.id = $1`,
+        [
+          sessionId,
+          id,
+          JSON.stringify({
+            kind: 'pi.assistant',
+            model: [
+              { role: 'assistant', content: [], stopReason: 'toolUse', timestamp: Date.now() },
+            ],
+          }),
+        ],
+      );
+    const cancelled = async (taskId: string) => {
+      for (let i = 0; i < 100; i++) {
+        const st = await su.query('select status from ai_tasks where id = $1', [taskId]);
+        if (st.rows[0].status === 'cancelled') return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    };
+    // the round froze the limits of 全局 AI into the AI step: 60 minutes, 200 requests by default
+    const tk = await create('request limit of one fix');
+    await playUntilTask(tk.flow_id);
+    const task = await nodeTask(tk.flow_id);
+    const plan = (await su.query(`select plan from flow_instances where id = $1`, [tk.flow_id]))
+      .rows[0].plan as { nodes: { key: string; config?: { limits?: unknown } }[] };
+    expect(plan.nodes.find((n) => n.key === 'fix')!.config!.limits).toEqual({
+      timeout_minutes: 60,
+      max_requests: 200,
+    });
+    await su.query(
+      `update flow_instances set plan = jsonb_set(plan, '{nodes}', (
+         select jsonb_agg(case when n->>'key' = 'fix'
+                  then jsonb_set(n, '{config,limits,max_requests}', '2') else n end)
+           from jsonb_array_elements(plan->'nodes') n))
+       where id = $1`,
+      [tk.flow_id],
+    );
+    const durable = (
+      await su.query<{ d: string }>(
+        'select durable_session_id as d from ai_sessions where id = $1',
+        [task.session_id],
+      )
+    ).rows[0]!.d;
+    const step = () =>
+      withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx) =>
+        sessionStep(tx, A.workspaceId, durable),
+      );
+    await answer(task.session_id!, 900201);
+    expect(await step()).toMatchObject({ over: false });
+    await answer(task.session_id!, 900202);
+    expect(await step()).toMatchObject({ over: true });
+    expect(((await waitStatus(tk.id, 'needs_help')) as unknown as Detail).rounds[0]!.reason).toBe(
+      'stopped: max_requests',
+    );
+    expect(await cancelled(task.id)).toBe(true);
+
+    // the time limit: queued when the step started, due once the minutes are up
+    const late = await create('time limit of one fix');
+    await playUntilTask(late.flow_id);
+    const lateTask = await nodeTask(late.flow_id);
+    const due = await su.query(
+      `update work_items set run_after = now()
+        where singleton_key like 'ai_task_timeout:%' and status = 'queued'
+          and payload->>'flow_instance_id' = $1 and run_after > now() + interval '59 minutes'`,
+      [late.flow_id],
+    );
+    expect(due.rowCount).toBe(1);
+    expect(((await waitStatus(late.id, 'needs_help')) as unknown as Detail).rounds[0]!.reason).toBe(
+      'stopped: timeout',
+    );
+    expect(await cancelled(lateTask.id)).toBe(true);
+  });
+
   it('取消工单：已领走的步骤写回被拒', async () => {
     const tk = await create('cancelled while fixing');
     const prepare = (await take(tk.flow_id))!;
@@ -4002,7 +4081,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
         'select durable_session_id as d from ai_sessions where id = $1',
         [t.session_id],
       );
-      return inA((tx) => sessionModel(tx, s.rows[0]!.d));
+      return inA(async (tx) => (await sessionStep(tx, A.workspaceId, s.rows[0]!.d))?.model ?? null);
     };
     const branch = `fix/main/${created.body.no as string}`;
     await playUntilTask(flow);

@@ -89,9 +89,6 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
 
   /** an entry of a list: what it says */
   const entry = (v: unknown, n: number): string => {
-    if (isObj(v) && v.kind === 'text' && typeof v.text === 'string') return v.text;
-    if (isObj(v) && typeof v.kind === 'string')
-      return has(`ai.rule.${v.kind}`) ? t(`ai.rule.${v.kind}`, { n: Number(v.count) }) : nth(n);
     if (typeof v === 'string' && !UUID.test(v)) return has(`ol.v.${v}`) ?? v;
     if (typeof v === 'string' && w.names[v]) return w.names[v];
     return nth(n);

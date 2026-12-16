@@ -1,7 +1,14 @@
 // Task queue, outbox and side-effect registry (docs/06 §2.12, §2.13, §3.6).
 // All writes happen inside the caller's workspace transaction, so they commit or vanish with it.
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
-import { LeaseLostError, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
+import {
+  LeaseLostError,
+  type ActorCtx,
+  type Db,
+  type Lease,
+  type Orm,
+  type Tx,
+} from '../db/client.ts';
 import { effects, outbox, workItems } from '../db/schema/index.ts';
 
 export interface WorkSpec {
@@ -13,7 +20,7 @@ export interface WorkSpec {
 }
 
 /** Returns null when an active item with the same singleton key already exists. */
-export async function enqueueWork(tx: Tx, ctx: ActorCtx, w: WorkSpec) {
+export async function enqueueWork(tx: Tx | Orm, ctx: ActorCtx, w: WorkSpec) {
   const rows = await tx
     .insert(workItems)
     .values({

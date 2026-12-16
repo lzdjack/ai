@@ -136,7 +136,7 @@ class Converter {
 
   /**
    * A named union of objects: each kind of object a component of its own, named by its tag's value
-   * (`kind`: same_error → AiStopRuleSameError) or, untagged, by the key only it has (BrowserStepGoto).
+   * (`kind`: x → <Name>X) or, untagged, by the key only it has (BrowserStepGoto).
    * A client then gets one class per kind, with its own fields and enums, and a tag to pick it by.
    */
   private variants(own: string, some: Json[], s: Json): Schema {

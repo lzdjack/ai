@@ -13924,6 +13924,46 @@
         ],
         "type": "string"
       },
+      "AiLimits": {
+        "type": "object",
+        "required": [
+          "timeout_minutes",
+          "max_requests",
+          "auto_retry"
+        ],
+        "properties": {
+          "timeout_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 240
+          },
+          "max_requests": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 1000
+          },
+          "auto_retry": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "review_model": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "score_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "task_stuck_minutes": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 240
+          }
+        },
+        "additionalProperties": false
+      },
       "AiOpenTurnState": {
         "enum": [
           "running",
@@ -14369,90 +14409,6 @@
             "nullable": true
           }
         }
-      },
-      "AiStopRule": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/AiStopRuleSameError"
-          },
-          {
-            "$ref": "#/components/schemas/AiStopRuleFiles"
-          },
-          {
-            "$ref": "#/components/schemas/AiStopRuleText"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "same_error": "#/components/schemas/AiStopRuleSameError",
-            "files": "#/components/schemas/AiStopRuleFiles",
-            "text": "#/components/schemas/AiStopRuleText"
-          }
-        }
-      },
-      "AiStopRuleFiles": {
-        "type": "object",
-        "required": [
-          "kind",
-          "count"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "files"
-            ]
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          }
-        },
-        "additionalProperties": false
-      },
-      "AiStopRuleSameError": {
-        "type": "object",
-        "required": [
-          "kind",
-          "count"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "same_error"
-            ]
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 10
-          }
-        },
-        "additionalProperties": false
-      },
-      "AiStopRuleText": {
-        "type": "object",
-        "required": [
-          "kind",
-          "text"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "text"
-            ]
-          },
-          "text": {
-            "type": "string",
-            "minLength": 2,
-            "maxLength": 120
-          }
-        },
-        "additionalProperties": false
       },
       "AiSuggestion": {
         "type": "object",
@@ -25938,64 +25894,8 @@
           "browser_repro": {
             "type": "boolean"
           },
-          "stop_rules": {
-            "type": "array",
-            "maxItems": 20,
-            "items": {
-              "$ref": "#/components/schemas/AiStopRule"
-            }
-          },
           "limits": {
-            "type": "object",
-            "required": [
-              "timeout_minutes",
-              "max_turns",
-              "max_requests",
-              "max_tokens"
-            ],
-            "properties": {
-              "timeout_minutes": {
-                "type": "integer",
-                "minimum": 5,
-                "maximum": 240
-              },
-              "max_turns": {
-                "type": "integer",
-                "minimum": 10,
-                "maximum": 1000
-              },
-              "max_requests": {
-                "type": "integer",
-                "minimum": 10,
-                "maximum": 1000
-              },
-              "max_tokens": {
-                "type": "integer",
-                "minimum": 10000,
-                "maximum": 100000000,
-                "nullable": true
-              },
-              "auto_retry": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 3
-              },
-              "review_model": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "score_days": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 365
-              },
-              "task_stuck_minutes": {
-                "type": "integer",
-                "minimum": 3,
-                "maximum": 240
-              }
-            },
-            "additionalProperties": false
+            "$ref": "#/components/schemas/AiLimits"
           }
         },
         "additionalProperties": false

@@ -42,7 +42,12 @@ import { lastRejection, preparedBranch } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
-import type { AiSessionView, NodeSkills, SkillsSnapshot } from '@cloudcraft/core-protocol';
+import type {
+  AiSessionView,
+  EngineThinking,
+  NodeSkills,
+  SkillsSnapshot,
+} from '@cloudcraft/core-protocol';
 import { aiStepUsage } from '../repo/ai-repo.ts';
 import { usedSkills } from './skill-service.ts';
 
@@ -56,7 +61,12 @@ interface Payload {
   stop?: boolean;
   /** 试合并和测试分支有冲突：交给这张单的任务在 port/ 分支上解（runner-service.ts 写回时排上） */
   port?: boolean;
+  /** 这一步到了全局 AI 设的上限（最长时间、最多请求模型）：停掉任务，这一步交给人 */
+  limit?: StepLimit;
 }
+
+/** 一次修复的上限（全局 AI「一次修复的上限」，06 §5.4）；节点停下时的原因写成 `stopped: <上限>` */
+export type StepLimit = 'timeout' | 'max_requests';
 
 /** 节点交给任务的事：开任务或接着做，用负责人的身份 */
 interface Job {
@@ -521,6 +531,14 @@ type Step =
   | { kind: 'port'; job: PortJob }
   | { kind: 'stop'; ws: string; owner: string; runId: string }
   | {
+      kind: 'limit';
+      ws: string;
+      owner: string | null;
+      flowId: string;
+      runId: string;
+      limit: StepLimit;
+    }
+  | {
       kind: 'note';
       ws: string;
       owner: string;
@@ -598,6 +616,18 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
     return task?.node_run_id === run.id
       ? { kind: 'stop', ws: lease.workspaceId, owner: task.owner_user_id, runId: run.id }
       : null;
+  }
+  if (p.limit) {
+    if (run.status !== 'running') return null;
+    const task = await flowTask(tx, flow.id);
+    return {
+      kind: 'limit',
+      ws: lease.workspaceId,
+      owner: task?.node_run_id === run.id ? task.owner_user_id : null,
+      flowId: flow.id,
+      runId: run.id,
+      limit: p.limit,
+    };
   }
   if (p.port) return portOf(tx, lease, run, flow);
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flow.id));
@@ -689,6 +719,7 @@ async function runOne(db: Db, lease: Lease) {
   if (!step) return;
   let refused: string | null = null;
   const opens = step.kind === 'open' || step.kind === 'port';
+  if (step.kind === 'limit') return stepOverLimit(db, lease, step);
   try {
     await inWorkspace(
       db,
@@ -716,6 +747,26 @@ async function runOne(db: Db, lease: Lease) {
     if (refused && step.kind === 'port')
       await portFailed(tx, ctx, step.job.flowId, step.job.runId, refused);
     if (step.kind === 'note') await noteRead(tx, ctx, step);
+    await completeWork(tx, lease, 'done');
+  });
+}
+
+/** 到了上限：先以负责人的身份停掉在做的任务，再把这一步记成没做完，交给人（不自动重跑） */
+async function stepOverLimit(db: Db, lease: Lease, step: Extract<Step, { kind: 'limit' }>) {
+  if (step.owner)
+    await inWorkspace(db, step.owner, step.ws, (tx) => stopTask(tx, step.runId), undefined, {
+      clientSource: 'system_sync',
+    });
+  await withLeaseTx(db, lease, async (tx, ctx) => {
+    const [run] = await tx
+      .select({ status: nodeRuns.status })
+      .from(nodeRuns)
+      .where(eq(nodeRuns.id, step.runId))
+      .for('update');
+    if (run?.status === 'running')
+      await finishNode(tx, ctx, step.flowId, step.runId, 'failed', {
+        error: `stopped: ${step.limit}`,
+      });
     await completeWork(tx, lease, 'done');
   });
 }
@@ -756,19 +807,61 @@ function routeModel(plan: Plan, nodeKey: string): string | null {
 }
 
 /**
- * 任务会话该用的模型（ai/models.ts 每次向模型发请求前问）：做工作流 AI 节点的任务用这一轮选出的模型，
- * 别的会话用工作空间的主模型（null）。
+ * 做工作流 AI 节点的任务会话这次请求模型要按的（ai/models.ts 每次请求前问）：这一轮按规则选出的模型和思考深浅
+ * （按单选模型，M2f-2；没有规则命中时 null，用工作空间的主模型）。这一步请求模型的次数到了上限就排上停下，
+ * `over` 为真，这次不再请求。别的会话 null。
  */
-export async function sessionModel(tx: Tx | Orm, durableSessionId: string): Promise<string | null> {
+export async function sessionStep(
+  tx: Tx | Orm,
+  workspaceId: string,
+  durableSessionId: string,
+): Promise<{
+  model: string | null;
+  thinking: Exclude<EngineThinking, 'default'> | null;
+  over: boolean;
+} | null> {
   const [row] = await tx
-    .select({ plan: flowInstances.plan, key: nodeRuns.nodeKey })
+    .select({
+      plan: flowInstances.plan,
+      flowId: flowInstances.id,
+      key: nodeRuns.nodeKey,
+      runId: nodeRuns.id,
+      status: nodeRuns.status,
+      since: sql<Date>`coalesce(${nodeRuns.startedAt}, ${nodeRuns.createdAt})`.mapWith(
+        (v: string | Date) => new Date(v),
+      ),
+      ticketId: aiTasks.workItemId,
+    })
     .from(aiSessions)
     .innerJoin(aiTasks, eq(aiTasks.sessionId, aiSessions.id))
     .innerJoin(nodeRuns, eq(nodeRuns.id, aiTasks.nodeRunId))
     .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
     .where(and(eq(aiSessions.durableSessionId, durableSessionId), eq(aiTasks.status, 'active')))
     .limit(1);
-  return row ? routeModel(row.plan as Plan, row.key) : null;
+  if (!row) return null;
+  const config = (row.plan as Plan).nodes.find((n) => n.key === row.key)?.config ?? {};
+  const thinking = config.thinking as EngineThinking | undefined;
+  const max = (config.limits as { max_requests?: number } | undefined)?.max_requests;
+  const used =
+    max && row.status === 'running' && row.ticketId
+      ? ((await aiStepUsage(tx, row.ticketId, row.since))?.usage.requests ?? 0)
+      : 0;
+  const over = !!max && used >= max;
+  if (over)
+    await enqueueWork(
+      tx,
+      { workspaceId, actorUserId: null, clientSource: 'system_sync' },
+      {
+        kind: AI_TASK_STEP,
+        singletonKey: `ai_task_requests:${row.runId}`,
+        payload: { flow_instance_id: row.flowId, node_run_id: row.runId, limit: 'max_requests' },
+      },
+    );
+  return {
+    model: routeModel(row.plan as Plan, row.key),
+    thinking: thinking && thinking !== 'default' ? thinking : null,
+    over,
+  };
 }
 
 /**

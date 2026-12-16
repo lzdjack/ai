@@ -268,7 +268,7 @@ export function deleteEngineRoute(
 
 /**
  * What a round's AI steps carry from the route that matches it (frozen when the round starts): the
- * model and which route it was. Empty when no route matches: the main model.
+ * model, how hard it thinks (ai/models.ts) and which route it was. Empty when no route matches: the main model.
  */
 export async function routeStepConfig(
   tx: Tx,
@@ -290,7 +290,7 @@ export async function routeStepConfig(
     repo: r.repoId ? (repo ?? null) : null,
     cause: r.cause as EngineRouteCause,
   };
-  return { model: r.model, route };
+  return { model: r.model, thinking: r.thinking, route };
 }
 
 /**

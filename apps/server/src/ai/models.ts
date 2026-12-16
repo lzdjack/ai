@@ -5,9 +5,9 @@ import { proxiedStreams, type ProviderStreams } from '@cloudcraft/durable-sessio
 import type { Db } from '../db/client.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { ModelProxyError, type ModelProxy } from '../service/model-proxy.ts';
-import { sessionModel } from '../service/ai-node-service.ts';
+import { sessionStep } from '../service/ai-node-service.ts';
 import { withAiSessionTx, type AiLeaseSettings, type AiSessionLease } from './sessions.ts';
-import { NO_MODEL } from './turn-end.ts';
+import { NO_MODEL, STEP_REQUESTS } from './turn-end.ts';
 
 export function sessionStreams(
   db: Db,
@@ -16,13 +16,17 @@ export function sessionStreams(
   settings: AiLeaseSettings,
 ): ProviderStreams {
   return proxiedStreams(async () => {
-    // 做工作流 AI 节点的任务用这一轮按规则选出的模型（M2f-2）；网关的凭据不变
-    const [gateway, model] = await withAiSessionTx(
+    // 做工作流 AI 节点的任务用这一轮按规则选出的模型和思考深浅（M2f-2）；网关的凭据不变。这一步请求模型的次数
+    // 到了上限就不再请求，这一步停下交给人（排上的停止和这次的请求失败一起提交）
+    const [gateway, step] = await withAiSessionTx(
       db,
       lease,
-      (tx) => Promise.all([gatewayOf(tx), sessionModel(tx, lease.durableSessionId)]),
+      (tx) =>
+        Promise.all([gatewayOf(tx), sessionStep(tx, lease.workspaceId, lease.durableSessionId)]),
       settings,
     );
+    if (step?.over) throw new Error(STEP_REQUESTS);
+    const model = step?.model;
     const token = crypto.randomBytes(32).toString('hex');
     try {
       const [{ port }, round] = await Promise.all([
@@ -39,6 +43,7 @@ export function sessionStreams(
         // anthropic 的 SDK 自己加 /v1，代理的三个地址就是按各家 SDK 拼出来的样子定的
         baseUrl: `http://127.0.0.1:${port}/llm`,
         apiKey: token,
+        ...(step?.thinking ? { reasoning: step.thinking } : {}),
         close: () => void proxy.closeRound(token).catch(() => {}),
       };
     } catch (e) {

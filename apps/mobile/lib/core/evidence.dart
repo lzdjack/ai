@@ -371,7 +371,7 @@ String attemptStatus(L l, RoundLogAttempt a) => switch (a.status) {
   _ => a.status,
 };
 
-const _stops = {'no_delivery', 'model_unreachable', 'timeout', 'max_turns', 'tool_errors', 'engine_crashed', 'aborted'};
+const _stops = {'no_delivery', 'model_unreachable', 'timeout', 'max_requests', 'engine_crashed', 'aborted'};
 
 String? _known(String e, L l) {
   if (e == 'facts.no_changes' || e.startsWith('delivered without changing any file')) return l.wbReasonNoChanges;
@@ -415,8 +415,7 @@ String? _known(String e, L l) {
       'no_delivery' => l.wbReasonStopNoDelivery,
       'model_unreachable' => l.wbReasonStopModelUnreachable,
       'timeout' => l.wbReasonStopTimeout,
-      'max_turns' => l.wbReasonStopMaxTurns,
-      'tool_errors' => l.wbReasonStopToolErrors,
+      'max_requests' => l.wbReasonStopMaxRequests,
       'engine_crashed' => l.wbReasonStopEngineCrashed,
       _ => l.wbReasonStopAborted,
     };
