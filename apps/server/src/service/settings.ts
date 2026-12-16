@@ -1,5 +1,6 @@
 // Account settings from the unified config (docs/07 §4.5).
 import { AI_WORKER_DEFAULTS, type AiWorkerSettings } from '../ai/settings.ts';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-contr
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
-import type { PushSettings } from './push-channels.ts';
+import type { ApnsKey, PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { kernelConnectors } from './plugins.ts';
@@ -130,15 +131,37 @@ export function opsSettings(c: Config): OpsSettings {
   };
 }
 
+/**
+ * Apple's push key (the .p8 from the developer account) at <data>/keys/apns.p8, with its key and team
+ * ids; none of the three, none (the stand-in takes no token). Half of it is a mistake worth stopping on.
+ */
+function apnsKey(c: Config): ApnsKey | undefined {
+  const file = path.join(c.CC_DATA_DIR, 'keys', 'apns.p8');
+  const has = fs.existsSync(file);
+  if (!c.CC_PUSH_APNS_KEY_ID && !c.CC_PUSH_APNS_TEAM_ID && !has) return undefined;
+  if (!c.CC_PUSH_APNS_KEY_ID || !c.CC_PUSH_APNS_TEAM_ID || !has)
+    throw new Error(
+      `APNs push key incomplete: ${file}, CC_PUSH_APNS_KEY_ID and CC_PUSH_APNS_TEAM_ID go together (none of them to sign no tokens)`,
+    );
+  return {
+    keyId: c.CC_PUSH_APNS_KEY_ID,
+    teamId: c.CC_PUSH_APNS_TEAM_ID,
+    privateKey: crypto.createPrivateKey(fs.readFileSync(file, 'utf8')),
+  };
+}
+
 /** Where phone pushes go (06 §3.7, §13.6 item 4); a channel without an address pushes nothing. */
-export const pushSettings = (c: Config): PushSettings => ({
-  ...(c.CC_PUSH_APNS_URL ? { apnsUrl: c.CC_PUSH_APNS_URL } : {}),
-  apnsTopic: c.CC_PUSH_APNS_TOPIC,
-  ...(c.CC_PUSH_APNS_AUTH ? { apnsAuth: c.CC_PUSH_APNS_AUTH } : {}),
-  ...(c.CC_PUSH_FCM_URL ? { fcmUrl: c.CC_PUSH_FCM_URL } : {}),
-  ...(c.CC_PUSH_FCM_AUTH ? { fcmAuth: c.CC_PUSH_FCM_AUTH } : {}),
-  timeoutMs: c.CC_PUSH_TIMEOUT_MS,
-});
+export const pushSettings = (c: Config): PushSettings => {
+  const key = c.CC_PUSH_APNS_URL ? apnsKey(c) : undefined;
+  return {
+    ...(c.CC_PUSH_APNS_URL ? { apnsUrl: c.CC_PUSH_APNS_URL } : {}),
+    apnsTopic: c.CC_PUSH_APNS_TOPIC,
+    ...(key ? { apnsKey: key } : {}),
+    ...(c.CC_PUSH_FCM_URL ? { fcmUrl: c.CC_PUSH_FCM_URL } : {}),
+    ...(c.CC_PUSH_FCM_AUTH ? { fcmAuth: c.CC_PUSH_FCM_AUTH } : {}),
+    timeoutMs: c.CC_PUSH_TIMEOUT_MS,
+  };
+};
 
 /** Limits of the AI session workers (06 §16.4). */
 export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
