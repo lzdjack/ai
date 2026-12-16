@@ -168,5 +168,4 @@ export async function startLlmProxy(o: {
   };
 }
 
-export const controlSocketPath = (dataDir: string) => path.join(dataDir, 'run', 'llm-proxy.sock');
 export const proxyKeyPath = (dataDir: string) => path.join(dataDir, 'keys', 'llm-proxy.key');

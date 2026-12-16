@@ -22,7 +22,7 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig } from '@cloudcraft/config';
+import { llmProxySocket, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
@@ -201,7 +201,7 @@ const electronBin = PACKAGED
 const RESOURCES = path.join(path.dirname(path.dirname(electronBin)), 'Resources');
 
 /** the model proxy cc-app opens rounds on: one already running, else one with no model behind it */
-const proxySocket = path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock');
+const proxySocket = llmProxySocket(c);
 const proxyUp = () =>
   new Promise<boolean>((resolve) => {
     const req = http.request({ socketPath: proxySocket, path: '/info', timeout: 1000 }, (res) => {

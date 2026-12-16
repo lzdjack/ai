@@ -95,6 +95,9 @@ export const ConfigSchema = Type.Object({
   // 模型代理进程（pnpm llm-proxy）：沙箱经中继来的模型请求打到这个本机端口；执行器经本机 Unix Socket
   // （<数据目录>/run/llm-proxy.sock）登记每轮令牌
   CC_LLM_PROXY_PORT: Port(4110),
+  // 模型代理的控制 Socket 放在哪：不填是 <数据目录>/run/llm-proxy.sock。同一个数据目录里要跑第二套服务端
+  // 和模型代理时（演练用自己的库和假模型，pnpm tickets:try）各给一个
+  CC_LLM_PROXY_SOCKET: Type.Optional(Type.String({ minLength: 1 })),
   // 执行器租约（06 §2.12、§5.8）：租约时长、执行器多久来领一次活、后台多久回收一次过期租约
   CC_RUNNER_LEASE_SECONDS: Type.Integer({ minimum: 2, default: 60 }),
   CC_RUNNER_POLL_MS: Type.Integer({ minimum: 200, default: 5000 }),
@@ -367,6 +370,10 @@ function keyFromRequired(e: { params?: unknown }): string | undefined {
 }
 
 /** 应用账号（运行时，受 RLS 约束）、检查运行器账号（只多出写证据和判定）和迁移账号的连接串 */
+/** 模型代理的控制 Socket（服务端、模型代理进程读同一个） */
+export const llmProxySocket = (c: Config): string =>
+  c.CC_LLM_PROXY_SOCKET ?? path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock');
+
 export function databaseUrls(c: Config): { app: string; checker: string; migrator: string } {
   const base = `${c.CC_PG_HOST}:${c.CC_PG_PORT}/${c.CC_PG_DATABASE}`;
   return {
