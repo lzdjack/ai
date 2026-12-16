@@ -908,6 +908,7 @@
   "auth.reset.submit": "确认重设密码并登录",
   "auth.reset.note": "重设成功后，其他已登录设备将下线并要求重新验证",
   "auth.login.note": "私有部署可在设置中切换「开放注册 / 仅邀请注册」",
+  "auth.login.invite_only": "还没有账号？这里只能凭邀请加入。请管理员发一条邀请链接给你，打开就能设好密码加入。",
   "auth.or": "或",
   "auth.sso.entry": "用单点登录",
   "auth.sso.sub": "填公司邮箱，用公司的统一账号登录",

@@ -286,6 +286,11 @@ final bootstrapProvider = FutureProvider<Bootstrap>((ref) async {
   }
 });
 
+/// No sign-up here without an invitation: invitation only, or no mail for the code (06 §10.1).
+/// Unknown yet (null): the tabs stay, the server still refuses.
+bool registerClosed(Bootstrap? b) =>
+    b != null && (b.registerMode == BootstrapRegisterMode.inviteOnly || !b.smtpEnabled);
+
 final signedOutFindProvider = Provider<SignedOutLook>(SignedOutLook.new);
 
 /// Signed out (登录页): a copied invitation (设密并直接加入团队) or reset link, looked for as when signed in.

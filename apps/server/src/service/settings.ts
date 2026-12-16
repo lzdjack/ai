@@ -60,12 +60,12 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 }
 
 /**
- * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the core's own
+ * Master key of the credential store (the key file dev:up and prod:up create, 07 §4.5), the core's own
  * connectors, and the deployment's market (CC_PLUGIN_MARKET, 06 §12.7 第 5 条): every other plugin comes
  * from a market and is installed like any.
  */
 export function sourceSettings(c: Config): SourceSettings {
-  const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
+  const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'master.key');
   return {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
     connectors: kernelConnectors(),

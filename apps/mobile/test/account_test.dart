@@ -52,6 +52,9 @@ class AccountServer implements HttpClientAdapter {
   /// signed in as ws1's owner, who holds core:* (no code connector yet: the first-run steps open)
   var owner = false;
 
+  /// how this instance lets people sign up (06 §10.1)
+  var registerMode = 'open';
+
   List<String> get routes => [for (final (r, _) in calls) r];
 
   @override
@@ -75,7 +78,7 @@ class AccountServer implements HttpClientAdapter {
       case 'POST /v1/auth/logout':
         return _json(204, '');
       case 'GET /v1/bootstrap':
-        return _json(200, {'deploy_mode': 'saas', 'register_mode': 'open', 'smtp_enabled': true});
+        return _json(200, {'deploy_mode': 'self_hosted', 'register_mode': registerMode, 'smtp_enabled': true});
       case 'GET /v1/me':
         return _json(200, {
           'id': 'u1',
@@ -383,6 +386,27 @@ void main() {
     expect(off, containsPair('successor_user_id', 'u3'));
     expect(find.text(l.orgOffGo('李雷')), findsNothing);
     expect(find.text(l.orgMemDisabled), findsOneWidget);
+  });
+
+  testWidgets('sign-up by invitation only: no 注册 segment, ask an admin instead', (tester) async {
+    final server = AccountServer()..registerMode = 'invite_only';
+    final l = await _start(tester, server, signIn: false);
+    await _settle(tester);
+    expect(find.text(l.authForgot), findsOneWidget);
+    expect(find.text(l.authRegister), findsNothing);
+    expect(find.text(l.authLoginInviteOnly), findsOneWidget);
+    expect(find.text(l.mLoginFooter), findsNothing);
+  });
+
+  testWidgets('open sign-up: the 登录 | 注册 segments, no invitation note', (tester) async {
+    final server = AccountServer();
+    final l = await _start(tester, server, signIn: false);
+    await _settle(tester);
+    expect(find.text(l.authRegister), findsOneWidget);
+    expect(find.text(l.authLoginInviteOnly), findsNothing);
+    await tester.tap(find.text(l.authRegister));
+    await _settle(tester);
+    expect(find.text(l.authCode), findsOneWidget);
   });
 
   testWidgets('忘记密码: a code to the address, a new password twice, signed in', (tester) async {

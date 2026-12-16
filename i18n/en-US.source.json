@@ -908,6 +908,7 @@
   "auth.reset.submit": "6e686519a61d",
   "auth.reset.note": "03be558f6977",
   "auth.login.note": "96550566f968",
+  "auth.login.invite_only": "76e809d7701d",
   "auth.or": "a2123d69506f",
   "auth.sso.entry": "3b630d4b3787",
   "auth.sso.sub": "e3b7310b5771",

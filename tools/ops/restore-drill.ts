@@ -117,7 +117,7 @@ try {
   );
 
   // 3. 凭据用单独备份的密钥解得开
-  const keyFile = path.join(manifest.keys_dir, 'keys', 'dev-master.key');
+  const keyFile = path.join(manifest.keys_dir, 'keys', 'master.key');
   if (!fs.existsSync(keyFile)) problems.push(`密钥备份不在：${manifest.keys_dir}`);
   else {
     const masterKey = Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64');

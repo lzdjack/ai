@@ -3,6 +3,8 @@
 - reference/src/v5/login-pc.html（1440×900）：PC 独立邮箱登录
 - reference/src/v5/register-pc.html（1440×900）：PC 独立邮箱注册（带 6 位邮箱验证码）
 - reference/src/v5/login-m.html（4 屏，1880×1000）：邮箱登录 / 邮箱注册 / 密码错误 / 登录过期回到原工单
+- reference/src/v5/login-invite-only-pc.html（1440×900）、login-invite-only-m.html（1 屏，520×1000）：
+  只能凭邀请注册（或不发邮件）时的登录页：没有「登录 | 注册」分段，底部说怎么拿到账号
 - reference/src/v5/sso-pc.html（1920×900）、sso-error-pc.html（1440×900）、sso-m.html（1880×1000）：单点登录（M3p）
 账号体系（用户 2026-11-24 定）：云匠拥有独立注册与登录（邮箱 + 密码，注册带邮箱验证码；私有部署支持开关开放/仅邀请注册）；
 GitLab / GitHub / Jira / Tita 等外部工具登录后通过「连接器 + 触发器」接入。
@@ -125,8 +127,24 @@ def pc_wrap(title, card_html, foot_text):
 </div>''' + TAIL
 
 
+# 只能凭邀请注册（或不发邮件）、又没带邀请打开：没有注册入口，告诉他找管理员要邀请链接
+INVITE_NOTE = '<div class="row" style="gap:8px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:var(--fill);font-size:12.5px;line-height:1.55;color:var(--text-2)"><span style="color:var(--text-3);flex:none;display:inline-flex;margin-top:1px">' + MAIL + '</span><span>还没有账号？这里只能凭邀请加入。请管理员发一条邀请链接给你，打开就能设好密码加入。</span></div>'
+pc_invite_only_card = f'''<div class="card glass" style="width:430px;padding:34px 38px 28px;align-items:stretch">
+  <div style="display:flex;flex-direction:column;align-items:center">
+    <img src="logo.svg" width="96" height="96" alt="" style="margin:-8px 0 -4px">
+    <div class="nm" style="font-size:26px">云匠</div>
+    <div class="sub" style="font-size:12px;margin-top:6px">CloudCraft</div>
+  </div>
+  <div style="margin-top:28px"><div class="lab">邮箱</div><div class="inp">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+  <div style="margin-top:14px"><div class="lab">密码</div><div class="inp focus">{LOCK}{DOTS}{EYE}</div></div>
+  <div class="row m-act-row" style="margin-top:8px;font-size:13px"><span class="ck">{CHECK}</span><span class="t2" style="margin-left:7px">记住我</span><span class="grow"></span><span class="lnk" style="min-height:var(--m-touch);display:inline-flex;align-items:center">忘记密码？</span></div>
+  <button class="btnL pri" style="margin-top:20px">登录</button>
+  <div style="margin-top:16px">{INVITE_NOTE}</div>
+</div>'''
+
 pc_login = pc_wrap("登录 · PC", pc_login_card, "GitLab · GitHub · Jira · Tita 登录后通过「连接器」接入")
 pc_register = pc_wrap("注册 · PC", pc_register_card, "注册后即可建项目，通过「连接器 + 触发器」自动开工")
+pc_invite_only = pc_wrap("登录 · 仅邀请注册 · PC", pc_invite_only_card, "GitLab · GitHub · Jira · Tita 登录后通过「连接器」接入")
 
 # ---------------- 移动端 ----------------
 m_style = COMMON + '''
@@ -210,6 +228,19 @@ m = HEAD.format(t="登录与注册 · 移动端", css="m.css", style=m_style) + 
 <div class="col3">{p2}<div class="lbl">邮箱注册<em>邮箱 + 6 位验证码 + 密码</em></div></div>
 <div class="col3">{p3}<div class="lbl">密码错误<em>就地红框提示</em></div></div>
 <div class="col3">{p4}<div class="lbl">登录过期<em>重新登录后回到原工单</em></div></div>
+</div>''' + TAIL
+
+# 只能凭邀请注册时的登录
+p5 = phone(f'''{head_logo}
+<div class="pad" style="top:288px">
+  <div><div class="lab">邮箱</div><div class="inp">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+  <div style="margin-top:14px"><div class="lab">密码</div><div class="inp focus">{LOCK}{DOTS}{EYE}</div></div>
+  <div class="row m-act-row" style="margin-top:8px;font-size:13px"><span class="ck">{CHECK}</span><span class="t2" style="margin-left:7px">记住我</span><span class="grow"></span><span class="lnk" style="min-height:var(--m-touch);display:inline-flex;align-items:center">忘记密码？</span></div>
+</div>
+<div class="pad" style="bottom:56px"><div style="margin-bottom:14px">{INVITE_NOTE}</div><button class="bigbtn pri">登录</button></div>
+''')
+m_invite_only = HEAD.format(t="登录 · 仅邀请注册 · 移动端", css="m.css", style=m_style + ".board{width:520px}") + f'''<div class="board">
+<div class="col3">{p5}<div class="lbl">只能凭邀请注册<em>没有注册入口</em></div></div>
 </div>''' + TAIL
 
 # ---------------- 单点登录（M3p） ----------------
@@ -354,4 +385,6 @@ m_sso = HEAD.format(t="单点登录 · 移动端", css="m.css", style=m_style + 
 (OUT / "login-pc.html").write_text(pc_login, encoding="utf-8")
 (OUT / "register-pc.html").write_text(pc_register, encoding="utf-8")
 (OUT / "login-m.html").write_text(m, encoding="utf-8")
-print("ok: login-pc.html, register-pc.html, login-m.html")
+(OUT / "login-invite-only-pc.html").write_text(pc_invite_only, encoding="utf-8")
+(OUT / "login-invite-only-m.html").write_text(m_invite_only, encoding="utf-8")
+print("ok: login-pc.html, register-pc.html, login-m.html, login-invite-only-pc.html, login-invite-only-m.html")

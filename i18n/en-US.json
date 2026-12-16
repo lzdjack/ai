@@ -908,6 +908,7 @@
   "auth.reset.submit": "Reset password and sign in",
   "auth.reset.note": "After the reset, you'll need to verify again to sign in on other devices",
   "auth.login.note": "Self-hosted admins can choose open or invite-only sign-up in settings",
+  "auth.login.invite_only": "No account yet? You can only join here by invitation. Ask an admin to send you an invitation link; open it to set your password and join.",
   "auth.or": "or",
   "auth.sso.entry": "Sign in with SSO",
   "auth.sso.sub": "Enter your work email to sign in with your company account",

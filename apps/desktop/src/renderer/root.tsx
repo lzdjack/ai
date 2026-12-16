@@ -398,6 +398,9 @@ export function Root() {
           defaultEmail={signInAs ?? undefined}
           invite={authInvite}
           mailOff={boot ? !boot.smtp_enabled : undefined}
+          registerOff={
+            boot ? boot.register_mode === 'invite_only' || !boot.smtp_enabled : undefined
+          }
           calls={{
             setInitialPassword: async (token, password) => {
               await api.setInitialPassword(token, password);
