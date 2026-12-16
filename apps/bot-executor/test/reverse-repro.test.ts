@@ -12,7 +12,6 @@ import { WORK } from '../src/sandbox/sandbox.ts';
 import { replayStep } from '../src/steps/replay.ts';
 import { Workspaces } from '../src/steps/workspace.ts';
 
-const RELAY_DIR = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const spec = { id: 'r', name: 'demo', ref: 'main', build_command: 'true', test_command: 'sh' };
 let root = '';
 let origin = '';
@@ -75,7 +74,6 @@ const replay = (id: string) =>
   replayStep({
     sandbox: processSandbox({
       root: path.join(root, 'runs'),
-      contextDir: RELAY_DIR,
       seatbelt: false,
       denyRead: [],
       shared: [],

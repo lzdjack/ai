@@ -295,7 +295,7 @@ export const ISOLATION_ENV = [
 ] as const;
 
 /** The same sandbox as the executor the drill starts, for what the drill runs itself. */
-export function drillSandbox(c: Config): Sandbox {
+export function drillSandbox(c: Config): Promise<Sandbox> {
   const e = process.env;
   return openSandbox(
     {

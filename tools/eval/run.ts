@@ -118,7 +118,7 @@ await withSim(c, async (simBase) => {
       namespace: EVAL_NAMESPACE,
     });
     h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('eval') });
-    const sandbox = drillSandbox(c);
+    const sandbox = await drillSandbox(c);
     const hiddenSetup = {
       c,
       ws: h.team.ws,

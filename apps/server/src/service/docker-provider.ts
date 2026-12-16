@@ -4,13 +4,14 @@
 // --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
 // host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有服务端用户进得去的目录，里面两个
 // Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以服务端自己的用户跑。
-import path from 'node:path';
 import {
+  LOCKED_DOWN,
   containerUser,
-  hostSockets,
+  docker,
+  egressRelayArgs,
   nativeLinuxDocker,
-  type HostSockets,
-} from '@cloudcraft/egress-net';
+} from '@cloudcraft/docker-sandbox';
+import { hostSockets, type HostSockets } from '@cloudcraft/egress-net';
 import {
   COMPUTER_LABEL,
   EXECUTOR,
@@ -20,7 +21,6 @@ import {
   RELAY,
   ROOT,
   SYS_DIR,
-  docker,
   executorEnv,
   localSandboxImage,
   refOf,
@@ -190,31 +190,17 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     const label = `${COMPUTER_LABEL}=${envId}`;
     await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
     const link = await relayLink(ref, connect, native);
-    await docker([
-      'run',
-      '-d',
-      '--rm',
-      '--init',
-      '--name',
-      relayOf(ref),
-      ...link.args,
-      '--label',
-      label,
-      `--user=${user}`,
-      '--cap-drop=ALL',
-      '--security-opt=no-new-privileges',
-      '--read-only',
-      '--memory=128m',
-      '--pids-limit=128',
-      `--volume=${path.join(sandboxDir(s.executorDir), 'egress-relay.mjs')}:/relay.mjs:ro`,
-      '--env',
-      `RELAY_FORWARDS=${link.forwards}`,
-      '--env',
-      `RELAY_TOKEN=${connect.egress.token}`,
-      image,
-      'node',
-      '/relay.mjs',
-    ]);
+    await docker(
+      egressRelayArgs({
+        name: relayOf(ref),
+        contextDir: sandboxDir(s.executorDir),
+        image,
+        user,
+        forwards: link.forwards,
+        token: connect.egress.token,
+        place: [...link.args, '--label', label],
+      }),
+    );
     if (link.joinLater)
       await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
     const v = volumes(ref);
@@ -233,12 +219,10 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       label,
       `--network=${netOf(ref)}`,
       '--user=0:0',
-      '--cap-drop=ALL',
+      ...LOCKED_DOWN,
       // the executor switches to the ordinary user for every run, owns what it writes for that user and
       // stops runs; nothing else
       ...EXECUTOR_CAPS.map((c) => `--cap-add=${c}`),
-      '--security-opt=no-new-privileges',
-      '--read-only',
       '--tmpfs=/tmp:rw,exec,mode=1777,size=1g',
       `--memory=${spec.memoryMb}m`,
       `--memory-swap=${spec.memoryMb}m`,

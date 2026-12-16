@@ -63,4 +63,4 @@ export const pinnedLookup =
     else cb(null, all[0]!.address, all[0]!.family);
   };
 
-export { containerUser, hostSockets, nativeLinuxDocker, type HostSockets } from './host-socket.ts';
+export { hostSockets, type HostSockets } from './host-socket.ts';

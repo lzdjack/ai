@@ -15,6 +15,7 @@
     "@cloudcraft/config": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/durable-session": "workspace:*",
+    "@cloudcraft/docker-sandbox": "workspace:*",
     "@cloudcraft/egress-net": "workspace:*",
     "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/llm-gateway": "workspace:*",

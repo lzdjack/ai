@@ -197,7 +197,7 @@ const denyRead = [
 const shared = [cachesDir(env.CC_DATA_DIR), sandboxesDir];
 let sandbox: Sandbox;
 try {
-  sandbox = openSandbox(
+  sandbox = await openSandbox(
     {
       isolation: env.CC_EXECUTOR_ISOLATION,
       seatbelt: env.CC_EXECUTOR_SEATBELT,

@@ -10,6 +10,7 @@
   "dependencies": {
     "@cloudcraft/browser-sandbox": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/docker-sandbox": "workspace:*",
     "@cloudcraft/egress-net": "workspace:*",
     "@cloudcraft/kernel-git": "workspace:*",
     "playwright-core": "1.65.0",

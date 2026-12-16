@@ -48,7 +48,7 @@ process.env.CC_EXECUTOR_DENY_READ = [
 ]
   .filter(Boolean)
   .join(',');
-const sandbox = drillSandbox(c);
+const sandbox = await drillSandbox(c);
 const proc = sandbox.isolation !== 'container';
 const built = proc ? 0 : (sandbox as DockerSandbox).builtMs;
 if (built) timings.push(['构建沙箱镜像（只在 Dockerfile 变了时）', built]);

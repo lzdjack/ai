@@ -1,9 +1,9 @@
 // The executor without Docker (docs/06 §5.3 「个人本机 Runner」): steps' runs are host processes. A run
 // finds its mounts through their variables, gets a clean environment with its own HOME, temp dir and
 // git / npm config; a file mounted inside another mount is laid over for the run and put back after,
-// also when the executor died meanwhile; timeouts and leftovers end with their whole tree; the round
-// relay runs on the host. On macOS sandbox-exec keeps the user's keys unread, writes in the run's own
-// directories and the mounts, read-only mounts unwritten and the network shut but for the relay.
+// also when the executor died meanwhile; timeouts and leftovers end with their whole tree. On macOS
+// sandbox-exec keeps the user's keys unread, writes in the run's own directories and the mounts,
+// read-only mounts unwritten and the network shut.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -14,7 +14,6 @@ import { cachesDir, workspaceCaches } from '../src/sandbox/caches.ts';
 import { processSandbox } from '../src/sandbox/process.ts';
 import { OUT, WORK, type Mount } from '../src/sandbox/sandbox.ts';
 
-const RELAY_DIR = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const mac = process.platform === 'darwin';
 
 let dir = '';
@@ -49,7 +48,6 @@ const root = (seatbelt: boolean) => path.join(dir, seatbelt ? 'sb' : 'plain');
 const sandboxOf = (seatbelt: boolean, shared: string[] = []) =>
   processSandbox({
     root: root(seatbelt),
-    contextDir: RELAY_DIR,
     seatbelt,
     denyRead: [secret],
     shared,
@@ -161,33 +159,17 @@ describe('process sandbox', () => {
     expect(fs.readFileSync(frozenAt(), 'utf8')).toBe('on the branch');
   });
 
-  it('serves the round relay on the host: token checked, routes forwarded', async () => {
-    const net = await sandboxOf(false).openRoundNetwork({ routes: { '/llm': port } });
-    try {
-      expect(net.network).toMatch(/^localhost:\d+$/);
-      const ok = await fetch(`${net.relayUrl}/llm/x`, {
-        headers: { authorization: `Bearer ${net.token}` },
-      });
-      expect(await ok.text()).toBe('upstream');
-      expect((await fetch(`${net.relayUrl}/llm/x`)).status).toBe(401);
-    } finally {
-      net.close();
-    }
-  });
-
   it.runIf(mac)(
-    'sandbox-exec: no secrets, no writes outside or to read-only mounts, network only to the relay',
+    'sandbox-exec: no secrets, no writes outside or to read-only mounts, no network',
     async () => {
       const sandbox = sandboxOf(true);
       expect(sandbox.isolation).toBe('process_sandboxed');
       const outside = path.join(os.homedir(), `.cc-proc-test-${process.pid}`);
-      const net = await sandbox.openRoundNetwork({ routes: { '/llm': port } });
       try {
         const r = await sandbox.run({
           image: 'code',
-          network: net.network,
+          network: 'none',
           mounts: [workMount(), frozen()],
-          env: { RELAY: net.relayUrl, TOKEN: net.token },
           script: [
             `cat ${secret} >/dev/null 2>&1 && echo secret=read || echo secret=denied`,
             'cat ~/.ssh/known_hosts >/dev/null 2>&1; ls "$HOME" >/dev/null && echo home=own',
@@ -195,7 +177,6 @@ describe('process sandbox', () => {
             'echo y > "$CC_WORK/inside.txt" && echo inside=written',
             'chmod 644 "$CC_WORK/repo/frozen.test.ts" 2>/dev/null; echo z > "$CC_WORK/repo/frozen.test.ts" 2>/dev/null && echo frozen=written || echo frozen=denied',
             'echo t > "${TMPDIR:-/tmp}/t.txt" && echo tmp=written',
-            `node -e "fetch(process.env.RELAY+'/llm/a',{headers:{authorization:'Bearer '+process.env.TOKEN}}).then(r=>r.text()).then(t=>console.log('relay='+t),()=>console.log('relay=denied'))"`,
             `node -e "fetch('http://127.0.0.1:${port}/').then(()=>console.log('direct=reached'),()=>console.log('direct=denied'))"`,
           ].join('\n'),
         });
@@ -205,12 +186,10 @@ describe('process sandbox', () => {
         expect(r.output).toContain('inside=written');
         expect(r.output).toContain('frozen=denied');
         expect(r.output).toContain('tmp=written');
-        expect(r.output).toContain('relay=upstream');
         expect(r.output).toContain('direct=denied');
         expect(fs.existsSync(outside)).toBe(false);
         expect(fs.readFileSync(frozenAt(), 'utf8')).toBe('on the branch');
       } finally {
-        net.close();
         fs.rmSync(outside, { force: true });
       }
     },

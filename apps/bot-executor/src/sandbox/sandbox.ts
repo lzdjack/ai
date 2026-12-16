@@ -7,7 +7,7 @@
 // they are those paths; for a host process they are the host directories. So a step never writes a
 // container path into a script: a mount names an environment variable (`env`), the run gets it set to
 // wherever the mount is as the run sees it, and scripts say "$CC_WORK/…". Text that is not a shell
-// script (the AI's system prompt, paths the model hands back) asks the sandbox: `sandbox.at(mounts, p)`.
+// script (paths a browser step hands back) asks the sandbox: `sandbox.at(mounts, p)`.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AgentSandbox, IsolationTier, SandboxMount } from '@cloudcraft/core-protocol';
 
@@ -41,18 +41,15 @@ export const WORK = { container: '/work', env: 'CC_WORK' } as const;
 export const OUT = { container: '/out', env: 'CC_OUT' } as const;
 
 /**
- * code: node, git, pnpm, ripgrep and the engine (infra/sandbox/Dockerfile);
+ * code: node, git, pnpm and ripgrep (infra/sandbox/Dockerfile);
  * browser: Playwright's browsers (packages/browser-sandbox).
  */
 export type SandboxImage = 'code' | 'browser';
 
 export interface RunOptions {
   image: SandboxImage;
-  /**
-   * 'none' for the execute phase; 'bridge' only for the prepare phase; otherwise a round network
-   * from openRoundNetwork (only its relay is reachable).
-   */
-  network: 'none' | 'bridge' | (string & {});
+  /** 'none' for the execute phase; 'bridge' only for the prepare phase */
+  network: 'none' | 'bridge';
   mounts: Mount[];
   /** sh -c; paths only through the mounts' variables, temp files under "${TMPDIR:-/tmp}" */
   script: string;
@@ -82,16 +79,6 @@ export interface StartedContainer {
   kill(): void;
 }
 
-export interface RoundNetwork {
-  /** pass as RunOptions.network for the run it serves */
-  network: string;
-  /** base URL of the relay as seen from inside that run */
-  relayUrl: string;
-  /** 256-bit token the run must send on every request (round_ephemeral_token) */
-  token: string;
-  close(): void;
-}
-
 /** How strongly a run is kept apart from the machine (06 §5.3, recorded as `isolation_tier`). */
 export type { IsolationTier };
 
@@ -102,20 +89,8 @@ export interface Sandbox {
   /** where container path `p` of these mounts is, as a run sees it */
   at(mounts: readonly Mount[], p: string): string;
   run(o: RunOptions): Promise<RunResult>;
-  /** long-running, stdin attached; used to drive an AI engine or a browser over stdio */
+  /** long-running, stdin attached; used to drive a browser over stdio */
   start(o: RunOptions): StartedContainer;
-  /**
-   * A network for one run that reaches only a relay, which checks the round token and forwards path
-   * prefixes to host ports, e.g. { '/llm': 5001, '/tools': 5002 }.
-   */
-  openRoundNetwork(o: {
-    routes: Record<string, number>;
-    /** the round token, when the caller already handed it to the host services; random otherwise */
-    token?: string;
-    labels?: Record<string, string>;
-    /** how long the run it serves may take; the relay ends itself after that too */
-    timeoutMs?: number;
-  }): Promise<RoundNetwork>;
   /** ends what a run carrying this label left behind (a previous life of this executor). How many. */
   killLabeled(label: string, value: string): number;
   /** ends what executors that are gone left behind (06 §5.3a). How many. */
@@ -143,7 +118,7 @@ export function mountOf(mounts: readonly Mount[], p: string): [Mount, string] | 
 export const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
- * What an engine or the browser starts (core-protocol AgentSandbox) as runs of this sandbox: the
+ * What the browser starts (core-protocol AgentSandbox) as runs of this sandbox: the
  * mounts and variables it asks for come on top of `base`.
  */
 export function agentSandbox(sandbox: Sandbox, base: Omit<RunOptions, 'script'>): AgentSandbox {

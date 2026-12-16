@@ -43,11 +43,12 @@ import {
 } from '@cloudcraft/core-protocol';
 import {
   containerUser,
-  hostSockets,
+  docker,
+  egressRelayArgs,
+  ensureSandboxImage,
   nativeLinuxDocker,
-  type HostSockets,
-} from '@cloudcraft/egress-net';
-import { ensureSandboxImage } from '../sandbox/docker.ts';
+} from '@cloudcraft/docker-sandbox';
+import { hostSockets, type HostSockets } from '@cloudcraft/egress-net';
 import { HOME_SECRETS, seatbeltProfile } from '../sandbox/process.ts';
 import { pluginEgress, type PluginEgress } from './plugin-egress.ts';
 import type { SealedOpener } from './sealed.ts';
@@ -253,39 +254,30 @@ export function pluginHost(o: PluginHostOptions) {
     const toEgress = d.socket
       ? `unix:${EGRESS_DIR}/${EGRESS_SOCKET}`
       : `host.docker.internal:${egressPort}`;
-    const code = ensureSandboxImage(o.contextDir).tag;
+    const code = (await ensureSandboxImage(o.contextDir)).tag;
     // fetched before the wait for its port starts: a large image may take longer than that
     if (kind === 'image')
       await docker(['image', 'inspect', r.deploy.run]).catch(() => docker(['pull', r.deploy.run]));
     await docker(['network', 'create', '--internal', '--label', label, d.network]);
-    await docker([
-      'run',
-      '-d',
-      '--rm',
-      '--init',
-      '--name',
-      d.relay,
-      '--network=bridge',
-      ...(d.socket
-        ? [`--volume=${d.socket.dir}:${EGRESS_DIR}:ro`]
-        : ['--add-host=host.docker.internal:host-gateway']),
-      '-p',
-      `127.0.0.1:${port}:${port}`,
-      '--label',
-      label,
-      `--user=${user}`,
-      '--cap-drop=ALL',
-      '--security-opt=no-new-privileges',
-      '--read-only',
-      '--memory=128m',
-      '--pids-limit=64',
-      `--volume=${path.join(o.contextDir, 'egress-relay.mjs')}:/relay.mjs:ro`,
-      '--env',
-      `RELAY_FORWARDS=${proxyPort}=${toEgress},${port}=${SERVICE}:${port}`,
-      code,
-      'node',
-      '/relay.mjs',
-    ]);
+    await docker(
+      egressRelayArgs({
+        name: d.relay,
+        contextDir: o.contextDir,
+        image: code,
+        user,
+        forwards: `${proxyPort}=${toEgress},${port}=${SERVICE}:${port}`,
+        place: [
+          '--network=bridge',
+          ...(d.socket
+            ? [`--volume=${d.socket.dir}:${EGRESS_DIR}:ro`]
+            : ['--add-host=host.docker.internal:host-gateway']),
+          '-p',
+          `127.0.0.1:${port}:${port}`,
+          '--label',
+          label,
+        ],
+      }),
+    );
     await docker(['network', 'connect', '--alias', RELAY, d.network, d.relay]);
     const env: Record<string, string> = {
       PORT: String(port),
@@ -629,18 +621,6 @@ const portFree = (port: number) =>
   });
 
 /** One docker command; failing, with the last thing it said. */
-function docker(args: string[]) {
-  return new Promise<void>((done, fail) => {
-    const p = spawn('docker', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    let said = '';
-    p.stderr.on('data', (b: Buffer) => (said = (said + b.toString()).slice(-2000)));
-    p.once('error', fail);
-    p.once('exit', (code) =>
-      code === 0 ? done() : fail(new Error(`docker ${args[0]}: ${lastLine(said) || code}`)),
-    );
-  });
-}
-
 /** the last line worth showing of what a process said (docker ends with a pointer to its help) */
 const lastLine = (text: string) =>
   text

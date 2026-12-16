@@ -74,13 +74,13 @@ afterAll(async () => {
 });
 
 describe('模型代理的控制口', () => {
-  it('没配服务器模型也能跑带自己模型的轮次：密钥在这里才解开，用完按 Token 封顶', async () => {
+  it('没配服务器模型也能跑带自己模型的轮次：密钥在这里才解开，用完按次数封顶', async () => {
     expect((await control('/info')).body).toMatchObject({ api: null, model: null });
     expect((await control('/rounds/open', { token: token() })).status).toBe(409);
     const t = token();
     const opened = await control('/rounds/open', {
       token: t,
-      max_tokens: 100,
+      max_requests: 1,
       gateway: sealed('own-key-1234'),
     });
     expect(opened.body).toEqual({ api: 'openai-completions', model: 'own-model' });
@@ -93,7 +93,7 @@ describe('模型代理的控制口', () => {
     ]);
     const over = await ask(t, 'own-model');
     expect(over.status).toBe(429);
-    expect(await over.text()).toContain('token limit');
+    expect(await over.text()).toContain('request limit');
     const usage = (await control('/rounds/close', { token: t })).body;
     expect(usage).toMatchObject({ requests: 1, failed: 0, input: 60, output: 50 });
     expect(usage.ms).toBeGreaterThanOrEqual(0);

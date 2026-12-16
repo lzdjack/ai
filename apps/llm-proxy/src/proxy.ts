@@ -3,7 +3,7 @@
 // - Pins the upstream base URL, the completion endpoint of the configured protocol, and the model:
 //   the server's own upstream, or the one a workspace's sealed gateway named for this round.
 // - Streams responses through unchanged while reading token usage; caps requests per round.
-// Listening (Unix socket on Linux, loopback port behind the relay on Docker Desktop) is the caller's choice.
+// Where it listens is the caller's choice (a loopback port, control.ts).
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { LLM_ENDPOINTS, type LlmApi } from '@cloudcraft/llm-gateway';
@@ -37,11 +37,9 @@ export interface Usage {
 export interface RoundLimits {
   /** model requests allowed in one round before the proxy answers 429 */
   maxRequests: number;
-  /** tokens in and out; null: no cap */
-  maxTokens: number | null;
 }
 
-export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200, maxTokens: null };
+export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200 };
 
 /** Path (after the /llm prefix) of the one completion endpoint each protocol may call. */
 const ENDPOINT = LLM_ENDPOINTS;
@@ -138,16 +136,6 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
         .writeHead(429, { 'content-type': 'application/json' })
         .end(JSON.stringify({ error: { message: 'round request limit reached' } }));
     }
-    if (
-      round.limits.maxTokens !== null &&
-      round.usage.input + round.usage.output >= round.limits.maxTokens
-    ) {
-      round.usage.last_failed = false;
-      return void res
-        .writeHead(429, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ error: { message: 'round token limit reached' } }));
-    }
-
     const body = await readBody(req);
     let model: unknown;
     try {
@@ -206,7 +194,7 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
       addUsage(round.usage, meter.finish());
       round.usage.ms += Date.now() - started;
     });
-    // the answer broke off half way: the engine sees the connection close
+    // the answer broke off half way: the caller sees the connection close
     stream.on('error', () => {
       if (!unread()) {
         round.usage.failed += 1;

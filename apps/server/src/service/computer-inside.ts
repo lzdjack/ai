@@ -2,15 +2,10 @@
 // （infra/sandbox），开发时执行器以源码跑（仓库只读挂进 /opt/cloudcraft，Node 直接剥类型）；工作目录、HOME、执行器
 // 自己的钥匙和账本各在一块盘上；执行器以 root 跑，命令一律以普通用户（1000）跑。出网（AC4d-3）：电脑只连得到它的
 // 中继（infra/sandbox/egress-relay.mjs），网关和出口代理都经中继到；命令的 HTTP(S)_PROXY 指向中继，只认出口代理的 CA。
-import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { type ComputerIsolation, egressRunEnv } from '@cloudcraft/core-protocol';
+import { ensureSandboxImage, sandboxImageTag } from '@cloudcraft/docker-sandbox';
 import type { EnvConnect } from './env-provider.ts';
-
-const run = promisify(execFile);
 
 export const EXECUTOR = '/opt/cloudcraft';
 export const SYS_DIR = '/var/lib/cc-computer';
@@ -33,39 +28,16 @@ export const refOf = (envId: string) => `cc-env-${envId}`;
 /** 代码沙箱镜像的目录（Dockerfile、中继脚本） */
 export const sandboxDir = (executorDir: string) => path.join(executorDir, 'infra', 'sandbox');
 
-export async function docker(args: string[]): Promise<string> {
-  try {
-    const r = await run('docker', args, { maxBuffer: 4 * 1024 * 1024 });
-    return r.stdout.trim();
-  } catch (e) {
-    const err = e as { stderr?: string; message: string };
-    throw new Error(`docker ${args[0]} failed: ${(err.stderr ?? err.message).trim()}`, {
-      cause: e,
-    });
-  }
-}
-
-/** 本机 Docker 里的代码沙箱镜像：标签是 Dockerfile 的摘要，没有就现建（开发时；正式部署由镜像仓库给） */
+/** 本机 Docker 里的代码沙箱镜像（开发时现建；正式部署由镜像仓库给） */
 export function localSandboxImage(executorDir: string): {
   image: string;
   ready: () => Promise<void>;
 } {
   const context = sandboxDir(executorDir);
-  const image = `cloudcraft/sandbox:${crypto
-    .createHash('sha256')
-    .update(fs.readFileSync(path.join(context, 'Dockerfile')))
-    .digest('hex')
-    .slice(0, 12)}`;
-  let built: Promise<void> | null = null;
-  const ready = () =>
-    (built ??= docker(['image', 'inspect', image]).then(
-      () => undefined,
-      () => docker(['build', '-q', '-t', image, context]).then(() => undefined),
-    )).catch((e: unknown) => {
-      built = null;
-      throw e;
-    });
-  return { image, ready };
+  return {
+    image: sandboxImageTag(context),
+    ready: () => ensureSandboxImage(context).then(() => undefined),
+  };
 }
 
 /** 电脑里每个命令的出网设置：都经中继到出口代理，只认它的 CA；网关不走代理 */

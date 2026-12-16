@@ -1,6 +1,5 @@
 // Bot executor (docs/06 §5). E0-5: sandbox container runner and two-phase dependencies.
-// S1: long-running runs driven over stdio, per-round network + relay. M3i: the sandbox interface,
-// Docker or host processes.
+// S1: long-running runs driven over stdio. M3i: the sandbox interface, Docker or host processes.
 // E1: RunnerTransport client, enrollment, the heartbeat / step loop and the trial build step.
 // E2: engine driver and registry, workspaces, the AI node and the host replay verdict.
 export {
@@ -11,7 +10,6 @@ export {
   sh,
   type IsolationTier,
   type Mount,
-  type RoundNetwork,
   type RunOptions,
   type RunResult,
   type Sandbox,
