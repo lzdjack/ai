@@ -3,7 +3,8 @@
 // proxy adds the repository's credential and checks every push against the step's rules. Under
 // 数据加密 the server cannot open the credential: it comes sealed to this executor's bot_exec key as
 // before, with the same rules, which the executor checks itself before it pushes and then reports
-// the push. Repos without a credential reference (local drills) fall back to the executor's own
+// the push. A 本机代码目录 repository is on this computer: the executor checks the same rules and
+// reports the push. Repos without a credential reference (local drills) fall back to the executor's own
 // token, if configured.
 import type { GitPushPolicy, RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import { headerOf } from '@cloudcraft/kernel-git';
@@ -45,6 +46,21 @@ export function gitAuthSource(o: {
         header: a.header,
         via: { proxy: new URL(a.path, o.server).href, url: repo.clone_url },
       };
+    const direct = {
+      policy: a.policy,
+      report: (u: RefUpdate) =>
+        o.transport
+          .reportPush(o.creds, {
+            ...lease,
+            repo_id: repo.id,
+            ref: u.ref,
+            old_sha: u.old,
+            new_sha: u.new,
+          })
+          .then(() => undefined),
+    };
+    // 本机代码目录: the folder is on this computer, reached as it is
+    if (a.mode === 'local') return { direct };
     const p = await o.sealed.opened(a.envelope);
     let header: string | null;
     if (p.git_credential) header = headerOf(p.git_credential as Record<string, unknown>);
@@ -53,21 +69,6 @@ export function gitAuthSource(o: {
       header = `${h.header}: ${h.value}`;
     }
     if (!header) throw new Error('the repository credential gives no way in');
-    return {
-      header,
-      direct: {
-        policy: a.policy,
-        report: (u) =>
-          o.transport
-            .reportPush(o.creds, {
-              ...lease,
-              repo_id: repo.id,
-              ref: u.ref,
-              old_sha: u.old,
-              new_sha: u.new,
-            })
-            .then(() => undefined),
-      },
-    };
+    return { header, direct };
   };
 }

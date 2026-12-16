@@ -483,8 +483,10 @@ export type GitAccessRequest = Static<typeof GitAccessRequest>;
 /**
  * proxy: through `RUNNER_PATHS.git/<repo_id>` on the server with this header, good until expires_at.
  * direct (数据加密: the server cannot open the credential): the envelope as before, and the rules to
- * check before each push, which is then reported. none: a repository with no credential and no
- * connector (local drills).
+ * check before each push, which is then reported. local (本机代码目录): the folder is on the
+ * executor's own computer and the server cannot reach it, so the executor checks the rules itself
+ * and reports the push, as for direct. none: a repository with no credential and no connector
+ * (local drills).
  */
 export const RunnerGitAccess = Type.Union([
   Type.Object({
@@ -498,6 +500,7 @@ export const RunnerGitAccess = Type.Union([
     envelope: CredentialEnvelope,
     policy: GitPushPolicy,
   }),
+  Type.Object({ mode: Type.Literal('local'), policy: GitPushPolicy }),
   Type.Object({ mode: Type.Literal('none') }),
 ]);
 export type RunnerGitAccess = Static<typeof RunnerGitAccess>;
