@@ -72,7 +72,10 @@ else if (added.length) console.log(`· .env 补上了 ${added.join('、')}`);
 if (ensureMasterKey(dir)) console.log('· 已生成凭据信封主密钥 keys/master.key');
 
 const c = loadConfigOrExit();
-must('启动 PostgreSQL', compose(c, ['up', '-d', '--wait', '--quiet-pull'], COMPOSE_FILE));
+must(
+  '启动 PostgreSQL',
+  compose(c, ['up', '-d', '--wait', '--quiet-pull', 'postgres'], COMPOSE_FILE),
+);
 checkDatabase(c, COMPOSE_FILE);
 console.log('✓ PostgreSQL：运行账号可登录，pg_bigm 可用，不能绕过 RLS；随 Docker 开机自动起来');
 
