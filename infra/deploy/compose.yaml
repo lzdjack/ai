@@ -2,11 +2,19 @@
 # 和开发用的 infra/compose.yaml 分开：不带测试邮箱和开发入口，容器随 Docker 开机自动起来。
 name: cloudcraft-prod
 
+# 容器日志只留最近的（每个容器最多 3 个 10M 的文件），不然会一直涨
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
 services:
   postgres:
     build: ../postgres
     image: cloudcraft/postgres:16.16-bigm
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${CC_PG_SUPERUSER_PASSWORD:?}
@@ -34,6 +42,7 @@ services:
         dockerfile: server.Dockerfile
       image: cloudcraft/server-runtime:24.15.0
       restart: unless-stopped
+      logging: *logging
       network_mode: host
       user: '${CC_UID:?}:${CC_GID:?}'
       working_dir: /app
