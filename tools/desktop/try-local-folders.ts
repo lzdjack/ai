@@ -3,20 +3,19 @@
 //   1. 新注册一个账号，客户端里「使用这台电脑」，进首次开工第 1 步：本机代码目录卡还没选目录
 //   2. 点「选择目录 ›」，添加三个目录（系统的选择文件夹窗口换成依次给出这三个目录）：
 //      放两个 demo 仓的目录、本身就是仓库的目录、没有仓库的目录；保存后卡上写识别了几个仓库
-//   3. 把两个 demo 仓接进项目，建一张单，本机执行器修到待我审核（演练引擎，不调模型）
+//   3. 把两个 demo 仓接进项目，建一张单，修到待我审核（本机执行器做准备和回放，AI 步是服务端的任务会话，
+//      这个空间的模型网关指向本机假模型，不调模型）
 //   4. 原目录的文件和当前分支都没动，修复分支回到了原仓库
 // 截图（亮暗各一张）放在 ~/.cloudcraft-dev/qa/M3k/；这次建的目录留在 ~/.cloudcraft-dev/local-folders/<次>/，可以去看原仓库。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { llmProxySocket, loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
+import { loadConfig } from '@cloudcraft/config';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, freshRepo, git, injectAll, loadBugs } from '../fixtures/lib.ts';
-import { drillEngineFile } from '../runner/demo-project.ts';
+import { drillGateway } from '../runner/drill-model.ts';
 
 type Json = Record<string, unknown>;
 const c = loadConfig();
@@ -154,18 +153,6 @@ const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
   'electron',
 ) as unknown as string;
 
-const proxySocket = llmProxySocket(c);
-const proxyUp = () =>
-  new Promise<boolean>((resolve) => {
-    const req = http.request({ socketPath: proxySocket, path: '/info', timeout: 1000 }, (res) => {
-      res.resume();
-      resolve(res.statusCode === 200);
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => req.destroy());
-    req.end();
-  });
-
 const shot = async (page: Page, name: string) => {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -177,22 +164,11 @@ const shot = async (page: Page, name: string) => {
   await page.emulateMedia({ colorScheme: 'light' });
 };
 
-const proxy = (await proxyUp())
-  ? null
-  : await startLlmProxy({
-      upstream: {
-        api: 'openai-responses',
-        baseUrl: 'http://127.0.0.1:9',
-        apiKey: 'unused',
-        model: 'none',
-      },
-      port: 0,
-      controlSocket: proxySocket,
-      keyFile: path.join(scratch, 'llm-proxy.key'),
-    });
+let gateway: { close: () => Promise<void> } | null = null;
 try {
   const bug = bugs.find((b) => b.id === 'B002')!;
-  const engineFile = drillEngineFile(bug, scratch);
+  // the AI step is the dev server's task session: this workspace's model is the fake one
+  gateway = await drillGateway(c, call, ws, [bug]);
   const app = await _electron.launch({
     executablePath: electronBin,
     args: [
@@ -200,11 +176,7 @@ try {
       `--user-data-dir=${path.join(scratch, 'user-data')}`,
     ],
     cwd: DESKTOP,
-    env: {
-      ...(process.env as Record<string, string>),
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
-    },
+    env: process.env as Record<string, string>,
   });
   electronApp = app;
   // the system's choose-folder window gives these folders, one each time
@@ -327,6 +299,6 @@ try {
   }
 } finally {
   await electronApp?.close().catch(() => {});
-  await proxy?.close();
+  await gateway?.close();
   fs.rmSync(path.join(RUNNER_BASE, 'runner', wsId), { recursive: true, force: true });
 }

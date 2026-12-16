@@ -3,24 +3,24 @@
 //   2. 第 1 轮带复现测试交付；复核模型（本机假模型）列出的疑点随轮次给出
 //   3. 打回后第 2 轮删断言：当场停下、写明是哪个文件；重试后正常修，棘轮测试一起跑过，按最高风险审核
 //   4. 复核超时只记没跑成，交付和审核照常
-// 演练引擎和本机假模型，不调真实模型；需要 Docker 和 pnpm dev:up。
+// AI 步是任务会话，接本机假模型（drill-model.ts，改代码的任务按这里的剧本每轮打不同的补丁，也扮演复核模型），
+// 不调真实模型；演练有自己的库和整套服务端（harness.ts tasks）。需要 Docker 和 pnpm dev:up。
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { TicketDetail } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import { accountSettings, modelProxy, signAccessToken } from '@cloudcraft/server';
+import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { BUGS_DIR, ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
+import { BUGS_DIR, drillTexts, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
+import { DRILL_NAMESPACE } from './drill-db.ts';
+import { startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const c = loadConfig();
-// 只改 demo-web 的题；demo 仓主分支上已经修过的（演练合入过）换一道
+// 只改 demo-web 的题
 const bugId = process.argv.slice(2).find((a) => /^B\d+$/.test(a)) ?? 'B008';
 const bug = loadBugs().find((b) => b.id === bugId) ?? fail(`题库里没有 ${bugId}`);
 const TEST = `src/repro/${bugId}.test.ts`;
@@ -55,6 +55,20 @@ const weaker = () => {
     '',
   ].join('\n');
 };
+/** the assertion back: a retry goes on on the same branch, where the weakening is still committed */
+const restored = () => {
+  const at = test.findLastIndex((l) => l.includes('expect('));
+  return [
+    `diff --git a/${TEST} b/${TEST}`,
+    `--- a/${TEST}`,
+    `+++ b/${TEST}`,
+    `@@ -${at},2 +${at},3 @@`,
+    ` ${test[at - 1]}`,
+    `+${test[at]}`,
+    ` ${test[at + 1]}`,
+    '',
+  ].join('\n');
+};
 const comment = [
   'diff --git a/NOTES-drill.md b/NOTES-drill.md',
   'new file mode 100644',
@@ -65,64 +79,48 @@ const comment = [
   '',
 ].join('\n');
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-ratchet-'));
-  // the model that looks again: answers at once, or not before the time is up
+  // the code task commits what `change` says; the model that looks again answers at once, or not
+  // before the time is up
+  let change = {
+    patches: { 'demo-web': `${fixPatch}\n${newFile(test)}` },
+    repro_tests: [`demo-web/${TEST}`],
+  };
   let slow = false;
   const asked: string[] = [];
-  const model = http.createServer((req, res) => {
-    let text = '';
-    req.on('data', (d: Buffer) => (text += d.toString()));
-    req.on('end', () => {
-      asked.push(text);
-      const answer = () =>
-        res.setHeader('content-type', 'application/json').end(
-          JSON.stringify({
-            choices: [
+  const ai = await startDrillAi(c, {
+    bugs: [bug],
+    model: false,
+    dir: scratch,
+    play: {
+      change: () => change,
+      review: (body) => {
+        asked.push(body);
+        return {
+          text: JSON.stringify({
+            findings: [
               {
-                message: {
-                  content: JSON.stringify({
-                    findings: [
-                      {
-                        doubt: '边界值没有覆盖',
-                        basis: '改动只处理了原单里的情况',
-                        file: `demo-web/${changed}`,
-                        line: 9,
-                      },
-                    ],
-                  }),
-                },
+                doubt: '边界值没有覆盖',
+                basis: '改动只处理了原单里的情况',
+                file: `demo-web/${changed}`,
+                line: 9,
               },
             ],
           }),
-        );
-      if (slow) setTimeout(answer, 8000);
-      else answer();
-    });
-  });
-  await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
-  const socket = path.join(scratch, 'llm-proxy.sock');
-  const proxy = await startLlmProxy({
-    upstream: {
-      api: 'openai-completions',
-      baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`,
-      apiKey: 'unused',
-      model: 'drill-fix',
-    },
-    port: 0,
-    controlSocket: socket,
-  });
-  const h = await startHarness(c, {
-    leaseSeconds: 30,
-    second: {
-      model: 'drill-review',
-      timeoutMs: 5000,
-      proxy: modelProxy(socket),
-      evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+          delayMs: slow ? 8000 : 0,
+        };
+      },
     },
   });
+  // the second look runs in the drill's server: its model and a short timeout are its settings
+  const h = await startHarness(
+    { ...c, CC_REVIEW_MODEL: 'drill-review', CC_REVIEW_TIMEOUT_SECONDS: 5 },
+    { leaseSeconds: 30, integrations: true, tasks: { llmProxySocket: ai.llmProxySocket } },
+  );
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async <T = Record<string, unknown>>(method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {
@@ -149,28 +147,12 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: await botToken(simBase),
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
-    const engineFile = path.join(scratch, 'engine.json');
-    const bot = (patch: string) =>
-      fs.writeFileSync(
-        engineFile,
-        JSON.stringify({
-          patches: { 'demo-web': patch },
-          delivery: {
-            root_cause: 'reference fix',
-            summary: 'applied the reference patch',
-            repro_tests: [`demo-web/${TEST}`],
-            verification: 'drill: replayed by the host',
-          },
-        }),
-      );
-    bot(`${fixPatch}\n${newFile(test)}`);
-    h.startExecutor({
-      CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('ratchet:try'),
-      CC_LLM_PROXY_SOCKET: socket,
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
-    });
+    const bot = (patch: string) => {
+      change = { ...change, patches: { 'demo-web': patch } };
+    };
+    h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('ratchet:try') });
     const create = () =>
       call<{ id: string; no: string }>('POST', `${ws}/projects/${project}/tickets`, {
         title: bug.title,
@@ -216,7 +198,8 @@ await withSim(c, async (simBase) => {
       `复核列出疑点：${second.findings[0]?.doubt}（${second.findings[0]?.location?.path}）`,
     );
     check(
-      asked.every((x) => x.includes('"drill-review"') && !x.includes('reference fix')),
+      asked.length > 0 &&
+        asked.every((x) => x.includes('"drill-review"') && !x.includes(drillTexts(bug).root_cause)),
       '复核换了模型，材料里没有 Bot 自己的说法',
     );
 
@@ -238,8 +221,8 @@ await withSim(c, async (simBase) => {
     const again = await atlasOf(d, 2);
     check(again.find((a) => a.repo === 'demo-lib')?.cached === true, '没变的仓库图谱命中缓存');
 
-    console.log('\n▶ 重试，这次不动测试');
-    bot(comment);
+    console.log('\n▶ 重试：断言补回来，只加一句说明');
+    bot(`${restored()}\n${comment}`);
     slow = true;
     await call('POST', `${ws}/tickets/${t.id}/retry`, {});
     d = await until(t.id, '第 2 轮交付', stopped);
@@ -273,13 +256,12 @@ await withSim(c, async (simBase) => {
     );
     console.log('\n全部通过');
   } catch (e) {
-    console.error(`\n✗ ${(e as Error).message}`);
+    // a failed fetch says only "fetch failed": where, and why (refused, reset), is in the stack and the cause
+    console.error(`\n✗ ${(e as Error).stack}`, (e as Error).cause ?? '');
     process.exitCode = 1;
   } finally {
     await h.close();
-    await proxy.close();
-    model.closeAllConnections();
-    model.close();
+    await ai.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
