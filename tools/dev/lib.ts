@@ -29,7 +29,7 @@ export function ensureDataDirs(dir: string): void {
 }
 
 /** 模型接入配置块（06 §11.1）。值由用户自己填，Claude 不经手 */
-const LLM_BLOCK = [
+export const LLM_BLOCK = [
   '# 模型接入，由你自己填写，Claude 不经手。填好后跑 pnpm llm:check 自检',
   '# 协议：openai-completions | openai-responses | anthropic-messages（留空时 llm:check 会探测）',
   'CC_LLM_API=',
@@ -40,7 +40,7 @@ const LLM_BLOCK = [
 ];
 
 /** 真实发信配置块（06 §10.1）。留空时邮件只进本机的 mailpit；值由用户自己填，Claude 不经手 */
-const SMTP_BLOCK = [
+export const SMTP_BLOCK = [
   '# 真实发信，由你自己填写，Claude 不经手。留空时邮件只进本机测试邮箱。填好后跑 pnpm mail:check <收件邮箱> 自检',
   'CC_SMTP_HOST=',
   '# 465（一连上就加密）或 587（先连上再加密）',
@@ -160,8 +160,8 @@ export interface RunResult {
   out: string;
 }
 
-export function compose(c: Config, args: string[]): RunResult {
-  const r = spawnSync('docker', ['compose', '-f', COMPOSE_FILE, ...args], {
+export function compose(c: Config, args: string[], file = COMPOSE_FILE): RunResult {
+  const r = spawnSync('docker', ['compose', '-f', file, ...args], {
     cwd: ROOT,
     encoding: 'utf8',
     env: composeEnv(c),
@@ -175,4 +175,33 @@ export function must(label: string, r: RunResult): void {
   console.error(`✗ ${label}`);
   console.error(r.out.split('\n').slice(-40).join('\n'));
   process.exit(1);
+}
+
+/** 自检：用运行账号经 TCP 密码登录，确认 pg_bigm 可用、运行账号不能绕过 RLS；不通过就退出 */
+export function checkDatabase(c: Config, file = COMPOSE_FILE): void {
+  const sql =
+    "select show_bigm('云匠') is not null, (select rolbypassrls from pg_roles where rolname = 'cc_app')";
+  const check = compose(
+    c,
+    [
+      'exec',
+      '-T',
+      '-e',
+      `PGPASSWORD=${c.CC_PG_APP_PASSWORD}`,
+      'postgres',
+      'psql',
+      '-h',
+      '127.0.0.1',
+      '-U',
+      'cc_app',
+      '-d',
+      c.CC_PG_DATABASE,
+      '-tAc',
+      sql,
+    ],
+    file,
+  );
+  must('数据库自检', check);
+  if (check.out.trim() !== 't|f')
+    must('数据库自检', { ok: false, out: `期望 t|f，实际 ${check.out}` });
 }

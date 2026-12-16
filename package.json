@@ -24,6 +24,8 @@
     "dev:down": "tsx tools/dev/down.ts",
     "dev:lan": "tsx tools/dev/lan.ts",
     "dev:reset": "tsx tools/dev/reset.ts",
+    "prod:up": "tsx tools/deploy/up.ts",
+    "prod:down": "tsx tools/deploy/down.ts",
     "dev:executor": "tsx tools/dev/executor.ts",
     "desktop": "pnpm --filter @cloudcraft/desktop electron",
     "desktop:try": "tsx tools/desktop/try.ts",

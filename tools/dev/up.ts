@@ -5,6 +5,7 @@ import { deployDemoEnv } from '../fixtures/env.ts';
 import { seedDemoRepos } from '../fixtures/seed.ts';
 import { seedPlatform } from './seed-platform.ts';
 import {
+  checkDatabase,
   compose,
   dataDir,
   ensureDataDirs,
@@ -26,28 +27,7 @@ const c = loadConfigOrExit();
 must('启动 PostgreSQL 与 mailpit', compose(c, ['up', '-d', '--build', '--wait', '--quiet-pull']));
 console.log('✓ 容器已就绪');
 
-// 自检：用运行账号经 TCP 密码登录，确认 pg_bigm 可用、运行账号不能绕过 RLS
-const sql =
-  "select show_bigm('云匠') is not null, (select rolbypassrls from pg_roles where rolname = 'cc_app')";
-const check = compose(c, [
-  'exec',
-  '-T',
-  '-e',
-  `PGPASSWORD=${c.CC_PG_APP_PASSWORD}`,
-  'postgres',
-  'psql',
-  '-h',
-  '127.0.0.1',
-  '-U',
-  'cc_app',
-  '-d',
-  c.CC_PG_DATABASE,
-  '-tAc',
-  sql,
-]);
-must('数据库自检', check);
-if (check.out.trim() !== 't|f')
-  must('数据库自检', { ok: false, out: `期望 t|f，实际 ${check.out}` });
+checkDatabase(c);
 console.log('✓ PostgreSQL：运行账号可登录，pg_bigm 可用，不能绕过 RLS');
 
 const mail = await fetch(`http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}/api/v1/info`).catch(() => null);
