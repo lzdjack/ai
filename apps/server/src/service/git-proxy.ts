@@ -19,6 +19,7 @@ import {
   DEFAULT_RISK_RULES,
   isSealed,
   KERNEL_GIT,
+  KERNEL_LOCAL,
   RUNNER_PATHS,
   type RunnerGitAccess,
   type GitAccessRequest,
@@ -300,6 +301,8 @@ async function headerFor(c: Credential): Promise<string | null> {
 }
 
 const sealedHere = (c: Credential) => c.kind === 'plugin' && isSealed(c.credential);
+/** 本机代码目录: the folder is on the executor's computer, out of the proxy's reach */
+const localHere = (c: Credential) => c.kind === 'plugin' && c.pluginId === KERNEL_LOCAL;
 
 // ---------- what the executor asks for ----------
 
@@ -322,6 +325,8 @@ export async function fetchGitAccess(
     if (!item) throw new LeaseLostError();
     const g = await stepGitOf(tx, sources, item, req.repo_id);
     if (g.credential.kind === 'none') return { access: { mode: 'none' } satisfies RunnerGitAccess };
+    if (localHere(g.credential))
+      return { access: { mode: 'local', policy: g.policy } satisfies RunnerGitAccess };
     if (!sealedHere(g.credential) || g.credential.kind !== 'plugin') {
       const exp = Date.now() + TOKEN_MS;
       const token = signClaims<Claims>(sources.masterKey, TOKEN_LABEL, {
@@ -369,7 +374,7 @@ export async function fetchGitAccess(
   };
 }
 
-/** A push the executor made directly (数据加密), after checking it against the rules itself. */
+/** A push the executor made directly (数据加密, 本机代码目录), after checking it against the rules itself. */
 export async function reportPush(
   db: Db,
   sources: SourceSettings,
@@ -380,7 +385,8 @@ export async function reportPush(
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
     const g = await stepGitOf(tx, sources, item, req.repo_id);
-    if (!sealedHere(g.credential)) throw new ApiFailure(409, 'git_proxy.use_proxy');
+    if (!sealedHere(g.credential) && !localHere(g.credential))
+      throw new ApiFailure(409, 'git_proxy.use_proxy');
     await insertRow(tx, ctx, gitPushes, {
       projectId: g.projectId,
       repoId: req.repo_id,

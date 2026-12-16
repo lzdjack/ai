@@ -1,8 +1,8 @@
-// The model proxy as its own process (docs/06 §1.2): model traffic from sandboxes arrives on a
-// loopback port (behind the relay on Docker Desktop; a per-round Unix socket on Linux later), and
-// executors register round tokens over a control Unix socket that only this OS user can open.
+// The model proxy as its own process (docs/06 §1.2, §16.2 D14): the server's AI sessions send model
+// requests to a loopback port, each under a round token registered beforehand over a control Unix
+// socket that only this OS user can open.
 // Control API (JSON): GET /info → {api, model, port, key}; POST /rounds/open {token, max_requests?,
-// max_tokens?, gateway?, holder?} → {api, model}, 410 when the holder was taken over; POST /rounds/close {token} → usage; POST /try {gateway?}.
+// gateway?, model?, holder?} → {api, model}, 410 when the holder was taken over; POST /rounds/close {token} → usage; POST /try {gateway?}.
 //
 // A workspace's own gateway arrives as {envelope, model}: address, protocol and API key sealed to this
 // process's X25519 key (docs/06 §2.10 llm_gateway), so whoever stores or forwards it cannot read it,
@@ -20,7 +20,7 @@ export interface ProxyInfo {
   /** the server's own model; null: none was set up */
   api: LlmUpstream['api'] | null;
   model: string | null;
-  /** loopback port the relay forwards /llm to */
+  /** loopback port the AI sessions send /llm requests to */
   port: number;
   /** credentials for this proxy are sealed to it */
   key: { public_key: string; fingerprint: string };
@@ -98,7 +98,6 @@ export async function startLlmProxy(o: {
       let p: {
         token?: unknown;
         max_requests?: unknown;
-        max_tokens?: unknown;
         gateway?: GatewayRef;
         /** another model of the server's own upstream (the second look at deliveries, 06 §5.7) */
         model?: unknown;
@@ -135,7 +134,6 @@ export async function startLlmProxy(o: {
           p.token,
           {
             ...(typeof p.max_requests === 'number' ? { maxRequests: p.max_requests } : {}),
-            ...(typeof p.max_tokens === 'number' ? { maxTokens: p.max_tokens } : {}),
           },
           u ?? undefined,
           typeof p.holder?.id === 'string' && typeof p.holder.epoch === 'number'

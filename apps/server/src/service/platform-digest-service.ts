@@ -4,7 +4,7 @@
 // on the quarter hour, so zones a half or three-quarter hour off UTC are told on time too.
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
-import { withLeaseTx } from '../db/client.ts';
+import { dbNow, withLeaseTx } from '../db/client.ts';
 import {
   connectors,
   platformConfirms,
@@ -34,7 +34,8 @@ export async function runDigests(db: Db, owner: string) {
 
 async function digestWorkspace(db: Db, lease: Lease) {
   await withLeaseTx(db, lease, async (tx, ctx) => {
-    await remind(tx, ctx, new Date());
+    // the database's clock: what it is compared with (when the confirm was asked) was written by it
+    await remind(tx, ctx, await dbNow(tx));
     await completeWork(tx, lease, 'done');
     await enqueueWork(tx, ctx, {
       kind: DIGEST,

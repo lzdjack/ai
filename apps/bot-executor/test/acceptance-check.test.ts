@@ -14,7 +14,6 @@ import { WORK } from '../src/sandbox/sandbox.ts';
 import { replayStep } from '../src/steps/replay.ts';
 import { Workspaces } from '../src/steps/workspace.ts';
 
-const RELAY_DIR = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const spec = { id: 'r', name: 'demo', ref: 'main', build_command: 'true', test_command: 'sh' };
 const EXPECTED = 'expected a.txt to say fixed';
 /** the check the blind task writes: it asserts what the ticket asks, a.txt saying fixed */
@@ -102,7 +101,6 @@ const replay = (id: string) =>
   replayStep({
     sandbox: processSandbox({
       root: path.join(root, 'runs'),
-      contextDir: RELAY_DIR,
       seatbelt: false,
       denyRead: [],
       shared: [],

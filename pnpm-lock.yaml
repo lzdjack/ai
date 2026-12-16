@@ -233,6 +233,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/docker-sandbox':
+        specifier: workspace:*
+        version: link:../../packages/docker-sandbox
       '@cloudcraft/egress-net':
         specifier: workspace:*
         version: link:../../packages/egress-net
@@ -321,6 +324,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/docker-sandbox':
+        specifier: workspace:*
+        version: link:../../packages/docker-sandbox
       '@cloudcraft/durable-session':
         specifier: workspace:*
         version: link:../../packages/durable-session
@@ -477,6 +483,8 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+
+  packages/docker-sandbox: {}
 
   packages/durable-session:
     dependencies:

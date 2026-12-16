@@ -25,7 +25,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { projects, repos, users } from '../src/db/schema/index.ts';
+import { connectors, projects, repos, users } from '../src/db/schema/index.ts';
 import { createWorkspace, insertRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
@@ -254,9 +254,22 @@ describe('本机代码目录（M3k）', () => {
       expect(await lc.readFile(config, {}, app1, 'a.txt', 'main')).toBe('one\n');
 
       // the repository's Bot steps go to this computer's executor, not another of the owner's
+      const [made] = await asUser(me, (tx) =>
+        tx.select().from(connectors).where(eq(connectors.id, conn.id)),
+      );
+      const secretId = made!.secretId!;
       const plan: Plan = {
         plan_schema_version: PLAN_SCHEMA_VERSION,
-        repos: [{ id: row!.id, name: 'app', clone_url: app1, ref: 'main', build_command: 'true' }],
+        repos: [
+          {
+            id: row!.id,
+            name: 'app',
+            clone_url: app1,
+            ref: 'main',
+            build_command: 'true',
+            credential_ref: secretId,
+          },
+        ],
         nodes: [
           {
             key: 'trial_build',
@@ -273,7 +286,27 @@ describe('本机代码目录（M3k）', () => {
         );
       const laptop = await thisComputer(me, '另一台电脑');
       const first = await start();
-      expect((await on.heartbeat()).map((s) => s.flow_instance_id)).toEqual([first]);
+      const [step] = await on.heartbeat();
+      expect(step?.flow_instance_id).toBe(first);
+      // the folder is on that computer, out of the Git proxy's reach: the executor checks the push
+      // rules itself and reports the push
+      const lease = {
+        work_item_id: step!.work_item_id,
+        lease_token: step!.lease_token,
+        fence: step!.fence,
+        repo_id: row!.id,
+      };
+      const access = await rpc(server, mac, 'fetchGitAccess', lease);
+      expect(access.status).toBe(200);
+      expect(access.body).toMatchObject({ mode: 'local', policy: expect.any(Object) });
+      const sha = 'a'.repeat(40);
+      const reported = await rpc(server, mac, 'reportPush', {
+        ...lease,
+        ref: 'refs/heads/fix/x',
+        old_sha: '0'.repeat(40),
+        new_sha: sha,
+      });
+      expect(reported.status).toBe(200);
       await start();
       expect(await heartbeat(laptop)).toEqual([]);
 

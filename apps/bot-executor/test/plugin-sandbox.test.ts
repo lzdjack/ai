@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IsolationTier, RunnerPluginSpec } from '@cloudcraft/core-protocol';
 import { pluginHost } from '../src/runner/plugins.ts';
 import type { SealedOpener } from '../src/runner/sealed.ts';
-import { ensureSandboxImage } from '../src/sandbox/docker.ts';
+import { ensureSandboxImage } from '@cloudcraft/docker-sandbox';
 
 const CONTEXT = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const mac = process.platform === 'darwin';
@@ -186,7 +186,7 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
       fs.writeFileSync(path.join(build, 'svc.cjs'), SERVICE);
       fs.writeFileSync(
         path.join(build, 'Dockerfile'),
-        `FROM ${ensureSandboxImage(CONTEXT).tag}\nCOPY svc.cjs /svc.cjs\nCMD ["node", "/svc.cjs"]\n`,
+        `FROM ${(await ensureSandboxImage(CONTEXT)).tag}\nCOPY svc.cjs /svc.cjs\nCMD ["node", "/svc.cjs"]\n`,
       );
       const image = `cc-test-plugin-svc:${crypto.randomBytes(4).toString('hex')}`;
       execFileSync('docker', ['build', '-q', '-t', image, build], { encoding: 'utf8' });

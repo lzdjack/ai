@@ -56,7 +56,7 @@ await withSim(c, async (simBase) => {
 
   const results: string[] = [];
   try {
-    const sandbox = drillSandbox(c);
+    const sandbox = await drillSandbox(c);
     if (cold) {
       // the lockfile hash only needs the files; take them from the fixture sources
       for (const repo of DEMO_REPOS)

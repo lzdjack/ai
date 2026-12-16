@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "出网的公共部分：地址分类、只用查过的地址连接，Linux 原生 Docker 上中继经 Unix 套接字连本机服务（服务端和执行器共用，06 §16.8、§16.13，仅 Node 端）",
+  "description": "出网的公共部分：地址分类、只用查过的地址连接，中继经 Unix 套接字连本机服务（服务端和执行器共用，06 §16.8、§16.13，仅 Node 端）",
   "exports": {
     ".": "./src/index.ts"
   }

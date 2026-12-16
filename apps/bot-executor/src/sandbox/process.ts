@@ -5,15 +5,13 @@
 // mounted inside another mount (a frozen test) is laid over its place for the run and put back after,
 // also after a crash. On macOS each run can be wrapped in sandbox-exec: the user's keys and the
 // executor's own identity unreadable, writes in the user's home only to the run's own directories,
-// read-only mounts unwritable, and the network shut unless the phase allows it (a round reaches its
-// relay's port only).
+// read-only mounts unwritable, and the network shut unless the phase allows it.
 // Honest boundary (D11): same user, no container — this keeps steps off the host's keys and cookies
 // by mistake; it does not stop a script that sets out to do harm. Untrusted repos go to a container
 // executor.
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { OWNER_LABEL, ownerGone, parseOwner } from './orphans.ts';
@@ -22,7 +20,6 @@ import {
   WORK,
   mountEnv,
   type Mount,
-  type RoundNetwork,
   type RunOptions,
   type RunResult,
   type Sandbox,
@@ -32,8 +29,6 @@ import {
 export interface ProcessSandboxOptions {
   /** where each run's own HOME and temp dir live, with one record per running run */
   root: string;
-  /** infra/sandbox: relay.mjs */
-  contextDir: string;
   /** wrap every run in macOS sandbox-exec (ignored elsewhere) */
   seatbelt: boolean;
   /** files and directories a run must not read besides the built-in list: the executor's identity, … */
@@ -221,17 +216,6 @@ export function killTree(pid: number | undefined) {
   } catch {
     // already gone
   }
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = http.createServer();
-    s.on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => resolve(port));
-    });
-  });
 }
 
 /** Commands steps call on the host when there is no image to bring them; the missing ones. */
@@ -427,48 +411,6 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
         done: r.done,
         kill: r.kill,
       };
-    },
-    async openRoundNetwork(opts): Promise<RoundNetwork> {
-      // the relay is a host process on a free port; the run may reach that port and nothing else
-      const token = opts.token ?? crypto.randomBytes(32).toString('hex');
-      const routes = Object.entries(opts.routes)
-        .map(([prefix, port]) => `${prefix}=http://127.0.0.1:${port}`)
-        .join(',');
-      const port = await freePort();
-      const relay: ChildProcess = spawn(process.execPath, [path.join(o.contextDir, 'relay.mjs')], {
-        env: {
-          // in the desktop client the executor runs on Electron as Node (06 §5.3a M3j): without
-          // this a package's program would start another client instead of the relay
-          ELECTRON_RUN_AS_NODE: '1',
-          RELAY_TOKEN: token,
-          RELAY_ROUTES: routes,
-          RELAY_HOST: '127.0.0.1',
-          RELAY_PORT: String(port),
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const timer = setTimeout(
-        () => relay.kill('SIGKILL'),
-        opts.timeoutMs ?? DEFAULT_LIMITS.timeoutMs,
-      );
-      timer.unref();
-      const close = () => {
-        clearTimeout(timer);
-        relay.kill('SIGKILL');
-      };
-      const ready = await new Promise<boolean>((resolve) => {
-        let out = '';
-        relay.stdout!.on('data', (c: Buffer) => {
-          out += c.toString();
-          if (out.includes('listening')) resolve(true);
-        });
-        relay.on('close', () => resolve(false));
-      });
-      if (!ready) {
-        close();
-        throw new Error('relay did not start');
-      }
-      return { network: `localhost:${port}`, relayUrl: `http://127.0.0.1:${port}`, token, close };
     },
     killLabeled(label, value) {
       let n = 0;

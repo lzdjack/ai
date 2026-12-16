@@ -99,8 +99,11 @@ async function reposOf(
   return [];
 }
 
-/** 任务分支的名字：`ai/` 加任务编号的前 8 位 */
-export const taskBranch = (taskId: string) => `ai/${taskId.slice(0, 8)}`;
+/**
+ * 不挂工作流的任务的分支：`fix/ai-` 加任务编号的前 8 位。和修复轮次的 `fix/<项目>/<单号>` 同在 `fix/` 下，团队在
+ * 代码平台上只许 Bot 推 `fix/*` 时也推得上去
+ */
+export const taskBranch = (taskId: string) => `fix/ai-${taskId.slice(0, 8)}`;
 
 /**
  * 开一个任务：建任务行和它的会话，把系统拼装的任务单作为第一条输入交给 worker。同一张单同时只有一个在做的顶层

@@ -57,12 +57,14 @@ await withSim(c, async (simBase) => {
   const ws = `/v1/workspaces/${h.team.ws}`;
   // reads go through the owner's workspace context (row-level security)
   const T = schema.tickets;
-  const ticketOf = (key: string) =>
+  // what this connector collected: a connector of an earlier run to the simulator at another address
+  // (127.0.0.1 before it answered on the LAN) may still collect the same reports
+  const ticketOf = (key: string, connector: string) =>
     h.asOwner((tx) =>
       tx
         .select({ id: T.id, status: T.status, seq_no: T.seqNo })
         .from(T)
-        .where(and(eq(T.externalKey, key), isNull(T.deletedAt))),
+        .where(and(eq(T.externalKey, key), eq(T.connectorId, connector), isNull(T.deletedAt))),
     );
   const ticketCount = async () =>
     (await h.asOwner((tx) => tx.select({ n: count() }).from(T)))[0]!.n;
@@ -132,12 +134,28 @@ await withSim(c, async (simBase) => {
       reporter: 'li.na',
       status: 'AI修复',
     });
+    // the run shows once finished (after its tickets): the one before, to tell this one from it
+    const sources = async () =>
+      ((await call('GET', `${ws}/intake/sources`)).items as Json[]).find(
+        (x) => x.connector_id === src,
+      )!;
+    const runAt = async () => ((await sources()).last_run as Json | null)?.started_at ?? '';
+    const ran = (prev: unknown) =>
+      waitFor(
+        '采集跑完',
+        async () => {
+          const at = await runAt();
+          return at !== prev && at;
+        },
+        60_000,
+      );
+    const prevRun = await runAt();
     const t0 = Date.now();
     await call('POST', `${ws}/connectors/${src}/collect`);
     const [ta] = await waitFor(
       '第一张单进工作台',
       async () => {
-        const r = await ticketOf(a.key);
+        const r = await ticketOf(a.key, src);
         return r.length ? r : null;
       },
       60_000,
@@ -145,7 +163,7 @@ await withSim(c, async (simBase) => {
     const [tb] = await waitFor(
       '第二张单进工作台',
       async () => {
-        const r = await ticketOf(b.key);
+        const r = await ticketOf(b.key, src);
         return r.length ? r : null;
       },
       60_000,
@@ -165,21 +183,10 @@ await withSim(c, async (simBase) => {
     ok.push('收单、找人、缺人进待处理');
 
     // 4. collect again: same hand-over skipped
-    const sources = async () =>
-      ((await call('GET', `${ws}/intake/sources`)).items as Json[]).find(
-        (x) => x.connector_id === src,
-      )!;
-    const lastAt = ((await sources()).last_run as Json).started_at;
+    const lastAt = await ran(prevRun);
     await call('POST', `${ws}/connectors/${src}/collect`);
-    await waitFor(
-      '再采一次',
-      async () => {
-        const r = (await sources()).last_run as Json | null;
-        return !!r && r.started_at !== lastAt && !!r.finished_at;
-      },
-      60_000,
-    );
-    if ((await ticketOf(a.key)).length !== 1 || (await ticketOf(b.key)).length !== 1)
+    await ran(lastAt);
+    if ((await ticketOf(a.key, src)).length !== 1 || (await ticketOf(b.key, src)).length !== 1)
       fail('重复采集建了重复的单');
     console.log('· 再采一次：同一次交付跳过，没有重复建单');
     ok.push('重复采集不重复建单');
@@ -235,9 +242,9 @@ await withSim(c, async (simBase) => {
       );
     };
     await collectTita();
-    const [tt] = await ticketOf(String(to.no));
+    const [tt] = await ticketOf(String(to.no), tsrc);
     if (!tt) fail('Tita 工单没进工作台');
-    if ((await ticketOf(String(other.no))).length) fail('只在「人工处理」的 Tita 工单被收了');
+    if ((await ticketOf(String(other.no), tsrc)).length) fail('只在「人工处理」的 Tita 工单被收了');
     const tAssigned = await h.asOwner((tx) =>
       tx
         .select({ user_id: schema.ticketAssignees.userId })
@@ -264,7 +271,7 @@ await withSim(c, async (simBase) => {
       owners: ['u-1001'],
     });
     await collectTita();
-    const again = await ticketOf(String(to.no));
+    const again = await ticketOf(String(to.no), tsrc);
     if (again.length !== 1 || again[0]!.id !== tt!.id) fail('Tita 工单重新流回节点后建了新单');
     console.log('· Tita：流出节点再流回来（新的节点实例），原单没结，沿用原单');
     ok.push('Tita 按节点收单、节点实例去重');
@@ -278,7 +285,11 @@ await withSim(c, async (simBase) => {
     });
     const t1 = Date.now();
     console.log(`· 建了 ${c3.key}，等定时采集（每 2 分钟一次）…`);
-    await waitFor('定时采集收进来', async () => (await ticketOf(c3.key)).length > 0, 5 * 60_000);
+    await waitFor(
+      '定时采集收进来',
+      async () => (await ticketOf(c3.key, src)).length > 0,
+      5 * 60_000,
+    );
     console.log(`· 定时采集：${c3.key} 在建单后 ${sec(Date.now() - t1)} 出现在工作台`);
     ok.push('5 分钟内出现在工作台');
 

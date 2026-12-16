@@ -35,7 +35,6 @@ export interface ModelProxy {
     /** model: another one of the server's own gateway (not with gateway, which names its own) */
     o: {
       max_requests?: number;
-      max_tokens?: number | null;
       gateway?: ModelGateway;
       model?: string;
       /** the AI session and its lease token: opening under a newer one cuts off the older (06 §16.5) */

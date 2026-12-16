@@ -150,6 +150,9 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   return { app, page };
 }
 
+/** the workbench is open, whichever dock it lands on: its top bar's search */
+const inWorkbench = (page: Page) => page.getByText('搜索工单、MR、发布记录').first();
+
 /** the title of the ticket open in the conversation */
 const openTitle = (page: Page) => page.locator('h1.ell').first().textContent({ timeout: 2000 });
 
@@ -177,7 +180,12 @@ await withSim(c, async (simBase) => {
     await page.locator('input[type=email]').fill(account.email);
     await page.locator('input[type=password]').fill(PASSWORD);
     await page.locator('button[type=submit]').click();
-    await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 20_000 });
+    // the personal workspace has no executor yet: 选择执行环境 comes first (M3j); the drill starts its
+    // own executor below, so it goes in without one
+    const skip = page.getByRole('button', { name: /^先跳过，进入工作台/ });
+    await skip.or(inWorkbench(page)).first().waitFor({ timeout: 20_000 });
+    if (await skip.isVisible()) await skip.click();
+    await inWorkbench(page).waitFor({ timeout: 20_000 });
     const store = fs.readFileSync(path.join(userData, 'secure-store.json'), 'utf8');
     const sealed =
       (JSON.parse(store) as Record<string, string>)['cc.session'] ?? fail('登录后会话没有存起来');
@@ -189,7 +197,7 @@ await withSim(c, async (simBase) => {
     await app.close();
     ({ app, page } = await launch());
     electronApp = app;
-    await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 20_000 });
+    await inWorkbench(page).waitFor({ timeout: 20_000 });
     if (await page.locator('input[type=password]').count()) fail('重开客户端后又要求登录');
     ok.push('✓ 关掉再开客户端，不用重新登录');
 
@@ -249,6 +257,8 @@ await withSim(c, async (simBase) => {
       body: '桌面客户端验收用，不用修。',
       priority: 'P3',
     });
+    // the workbench opens on 全局 AI: the tickets are under 对话
+    await page.locator('nav.cc-dock').getByLabel('对话', { exact: true }).click();
     await page.getByText(String(second.title)).first().click({ timeout: 20_000 });
     await waitFor('第二张单打开', async () => (await openTitle(page)) === second.title, 10_000);
     await app.evaluate(() =>

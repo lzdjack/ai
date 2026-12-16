@@ -24,15 +24,15 @@ export interface IsolationConfig {
 /** Commands steps call that the code image would bring; the engine's own is the engine's to need. */
 const HOST_TOOLS = ['node', 'git', 'pnpm', 'rg'];
 
-export function openSandbox(
+export async function openSandbox(
   c: IsolationConfig,
   at: {
     /** the executors' working directories; process runs keep their records below it */
     sandboxesDir: string;
-    /** infra/sandbox: the code image's Dockerfile and relay.mjs */
+    /** infra/sandbox: the code image's Dockerfile */
     contextDir: string;
   },
-): Sandbox {
+): Promise<Sandbox> {
   if (c.isolation === 'docker') return dockerSandbox(at.contextDir);
   const missing = missingTools(HOST_TOOLS);
   if (missing.length)
@@ -40,7 +40,6 @@ export function openSandbox(
   return processSandbox({
     // shared by the executors of this machine: each run's record carries its executor's labels
     root: path.join(at.sandboxesDir, 'proc'),
-    contextDir: at.contextDir,
     seatbelt: c.seatbelt,
     denyRead: c.denyRead,
     shared: c.shared,

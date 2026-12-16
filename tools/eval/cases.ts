@@ -85,7 +85,7 @@ const api = c.CC_LLM_API ?? 'openai-responses';
 const price = a.drill ? null : pricing(c);
 const short8 = (id: string) => id.slice(0, 8);
 /** the executor's sandbox for the hidden tests (see sandbox()); declared before the run awaits */
-let opened: Sandbox | null = null;
+let opened: Promise<Sandbox> | null = null;
 
 const who = await spaceOf(c, a.space!, a.as);
 const db = createDb(databaseUrls(c).app, { max: 4 });
@@ -596,7 +596,7 @@ await withSim(c, async (simBase) => {
     }
     if (!byRepo.size) return done('unchecked', '冻结的复现测试取不出来');
     const deps = await installRoundDeps({
-      sandbox: sandbox(),
+      sandbox: await sandbox(),
       workDir,
       repos: names,
       cacheRoot: workspaceCaches(c.CC_DATA_DIR, h!.team.ws).deps,
@@ -611,7 +611,9 @@ await withSim(c, async (simBase) => {
         const cmd = x.plan!.repos!.find((s) => s.name === repo)!.test_command!;
         return `(cd "$${WORK.env}"/${sh(repo)} && ${cmd} ${files.map(sh).join(' ')} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
       });
-    const check = await sandbox().run({
+    const check = await (
+      await sandbox()
+    ).run({
       image: 'code',
       network: 'none',
       mounts: deps.mounts,
