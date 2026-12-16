@@ -1,8 +1,8 @@
 // What the executor tells about its machine with each heartbeat (docs/06 §5.3a; 设置 → 执行器): system,
-// size, how busy it is, the version it runs and the engine it loaded. No paths, no accounts.
+// size, how busy it is and the version it runs. No paths, no accounts.
 import fs from 'node:fs';
 import os from 'node:os';
-import type { AgentRuntimePlugin, IsolationTier, RunnerHost } from '@cloudcraft/core-protocol';
+import type { IsolationTier, RunnerHost } from '@cloudcraft/core-protocol';
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: 'macOS',
@@ -23,18 +23,10 @@ export const memoryUsed = () =>
 
 export function hostInfo(o: {
   slots: number;
-  runtime?: AgentRuntimePlugin;
   /** null: no sandbox (the release executor) */
   isolation: IsolationTier | null;
 }): () => RunnerHost {
   const cpus = os.cpus().length;
-  const engine = o.runtime
-    ? {
-        id: o.runtime.manifest.id,
-        name: o.runtime.manifest.name,
-        version: o.runtime.manifest.version,
-      }
-    : null;
   return () => ({
     os: SYSTEMS[process.platform] ?? process.platform,
     arch: process.arch,
@@ -46,6 +38,5 @@ export function hostInfo(o: {
     slots: o.slots,
     isolation: o.isolation,
     version,
-    engine,
   });
 }

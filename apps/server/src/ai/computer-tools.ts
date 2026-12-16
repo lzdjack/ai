@@ -127,33 +127,38 @@ export function computerTools(
   const tookOver = new WeakSet<AiToolCall>();
   /** 这次调用前系统刚检出了任务的仓库：结果前面告诉模型 */
   const checkedOut = new WeakMap<AiToolCall, string>();
-  /** 已经检出过的任务电脑（这个进程里）；正在检出的等同一次 */
+  /** 已经检出过的任务电脑和分支（这个进程里）；正在检出的等同一次 */
   const ready = new Map<string, Promise<void>>();
 
   /**
-   * 任务的电脑第一次被用：先经 Git 代理检出任务的仓库、切到任务分支（task-workspace.ts）。失败了不记下，下次再来。
+   * 任务的电脑第一次被用、或任务换了分支（试合并冲突时切到 port/ 分支，06 §6.5）：先经 Git 代理检出任务的仓库、切到
+   * 任务分支（task-workspace.ts）。失败了不记下，下次再来。
    */
-  function readyFor(call: AiToolCall): Promise<void> {
-    const env = call.envId!;
-    let p = ready.get(env);
+  async function readyFor(call: AiToolCall): Promise<void> {
+    if (!vault) return;
+    const { userId, ws } = ownerOf(call);
+    const [task] = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
+      tx
+        .select({ id: aiTasks.id, branch: aiTasks.branch })
+        .from(aiTasks)
+        .where(eq(aiTasks.sessionId, call.sessionId)),
+    );
+    if (!task) return;
+    const key = `${call.envId!}\0${task.branch ?? ''}`;
+    let p = ready.get(key);
     if (!p) {
-      p = checkout(call).catch((e: unknown) => {
-        ready.delete(env);
+      p = checkout(call, task.id).catch((e: unknown) => {
+        ready.delete(key);
         throw e;
       });
-      ready.set(env, p);
+      ready.set(key, p);
     }
     return p;
   }
 
-  async function checkout(call: AiToolCall) {
-    if (!vault) return;
+  async function checkout(call: AiToolCall, taskId: string) {
     const { userId, ws } = ownerOf(call);
-    const [task] = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
-      tx.select({ id: aiTasks.id }).from(aiTasks).where(eq(aiTasks.sessionId, call.sessionId)),
-    );
-    if (!task) return;
-    const g = await vault.taskGit(ws, userId, task.id);
+    const g = await vault!.taskGit(ws, userId, taskId);
     if (!g) return;
     const runId = `checkout:${call.idempotencyKey}`;
     await send(call, 'process.start', {

@@ -118,8 +118,8 @@ export function rememberAttestKey(secret: string, key: crypto.KeyObject) {
 
 /**
  * `rpc` for an executor whose pushes go through the Git proxy (06 §16.13) to a platform that is a
- * fake: when it reports a push (a delivery's `pushed`, a trial merge's port/ branch, an upgrade
- * commit) the proxy's record of it is written, as the proxy would have.
+ * fake: when it reports a push (a delivery's `pushed`, an upgrade commit) the proxy's record of it is
+ * written, as the proxy would have.
  */
 export function viaGitProxy(su: { query: (q: string, v: unknown[]) => Promise<unknown> }) {
   const steps = new Map<string, StepAssignment>();
@@ -151,8 +151,6 @@ export function viaGitProxy(su: { query: (q: string, v: unknown[]) => Promise<un
       const target = (s.config.repo_id ?? s.config.target_repo) as string | undefined;
       for (const p of (out.pushed ?? []) as { repo: string; branch: string; head_sha: string }[])
         await record(s, p.repo, p.branch, p.head_sha);
-      if (typeof out.port_branch === 'string')
-        await record(s, target, out.port_branch, String(out.port_head ?? ''));
       if (s.config.action === 'dep_upgrade' && out.changed)
         await record(s, target, String(s.config.branch), String(out.head_sha ?? ''));
     }

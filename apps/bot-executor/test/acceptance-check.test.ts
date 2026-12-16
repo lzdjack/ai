@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AcceptanceHandover, StepAssignment } from '@cloudcraft/core-protocol';
+import type { AcceptanceHandover, StepAssignment, TaskDelivery } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { defaultSlots, SlotPool } from '../src/runner/slots.ts';
 import { processSandbox } from '../src/sandbox/process.ts';
@@ -23,6 +23,7 @@ let root = '';
 let origin = '';
 let workspaces: Workspaces;
 const acceptance: Record<string, AcceptanceHandover> = {};
+const handed: Record<string, TaskDelivery & { branch: string }> = {};
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
     cwd,
@@ -68,7 +69,8 @@ function flow(id: string, check: Record<string, string>, fix: Record<string, str
   write(repoDir, { ...fix, 'check.test.sh': 'test -f b.txt || grep -q fixed a.txt\n' });
   git(repoDir, 'add', '-A');
   git(repoDir, 'commit', '-qm', 'fix');
-  const head = git(repoDir, 'rev-parse', 'HEAD');
+  // the fixing task pushed its branch and handed it in
+  git(repoDir, 'push', '-q', 'origin', branch);
   acceptance[id] = {
     id,
     branch: blind,
@@ -76,27 +78,22 @@ function flow(id: string, check: Record<string, string>, fix: Record<string, str
     tests: ['demo/accept/a.test.ts'],
     expected: EXPECTED,
   };
+  handed[id] = {
+    task_id: 't',
+    branch,
+    heads: { demo: git(repoDir, 'rev-parse', 'HEAD') },
+    root_cause: 'r',
+    summary: 's',
+    verification: 'v',
+    repro_tests: ['demo/check.test.sh'],
+    model: null,
+    claims: [],
+  };
   fs.writeFileSync(
     path.join(flowDir, 'state.json'),
     JSON.stringify({
       branch,
       mounts: [{ host: workDir, container: WORK.container, env: WORK.env }],
-      delivery: {
-        root_cause: 'r',
-        summary: 's',
-        verification: 'v',
-        repro_tests: ['demo/check.test.sh'],
-      },
-      changes: [
-        {
-          repo: 'demo',
-          base_sha: base,
-          head_sha: head,
-          files: [...Object.keys(fix).map((f) => `M ${f}`), 'A check.test.sh'],
-          added: 2,
-          deleted: 1,
-        },
-      ],
     }),
   );
 }
@@ -118,7 +115,12 @@ const replay = (id: string) =>
       flow_instance_id: id,
       node_key: 'verify',
       attempt_no: 1,
-      config: { action: 'replay', checks: ['replay'], acceptance: acceptance[id] },
+      config: {
+        action: 'replay',
+        checks: ['replay'],
+        acceptance: acceptance[id],
+        task_delivery: handed[id],
+      },
       repos: [spec],
     } as unknown as StepAssignment,
     new AbortController().signal,

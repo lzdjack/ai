@@ -101,7 +101,8 @@ function hostFree(dir: string) {
 /** The numbers of the workspace the transaction is in, each against its threshold. */
 export async function measure(tx: Tx, s: OpsSettings): Promise<OpsMetric[]> {
   const q = await queueStats(tx, [BOT_STEP, RELEASE_STEP]);
-  const r = await roundStats(tx, [...BOT_NODE_KINDS]);
+  // a round's time runs through its executor steps and the AI step's task
+  const r = await roundStats(tx, [...BOT_NODE_KINDS, 'ai_agent']);
   const c = await collectStats(tx);
   const lag = await streamLag(tx);
   const host = hostFree(s.dataDir);

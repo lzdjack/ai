@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
-import type { Repro, SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import type { Mount, Sandbox } from '../sandbox/sandbox.ts';
@@ -30,15 +29,6 @@ export interface WorkspaceState {
   mounts: Mount[];
   /** the fix branch had no commit of its own when the workspace was prepared */
   clean?: boolean;
-  /** the bug was shown before any code changed (repro-gate.ts) */
-  repro?: Repro;
-  /** set by the AI node: what the model delivered and what the host committed */
-  delivery?: SubmitDelivery;
-  /** the AI step the delivery or diagnosis is of */
-  by?: string;
-  /** instead of a delivery: no code has to change */
-  diagnosis?: SubmitDiagnosis;
-  changes?: RepoChange[];
   /** the Repo Atlas of each repository as it was checked out */
   atlas?: Atlas[];
 }

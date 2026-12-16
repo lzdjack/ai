@@ -136,19 +136,26 @@ it('诊断结论：只许新增它带的测试文件；没带测试直接交给�
   // an earlier round's change that was undone again: nothing is left of it
   expect(diagnosisChanges([{ ...changes[0]!, files: [] }], [])).toEqual([]);
 
-  const ws = workspaces.get({ flow_instance_id: FLOW, repos: [spec] } as never)!;
-  ws.state.diagnosis = {
-    category: 'config',
-    root_cause: '回调域名没加白名单',
-    summary: '代码没有问题',
-    attempts: ['照原单点提交：返回 403'],
-  };
-  ws.save();
+  // the task concluded no code has to change and pushed nothing
   const step = {
     flow_instance_id: FLOW,
     node_key: 'verify',
     attempt_no: 2,
-    config: { action: 'replay' },
+    config: {
+      action: 'replay',
+      task_delivery: {
+        task_id: 't',
+        branch: 'fix/demo/M-1',
+        heads: {},
+        root_cause: '回调域名没加白名单',
+        summary: '代码没有问题',
+        verification: '照原单点提交：返回 403',
+        repro_tests: [],
+        model: null,
+        claims: [],
+        diagnosis: { category: 'config', attempts: ['照原单点提交：返回 403'] },
+      },
+    },
     repos: [spec],
   } as unknown as StepAssignment;
   const r = await replayStep({

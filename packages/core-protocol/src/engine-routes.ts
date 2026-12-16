@@ -1,7 +1,7 @@
-// 设置 → 全局 AI → 按单选模型 (docs/06 §8 第 6 项, §2.13 engine_routes; 01 §10.5): which engine and
-// model a project's tickets are fixed with, by repository and by whether the round is the first or a
-// rework. Top to bottom, the first route that matches wins; none: the main model of 全局 AI. A route is
-// saved only with a recent eval score of that engine and model in that project (M2f-2).
+// 设置 → 全局 AI → 按单选模型 (docs/06 §8 第 6 项, §2.13 engine_routes; 01 §10.5): which model a
+// project's tickets are fixed with, by repository and by whether the round is the first or a rework.
+// Top to bottom, the first route that matches wins; none: the main model of 全局 AI. A route is saved
+// only with a recent eval score of that model in that project (M2f-2).
 import { Type, type Static } from 'typebox';
 
 const closed = { additionalProperties: false } as const;
@@ -37,10 +37,9 @@ export interface EngineRouteView {
   /** null: every repository of the project */
   repo: { id: string; path: string } | null;
   cause: EngineRouteCause;
-  engine: string;
   model: string;
   thinking: EngineThinking;
-  /** the latest score of this engine and model in this project */
+  /** the latest score of this model in this project */
   score: EngineScore | null;
 }
 
@@ -48,7 +47,6 @@ export interface EngineRouteView {
 export interface EngineRunView {
   id: string;
   name: string;
-  engine: string | null;
   model: string | null;
   /** project names its cases came from */
   projects: string[];
@@ -64,7 +62,7 @@ export interface EngineRouteList {
   score_days: number;
   items: EngineRouteView[];
   /** what the tickets no route matches use */
-  fallback: { engine: string | null; model: string | null; score: EngineScore | null };
+  fallback: { model: string | null; score: EngineScore | null };
   runs: EngineRunView[];
   /** the command that runs a batch of eval cases on the machine the executor is on */
   command: string;
@@ -78,7 +76,6 @@ export const SaveEngineRouteRequest = Type.Object(
     // null first: the validator would otherwise read it as ""
     repo_id: Type.Union([Type.Null(), Type.String()]),
     cause: Type.Enum(ENGINE_ROUTE_CAUSES),
-    engine: Type.String({ minLength: 1, maxLength: 100 }),
     model: Type.String({ minLength: 1, maxLength: 200 }),
     thinking: Type.Enum(ENGINE_THINKING),
   },
@@ -89,7 +86,6 @@ export type SaveEngineRouteRequest = Static<typeof SaveEngineRouteRequest>;
 export const EngineScoreQuery = Type.Object(
   {
     project_id: Type.String(),
-    engine: Type.String({ minLength: 1, maxLength: 100 }),
     model: Type.String({ minLength: 1, maxLength: 200 }),
   },
   closed,
@@ -100,15 +96,20 @@ export type EngineScoreQuery = Static<typeof EngineScoreQuery>;
 export interface EngineScoreCompare {
   score_days: number;
   /** what the project's tickets use now (the route that matches every ticket of it, else the main model) */
-  current: { engine: string | null; model: string | null; score: EngineScore | null };
+  current: {
+    model: string | null;
+    /** no route takes every ticket of it: the main model */
+    main: boolean;
+    score: EngineScore | null;
+  };
   chosen: EngineScore | null;
-  /** the command that runs a batch of this project's cases with the chosen engine and model */
+  /** the command that runs a batch of this project's cases with the chosen model */
   command: string;
 }
 
 /**
  * What a round's AI steps carry when a route chose their model (frozen when the round starts): the
- * engine they must run on, the model, and which route it was, for the step log.
+ * model, and which route it was, for the step log.
  */
 export interface RoundRoute {
   no: number;

@@ -47,6 +47,9 @@ export function checkoutScript(g: TaskGit, server: string): string {
       '  else',
       `    git -C ${d} checkout --quiet -b ${b}`,
       '  fi',
+      // the task moved to another branch of its own (a port/ branch, 06 §6.5) and back
+      `elif [ "$(git -C ${d} symbolic-ref --quiet --short HEAD)" != ${b} ]; then`,
+      `  git -C ${d} checkout --quiet ${b}`,
       'fi',
       `git -C ${d} config branch.${g.branch}.remote origin`,
       `git -C ${d} config branch.${g.branch}.merge refs/heads/${g.branch}`,

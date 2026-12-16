@@ -30,7 +30,6 @@ const git = (cwd: string, ...args: string[]) =>
     cwd,
     encoding: 'utf8',
   }).trim();
-const pushed = () => git(origin, 'branch', '--list', BRANCH) !== '';
 
 const GOOD = {
   'base-repro-demo': 1,
@@ -65,7 +64,21 @@ const replay = (gate: string, results: Record<string, number>, run: Partial<RunR
       flow_instance_id: FLOW,
       node_key: 'verify',
       attempt_no: 1,
-      config: { action: 'replay', gate },
+      config: {
+        action: 'replay',
+        gate,
+        task_delivery: {
+          task_id: 't',
+          branch: BRANCH,
+          heads: { demo: head },
+          root_cause: 'r',
+          summary: 's',
+          verification: 'v',
+          repro_tests: ['demo/a.test.ts'],
+          model: null,
+          claims: [],
+        },
+      },
       repos: [spec],
     } as unknown as StepAssignment,
     new AbortController().signal,
@@ -88,7 +101,7 @@ beforeAll(() => {
   };
   git(repoDir, 'init', '-q', '-b', 'main');
   git(repoDir, 'remote', 'add', 'origin', origin);
-  const base = write('a.ts', 'old\n');
+  write('a.ts', 'old\n');
   git(repoDir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(repoDir, 'checkout', '-qb', BRANCH);
   fs.writeFileSync(path.join(repoDir, 'a.ts'), 'fixed\n');
@@ -96,28 +109,11 @@ beforeAll(() => {
     'a.test.ts',
     "import { expect, it } from 'vitest';\nit('a', () => expect(1 + 1).toBe(2));\n",
   );
+  // the task pushed it (the bare origin stands in for the platform)
+  git(repoDir, 'push', '-q', 'origin', BRANCH);
   fs.writeFileSync(
     path.join(flowDir, 'state.json'),
-    JSON.stringify({
-      branch: BRANCH,
-      mounts: [],
-      delivery: {
-        root_cause: 'r',
-        summary: 's',
-        verification: 'v',
-        repro_tests: ['demo/a.test.ts'],
-      },
-      changes: [
-        {
-          repo: 'demo',
-          base_sha: base,
-          head_sha: head,
-          files: ['M a.ts', 'A a.test.ts'],
-          added: 3,
-          deleted: 1,
-        },
-      ],
-    }),
+    JSON.stringify({ branch: BRANCH, mounts: [] }),
   );
   workspaces = new Workspaces({
     sandbox: {} as Sandbox,
@@ -128,13 +124,12 @@ beforeAll(() => {
 });
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-it('停下来回去重修：没过就失败、不推分支；只提醒：推分支，带上哪项没过、哪个仓、报了什么错', async () => {
+it('停下来回去重修：没过就失败；只提醒：照常通过，带上哪项没过、哪个仓、报了什么错', async () => {
   const bad = { ...GOOD, 'head-typecheck-demo': 2 };
   expect(await replay('hard', bad)).toMatchObject({
     outcome: 'failed',
     error: 'replay failed: head-typecheck-demo',
   });
-  expect(pushed()).toBe(false);
 
   // the run itself broke, or ran out of time: nothing was learnt about the change, so it still stops
   for (const run of [
@@ -145,7 +140,6 @@ it('停下来回去重修：没过就失败、不推分支；只提醒：推分�
   expect(await replay('soft', { ...bad, 'base-build-demo': 1 })).toMatchObject({
     outcome: 'failed',
   });
-  expect(pushed()).toBe(false);
 
   const soft = await replay('soft', bad);
   expect(soft).toMatchObject({
@@ -162,7 +156,6 @@ it('停下来回去重修：没过就失败、不推分支；只提醒：推分�
     },
   });
   expect(soft.error).toBeUndefined();
-  expect(git(origin, 'rev-parse', BRANCH)).toBe(head);
 
   // the repro still failing after the fix is let through the same way; all held: nothing to tell
   expect((await replay('soft', { ...GOOD, 'head-repro-demo': 1 })).output).toMatchObject({

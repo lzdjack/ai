@@ -241,8 +241,6 @@ export interface AiSettingsView {
   /** a server default exists, so the own gateway can be dropped */
   server_default: boolean;
   last_try: AiTryResult | null;
-  /** engines the executors that are online reported */
-  engines: { id: string; name: string; version: string; runners: number }[];
   prompt: string;
   browser_repro: boolean;
   stop_rules: AiStopRule[];

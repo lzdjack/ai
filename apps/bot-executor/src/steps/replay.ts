@@ -44,7 +44,7 @@ import type { GitAuth } from '../runner/credentials.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import type { EnvSecret } from './env-login.ts';
-import { git, pushBranch } from './git.ts';
+import { git } from './git.ts';
 import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
 import { isTest, weakenedError, weakenedTests } from './test-guard.ts';
@@ -56,7 +56,6 @@ import {
   type RepoChange,
   type Workspace,
   type Workspaces,
-  type WorkspaceState,
   WorkspaceError,
 } from './workspace.ts';
 
@@ -83,7 +82,7 @@ export interface ReplayOptions {
 const TAIL = 1500;
 
 /** What the replay needs of a delivery; a person's hand-over brings no repro. */
-type Delivered = HumanDelivery | TaskDelivery | NonNullable<WorkspaceState['delivery']>;
+type Delivered = HumanDelivery | TaskDelivery;
 
 /** What the task of a workflow AI step handed over, and the branch it pushed it to (06 §16.12 step 4). */
 type TaskHandover = TaskDelivery & { branch: string };
@@ -282,11 +281,9 @@ export function replayStep(o: ReplayOptions): StepHandler {
       if (code.length) return fail(`task.diagnosis_changed:${code.join(', ')}`);
       return replayDiagnosis(o, step, ws, task.repro_tests, signal);
     }
-    if (!human && !task && ws?.state.diagnosis)
-      return replayDiagnosis(o, step, ws, ws.state.diagnosis.repro_tests ?? [], signal);
     // a round that keeps an earlier round's AI step (skipped_inherited) brings that task's delivery
-    const delivery: Delivered | undefined = human ?? task ?? ws?.state.delivery;
-    const changes = own ?? ws?.state.changes;
+    const delivery: Delivered | undefined = human ?? task;
+    const changes = own;
     if (!ws || !delivery || !changes)
       return fail(`${WORKSPACE_LOST}: no delivery here`, {}, [], true);
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
@@ -780,17 +777,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
       );
     }
 
-    const pushed = [];
-    for (const c of changes) {
-      const dir = path.join(ws.workDir, c.repo);
-      // a person's or a task's commits are on the platform already: the check only reads them
-      if (!human && !task)
-        await pushBranch(dir, c.head_sha, ws.state.branch, c.repo, {
-          ...(await o.gitAuth(step, spec.get(c.repo)!)),
-          signal,
-        });
-      pushed.push({ repo: c.repo, branch: ws.state.branch, head_sha: c.head_sha });
-    }
+    // a person's or a task's commits are on the platform already: the check only reads them
+    const pushed = changes.map((c) => ({
+      repo: c.repo,
+      branch: ws.state.branch,
+      head_sha: c.head_sha,
+    }));
     // what the reviewer reads (06 §6.2): the change against the base, and against the last delivery
     const prev = (step.config as { prev_heads?: Record<string, string> }).prev_heads ?? {};
     for (const [i, c] of changes.entries()) {
@@ -813,19 +805,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
         }
       }
     }
-    const by = human ?? task;
-    const read = by
-      ? {
-          delivery: {
-            root_cause: by.root_cause,
-            summary: by.summary,
-            verification: by.verification,
-            ...(task ? { repro_tests: task.repro_tests } : {}),
-          },
-          changes,
-          touched_tests: touchedTests(changes, task?.repro_tests ?? []),
-        }
-      : {};
+    const read = {
+      delivery: {
+        root_cause: delivery.root_cause,
+        summary: delivery.summary,
+        verification: delivery.verification,
+        ...(task ? { repro_tests: task.repro_tests } : {}),
+      },
+      changes,
+      touched_tests: touchedTests(changes, task?.repro_tests ?? []),
+    };
     return {
       outcome: 'done',
       output: {

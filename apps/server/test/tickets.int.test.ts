@@ -3508,7 +3508,6 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
       slots: 8,
       isolation: 'process_sandboxed',
       version: '0.1.0',
-      engine: null,
     };
     expect(
       (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [], host }))
@@ -3837,33 +3836,13 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
   const RT = () => `${ws()}/engine-routes`;
   const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
     withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
-  /** the executor's heartbeat, saying which engine it loaded */
-  const beat = async (engine: string) =>
-    (
-      await rpc(server, runnerAuth, 'heartbeatAndPoll', {
-        free_slots: 8,
-        leases: [],
-        host: {
-          os: 'darwin',
-          arch: 'arm64',
-          cpus: 8,
-          memory_gb: 16,
-          cpu_used: 0.1,
-          memory_used: null,
-          slots: 8,
-          isolation: 'process_sandboxed',
-          version: '0.1.0',
-          engine: { id: engine, name: engine, version: '1.0.0' },
-        },
-      })
-    ).body as unknown as HeartbeatResponse;
   const scoreRun = async (model: string) => {
     const c = (await inA((tx) => readEvalCases(tx))).find((x) => x.project_id === A.projectId);
     const run = await inA((tx, ctx) =>
       startEvalRun(tx, ctx, {
-        name: `pi · ${model}`,
+        name: `task · ${model}`,
         config: {
-          engine: 'runtime-pi',
+          engine: 'task',
           model,
           api: 'openai-responses',
           thinking: 'high',
@@ -3908,7 +3887,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     };
   };
 
-  it('没有近期跑分或引擎不在线存不了；存好后新单首轮、打回重修各按规则选模型，给做 AI 步的任务会话用、写上交付卡；停止本轮取消任务；Skill 升常驻也要近期跑分', async () => {
+  it('没有近期跑分存不了；存好后新单首轮、打回重修各按规则选模型，给做 AI 步的任务会话用、写上交付卡；停止本轮取消任务；Skill 升常驻也要近期跑分', async () => {
     const repoId = (
       await su.query<{ id: string }>(`select id from repos where workspace_id = $1`, [
         A.workspaceId,
@@ -3920,15 +3899,12 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
         project_id: A.projectId,
         repo_id: null,
         cause: 'new',
-        engine: 'runtime-pi',
         model: 'route-new',
         thinking: 'high',
         ...body,
       });
 
-    // no executor runs the engine yet; then one does, but nothing scored this model here
-    expect((await save({})).body.code).toBe('engine_route.engine_offline');
-    await beat('runtime-pi');
+    // nothing scored this model here
     const none = await save({});
     expect(none.status).toBe(409);
     expect(none.body).toMatchObject({ code: 'engine_route.no_score', data: { days: 30 } });
@@ -3955,11 +3931,10 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     expect(list.items[1]!.repo).toMatchObject({ id: repoId });
     expect(list.fallback.model).toBe('server-model');
     expect(list.runs.length).toBeGreaterThanOrEqual(2);
-    const cmp = (
-      await call('GET', `${RT()}/score?project_id=${A.projectId}&engine=runtime-pi&model=route-new`)
-    ).body as unknown as EngineScoreCompare;
+    const cmp = (await call('GET', `${RT()}/score?project_id=${A.projectId}&model=route-new`))
+      .body as unknown as EngineScoreCompare;
     expect(cmp.chosen).toMatchObject({ run_id: runNew, stale: false });
-    expect(cmp.current.model).toBe('server-model');
+    expect(cmp.current).toMatchObject({ model: 'server-model', main: true });
     expect(cmp.command).toContain('--model route-new');
 
     // 停止本轮 (06 §3.1): only a fixer; the round stops, the task doing it is cancelled, nothing is handed out

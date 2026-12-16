@@ -1,7 +1,7 @@
 // The executors built into the desktop client (M3j; docs/06 §5.3a). For the signed-in user's personal
 // space this computer runs two personal executors as child processes, one per key domain (06 §2.10):
-// the Bot executor, whose steps run in the process sandbox (M3i), and the release executor. Their
-// model requests go through the server (CC_RUNNER_MODEL=server), so no model key is on this computer.
+// the Bot executor, whose steps run in the process sandbox (M3i), and the release executor. No model
+// key is on this computer: the AI's own work runs on the server.
 //
 // Preparing goes in the steps of PC-执行器初始化: the tools the steps call (on the login shell's PATH:
 // an app opened from the Dock gets a bare one), registering (the page holds the session, so it asks
@@ -72,9 +72,6 @@ export const KEEP_ENV = [
   'LOCALAPPDATA',
   'PROGRAMFILES',
   'PLAYWRIGHT_BROWSERS_PATH',
-  // the engine a developer picks for a run without a model (tools/runner/patch-engine.ts)
-  'CC_AGENT_RUNTIME',
-  'CC_PATCH_ENGINE_FILE',
 ];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -275,7 +272,6 @@ export function localRunners(o: LocalRunnerOptions) {
         ...(role === 'bot'
           ? {
               CC_EXECUTOR_ISOLATION: 'process',
-              CC_RUNNER_MODEL: 'server',
               // every identity of this computer, and the app's profile
               CC_EXECUTOR_DENY_READ: [path.join(o.base, 'runner'), ...o.denyRead].join(','),
               ...(browser ? { CC_BROWSER_EXECUTABLE: browser } : {}),

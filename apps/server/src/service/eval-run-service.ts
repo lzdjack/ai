@@ -260,7 +260,6 @@ export async function evalCasesOfRuns(tx: Tx, runIds: string[]): Promise<EvalCas
 export interface EvalRunBrief {
   id: string;
   name: string;
-  engine: string | null;
   model: string | null;
   /** names of the projects the scored cases came from */
   projects: string[];
@@ -274,12 +273,12 @@ export interface EvalRunBrief {
 }
 
 /**
- * Finished runs with their score, newest first (按单选模型, M2f-2): optionally only one engine and
- * model, and only the cases of one project, which is what a route is judged by.
+ * Finished runs with their score, newest first (按单选模型, M2f-2): optionally only one model, and
+ * only the cases of one project, which is what a route is judged by.
  */
 export async function latestEvalScores(
   tx: Tx,
-  o: { engine?: string; model?: string; projectId?: string; limit: number },
+  o: { model?: string; projectId?: string; limit: number },
 ): Promise<EvalRunBrief[]> {
   const ran = sql`${evalResults.stage} not in ('no_plan', 'no_base')`;
   const tested = sql`jsonb_array_length(coalesce(${evalCases.repro}->'tests', '[]'::jsonb)) > 0`;
@@ -306,7 +305,6 @@ export async function latestEvalScores(
       and(
         eq(evalRuns.status, 'done'),
         isNotNull(evalRuns.finishedAt),
-        o.engine ? sql`${evalRuns.config}->>'engine' = ${o.engine}` : undefined,
         o.model ? sql`${evalRuns.config}->>'model' = ${o.model}` : undefined,
         o.projectId ? eq(evalResults.projectId, o.projectId) : undefined,
       ),
@@ -319,7 +317,6 @@ export async function latestEvalScores(
     return {
       id: r.id,
       name: r.name,
-      engine: c.engine ?? null,
       model: c.model ?? null,
       projects: r.projects,
       fixed: r.fixed,

@@ -201,16 +201,6 @@ export function SettingsAi(p: {
                 ) : null}
               </div>
               {kv(
-                t('ai.engine'),
-                ai.engines.length ? (
-                  <span className="f13 w6 ell">
-                    {ai.engines.map((e) => `${e.name} ${e.version}`).join(t('ik.sep'))}
-                  </span>
-                ) : (
-                  <span className="f12 t3">{t('ai.engine.none')}</span>
-                ),
-              )}
-              {kv(
                 t('ai.model'),
                 g.model ? (
                   <span className="f13 w6 ell">{g.model}</span>
@@ -253,17 +243,6 @@ export function SettingsAi(p: {
               <div className="row g8" style={{ marginBottom: 2 }}>
                 <span className="wb-sec grow">{t('ai.ext')}</span>
               </div>
-              {kv(
-                t('ai.ext.engine'),
-                <span className="f12 t3">
-                  {ai.engines.length
-                    ? t('ai.ext.engine.d', {
-                        n: ai.engines.reduce((n, e) => n + e.runners, 0),
-                        k: ai.engines.length,
-                      })
-                    : t('ai.engine.none')}
-                </span>,
-              )}
               {kv(
                 t('ai.ext.auth'),
                 <>

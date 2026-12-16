@@ -164,17 +164,30 @@ it('冻结的复现测试：改弱、删掉都拦下；回放前就停住，不�
   commit();
   expect(await scan(frozen)).toEqual(['deleted demo/repro.test.ts']);
 
-  const ws = open();
-  ws.state.delivery = { repro_tests: [] } as never;
-  ws.state.changes = await changesOf(ws);
-  ws.save();
+  // the task handed the branch in as it is here (the repository stands in for the platform)
+  const branch = git('symbolic-ref', '--short', 'HEAD');
+  git('remote', 'add', 'origin', repoDir);
+  const task_delivery = {
+    task_id: 't',
+    branch,
+    heads: { demo: git('rev-parse', 'HEAD') },
+    root_cause: 'r',
+    summary: 's',
+    verification: 'v',
+    repro_tests: [],
+    model: null,
+    claims: [],
+  };
   const replay = replayStep({
     sandbox: noSandbox,
     slots,
     workspaces,
-    gitAuth: () => Promise.reject(new Error('pushes nothing')),
+    gitAuth: async () => ({}) as never,
   });
-  const stopped = await replay(step({ ratchet: frozen }), new AbortController().signal);
+  const stopped = await replay(
+    step({ ratchet: frozen, task_delivery }),
+    new AbortController().signal,
+  );
   expect(stopped).toMatchObject({
     outcome: 'failed',
     error: 'gate.weakened_tests: deleted demo/repro.test.ts',

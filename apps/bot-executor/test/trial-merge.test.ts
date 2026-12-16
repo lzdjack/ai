@@ -1,19 +1,18 @@
 // 合并冲突 (docs/06 §6.5) on real git repositories, no container: the trial merge before an MR (clean,
-// already in, in conflict), a test branch's conflict resolved on a port/ branch cut from fix/ — fix/
-// never gets the test branch — and the merge helpers the AI step uses (a conflict marker left in a
-// file commits nothing; the resolution is what the merge commit changed against git's own merge).
+// already in, in conflict); a test branch's conflict is handed to the task, and the port/ branch it
+// pushed is checked (a real merge of the reviewed fix/ head and the test branch) and built — fix/ never
+// gets the test branch; the resolution is what the merge commit changed against git's own merge.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { StepHandler } from '../src/runner/loop.ts';
 import { defaultSlots, SlotPool } from '../src/runner/slots.ts';
 import type { Sandbox } from '../src/sandbox/sandbox.ts';
 import { allowLocalClones } from '../src/steps/git.ts';
 import { trialMerge } from '../src/steps/trial-merge.ts';
-import { finishMerge, startMerge, Workspaces } from '../src/steps/workspace.ts';
+import { Workspaces } from '../src/steps/workspace.ts';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-trial-')));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -56,26 +55,11 @@ const flowWorkspaces = {
   get: (s: StepAssignment) => workspaces.get(s),
 } as unknown as Workspaces;
 
-/** The AI step as far as merging goes: merges, resolves keeping both sides, commits the merge. */
-let resolveWith = 'return list.filter(visible).sort(byName)\n';
-const conflicted: Record<string, string[]>[] = [];
-const fix: StepHandler = async (step) => {
-  const ws = workspaces.get(step)!;
-  const merge = (step.config.material as { merge: Record<string, string> }).merge;
-  conflicted.push(await startMerge(ws, merge));
-  fs.writeFileSync(path.join(ws.workDir, 'demo', FILE), resolveWith);
-  const left = await finishMerge(ws, 'Merge test into port');
-  return left.length
-    ? { outcome: 'failed', output: { left }, error: 'conflicts left' }
-    : { outcome: 'done', output: { delivery: { summary: 'kept both' } } };
-};
-
 let n = 0;
 const trial = (config: Record<string, unknown>) =>
   trialMerge({
     sandbox,
     workspaces: flowWorkspaces,
-    fix,
     workRoot: root,
     gitAuth: async () => ({}),
     slots: new SlotPool(defaultSlots(4, 8)),
@@ -127,31 +111,64 @@ it('试合并：干净的、已经在目标分支上的只报告；修复分支�
   });
 });
 
-it('和测试分支冲突：在 port/ 分支上合入测试分支、解冲突、试构建、推送；修复分支不动', async () => {
-  const r = await trial({ target_branch: 'test', port_branch: 'port/M-1-r1-1-test', fix: {} });
+/** What the task does on its computer: the port/ branch from fix/, the test branch merged in, pushed. */
+const taskPushes = (port: string, text: string, parents = ['fix/demo/M-1', 'test']) => {
+  g(origin, 'checkout', '-q', '-B', port, parents[0]!);
+  try {
+    g(origin, 'merge', '-q', '--no-ff', '--no-commit', ...parents.slice(1));
+  } catch {
+    /* in conflict: resolved below */
+  }
+  fs.writeFileSync(path.join(origin, FILE), text);
+  g(origin, 'commit', '-qam', `Merge into ${port}`);
+  const head = g(origin, 'rev-parse', 'HEAD');
+  g(origin, 'checkout', '-q', '--detach');
+  return head;
+};
+
+it('和测试分支冲突：交给任务在 port/ 分支上解；它推上来以后核对是真合并、试构建；修复分支不动', async () => {
+  const port = 'port/M-1-r1-1-test';
+  const found = await trial({ target_branch: 'test', port_branch: port });
+  expect(found).toMatchObject({
+    outcome: 'done',
+    output: { conflict: true, files: [FILE], port_branch: port, resolve: true },
+  });
+  expect(() => g(origin, 'rev-parse', '--verify', '-q', port)).toThrow();
+
+  const portHead = taskPushes(port, 'return list.filter(visible).sort(byName)\n');
+  const r = await trial({
+    target_branch: 'test',
+    port_branch: port,
+    port_head: portHead,
+    conflict_files: [FILE],
+  });
   expect(r).toMatchObject({
     outcome: 'done',
-    output: { conflict: true, files: [FILE], port_branch: 'port/M-1-r1-1-test' },
+    output: { conflict: true, files: [FILE], port_branch: port, port_head: portHead },
   });
-  expect(conflicted.at(-1)).toEqual({ demo: [FILE] });
-  const portHead = String(r.output.port_head);
-  expect(g(origin, 'rev-parse', 'port/M-1-r1-1-test')).toBe(portHead);
-  // a merge of the reviewed fix/ head and the test branch, nothing else
-  expect(g(origin, 'rev-list', '--parents', '-n', '1', portHead).split(' ').slice(1)).toEqual([
-    fixHead,
-    testHead,
-  ]);
   expect(g(origin, 'rev-parse', 'fix/demo/M-1')).toBe(fixHead);
-  expect(g(origin, 'show', `${portHead}:${FILE}`)).toBe('return list.filter(visible).sort(byName)');
   // what resolving changed against git's own merge, for the reviewer
   expect(r.output.resolution).toContain('+return list.filter(visible).sort(byName)');
   expect(builds.at(-1)).toContain("/'demo' && true");
 });
 
-it('冲突标记没删干净：什么都不提交，port/ 分支不推', async () => {
-  resolveWith =
-    '<<<<<<< HEAD\nreturn list.filter(visible)\n=======\nreturn list.sort(byName)\n>>>>>>> test\n';
-  const r = await trial({ target_branch: 'test', port_branch: 'port/M-1-r1-2-test', fix: {} });
-  expect(r).toMatchObject({ outcome: 'failed', output: { fix: { left: [`demo/${FILE}`] } } });
-  expect(() => g(origin, 'rev-parse', '--verify', '-q', 'port/M-1-r1-2-test')).toThrow();
+it('任务推上来的不是修复分支和测试分支的合并、或推完又动过：不认', async () => {
+  // the test branch with fix/ merged into it: parents the wrong way round
+  const wrong = 'port/M-1-r1-2-test';
+  const head = taskPushes(wrong, 'return list.filter(visible).sort(byName)\n', [
+    'test',
+    'fix/demo/M-1',
+  ]);
+  expect(await trial({ target_branch: 'test', port_branch: wrong, port_head: head })).toMatchObject(
+    { outcome: 'failed', error: expect.stringContaining('not a merge') },
+  );
+  const moved = 'port/M-1-r1-3-test';
+  const before = taskPushes(moved, 'return list.filter(visible).sort(byName)\n');
+  g(origin, 'checkout', '-q', moved);
+  fs.writeFileSync(path.join(origin, FILE), 'return []\n');
+  g(origin, 'commit', '-qam', 'later');
+  g(origin, 'checkout', '-q', '--detach');
+  expect(
+    await trial({ target_branch: 'test', port_branch: moved, port_head: before }),
+  ).toMatchObject({ outcome: 'failed', error: expect.stringContaining('moved') });
 });

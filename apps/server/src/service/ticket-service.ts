@@ -1986,7 +1986,7 @@ export async function deliverRounds(
     });
 }
 
-/** What the AI step wrote back of submit_diagnosis (mcp-tool-host checked it). */
+/** What the AI step wrote back of submit_diagnosis. */
 interface SubmittedDiagnosis {
   category: DiagnosisFacts['category'];
   attempts: string[];

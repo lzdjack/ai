@@ -29,7 +29,6 @@ import {
 import { createWorkspace, insertRow, updateRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
-import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
 import { createThisComputer, revokeRunner } from '../src/service/runner-admin-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop } from '../src/sys.ts';
@@ -349,7 +348,6 @@ describe('执行器协议（RunnerTransport）', () => {
       slots: 2,
       isolation,
       version: 'test',
-      engine: null,
     });
     const beat = async (r: Runner, isolation: IsolationTier) => {
       const res = await rpc(server, r, 'heartbeatAndPoll', {
@@ -648,74 +646,5 @@ describe('PC 客户端里的本机执行器（M3j）', () => {
     const stray = await register(token);
     await startFlow(team);
     expect((await heartbeat(stray, 2)).assigned).toEqual([]);
-  });
-
-  it('模型轮次经服务器：拿着这一步的租约才开得出来，没配模型如实报；收尾交回用量', async () => {
-    const opened: { token: string; o: object }[] = [];
-    let noModel = false;
-    const proxy: ModelProxy = {
-      info: () => Promise.reject(new Error('not used')),
-      try: () => Promise.reject(new Error('not used')),
-      openRound: async (token, o) => {
-        if (noModel) throw new ModelProxyError('/rounds', 409);
-        opened.push({ token, o });
-        return { api: 'openai-responses', model: 'server-model' };
-      },
-      closeRound: async () => ({
-        requests: 2,
-        failed: 0,
-        ms: 900,
-        input: 120,
-        output: 30,
-        cacheRead: 0,
-      }),
-    };
-    const withProxy = buildApp({
-      db,
-      runner: { leaseSeconds: 30, pollMs: 100 },
-      accounts: testAccounts().settings,
-      sources: testSources(),
-      modelProxy: proxy,
-    });
-    await withProxy.ready();
-    try {
-      const me = await personalSpace('pc-model');
-      const made = await createThisComputer(db, me.userId, me.workspaceId, {
-        name: 'pc',
-        role: 'bot',
-      });
-      const r = await register(made.token);
-      const [step] = (await heartbeat(r, 1)).assigned;
-      const held = {
-        work_item_id: step!.work_item_id,
-        lease_token: step!.lease_token,
-        fence: step!.fence,
-      };
-      const token = 'a'.repeat(64);
-      const open = (lease: typeof held) =>
-        rpc(withProxy, r, 'openModelRound', { ...lease, token, max_requests: 5, max_tokens: null });
-
-      expect(await open({ ...held, lease_token: crypto.randomUUID() })).toMatchObject({
-        status: 409,
-        body: { code: 'runner.lease_lost' },
-      });
-      expect(opened).toEqual([]);
-      expect(await open(held)).toMatchObject({
-        status: 200,
-        body: { api: 'openai-responses', model: 'server-model' },
-      });
-      expect(opened).toEqual([{ token, o: { max_requests: 5, max_tokens: null } }]);
-      noModel = true;
-      expect(await open(held)).toMatchObject({
-        status: 409,
-        body: { code: 'model.not_available' },
-      });
-      expect(await rpc(withProxy, r, 'closeModelRound', { token })).toMatchObject({
-        status: 200,
-        body: { requests: 2, input: 120, output: 30 },
-      });
-    } finally {
-      await withProxy.close();
-    }
   });
 });
