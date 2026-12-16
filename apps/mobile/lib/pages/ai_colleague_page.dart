@@ -26,11 +26,11 @@ import 'ticket_page.dart';
 String _ticketNo(TicketSummary x) => x.source?.externalKey ?? x.no;
 
 /// How many things wait for the caller (ai-colleague-map.ts decisionsOf): sessions with cards, rounds to review,
-/// the Bot asking.
+/// the task doing a round's AI step asking its owner.
 int _decisions(List<AiSessionSummary> sessions, List<TicketSummary> tickets) =>
     sessions.where((s) => s.pendingCards > 0).length +
     tickets.where((x) => x.isAssignee && x.status == TicketSummaryStatus.inReview).length +
-    tickets.where((x) => x.isAssignee && x.questionOpen && x.status == TicketSummaryStatus.needsHelp).length;
+    tickets.where((x) => x.isAssignee && x.questionOpen && x.status == TicketSummaryStatus.fixing).length;
 
 /// One ready-made question (ai-colleague-map.ts AiExample): [ask] goes out as it is, [fill] waits in the input.
 typedef _Example = ({String kind, String label, String? ask, String? fill});

@@ -109,12 +109,6 @@ class _Server implements HttpClientAdapter {
     calls.add(route);
     final body = o.data is Map ? o.data as Map : const {};
     sent.add('$route ${body['answer'] ?? body['text'] ?? ''}'.trim());
-    if (route == 'POST /v1/workspaces/ws1/tickets/1/questions/q1/answer') {
-      return _json(409, {'code': 'question.answered', 'message': '这个问题已经有人回答了'});
-    }
-    if (route == 'POST /v1/workspaces/ws1/tickets/1/questions/q2/answer') {
-      return _json(200, _detail('1', tickets['1']!));
-    }
     // a question to the AI: the caller's topic about the ticket first, then the words into it (06 §16.9)
     if (route == 'POST /v1/workspaces/ws1/ai/sessions' && body['work_item_id'] == '1') {
       return _json(200, {
@@ -128,6 +122,9 @@ class _Server implements HttpClientAdapter {
         'created_at': '2026-12-13T08:00:00Z',
         'updated_at': '2026-12-13T08:00:00Z',
       });
+    }
+    if (route == 'POST /v1/workspaces/ws1/ai/commands' && body['text'] == '先别改了') {
+      return _json(409, {'code': 'ai.topic_busy', 'message': '这个话题正在处理别的消息'});
     }
     if (route == 'POST /v1/workspaces/ws1/ai/commands' && body['session_id'] == 's1') {
       return _json(200, {'client_msg_id': body['client_msg_id'], 'status': 'accepted', 'reason': null});
@@ -395,13 +392,13 @@ void main() {
       app.listen(outboxProvider, (_, _) {});
       await app.read(ticketsProvider.future);
 
-      // the network goes: an answer to a question someone else answered meanwhile, one to an open one, a question
+      // the network goes: one the server will turn down, then two more
       server.offline = true;
       await app.read(ticketsProvider.notifier).reload();
       expect(app.read(onlineProvider), isFalse);
       final box = app.read(outboxProvider.notifier);
-      await box.put('1', '用普通员工', question: 'q1');
-      await box.put('1', '用部门负责人', question: 'q2', saveRule: true);
+      await box.put('1', '先别改了');
+      await box.put('1', '用部门负责人试试');
       await box.put('1', '第 49 行为什么直接 return？');
       expect(app.read(outboxProvider).map((x) => x.state), everyElement(QueuedState.waiting));
       app.dispose();
@@ -410,20 +407,23 @@ void main() {
       app = await _open(server, stream, kept, keychain);
       app.listen(outboxProvider, (_, _) {});
       await _settle();
-      expect([for (final x in app.read(outboxProvider)) x.text], ['用普通员工', '用部门负责人', '第 49 行为什么直接 return？']);
+      expect([for (final x in app.read(outboxProvider)) x.text], ['先别改了', '用部门负责人试试', '第 49 行为什么直接 return？']);
 
       // the network is back: sent in the order written; the refused one stays with the server's words
       server.offline = false;
       await app.read(ticketsProvider.notifier).reload();
       await _settle();
       expect(server.sent.where((x) => x.startsWith('POST /v1/workspaces/ws1/')), [
-        'POST /v1/workspaces/ws1/tickets/1/questions/q1/answer 用普通员工',
-        'POST /v1/workspaces/ws1/tickets/1/questions/q2/answer 用部门负责人',
+        // each one finds the caller's topic of the ticket first (made once, found after)
+        'POST /v1/workspaces/ws1/ai/sessions',
+        'POST /v1/workspaces/ws1/ai/commands 先别改了',
+        'POST /v1/workspaces/ws1/ai/sessions',
+        'POST /v1/workspaces/ws1/ai/commands 用部门负责人试试',
         'POST /v1/workspaces/ws1/ai/sessions',
         'POST /v1/workspaces/ws1/ai/commands 第 49 行为什么直接 return？',
       ]);
       final left = app.read(outboxProvider).single;
-      expect((left.text, left.state, left.error), ('用普通员工', QueuedState.failed, '这个问题已经有人回答了'));
+      expect((left.text, left.state, left.error), ('先别改了', QueuedState.failed, '这个话题正在处理别的消息'));
 
       // 重发: turned down again, still there; 删除: gone, from the phone's copy too
       await app.read(outboxProvider.notifier).retry(left.id);

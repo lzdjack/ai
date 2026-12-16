@@ -86,7 +86,7 @@ class FakeServer implements HttpClientAdapter {
         return _json(200, {
           'items': [
             _ticket('1', '合并前请看一下支付回调的改动', status: 'in_review', waiting: 'merge_review'),
-            _ticket('2', '导出报表时日期错一天', status: 'needs_help', asking: true, help: '要改哪个分支？\n详情'),
+            _ticket('2', '导出报表时日期错一天', status: 'fixing', asking: true),
             _ticket('3', '首页头像偶尔不显示'),
             _ticket('4', '已经修完的旧单', status: 'done'),
             _ticket('5', '别人负责的单', status: 'pending', assignee: false),
@@ -178,8 +178,8 @@ void main() {
     expect(find.text('合并前请看一下支付回调的改动'), findsOneWidget);
     expect(find.text('导出报表时日期错一天'), findsOneWidget);
     expect(find.text('首页头像偶尔不显示'), findsOneWidget);
-    // the bot's question, first line only
-    expect(find.text('T-2 · 要改哪个分支？'), findsOneWidget);
+    // the task doing the AI step asks its owner
+    expect(find.text('T-2 · ${l.wbListTaskAsking}'), findsOneWidget);
     // done, and someone else's, are not 「我的」
     expect(find.text('已经修完的旧单'), findsNothing);
     expect(find.text('别人负责的单'), findsNothing);

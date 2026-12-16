@@ -425,39 +425,30 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
   }
 
   /// Without network the words wait under the conversation and go out once there is one (core/outbox.dart).
-  Future<void> _queue(String? answering, String v) async {
-    await ref
-        .read(outboxProvider.notifier)
-        .put(widget.id, v, question: answering, saveRule: answering != null && ref.read(saveRuleProvider(widget.id)));
+  Future<void> _queue(String v) async {
+    await ref.read(outboxProvider.notifier).put(widget.id, v);
     _text.clear();
     _focus.unfocus();
   }
 
-  Future<void> _send(String? answering) async {
+  Future<void> _send() async {
     final v = _text.text.trim();
     if (v.isEmpty || _sending) return;
-    if (!ref.read(onlineProvider)) return _queue(answering, v);
+    if (!ref.read(onlineProvider)) return _queue(v);
     setState(() => _sending = true);
     try {
-      if (answering != null) {
-        await ref
-            .read(ticketProvider(widget.id).notifier)
-            .answer(answering, v, saveRule: ref.read(saveRuleProvider(widget.id)));
-      } else {
-        // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
-        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v);
-      }
+      // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
+      await ref.read(workItemTopicProvider(widget.id).notifier).ask(v);
       _text.clear();
       _focus.unfocus();
       widget.onSent?.call();
     } on ApiFailure catch (f) {
       // the network went as it was sent: it waits like the rest
       if (f.offline) {
-        await _queue(answering, v);
+        await _queue(v);
         return;
       }
       if (mounted) await showFailure(context, f);
-      if (answering != null) await ref.read(ticketProvider(widget.id).notifier).reload();
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -479,10 +470,9 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
       ref.read(composerDraftProvider(widget.id).notifier).taken();
     });
     final d = ref.watch(ticketProvider(widget.id)).value;
-    final mode = d == null ? null : composerOf(d, l);
-    final answering = mode?.answering;
+    final placeholder = d == null ? null : composerPlaceholder(d, l);
     final online = ref.watch(onlineProvider);
-    final blocked = _sending || mode == null;
+    final blocked = _sending || placeholder == null;
     final canSend = !blocked && _text.text.trim().isNotEmpty;
     return Container(
       constraints: const BoxConstraints(minHeight: CcSize.mTouch),
@@ -526,9 +516,7 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
                 child: CupertinoTextField(
                   controller: _text,
                   focusNode: _focus,
-                  placeholder: !online && answering == null
-                      ? l.mOfflinePlaceholder
-                      : (mode?.placeholder ?? l.mTkAiPlaceholder),
+                  placeholder: !online ? l.mOfflinePlaceholder : (placeholder ?? l.mTkAiPlaceholder),
                   placeholderStyle: TextStyle(fontSize: 15, color: c.text3, overflow: TextOverflow.ellipsis),
                   style: TextStyle(fontSize: 15, color: c.text),
                   decoration: null,
@@ -538,16 +526,16 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
                   maxLines: _text.text.isEmpty ? 1 : 4,
                   maxLength: 2000,
                   textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(answering),
+                  onSubmitted: (_) => _send(),
                 ),
               ),
               const SizedBox(width: 6),
               Semantics(
                 button: true,
-                label: answering != null ? l.wbAiSendAnswer : l.wbAiSend,
+                label: l.wbAiSend,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: canSend ? () => _send(answering) : null,
+                  onTap: canSend ? _send : null,
                   child: Container(
                     width: 36,
                     height: 36,
