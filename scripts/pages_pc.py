@@ -1799,11 +1799,11 @@ def p_aiset():
     LK = f'<span class="cbx" style="opacity:.5">{I("lock",11,2.2,style="color:var(--text-3)")}</span>'
     def act(c, t, d):
         return f'<div class="row g10" style="padding:5px 0;border-top:1px solid var(--hair)">{c}<span class="f13 w6" style="width:190px;flex:none">{t}</span><span class="f12 t3 grow">{d}</span></div>'
-    def chip(t, on=True):
-        return f'<span class="tag {"tg-b" if on else "tg-n"}" style="height:28px;padding:0 12px;font-size:12.5px">{t}</span>'
+    def lim(v, k):
+        return f'<div class="row g8" style="min-width:0;height:28px"><span class="f12 t3">{k}</span><span class="f15 w7">{v}</span></div>'
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一张单开始生效</div></div>
-  <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「连续受阻几次会找人？」</span></div></header>
+  <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「一次修复最长多久？」</span></div></header>
 <div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
   <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">连接</span><span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span><span class="btn2 sm a-sec" style="background:var(--fill);margin-left:8px">{I("refresh",13)}再试一下</span></div>
     <div class="kv2"><span class="t2">AI 引擎</span><span class="f13 w6">Pi（默认内置 · 多模型）</span></div>
@@ -1819,10 +1819,10 @@ def p_aiset():
     {act(CK, "提 MR 到测试分支", "合入仍要审核人通过")}
     {act(NO, "发到测试环境", "默认由有权限的成员在工单里点「发布到测试」")}
     {act(LK, "发到正式环境", "始终要真人发，不能打开")}</div>
-  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">什么时候停下来找人</span><span class="f12 lnk">+ 加一条</span></div>
-    <div class="row g8" style="margin-top:10px;flex-wrap:wrap">{chip("缺账号或角色")}{chip("同一步连续受阻 2 次")}{chip("一次要改 10 个以上文件")}{chip("要改接口约定或数据库")}</div></div>
-  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">共用修复提示词</span><span class="f12 t3">所有项目、所有单都会带上</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
-    <div class="f13 t2" style="margin-top:8px;line-height:1.7">先复现再改；只改和根因有关的代码；改完按工单步骤再走一遍并留证据；拿不准就停下来问，不要猜。</div></div>
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">一次修复的上限</span><span class="f12 t3">到了就停下来找人</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:6px">{lim("60", "最长时间（分钟）")}{lim("200", "最多请求模型（次）")}{lim("1", "执行失败自动重跑（次）")}</div></div>
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">共用修复提示词</span><span class="f12 t3">所有项目、所有单都会带上，什么时候停下来问人也写在这里</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+    <div class="f13 t2" style="margin-top:8px;line-height:1.7">先复现再改；只改和根因有关的代码；改完按工单步骤再走一遍；缺账号、要改接口或数据库先问人。</div></div>
 </div>
 </main>'''
     right = aside(
@@ -1834,7 +1834,7 @@ def p_aiset():
         f'''<div class="card" style="padding:12px 14px"><div class="mini">最近改动</div>
   <div class="f13" style="line-height:1.6">林某 切换了默认网关推理模型与费率覆写</div><div class="f12 t3">11-18 16:20 · 进行中的 2 张单沿用旧模型</div>
   <div class="hr" style="margin:10px 0"></div>
-  <div class="f13" style="line-height:1.6">林某 加了「要改接口约定或数据库」</div><div class="f12 t3">11-12 10:05</div></div>''')
+  <div class="f13" style="line-height:1.6">林某 把一次修复最长时间改成 60 分钟</div><div class="f12 t3">11-12 10:05</div></div>''')
     return left + main + right
 
 # ---------- 设置 · 全局 AI · 按单选模型（M2f-2）----------
