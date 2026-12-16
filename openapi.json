@@ -11366,75 +11366,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/tickets/{id}/questions/{qid}/answer": {
-      "post": {
-        "operationId": "postWorkspacesTicketsByIdQuestionsByQidAnswer",
-        "tags": [
-          "tickets"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "qid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnswerQuestionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TicketDetail"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/tickets/{id}/restart": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdRestart",
@@ -15087,22 +15018,6 @@
           }
         }
       },
-      "AnswerQuestionRequest": {
-        "type": "object",
-        "required": [
-          "answer"
-        ],
-        "properties": {
-          "answer": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "save_rule": {
-            "type": "boolean"
-          }
-        }
-      },
       "ApiError": {
         "type": "object",
         "required": [
@@ -15278,86 +15193,6 @@
           },
           "smtp_enabled": {
             "type": "boolean"
-          }
-        }
-      },
-      "BotQuestionView": {
-        "type": "object",
-        "required": [
-          "id",
-          "round_no",
-          "step_title",
-          "title",
-          "why",
-          "tried",
-          "options",
-          "evidence",
-          "status",
-          "answer",
-          "answered_by",
-          "asked_at",
-          "answered_at",
-          "rule_skill_id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "round_no": {
-            "type": "integer"
-          },
-          "step_title": {
-            "type": "string",
-            "nullable": true
-          },
-          "title": {
-            "type": "string"
-          },
-          "why": {
-            "type": "string"
-          },
-          "tried": {
-            "type": "string",
-            "nullable": true
-          },
-          "options": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "evidence": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QuestionEvidence"
-            }
-          },
-          "status": {
-            "enum": [
-              "open",
-              "answered",
-              "cancelled"
-            ],
-            "type": "string"
-          },
-          "answer": {
-            "type": "string",
-            "nullable": true
-          },
-          "answered_by": {
-            "type": "string",
-            "nullable": true
-          },
-          "asked_at": {
-            "type": "string"
-          },
-          "answered_at": {
-            "type": "string",
-            "nullable": true
-          },
-          "rule_skill_id": {
-            "type": "string",
-            "nullable": true
           }
         }
       },
@@ -21238,37 +21073,6 @@
           "webhook"
         ]
       },
-      "QuestionEvidence": {
-        "type": "object",
-        "required": [
-          "id",
-          "round_no",
-          "side",
-          "name",
-          "available"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "round_no": {
-            "type": "integer"
-          },
-          "side": {
-            "type": "string",
-            "enum": [
-              "base",
-              "head"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "available": {
-            "type": "boolean"
-          }
-        }
-      },
       "RecommendedModule": {
         "type": "object",
         "required": [
@@ -24830,7 +24634,6 @@
               "link",
               "paste",
               "copy",
-              "answer",
               "ai"
             ],
             "type": "string"
@@ -24839,12 +24642,6 @@
             "type": "string"
           },
           "url": {
-            "type": "string"
-          },
-          "question_id": {
-            "type": "string"
-          },
-          "ticket_no": {
             "type": "string"
           },
           "from_skill_id": {
@@ -25394,7 +25191,6 @@
           "missing_fixer",
           "assignees",
           "restart",
-          "questions",
           "completion",
           "platform_confirm",
           "source_recall",
@@ -25486,12 +25282,6 @@
               }
             ],
             "nullable": true
-          },
-          "questions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BotQuestionView"
-            }
           },
           "completion": {
             "type": "object",

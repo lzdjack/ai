@@ -1,6 +1,5 @@
 // The four factory presets (docs/06 §5.1): standard frontend bug fix, backend / SDK unit tests,
-// single-trunk MR and high-compliance. The execution segment of each has one free-looping AI step;
-// reading, reproducing, locating and changing code are milestones on its progress bar.
+// single-trunk MR and high-compliance. The execution segment of each has one free-looping AI step.
 // Titles are data once a project uses a preset (people rename them), so they are written in the
 // workspace's language when the preset is copied.
 import {
@@ -41,13 +40,12 @@ const FRONTEND_TOOLS = ['browser', 'edit_code', 'submit_delivery'];
 const BACKEND_TOOLS = ['edit_code', 'submit_delivery'];
 
 const prepare: NodeSpec = { key: 'prepare', phase: 'execution', node_kind: 'host_prepare' };
-const fix = (tools: string[], milestones: string): NodeSpec => ({
+const fix = (tools: string[], text = 'fix'): NodeSpec => ({
   key: 'fix',
   phase: 'execution',
   node_kind: 'ai_agent',
-  text: milestones === 'backend' ? 'fix_backend' : 'fix',
+  text,
   config: {
-    milestones: tr(`workflow.milestones.${milestones}`).split('|'),
     require_repro: true,
     allowed_tools: tools,
   },
@@ -84,7 +82,7 @@ const prodRelease: NodeSpec = {
 const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   standard_frontend: [
     prepare,
-    fix(FRONTEND_TOOLS, 'frontend'),
+    fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
     testRelease,
@@ -92,7 +90,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   ],
   backend_unit: [
     prepare,
-    fix(BACKEND_TOOLS, 'backend'),
+    fix(BACKEND_TOOLS, 'fix_backend'),
     verify(['build', 'typecheck', 'unit'], 'verify_backend'),
     review,
     testRelease,
@@ -101,7 +99,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   // no test branch: the fix branch goes to main through one MR, then to production (02 mr_only)
   single_trunk: [
     prepare,
-    fix(FRONTEND_TOOLS, 'frontend'),
+    fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
     {
@@ -120,7 +118,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   // a person in charge approves before production; retests are done by another tester
   high_compliance: [
     prepare,
-    fix(FRONTEND_TOOLS, 'frontend'),
+    fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     { ...review, config: { gate: 'code_review', line_by_line: true } },
     { ...testRelease, config: { stage: 'test', retest: true, retest_by: 'other_tester' } },

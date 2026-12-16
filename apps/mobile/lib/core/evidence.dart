@@ -52,8 +52,7 @@ bool canRetry(TicketDetail d) {
       r != null &&
       r.status == TicketRoundStatus.needsHelp &&
       r.flowId != null &&
-      r.executor == RoundExecutor.bot &&
-      openQuestion(d) == null;
+      r.executor == RoundExecutor.bot;
 }
 
 /// base-group-list → group-list; where the replay stopped is 「最后画面」.
@@ -360,22 +359,17 @@ String stepTitle(L l, String key, String? title) =>
     };
 
 /// An attempt's state, for the attempts before the one shown.
-String attemptStatus(L l, RoundLogAttempt a) => a.error == askedError
-    ? l.rvLogStatusAsked
-    : switch (a.status) {
-        'pending' => l.rvLogStatusPending,
-        'running' => l.rvLogStatusRunning,
-        'waiting_human' => l.rvLogStatusWaitingHuman,
-        'done' => l.rvLogStatusDone,
-        'failed' => l.rvLogStatusFailed,
-        'skipped' => l.rvLogStatusSkipped,
-        'skipped_inherited' => l.rvLogStatusSkippedInherited,
-        'cancelled' => l.rvLogStatusCancelled,
-        _ => a.status,
-      };
-
-/// The error of an attempt that stopped to ask people (core-protocol ASKED_ERROR).
-const askedError = 'asked';
+String attemptStatus(L l, RoundLogAttempt a) => switch (a.status) {
+  'pending' => l.rvLogStatusPending,
+  'running' => l.rvLogStatusRunning,
+  'waiting_human' => l.rvLogStatusWaitingHuman,
+  'done' => l.rvLogStatusDone,
+  'failed' => l.rvLogStatusFailed,
+  'skipped' => l.rvLogStatusSkipped,
+  'skipped_inherited' => l.rvLogStatusSkippedInherited,
+  'cancelled' => l.rvLogStatusCancelled,
+  _ => a.status,
+};
 
 const _stops = {'no_delivery', 'model_unreachable', 'timeout', 'max_turns', 'tool_errors', 'engine_crashed', 'aborted'};
 
@@ -439,7 +433,6 @@ final _phase = RegExp(r'^((?:base|head)-(?:build|repro|typecheck|tests|ratchet))
 
 /// What a failed step reports, in words: the replay lists the checks that did not hold.
 String reasonText(String error, L l) {
-  if (error == askedError) return l.rvLogAsked;
   final known = _known(error, l);
   if (known != null) return known;
   final files = RegExp(r'^stopped for people: (\d+) files changed, at most (\d+)').firstMatch(error);

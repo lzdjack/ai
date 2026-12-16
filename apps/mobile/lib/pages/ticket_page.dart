@@ -43,8 +43,6 @@ class TicketPage extends ConsumerStatefulWidget {
 }
 
 class _TicketPageState extends ConsumerState<TicketPage> {
-  var _busy = false;
-
   /// 0 对话, 2 证据, 3 日志, 4 发布 (改动 opens its own page)
   late var _tab = widget.tab;
   final _scroll = ScrollController();
@@ -56,19 +54,6 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   }
 
   TicketNotifier get _n => ref.read(ticketProvider(widget.id).notifier);
-
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-    } on ApiFailure catch (f) {
-      if (mounted) await showFailure(context, f);
-      // what the page shows may be out of date (someone else answered, the round moved on)
-      await _n.reload();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
   void _openChange([String? file]) => Navigator.of(context).push(
     CupertinoPageRoute<void>(
@@ -103,7 +88,6 @@ class _TicketPageState extends ConsumerState<TicketPage> {
         if (said(now) > said(was) && was?.detail != null) _toEnd();
       });
     }
-    final saveRule = ref.watch(saveRuleProvider(widget.id));
     // 没联网 (定稿图 `移动端-离线` screens 2–3): what was written waits under the conversation
     final online = ref.watch(onlineProvider);
     final queued = [
@@ -238,20 +222,6 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         : null,
                                   ),
                                   FlowQueued() => _QueuedCard(x),
-                                  FlowQuestion() => _QuestionCard(
-                                    x,
-                                    busy: _busy,
-                                    saveRule: saveRule,
-                                    onSaveRule: ref.read(saveRuleProvider(widget.id).notifier).set,
-                                    onAnswer: (text) => online
-                                        ? _run(() => _n.answer(x.q.id, text, saveRule: saveRule))
-                                        : ref
-                                              .read(outboxProvider.notifier)
-                                              .put(widget.id, text, question: x.q.id, saveRule: saveRule),
-                                    onReproduced: () => ref
-                                        .read(composerDraftProvider(widget.id).notifier)
-                                        .put(l.wbQuestionReproducedPrefix),
-                                  ),
                                 },
                               if (l2)
                                 CcNotice(
@@ -540,19 +510,7 @@ class _UserBubble extends StatelessWidget {
           ),
           if (x.pictures.isNotEmpty) ...[const SizedBox(height: 6), AttachedPictures(x.pictures)],
           const SizedBox(height: 4),
-          if (footer != null)
-            footer!
-          else if (x.adopted)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(CupertinoIcons.checkmark_circle_fill, size: 15, color: c.inkGreen),
-                const SizedBox(width: 4),
-                Text(L.of(context).mTkAdopted, style: TextStyle(fontSize: 12.5, color: c.inkGreen)),
-              ],
-            )
-          else
-            Text(x.note, style: TextStyle(fontSize: 11.5, color: c.text3)),
+          if (footer != null) footer! else Text(x.note, style: TextStyle(fontSize: 11.5, color: c.text3)),
         ],
       ),
     );
@@ -561,9 +519,8 @@ class _UserBubble extends StatelessWidget {
 
 /// A raised glass card in the conversation.
 class _Card extends StatelessWidget {
-  const _Card({required this.child, this.border});
+  const _Card({required this.child});
   final Widget child;
-  final Color? border;
 
   @override
   Widget build(BuildContext context) {
@@ -574,7 +531,7 @@ class _Card extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.glass2,
         borderRadius: BorderRadius.circular(CcSize.mGroupR),
-        border: Border.all(color: border ?? c.stroke, width: border == null ? 1 : 2),
+        border: Border.all(color: c.stroke),
       ),
       child: child,
     );
@@ -764,134 +721,6 @@ class _QueuedCard extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// The Bot's question: one tap on an option answers it; the open one has an orange frame.
-class _QuestionCard extends StatelessWidget {
-  const _QuestionCard(
-    this.x, {
-    required this.busy,
-    required this.saveRule,
-    required this.onSaveRule,
-    required this.onAnswer,
-    required this.onReproduced,
-  });
-  final FlowQuestion x;
-  final bool busy;
-  final bool saveRule;
-  final ValueChanged<bool> onSaveRule;
-  final ValueChanged<String> onAnswer;
-
-  /// 「我来人工复现」: the input at the bottom takes the start of the answer
-  final VoidCallback onReproduced;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    final q = x.q;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Card(
-          border: x.open ? tint(c.orange, .55) : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(color: c.btnWarnBg, borderRadius: BorderRadius.circular(8)),
-                    child: const Icon(CupertinoIcons.question, size: 17, color: Color(0xFFFFFFFF)),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      q.title,
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(q.why, style: TextStyle(fontSize: 15, color: c.text2, height: 1.55)),
-              if (q.tried != null && q.tried!.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(l.wbQuestionTried(q.tried!), style: TextStyle(fontSize: 13, color: c.text3)),
-              ],
-              if (x.open && !x.canAnswer) ...[
-                const SizedBox(height: 10),
-                Text(l.wbQuestionWaitAssignee, style: TextStyle(fontSize: 13, color: c.text3)),
-              ],
-              if (x.canAnswer) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final o in q.options) _OptionPill(label: o, onTap: busy ? null : () => onAnswer(o)),
-                    _OptionPill(label: l.wbQuestionReproduced, gray: true, onTap: busy ? null : onReproduced),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (x.canAnswer)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onSaveRule(!saveRule),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: c.glass,
-                borderRadius: BorderRadius.circular(CcSize.rXl),
-                border: Border.all(color: c.stroke),
-              ),
-              child: Row(
-                children: [
-                  CcCheckbox(value: saveRule, onChanged: onSaveRule, label: l.mTkSaveRule),
-                  const Spacer(),
-                  Text(saveRule ? l.mTkRuleDraft : l.mTkRuleOnce, style: TextStyle(fontSize: 12.5, color: c.text3)),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _OptionPill extends StatelessWidget {
-  const _OptionPill({required this.label, this.onTap, this.gray = false});
-  final String label;
-  final VoidCallback? onTap;
-  final bool gray;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-        decoration: BoxDecoration(
-          color: gray ? c.fill : tint(c.blue, .06),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: gray ? c.stroke : tint(c.blue, .35)),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: gray ? c.text2 : c.inkBlue),
-        ),
       ),
     );
   }

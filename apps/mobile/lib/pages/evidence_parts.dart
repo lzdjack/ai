@@ -1030,7 +1030,7 @@ class _StepDetailState extends ConsumerState<_StepDetail> {
     }
     final got = a.logId == null ? null : ref.watch(stepLogProvider(a.logId!));
     final log = got?.value;
-    final failed = logTone(a.status) == LogTone.err && a.error != askedError;
+    final failed = logTone(a.status) == LogTone.err;
     final exit = log?.sections.where((s) => s.ok == false).firstOrNull?.exitCode;
     final rows = log == null ? const <LogRow>[] : logRows(log.sections);
     final omitted = log?.sections.fold<int>(0, (n, s) => n + s.omitted) ?? 0;
@@ -1051,8 +1051,8 @@ class _StepDetailState extends ConsumerState<_StepDetail> {
       return x.autoRetry
           ? l.rvLogAttemptAuto(at, x.attemptNo)
           : x.returned
-              ? l.rvLogAttemptReturned(at, x.attemptNo)
-              : l.rvLogAttempt(at, x.attemptNo);
+          ? l.rvLogAttemptReturned(at, x.attemptNo)
+          : l.rvLogAttempt(at, x.attemptNo);
     }
 
     void copy() {

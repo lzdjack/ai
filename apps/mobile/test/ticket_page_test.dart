@@ -43,7 +43,7 @@ Map<String, Object?> _summary(Map<String, Object?> d) => {
   'executor': 'bot',
   'reporter_name': '王敏',
   'help_reason': null,
-  'question_open': d['status'] == 'needs_help',
+  'question_open': false,
   'is_assignee': true,
   'waiting_on_me': null,
   'source': null,
@@ -105,6 +105,7 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   'risk_reasons': <Object>[],
   'delivery_digest': 'digest-1',
   'model': null,
+  'claims': <Object>[],
   'executor': 'bot',
   'by': null,
   'skills': null,
@@ -116,7 +117,6 @@ Map<String, Object?> _detail(
   String title,
   String status,
   Map<String, Object?> round, {
-  List<Object>? qs,
   bool l2OnPhone = false,
 }) => {
   'id': id,
@@ -135,7 +135,6 @@ Map<String, Object?> _detail(
   'missing_fixer': false,
   'assignees': <Object>[],
   'restart': null,
-  'questions': qs ?? <Object>[],
   'completion': null,
   'platform_confirm': null,
   'source_recall': null,
@@ -554,32 +553,7 @@ class TicketServer implements HttpClientAdapter {
         l2OnPhone: true,
       ),
     );
-    put(
-      _detail(
-        '4',
-        '按部门筛选后列表没变化',
-        'needs_help',
-        _round(status: 'needs_help'),
-        qs: [
-          {
-            'id': 'q1',
-            'round_no': 1,
-            'step_title': null,
-            'title': '复现要用哪个角色？',
-            'why': '原单没写角色',
-            'tried': null,
-            'options': ['用普通员工', '用部门负责人'],
-            'evidence': <Object>[],
-            'status': 'open',
-            'answer': null,
-            'answered_by': null,
-            'asked_at': _now,
-            'answered_at': null,
-            'rule_skill_id': null,
-          },
-        ],
-      ),
-    );
+    put(_detail('4', '按部门筛选后列表没变化', 'needs_help', _round(status: 'needs_help')));
     put(_detail('6', '筛选条件保存后丢失', 'needs_help', {..._round(status: 'needs_help'), 'flow_id': 'f1'}));
   }
 
@@ -865,16 +839,6 @@ class TicketServer implements HttpClientAdapter {
           round['status'] = 'fixing';
           return _json(200, d);
         }
-        if (rest == '/questions/q1/answer') {
-          final q = (d['questions']! as List).first as Map<String, Object?>;
-          q['status'] = 'answered';
-          q['answer'] = body['answer'];
-          q['answered_by'] = '小刘';
-          q['answered_at'] = _now;
-          d['status'] = 'fixing';
-          round['status'] = 'fixing';
-          return _json(200, d);
-        }
       }
     }
     return _json(404, {'code': 'http.not_found', 'message': route});
@@ -1014,16 +978,6 @@ void main() {
     expect(find.text(l.wbStatusRework(1)), findsOneWidget);
     await _back(tester);
 
-    // the Bot's question: one tap answers it
-    await _open(tester, '按部门筛选后列表没变化');
-    expect(find.text(l.wbStatusAsking), findsOneWidget);
-    await tester.tap(find.text('用普通员工'));
-    await _settle(tester);
-    expect(server.posts.last.$1, '/questions/q1/answer');
-    expect(server.posts.last.$2, containsPair('answer', '用普通员工'));
-    expect(server.posts.last.$2, containsPair('save_rule', false));
-    expect(find.text(l.mTkAdopted), findsOneWidget);
-
     // every call to the workspace said it came from the phone
     expect(server.clients, {'mobile'});
   });
@@ -1110,74 +1064,58 @@ void main() {
     expect(server.clients, {'mobile'});
   });
 
-  testWidgets(
-    'the ticket\'s AI on the phone: picked lines asked about and the Bot told how to change them, a typed answer',
-    (tester) async {
-      final server = TicketServer();
-      final l = await _start(tester, server);
-      String typed() => tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text;
-      Map<Object?, Object?> sent() => server.posts.last.$2;
+  testWidgets('the ticket\'s AI on the phone: picked lines asked about and the Bot told how to change them', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+    Map<Object?, Object?> sent() => server.posts.last.$2;
 
-      // a picked line asked why: the caller's topic of the ticket is made and the words go in with the line as a
-      // reference, not pasted in (06 §16.1); the answer shows under it
-      await _open(tester, '切换分组时取消旧请求');
-      await tester.tap(find.text(l.mTkTabCode(2)));
-      await _settle(tester);
-      await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
-      await _settle(tester);
-      expect(find.text(l.rvCodeAskPh), findsOneWidget);
-      await tester.tap(find.text(l.rvCodeWhyLine));
-      await _settle(tester);
-      final made = server.posts[server.posts.length - 2];
-      expect((made.$1, made.$2['work_item_id']), ('/ai/sessions', '5'));
-      expect(server.posts.last.$1, '/ai/commands');
-      expect(sent()['text'], l.rvCodeWhyLine);
-      final ref = (sent()['refs']! as List).single as Map;
-      expect((ref['kind'], ref['work_item_id'], ref['round_no']), ('code', '5', 1));
-      expect((ref['location']! as Map)['line'], 45);
-      await _settle(tester);
-      expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
-      expect(find.text(l.rvCodeWhyLine), findsOneWidget);
-      expect(find.text(l.rvCodeAskPhMore), findsOneWidget);
+    // a picked line asked why: the caller's topic of the ticket is made and the words go in with the line as a
+    // reference, not pasted in (06 §16.1); the answer shows under it
+    await _open(tester, '切换分组时取消旧请求');
+    await tester.tap(find.text(l.mTkTabCode(2)));
+    await _settle(tester);
+    await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
+    await _settle(tester);
+    expect(find.text(l.rvCodeAskPh), findsOneWidget);
+    await tester.tap(find.text(l.rvCodeWhyLine));
+    await _settle(tester);
+    final made = server.posts[server.posts.length - 2];
+    expect((made.$1, made.$2['work_item_id']), ('/ai/sessions', '5'));
+    expect(server.posts.last.$1, '/ai/commands');
+    expect(sent()['text'], l.rvCodeWhyLine);
+    final ref = (sent()['refs']! as List).single as Map;
+    expect((ref['kind'], ref['work_item_id'], ref['round_no']), ('code', '5', 1));
+    expect((ref['location']! as Map)['line'], 45);
+    await _settle(tester);
+    expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
+    expect(find.text(l.rvCodeWhyLine), findsOneWidget);
+    expect(find.text(l.rvCodeAskPhMore), findsOneWidget);
 
-      // the same input says how the Bot should change it: the topic's card to confirm comes under the line
-      await tester.enterText(find.widgetWithText(CupertinoTextField, l.rvCodeAskPhMore), '加载失败时也要收起加载态');
-      await tester.testTextInput.receiveAction(TextInputAction.send);
-      await _settle(tester);
-      expect(server.posts.last.$1, '/ai/commands');
-      expect((sent()['session_id'], sent()['text']), ('s5', '加载失败时也要收起加载态'));
-      expect(sent()['refs'], [ref]);
-      // what the session says next comes on the change stream's socket: read again here
-      ProviderScope.containerOf(tester.element(find.byType(CupertinoTextField).last))
-          .invalidate(aiSessionProvider('s5'));
-      await _settle(tester);
-      expect(find.text('加载失败时也要收起加载态'), findsOneWidget);
-      expect(find.text('把 M-5 打回重修：加载失败时也要收起加载态'), findsOneWidget);
-      await tester.ensureVisible(find.text(l.aicCardApprove));
-      await tester.pump();
-      await tester.tap(find.text(l.aicCardApprove));
-      await _settle(tester);
-      expect((server.posts.last.$1, server.posts.last.$2['decision']), ('/ai/approvals/c1/decision', 'approved'));
-      // the ticket itself changes on the change stream's socket, as on the computer
-      await _back(tester);
-      await _back(tester);
+    // the same input says how the Bot should change it: the topic's card to confirm comes under the line
+    await tester.enterText(find.widgetWithText(CupertinoTextField, l.rvCodeAskPhMore), '加载失败时也要收起加载态');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await _settle(tester);
+    expect(server.posts.last.$1, '/ai/commands');
+    expect((sent()['session_id'], sent()['text']), ('s5', '加载失败时也要收起加载态'));
+    expect(sent()['refs'], [ref]);
+    // what the session says next comes on the change stream's socket: read again here
+    ProviderScope.containerOf(tester.element(find.byType(CupertinoTextField).last)).invalidate(aiSessionProvider('s5'));
+    await _settle(tester);
+    expect(find.text('加载失败时也要收起加载态'), findsOneWidget);
+    expect(find.text('把 M-5 打回重修：加载失败时也要收起加载态'), findsOneWidget);
+    await tester.ensureVisible(find.text(l.aicCardApprove));
+    await tester.pump();
+    await tester.tap(find.text(l.aicCardApprove));
+    await _settle(tester);
+    expect((server.posts.last.$1, server.posts.last.$2['decision']), ('/ai/approvals/c1/decision', 'approved'));
+    // the ticket itself changes on the change stream's socket, as on the computer
+    await _back(tester);
+    await _back(tester);
 
-      // 我来人工复现: the answer starts in the input, typed on and sent to the Bot
-      await _open(tester, '按部门筛选后列表没变化');
-      expect(find.text(l.wbAiPlaceholderAnswer), findsOneWidget);
-      await tester.tap(find.text(l.wbQuestionReproduced));
-      await _settle(tester);
-      expect(typed(), l.wbQuestionReproducedPrefix);
-      await tester.enterText(find.byType(CupertinoTextField).last, '${l.wbQuestionReproducedPrefix}普通员工能复现');
-      await tester.pump();
-      await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
-      await _settle(tester);
-      expect(server.posts.last.$1, '/questions/q1/answer');
-      expect(server.posts.last.$2, {'answer': '${l.wbQuestionReproducedPrefix}普通员工能复现', 'save_rule': false});
-      expect(find.text(l.mTkAdopted), findsOneWidget);
-      expect(server.clients, {'mobile'});
-    },
-  );
+    expect(server.clients, {'mobile'});
+  });
 
   testWidgets('evidence and logs on the phone: shots seen, a shot sent back, a retry with a note, the whole file', (
     tester,

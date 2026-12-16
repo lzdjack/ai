@@ -1,18 +1,16 @@
-// What was written without network, sent once there is one (定稿图 `移动端-离线` screens 2–3, 07 M3h): an answer to
-// the Bot's question and a question to 本单 AI. Only words wait: a review, a send-back or anything else that acts
+// What was written without network, sent once there is one (定稿图 `移动端-离线` screens 2–3, 07 M3h): a question
+// to 本单 AI. Only words wait: a review, a send-back or anything else that acts
 // on the ticket needs the network when it is pressed, because by the time it would be sent the ticket may have
 // moved on. Kept in the phone's copy (core/local_store.dart) so it outlives the app being closed; sent in the order
-// written. What the server turns down (the question was answered meanwhile) stays where it was, with the server's
+// written. What the server turns down stays where it was, with the server's
 // words, to be sent again or deleted.
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'local_store.dart';
 import 'session.dart';
-import 'ticket.dart';
 
 enum QueuedState { waiting, sending, failed }
 
@@ -21,8 +19,6 @@ class Queued {
     required this.id,
     required this.ticket,
     required this.text,
-    this.question,
-    this.saveRule = false,
     required this.at,
     this.state = QueuedState.waiting,
     this.error,
@@ -31,33 +27,19 @@ class Queued {
   final String id;
   final String ticket;
   final String text;
-
-  /// the Bot's question it answers; null asks 本单 AI
-  final String? question;
-  final bool saveRule;
   final DateTime at;
   final QueuedState state;
 
   /// the server's words when it turned it down
   final String? error;
 
-  Queued _as(QueuedState state, [String? error]) => Queued(
-    id: id,
-    ticket: ticket,
-    text: text,
-    question: question,
-    saveRule: saveRule,
-    at: at,
-    state: state,
-    error: error,
-  );
+  Queued _as(QueuedState state, [String? error]) =>
+      Queued(id: id, ticket: ticket, text: text, at: at, state: state, error: error);
 
   Map<String, Object?> toJson() => {
     'id': id,
     'ticket': ticket,
     'text': text,
-    'question': question,
-    'save_rule': saveRule,
     'at': at.toIso8601String(),
     // one being sent when the app closed is sent again
     'state': state == QueuedState.failed ? 'failed' : 'waiting',
@@ -68,8 +50,6 @@ class Queued {
     id: j['id']! as String,
     ticket: j['ticket']! as String,
     text: j['text']! as String,
-    question: j['question'] as String?,
-    saveRule: j['save_rule'] == true,
     at: DateTime.parse(j['at']! as String),
     state: j['state'] == 'failed' ? QueuedState.failed : QueuedState.waiting,
     error: j['error'] as String?,
@@ -112,16 +92,9 @@ class OutboxNotifier extends Notifier<List<Queued>> {
   }
 
   /// Keeps [text] to send once there is network.
-  Future<void> put(String ticket, String text, {String? question, bool saveRule = false}) => _set([
+  Future<void> put(String ticket, String text) => _set([
     ...state,
-    Queued(
-      id: '${DateTime.now().microsecondsSinceEpoch}-${_n++}',
-      ticket: ticket,
-      text: text,
-      question: question,
-      saveRule: saveRule,
-      at: DateTime.now(),
-    ),
+    Queued(id: '${DateTime.now().microsecondsSinceEpoch}-${_n++}', ticket: ticket, text: text, at: DateTime.now()),
   ]);
 
   /// 撤回 or 删除: it is not sent.
@@ -148,8 +121,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         try {
           await _send(x);
           await remove(x.id);
-          ref.invalidate(ticketProvider(x.ticket));
-          if (x.question == null) ref.invalidate(workItemTopicProvider(x.ticket));
+          ref.invalidate(workItemTopicProvider(x.ticket));
         } on Object catch (e) {
           final f = ApiFailure.from(e);
           await _set([
@@ -164,25 +136,12 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     }
   }
 
+  /// A question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error.
   Future<void> _send(Queued x) async {
-    final q = x.question;
-    if (q == null) {
-      // a question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error
-      try {
-        await askAboutTopic(ref, AiAbout.workItem(x.ticket), x.text);
-      } on AiRefused {
-        throw ApiFailure('ai.refused', '');
-      }
-      return;
+    try {
+      await askAboutTopic(ref, AiAbout.workItem(x.ticket), x.text);
+    } on AiRefused {
+      throw ApiFailure('ai.refused', '');
     }
-    await ref
-        .read(apiProvider)
-        .tickets
-        .postWorkspacesTicketsByIdQuestionsByQidAnswer(
-          ws: _ws!,
-          id: x.ticket,
-          qid: q,
-          body: AnswerQuestionRequest(answer: x.text, saveRule: x.saveRule),
-        );
   }
 }

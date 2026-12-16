@@ -260,17 +260,6 @@ create trigger cc_append_only before update or delete on audit_probe for each ro
 drop trigger if exists cc_visible_to_creator on audit_probe;
 drop trigger if exists cc_audit_probe on audit_probe;
 
--- bot_questions (project, audit)
-alter table bot_questions enable row level security;
-alter table bot_questions force row level security;
-drop policy if exists cc_tenant on bot_questions;
-create policy cc_tenant on bot_questions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
-drop policy if exists cc_definer on bot_questions;
-drop trigger if exists cc_append_only on bot_questions;
-drop trigger if exists cc_visible_to_creator on bot_questions;
-drop trigger if exists cc_audit_probe on bot_questions;
-create trigger cc_audit_probe after insert or update or delete on bot_questions for each row execute function cc_audit_probe('workspace_id');
-
 -- bundles (project, audit)
 alter table bundles enable row level security;
 alter table bundles force row level security;

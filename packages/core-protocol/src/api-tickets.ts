@@ -1,6 +1,5 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
-import { BotQuestionView } from './api-questions.ts';
 import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
@@ -389,8 +388,7 @@ export const TicketSummary = Type.Object({
   reporter_name: Nullable(Type.String()),
   /** why the current round needs help */
   help_reason: Nullable(Type.String()),
-  /** the Bot asked a question that waits for an answer (06 §5.6; group 「Bot 在问你」), or the task doing the
-   * round's AI step asks its owner (06 §16.2 D6) */
+  /** the task doing the round's AI step asks its owner (06 §16.2 D6; group 「AI 在问你」) */
   question_open: Type.Boolean(),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
@@ -550,8 +548,6 @@ export const TicketDetail = Type.Object({
   assignees: Type.Array(Type.Object({ user_id: Type.String(), display_name: Type.String() })),
   /** where sending back the round under review may start again; null when nothing is in review */
   restart: Nullable(RestartChoices),
-  /** what the Bot asked in any round, oldest first (06 §5.6) */
-  questions: Type.Array(BotQuestionView),
   /** an approved ticket: what 「修复完成」 shows before the click (05 step 14); null otherwise */
   completion: Nullable(
     Type.Object({
@@ -581,3 +577,18 @@ export const TicketDetail = Type.Object({
   rounds: Type.Array(TicketRound),
 });
 export type TicketDetail = Static<typeof TicketDetail>;
+
+/**
+ * How words reach the Bot. supplement: to the Bot working on the round now (06 §5.5); reject: sends the
+ * round back, the next round answers it; retry: the stopped step runs again with it.
+ */
+export type BotInstructWay = 'supplement' | 'reject' | 'retry';
+
+/**
+ * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中; 01 PC-执行日志报错): the step that stopped runs
+ * again in the same round (earlier steps and the MR are kept); the note, if any, goes to it.
+ */
+export const RetryRoundRequest = Type.Object({
+  note: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+export type RetryRoundRequest = Static<typeof RetryRoundRequest>;

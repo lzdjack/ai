@@ -170,26 +170,6 @@ export type FlowItemVM =
       /** 独立复核 as the last step: its state, and how many doubts */
       second?: { state: SecondReviewVM['state']; count: number };
     }
-  /** the Bot's question (01 §3.4 PC-Bot提问回复); quick answers only while it is open */
-  | {
-      kind: 'question';
-      id: string;
-      title: string;
-      why: string;
-      tried: string | null;
-      /** screenshots it refers to; no image: not read yet or cleared */
-      shots: { id: string; label: string; image?: string; round: number; gone: boolean }[];
-      /** the answer was kept as a draft rule */
-      ruleSaved: boolean;
-      options: string[];
-      by: string;
-      at: string;
-      open: boolean;
-      /** an assignee may answer */
-      canAnswer: boolean;
-      /** … or take the round over */
-      canTake: boolean;
-    }
   /** the ticket AI's answer; pending while it is on its way */
   | {
       kind: 'ai';
@@ -246,13 +226,10 @@ export interface TicketDetailVM {
   /** extension tabs enabled for the project (e.g. release) */
   extraTabs: { key: string; label: string }[];
   flow: FlowItemVM[];
-  /** the bottom bar: answers the Bot's open question when the caller may, otherwise asks the AI */
+  /** the bottom bar: asks the ticket's AI */
   composer: {
-    answering: string | null;
     /** the ticket's AI is answering: what is sent now is read at its next step */
     running: boolean;
-    /** the answer may be kept as a rule of this project, about this question */
-    rule?: { project: string; question: string };
   };
   rail: {
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
@@ -293,7 +270,7 @@ export interface TicketDetailVM {
     /** 接下来: what happens next */
     next?: {
       round: number;
-      now: 'fixing' | 'stuck' | 'asking' | 'stopped';
+      now: 'fixing' | 'stuck' | 'stopped';
     };
     /** 两种选择: the report was withdrawn or closed and a fixer decides */
     recallTip?: boolean;

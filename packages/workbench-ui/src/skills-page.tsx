@@ -95,7 +95,6 @@ function sourceText(s: Pick<SkillListItem, 'provenance' | 'origin'>, t: Translat
   if (s.origin?.via === 'copy') return t('sk.src.copy');
   if (s.provenance === 'imported') return t('sk.src.imported');
   if (s.provenance === 'ai_draft') return t('sk.src.ai_draft');
-  if (s.origin?.via === 'answer') return t('sk.src.answer');
   return t('sk.src.online');
 }
 
@@ -916,7 +915,6 @@ function versionNote(d: SkillDetail, v: SkillVersionView, t: Translate) {
     if (d.origin.via === 'paste') return t('sk.h.note.paste');
     if (d.origin.via === 'link') return t('sk.h.note.link', { file: d.origin.file_name ?? '' });
     if (d.origin.via === 'ai') return t('sk.h.note.ai');
-    if (d.origin.via === 'answer') return t('sk.h.note.answer', { no: d.origin.ticket_no ?? '' });
     if (d.origin.via === 'copy')
       return t('sk.h.note.copy', {
         name: d.origin.from_name ?? '',
@@ -1219,7 +1217,7 @@ function SkillHistory(p: {
           </div>
           <div className="f12 t3" style={{ lineHeight: 1.6 }}>
             {[
-              d.origin?.file_name ?? d.origin?.ticket_no,
+              d.origin?.file_name,
               t('sk.ver.who', { who: who(v1.created_by), at: shortTime(v1.created_at, t) }),
             ]
               .filter(Boolean)

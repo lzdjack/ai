@@ -121,23 +121,12 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
       body: RetryRoundRequest(note: note.isEmpty ? null : note),
     ),
   );
-
-  /// Answers the Bot's open question; with [saveRule] the answer is kept as a draft rule of the project.
-  Future<void> answer(String questionId, String text, {bool saveRule = false}) => _took(
-    (api) => api.tickets.postWorkspacesTicketsByIdQuestionsByQidAnswer(
-      ws: _ws,
-      id: id,
-      qid: questionId,
-      body: AnswerQuestionRequest(answer: text, saveRule: saveRule),
-    ),
-  );
 }
 
 /// The status tag under the title, as the computer's list and rail say it.
 ({String text, bool orange, bool blue, bool green}) statusOf(TicketDetail d, L l) {
   final last = d.rounds.isEmpty ? null : d.rounds.last;
   final round = d.currentRound;
-  final asking = d.status == TicketDetailStatus.needsHelp && openQuestion(d) != null;
   final human = last?.executor == RoundExecutor.human && d.status == TicketDetailStatus.fixing;
   final text = switch (d.status) {
     TicketDetailStatus.pending => l.wbStatusPending,
@@ -145,7 +134,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     _ when d.roundTask?.state == AiTaskStateT.asking && last?.status == TicketRoundStatus.fixing =>
       l.wbStatusTaskAsking,
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
-    TicketDetailStatus.needsHelp => asking ? l.wbStatusAsking : l.wbStatusNeedsHelp(round),
+    TicketDetailStatus.needsHelp => l.wbStatusNeedsHelp(round),
     TicketDetailStatus.inReview =>
       last?.delivery?.diagnosis != null ? l.wbStatusInReviewNoCode : l.wbStatusInReview(round),
     TicketDetailStatus.rework => l.wbStatusRework(round),
@@ -166,13 +155,6 @@ String shortTimeOf(String iso, L l) => shortTime(iso, l, DateTime.now());
 
 /// The last round has not been picked up yet (排队中, 06 §3.1: a state of the round, not of the ticket).
 bool queued(TicketDetail d) => d.rounds.isNotEmpty && d.rounds.last.status == TicketRoundStatus.queued;
-
-/// The question the Bot waits on, if the ticket stands in 需要协助 for it.
-BotQuestionView? openQuestion(TicketDetail d) {
-  if (d.status != TicketDetailStatus.needsHelp || d.rounds.isEmpty) return null;
-  final no = d.rounds.last.roundNo;
-  return d.questions.where((q) => q.status == BotQuestionViewStatus.open && q.roundNo == no).firstOrNull;
-}
 
 /// The round the caller may approve or send back now, with its delivery.
 TicketRound? reviewable(TicketDetail d) {
@@ -260,17 +242,14 @@ class FlowDivider extends FlowItem {
   final String text;
 }
 
-/// What a person said: a reason the round was sent back with, an answer to the Bot.
+/// What a person said: a reason the round was sent back with.
 class FlowUser extends FlowItem {
-  const FlowUser(this.text, this.note, {this.adopted = false, this.pictures = const []});
+  const FlowUser(this.text, this.note, {this.pictures = const []});
   final String text;
   final String note;
 
   /// pictures a question to the ticket's AI took along (M3d-3)
   final List<TicketAttachment> pictures;
-
-  /// an answer the Bot has taken and goes on with (定稿图: 「已采纳 · 正在复现」 under it)
-  final bool adopted;
 }
 
 /// A round's steps, and its delivery once there is one.
@@ -285,14 +264,6 @@ class FlowBot extends FlowItem {
 
   /// 回应上轮: what the Bot did about the reason the round before was sent back with
   final String? response;
-}
-
-/// The Bot's question; open while it waits on the answer.
-class FlowQuestion extends FlowItem {
-  const FlowQuestion(this.q, {required this.open, required this.canAnswer});
-  final BotQuestionView q;
-  final bool open;
-  final bool canAnswer;
 }
 
 /// 排队中: the round has not started.
@@ -310,12 +281,10 @@ String _stepTitle(L l, Steps2 s) =>
       _ => s.key,
     };
 
-/// The conversation: each round's start, the reason it was sent back with, its questions, its steps and
+/// The conversation: each round's start, the reason it was sent back with, its steps and
 /// delivery, and how it ended.
 List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
   final out = <FlowItem>[];
-  final asking = openQuestion(d);
-  final last = d.rounds.isEmpty ? null : d.rounds.last;
   String at(String iso) => shortTime(iso, l, now);
   for (final (i, r) in d.rounds.indexed) {
     final prev = i > 0 ? d.rounds[i - 1] : null;
@@ -328,19 +297,6 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
           pictures: prev.review!.attachments,
         ),
       );
-    }
-    final questions = d.questions.where((q) => q.roundNo == r.roundNo && q != asking);
-    for (final q in questions) {
-      out.add(FlowQuestion(q, open: false, canAnswer: false));
-      if (q.answer != null) {
-        out.add(
-          FlowUser(
-            q.answer!,
-            l.wbQuestionAnsweredNote(at(q.answeredAt ?? q.askedAt), q.answeredBy ?? ''),
-            adopted: r == last && r.status == TicketRoundStatus.fixing,
-          ),
-        );
-      }
     }
     if (r.status == TicketRoundStatus.queued) {
       out.add(FlowQueued(round: r.roundNo));
@@ -363,9 +319,7 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
             : null,
       ),
     );
-    if (asking != null && r == last) {
-      out.add(FlowQuestion(asking, open: true, canAnswer: d.isAssignee));
-    } else if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
+    if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
       out.add(FlowDivider(l.wbFlowRoundStopped(r.roundNo)));
     } else if (r.status == TicketRoundStatus.needsHelp) {
       out.add(FlowDivider(l.wbStepNeedsHelp(r.reason ?? '')));

@@ -17,7 +17,7 @@ export const SKILL_MOUNT_MODES = ['merge', 'override'] as const;
  * how a Skill came in (01 §13): written on the page, a file, a file link of a connected code source,
  * pasted text, a copy of another Skill, an answer to the Bot (06 §5.6), drafted by AI and taken by a person
  */
-export const SKILL_ORIGINS = ['online', 'file', 'link', 'paste', 'copy', 'answer', 'ai'] as const;
+export const SKILL_ORIGINS = ['online', 'file', 'link', 'paste', 'copy', 'ai'] as const;
 
 export type SkillKind = (typeof SKILL_KINDS)[number];
 export type SkillLoadMode = (typeof SKILL_LOAD_MODES)[number];
@@ -180,9 +180,6 @@ export const SkillOriginView = Type.Object({
   file_name: Type.Optional(Type.String()),
   /** link: the address it was read from */
   url: Type.Optional(Type.String()),
-  /** answer: the Bot's question it was kept from, and its ticket */
-  question_id: Type.Optional(Type.String()),
-  ticket_no: Type.Optional(Type.String()),
   from_skill_id: Type.Optional(Type.String()),
   from_name: Type.Optional(Type.String()),
   from_version_no: Type.Optional(Type.Integer()),

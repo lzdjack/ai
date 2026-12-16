@@ -25,7 +25,6 @@ import {
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
-import { questionRoutes } from './routes/question-routes.ts';
 import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
@@ -189,7 +188,6 @@ export function buildApp(o: {
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
-  questionRoutes(app, o.db, o.accounts);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);

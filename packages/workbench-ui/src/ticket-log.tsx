@@ -7,7 +7,7 @@ import type {
   RoundRecord,
   StepLog,
 } from '@cloudcraft/core-protocol';
-import { ASKED_ERROR, reasonText } from '@cloudcraft/core-protocol';
+import { reasonText } from '@cloudcraft/core-protocol';
 import {
   Button,
   CheckBoldIcon,
@@ -64,8 +64,7 @@ export function TicketLog(p: {
   const step = steps.find((s) => s.key === (picked ?? opening)) ?? null;
   if (!step) return <Nothing title={t('rv.log.none')} hint={t('rv.log.none_hint')} />;
   const a = step.attempts.find((x) => x.attempt_no === no) ?? step.attempts.at(-1) ?? null;
-  const failed =
-    !!a && logTone(a.status) === 'err' && a.error !== ASKED_ERROR && inheritedRound(a) === null;
+  const failed = !!a && logTone(a.status) === 'err' && inheritedRound(a) === null;
   const why =
     p.ai && failed && a ? (
       <ExplainCard ai={p.ai} round={p.record.round_no} step={step.key} attempt={a.attempt_no} />
@@ -301,7 +300,7 @@ function StepDetail({
     );
   const got = a.log_id ? (logs[a.log_id] ?? 'loading') : null;
   const log = got && typeof got !== 'string' ? got : null;
-  const failed = logTone(a.status) === 'err' && a.error !== ASKED_ERROR;
+  const failed = logTone(a.status) === 'err';
   const bad = log?.sections.find((s) => s.ok === false);
   const exit = bad?.exit_code;
   const rows = log ? logRows(log.sections) : [];
@@ -479,7 +478,7 @@ function StepDetail({
                 })}
               </span>
               <span className={`wb-tag is-${logTone(x.status) === 'ok' ? 'green' : 'orange'}`}>
-                {t(x.error === ASKED_ERROR ? 'rv.log.status.asked' : `rv.log.status.${x.status}`)}
+                {t(`rv.log.status.${x.status}`)}
               </span>
               <span className="grow" />
               <span className="f12 t3">{t('rv.log.keep')}</span>

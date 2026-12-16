@@ -7,9 +7,6 @@ import type { FailedCheck } from './api-tickets.ts';
 /** Looks up a text of i18n/zh-CN.json. */
 export type ReasonTranslate = (key: string, values?: Record<string, string | number>) => string;
 
-/** The error of an attempt that stopped to ask people (the server's orchestrator, 06 §5.6). */
-export const ASKED_ERROR = 'asked';
-
 /** The help reason of a round a fixer stopped (「停止本轮」, 06 §3.1): the ticket says 「本轮已停止」. */
 export const ROUND_STOPPED = 'round.stopped';
 
@@ -112,7 +109,6 @@ export function helpReasonText(reason: string, t: ReasonTranslate): string {
 
 /** What a failed step reports, in words: the replay lists the checks that did not hold. */
 export function reasonText(error: string, t: ReasonTranslate): string {
-  if (error === ASKED_ERROR) return t('rv.log.asked');
   const known = knownReason(error, t);
   if (known) return known;
   const files = /^stopped for people: (\d+) files changed, at most (\d+)/.exec(error);

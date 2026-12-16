@@ -28,7 +28,7 @@ function withCheck(check: { tools: string[]; stage: 'ai_phase' | 'isolated_check
     ...structuredClone(fix),
     key: 'check',
     stage_mode: check.stage,
-    config: { milestones: [], require_repro: true, allowed_tools: check.tools },
+    config: { require_repro: true, allowed_tools: check.tools },
   });
   const e = g.edges.find((x) => x.from === 'fix' && x.kind === 'next')!;
   g.edges.push({ ...e, from: 'check' });

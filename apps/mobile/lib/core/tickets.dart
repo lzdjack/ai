@@ -70,11 +70,6 @@ String shortTime(String iso, L l, DateTime now) {
   return '${two(d.month)}-${two(d.day)}';
 }
 
-String _firstLine(String s) {
-  final line = s.split('\n').first.trim();
-  return line.length > 80 ? '${line.substring(0, 80)}…' : line;
-}
-
 String _status(L l, TicketSummary x, {bool human = false}) {
   final r = x.currentRound;
   if (human) return l.wbStatusHuman(r);
@@ -96,9 +91,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
     (x) => (x.isAssignee || x.waitingOnMe != null || x.missingFixer) && x.status != TicketSummaryStatus.done,
   )) {
     final nofixer = x.missingFixer;
-    // the Bot's question pauses the round; the task doing the AI step asks while the round runs on
-    final asking =
-        x.questionOpen && (x.status == TicketSummaryStatus.needsHelp || x.status == TicketSummaryStatus.fixing);
+    // the task doing the AI step asks its owner while the round runs on
+    final asking = x.questionOpen && x.status == TicketSummaryStatus.fixing;
     final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
     final human = x.status == TicketSummaryStatus.fixing && x.executor == RoundExecutor.human;
     final waiting = x.waitingOnMe != null;
@@ -117,8 +111,6 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         ? l.wbListNofixer
         : waiting
         ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
-        : x.status == TicketSummaryStatus.needsHelp && (x.helpReason ?? '').isNotEmpty && asking
-        ? '$no · ${_firstLine(x.helpReason!)}'
         : asking
         ? '$no · ${l.wbListTaskAsking}'
         : x.prodRolledBack

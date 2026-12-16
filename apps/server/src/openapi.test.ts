@@ -53,7 +53,6 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/tickets/{id}/retry',
   'POST /v1/workspaces/{ws}/tickets/{id}/platform-confirm',
   'POST /v1/workspaces/{ws}/tickets/{id}/source-recall',
-  'POST /v1/workspaces/{ws}/tickets/{id}/questions/{qid}/answer',
   'GET /v1/workspaces/{ws}/tickets/{id}/rounds/{no}',
   'GET /v1/workspaces/{ws}/evidence/{id}',
   'PUT /v1/workspaces/{ws}/tickets/{id}/rounds/{no}/marks',
