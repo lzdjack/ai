@@ -2,6 +2,8 @@
 // 忘记密码 opens 重置登录密码, and a copied invitation or reset link opens its page (pages/auth_extra_pages.dart).
 // 用单点登录 opens pages/sso_page.dart; a password sign-in the company has closed turns the page to it
 // (定稿图 `移动端-单点登录` 3).
+// No sign-up without an invitation here (定稿图 `移动端-登录-仅邀请注册`): no segments, a note to ask an
+// admin for an invitation link; read from the server, so allowing sign-up again brings them back.
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -82,8 +84,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     return f.message.isNotEmpty ? f.message : l.authLoginFailed;
   }
 
+  /// signing in: chosen, or sign-up is closed here
+  bool get _login => _mode == _Mode.login || registerClosed(ref.read(bootstrapProvider).value);
+
   bool get _ready =>
-      _email.text.contains('@') && _password.text.isNotEmpty && (_mode == _Mode.login || _code.text.trim().length >= 6);
+      _email.text.contains('@') && _password.text.isNotEmpty && (_login || _code.text.trim().length >= 6);
 
   Future<void> _submit() async {
     final l = L.of(context);
@@ -93,7 +98,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _required = null;
     });
     try {
-      if (_mode == _Mode.login) {
+      if (_login) {
         await ref.read(authProvider.notifier).login(_email.text, _password.text, remember: _remember);
       } else {
         await ref.read(authProvider.notifier).register(_email.text, _code.text, _password.text);
@@ -136,7 +141,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final login = _mode == _Mode.login;
+    final closed = registerClosed(ref.watch(bootstrapProvider).value);
+    final login = _mode == _Mode.login || closed;
     final label = TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text2);
 
     return CupertinoPageScaffold(
@@ -176,39 +182,42 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             ),
                           ),
                           const SizedBox(height: 30),
-                          CcSegmented<_Mode>(
-                            value: _mode,
-                            onChanged: (m) => setState(() {
-                              _mode = m;
-                              _error = null;
-                              _required = null;
-                            }),
-                            items: [
-                              (
-                                _Mode.login,
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CcIconChip(icon: CupertinoIcons.arrow_right_square, colors: [c.blue, c.btnPriBg]),
-                                    const SizedBox(width: 6),
-                                    Text(l.authLogin),
-                                  ],
+                          if (!closed) ...[
+                            CcSegmented<_Mode>(
+                              value: _mode,
+                              onChanged: (m) => setState(() {
+                                _mode = m;
+                                _error = null;
+                                _required = null;
+                              }),
+                              items: [
+                                (
+                                  _Mode.login,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CcIconChip(icon: CupertinoIcons.arrow_right_square, colors: [c.blue, c.btnPriBg]),
+                                      const SizedBox(width: 6),
+                                      Text(l.authLogin),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              (
-                                _Mode.register,
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CcIconChip(icon: CupertinoIcons.sparkles, colors: [c.purple, c.indigo]),
-                                    const SizedBox(width: 6),
-                                    Text(l.authRegister),
-                                  ],
+                                (
+                                  _Mode.register,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CcIconChip(icon: CupertinoIcons.sparkles, colors: [c.purple, c.indigo]),
+                                      const SizedBox(width: 6),
+                                      Text(l.authRegister),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 22),
+                              ],
+                            ),
+                            const SizedBox(height: 22),
+                          ] else
+                            const SizedBox(height: 4),
                           Text(l.authEmail, style: label),
                           const SizedBox(height: 8),
                           CcInput(
@@ -311,6 +320,29 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  if (closed && _required == null) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(CupertinoIcons.mail, size: 15, color: c.text3),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l.authLoginInviteOnly,
+                              style: TextStyle(fontSize: 13, color: c.text2, height: 1.55),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   if (_required != null && login)
                     CcPrimaryButton(label: l.authSsoEntry, leading: const CcKeyIcon(), onPressed: _sso)
                   else ...[
@@ -332,16 +364,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       ),
                     ],
                   ],
-                  const SizedBox(height: 12),
-                  Text(
-                    _required != null && login
-                        ? l.authSsoRequiredNote
-                        : login
-                        ? l.mLoginFooter
-                        : l.mLoginRegisterFooter,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: c.text3),
-                  ),
+                  if (!closed || _required != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _required != null && login
+                          ? l.authSsoRequiredNote
+                          : login
+                          ? l.mLoginFooter
+                          : l.mLoginRegisterFooter,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: c.text3),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                 ],
               ),

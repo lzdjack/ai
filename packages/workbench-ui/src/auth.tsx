@@ -7,6 +7,9 @@
 // Self-hosted without mail (designs PC-私有部署-账号状态, PC-邀请加入, PC-邀请失效与切号 4): no codes —
 // an invitation sets the password and joins, a forgotten password goes through an admin's one-time
 // link, and the first admin must replace the initial password before anything else.
+// No sign-up without an invitation here (invitation only, or no mail; design PC-登录-仅邀请注册): the
+// card has no 登录 | 注册 tabs and says to ask an admin for an invitation link. Read from the
+// instance every time, so opening sign-up again brings the tabs back.
 // 用单点登录 (designs PC-登录-单点登录, -异常; M3p): the work address finds the company's sign-in, which
 // opens in the browser; the card waits for it to come back, then welcomes or says why not. A password
 // sign-in the company has closed turns the card to the single sign-on button.
@@ -177,12 +180,17 @@ export function AuthScreen(p: {
   invite?: AuthInvite | undefined;
   /** this instance mails nothing (self-hosted without mail): no codes anywhere */
   mailOff?: boolean | undefined;
+  /** no sign-up without an invitation (invitation only, or no mail): no 注册 tab */
+  registerOff?: boolean | undefined;
   /** none: this client has no way back from the browser, so no 用单点登录 */
   sso?: AuthSso | undefined;
 }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'sso'>(
+  const closed = !!p.registerOff && !p.invite;
+  const [chosen, setMode] = useState<'login' | 'register' | 'reset' | 'sso'>(
     p.initialMode ?? (p.invite ? 'register' : 'login'),
   );
+  // the instance's answer can come after the card: a closed sign-up is the sign-in card
+  const mode = closed && chosen === 'register' ? 'login' : chosen;
   // carried between sign-in and the forgotten-password card
   const [email, setEmail] = useState(p.defaultEmail ?? p.invite?.preview.invited_email ?? '');
   /** the first admin signed in with the initial password: only changing it is open */
@@ -201,7 +209,7 @@ export function AuthScreen(p: {
   ) : mode === 'login' || mode === 'sso' ? (
     <LoginCard
       calls={p.calls}
-      onMode={setMode}
+      onMode={closed ? undefined : setMode}
       defaultEmail={email}
       onForgot={(e) => {
         setEmail(e);
@@ -239,7 +247,8 @@ export function AuthScreen(p: {
 
 function LoginCard(p: {
   calls: AuthCalls;
-  onMode: (m: 'login' | 'register') => void;
+  /** none: no sign-up here without an invitation, so no tabs */
+  onMode: ((m: 'login' | 'register') => void) | undefined;
   defaultEmail: string;
   onForgot: (email: string) => void;
   onFirst: (changeToken: string) => void;
@@ -283,8 +292,8 @@ function LoginCard(p: {
             {t('app.name_latin')}
           </div>
         </div>
-        <Tabs mode="login" onMode={p.onMode} top={24} />
-        <div style={{ marginTop: 18 }}>
+        {p.onMode ? <Tabs mode="login" onMode={p.onMode} top={24} /> : null}
+        <div style={{ marginTop: p.onMode ? 18 : 28 }}>
           <div className="au-lab">{t('auth.email')}</div>
           <label className="au-inp">
             <MailIcon />
@@ -385,9 +394,16 @@ function LoginCard(p: {
                 </button>
               </>
             ) : null}
-            <div className="f12 t3" style={{ marginTop: 12, textAlign: 'center' }}>
-              {t('auth.login.note')}
-            </div>
+            {p.onMode ? (
+              <div className="f12 t3" style={{ marginTop: 12, textAlign: 'center' }}>
+                {t('auth.login.note')}
+              </div>
+            ) : (
+              <div className="au-note is-fill" style={{ marginTop: 16 }}>
+                <MailIcon width={15} height={15} />
+                <span>{t('auth.login.invite_only')}</span>
+              </div>
+            )}
           </>
         )}
       </form>
