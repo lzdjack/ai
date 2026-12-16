@@ -53,7 +53,6 @@
     "eval": "tsx tools/eval/run.ts",
     "eval:cases": "tsx tools/eval/cases.ts",
     "eval:compare": "tsx tools/eval/compare.ts",
-    "runner:browser": "tsx tools/runner/browser.ts",
     "runner:drain": "tsx tools/runner/drain.ts",
     "runner:remote": "tsx tools/runner/remote.ts",
     "mail:check": "tsx tools/accounts/mail-check.ts",
