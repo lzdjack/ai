@@ -68,8 +68,14 @@ import { commandFinished, isPluginRun, prepareCommand } from './plugin-run-servi
 import { isRollbackStep, prepareRollbackStep, rollbackStepFinished } from './rollback-service.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
-import { BOT_STEP, RELEASE_STEP, pgOrchestrator, publishNodeRun } from '../orchestrator/flow.ts';
-import { completeWork } from '../orchestrator/queue.ts';
+import {
+  AI_TASK_STEP,
+  BOT_STEP,
+  RELEASE_STEP,
+  pgOrchestrator,
+  publishNodeRun,
+} from '../orchestrator/flow.ts';
+import { completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import {
   claimForRunner,
   getNodeRunWithFlow,
@@ -713,6 +719,16 @@ export async function completeRoundStep(
       leaseToken: req.lease_token,
       fence: req.fence,
     });
+    // a conflict with a test branch goes to the ticket's task (06 §6.5, §16.2 D6): the trial merge
+    // stays running until the task hands in the port/ branch, then runs again to check and build it
+    if (req.outcome === 'done' && req.output.resolve === true) {
+      await enqueueWork(tx, ctx, {
+        kind: AI_TASK_STEP,
+        singletonKey: `port:${p.node_run_id}`,
+        payload: { flow_instance_id: p.flow_instance_id, node_run_id: p.node_run_id, port: true },
+      });
+      return null;
+    }
     const commands = await pgOrchestrator.signal(tx, ctx, p.flow_instance_id, {
       type: 'node_finished',
       nodeRunId: p.node_run_id,

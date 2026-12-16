@@ -385,11 +385,11 @@ const handlers: Record<string, StepHandler> = {
     slots,
     envSecret,
   }),
-  // 06 §6.5: a trial merge before an MR; a test branch's conflict is resolved on a port/ branch
+  // 06 §6.5: a trial merge before an MR; a test branch's conflict is resolved by the ticket's task on
+  // a port/ branch, which this step then checks and builds
   trial_merge: trialMerge({
     sandbox,
     workspaces,
-    fix: fixStep({ sandbox, workspaces, proxy: model, runtime, labels, slots, envSecret }),
     workRoot,
     gitAuth,
     labels,

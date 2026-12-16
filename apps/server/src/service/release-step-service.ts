@@ -29,7 +29,6 @@ import {
   effects,
   environments,
   mergeRequests,
-  projects,
   releaseConfigs,
   releaseSteps,
   releaseTasks,
@@ -58,7 +57,6 @@ import {
   unitBranch,
   unitHead,
 } from './delivery-service.ts';
-import { aiStepConfig } from './ai-settings-service.ts';
 import { artifactLinks } from './artifact-links.ts';
 import { PORT_PREFIX, queueMrCleanup } from './merge-cleanup.ts';
 import { ApiFailure } from './errors.ts';
@@ -80,7 +78,7 @@ import { commandInterrupted, isPluginRun } from './plugin-run-service.ts';
 import { sealToRunner } from './secrets.ts';
 import { isServed, isServedRelease, type ServedRelease } from './service-connectors.ts';
 import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
-import { reportOf, ticketNo } from './ticket-service.ts';
+import { ticketNo } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
@@ -181,8 +179,8 @@ async function portBranchOf(tx: Tx, flow: Flow, run: Run, target: string) {
 }
 
 /**
- * The branches a delivery step of the executor pushes to (06 §16.13, the Git proxy): a trial merge
- * into an environment its own port branch, a dependency upgrade the unit's fix/ branch; none else.
+ * The branches a delivery step of the executor pushes to (06 §16.13, the Git proxy): a dependency
+ * upgrade the unit's fix/ branch; none else (a port/ branch is pushed by the ticket's task).
  */
 export async function deliveryPushBranches(
   tx: Tx,
@@ -196,8 +194,6 @@ export async function deliveryPushBranches(
     const b = await unitBranch(tx, flow.roundId!, c.repo_id);
     return b ? [b] : [];
   }
-  if (node.node_kind === 'cr_merge' && c.step === 'trial' && c.direction === 'to_env')
-    return [await portBranchOf(tx, flow, run, await trialTarget(tx, flow, c))];
   return [];
 }
 
@@ -256,20 +252,18 @@ export async function prepareDeliveryStep(
     const branch = await unitBranch(tx, flow.roundId!, c.repo_id);
     const head = await unitHead(tx, flow, c.repo_id);
     if (!branch || !head) throw new ApiFailure(409, 'delivery.no_fix_branch');
-    const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
     let target = repo!.defaultBranch;
     let port: Record<string, unknown> = {};
     if (c.direction === 'to_env') {
       target = await trialTarget(tx, flow, c);
-      const [project] = await tx.select().from(projects).where(eq(projects.id, flow.projectId));
+      // a conflict is resolved by the ticket's task on this branch; once it pushed, the step runs
+      // again to check and build what it pushed (ai-node-service.ts handPortToTask)
+      const found = (run.structuredOutput ?? {}) as Record<string, unknown>;
       port = {
         port_branch: await portBranchOf(tx, flow, run, target),
-        fix: {
-          ...(await aiStepConfig(tx)),
-          // the Bot writes what people read in the project's language (06 §9.3)
-          lang: project!.defaultLocale,
-          material: { title: t!.title, body: reportOf(t!) },
-        },
+        ...(typeof found.port_pushed === 'string'
+          ? { port_head: found.port_pushed, conflict_files: found.files ?? [] }
+          : {}),
       };
     }
     extra = {

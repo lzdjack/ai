@@ -1,5 +1,6 @@
-// The task doing a round's AI step (06 §16.2 D6), played in scenario tests in place of a model: the
-// task pushes through the Git proxy (a git_pushes row) and asks for the checks (requestCheck).
+// The task doing a round's AI step (06 §16.2 D6), or resolving a trial merge's conflict (§6.5), played
+// in scenario tests in place of a model: the task pushes through the Git proxy (a git_pushes row) and
+// asks for the checks (requestCheck).
 import crypto from 'node:crypto';
 import type { AiClaim, DiagnosisCategory } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
@@ -163,4 +164,28 @@ export async function playTask(su: pg.Client, db: Db, flowId: string, fix: TaskP
           : {}),
       }),
   );
+}
+
+/**
+ * The ticket's task resolving a trial merge's conflict on the port/ branch it was moved to: it pushes
+ * `head` there and hands it in. Returns the task as it was then.
+ */
+export async function playPort(su: pg.Client, db: Db, flowId: string, head: string) {
+  const task = await nodeTask(su, flowId);
+  const plan = (await su.query('select plan from flow_instances where id = $1', [flowId])).rows[0]
+    .plan as Plan;
+  await pushed(su, task, plan.repos![0]!.id, head);
+  await withWorkspaceTx(
+    db,
+    { userId: task.owner_user_id, workspaceId: task.workspace_id },
+    (tx, ctx) =>
+      requestCheck(tx, ctx, task.id, {
+        root_cause: 'the test branch changed the same line',
+        summary: 'kept the filter from the fix and the sort from the test branch',
+        verification: 'built it',
+        repro_tests: [],
+        claims: [{ text: 'it builds', cites: ['build'] }],
+      }),
+  );
+  return task;
 }

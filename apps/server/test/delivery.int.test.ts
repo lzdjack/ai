@@ -1847,7 +1847,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     const flowId = r.body.flow_id as string;
     cleaned.length = 0;
 
-    // the trial merge gets the reviewed head, the test branch, a port/ branch and the AI settings
+    // the trial merge gets the reviewed head, the test branch and a port/ branch
     let s = await take(botAuth, flowId);
     expect(s.config).toMatchObject({
       action: 'trial_merge',
@@ -1855,23 +1855,51 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       fix_branch: branch,
       expect_head: head,
       target_branch: 'test',
-      fix: { material: { title: '审批分组排序乱了' } },
     });
+    expect(s.config).not.toHaveProperty('port_head');
     const port1 = String(s.config.port_branch);
     expect(port1).toBe(`port/${(await detail(id)).no as string}-r1-1-test`);
-    const head1 = sha();
-    heads.set(`31:${port1}`, head1);
+    const files = ['src/approval/useApprovalGroups.ts'];
+    const found = (port: string) => ({
+      conflict: true,
+      head_sha: head,
+      files,
+      resolve: true,
+      port_branch: port,
+      fix_branch: branch,
+      target_branch: 'test',
+    });
     const trialOut = (port: string, portHead: string) => ({
       conflict: true,
       head_sha: head,
-      files: ['src/approval/useApprovalGroups.ts'],
+      files,
       port_branch: port,
       port_head: portHead,
       resolution: '- return list.sort(byName)\n+ return list.filter(visible).sort(byName)\n',
     });
-    await complete(botAuth, s, trialOut(port1, head1));
+    // in conflict: the ticket's task resolves it on the port/ branch, cut from fix/, and pushes it;
+    // the trial merge runs again to check and build what it pushed
+    const resolved = async (port: string) => {
+      await complete(botAuth, s, found(port));
+      expect((await view(id)).nodes.find((n) => n.key === 'test_mr_trial')!.status).toBe('running');
+      const at = sha();
+      heads.set(`31:${port}`, at);
+      const task = await aiStep.playPort(su, db, flowId, at);
+      expect(task).toMatchObject({ kind: 'code', branch: port });
+      const msg = await su.query<{ text: string }>(
+        `select payload->>'text' as text from ai_inbox where client_msg_id = $1`,
+        [`port:${task.node_run_id}`],
+      );
+      expect(msg.rows[0]!.text).toContain(`git merge --no-ff origin/test`);
+      s = await take(botAuth, flowId);
+      expect(s.node_key).toBe('test_mr_trial');
+      expect(s.config).toMatchObject({ port_branch: port, port_head: at, conflict_files: files });
+      await complete(botAuth, s, trialOut(port, at));
+      return at;
+    };
+    const head1 = await resolved(port1);
 
-    // the MR merges the port/ branch at the head the Bot pushed; fix/ is where the review left it
+    // the MR merges the port/ branch at the head the task pushed; fix/ is where the review left it
     let v = await waitNode(id, 'test_mr_review', 'waiting_human');
     expect(v.merge_requests).toMatchObject([
       { source_branch: port1, target_branch: 'test', head_sha: head1, state: 'open' },
@@ -1899,9 +1927,8 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(s.node_key).toBe('test_mr_trial');
     const port2 = String(s.config.port_branch);
     expect(port2).toBe(port1.replace('-r1-1-', '-r1-2-'));
-    const head2 = sha();
-    heads.set(`31:${port2}`, head2);
-    await complete(botAuth, s, trialOut(port2, head2));
+    expect(s.config).not.toHaveProperty('port_head');
+    const head2 = await resolved(port2);
     v = await waitNode(id, 'test_mr_review', 'waiting_human');
     expect(v.merge_requests.map((m) => [m.source_branch, m.state]).sort()).toEqual([
       [port1, 'superseded'],

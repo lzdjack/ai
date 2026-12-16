@@ -402,9 +402,10 @@ describe('任务工作区经 Git 代理（AC6-2）', () => {
           },
         });
       expect((await sh()).stdout).toMatch(/^ready web [0-9a-f]{40}$/m);
-      // 再跑一遍（换令牌）不出错
-      await sh();
+      // 再跑一遍（换令牌）不出错；任务在别的分支上（解过试合并冲突的 port/ 分支）时切回任务分支
       const d = path.join(work, 'web');
+      await run(d, ['checkout', '-q', '-b', 'port/elsewhere']);
+      await sh();
       expect(await run(d, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe(g.branch);
       fs.writeFileSync(path.join(d, 'export.txt'), 'export\n');
       await run(d, ['add', '.']);

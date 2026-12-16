@@ -4,7 +4,7 @@
 import type { McpToolResult } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { aiTasks, flowInstances, repos, users } from '../db/schema/index.ts';
+import { aiTasks, flowInstances, nodeRuns, repos, users } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { ApiFailure } from './errors.ts';
 import { taskGitAccess } from './git-proxy.ts';
@@ -152,9 +152,20 @@ export function localVault(
                 .from(flowInstances)
                 .where(eq(flowInstances.id, task.workflowInstanceId))
             : [];
-        const from = flow
-          ? await preparedBranch(tx, task.workflowInstanceId!, flow.plan as Plan)
-          : null;
+        // a trial merge's conflict (06 §6.5): the port/ branch is cut from the reviewed fix/ branch
+        const [trial] = task.nodeRunId
+          ? await tx
+              .select({ out: nodeRuns.structuredOutput })
+              .from(nodeRuns)
+              .where(eq(nodeRuns.id, task.nodeRunId))
+          : [];
+        const port = (trial?.out ?? {}) as { port_branch?: string; fix_branch?: string };
+        const from =
+          port.port_branch === task.branch && port.fix_branch
+            ? port.fix_branch
+            : flow
+              ? await preparedBranch(tx, task.workflowInstanceId!, flow.plan as Plan)
+              : null;
         return {
           branch: task.branch,
           ...(from ? { from } : {}),

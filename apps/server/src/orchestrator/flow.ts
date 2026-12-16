@@ -235,7 +235,10 @@ async function signal(
           // the task doing an AI step stops too, in its owner's name (ai-node-service.ts)
           const stopped = runs.find((r) => r.id === c.nodeRunId);
           const of = (flow.plan as Plan).nodes.find((n) => n.key === stopped?.nodeKey);
-          if (workKindFor(of, flow.kind) === AI_TASK_STEP)
+          // so does the one resolving a trial merge's conflict (06 §6.5)
+          const resolving =
+            (stopped?.structuredOutput as { resolve?: boolean } | null)?.resolve === true;
+          if (workKindFor(of, flow.kind) === AI_TASK_STEP || resolving)
             await enqueueWork(tx, ctx, {
               kind: AI_TASK_STEP,
               singletonKey: `ai_task_stop:${c.nodeRunId}`,

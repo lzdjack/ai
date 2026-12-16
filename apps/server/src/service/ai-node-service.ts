@@ -1,6 +1,8 @@
 // 工作流的 AI 节点由 AI 同事的任务来做（docs/06 §16.2 D6、§16.12、§16.16）：节点开始时 cc-sys 以负责人的身份开任务
 // （任务单由工单拼，任务分支就是这一轮的分支），之后节点一直「进行中」，直到任务调「请求检查」交出改动；人停掉这一轮时
 // 任务跟着取消。同一张单打回、检查没过再回到 AI 节点，都是同一个任务接着做，把这次的材料作为一条消息发过去。
+// 发测试前试合并和测试分支有冲突（§6.5）也交给这个任务：它切到 port/ 分支合入测试分支、解冲突、推上去再请求检查，
+// 试合并节点一直「进行中」，拿到它推的提交后再交给执行器核对、构建。
 import type { AiClaim, DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
@@ -20,13 +22,14 @@ import {
   flowInstances,
   gitPushes,
   nodeRuns,
+  repos,
   rounds,
   ticketAssignees,
   tickets,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
-import { AI_TASK_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
+import { AI_TASK_STEP, BOT_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
@@ -36,6 +39,7 @@ import { createTask } from './ai-task-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { lastRejection, preparedBranch } from './runner-service.ts';
+import { deliveryStepFinished } from './release-step-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import type { AiSessionView, NodeSkills, SkillsSnapshot } from '@cloudcraft/core-protocol';
@@ -50,6 +54,8 @@ interface Payload {
   fence_token?: number;
   /** 人停掉了这一轮：取消做这个节点的任务 */
   stop?: boolean;
+  /** 试合并和测试分支有冲突：交给这张单的任务在 port/ 分支上解（runner-service.ts 写回时排上） */
+  port?: boolean;
 }
 
 /** 节点交给任务的事：开任务或接着做，用负责人的身份 */
@@ -66,6 +72,17 @@ interface Job {
    * 打回意见，以及上次检查没过的原因、问过人的回答、补充说明、证据
    */
   material: Record<string, unknown>;
+}
+
+/** 试合并的冲突交给任务时要的：在哪条 port/ 分支上解，从哪条修复分支来、合入哪条测试分支，哪些文件冲突 */
+interface PortJob {
+  ws: string;
+  owner: string;
+  flowId: string;
+  runId: string;
+  roundNo: number;
+  ticket: typeof tickets.$inferSelect;
+  port: { branch: string; fix: string; target: string; repo: string; files: string[] };
 }
 
 /** 负责人：工单的第一个负责人，没有就是建单的人（§16.2 D6「负责人是人」） */
@@ -339,6 +356,97 @@ async function openTask(tx: Tx, j: Job) {
     });
 }
 
+/** 这张单做过工作流 AI 步的改代码任务（最近的一个） */
+async function codeTaskOf(tx: Tx, ticketId: string) {
+  const [kept] = await tx
+    .select()
+    .from(aiTasks)
+    .where(
+      and(
+        eq(aiTasks.workItemId, ticketId),
+        eq(aiTasks.kind, 'code'),
+        isNull(aiTasks.parentTaskId),
+        isNotNull(aiTasks.workflowInstanceId),
+        isNull(aiTasks.deletedAt),
+      ),
+    )
+    .orderBy(desc(aiTasks.createdAt))
+    .limit(1);
+  return kept ?? null;
+}
+
+function portText(j: PortJob) {
+  const p = j.port;
+  return [
+    `The change of round ${j.roundNo} passed review and is going to the test environment, but merging it into the test branch ${p.target} conflicts in ${p.repo}: ${p.files.join(', ') || '(files not listed)'}.`,
+    `Resolve it on the branch ${p.branch}, made from ${p.fix} as it was reviewed; the working folder is on it now and only it can be pushed. In ${p.repo}: git fetch origin ${p.target}, then git merge --no-ff origin/${p.target}; keep both what the fix does and what the test branch has, change nothing else, commit the merge and push it (git push -u origin ${p.branch}). Never merge the test branch into ${p.fix}.`,
+    `Then call request_check: in summary say how you resolved each file, root_cause the conflict, verification how you checked it, repro_tests empty, and one claim citing build. The system checks the merge and builds it.`,
+  ].join('\n');
+}
+
+/**
+ * 试合并的冲突交给这张单的改代码任务（§6.5）：同一个任务、同一台电脑，分支换成这次的 port/ 分支；没有做过的（这一轮是
+ * 人修的）就以负责人的身份开一个。
+ */
+async function openPort(tx: Tx, j: PortJob) {
+  const node = { workflowInstanceId: j.flowId, nodeRunId: j.runId, branch: j.port.branch };
+  const kept = await codeTaskOf(tx, j.ticket.id);
+  if (kept?.sessionId) {
+    if (kept.nodeRunId === j.runId && kept.status === 'active') return;
+    await tx
+      .transaction((sp) =>
+        sp
+          .update(aiTasks)
+          .set({ status: 'active', ...node, lastActivityAt: sql`now()` })
+          .where(eq(aiTasks.id, kept.id)),
+      )
+      .catch((e: unknown) => {
+        if (pgCode(e) === '23505') throw new ApiFailure(409, 'task.single_writer');
+        throw e;
+      });
+    await postAiInbox(tx, {
+      sessionId: kept.sessionId,
+      kind: 'message',
+      clientMsgId: `port:${j.runId}`,
+      payload: { text: portText(j) },
+    });
+    return;
+  }
+  const { sessionId } = await createTask(
+    tx,
+    { userId: j.owner, workspaceId: j.ws },
+    {
+      title: j.ticket.title,
+      goal: j.ticket.body || j.ticket.title,
+      ticket: j.ticket,
+      acceptance: [],
+      constraints: [],
+      repoPaths: [],
+      paths: [],
+      aiNotes: null,
+      parentTaskId: null,
+      node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.port.branch },
+    },
+  );
+  await postAiInbox(tx, {
+    sessionId,
+    kind: 'message',
+    clientMsgId: `port:${j.runId}`,
+    payload: { text: portText(j) },
+  });
+}
+
+/** 交不出去（没有负责人、单子另有人在做的任务……）：试合并这一步失败，交给人（和执行器写回失败一样） */
+async function portFailed(tx: Tx, ctx: ActorCtx, flowId: string, runId: string, error: string) {
+  await updateRow(tx, ctx, nodeRuns, runId, { errorRaw: error } as never);
+  await pgOrchestrator.signal(tx, ctx, flowId, {
+    type: 'node_finished',
+    nodeRunId: runId,
+    outcome: 'failed',
+  });
+  await deliveryStepFinished(tx, ctx, flowId, runId, 'failed', {}, error);
+}
+
 /** 人停掉了这一轮：做这个节点的任务取消（任务令牌随之失效），正在跑的回合停下 */
 async function stopTask(tx: Tx, runId: string) {
   const [t] = await tx
@@ -365,6 +473,7 @@ async function stopTask(tx: Tx, runId: string) {
 
 type Step =
   | { kind: 'open'; job: Job }
+  | { kind: 'port'; job: PortJob }
   | { kind: 'stop'; ws: string; owner: string; runId: string }
   | {
       kind: 'note';
@@ -439,16 +548,17 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   const p = item!.payload;
   if (p.supplement_id) return noteOf(tx, lease, p);
   const { run, flow } = await getNodeRunWithFlow(tx, p.node_run_id!);
-  const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flow.id));
-  const [t] = round ? await tx.select().from(tickets).where(eq(tickets.id, round.ticketId)) : [];
-  if (!round || !t) return null;
-  const owner = await ownerOf(tx, t);
   if (p.stop) {
     const task = await flowTask(tx, flow.id);
     return task?.node_run_id === run.id
       ? { kind: 'stop', ws: lease.workspaceId, owner: task.owner_user_id, runId: run.id }
       : null;
   }
+  if (p.port) return portOf(tx, lease, run, flow);
+  const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flow.id));
+  const [t] = round ? await tx.select().from(tickets).where(eq(tickets.id, round.ticketId)) : [];
+  if (!round || !t) return null;
+  const owner = await ownerOf(tx, t);
   if (run.status !== 'running' || round.status !== 'fixing') return null;
   if (p.fence_token !== undefined && p.fence_token !== round.fenceToken) return null;
   const plan = flow.plan as Plan;
@@ -474,6 +584,51 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   };
 }
 
+/** 试合并发现的冲突交给谁、在哪条分支上解；试合并已经不在跑（人停了、重试了）的什么都不做 */
+async function portOf(
+  tx: Tx,
+  lease: Lease,
+  run: typeof nodeRuns.$inferSelect,
+  flow: typeof flowInstances.$inferSelect,
+): Promise<Step> {
+  const out = (run.structuredOutput ?? {}) as Record<string, unknown>;
+  if (run.status !== 'running' || out.resolve !== true || !flow.ticketId || !flow.roundId)
+    return null;
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId));
+  const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId));
+  if (!t || !round) return null;
+  const owner = await ownerOf(tx, t);
+  if (!owner) {
+    await portFailed(tx, ctxOfLease(lease), flow.id, run.id, 'task.no_owner');
+    return null;
+  }
+  const repoId = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey)?.config?.repo_id;
+  const [repo] = repoId
+    ? await tx
+        .select({ path: repos.path })
+        .from(repos)
+        .where(eq(repos.id, String(repoId)))
+    : [];
+  return {
+    kind: 'port',
+    job: {
+      ws: lease.workspaceId,
+      owner,
+      flowId: flow.id,
+      runId: run.id,
+      roundNo: round.roundNo,
+      ticket: t,
+      port: {
+        branch: String(out.port_branch),
+        fix: String(out.fix_branch),
+        target: String(out.target_branch),
+        repo: repo?.path ?? '',
+        files: (out.files as string[] | undefined) ?? [],
+      },
+    },
+  };
+}
+
 const ctxOfLease = (lease: Lease): ActorCtx => ({
   workspaceId: lease.workspaceId,
   actorUserId: null,
@@ -488,28 +643,33 @@ async function runOne(db: Db, lease: Lease) {
   });
   if (!step) return;
   let refused: string | null = null;
+  const opens = step.kind === 'open' || step.kind === 'port';
   try {
     await inWorkspace(
       db,
-      step.kind === 'open' ? step.job.owner : step.owner,
-      step.kind === 'open' ? step.job.ws : step.ws,
+      opens ? step.job.owner : step.owner,
+      opens ? step.job.ws : step.ws,
       (tx) =>
         step.kind === 'open'
           ? openTask(tx, step.job)
-          : step.kind === 'stop'
-            ? stopTask(tx, step.runId)
-            : postNote(tx, step).then(() => undefined),
+          : step.kind === 'port'
+            ? openPort(tx, step.job)
+            : step.kind === 'stop'
+              ? stopTask(tx, step.runId)
+              : postNote(tx, step).then(() => undefined),
       undefined,
       { clientSource: 'system_sync' },
     );
   } catch (e) {
     // 开不了任务（这张单已经有人在做的任务、没有仓库……）：这一步停下，交给人
-    if (!(e instanceof ApiFailure) || step.kind !== 'open') throw e;
+    if (!(e instanceof ApiFailure) || !opens) throw e;
     refused = e.code;
   }
   await withLeaseTx(db, lease, async (tx, ctx) => {
     if (refused && step.kind === 'open')
       await finishNode(tx, ctx, step.job.flowId, step.job.runId, 'failed', { error: refused });
+    if (refused && step.kind === 'port')
+      await portFailed(tx, ctx, step.job.flowId, step.job.runId, refused);
     if (step.kind === 'note') await noteRead(tx, ctx, step);
     await completeWork(tx, lease, 'done');
   });
@@ -685,6 +845,8 @@ export async function requestCheck(
     .select({ kind: flowInstances.kind, plan: flowInstances.plan })
     .from(flowInstances)
     .where(eq(flowInstances.id, t.workflowInstanceId));
+  if (run?.status === 'running' && flow?.kind === 'delivery')
+    return portHandedIn(tx, ctx, t, run, flow.plan as Plan, a);
   if (run?.status !== 'running' || flow?.kind !== 'round')
     throw new ApiFailure(409, 'task.node_not_running');
   const heads = await pushedHeads(tx, taskId, t.branch, flow.plan as Plan);
@@ -710,4 +872,46 @@ export async function requestCheck(
     output: { task_delivery: { ...delivery, branch: t.branch } },
   });
   return delivery;
+}
+
+/**
+ * 解完冲突交上来（§6.5）：port/ 分支的头取 Git 代理记下的这个任务的推送，记在试合并节点上，再排给执行器核对是不是
+ * 修复分支和测试分支的真合并、构建（release-step-service.ts 把它作为 port_head 带过去）。任务做完。
+ */
+async function portHandedIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof aiTasks.$inferSelect,
+  run: typeof nodeRuns.$inferSelect,
+  plan: Plan,
+  a: CheckRequest,
+): Promise<TaskDelivery> {
+  const out = (run.structuredOutput ?? {}) as Record<string, unknown>;
+  const repoId = plan.nodes.find((n) => n.key === run.nodeKey)?.config?.repo_id;
+  const name = plan.repos?.find((r) => r.id === repoId)?.name;
+  if (out.resolve !== true || !name) throw new ApiFailure(409, 'task.node_not_running');
+  const head = (await pushedHeads(tx, t.id, t.branch!, plan))[name];
+  if (!head) throw new ApiFailure(409, 'task.nothing_pushed');
+  await updateRow(tx, ctx, nodeRuns, run.id, {
+    structuredOutput: { ...out, resolve: false, port_pushed: head, port_note: a.summary },
+  } as never);
+  await tx
+    .update(aiTasks)
+    .set({ status: 'done', lastActivityAt: sql`now()` })
+    .where(eq(aiTasks.id, t.id));
+  await enqueueWork(tx, ctx, {
+    kind: BOT_STEP,
+    singletonKey: `node_run:${run.id}`,
+    payload: { flow_instance_id: t.workflowInstanceId, node_run_id: run.id },
+  });
+  return {
+    root_cause: a.root_cause,
+    summary: a.summary,
+    verification: a.verification,
+    repro_tests: [],
+    claims: a.claims,
+    heads: { [name]: head },
+    task_id: t.id,
+    model: null,
+  };
 }
