@@ -59,8 +59,6 @@ const lines: string[] = created
       '',
       '# 服务端电脑：不在这台机器上开（AI 用接入的执行器）。要开改成 docker，并先装好 gVisor（06 §16.14）',
       'CC_COMPUTER_PROVIDER=none',
-      '# 部署自带的插件市场：一个市场文件（cloudcraft-market.json 格式）的地址；没有就留空',
-      'CC_PLUGIN_MARKET=',
       '',
       '# 以下由 prod:up 自动生成，数据库初始化后不要再改',
     ]
