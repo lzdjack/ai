@@ -16,7 +16,7 @@ import { BUGS_DIR, drillTexts, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
-import { startDrillAi } from './drill-model.ts';
+import { confirmAcceptance, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const c = loadConfig();
@@ -236,6 +236,9 @@ await withSim(c, async (simBase) => {
       card.risk_level === 'L2' && card.risk_reasons.includes('stopped_for_tests'),
       '按最高风险审核',
     );
+    // 盲写的验收检查要先有人确认（AC6-5）
+    await confirmAcceptance(h.acceptanceOf, call, ws, t.id);
+    d = await read(t.id);
     const ok = await call('POST', `${ws}/tickets/${t.id}/review`, {
       decision: 'approve',
       round_no: 2,
