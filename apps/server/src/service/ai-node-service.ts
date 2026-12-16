@@ -4,7 +4,7 @@
 // 发测试前试合并和测试分支有冲突（§6.5）也交给这个任务：它切到 port/ 分支合入测试分支、解冲突、推上去再请求检查，
 // 试合并节点一直「进行中」，拿到它推的提交后再交给执行器核对、构建。
 import type { AiClaim, DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withLeaseTx,
@@ -19,6 +19,7 @@ import {
   aiSessions,
   aiSessionViews,
   aiTasks,
+  evidences,
   flowInstances,
   gitPushes,
   nodeRuns,
@@ -34,7 +35,6 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import { gatewayOf } from './ai-settings-service.ts';
-import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
 import { createTask } from './ai-task-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -135,21 +135,66 @@ function guideOf(c: Record<string, unknown>) {
 
 async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   const config = plan.nodes.find((n) => n.key === nodeKey)?.config ?? {};
-  const answers = [
-    ...(await answersFor(tx, flowId, nodeKey)),
-    ...(await retryNotesFor(tx, flowId, nodeKey)),
-  ];
+  const notes = await retryNotesFor(tx, flowId, nodeKey);
   const check = await lastRejection(tx, flowId);
   const supplements = await supplementsFor(tx, flowId);
   const evidence = await evidenceFor(tx, flowId);
   return {
     ...guideOf(config),
-    ...(answers.length ? { answers } : {}),
+    ...(notes.length ? { retry_notes: notes } : {}),
     ...(check ? { check } : {}),
     ...(supplements.length ? { supplements } : {}),
     ...(evidence.length ? { evidence } : {}),
   };
 }
+
+/**
+ * 「补充后让 Bot 重试」时人写给这一步的话（06 §3.1）：这一步上次为什么停下、人补了什么
+ */
+async function retryNotesFor(tx: Tx, flowId: string, nodeKey: string) {
+  const [round] = await tx
+    .select({ notes: rounds.retryNotes })
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, flowId));
+  return ((round?.notes ?? []) as { node_key: string; reason: string; note: string }[])
+    .filter((n) => n.node_key === nodeKey)
+    .map((n) => ({ stopped: n.reason, note: n.note }));
+}
+
+/** 本轮和上一轮回放的截图（06 §11.3），每个名字取最新的一张，至多 8 张；说清是修复前还是修复后 */
+async function evidenceFor(tx: Tx, flowId: string) {
+  const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
+  if (!round) return [];
+  const rows = await tx
+    .select({ id: evidences.id, name: evidences.name, roundNo: rounds.roundNo })
+    .from(evidences)
+    .innerJoin(rounds, eq(rounds.id, evidences.roundId))
+    .where(
+      and(
+        eq(rounds.ticketId, round.ticketId),
+        lte(rounds.roundNo, round.roundNo),
+        sql`${rounds.roundNo} >= ${round.roundNo - 1}`,
+        eq(evidences.kind, 'screenshot'),
+        eq(evidences.storageState, 'active'),
+        isNull(evidences.deletedAt),
+      ),
+    )
+    .orderBy(desc(rounds.roundNo), desc(evidences.createdAt), asc(evidences.name));
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => {
+      const key = `${r.roundNo}:${r.name}`;
+      return !seen.has(key) && seen.add(key);
+    })
+    .slice(0, STEP_SHOTS)
+    .map((r) => ({
+      id: r.id,
+      label: `round ${r.roundNo}, ${r.name.startsWith('base-') ? 'before' : 'after'} the fix: ${r.name}`,
+    }));
+}
+
+/** screenshots an AI step is told of at most: its round's and the one before */
+const STEP_SHOTS = 8;
 
 /**
  * 节点结束：结果记在节点上，工作流往下走（和插件步骤、执行器写回同一条路）。这一步的任务会话用了多少（用量、
@@ -209,7 +254,7 @@ function materialText(roundNo: number, again: boolean, material: Record<string, 
     ? `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`
     : `This task does round ${roundNo} of this ticket's workflow.`;
   return Object.keys(material).length
-    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills — read one of skills.catalog with read_skill and its ref when the task needs it — tests you must keep, the environment, review comments, checks that did not pass, answers, notes):\n${JSON.stringify(material, null, 2)}`
+    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills — read one of skills.catalog with read_skill and its ref when the task needs it — tests you must keep, the environment, review comments, checks that did not pass, what people said when they had this step run again, notes, screenshots of the replays):\n${JSON.stringify(material, null, 2)}`
     : head;
 }
 

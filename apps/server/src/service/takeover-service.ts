@@ -34,7 +34,6 @@ import { updateRow } from '../db/write.ts';
 import { isActive, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { cancelWork } from '../orchestrator/queue.ts';
-import { cancelOpenQuestions } from './bot-question-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -189,7 +188,6 @@ export async function takeOver(
       // preparing may have finished in the meantime
       takeoverBranch: (await preparedBranch(tx, c.flow.id, c.plan)) ?? branch,
     } as never);
-    await cancelOpenQuestions(tx, ctx, ticketId);
     await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'hold' });
     const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
     await publishTicket(tx, ctx, t);
@@ -458,7 +456,6 @@ export async function stopRound(
       helpReason: ROUND_STOPPED,
       fenceToken: c.round.fenceToken + 1,
     } as never);
-    await cancelOpenQuestions(tx, ctx, ticketId);
     if (c.flow.status === 'running')
       await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
     const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'needs_help' } as never);

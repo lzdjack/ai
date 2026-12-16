@@ -14,7 +14,6 @@ import {
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import {
-  botQuestions,
   evidences,
   flowInstances,
   nodeRuns,
@@ -57,7 +56,7 @@ export const logText = (log: StepLog) =>
     })
     .join('\n');
 
-/** A ticket as the model reads it: its report, deliveries, reviews, questions, changes and logs. */
+/** A ticket as the model reads it: its report, deliveries, reviews, changes and logs. */
 export async function ticketMaterial(
   tx: Tx,
   dir: string,
@@ -81,18 +80,6 @@ export async function ticketMaterial(
     'ticket',
     `${t.title}\n\n${t.body}${steps ? `\n\n${tr('ticket.repro_steps')}\n${steps}` : ''}`,
   );
-
-  const qs = await tx
-    .select({ q: botQuestions, no: rounds.roundNo })
-    .from(botQuestions)
-    .innerJoin(rounds, eq(rounds.id, botQuestions.roundId))
-    .where(eq(botQuestions.ticketId, ticketId))
-    .orderBy(asc(botQuestions.createdAt));
-  for (const { q, no } of qs)
-    add(
-      `question:${q.id}`,
-      `round ${no} · ${q.status}\nasked: ${q.title}\nwhy: ${q.why}${q.tried ? `\ntried: ${q.tried}` : ''}${q.answer ? `\nanswer: ${q.answer}` : ''}`,
-    );
 
   const rs = await tx
     .select()

@@ -40,7 +40,7 @@ function defaults(kind: InsertKind): Pick<WorkflowNode, 'config' | 'stage_mode' 
   switch (kind) {
     case 'ai_agent':
       return {
-        config: { milestones: [], require_repro: true, allowed_tools: [...AI_STEP_TOOLS] },
+        config: { require_repro: true, allowed_tools: [...AI_STEP_TOOLS] },
         stage_mode: 'ai_phase',
         retry_policy: { max_attempts: 3 },
       };

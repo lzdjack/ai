@@ -1,6 +1,5 @@
 // Ticket conversation (01 §3.4): header, tabs, the rounds as a conversation with the Bot's steps and
-// delivery card, the Bot's questions, the review row, and the ticket AI composer at the bottom — which
-// answers the Bot's open question when the caller may, and otherwise asks this ticket's AI.
+// delivery card, the review row, and the ticket AI composer at the bottom, which asks this ticket's AI.
 import {
   WarnIcon,
   ArrowUpIcon,
@@ -12,7 +11,6 @@ import {
   ClockIcon,
   LinkIcon,
   LoaderIcon,
-  MessageQuestionIcon,
   PaperclipIcon,
   Pill,
   PlayIcon,
@@ -25,7 +23,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
-import { Checkbox, FailedChecks } from './review-parts.tsx';
+import { FailedChecks } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
@@ -269,8 +267,6 @@ interface ReviewActions {
   onFixer?: (way: FixerWay) => void;
   /** from a delivery card to the round's change or screenshots */
   onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void;
-  /** answers the Bot's open question (a quick answer or what was typed) */
-  onAnswer?: (questionId: string, text: string, saveRule: boolean) => Promise<void>;
   /** asks this ticket's AI (its work-item topic); while it answers, what is sent is read at its next step */
   onAsk?: (text: string) => Promise<void>;
   /** answers a confirm card of the ticket's AI */
@@ -403,110 +399,7 @@ function PlatformConfirm({
 type FlowActions = ReviewActions & {
   sending: boolean;
   send: (run: () => Promise<void>) => void;
-  /** 同时保存为项目规则 */
-  saveRule: boolean;
-  /** starts the caller's answer with these words */
-  prefill: (text: string) => void;
 };
-
-function Question({
-  item,
-  actions,
-}: {
-  item: Extract<FlowItemVM, { kind: 'question' }>;
-  actions: FlowActions;
-}) {
-  const t = useT();
-  return (
-    <div className={`card wb-question${item.open ? ' is-open' : ''}`}>
-      <div className="row g8">
-        <span className="wb-icbox is-orange" style={{ width: 26, height: 26, borderRadius: 8 }}>
-          <MessageQuestionIcon />
-        </span>
-        <span className="f15 w7 grow">{item.title}</span>
-        <span className="f12 t3">
-          {item.by} · {item.at}
-        </span>
-      </div>
-      <div className="f13 t2 wb-question-body">{item.why}</div>
-      {item.shots.length ? (
-        <div className="row g14 wrap wb-question-shots">
-          {item.shots.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className="shot wb-shot wb-question-shot rv-plain"
-              aria-label={s.label}
-              disabled={s.gone || !actions.onOpenRound}
-              onClick={() => actions.onOpenRound?.(s.round, 'evidence')}
-            >
-              {s.image ? <img src={s.image} alt="" /> : null}
-              <span className="wb-shot-tag">{s.gone ? t('wb.question.shot_gone') : s.label}</span>
-            </button>
-          ))}
-          {item.tried ? (
-            <span className="f12 t3 wb-question-tried">
-              {t('wb.question.tried', { text: item.tried })}
-            </span>
-          ) : null}
-        </div>
-      ) : item.tried ? (
-        <div className="f12 t3" style={{ marginTop: 6 }}>
-          {t('wb.question.tried', { text: item.tried })}
-        </div>
-      ) : null}
-      {item.ruleSaved ? (
-        <div className="f12 t3" style={{ marginTop: 8 }}>
-          {t('wb.question.rule_saved')}
-        </div>
-      ) : null}
-      {item.canAnswer ? (
-        <>
-          <div className="f12 w6 t2" style={{ marginTop: 12 }}>
-            {t(item.options.length ? 'wb.question.pick' : 'wb.question.type')}
-          </div>
-          {item.options.length ? (
-            <div className="row g8 wrap" style={{ marginTop: 8 }}>
-              {item.options.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  className="wb-qr"
-                  disabled={actions.sending}
-                  onClick={() =>
-                    actions.send(
-                      () => actions.onAnswer?.(item.id, o, actions.saveRule) ?? Promise.resolve(),
-                    )
-                  }
-                >
-                  {o}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <div className="row g8 wrap wb-question-exits">
-            <Button
-              size="sm"
-              disabled={actions.sending}
-              onClick={() => actions.prefill(t('wb.question.reproduced_prefix'))}
-            >
-              {t('wb.question.reproduced')}
-            </Button>
-            {item.canTake && actions.onTakeover ? (
-              <Button size="sm" disabled={actions.sending} onClick={actions.onTakeover}>
-                {t('wb.question.take')}
-              </Button>
-            ) : null}
-          </div>
-        </>
-      ) : item.open ? (
-        <div className="f12 t3" style={{ marginTop: 12 }}>
-          {t('wb.question.wait_assignee')}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function AiAnswer({ item }: { item: Extract<FlowItemVM, { kind: 'ai' }> }) {
   const t = useT();
@@ -540,12 +433,6 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
   if (item.kind === 'divider')
     return (
       <div className={`wb-divider${item.tone === 'orange' ? ' is-orange' : ''}`}>{item.text}</div>
-    );
-  if (item.kind === 'question')
-    return (
-      <div style={{ marginLeft: 40 }}>
-        <Question item={item} actions={actions} />
-      </div>
     );
   if (item.kind === 'ai') return <AiAnswer item={item} />;
   if (item.kind === 'ai_card')
@@ -805,8 +692,6 @@ export function TicketView(
   const k = p.ticket;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [saveRule, setSaveRule] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
   // a draft belongs to its ticket
   useEffect(() => setText(''), [k.id]);
   const send = (run: () => Promise<void>) => {
@@ -817,19 +702,11 @@ export function TicketView(
       .catch(() => {})
       .finally(() => setSending(false));
   };
-  const answering = k.composer.answering;
-  const rule = k.composer.rule;
-  // each question asks again whether its answer is worth keeping
-  useEffect(() => setSaveRule(false), [answering]);
   const blocked = sending;
   const submit = () => {
     const v = text.trim();
     if (!v || blocked) return;
-    send(() =>
-      answering
-        ? (p.onAnswer?.(answering, v, saveRule && !!rule) ?? Promise.resolve())
-        : (p.onAsk?.(v) ?? Promise.resolve()),
-    );
+    send(() => p.onAsk?.(v) ?? Promise.resolve());
   };
   // the newest round is at the bottom: open each ticket there; an answer grows when it comes in
   const end = useRef<HTMLDivElement>(null);
@@ -912,20 +789,14 @@ export function TicketView(
                     busy: p.busy,
                     onFixer: p.onFixer,
                     onOpenRound: p.onOpenRound,
-                    onAnswer: p.onAnswer,
                     onDecide: p.onDecide,
                     onWithdraw: p.onWithdraw,
-                    saveRule: saveRule && !!rule,
                     onPlatformConfirm: p.onPlatformConfirm,
                     onTakeover: p.onTakeover,
                     takeover: p.takeover,
                     second: p.second,
                     sending,
                     send,
-                    prefill: (v) => {
-                      setText(v);
-                      input.current?.focus();
-                    },
                   }}
                 />
               ))}
@@ -934,29 +805,6 @@ export function TicketView(
             </div>
           </ScrollArea>
           <div className="wb-composer">
-            {answering && rule ? (
-              <div className="row g8 wb-keep">
-                <Checkbox
-                  on={saveRule}
-                  onChange={setSaveRule}
-                  label={
-                    text.trim()
-                      ? t('wb.question.save_rule', {
-                          project: rule.project,
-                          rule: t('question.rule_text', {
-                            question: rule.question,
-                            answer: text.trim(),
-                          }),
-                        })
-                      : t('wb.question.save_rule_empty', { project: rule.project })
-                  }
-                />
-                <span className="grow" />
-                <span className="f12 t3 wb-keep-note">
-                  {t(saveRule ? 'wb.question.save_rule_on' : 'wb.question.save_rule_off')}
-                </span>
-              </div>
-            ) : null}
             <div className="row g10 wb-composer-box">
               <span className="row g6 wb-composer-tag">
                 <span>
@@ -966,16 +814,11 @@ export function TicketView(
                 <span className="f12 t3 mono">{k.id}</span>
               </span>
               <input
-                ref={input}
                 className="f14 grow wb-composer-input"
                 value={text}
                 maxLength={2000}
                 placeholder={t(
-                  answering
-                    ? 'wb.ai.placeholder_answer'
-                    : k.composer.running
-                      ? 'wb.ai.placeholder_steer'
-                      : 'wb.ai.placeholder',
+                  k.composer.running ? 'wb.ai.placeholder_steer' : 'wb.ai.placeholder',
                 )}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
@@ -988,7 +831,7 @@ export function TicketView(
               <button
                 type="button"
                 className="wb-send"
-                aria-label={t(answering ? 'wb.ai.send_answer' : 'wb.ai.send')}
+                aria-label={t('wb.ai.send')}
                 disabled={blocked || !text.trim()}
                 onClick={submit}
               >

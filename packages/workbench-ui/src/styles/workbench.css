@@ -687,41 +687,6 @@
   padding: 0;
   cursor: pointer;
 }
-
-/* —— Bot 提问与本单 AI —— */
-.wb-question {
-  padding: 16px 18px;
-  border-radius: 20px;
-}
-.wb-question.is-open {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--orange) 55%, transparent),
-    0 14px 30px -18px color-mix(in srgb, var(--orange) 60%, transparent);
-}
-.wb-question-body {
-  margin-top: 8px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-}
-.wb-question-shots {
-  margin-top: 10px;
-  align-items: flex-start;
-}
-.wb-question-shot {
-  width: 180px;
-  height: 100px;
-  flex: none;
-  cursor: pointer;
-}
-.wb-question-shot:disabled {
-  cursor: default;
-}
-.wb-question-tried {
-  white-space: pre-line;
-  flex: 1;
-  min-width: 160px;
-  line-height: 1.6;
-}
 .wb-ack {
   padding: 9px 14px;
   border-radius: 14px;
@@ -732,40 +697,6 @@
 }
 .wb-ack .cc-tag {
   flex: none;
-}
-.wb-keep {
-  padding: 4px 6px 8px;
-}
-.wb-keep .rv-check {
-  min-width: 0;
-}
-.wb-keep .rv-check .t2 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wb-keep .cc-checkbox,
-.wb-keep-note {
-  flex: none;
-}
-.wb-qr {
-  display: inline-flex;
-  align-items: center;
-  height: var(--ctl-sm);
-  padding: 0 14px;
-  border-radius: 16px;
-  background: var(--glass-2);
-  border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent);
-  color: var(--ink-blue);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.wb-qr:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .wb-aiav {
   width: 30px;
@@ -1108,11 +1039,6 @@
   min-height: var(--ctl-md);
   padding-top: 6px;
   padding-bottom: 6px;
-}
-.wb-question-exits {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hair);
 }
 .wb-next-btn {
   width: 100%;

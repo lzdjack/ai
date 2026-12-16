@@ -105,15 +105,14 @@ export type Signal =
   /**
    * An executor or a person finished a node run. `interrupted`: the run died while an external
    * side effect was in flight (06 §3.6 item 5) — the run fails and the flow waits for a person to
-   * retry or send it back, instead of routing automatically. `asked`: an AI node stopped with a
-   * question for people; it fails and the flow waits for the answer the same way. `retryable`: it
+   * retry or send it back, instead of routing automatically. `retryable`: it
    * failed because it could not be run, not because of what it found; `workspaceLost`: what earlier
    * steps left in the workspace is gone.
    */
   | {
       type: 'node_finished';
       nodeRunId: string;
-      outcome: 'done' | 'failed' | 'interrupted' | 'asked';
+      outcome: 'done' | 'failed' | 'interrupted';
       retryable?: boolean;
       workspaceLost?: boolean;
     }
@@ -149,10 +148,6 @@ export type Command =
   | { type: 'finish_flow'; status: 'done' | 'failed' | 'cancelled' };
 
 export const INTERRUPTED = 'interrupted';
-/** the error of a node run that ended with a question for people */
-export const ASKED = 'asked';
-/** a person decides what happens after these, not on_fail or the flow's end */
-const WAITS_FOR_PEOPLE = new Set([INTERRUPTED, ASKED]);
 
 const ACTIVE = new Set(['running', 'waiting_human']);
 export const isActive = (r: { status: string }) => ACTIVE.has(r.status);
@@ -281,13 +276,8 @@ function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished'
   if (!run || !isActive(run)) return [];
   const node = flow.plan.nodes.find((n) => n.key === run.nodeKey)!;
   const close: Extract<Command, { type: 'close_node' }> =
-    s.outcome === 'interrupted' || s.outcome === 'asked'
-      ? {
-          type: 'close_node',
-          nodeRunId: run.id,
-          status: 'failed',
-          error: s.outcome === 'asked' ? ASKED : INTERRUPTED,
-        }
+    s.outcome === 'interrupted'
+      ? { type: 'close_node', nodeRunId: run.id, status: 'failed', error: INTERRUPTED }
       : { type: 'close_node', nodeRunId: run.id, status: s.outcome };
   const cmds: Command[] = [close];
 
@@ -296,8 +286,8 @@ function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished'
     .filter((r) => r.nodeKey === run.nodeKey && r.attemptNo === run.attemptNo)
     .map((r) => (r.id === run.id ? { ...r, status: close.status, error: close.error } : r));
   if (siblings.some(isActive)) return cmds;
-  // a person decides what happens after an interruption or a question, even if the other repos succeeded
-  if (siblings.some((r) => WAITS_FOR_PEOPLE.has(r.error ?? ''))) return cmds;
+  // a person decides what happens after an interruption, even if the other repos succeeded
+  if (siblings.some((r) => r.error === INTERRUPTED)) return cmds;
 
   const ok = siblings.filter((r) => r.status === 'done').length;
   const succeeded = ok === siblings.length || (node.join === 'allow_partial_continue' && ok > 0);

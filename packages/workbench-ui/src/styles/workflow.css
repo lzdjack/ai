@@ -1,6 +1,6 @@
 /* 设置 → 项目 → 流程模板 (P8c; design PC-设置-项目-流程模板, 01 §12.6).
    Values from scripts/gen-audit-gaps.py build_project_workflow: .fc / .wnd / .fh / .ftb / .fplus /
-   .fpn / .fadd / .fai / .fctl / .wfm. The canvas library only brings its base layout rules. */
+   .fpn / .fadd / .fai / .fctl. The canvas library only brings its base layout rules. */
 @import '@xyflow/react/dist/base.css';
 
 .wf-page {
@@ -398,18 +398,6 @@ html.dark .wf-node {
 .wf-title-input:focus {
   box-shadow: 0 0 0 2px var(--focus-halo);
 }
-.wfm {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--fill);
-  color: var(--text-2);
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 .wf-well {
   padding: 10px 12px;
   border-radius: 12px;
@@ -479,13 +467,4 @@ html.dark .wf-node {
 }
 .wf-side .cc-seg > * {
   flex: 1;
-}
-.wf-ms {
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
 }

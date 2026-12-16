@@ -161,7 +161,6 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             branch: f.branch,
             material: f.material,
             ...(before ? { continue_from: before.key } : {}),
-            milestones: n.config.milestones ?? [],
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
             ...(tools.includes('edit_code') ? {} : { read_only: true }),

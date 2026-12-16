@@ -2445,7 +2445,6 @@ describe('我来接手（M1b）', () => {
     status: string;
     current_round: number;
     mobile_l2_approve: boolean;
-    questions: { status: string }[];
     rounds: {
       status: string;
       cause: string;
@@ -2891,13 +2890,13 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
   const take = takeStep;
   const write = async (
     s: StepAssignment,
-    o: { error?: string; retryable?: boolean; output?: Record<string, unknown>; asked?: true } = {},
+    o: { error?: string; retryable?: boolean; output?: Record<string, unknown> } = {},
   ) => {
     const r = await rpc(server, runnerAuth, 'completeRoundStep', {
       work_item_id: s.work_item_id,
       lease_token: s.lease_token,
       fence: s.fence,
-      outcome: o.error ? 'failed' : o.asked ? 'asked' : 'done',
+      outcome: o.error ? 'failed' : 'done',
       output: o.output ?? {},
       ...(o.error ? { error: o.error } : {}),
       ...(o.retryable ? { retryable: true } : {}),

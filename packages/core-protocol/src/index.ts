@@ -5,7 +5,6 @@ export * from './api-accounts.ts';
 export * from './api-admin.ts';
 export * from './api-sso.ts';
 export * from './api-encryption.ts';
-export * from './api-questions.ts';
 export * from './api-attachments.ts';
 export * from './api-delivery.ts';
 export * from './api-rollback.ts';

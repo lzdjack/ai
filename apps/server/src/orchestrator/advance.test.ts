@@ -1,7 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
-  ASKED,
   INTERRUPTED,
   type RepoSpec,
   PLAN_SCHEMA_VERSION,
@@ -103,7 +102,6 @@ const stepArb = fc.oneof(
         'done' as const,
         'failed' as const,
         'interrupted' as const,
-        'asked' as const,
       ),
       retryable: fc.boolean(),
       workspaceLost: fc.boolean(),
@@ -238,11 +236,8 @@ describe('advance() 推进函数', () => {
           for (const c of commands)
             if (c.type === 'open_node' && plan.nodes.find((x) => x.key === c.nodeKey)?.skip)
               expect(!!c.skip || routedTo === c.nodeKey || !!autoRetry).toBe(true);
-          // an interruption or a question never routes on by itself: a person decides
-          if (
-            signal.type === 'node_finished' &&
-            (signal.outcome === 'interrupted' || signal.outcome === 'asked')
-          )
+          // an interruption never routes on by itself: a person decides
+          if (signal.type === 'node_finished' && signal.outcome === 'interrupted')
             expect(commands.filter((c) => c.type !== 'close_node')).toEqual([]);
           // never stuck: a running, started flow has an active run, or waits for a person after a
           // takeover, an interruption or a failed hold_on_fail node
@@ -254,9 +249,7 @@ describe('advance() 推进函数', () => {
             active.length === 0 &&
             !onHold
           )
-            expect(
-              flow.nodeRuns.some((r) => r.error === INTERRUPTED || r.error === ASKED || held(r)),
-            ).toBe(true);
+            expect(flow.nodeRuns.some((r) => r.error === INTERRUPTED || held(r))).toBe(true);
           // a failed hold_on_fail node never ends the flow
           if (
             signal.type === 'node_finished' &&
@@ -415,38 +408,6 @@ describe('advance() 推进函数', () => {
     ]);
   });
 
-  it('Bot 提问：这一步关掉、流程停住不按 on_fail 走，回答后回到这一步开第 2 次', () => {
-    const plan: Plan = {
-      plan_schema_version: PLAN_SCHEMA_VERSION,
-      nodes: [
-        { key: 'prepare', kind: 'auto' },
-        { key: 'fix', kind: 'auto', on_fail: { rework_to: 'prepare', max_returns: 2 } },
-        { key: 'replay', kind: 'auto' },
-      ],
-    };
-    let n = 0;
-    const nextId = () => `r${++n}`;
-    let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
-    flow = apply(flow, advance(flow, { type: 'start' }), nextId);
-    flow = apply(
-      flow,
-      advance(flow, { type: 'node_finished', nodeRunId: 'r1', outcome: 'done' }),
-      nextId,
-    );
-    const asked = advance(flow, { type: 'node_finished', nodeRunId: 'r2', outcome: 'asked' });
-    expect(asked).toEqual([
-      { type: 'close_node', nodeRunId: 'r2', status: 'failed', error: ASKED },
-    ]);
-    flow = apply(flow, asked, nextId);
-    expect(flow.status).toBe('running');
-    expect(flow.nodeRuns.filter(isActive)).toEqual([]);
-    // the answer sends the flow back to the asking step
-    flow = apply(flow, advance(flow, { type: 'rework', toNodeKey: 'fix' }), nextId);
-    expect(flow.nodeRuns.filter(isActive).map((r) => [r.nodeKey, r.attemptNo])).toEqual([
-      ['fix', 2],
-    ]);
-  });
-
   describe('没能执行的步骤自动重跑（06 §5.8）', () => {
     const roundPlan = (autoRetry: number | undefined, kinds = DEFAULT_KINDS): Plan => ({
       plan_schema_version: PLAN_SCHEMA_VERSION,
@@ -477,7 +438,7 @@ describe('advance() 推进函数', () => {
         return r ? [r.nodeKey, r.attemptNo, r.autoRetryNo] : null;
       };
       const finish = (
-        outcome: 'done' | 'failed' | 'asked' | 'interrupted',
+        outcome: 'done' | 'failed' | 'interrupted',
         {
           rejected = false,
           ...o
@@ -505,12 +466,11 @@ describe('advance() 推进函数', () => {
       expect(w.finish('done')).toEqual(['verify2', 1, 0]);
     });
 
-    it('次数 0、没有这一项的旧计划、结论不通过、提问、中断都直接停', () => {
+    it('次数 0、没有这一项的旧计划、结论不通过、中断都直接停', () => {
       for (const n of [0, undefined])
         expect(walk(roundPlan(n)).finish('failed', { retryable: true })).toBeNull();
       expect(walk(roundPlan(3)).finish('failed')).toBeNull();
-      for (const outcome of ['asked', 'interrupted'] as const)
-        expect(walk(roundPlan(3)).finish(outcome, { retryable: true })).toBeNull();
+      expect(walk(roundPlan(3)).finish('interrupted', { retryable: true })).toBeNull();
     });
 
     it('验证发现代码目录没了：回到第一个会跑的 AI 步，验证那一步沿用已用掉的次数', () => {

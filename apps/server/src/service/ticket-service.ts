@@ -11,7 +11,6 @@
 //           review and starts the next round on the same fix/ branch, the comment handed to the bot
 import crypto from 'node:crypto';
 import {
-  type AnswerQuestionRequest,
   type CompleteTicketRequest,
   type RetryRoundRequest,
   AI_TASK_AI_STEPS,
@@ -57,7 +56,6 @@ import {
 } from '../db/client.ts';
 import {
   acceptanceChecks,
-  botQuestions,
   connectors,
   envAccounts,
   environments,
@@ -78,7 +76,7 @@ import {
   verifyRuns,
 } from '../db/schema/index.ts';
 import { insertRow, redact, updateRow } from '../db/write.ts';
-import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
+import { retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { botAccounts } from './env-account-service.ts';
@@ -91,20 +89,13 @@ import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
 import { aiStepConfig, autoRetryLimit } from './ai-settings-service.ts';
 import { routeStepConfig } from './engine-route-service.ts';
-import {
-  cancelOpenQuestions,
-  questionOf,
-  questionsOf,
-  recordQuestion,
-  ticketsAsking,
-} from './bot-question-service.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
-import { roundSkills, saveAnswerRule } from './skill-service.ts';
+import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
 import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
@@ -632,7 +623,6 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
       await pgOrchestrator.signal(tx, ctx, r.flowInstanceId, { type: 'cancel' });
     await updateRow(tx, ctx, rounds, r.id, { status: 'stopped' } as never);
   }
-  await cancelOpenQuestions(tx, ctx, t.id);
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: 'cancelled',
@@ -929,10 +919,6 @@ export function listTickets(db: Db, userId: string, ws: string) {
         tx,
         rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
       );
-      const asking = await ticketsAsking(
-        tx,
-        rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
-      );
       // the task doing the round's AI step asks its owner (06 §16.2 D6)
       const tasks = await roundTasks(
         tx,
@@ -947,8 +933,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
             : (r.reporter ?? null),
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
-          question_open:
-            asking.has(r.t.id) || (!!r.flowId && tasks.get(r.flowId)?.state === 'asking'),
+          question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
@@ -1098,24 +1083,16 @@ export function ticketDetail(
             const last = runs
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
-            // a round's AI step is done by a task (06 §16.2 D6): its progress is the task's steps
-            const byTask = n.node_kind === 'ai_agent' && flow?.kind === 'round';
-            const milestones = byTask
-              ? AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`))
-              : ((n.config?.milestones as string[] | undefined) ?? []);
-            const at = byTask && last?.status === 'running' ? roundTask?.step : undefined;
+            // an AI step is done by a task (06 §16.2 D6): its progress is the task's steps
+            const at = last?.status === 'running' ? roundTask?.step : undefined;
             return {
               key: n.key,
               title: n.title ?? null,
               status: last?.status ?? 'pending',
-              ...(milestones.length
+              ...(n.node_kind === 'ai_agent'
                 ? {
-                    milestones,
-                    milestone: byTask
-                      ? at
-                        ? tr(`aic.task.step.${at}`)
-                        : null
-                      : (last?.milestone ?? null),
+                    milestones: AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`)),
+                    milestone: at ? tr(`aic.task.step.${at}`) : null,
                   }
                 : {}),
             };
@@ -1173,7 +1150,6 @@ export function ticketDetail(
         source: sourceOf(t),
         missing_fixer: missing.has(id),
         assignees,
-        questions: await questionsOf(tx, id),
         completion:
           t.status === 'approved'
             ? {
@@ -1612,7 +1588,7 @@ export async function roundStepFinished(
   ctx: ActorCtx,
   flowId: string,
   nodeRunId: string,
-  outcome: 'done' | 'failed' | 'asked',
+  outcome: 'done' | 'failed',
   /**
    * retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8); attestation: the
    * executor's signature of the result, kept with a replay verdict
@@ -1624,14 +1600,6 @@ export async function roundStepFinished(
   if (!round || round.status !== 'fixing') return;
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
   if (outcome === 'done') await keepAtlasKeys(tx, flowId, run?.structuredOutput);
-  const q = outcome === 'asked' && run ? questionOf(run.structuredOutput) : null;
-  if (q) {
-    const row = await recordQuestion(tx, ctx, round, run!, q);
-    return needsHelp(tx, ctx, round, q.title, {
-      questionKey: `bot_question:${row.id}`,
-      body: q.why,
-    });
-  }
   if (outcome !== 'done') {
     const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
     if (reason.startsWith(WEAKENED_TESTS)) await raiseToHighRisk(tx, ctx, round.id);
@@ -1697,8 +1665,6 @@ async function needsHelp(
   notice: {
     /** what the notice says below its title, when not the reason itself */
     body?: string;
-    /** a question: one notice per question (a round may ask more than once) */
-    questionKey?: string;
   } = {},
 ) {
   await updateRow(tx, ctx, rounds, round.id, { status: 'needs_help', helpReason: reason } as never);
@@ -1714,12 +1680,10 @@ async function needsHelp(
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
     await notify(tx, ctx, a.userId, {
       eventType: 'round_needs_help',
-      dedupeKey: notice.questionKey ?? `round_needs_help:${round.id}`,
+      dedupeKey: `round_needs_help:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: notice.questionKey
-        ? tr('notify.bot_question.title', { no: ticketNo(t.seqNo), title: reason })
-        : tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
+      title: tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
       body: notice.body ?? reason,
       // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
       severity: t.priority === 'P1' ? 'critical' : 'normal',
@@ -1727,81 +1691,10 @@ async function needsHelp(
 }
 
 /**
- * An assignee answers the Bot's open question (01 §3.4, 06 §5.6): the round and the ticket go back to
- * fixing and the flow goes back to where its AI work starts (retryAt: the executor dropped the
- * workspace when the step asked); the next attempt of the step that asked reads the answer.
- */
-export function answerQuestion(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  questionId: string,
-  req: AnswerQuestionRequest,
-): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [q] = await tx
-      .select()
-      .from(botQuestions)
-      .where(and(eq(botQuestions.id, questionId), eq(botQuestions.ticketId, ticketId)));
-    if (!q) throw new ApiFailure(404, 'question.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'question.not_assignee');
-    if (q.status !== 'open') throw new ApiFailure(409, 'question.closed');
-    const answer = req.answer.trim();
-    if (!answer) throw new ApiFailure(400, 'question.answer_required');
-    const [round] = await tx.select().from(rounds).where(eq(rounds.id, q.roundId));
-    if (
-      !round?.flowInstanceId ||
-      round.status !== 'needs_help' ||
-      t.status !== 'needs_help' ||
-      round.executorType === 'human'
-    )
-      throw new ApiFailure(409, 'question.closed');
-    await updateRow(tx, ctx, botQuestions, q.id, {
-      status: 'answered',
-      answer,
-      answeredBy: userId,
-      answeredAt: new Date(),
-    } as never);
-    if (req.save_rule) await saveAnswerRule(tx, ctx, t, { ...q, answer });
-    await updateRow(tx, ctx, rounds, round.id, { status: 'fixing', helpReason: null } as never);
-    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
-    const [flow] = await tx
-      .select()
-      .from(flowInstances)
-      .where(eq(flowInstances.id, round.flowInstanceId));
-    const asked = (flow!.plan as Plan).nodes.find((n) => n.key === q.nodeKey)!;
-    await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
-      type: 'rework',
-      toNodeKey: retryAt(flow!.plan as Plan, asked, true).key,
-    });
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: fresh.id,
-      op: 'upsert',
-      rev: fresh.rev,
-      projectId: fresh.projectId,
-      row: ticketSummary(fresh),
-    });
-  }).then(() => ticketDetail(db, userId, ws, ticketId));
-}
-
-/**
- * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中, 01 PC-执行日志报错): a round that stopped without a
- * question goes back to fixing in place, to where retryAt starts the step that failed (it holds the
+ * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中, 01 PC-执行日志报错): a round that stopped goes back to fixing in place, to where retryAt starts the step that failed (it holds the
  * flow: hold_on_fail) or, when none did (facts or gate after the replay), its last AI step: the
  * executor drops the workspace once its steps stop, and the fix branch is only pushed after the
- * replay. The branch and the MR are kept. The note goes like an answer to the AI step that stopped, or
+ * replay. The branch and the MR are kept. The note goes with the material of the AI step that stopped, or
  * the last one.
  */
 export function retryRound(
@@ -1843,11 +1736,6 @@ export async function retryIn(
     throw new ApiFailure(409, 'ticket.retry_not_stuck');
   // the Bot does not go on with what a person works on; 放弃接手 gives it back
   if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
-  const [open] = await tx
-    .select({ id: botQuestions.id })
-    .from(botQuestions)
-    .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
-  if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
   const [flow] = await tx
     .select()
     .from(flowInstances)
@@ -1863,9 +1751,7 @@ export async function retryIn(
   const plan = flow.plan as Plan;
   const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
   const failed =
-    last?.status === 'failed' && last.errorRaw !== ASKED
-      ? plan.nodes.find((n) => n.key === last.nodeKey)
-      : undefined;
+    last?.status === 'failed' ? plan.nodes.find((n) => n.key === last.nodeKey) : undefined;
   const from = failed ?? lastAi;
   if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
   // a check only judges what the AI steps left: what is run again is their work

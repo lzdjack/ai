@@ -62,7 +62,6 @@ import type {
   RoundRecord,
   SelfDeliveryRequest,
   SetReviewMark,
-  AnswerQuestionRequest,
   RetryRoundRequest,
   SourceRecallRequest,
   MarkFindingRequest,
@@ -828,9 +827,6 @@ export function ticketCalls(ws: string) {
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
     review: (id: string, body: ReviewRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
-    /** an assignee answers the Bot's open question; the step it came from runs again */
-    answer: (id: string, questionId: string, body: AnswerQuestionRequest) =>
-      call<TicketDetail>('POST', `${w}/tickets/${id}/questions/${questionId}/answer`, body),
     /** 修复完成: closes an approved ticket; confirm_unfinished after the not-live reminder */
     complete: (id: string, body: { confirm_unfinished?: boolean }) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/complete`, body),

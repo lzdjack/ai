@@ -86,7 +86,7 @@ export function decisionsOf(
       target: x.id,
     }));
   const asking = tickets
-    .filter((x) => x.is_assignee && x.question_open && x.status === 'needs_help')
+    .filter((x) => x.is_assignee && x.question_open && x.status === 'fixing')
     .map<DecisionVM>((x) => ({
       key: `asking:${x.id}`,
       kind: 'asking',

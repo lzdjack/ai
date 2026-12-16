@@ -82,7 +82,7 @@ export const WorkflowNode = Type.Object(
     ]),
     fanout_mode: Type.Union([Type.Literal('per_ticket'), Type.Literal('per_repo')]),
     /**
-     * By kind — ai_agent: milestones, require_repro, allowed_tools; deterministic_verify: checks,
+     * By kind — ai_agent: require_repro, allowed_tools; deterministic_verify: checks,
      * gate (hard / soft); human_gate: gate (code_review / approval); release_deploy: stage
      * (test / production), retest, merge_main, upgrade_review (`mr` / `code_review`: where a
      * Bot's pure dependency upgrade goes, 04 §5 rule 3; default mr); cr_merge: direction; plugin_step: plugin_id, step_id, arguments.

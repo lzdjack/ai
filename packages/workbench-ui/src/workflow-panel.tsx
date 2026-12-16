@@ -18,7 +18,6 @@ import {
 import {
   CheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   LockIcon,
   ScrollArea,
@@ -142,62 +141,6 @@ function Field(p: { title: string; hint?: string; children: ReactNode }) {
       </div>
       {p.children}
     </div>
-  );
-}
-
-/** Milestones on the progress bar: chips, or one line split by commas while editing. */
-function Milestones(p: { items: string[]; editable: boolean; onChange: (xs: string[]) => void }) {
-  const t = useT();
-  const [text, setText] = useState<string | null>(null);
-  if (text !== null)
-    return (
-      <label className="cc-input cc-input-sm">
-        <input
-          autoFocus
-          value={text}
-          placeholder={t('wfe.p.milestones_ph')}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => {
-            p.onChange(
-              text
-                .split(/[,\uFF0C\u3001]/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            );
-            setText(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-          }}
-        />
-      </label>
-    );
-  return (
-    <button
-      type="button"
-      className="row g6 wf-ms"
-      style={{ flexWrap: 'wrap' }}
-      disabled={!p.editable}
-      onClick={() => setText(p.items.join(t('wfe.p.milestones_sep')))}
-    >
-      {p.items.length ? (
-        p.items.map((m, i) => (
-          <span key={i} className="row g6">
-            <span className="row g4">
-              <span className="wfm">{i + 1}</span>
-              <span className="f12 w6">{m}</span>
-            </span>
-            {i < p.items.length - 1 ? (
-              <span className="t3 row">
-                <ChevronRightIcon width={11} height={11} />
-              </span>
-            ) : null}
-          </span>
-        ))
-      ) : (
-        <span className="f12 t3">{t('wfe.p.milestones_ph')}</span>
-      )}
-    </button>
   );
 }
 
@@ -385,13 +328,6 @@ export function NodePanel(p: {
         const tools = (c.allowed_tools as string[] | undefined) ?? [];
         return (
           <>
-            <Field title={t('wfe.p.milestones')} hint={t('wfe.p.milestones_hint')}>
-              <Milestones
-                items={(c.milestones as string[] | undefined) ?? []}
-                editable={editable}
-                onChange={(xs) => conf({ milestones: xs })}
-              />
-            </Field>
             <SwitchRow
               title={t('wfe.p.repro')}
               sub={t('wfe.p.repro_sub')}

@@ -121,7 +121,7 @@ const IMAGES: Record<string, string> = {
 
 function demoTicket(): TicketDetailVM {
   const t = structuredClone(demo.ticket) as unknown as TicketDetailVM;
-  t.composer = { answering: null, running: false };
+  t.composer = { running: false };
   for (const f of t.flow)
     if (f.kind === 'bot' && f.delivery)
       for (const shot of [f.delivery.before, f.delivery.after])
@@ -474,16 +474,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     if (!selected) return setDetail(null);
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
-  const answer = async (questionId: string, text: string, saveRule: boolean) => {
-    if (!detail) return;
-    setDetail(
-      await calls.answer(detail.id, questionId, {
-        answer: text,
-        ...(saveRule ? { save_rule: true } : {}),
-      }),
-    );
-    void loadList();
-  };
   const complete = async (confirmed: boolean) => {
     if (!detail) return;
     setDetail(await calls.complete(detail.id, confirmed ? { confirm_unfinished: true } : {}));
@@ -659,12 +649,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     const ids = (detail?.rounds ?? [])
       .flatMap((r) => r.delivery?.screenshots ?? [])
       .map((s) => s.evidence_id)
-      .concat(
-        (detail?.questions ?? []).flatMap((q) =>
-          q.evidence.filter((e) => e.available).map((e) => e.id),
-        ),
-        (detail?.rounds ?? []).flatMap((r) => r.review?.attachments.map((a) => a.id) ?? []),
-      )
+      .concat((detail?.rounds ?? []).flatMap((r) => r.review?.attachments.map((a) => a.id) ?? []))
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)
       calls.image(id).then(
@@ -722,8 +707,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       detail.status === 'needs_help' &&
       current?.status === 'needs_help' &&
       current.flow_id &&
-      current.executor === 'bot' &&
-      !detail.questions.some((q) => q.status === 'open')
+      current.executor === 'bot'
         ? retry
         : undefined,
     onTakeover: askTakeover,
@@ -1094,7 +1078,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onReject={() => openReject()}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
-            onAnswer={answer}
             onAsk={topic.ask}
             onDecide={async (id, decision) => {
               try {

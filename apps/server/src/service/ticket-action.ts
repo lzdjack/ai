@@ -4,13 +4,7 @@
 import type { BotInstructWay } from '@cloudcraft/core-protocol';
 import { and, eq } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import {
-  botQuestions,
-  flowInstances,
-  rounds,
-  ticketAssignees,
-  type tickets,
-} from '../db/schema/index.ts';
+import { flowInstances, rounds, ticketAssignees, type tickets } from '../db/schema/index.ts';
 import { addSupplement } from './supplement-service.ts';
 import { retryIn, reviewIn, ticketNo } from './ticket-service.ts';
 
@@ -61,11 +55,6 @@ export async function botWayOf(
   if (t.status === 'fixing' && round.status === 'fixing') return { how: 'supplement', round };
   if (inReview(t, round)) return { how: 'reject', round };
   if (t.status === 'needs_help' && round.status === 'needs_help' && round.flowInstanceId) {
-    const [asked] = await tx
-      .select({ id: botQuestions.id })
-      .from(botQuestions)
-      .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
-    if (asked) return no('question_open');
     const [flow] = await tx
       .select({ status: flowInstances.status })
       .from(flowInstances)

@@ -16,6 +16,7 @@ import {
   TicketAttachment,
   ATTACHMENT_LIMIT,
   SelfDeliveryRequest,
+  RetryRoundRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
   UpdateRepoRequest,
@@ -454,6 +455,15 @@ export function sourceRoutes(
         id,
         req.body as Static<typeof CompleteTicketRequest>,
       );
+    },
+  );
+  // 「补充后让 Bot 重试」(06 §3.1)
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/retry',
+    { schema: { params: Item, body: RetryRoundRequest, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.retryRound(db, user(req), ws, id, req.body as Static<typeof RetryRoundRequest>);
     },
   );
   // 我来接手 (06 §3.1, §5.6)
