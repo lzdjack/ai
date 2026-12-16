@@ -6,7 +6,7 @@
 // The database is reached as cc_app, which cannot bypass RLS.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { databaseUrls, loadConfig } from '@cloudcraft/config';
+import { databaseUrls, llmProxySocket, loadConfig } from '@cloudcraft/config';
 import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
@@ -81,7 +81,7 @@ if (role === 'app' || role === 'all') {
     egress: computerSettings(c).egress,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
-    modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
+    modelProxy: modelProxy(llmProxySocket(c)),
     plugins: pluginSettings(c),
     apps: appSandboxSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
@@ -154,7 +154,7 @@ if (ca && computers.provider) {
   });
 }
 if (role === 'ai-worker' || role === 'all') {
-  const proxy = modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock'));
+  const proxy = modelProxy(llmProxySocket(c));
   const settings = aiWorkerSettings(c);
   // commands to computers go to the cc-app holding the computer's connection (runner-relay)
   relayFrom(db);

@@ -141,9 +141,14 @@ export async function createTask(
           parentTaskId: parent?.id ?? null,
           kind: n.kind ?? 'code',
           repos: rs.map((r) => r.id),
-          // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）；改代码的 AI 节点任务就用这一轮的分支
+          // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）。AI 节点的任务跟着这一轮的分支起名，团队在 GitLab
+          // 上限了分支名（如只许推 fix/*）也推得上去：改代码的就用这一轮的分支，盲写验收检查的加后缀另开一条
           branch: rs.length
-            ? ((n.kind !== 'acceptance' ? n.node?.branch : undefined) ?? taskBranch(id))
+            ? n.node
+              ? n.kind === 'acceptance'
+                ? `${n.node.branch}-acceptance`
+                : n.node.branch
+              : taskBranch(id)
             : null,
           ...(n.node
             ? {

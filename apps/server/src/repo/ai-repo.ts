@@ -65,3 +65,36 @@ export async function assistantUsageSince(tx: Tx, since: string, timezone: strin
      order by day`);
   return r.rows;
 }
+
+/**
+ * What an AI step's task sessions used since the step started (AC6-7a): the model answers summed, the
+ * model of the last one and the Skills it read with read_skill. Through app_ai_step_usage, which reads
+ * the sessions' totals only: the step may be finished by someone else than the sessions' owner.
+ */
+export async function aiStepUsage(tx: Tx, ticketId: string, since: Date) {
+  const r = await tx.execute<{
+    requests: number;
+    failed: number;
+    input: number;
+    output: number;
+    cache_read: number;
+    model: string | null;
+    skills_read: string[];
+  }>(sql`
+    select requests, failed, input::float8 as input, output::float8 as output,
+           cache_read::float8 as cache_read, model, skills_read
+      from app_ai_step_usage(${ticketId}::uuid, ${since.toISOString()}::timestamptz)`);
+  const u = r.rows[0];
+  if (!u?.requests) return null;
+  return {
+    usage: {
+      requests: u.requests,
+      failed: u.failed,
+      input: u.input,
+      output: u.output,
+      cacheRead: u.cache_read,
+    },
+    model: u.model,
+    skillsRead: u.skills_read,
+  };
+}

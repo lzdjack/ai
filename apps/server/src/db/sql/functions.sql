@@ -689,9 +689,45 @@ language sql stable security definer set search_path = public, pg_temp as $$
     where e.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
       and e.record->>'kind' = 'pi.assistant'
       and json_typeof(e.record->'model'->0->'usage') = 'object'
+      -- 工作流 AI 步开的任务会话记在那一步上（app_ai_step_usage），不算 AI 同事的回答
+      and not exists (
+        select 1 from ai_sessions s join ai_tasks t on t.id = s.task_id
+        where s.workspace_id = e.workspace_id and s.durable_session_id = e.durable_session_id
+          and t.workflow_instance_id is not null)
   ) m
   where m.at >= p_since
   group by 1, 2
+$$;
+
+-- 工作流 AI 步的用量（AC6-7a，§2.4「运行情况」、Token 费用插件按单明细）：这张单的任务会话从这一步开始以来的模型回答
+-- 合计，和这一步按需读过的 Skill（read_skill 的参数）。会话只有主人看得见，结束这一步的不一定是主人（执行器
+-- 租约、检查运行器），所以经这里只读合计，读不到说了什么
+drop function if exists app_ai_step_usage(uuid, timestamptz);
+create function app_ai_step_usage(p_ticket uuid, p_since timestamptz)
+returns table (requests int, failed int, input bigint, output bigint, cache_read bigint, model text,
+  skills_read text[])
+language sql stable security definer set search_path = public, pg_temp as $$
+  with m as (
+    select e.record->'model'->0 as message
+    from ai_record_entries e
+    join ai_sessions s on s.workspace_id = e.workspace_id and s.durable_session_id = e.durable_session_id
+    join ai_tasks t on t.id = s.task_id and t.workflow_instance_id is not null
+    where e.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and s.kind = 'task' and s.work_item_id = p_ticket
+      and e.record->>'kind' = 'pi.assistant'
+      and to_timestamp((e.record->'model'->0->>'timestamp')::float8 / 1000) >= p_since
+  )
+  select count(*)::int,
+         (count(*) filter (where m.message->>'stopReason' in ('error', 'aborted')))::int,
+         coalesce(sum((m.message->'usage'->>'input')::bigint), 0)::bigint,
+         coalesce(sum((m.message->'usage'->>'output')::bigint), 0)::bigint,
+         coalesce(sum((m.message->'usage'->>'cacheRead')::bigint), 0)::bigint,
+         (select x.message->>'model' from m x
+           order by (x.message->>'timestamp')::float8 desc limit 1),
+         coalesce((select array_agg(distinct c->'arguments'->>'skill') from m x,
+                     json_array_elements(x.message->'content') c
+                   where c->>'type' = 'toolCall' and c->>'name' = 'read_skill'), '{}')
+  from m
 $$;
 
 -- ---------- 集团 (M3q, 06 §10.1): what a group admin may read across the group's workspaces ----------
@@ -1001,6 +1037,7 @@ revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
+revoke all on function app_ai_step_usage(uuid, timestamptz) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
 revoke all on function app_sso_lookup(text, text) from public;
@@ -1022,6 +1059,7 @@ revoke all on function sys_assign_user_seq(int) from public;
 revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
+grant execute on function app_ai_step_usage(uuid, timestamptz) to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;
@@ -1322,18 +1360,28 @@ begin
   returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level;
 end $$;
 
--- 醒着、没人占着、空闲过了时长的：该休眠了
+-- 醒着、没人占着、空闲过了时长的：该休眠了。任务工作区的任务已经结束（交了、取消了）的不等：它的会话不会再干活，
+-- 占着的槽位马上让给排队的任务（盲写验收检查交了，改代码的任务紧接着就要电脑）；任务重新开始时再叫醒，磁盘还在
 create or replace function sys_computers_idle(p_kind text, p_idle_seconds int)
 returns table (env_id uuid, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
   select e.id, e.provider_ref from ai_environments e
   where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline')
-    and e.last_active_at < now() - make_interval(secs => p_idle_seconds)
-    and not exists (
-      select 1 from ai_env_leases l
-      where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
-        and l.deleted_at is null)
+    and (
+      (e.last_active_at < now() - make_interval(secs => p_idle_seconds)
+        and not exists (
+          select 1 from ai_env_leases l
+          where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
+            and l.deleted_at is null))
+      or (e.kind = 'task'
+        and exists (
+          select 1 from ai_tasks t
+          where t.workspace_id = e.workspace_id and t.env_id = e.id and t.deleted_at is null)
+        and not exists (
+          select 1 from ai_tasks t
+          where t.workspace_id = e.workspace_id and t.env_id = e.id and t.deleted_at is null
+            and t.status = 'active')))
 $$;
 
 -- 有人占着、执行器却这么久没连上（起不来或掉了）的：重新起

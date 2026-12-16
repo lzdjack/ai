@@ -12,7 +12,7 @@ import {
 import { arr, int, obj, opt, str } from '@cloudcraft/durable-session';
 import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
-import { evidences, nodeRuns, rounds, skills } from '../db/schema/index.ts';
+import { evidences, nodeRuns, rounds, skills, skillVersions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { inRead, material } from '../service/assistant-tools.ts';
@@ -279,7 +279,30 @@ async function skillNamed(d: WorkToolDeps, call: AiToolCall, name: string) {
   return skillDetail(d.db, userId, ws, id);
 }
 
-const skill = str({ minLength: 1, maxLength: 120, description: 'its id, or its name' });
+const skill = str({
+  minLength: 1,
+  maxLength: 120,
+  description: 'its id, or its name; in a workflow step, the ref of a Skill in its catalog',
+});
+
+/** 工作流这一步冻结的那一版（目录里的 ref 是版本号）：按需读的就是它，不是现在的草稿 */
+async function frozenVersion(d: WorkToolDeps, call: AiToolCall, ref: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(ref)) return null;
+  return inRead(ctxOf(d, call), async (tx) => {
+    const [v] = await tx
+      .select({
+        id: skillVersions.id,
+        versionNo: skillVersions.versionNo,
+        body: skillVersions.body,
+        summary: skillVersions.summary,
+        name: skills.name,
+      })
+      .from(skillVersions)
+      .innerJoin(skills, eq(skills.id, skillVersions.skillId))
+      .where(and(eq(skillVersions.id, ref), isNull(skillVersions.deletedAt)));
+    return v ?? null;
+  });
+}
 
 const readSkill = (d: WorkToolDeps) =>
   defineAiTool({
@@ -292,6 +315,14 @@ const readSkill = (d: WorkToolDeps) =>
     describe: (a) => a.skill,
     run: (a, call) =>
       refusing(async () => {
+        const v = await frozenVersion(d, call, a.skill.trim());
+        if (v)
+          return {
+            text: data(
+              `skill-version:${v.id}`,
+              `version ${v.versionNo} as this step uses it\nname: ${v.name}\ndescription: ${v.summary}\n\n${maskSecrets(v.body).text}`,
+            ),
+          };
         const s = await skillNamed(d, call, a.skill);
         const now = s.draft ?? { name: s.name, description: s.description, body: s.latest.body };
         const body = maskSecrets(now.body)

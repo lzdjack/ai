@@ -27,7 +27,7 @@ import {
   type TicketSummary,
   CLIENT_HEADER,
 } from '@cloudcraft/core-protocol';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import { botAccounts } from '../src/service/env-account-service.ts';
@@ -582,7 +582,8 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         [created.body.flow_id],
       )
     ).rows[0];
-    expect(blind).toMatchObject({ branch: expect.stringMatching(/^ai\//), status: 'done' });
+    // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
+    expect(blind).toMatchObject({ branch: 'fix/main/M-1-acceptance', status: 'done' });
     expect(blind.payload.brief).toMatchObject({
       writes_acceptance: true,
       repro: '1. 打开 /#/approvals',
@@ -2769,6 +2770,71 @@ describe('我来接手（M1b）', () => {
       ],
     );
     expect((await fixStep()).milestone).toBe(milestones[2]);
+  });
+
+  it('AI 步的用量：任务会话这一步里的模型回答记在这一步上，不算 AI 同事的回答', async () => {
+    const tk = await create('usage of the AI step');
+    await playUntilTask(tk.flow_id);
+    const task = await nodeTask(tk.flow_id);
+    const answer = (id: number, at: number, usage: object) =>
+      su.query(
+        `insert into ai_record_entries (workspace_id, durable_session_id, id, conversation_id, commit_seq, record)
+         select s.workspace_id, s.durable_session_id, $2, 1, $2, $3::json
+           from ai_sessions s where s.id = $1`,
+        [
+          task.session_id,
+          id,
+          JSON.stringify({
+            kind: 'pi.assistant',
+            model: [
+              {
+                role: 'assistant',
+                content: [
+                  { type: 'toolCall', id: `c${id}`, name: 'read_skill', arguments: { skill: 'x' } },
+                ],
+                model: 'task-model',
+                usage,
+                stopReason: 'toolUse',
+                timestamp: at,
+              },
+            ],
+          }),
+        ],
+      );
+    const assistant = async () =>
+      (
+        await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx) =>
+          tx.execute<{ input: string }>(
+            sql`select coalesce(sum(input), 0)::text as input from app_assistant_usage(now() - interval '1 day', 'Asia/Shanghai')`,
+          ),
+        )
+      ).rows[0]!.input;
+    const before = await assistant();
+    // one answer from before the step started (another round) is not this step's
+    await answer(900101, Date.now() - 86_400_000 + 60_000, { input: 7, output: 7, cacheRead: 7 });
+    await answer(900102, Date.now(), { input: 1200, output: 300, cacheRead: 800 });
+    await answer(900103, Date.now(), { input: 1000, output: 100, cacheRead: 0 });
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx, ctx) =>
+      requestCheck(tx, ctx, task.id, {
+        root_cause: '回调域名没加白名单',
+        summary: '代码按配置拦下',
+        verification: '',
+        repro_tests: [],
+        claims: [{ text: '回调域名没加白名单', cites: ['before'] }],
+        diagnosis: { category: 'config', attempts: ['照原单提交：返回 403'] },
+      }),
+    );
+    const out = (
+      await su.query(
+        `select structured_output from node_runs where flow_instance_id = $1 and node_key = 'fix'`,
+        [tk.flow_id],
+      )
+    ).rows[0].structured_output;
+    expect(out).toMatchObject({
+      model: 'task-model',
+      usage: { requests: 2, failed: 0, input: 2200, output: 400, cacheRead: 800 },
+    });
+    expect(await assistant()).toBe(before);
   });
 
   it('取消工单：已领走的步骤写回被拒', async () => {

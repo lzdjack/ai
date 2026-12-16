@@ -3,7 +3,7 @@ import { AI_WORKER_DEFAULTS, type AiWorkerSettings } from '../ai/settings.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Config } from '@cloudcraft/config';
+import { llmProxySocket, type Config } from '@cloudcraft/config';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
@@ -107,7 +107,7 @@ export function appSandboxHosts(c: Config): string[] {
 export const secondReviewSettings = (c: Config): SecondReviewSettings => ({
   model: c.CC_REVIEW_MODEL ?? null,
   timeoutMs: c.CC_REVIEW_TIMEOUT_SECONDS * 1000,
-  proxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
+  proxy: modelProxy(llmProxySocket(c)),
   evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
 });
 

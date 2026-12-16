@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { loadConfig } from '@cloudcraft/config';
+import { llmProxySocket, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
@@ -154,7 +154,7 @@ const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
   'electron',
 ) as unknown as string;
 
-const proxySocket = path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock');
+const proxySocket = llmProxySocket(c);
 const proxyUp = () =>
   new Promise<boolean>((resolve) => {
     const req = http.request({ socketPath: proxySocket, path: '/info', timeout: 1000 }, (res) => {

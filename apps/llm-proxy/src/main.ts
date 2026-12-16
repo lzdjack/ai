@@ -1,6 +1,6 @@
 // Model proxy process: `pnpm llm-proxy`. The only process that reads the model API key.
-import { loadConfig } from '@cloudcraft/config';
-import { controlSocketPath, proxyKeyPath, startLlmProxy } from './control.ts';
+import { llmProxySocket, loadConfig } from '@cloudcraft/config';
+import { proxyKeyPath, startLlmProxy } from './control.ts';
 
 const c = loadConfig();
 const upstream =
@@ -16,7 +16,7 @@ if (!upstream)
   console.warn(
     '[llm-proxy] CC_LLM_BASE_URL / CC_LLM_MODEL / CC_LLM_API_KEY are not set: only workspaces with their own model can run',
   );
-const controlSocket = controlSocketPath(c.CC_DATA_DIR);
+const controlSocket = llmProxySocket(c);
 const p = await startLlmProxy({
   upstream,
   keyFile: proxyKeyPath(c.CC_DATA_DIR),

@@ -1,0 +1,263 @@
+// 演练用的假模型（AC6-7a，02「AC6-7 拆成四步」）：说 OpenAI chat completions 协议（流式），经模型代理接进来，
+// 和真实模型走同一条路：任务会话照常开电脑、检出仓库、推送、请求检查，只是每一步做什么由这里按题库照本宣科。
+// 不看模型自己的判断，只证明链路通：
+//   - 盲写验收检查的任务：把题目的隐藏测试写进 <仓库>/src/__acceptance__/、提交推送、交验收检查；
+//   - 改代码的任务：打上题目的参考修复、提交推送、请求检查；之前请求过（打回、机审没过退回）就补一个提交再请求；
+//   - 自动审查：一律放行；认不出的请求：答一句话收尾。
+// 状态不存在这里：每次都从对话里数「最后一条用户消息之后做成了几步」，服务端重启、换进程接着跑都一样。
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import type { Config } from '@cloudcraft/config';
+import { startLlmProxy } from '@cloudcraft/llm-proxy';
+import { BUGS_DIR, drillTexts, type Bug } from '../fixtures/lib.ts';
+
+type Msg = {
+  role: string;
+  content?: string | { type: string; text?: string }[] | null;
+  tool_calls?: { function: { name: string } }[];
+};
+type Step = { tool: string; args: Record<string, unknown> } | { text: string };
+
+const textOf = (m: Msg) =>
+  typeof m.content === 'string'
+    ? m.content
+    : (m.content ?? []).map((p) => (p.type === 'text' ? (p.text ?? '') : '')).join('');
+const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/** 盲写的测试放哪：和隐藏测试同一层，相对引用照样对 */
+const acceptancePath = (bug: Bug) => `src/__acceptance__/${bug.id}.test.ts`;
+
+/** 失败时一定会打出来的一句：测试的 describe 名 */
+function expectedFailure(bug: Bug, test: string): string {
+  return /describe\(\s*['"`]([^'"`]+)['"`]/.exec(test)?.[1] ?? bug.id;
+}
+
+function blindSteps(bug: Bug): Step[] {
+  const test = fs.readFileSync(path.join(BUGS_DIR, bug.verify.unit), 'utf8');
+  const file = `${bug.runIn}/${acceptancePath(bug)}`;
+  return [
+    { tool: 'computer_write_file', args: { path: file, content: test } },
+    {
+      tool: 'computer_run',
+      args: {
+        command: `cd ${sh(bug.runIn)} && git add ${sh(acceptancePath(bug))} && git commit -qm ${sh(`验收检查：${bug.title}`)} && git push -q 2>&1`,
+        wait_seconds: 120,
+      },
+    },
+    {
+      tool: 'submit_acceptance_check',
+      args: { tests: [file], expected_failure: expectedFailure(bug, test) },
+    },
+    { text: `演练：交了 ${bug.id} 的验收检查。` },
+  ];
+}
+
+function fixSteps(bug: Bug, again: boolean): Step[] {
+  const patches = [...bug.patches('fix')];
+  const commit = (msg: string, extra = '') =>
+    patches
+      .map(
+        ([repo]) =>
+          `(cd ${sh(repo)}${extra ? ` && ${extra}` : ''} && git add -A && git commit -q --allow-empty -m ${sh(msg)} && git push -q 2>&1)`,
+      )
+      .join(' && ');
+  const texts = drillTexts(bug);
+  const check: Step = {
+    tool: 'request_check',
+    args: {
+      ...texts,
+      repro_tests: [],
+      claims: [
+        { text: texts.root_cause, cites: ['before', 'after', 'reversed'] },
+        { text: '演练：原有测试照样通过', cites: ['tests'] },
+      ],
+    },
+  };
+  // 打回、退回再做：参考修复已经在分支上，补一个提交说明照意见看过了
+  if (again)
+    return [
+      {
+        tool: 'computer_run',
+        args: { command: commit('演练：按意见再看了一遍'), wait_seconds: 120 },
+      },
+      check,
+      { text: '演练：按意见补了一个提交，请求检查了。' },
+    ];
+  return [
+    ...patches.map(([repo, f]): Step => ({
+      tool: 'computer_write_file',
+      args: { path: `${repo}/.cc-drill.patch`, content: fs.readFileSync(f, 'utf8') },
+    })),
+    {
+      tool: 'computer_run',
+      args: {
+        command: commit(`修复：${bug.title}`, 'git apply .cc-drill.patch && rm .cc-drill.patch'),
+        wait_seconds: 120,
+      },
+    },
+    check,
+    { text: `演练：打上了 ${bug.id} 的参考修复，请求检查了。` },
+  ];
+}
+
+/** 这一次该怎么答 */
+export function drillAnswer(bugs: Bug[], messages: Msg[]): Step {
+  const system = messages.filter((m) => m.role === 'system' || m.role === 'developer').map(textOf);
+  if (system.some((s) => s.startsWith('You check one action')))
+    return { text: JSON.stringify({ allow: true, reason: '演练：放行' }) };
+  const said = messages
+    .filter((m) => m.role === 'user')
+    .map(textOf)
+    .join('\n');
+  // 长的题目先比，免得一个题目是另一个的前缀
+  const bug = [...bugs]
+    .sort((a, b) => b.title.length - a.title.length)
+    .find((b) => said.includes(b.title));
+  if (!bug) return { text: '演练：这里没有我能做的。' };
+  const last = messages.findLastIndex((m) => m.role === 'user');
+  // 这一轮做成了几步：电脑在排队、掉线的那步再做一次；别的没做成就收尾，演练看得出卡在哪
+  let done = 0;
+  for (const m of messages.slice(last + 1)) {
+    if (m.role !== 'tool') continue;
+    const t = textOf(m);
+    if (/computer\.(busy|offline)/.test(t)) continue;
+    if (/(^|\n)Not done|Exit code [1-9]/.test(t))
+      return { text: `演练：这一步没做成：${t.slice(-300)}` };
+    done++;
+  }
+  const asked = (name: string) =>
+    messages.slice(0, last).some((m) => m.tool_calls?.some((c) => c.function.name === name));
+  const blind = said.includes('acceptance check for the ticket before anyone changes the code');
+  const steps = blind ? blindSteps(bug) : fixSteps(bug, asked('request_check'));
+  return steps[Math.min(done, steps.length - 1)]!;
+}
+
+export interface DrillModel {
+  /** 给模型代理的上游地址（openai-completions） */
+  baseUrl: string;
+  /** 答过几次 */
+  calls: () => number;
+  close: () => Promise<void>;
+}
+
+export async function startDrillModel(bugs: Bug[]): Promise<DrillModel> {
+  let calls = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d: Buffer) => (body += d.toString()));
+    req.on('end', () => {
+      if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
+        res.writeHead(404).end();
+        return;
+      }
+      calls++;
+      const { messages } = JSON.parse(body) as { messages: Msg[] };
+      const step = drillAnswer(bugs, messages);
+      const chunk = (delta: object, finish: string | null = null) =>
+        JSON.stringify({
+          id: `drill-${calls}`,
+          object: 'chat.completion.chunk',
+          model: 'drill',
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        });
+      const usage = JSON.stringify({
+        id: `drill-${calls}`,
+        object: 'chat.completion.chunk',
+        model: 'drill',
+        choices: [],
+        usage: {
+          prompt_tokens: Math.ceil(body.length / 4),
+          completion_tokens: 20,
+          total_tokens: Math.ceil(body.length / 4) + 20,
+        },
+      });
+      const events =
+        'text' in step
+          ? [chunk({ role: 'assistant', content: step.text }), chunk({}, 'stop')]
+          : [
+              chunk({
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: `call_${calls}`,
+                    type: 'function',
+                    function: { name: step.tool, arguments: JSON.stringify(step.args) },
+                  },
+                ],
+              }),
+              chunk({}, 'tool_calls'),
+            ];
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.end([...events, usage, '[DONE]'].map((e) => `data: ${e}\n\n`).join(''));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    calls: () => calls,
+    close: () => new Promise((r) => server.close(() => r())),
+  };
+}
+
+export interface DrillAi {
+  /** 模型代理的控制套接字：交给演练的服务端（harness.ts tasks） */
+  llmProxySocket: string;
+  /** 一句话说 AI 是谁，打在演练开头 */
+  label: string;
+  close: () => Promise<void>;
+}
+
+/**
+ * 演练的 AI：模型代理，上游默认是假模型，model 为真时是 .env 里配的真实模型（跑前先问用户）。
+ * 代理的控制套接字放在 dir 里，演练自己的服务端用它，和开发环境的代理互不相干。
+ */
+export async function startDrillAi(
+  c: Config,
+  o: { bugs: Bug[]; model: boolean; dir: string },
+): Promise<DrillAi> {
+  const drill = o.model ? null : await startDrillModel(o.bugs);
+  const llmProxySocket = path.join(o.dir, 'llm-proxy.sock');
+  const proxy = await startLlmProxy({
+    upstream: drill
+      ? { api: 'openai-completions', baseUrl: drill.baseUrl, apiKey: 'drill', model: 'drill' }
+      : {
+          api: c.CC_LLM_API ?? 'openai-responses',
+          baseUrl: c.CC_LLM_BASE_URL ?? '',
+          apiKey: c.CC_LLM_API_KEY ?? '',
+          model: c.CC_LLM_MODEL ?? '',
+        },
+    port: 0,
+    controlSocket: llmProxySocket,
+  });
+  return {
+    llmProxySocket,
+    label: drill
+      ? '假模型（交题目的隐藏测试当验收检查、打参考修复，不调模型）'
+      : `真实模型 ${proxy.info.model}`,
+    close: async () => {
+      await proxy.close();
+      if (drill) console.log(`  假模型答了 ${drill.calls()} 次`);
+      await drill?.close();
+    },
+  };
+}
+
+/**
+ * 审核通过前确认盲写的验收检查（AC6-6，06 §16.12 第 2 步），和人在结果卡右栏点「确认」一样走接口。
+ * 演练只认它交了：没交就是盲写任务没走通，演练失败。
+ */
+export async function confirmAcceptance(
+  read: (ticketId: string) => Promise<{ id: string; version: number } | undefined>,
+  call: (method: string, p: string, body?: unknown) => Promise<unknown>,
+  ws: string,
+  ticketId: string,
+): Promise<void> {
+  const a = await read(ticketId);
+  if (!a) throw new Error('盲写任务没交验收检查');
+  await call('POST', `${ws}/ai/acceptance-checks/${a.id}/confirm`, { version: a.version });
+  console.log('  确认了盲写的验收检查');
+}

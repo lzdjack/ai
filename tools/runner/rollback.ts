@@ -5,8 +5,8 @@
 //      → 模拟正式站点显示上一版、回读一致
 //   4. 正在发的一次发布：回滚时它做完当前这一步就停，回滚走完，人点重试才继续
 //   5. 插件停用：回滚接口 403，内置发布照常（第 4 步的发布在停用之后走完）
-// 需要 Docker、pnpm dev:up、在跑的模拟服务（pnpm dev 里的 sim）和模型代理（pnpm llm-proxy，演练引擎不调模型，
-// CC_LLM_* 填假值即可）。
+// AI 步是任务会话，接本机假模型（drill-model.ts，打参考修复，不调模型）。需要 Docker、pnpm dev:up、在跑的模拟服务
+// （pnpm dev 里的 sim）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,9 +19,11 @@ import type {
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { ROOT, loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
+import { loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { drillEngineFile, ensurePlugin, setupDemoProject } from './demo-project.ts';
+import { apolloBaseline, ensurePlugin, setupDemoProject } from './demo-project.ts';
+import { DRILL_NAMESPACE } from './drill-db.ts';
+import { confirmAcceptance, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const PLUGIN = 'module-rollback-apollo';
@@ -33,11 +35,17 @@ const bugs = (asked.length === 3 ? asked : ['B001', 'B003', 'B004']).map(
 );
 type Json = Record<string, unknown>;
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-rollback-'));
-  const h = await startHarness(c, { leaseSeconds: 20, integrations: true });
+  const ai = await startDrillAi(c, { bugs, model: false, dir: scratch });
+  const h = await startHarness(c, {
+    leaseSeconds: 20,
+    integrations: true,
+    tasks: { llmProxySocket: ai.llmProxySocket },
+  });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const request = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {
@@ -67,7 +75,11 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: await botToken(simBase),
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
+    const base = await apolloBaseline(simBase, DRILL_NAMESPACE, await botToken(simBase));
+    if (base.length)
+      console.log(`· 模拟 Apollo ${base.join('、')} 对到演练仓主分支（之前的演练发过别的版本）`);
     const envs = (await sim('/__sim/envs')) as Record<string, { url: string }>;
     await call('POST', `${ws}/projects/${project}/environments`, {
       env_code: 'prod',
@@ -125,12 +137,7 @@ await withSim(c, async (simBase) => {
     restoreWorkflow = () => usePreset('standard_frontend');
 
     // 2. executors, two production releases
-    const engineFile = drillEngineFile(bugs[0]!, scratch);
-    h.startExecutor({
-      CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('rollback:try bot'),
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
-    });
+    h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('rollback:try bot') });
     h.startReleaseExecutor({
       CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('rollback:try release', ['release']),
     });
@@ -149,7 +156,6 @@ await withSim(c, async (simBase) => {
       );
     /** A ticket fixed, approved and merged into main, its production release clicked. */
     const toProduction = async (bug: Bug) => {
-      drillEngineFile(bug, scratch);
       const t = await call('POST', `${ws}/projects/${project}/tickets`, {
         title: bug.title,
         body: bug.report.trim(),
@@ -167,6 +173,7 @@ await withSim(c, async (simBase) => {
         20 * 60_000,
       );
       const r1 = (d.rounds as Json[])[0]!;
+      await confirmAcceptance(h.acceptanceOf, call, ws, t.id as string);
       await call('POST', `${ws}/tickets/${t.id}/review`, {
         decision: 'approve',
         round_no: 1,
@@ -323,11 +330,13 @@ await withSim(c, async (simBase) => {
     );
     console.log(`\n${ok.join('\n')}`);
   } catch (e) {
-    console.error(`\n✗ ${(e as Error).message}`);
+    // a failed fetch says only "fetch failed": where, and why (refused, reset), is in the stack and the cause
+    console.error(`\n✗ ${(e as Error).stack}`, (e as Error).cause ?? '');
     process.exitCode = 1;
   } finally {
     await restoreWorkflow?.().catch((e: Error) => console.error(`工作流没换回去：${e.message}`));
     await h.close();
+    await ai.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
