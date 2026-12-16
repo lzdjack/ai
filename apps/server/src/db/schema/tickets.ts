@@ -428,7 +428,8 @@ export const evalCases = projectTable(
     ticketSnapshot: jsonb().notNull(),
     /** DeliveryRepoFacts[] of the round: branch, base_sha, head_sha, files, lines */
     repos: jsonb().notNull(),
-    /** repro tests, whether a browser repro ran, and the host's verdict and fingerprints */
+    /** repro tests, the acceptance check (tests and the commits they are on), whether a browser repro
+     * ran, and the host's verdict and fingerprints */
     repro: jsonb().notNull(),
     /** the reviewer's words for a negative sample (comment, category, where) */
     review: jsonb(),

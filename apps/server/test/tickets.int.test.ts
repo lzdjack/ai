@@ -1169,7 +1169,12 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       },
     });
     const head1 = sha();
-    await playRound(created.body.flow_id as string, round(head1));
+    const ACCEPT = 'demo-web/src/export.acceptance.test.ts';
+    const first = round(head1);
+    await playRound(created.body.flow_id as string, {
+      ...first,
+      fix: { ...first.fix, acceptance: { tests: [ACCEPT], expected_failure: 'not called' } },
+    });
     let d = await waitStatus(id, 'in_review');
     type Round = {
       round_no: number;
@@ -1314,6 +1319,11 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     );
     const frozen = cases.find((x) => x.ticket_id === id)!;
     expect(frozen).toMatchObject({ round_no: 1, reject_cause: 'code_rejected' });
+    // AC6-7b2: its acceptance check is frozen with the commits it sits on, for the replay to check with
+    expect(frozen.repro.acceptance).toEqual({
+      tests: [ACCEPT],
+      heads: { 'demo-web': expect.stringMatching(/^[0-9a-f]{40}$/) },
+    });
     expect(frozen.plan?.nodes.length).toBeGreaterThan(0);
     const replay = replayPlanOf(frozen, {
       repo: (s) => ({ clone_url: `http://sim.test/eval/case-${s.name}.git`, ref: 'main' }),
@@ -1452,6 +1462,17 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     });
     const card2 = (d.rounds as Round[])[1]!.delivery;
     expect(card2.risk_level).toBe('L1');
+    // L1 is approved with its acceptance check confirmed (AC6-6)
+    const [check] = (
+      await su.query('select id, version from acceptance_checks where work_item_id = $1', [id])
+    ).rows as { id: string; version: number }[];
+    expect(
+      (
+        await call('POST', `${ws()}/ai/acceptance-checks/${check!.id}/confirm`, {
+          version: check!.version,
+        })
+      ).status,
+    ).toBe(200);
 
     const ok = await review({
       decision: 'approve',

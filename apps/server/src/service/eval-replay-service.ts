@@ -31,7 +31,13 @@ export interface FrozenCase {
   reject_cause: string | null;
   ticket: FrozenTicket;
   repos: DeliveryRepoFacts[];
-  repro: { tests: string[]; browser: boolean; verdict: unknown };
+  repro: {
+    tests: string[];
+    browser: boolean;
+    /** the round's acceptance check (06 §16.12): its tests (repo/path) on the blind task's commits */
+    acceptance?: { heads: Record<string, string>; tests: string[] } | null;
+    verdict: unknown;
+  };
   /** the reviewer's words of a negative sample: for people reading the report, never for the Bot */
   review: { comment?: string; category?: string | null } | null;
   risk_level: string | null;
