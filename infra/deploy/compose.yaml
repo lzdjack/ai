@@ -24,3 +24,56 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # 服务端：同一份代码按角色分进程（apps/server/src/main.ts 开头），每个角色一个容器。用本机网络：各进程照旧
+  # 只听本机地址，互相经数据目录里的套接字（run/）和本机端口找到对方，对外由前面的反向代理接（06 §16.14）
+  app:
+    <<: &server
+      build:
+        context: .
+        dockerfile: server.Dockerfile
+      image: cloudcraft/server-runtime:24.15.0
+      restart: unless-stopped
+      network_mode: host
+      user: '${CC_UID:?}:${CC_GID:?}'
+      working_dir: /app
+      environment:
+        CC_DATA_DIR: ${CC_DATA_DIR:?}
+        HOME: /tmp
+      volumes:
+        - ../..:/app:ro
+        - ${CC_DATA_DIR:?}:${CC_DATA_DIR:?}
+      depends_on:
+        postgres:
+          condition: service_healthy
+    command: ['node', '--import', 'tsx', 'apps/server/src/main.ts', 'app']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:${CC_APP_PORT:?}/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 60
+  sys:
+    <<: *server
+    command: ['node', '--import', 'tsx', 'apps/server/src/main.ts', 'sys']
+  # AI 会话的工作进程池（06 §16.4）：池子自己按 CC_AI_WORKERS 起子进程；要钥匙的事找 vault，模型请求经模型代理
+  ai:
+    <<: *server
+    command: ['node', '--import', 'tsx', 'apps/server/src/main.ts', 'ai']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_started
+      llm-proxy:
+        condition: service_started
+  vault:
+    <<: *server
+    command: ['node', '--import', 'tsx', 'apps/server/src/main.ts', 'vault']
+  # 模型代理：唯一读模型密钥的进程（06 §1.2）
+  llm-proxy:
+    <<: *server
+    command: ['node', '--import', 'tsx', 'apps/llm-proxy/src/main.ts']

@@ -1,8 +1,10 @@
-// pnpm prod:up：单机部署的数据库与数据目录（docs/06 §16.14「客户自部署：单机」，docs/07 §4.7）。可重复执行。
+// pnpm prod:up：单机部署（docs/06 §16.14「客户自部署：单机」，docs/07 §4.7）。可重复执行，升级也是它：换好代码
+// 再跑一次，构建网页、迁移数据库、按新代码重起服务端。
 // 和 dev:up 的区别：必须明确给 CC_DATA_DIR；不起测试邮箱、不写演示数据和模拟服务的配置；容器随 Docker 开机自动起来。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { GENERATED_SECRETS, databaseUrls, envFilePath, readEnvFile } from '@cloudcraft/config';
 import { ensureCheckerRole, migrateDatabase } from '@cloudcraft/server';
 import {
@@ -17,7 +19,10 @@ import {
 } from '../dev/lib.ts';
 
 const COMPOSE_FILE = path.join(ROOT, 'infra', 'deploy', 'compose.yaml');
-const SUBDIRS = ['pg', 'evidence', 'logs', 'keys'];
+const SUBDIRS = ['pg', 'evidence', 'logs', 'keys', 'run'];
+const SERVER = ['vault', 'llm-proxy', 'app', 'sys', 'ai'];
+// 接口服务直接提供的网页（apps/server/src/main.ts 里的 adminWebDir、desktopWebDir 和插件界面的手机外壳）
+const WEB = ['@cloudcraft/web', '@cloudcraft/desktop', '@cloudcraft/workbench-ui'];
 
 const dir = process.env.CC_DATA_DIR;
 if (!dir || !path.isAbsolute(dir)) {
@@ -41,8 +46,21 @@ const lines: string[] = created
       '',
       ...SMTP_BLOCK,
       '',
+      '# 没有发信服务：不发邮件，成员凭邀请链接设密码加入，忘了密码找管理员要一次性重置链接。填好上面的发信配置后改成 true',
+      'CC_SMTP_ENABLED=false',
+      '',
       '# 只能凭邀请注册（对公网开放前必须是 invite_only）',
       'CC_REGISTER_MODE=invite_only',
+      '',
+      '# 首位管理员：库里还没有账号时用这对邮箱和密码建出来（至少 8 位），由你自己填，登录后先改密码。填好后再跑一次 prod:up',
+      'CC_INIT_ADMIN_EMAIL=',
+      'CC_INIT_ADMIN_PASSWORD=',
+      'CC_INIT_WORKSPACE_NAME=',
+      '',
+      '# 服务端电脑：不在这台机器上开（AI 用接入的执行器）。要开改成 docker，并先装好 gVisor（06 §16.14）',
+      'CC_COMPUTER_PROVIDER=none',
+      '# 部署自带的插件市场：一个市场文件（cloudcraft-market.json 格式）的地址；没有就留空',
+      'CC_PLUGIN_MARKET=',
       '',
       '# 以下由 prod:up 自动生成，数据库初始化后不要再改',
     ]
@@ -68,3 +86,16 @@ await migrateDatabase(databaseUrls(c).migrator).catch((e: Error) =>
   must('数据库迁移', { ok: false, out: e.message }),
 );
 console.log(`✓ 数据库已迁移；数据目录 ${dir}（证据存储在 evidence/）`);
+
+const build = spawnSync('pnpm', [...WEB.flatMap((w) => ['--filter', w]), 'build'], {
+  cwd: ROOT,
+  encoding: 'utf8',
+});
+must('构建网页', { ok: build.status === 0, out: `${build.stdout}${build.stderr}` });
+must(
+  '启动服务端',
+  compose(c, ['up', '-d', '--wait', '--force-recreate', '--no-build', ...SERVER], COMPOSE_FILE),
+);
+console.log(
+  `✓ 服务端已启动（${SERVER.join('、')}），接口服务在 http://127.0.0.1:${c.CC_APP_PORT}，随 Docker 开机自动起来`,
+);

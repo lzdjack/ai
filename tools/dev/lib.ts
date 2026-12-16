@@ -152,7 +152,12 @@ export function composeEnv(c: Config): NodeJS.ProcessEnv {
   const picked = Object.fromEntries(
     keys.flatMap((k) => (c[k] === undefined ? [] : [[k, String(c[k])]])),
   );
-  return { PATH: process.env.PATH, HOME: process.env.HOME, ...picked };
+  // 单机部署的服务端容器以执行 prod:up 的用户运行，数据目录里的文件归它
+  const ids = {
+    CC_UID: String(process.getuid?.() ?? 1000),
+    CC_GID: String(process.getgid?.() ?? 1000),
+  };
+  return { PATH: process.env.PATH, HOME: process.env.HOME, ...ids, ...picked };
 }
 
 export interface RunResult {
