@@ -284,7 +284,7 @@ await withSim(c, async (simBase) => {
     await page.getByRole('button', { name: '使用这台电脑并继续' }).click();
     await page.getByText('正在准备这台电脑').waitFor({ timeout: 10_000 });
     await page.screenshot({ path: path.join(qa, `${SHOT}-执行器初始化.png`) });
-    await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 120_000 });
+    await page.getByText('搜索工单、MR、发布记录').first().waitFor({ timeout: 120_000 });
     const tReady = Date.now() - t0;
     const rs = await waitFor('两台执行器都在线', () => bothOnline(t0), 30_000);
     const names = rs.map((r) => `${r.name}（${r.roles.join('、')}）`).join('、');
@@ -366,7 +366,7 @@ await withSim(c, async (simBase) => {
     const t2 = Date.now();
     ({ app, page } = await launch());
     electronApp = app;
-    await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 20_000 });
+    await page.getByText('搜索工单、MR、发布记录').first().waitFor({ timeout: 20_000 });
     if (await page.getByText('选择云匠在哪里为你干活').count()) fail('重开后又出了选择页');
     await waitFor('重开后两台执行器重新在线', () => bothOnline(t2), 60_000);
     ok.push(`✓ 重开 ${sec(Date.now() - t2)} 后执行器自动接上，不再问`);
