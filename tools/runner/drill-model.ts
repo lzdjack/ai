@@ -8,8 +8,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
-import type { Config } from '@cloudcraft/config';
+import { llmProxySocket, type Config } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { BUGS_DIR, drillTexts, type Bug } from '../fixtures/lib.ts';
 
@@ -18,7 +19,21 @@ type Msg = {
   content?: string | { type: string; text?: string }[] | null;
   tool_calls?: { function: { name: string } }[];
 };
-type Step = { tool: string; args: Record<string, unknown> } | { text: string };
+type Step = { tool: string; args: Record<string, unknown> } | { text: string; delayMs?: number };
+
+/**
+ * A drill's own script in place of the bank's (ratchet:try): read at every request, so the drill
+ * changes it between rounds.
+ */
+export interface DrillPlay {
+  /**
+   * What the code task commits instead of the bank's reference fix: a unified diff per repository,
+   * applied in every round (also after a send-back), and the repro tests its request for a check names.
+   */
+  change?: () => { patches: Record<string, string>; repro_tests: string[] };
+  /** the second look at deliveries (06 §5.7 item 6): its answer, after delayMs */
+  review?: (body: string) => { text: string; delayMs?: number };
+}
 
 const textOf = (m: Msg) =>
   typeof m.content === 'string'
@@ -54,8 +69,11 @@ function blindSteps(bug: Bug): Step[] {
   ];
 }
 
-function fixSteps(bug: Bug, again: boolean): Step[] {
-  const patches = [...bug.patches('fix')];
+function fixSteps(bug: Bug, again: boolean, play: DrillPlay): Step[] {
+  const own = play.change?.();
+  const patches: [string, string][] = own
+    ? Object.entries(own.patches)
+    : [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]);
   const commit = (msg: string, extra = '') =>
     patches
       .map(
@@ -68,15 +86,15 @@ function fixSteps(bug: Bug, again: boolean): Step[] {
     tool: 'request_check',
     args: {
       ...texts,
-      repro_tests: [],
+      repro_tests: own?.repro_tests ?? [],
       claims: [
         { text: texts.root_cause, cites: ['before', 'after', 'reversed'] },
         { text: '演练：原有测试照样通过', cites: ['tests'] },
       ],
     },
   };
-  // 打回、退回再做：参考修复已经在分支上，补一个提交说明照意见看过了
-  if (again)
+  // 打回、退回再做：参考修复已经在分支上，补一个提交说明照意见看过了（剧本里的改动每轮都打）
+  if (again && !own)
     return [
       {
         tool: 'computer_run',
@@ -86,9 +104,9 @@ function fixSteps(bug: Bug, again: boolean): Step[] {
       { text: '演练：按意见补了一个提交，请求检查了。' },
     ];
   return [
-    ...patches.map(([repo, f]): Step => ({
+    ...patches.map(([repo, diff]): Step => ({
       tool: 'computer_write_file',
-      args: { path: `${repo}/.cc-drill.patch`, content: fs.readFileSync(f, 'utf8') },
+      args: { path: `${repo}/.cc-drill.patch`, content: diff },
     })),
     {
       tool: 'computer_run',
@@ -103,10 +121,12 @@ function fixSteps(bug: Bug, again: boolean): Step[] {
 }
 
 /** 这一次该怎么答 */
-export function drillAnswer(bugs: Bug[], messages: Msg[]): Step {
+export function drillAnswer(bugs: Bug[], messages: Msg[], play: DrillPlay = {}, body = ''): Step {
   const system = messages.filter((m) => m.role === 'system' || m.role === 'developer').map(textOf);
   if (system.some((s) => s.startsWith('You check one action')))
     return { text: JSON.stringify({ allow: true, reason: '演练：放行' }) };
+  if (system.some((s) => s.startsWith('You review a code change')))
+    return play.review?.(body) ?? { text: JSON.stringify({ findings: [] }) };
   const said = messages
     .filter((m) => m.role === 'user')
     .map(textOf)
@@ -130,7 +150,7 @@ export function drillAnswer(bugs: Bug[], messages: Msg[]): Step {
   const asked = (name: string) =>
     messages.slice(0, last).some((m) => m.tool_calls?.some((c) => c.function.name === name));
   const blind = said.includes('acceptance check for the ticket before anyone changes the code');
-  const steps = blind ? blindSteps(bug) : fixSteps(bug, asked('request_check'));
+  const steps = blind ? blindSteps(bug) : fixSteps(bug, asked('request_check'), play);
   return steps[Math.min(done, steps.length - 1)]!;
 }
 
@@ -142,7 +162,7 @@ export interface DrillModel {
   close: () => Promise<void>;
 }
 
-export async function startDrillModel(bugs: Bug[]): Promise<DrillModel> {
+export async function startDrillModel(bugs: Bug[], play: DrillPlay = {}): Promise<DrillModel> {
   let calls = 0;
   const server = http.createServer((req, res) => {
     let body = '';
@@ -154,7 +174,7 @@ export async function startDrillModel(bugs: Bug[]): Promise<DrillModel> {
       }
       calls++;
       const { messages } = JSON.parse(body) as { messages: Msg[] };
-      const step = drillAnswer(bugs, messages);
+      const step = drillAnswer(bugs, messages, play, body);
       const chunk = (delta: object, finish: string | null = null) =>
         JSON.stringify({
           id: `drill-${calls}`,
@@ -190,8 +210,12 @@ export async function startDrillModel(bugs: Bug[]): Promise<DrillModel> {
               }),
               chunk({}, 'tool_calls'),
             ];
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      res.end([...events, usage, '[DONE]'].map((e) => `data: ${e}\n\n`).join(''));
+      const send = () => {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.end([...events, usage, '[DONE]'].map((e) => `data: ${e}\n\n`).join(''));
+      };
+      if ('delayMs' in step && step.delayMs) setTimeout(send, step.delayMs);
+      else send();
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -199,7 +223,11 @@ export async function startDrillModel(bugs: Bug[]): Promise<DrillModel> {
   return {
     baseUrl: `http://127.0.0.1:${port}/v1`,
     calls: () => calls,
-    close: () => new Promise((r) => server.close(() => r())),
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
   };
 }
 
@@ -217,9 +245,9 @@ export interface DrillAi {
  */
 export async function startDrillAi(
   c: Config,
-  o: { bugs: Bug[]; model: boolean; dir: string },
+  o: { bugs: Bug[]; model: boolean; dir: string; play?: DrillPlay },
 ): Promise<DrillAi> {
-  const drill = o.model ? null : await startDrillModel(o.bugs);
+  const drill = o.model ? null : await startDrillModel(o.bugs, o.play);
   const llmProxySocket = path.join(o.dir, 'llm-proxy.sock');
   const proxy = await startLlmProxy({
     upstream: drill
@@ -260,4 +288,63 @@ export async function confirmAcceptance(
   if (!a) throw new Error('盲写任务没交验收检查');
   await call('POST', `${ws}/ai/acceptance-checks/${a.id}/confirm`, { version: a.version });
   console.log('  确认了盲写的验收检查');
+}
+
+/** the dev server's model proxy (pnpm llm-proxy) answers */
+export const serverProxyUp = (c: Config) =>
+  new Promise<boolean>((resolve) => {
+    const req = http.request(
+      { socketPath: llmProxySocket(c), path: '/info', timeout: 1000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      },
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => req.destroy());
+    req.end();
+  });
+
+/**
+ * A drill against a running server (pnpm dev: desktop:try, desktop:local, desktop:folders) talks to the
+ * fake model through the workspace's own model gateway (设置 → 全局 AI, 06 §2.10 llm_gateway): the
+ * server's AI workers are the server's own, only the workspace the drill made points at the fake
+ * model. The server opens rounds on its model proxy: the one running, else one started here for the
+ * drill (the gateway's key is sealed to that proxy, so it serves the whole drill).
+ */
+export async function drillGateway(
+  c: Config,
+  call: (method: string, p: string, body?: unknown) => Promise<Record<string, unknown>>,
+  ws: string,
+  bugs: Bug[],
+  play: DrillPlay = {},
+) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-drill-proxy-'));
+  const proxy = (await serverProxyUp(c))
+    ? null
+    : await startLlmProxy({
+        upstream: null,
+        port: 0,
+        controlSocket: llmProxySocket(c),
+        keyFile: path.join(dir, 'llm-proxy.key'),
+      });
+  const drill = await startDrillModel(bugs, play);
+  const now = await call('GET', `${ws}/ai-settings`);
+  await call('PUT', `${ws}/ai-settings/gateway`, {
+    rev: now.rev,
+    gateway: {
+      api: 'openai-completions',
+      base_url: drill.baseUrl,
+      model: 'drill',
+      api_key: 'drill',
+    },
+  });
+  return {
+    close: async () => {
+      await drill.close();
+      await proxy?.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+      console.log(`  假模型答了 ${drill.calls()} 次`);
+    },
+  };
 }

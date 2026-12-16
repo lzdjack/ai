@@ -1,7 +1,8 @@
 // pnpm runner:drain [B002] —— Q1 验收（docs/07 Q1，06 §13.5）：执行器排空后重启不打断运行中的单。
-//   1. 演示团队接入模拟 GitLab、demo 两仓可修改（已接过就复用），起真实执行器（演练引擎，不调模型）
+//   1. 演示团队接入模拟 GitLab、demo 两仓可修改，起真实执行器（准备和回放；AI 步是任务会话，接本机假模型
+//      drill-model.ts，不调模型；演练有自己的库和整套服务端，harness.ts tasks）
 //   2. 手建一张单；执行器领到第一步后，管理员把它设为排空（接口，和 pnpm ops:drain 同一个）
-//   3. 给执行器发 SIGTERM：手上这步照常写回后退出，下一个节点留在队列里，单子还在修、没有转「需要协助」
+//   3. 给执行器发 SIGTERM：手上这步照常写回后退出，后面执行器的节点留在队列里，单子还在修、没有转「需要协助」
 //   4. 用同一身份重启执行器：排空中不领活；取消排空后接着领，单子从下一个节点走到待我审核
 //   5. 每个节点只跑了一次（第 1 次尝试），没有失败、没有重跑
 // 需要 Docker 和 pnpm dev:up。
@@ -9,37 +10,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { accountSettings, schema, signAccessToken } from '@cloudcraft/server';
 import { and, eq, inArray } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { BUGS_DIR, ROOT, browserReproOf, loadBugs, withSim, drillTexts } from '../fixtures/lib.ts';
+import { loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
+import { DRILL_NAMESPACE } from './drill-db.ts';
+import { startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const argv = process.argv.slice(2);
-// B001 is already fixed on the demo repos' main after the earlier drills; B002 is not
 const bugId = argv.find((a) => /^B\d+$/.test(a)) ?? 'B002';
 const c = loadConfig();
 const bug = loadBugs().find((b) => b.id === bugId) ?? fail(`题库里没有 ${bugId}`);
 type Json = Record<string, unknown>;
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-drain-'));
-  const proxy = await startLlmProxy({
-    upstream: {
-      api: 'openai-responses',
-      baseUrl: 'http://127.0.0.1:9',
-      apiKey: 'unused',
-      model: 'none',
-    },
-    port: 0,
-    controlSocket: path.join(scratch, 'llm-proxy.sock'),
+  const ai = await startDrillAi(c, { bugs: [bug], model: false, dir: scratch });
+  const h = await startHarness(c, {
+    leaseSeconds: 30,
+    integrations: true,
+    tasks: { llmProxySocket: ai.llmProxySocket },
   });
-  const h = await startHarness(c, { leaseSeconds: 30, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {
@@ -64,44 +61,9 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: bot,
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
-    // a bug without browser steps is reproduced by its own unit test, added next to the fix the
-    // way an agent would write one
-    const browser = browserReproOf(bug);
-    const reproFile = `src/__repro__/${bug.id}.test.ts`;
-    const patches = new Map(
-      [...bug.patches('fix')].map(([repo, f]) => [repo as string, fs.readFileSync(f, 'utf8')]),
-    );
-    if (!browser) {
-      const lines = fs
-        .readFileSync(path.join(BUGS_DIR, bug.verify.unit), 'utf8')
-        .replace(/\n$/, '')
-        .split('\n');
-      const add =
-        `diff --git a/${reproFile} b/${reproFile}\nnew file mode 100644\n--- /dev/null\n` +
-        `+++ b/${reproFile}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}\n`).join('')}`;
-      const own = patches.get(bug.runIn) ?? '';
-      patches.set(bug.runIn, own && !own.endsWith('\n') ? `${own}\n${add}` : own + add);
-    }
-    const engineFile = path.join(scratch, 'engine.json');
-    fs.writeFileSync(
-      engineFile,
-      JSON.stringify({
-        patches: Object.fromEntries(patches),
-        delivery: {
-          ...drillTexts(bug),
-          repro_tests: browser ? [] : [`${bug.runIn}/${reproFile}`],
-          ...(browser ? { browser_repro: browser } : {}),
-        },
-      }),
-    );
-    const runnerEnv = {
-      CC_LLM_PROXY_SOCKET: path.join(scratch, 'llm-proxy.sock'),
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
-    };
     const first = h.startExecutor({
-      ...runnerEnv,
       CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('runner:drain'),
     });
 
@@ -169,7 +131,7 @@ await withSim(c, async (simBase) => {
     );
 
     // 4. restart with the same identity: drained, it takes nothing; drain off, it carries on
-    h.startExecutor(runnerEnv);
+    h.startExecutor({});
     await new Promise((r) => setTimeout(r, 3000));
     const still = (await runsOfTicket()).find((r) => next && r.id === next.id);
     if (next && still?.executorId) fail('排空中的执行器重启后又领了活');
@@ -198,11 +160,12 @@ await withSim(c, async (simBase) => {
     ok.push(`✓ ${runs.length} 个节点各跑一次，没有失败、没有重跑`);
     console.log(`\n${ok.join('\n')}`);
   } catch (e) {
-    console.error(`\n✗ ${(e as Error).message}`);
+    // a failed fetch says only "fetch failed": where, and why (refused, reset), is in the stack and the cause
+    console.error(`\n✗ ${(e as Error).stack}`, (e as Error).cause ?? '');
     process.exitCode = 1;
   } finally {
     await h.close();
-    await proxy.close();
+    await ai.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });

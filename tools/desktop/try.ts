@@ -3,7 +3,8 @@
 //   1. 新注册一个账号（验证码从 mailpit 读），在它的空间接入模拟 GitLab、demo 两仓（和其他演练一样）
 //   2. 起客户端（独立的用户目录），在登录页输入邮箱密码、勾「记住我」登录，看到工作台；
 //      会话加密存放（文件里找不到令牌原文），关掉再开不用重新登录
-//   3. 手建两张单，起执行器（演练引擎，不调模型）把第一张修到待我审核：客户端弹出「第 1 轮交付」的
+//   3. 手建两张单，起执行器（准备和回放）；AI 步是 pnpm dev 服务端的任务会话，这个空间的模型网关指向本机假模型
+//      （drill-model.ts drillGateway，不调模型），把第一张修到待我审核：客户端弹出「第 1 轮交付」的
 //      系统通知，点通知跳到这张单
 //   4. 在系统里打开 cloudcraft://workspaces/<空间>/tickets/<第二张单>，客户端切到第二张单
 // 客户端窗口截图放在 ~/.cloudcraft-dev/qa/。第一次运行时 macOS 会把 cloudcraft:// 登记给开发版 Electron。
@@ -14,12 +15,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { ticketLink } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { drillEngineFile, setupDemoProject } from '../runner/demo-project.ts';
+import { setupDemoProject } from '../runner/demo-project.ts';
+import { DRILL_NAMESPACE } from '../runner/drill-db.ts';
+import { drillGateway } from '../runner/drill-model.ts';
 
 type Json = Record<string, unknown>;
 const c = loadConfig();
@@ -116,7 +118,8 @@ const wsId = me.workspaces[0]!.id;
 const ws = `/v1/workspaces/${wsId}`;
 console.log(`▶ 新账号 ${account.email}（验证码走 mailpit）`);
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-'));
 const userData = path.join(scratch, 'user-data');
@@ -151,16 +154,7 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
 const openTitle = (page: Page) => page.locator('h1.ell').first().textContent({ timeout: 2000 });
 
 await withSim(c, async (simBase) => {
-  const proxy = await startLlmProxy({
-    upstream: {
-      api: 'openai-responses',
-      baseUrl: 'http://127.0.0.1:9',
-      apiKey: 'unused',
-      model: 'none',
-    },
-    port: 0,
-    controlSocket: path.join(scratch, 'llm-proxy.sock'),
-  });
+  let gateway: { close: () => Promise<void> } | null = null;
   try {
     const { project } = await setupDemoProject({
       call,
@@ -168,7 +162,10 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: await botToken(simBase),
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
+    // the AI step is the dev server's task session: this workspace's model is the fake one
+    gateway = await drillGateway(c, call, ws, loadBugs());
 
     // ---------- 2. sign in on the login page, the session survives a restart ----------
     let { app, page } = await launch();
@@ -220,12 +217,7 @@ await withSim(c, async (simBase) => {
       {
         cwd: ROOT,
         stdio: 'ignore',
-        env: {
-          ...process.env,
-          CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-          CC_PATCH_ENGINE_FILE: drillEngineFile(bug, scratch),
-          CC_LLM_PROXY_SOCKET: path.join(scratch, 'llm-proxy.sock'),
-        },
+        env: process.env,
       },
     );
     const done = await waitFor(
@@ -289,7 +281,7 @@ await withSim(c, async (simBase) => {
   } finally {
     executor?.kill('SIGTERM');
     await electronApp?.close().catch(() => {});
-    await proxy.close();
+    await gateway?.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });

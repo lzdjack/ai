@@ -41,7 +41,7 @@ import {
 import type { NodeSkills } from '@cloudcraft/core-protocol';
 import { ROOT, git, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
-import { checkRoundIsolation, type Usage } from '../runner/fix-round.ts';
+import { checkRoundIsolation } from '../runner/fix-round.ts';
 import { drillSandbox, fail, sec, startHarness, waitFor } from '../runner/harness.ts';
 import {
   PLATFORM_PASSED,
@@ -55,7 +55,17 @@ import {
   tally,
   type CaseStage,
 } from './cases-lib.ts';
-import { addUsage, costOf, k, pct, pricing, spaceOf, usageText, usd } from './common.ts';
+import {
+  addUsage,
+  costOf,
+  k,
+  pct,
+  pricing,
+  spaceOf,
+  usageText,
+  usd,
+  type Usage,
+} from './common.ts';
 
 const EVAL_NAMESPACE = 'eval';
 type Out = Record<string, unknown>;

@@ -5,29 +5,18 @@
 //   on the pushed branch: it must fail on main and pass on the branch.
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  WORK,
-  installRoundDeps,
-  sh,
-  workspaceCaches,
-  type Sandbox,
-} from '@cloudcraft/bot-executor';
+import type { Sandbox } from '@cloudcraft/bot-executor';
 import type { Config } from '@cloudcraft/config';
 import type { BotEnvAccount } from '@cloudcraft/core-protocol';
 import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
-import { BUGS_DIR, DEMO_REPOS, git, type Bug } from '../fixtures/lib.ts';
+import { DEMO_REPOS, type Bug } from '../fixtures/lib.ts';
+import type { Usage } from '../eval/common.ts';
+import { hiddenCheck } from '../eval/hidden-check.ts';
 import { demoRepoSpec, printBrowserVerdict, sec, waitFor, type startHarness } from './harness.ts';
 
 type Out = Record<string, unknown>;
 type Harness = Awaited<ReturnType<typeof startHarness>>;
 type NodeRun = Awaited<ReturnType<Harness['runsOf']>>[number];
-
-export interface Usage {
-  requests: number;
-  input: number;
-  output: number;
-  cacheRead: number;
-}
 
 /** where a round stopped: `done` is fixed (replay verdict and hidden test both passed) */
 export type RoundStage = 'done' | 'prepare' | 'fix' | 'verify' | 'hidden' | 'timeout';
@@ -193,63 +182,14 @@ export async function fixRound(s: RoundSetup, bug: Bug): Promise<RoundResult> {
 
   // ---- independent check with the hidden test the bot never saw ----
   const pushed = (result.verOut.pushed as { repo: string; branch: string }[]) ?? [];
-  const dir = path.join(s.scratch, `check-${bug.id}`);
-  const workDir = path.join(dir, 'work');
-  fs.mkdirSync(workDir, { recursive: true });
-  try {
-    for (const repo of DEMO_REPOS) {
-      await git(workDir, ['clone', '-q', `${s.simBase}/${s.namespace}/${repo}.git`, repo], {
-        token: s.gitToken,
-      });
-      const p = pushed.find((x) => x.repo === repo);
-      if (p) {
-        await git(path.join(workDir, repo), ['fetch', '-q', 'origin', p.branch], {
-          token: s.gitToken,
-        });
-        await git(path.join(workDir, repo), ['checkout', '-q', 'FETCH_HEAD']);
-      }
-    }
-    const deps = await installRoundDeps({
-      sandbox: s.sandbox,
-      workDir,
-      repos: DEMO_REPOS,
-      cacheRoot: workspaceCaches(s.c.CC_DATA_DIR, s.h.team.ws).deps,
-      roundDir: dir,
-    });
-    if (!deps.ok) {
-      result.stage = 'hidden';
-      result.reason = `复核装依赖失败：${deps.label}`;
-      return result;
-    }
-    const hidden = path.join('src', '__hidden__', `${bug.id}.test.ts`);
-    fs.mkdirSync(path.join(workDir, bug.runIn, 'src', '__hidden__'), { recursive: true });
-    fs.copyFileSync(path.join(BUGS_DIR, bug.verify.unit), path.join(workDir, bug.runIn, hidden));
-    const test = (tag: string) =>
-      `(cd "$${WORK.env}"/${sh(bug.runIn)} && pnpm exec vitest run ${hidden} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
-    const check = await s.sandbox.run({
-      image: 'code',
-      network: 'none',
-      mounts: deps.mounts,
-      script: [
-        `git config --global --add safe.directory '*'`,
-        test('head'),
-        ...pushed.map((p) => `cd "$${WORK.env}"/${sh(p.repo)} && git checkout -q origin/main`),
-        test('base'),
-      ].join('\n'),
-    });
-    const res = Object.fromEntries(
-      [...check.output.matchAll(/^RESULT (\S+) (\d+)$/gm)].map((m) => [m[1], Number(m[2])]),
-    );
-    result.hidden = { base: res.base, head: res.head };
-    if (res.base !== undefined && res.base !== 0 && res.head === 0) result.stage = 'done';
-    else {
-      result.stage = 'hidden';
-      result.reason = `隐藏测试复核：修前${res.base ? '失败' : '未失败'}，修后${res.head === 0 ? '通过' : '未通过'}`;
-    }
-    return result;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  const r = await hiddenCheck({ ...s, ws: s.h.team.ws }, bug, pushed);
+  result.hidden = { base: r.base, head: r.head };
+  if (r.ok) result.stage = 'done';
+  else {
+    result.stage = 'hidden';
+    result.reason = r.reason;
   }
+  return result;
 }
 
 /** keeps the engine's files (session, trajectory) of this flow before the work root goes away */

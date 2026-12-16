@@ -3,7 +3,14 @@
 import { databaseUrls, type Config } from '@cloudcraft/config';
 import pg from 'pg';
 import { fail } from '../runner/harness.ts';
-import type { Usage } from '../runner/fix-round.ts';
+
+/** 模型用量：请求次数、输入（其中缓存命中）、输出 token */
+export interface Usage {
+  requests: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+}
 
 export interface Pricing {
   input: number;

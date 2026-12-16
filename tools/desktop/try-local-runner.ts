@@ -3,7 +3,8 @@
 //   1. 新注册一个账号，在它的个人空间接入模拟 GitLab、demo 两仓
 //   2. 起客户端（独立的用户目录）登录：个人空间还没有执行器，出「选择执行环境」
 //   3. 点「使用这台电脑并继续」，看「正在准备这台电脑」，计时到两台个人执行器在线、进入工作台
-//   4. 建一张单，本机执行器把它修到待我审核（演练引擎，不调模型；模型轮次经服务器开）
+//   4. 建一张单，修到待我审核：本机执行器做准备和回放，AI 步是 pnpm dev 服务端的任务会话，这个空间的模型网关
+//      指向本机假模型（drill-model.ts drillGateway，不调模型）
 //   5. 再建一张单，执行器在步骤里时关掉客户端：执行器不等步骤做完、跟着退出；再开客户端，执行器自动
 //      接上、不再出选择页，没做完的步骤重新领到并交付
 //   6. 在「设置 → 执行器」解绑 Bot 执行器：本机两台执行器停下，这台电脑上的身份被删掉
@@ -14,21 +15,21 @@
 // 不签名的包（--unsigned 打的）每次重打 macOS 都当成新应用，首次启动会弹钥匙串授权窗把客户端卡住，
 // 所以用替身钥匙串（--use-mock-keychain）起；带证书签名的包用真实钥匙串。
 //
-// --real-model（M3 收口）：第 4、5 步不用演练引擎，用 Pi 和 ~/.cloudcraft-dev/.env 里的真实模型修，会花钱；
+// --real-model（M3 收口）：第 4、5 步不接假模型，用 ~/.cloudcraft-dev/.env 里服务端默认的真实模型修，会花钱；
 // 要先 pnpm llm-proxy。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { llmProxySocket, loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
+import { loadConfig } from '@cloudcraft/config';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { drillEngineFile, setupDemoProject } from '../runner/demo-project.ts';
+import { setupDemoProject } from '../runner/demo-project.ts';
+import { DRILL_NAMESPACE } from '../runner/drill-db.ts';
+import { drillGateway, serverProxyUp } from '../runner/drill-model.ts';
 
 type Json = Record<string, unknown>;
 const c = loadConfig();
@@ -152,7 +153,8 @@ const bothOnline = async (since: number) => {
   return fresh.length === 2 ? rs : null;
 };
 
-await seedDemoRepos(c);
+// the drill's own copy of the demo repos, every bug in it again (drill-db.ts DRILL_NAMESPACE)
+await seedDemoRepos(c, { namespace: DRILL_NAMESPACE, reset: true });
 const env = await deployDemoEnv(c);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-local-runner-'));
 const userData = path.join(scratch, 'user-data');
@@ -200,19 +202,6 @@ const electronBin = PACKAGED
 /** the package's resources, where it carries the executors and their tools */
 const RESOURCES = path.join(path.dirname(path.dirname(electronBin)), 'Resources');
 
-/** the model proxy cc-app opens rounds on: one already running, else one with no model behind it */
-const proxySocket = llmProxySocket(c);
-const proxyUp = () =>
-  new Promise<boolean>((resolve) => {
-    const req = http.request({ socketPath: proxySocket, path: '/info', timeout: 1000 }, (res) => {
-      res.resume();
-      resolve(res.statusCode === 200);
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => req.destroy());
-    req.end();
-  });
-
 /**
  * an ad hoc signed package (--unsigned) is another app to macOS after every pack, so on its first launch
  * the keychain asks whether it may read 「云匠 Safe Storage」, and the client waits for that answer
@@ -227,7 +216,7 @@ const ADHOC =
     }).stderr,
   );
 
-async function launch(engineFile: string): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await _electron.launch({
     executablePath: electronBin,
     args: [
@@ -240,13 +229,6 @@ async function launch(engineFile: string): Promise<{ app: ElectronApplication; p
       ...(process.env as Record<string, string>),
       // the package opens its server's page; here the one pnpm dev serves
       ...(PACKAGED ? { CC_DESKTOP_URL: `http://127.0.0.1:${c.CC_WEB_PORT}/` } : {}),
-      // the drill engine: the round is real, no model is called
-      ...(REAL_MODEL
-        ? {}
-        : {
-            CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-            CC_PATCH_ENGINE_FILE: engineFile,
-          }),
     },
   });
   const page = await app.firstWindow();
@@ -271,20 +253,8 @@ const executorPath = (pid: string) =>
   )?.[1] ?? fail(`读不到执行器 ${pid} 的 PATH`);
 
 await withSim(c, async (simBase) => {
-  if (REAL_MODEL && !(await proxyUp())) fail('--real-model 要先起 pnpm llm-proxy');
-  const proxy = (await proxyUp())
-    ? null
-    : await startLlmProxy({
-        upstream: {
-          api: 'openai-responses',
-          baseUrl: 'http://127.0.0.1:9',
-          apiKey: 'unused',
-          model: 'none',
-        },
-        port: 0,
-        controlSocket: proxySocket,
-        keyFile: path.join(scratch, 'llm-proxy.key'),
-      });
+  if (REAL_MODEL && !(await serverProxyUp(c))) fail('--real-model 要先起 pnpm llm-proxy');
+  let gateway: { close: () => Promise<void> } | null = null;
   try {
     const { project } = await setupDemoProject({
       call,
@@ -292,12 +262,14 @@ await withSim(c, async (simBase) => {
       simBase,
       botToken: await botToken(simBase),
       testEnvUrl: env.url,
+      namespace: DRILL_NAMESPACE,
     });
     const bug = loadBugs().find((b) => b.id === 'B002')!;
-    const engineFile = drillEngineFile(bug, scratch);
+    // the AI step is the dev server's task session: this workspace's model is the fake one
+    if (!REAL_MODEL) gateway = await drillGateway(c, call, ws, [bug]);
 
     // ---------- 2. signed in, a personal space with no executor: the first-run choice ----------
-    let { app, page } = await launch(engineFile);
+    let { app, page } = await launch();
     electronApp = app;
     await page.locator('input[type=email]').fill(account.email);
     await page.locator('input[type=password]').fill(PASSWORD);
@@ -392,7 +364,7 @@ await withSim(c, async (simBase) => {
     await waitFor('客户端关掉后执行器停下', async () => executorPids().length === 0, 10_000);
     ok.push(`✓ 执行器在步骤里时关掉客户端，${sec(Date.now() - tClose)} 后执行器进程都退出`);
     const t2 = Date.now();
-    ({ app, page } = await launch(engineFile));
+    ({ app, page } = await launch());
     electronApp = app;
     await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 20_000 });
     if (await page.getByText('选择云匠在哪里为你干活').count()) fail('重开后又出了选择页');
@@ -445,7 +417,7 @@ await withSim(c, async (simBase) => {
         );
   } finally {
     await electronApp?.close().catch(() => {});
-    await proxy?.close();
+    await gateway?.close();
     fs.rmSync(path.join(RUNNER_BASE, 'runner', wsId), { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }

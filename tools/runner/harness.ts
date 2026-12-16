@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { cachesDir, openSandbox, type Sandbox } from '@cloudcraft/bot-executor';
-import { databaseUrls, type Config } from '@cloudcraft/config';
+import { databaseUrls, loadConfig, type Config } from '@cloudcraft/config';
 import {
   accountSettings,
   buildApp,
@@ -178,13 +178,14 @@ const freePort = () =>
  * running: it sees another database. Mail goes to the local Mailpit, as in development.
  */
 async function serverOf(
-  base: Config,
   c: Config,
   o: { llmProxySocket: string; leaseSeconds: number },
 ): Promise<{ url: string; proc: ChildProcess }> {
   const [port, sandboxPort, egressPort] = [await freePort(), await freePort(), await freePort()];
   const url = `http://127.0.0.1:${port}`;
-  // what the drill changed of the configuration (the integrations' market), as the server reads it
+  // what the drill changed of the environment's configuration (its settings, the integrations'
+  // market, its database), as the server reads it
+  const base = loadConfig();
   const changed = Object.fromEntries(
     Object.entries(c).flatMap(([k, v]) =>
       v !== undefined && v !== (base as Record<string, unknown>)[k] ? [[k, String(v)]] : [],
@@ -336,9 +337,7 @@ export async function startHarness(
   const sources = sourceSettings(c);
   if (o.integrations) await awaitPreset(db, sources);
   const plugins = pluginSettings(c);
-  const child = o.tasks
-    ? await serverOf(config, c, { ...o.tasks, leaseSeconds: o.leaseSeconds })
-    : null;
+  const child = o.tasks ? await serverOf(c, { ...o.tasks, leaseSeconds: o.leaseSeconds }) : null;
   const app = child
     ? null
     : buildApp({
@@ -431,6 +430,21 @@ export async function startHarness(
           ),
         )
       ).rows[0],
+    /** the node runs of a ticket's round, in order (the flow the round ran) */
+    roundRunsOf: (ticketId: string, roundNo = 1) =>
+      asOwner((tx) =>
+        tx
+          .select({ run: schema.nodeRuns })
+          .from(schema.nodeRuns)
+          .innerJoin(
+            schema.rounds,
+            eq(schema.rounds.flowInstanceId, schema.nodeRuns.flowInstanceId),
+          )
+          .where(
+            sql`${schema.rounds.ticketId} = ${ticketId} and ${schema.rounds.roundNo} = ${roundNo}`,
+          )
+          .orderBy(schema.nodeRuns.createdAt),
+      ).then((rs) => rs.map((r) => r.run)),
     startExecutor,
     killExecutor,
     /** where the Bot executor keeps its identity (credentials.json, keys) */
