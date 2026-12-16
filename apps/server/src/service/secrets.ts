@@ -1,5 +1,5 @@
 // Credentials at rest (docs/06 §2.10). Standard managed tier: the secret under a fresh data key
-// (AES-256-GCM), the data key under the master key (locally ~/.cloudcraft-dev/keys/dev-master.key, a
+// (AES-256-GCM), the data key under the master key (locally ~/.cloudcraft-dev/keys/master.key, a
 // KMS key in production). End-to-end tier (M3r): the client seals it to the workspace key and the
 // platform keeps the envelope it can't open; whoever needs it is handed the envelope (credentialOf).
 // Delivery to executors is @cloudcraft/core-protocol/envelope.

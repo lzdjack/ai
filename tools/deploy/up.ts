@@ -53,7 +53,7 @@ if (lines.length) fs.appendFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600
 fs.chmodSync(file, 0o600);
 if (created) console.log(`· 已生成 ${file}（模型接入 CC_LLM_*、真实发信 CC_SMTP_* 请你自己填）`);
 else if (added.length) console.log(`· .env 补上了 ${added.join('、')}`);
-if (ensureMasterKey(dir)) console.log('· 已生成凭据信封主密钥 keys/dev-master.key');
+if (ensureMasterKey(dir)) console.log('· 已生成凭据信封主密钥 keys/master.key');
 
 const c = loadConfigOrExit();
 must('启动 PostgreSQL', compose(c, ['up', '-d', '--wait', '--quiet-pull'], COMPOSE_FILE));

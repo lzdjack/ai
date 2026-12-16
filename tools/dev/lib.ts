@@ -113,9 +113,9 @@ export function ensureEnvFile(dir: string): { created: boolean; added: string[] 
   return { created, added };
 }
 
-/** 本机开发用的凭据信封主密钥（07 §4.5），只生成一次 */
+/** 凭据信封主密钥（07 §4.5；单机部署的是部署时生成的密钥文件，06 §16.14），只生成一次 */
 export function ensureMasterKey(dir: string): boolean {
-  const file = path.join(dir, 'keys', 'dev-master.key');
+  const file = path.join(dir, 'keys', 'master.key');
   if (fs.existsSync(file)) return false;
   fs.writeFileSync(file, crypto.randomBytes(32).toString('base64'), { mode: 0o600 });
   return true;
