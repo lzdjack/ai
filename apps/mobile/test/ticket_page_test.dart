@@ -105,6 +105,7 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   'risk_reasons': <Object>[],
   'delivery_digest': 'digest-1',
   'model': null,
+  'claims': <Object>[],
   'executor': 'bot',
   'by': null,
   'skills': null,
