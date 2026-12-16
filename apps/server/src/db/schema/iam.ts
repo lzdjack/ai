@@ -317,6 +317,17 @@ export const authRateLimits = pgTable(
   (t) => [primaryKey({ columns: [t.keyHash, t.windowStart] })],
 );
 
+/**
+ * Wrong passwords in a row per address (sha256, whether or not it has an account) and the lock they
+ * set (CC_LOGIN_LOCK_*): DP10. A right or new password deletes the row.
+ */
+export const authLoginFailures = pgTable('auth_login_failures', {
+  keyHash: text().primaryKey(),
+  failures: integer().notNull().default(0),
+  lastFailedAt: ts().notNull(),
+  lockedUntil: ts(),
+});
+
 export const roles = workspaceTable(
   'roles',
   {

@@ -55,6 +55,8 @@ export function testAccounts(over: Partial<AccountSettings> = {}) {
     authSecret: 'test-auth-secret-0123456789abcdef',
     otpPepper: 'test-otp-pepper-0123456789abcdef',
     rateLimitPerHour: 1000,
+    ipRateLimitPerHour: 1000,
+    loginLock: { failures: 5, minutes: 15 },
     mailer: { send: async (m) => void mails.push(m) },
     publicUrl: 'http://cloudcraft.test',
     deployMode: 'self_hosted',

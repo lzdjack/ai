@@ -160,6 +160,7 @@
   "error.auth.password_weak": "Use at least 8 characters with letters and numbers",
   "error.auth.account_exists": "This email is already registered. Sign in instead",
   "error.auth.rate_limited": "Too many attempts. Try again in an hour",
+  "error.auth.locked": "Too many wrong passwords in a row. Password sign-in for this email is paused; try again in {minutes} min or reset your password",
   "error.auth.password_change_required": "Change your initial password first",
   "error.auth.password_change_expired": "Password change timed out. Sign in again",
   "error.auth.password_same": "The new password must differ from the initial password",

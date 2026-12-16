@@ -78,6 +78,7 @@ export const GLOBAL_TABLES = [
   'ws_tickets',
   'admin_sessions',
   'auth_rate_limits',
+  'auth_login_failures',
   'organizations',
   'organization_admins',
   'organization_invites',

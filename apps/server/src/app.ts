@@ -53,6 +53,15 @@ import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-v
 
 export type { ApiError };
 
+/** CC_TRUST_PROXY: comma-separated addresses, ranges or loopback; none or empty trusts nobody. */
+function trustedProxies(v: string | undefined): string[] | false {
+  const list = (v ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return list.length === 0 || list.includes('none') ? false : list;
+}
+
 export function buildApp(o: {
   db: Db;
   runner: RunnerSettings;
@@ -86,6 +95,11 @@ export function buildApp(o: {
   desktopUpdatesDir?: string;
   /** the executor packages the enrollment command installs, under /runner/bundle/ (main: CC_RUNNER_BUNDLE_DIR); none: not served */
   runnerBundleDir?: string;
+  /**
+   * reverse proxies whose X-Forwarded-For is believed (main: CC_TRUST_PROXY, default loopback): the
+   * source address the per-IP limits count; none: the socket's own address
+   */
+  trustProxy?: string;
   logger?: boolean;
   /** each route as it is declared: what the API description is made from (pnpm gen, openapi.ts) */
   onRoute?: (r: RouteOptions) => void;
@@ -94,6 +108,7 @@ export function buildApp(o: {
   const artifactDir = o.artifactDir ?? path.join(os.tmpdir(), 'cc-artifacts');
   const app = Fastify({
     logger: o.logger ?? false,
+    trustProxy: trustedProxies(o.trustProxy),
     requestIdHeader: 'x-request-id',
     genReqId: () => crypto.randomUUID(),
   });

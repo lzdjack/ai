@@ -38,6 +38,8 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
     authSecret: c.CC_AUTH_SECRET,
     otpPepper: c.CC_OTP_PEPPER,
     rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
+    ipRateLimitPerHour: c.CC_AUTH_IP_RATE_LIMIT_PER_HOUR,
+    loginLock: { failures: c.CC_LOGIN_LOCK_FAILURES, minutes: c.CC_LOGIN_LOCK_MINUTES },
     mailer: smtpMailer(smtpOptions(c)),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     deploymentUrl: c.CC_PUBLIC_URL ?? null,
