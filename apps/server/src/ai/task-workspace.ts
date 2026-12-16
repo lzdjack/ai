@@ -14,6 +14,13 @@ export function repoDirs(paths: string[]): string[] {
 
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
+/** 代码目录的仓库推到哪：任务文件夹里的暂存仓库，每个仓库一个（相对任务文件夹） */
+export const HOLDING = '.cc-outbox';
+export const holdingOf = (g: TaskGit, repoId: string): string => {
+  const i = g.repos.findIndex((r) => r.repo_id === repoId);
+  return `${HOLDING}/${repoDirs(g.repos.map((r) => r.path))[i]!}.git`;
+};
+
 /** 检出脚本：`server` 是电脑里看到的服务端地址（经中继） */
 export function checkoutScript(g: TaskGit, server: string): string {
   const dirs = repoDirs(g.repos.map((r) => r.path));
@@ -21,16 +28,28 @@ export function checkoutScript(g: TaskGit, server: string): string {
   const lines = ['set -e', 'export GIT_TERMINAL_PROMPT=0'];
   g.repos.forEach((r, i) => {
     const d = q(dirs[i]!);
-    const h = q(r.header);
-    const url = q(`${server}${r.url_path}`);
+    // a code folder (AC6-7f): fetched from as it is; pushes go to the holding repository in the task's
+    // folder, and the system takes them on to the folder when the change is handed in
+    const local = 'local_path' in r;
+    const h = local ? '' : q(r.header);
+    const url = q(local ? `file://${r.local_path}` : `${server}${r.url_path}`);
+    const hold = q(`${HOLDING}/${dirs[i]!}.git`);
     lines.push(
       `if [ ! -d ${d}/.git ]; then`,
       `  rm -rf ${d}.cc-new`,
-      `  git -c http.extraHeader=${h} clone --quiet --branch ${q(r.default_branch)} ${url} ${d}.cc-new`,
+      `  git ${local ? '' : `-c http.extraHeader=${h} `}clone --quiet --branch ${q(r.default_branch)} ${url} ${d}.cc-new`,
       `  mv ${d}.cc-new ${d}`,
       'fi',
       `git -C ${d} remote set-url origin ${url}`,
-      `git -C ${d} config http.extraHeader ${h}`,
+      ...(local
+        ? [
+            `if [ ! -d ${hold} ]; then`,
+            `  git init --quiet --bare ${hold}`,
+            `  echo "$PWD/"${d}/.git/objects > ${hold}/objects/info/alternates`,
+            'fi',
+            `git -C ${d} remote set-url --push origin "$PWD/"${hold}`,
+          ]
+        : [`git -C ${d} config http.extraHeader ${h}`]),
       `git -C ${d} config user.name ${q(g.author.name)}`,
       `git -C ${d} config user.email ${q(g.author.email)}`,
       `if ! git -C ${d} rev-parse --verify --quiet refs/heads/${g.branch} >/dev/null; then`,
@@ -66,5 +85,10 @@ export function checkoutNote(g: TaskGit): string {
     `This task's repositories are checked out in the working folder, on the task's own branch ${g.branch}:`,
     ...g.repos.map((r, i) => `- ${dirs[i]}/ (${r.path}, from ${r.default_branch})`),
     `Commit there and push with plain \`git push\`; only ${g.branch} can be pushed.`,
+    ...(g.repos.some((r) => 'local_path' in r)
+      ? [
+          'They are code folders on this computer: the push goes to a holding copy here, and the system takes it into the folder when you hand the change in.',
+        ]
+      : []),
   ].join('\n');
 }

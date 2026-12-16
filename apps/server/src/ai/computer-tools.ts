@@ -17,6 +17,7 @@ import {
   type FsSearchHit,
   type FsEntry,
   type FsWriteResult,
+  type GitPushResult,
   type ProcessReadResult,
 } from '@cloudcraft/core-protocol';
 import { bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
@@ -35,7 +36,8 @@ import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
 import { COMPUTER_SERVER } from '../service/computer-inside.ts';
 import type { Vault } from '../service/vault.ts';
-import { checkoutNote, checkoutScript } from './task-workspace.ts';
+import { folderPushPolicy, recordFolderPush } from '../service/git-proxy.ts';
+import { checkoutNote, checkoutScript, holdingOf } from './task-workspace.ts';
 import { ownerOf, Refused } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
@@ -92,12 +94,28 @@ const sleep = (ms: number, signal: AbortSignal) =>
     );
   });
 
-export function computerTools(
+/** 电脑工具，和交出改动前把本机代码目录的任务推回目录（AC6-7f，给任务工具用） */
+export interface ComputerLink {
+  tools: AiTool[];
+  /**
+   * 任务交出改动前：任务在成员自己的电脑上、仓库是代码目录的，让那台电脑把暂存仓库里的任务分支推回目录并记账。
+   * 拒了的回原因（给模型看），没什么可推的回空
+   */
+  handIn: {
+    env(who: AiToolWho): Promise<string | null>;
+    run(call: AiToolCall, taskId: string): Promise<string[]>;
+  };
+}
+
+export const computerTools = (...a: Parameters<typeof computerLink>): AiTool[] =>
+  computerLink(...a).tools;
+
+export function computerLink(
   db: Db,
   s: ComputerToolSettings = COMPUTER_TOOL_DEFAULTS,
   /** 任务工作区检出仓库时要的令牌（凭据宿主签）；没有就不检出 */
   vault: Pick<Vault, 'taskGit'> | null = null,
-): AiTool[] {
+): ComputerLink {
   const mine = (who: AiToolWho) => {
     const { userId, ws } = ownerOf(who);
     return computerFor(db, { userId, workspaceId: ws, sessionId: who.sessionId }, s.servers);
@@ -144,7 +162,8 @@ export function computerTools(
         .where(eq(aiTasks.sessionId, call.sessionId)),
     );
     if (!task) return;
-    const key = `${call.envId!}\0${task.branch ?? ''}`;
+    // 成员自己的电脑上几个任务共用一台（AC6-7f）：按任务记
+    const key = `${call.envId!}\0${task.id}\0${task.branch ?? ''}`;
     let p = ready.get(key);
     if (!p) {
       p = checkout(call, task.id).catch((e: unknown) => {
@@ -224,17 +243,18 @@ export function computerTools(
       if (method === 'browser.act' || method === 'browser.open')
         throw new ComputerRefused(HANDED_BACK);
     }
-    const head: ComputerFrameHead = {
-      method,
-      params,
-      claim: { workspaceId: call.workspaceId, ...call.outlet },
-    };
     const giveUp = Date.now() + s.offlineWaitMs;
     for (;;) {
       const now = await mine(call);
       // 认领记的是哪台就只用哪台（中途换了电脑，这次调用不改投）
       if (!now || now.id !== call.envId || (!now.server && now.state === 'removed'))
         throw new ComputerRefused('computer.none');
+      // 本机代码目录的任务（AC6-7f）：只在这个任务的文件夹里
+      const head: ComputerFrameHead = {
+        method,
+        params: now.task ? { ...params, scope: now.task.scope, sources: now.task.sources } : params,
+        claim: { workspaceId: call.workspaceId, ...call.outlet },
+      };
       const { userId, ws } = ownerOf(call);
       const state = now.server
         ? await useComputer(
@@ -616,5 +636,60 @@ export function computerTools(
       }),
   });
 
-  return [run, output, stop, readFile, listFiles, search, writeFile, editFile, browse, look, act];
+  const handInEnv = async (who: AiToolWho) => {
+    const c = vault && who.userId ? await mine(who) : null;
+    return c?.task ? c.id : null;
+  };
+  async function handIn(call: AiToolCall, taskId: string): Promise<string[]> {
+    if (!vault) return [];
+    const c = await mine(call);
+    if (!c?.task || c.id !== call.envId) return [];
+    const { userId, ws } = ownerOf(call);
+    const g = await vault.taskGit(ws, userId, taskId);
+    if (!g) return [];
+    const refused: string[] = [];
+    for (const r of g.repos) {
+      if (!('local_path' in r)) continue;
+      const policy = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
+        folderPushPolicy(tx, taskId, r.repo_id),
+      );
+      if (!policy) continue;
+      const out = await send<GitPushResult>(call, 'git.push', {
+        call_id: `hand-in:${call.idempotencyKey}:${r.repo_id}`,
+        from: holdingOf(g, r.repo_id),
+        to: r.local_path,
+        branch: g.branch,
+        policy: { branches: policy.branches, ci_paths: policy.ci_paths },
+      });
+      if (!out.update) continue;
+      const update = out.update;
+      await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx, ctx) =>
+        recordFolderPush(tx, ctx, {
+          taskId,
+          repoId: r.repo_id,
+          update,
+          ...(out.refused ? { refused: out.refused } : {}),
+        }),
+      );
+      if (out.refused)
+        refused.push(
+          `${r.path}: ${PUSH_REFUSED[out.refused.reason]}${out.refused.paths ? ` (${out.refused.paths.join(', ')})` : ''}`,
+        );
+    }
+    return refused;
+  }
+
+  return {
+    tools: [run, output, stop, readFile, listFiles, search, writeFile, editFile, browse, look, act],
+    handIn: { env: handInEnv, run: handIn },
+  };
 }
+
+/** 推回目录被拒时告诉模型的话（和 Git 代理回 git 的一样意思） */
+const PUSH_REFUSED: Record<NonNullable<GitPushResult['refused']>['reason'], string> = {
+  tag: 'tags are not pushed from here',
+  not_task_branch: "only this task's own branch can be pushed",
+  delete: 'branches are not deleted from here',
+  force: 'the branch can only move forward (no force push)',
+  ci_path: 'CI files are changed by a person, not by the AI',
+};

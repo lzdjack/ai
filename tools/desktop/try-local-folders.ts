@@ -3,15 +3,17 @@
 //   1. 新注册一个账号，客户端里「使用这台电脑」，进首次开工第 1 步：本机代码目录卡还没选目录
 //   2. 点「选择目录 ›」，添加三个目录（系统的选择文件夹窗口换成依次给出这三个目录）：
 //      放两个 demo 仓的目录、本身就是仓库的目录、没有仓库的目录；保存后卡上写识别了几个仓库
-//   3. 把两个 demo 仓接进项目，建一张单，修到待我审核（本机执行器做准备和回放，AI 步是服务端的任务会话，
-//      这个空间的模型网关指向本机假模型，不调模型）
-//   4. 原目录的文件和当前分支都没动，修复分支回到了原仓库
+//   3. 登记本机（隔离的工作区），把两个 demo 仓接进项目，建一张单，修到待我审核（本机执行器做准备和回放；
+//      AI 步是任务会话，任务的电脑就是这台、从选过的目录检出，交出时推回目录（AC6-7f）；这个空间的模型网关
+//      指向本机假模型，不调模型）
+//   4. 原目录的文件和当前分支都没动，修复分支回到了原仓库，推回目录的那次记成「这台电脑推的」
 // 截图（亮暗各一张）放在 ~/.cloudcraft-dev/qa/M3k/；这次建的目录留在 ~/.cloudcraft-dev/local-folders/<次>/，可以去看原仓库。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
+import pg from 'pg';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, freshRepo, git, injectAll, loadBugs } from '../fixtures/lib.ts';
@@ -223,6 +225,26 @@ try {
   const conn = conns.find((x) => x.plugin_id === 'kernel.local') ?? fail('没有存下本机代码目录');
   ok.push('✓ 保存后卡上写「识别 3 个本地仓库」，空间里多了本机代码目录这个代码来源');
 
+  // the AI step's task works on this computer (AC6-7f): 登记本机, as the page does it, in a sandbox
+  const { code } = (await call('POST', `${ws}/ai/computers/device-code`)) as { code: string };
+  await page.evaluate(
+    ([id, c]) =>
+      (
+        window as unknown as {
+          ccHost: { runner: { computer: { register(w: string, m: string, c: string): unknown } } };
+        }
+      ).ccHost.runner.computer.register(id, 'sandbox', c),
+    [wsId, code] as const,
+  );
+  await waitFor(
+    '本机登记成 AI 同事的电脑、在线',
+    async () =>
+      ((await call('GET', `${ws}/ai/computers`)).items as Json[]).some(
+        (x) => x.kind === 'device' && x.state === 'online',
+      ),
+    90_000,
+  );
+
   // ---------- 3. the two demo repositories in a project, a ticket fixed on this computer ----------
   const remote = (
     (await call('GET', `${ws}/connectors/${conn.id}/remote-repos?q=demo-`)).items as Json[]
@@ -284,6 +306,21 @@ try {
   ok.push(
     `✓ 原目录的文件和当前分支 main 都没动；修复分支 ${fixes.replace(/^[*\s]+/, '')} 回到了原仓库`,
   );
+  // the push back is on record as this computer's (no API lists pushes: read the table, past row security)
+  const db = new pg.Client({
+    connectionString: `postgres://postgres:${encodeURIComponent(c.CC_PG_SUPERUSER_PASSWORD)}@${c.CC_PG_HOST}:${c.CC_PG_PORT}/${c.CC_PG_DATABASE}`,
+  });
+  await db.connect();
+  const pushes = await db
+    .query<{ via: string; outcome: string }>(
+      `select via, outcome from git_pushes where workspace_id = $1 and ref like 'refs/heads/fix/%'`,
+      [wsId],
+    )
+    .finally(() => db.end());
+  const mine = pushes.rows.filter((r) => r.via === 'computer');
+  if (!mine.length || mine.some((r) => r.outcome !== 'pushed'))
+    fail(`推回目录没记成这台电脑推的：${JSON.stringify(pushes.rows)}`);
+  ok.push(`✓ 推回目录记了 ${mine.length} 次「这台电脑推的」，都推成了`);
   console.log(`\n${ok.join('\n')}\n· 截图：${qa}/\n· 目录：${scratch}`);
 } catch (e) {
   console.error(`\n${ok.join('\n')}\n✗ ${(e as Error).message}`);

@@ -27,6 +27,7 @@ import {
   sessionTask,
   setComputerState,
   setTaskComputer,
+  taskFolders,
   wantComputer,
   type ComputerRow,
 } from '../repo/computer-repo.ts';
@@ -275,6 +276,11 @@ export interface ComputerTarget {
   isolation: ComputerIsolation;
   /** 服务端电脑：要用时排队、叫醒，用一次占一次 */
   server: boolean;
+  /**
+   * 本机代码目录的任务在成员自己的电脑上（AC6-7f）：只在这个任务的文件夹里干活，代码目录只读；每次调用都带上
+   * （`ComputerScope`）
+   */
+  task?: { scope: string; sources: string[] };
 }
 
 /**
@@ -296,6 +302,17 @@ export async function computerFor(
         server: r.provider !== 'local-host',
       };
     const s = await sessionTask(tx, who.sessionId);
+    if (s.kind === 'task' && s.taskId) {
+      // 本机代码目录的任务（AC6-7f）：放在本人登记的那台电脑上；没有、移除了不改投服务端电脑（够不着目录）
+      const sources = await taskFolders(tx, s.taskId);
+      if (sources.length) {
+        const device = await computerByKey(tx, deviceKey(who.userId));
+        if (!device || device.state === 'removed') return null;
+        if (s.taskEnvId !== device.id) await setTaskComputer(tx, s.taskId, device.id);
+        const t = target(device)!;
+        return { ...t, task: { scope: `tasks/${s.taskId}`, sources } };
+      }
+    }
     if (s.kind === 'task') {
       if (!s.taskId || !servers) return null;
       if (s.taskEnvId) return target(await computerById(tx, s.taskEnvId));

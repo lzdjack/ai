@@ -234,20 +234,20 @@ async function stepGitOf(
   };
 }
 
-/** A token's task, while it is open: the repository as the task's owner sees it, the task's branch. */
-async function taskGitOf(tx: Tx, sources: SourceSettings, c: TaskClaims): Promise<StepGit | null> {
+/** An open task's repository as the task's owner sees it, its branch and the rules its pushes go by. */
+async function taskRepoOf(tx: Tx, taskId: string, repoId: string) {
   const [task] = await tx
     .select()
     .from(aiTasks)
-    .where(and(eq(aiTasks.id, c.task), eq(aiTasks.status, 'active')));
-  if (!task?.branch || !task.repos.includes(c.repo)) return null;
+    .where(and(eq(aiTasks.id, taskId), eq(aiTasks.status, 'active')));
+  if (!task?.branch || !task.repos.includes(repoId)) return null;
   // the project the pushes are recorded under: the work item's when the repo is in it, else the first
   const rows = await tx
     .select({ repo: repos, secretId: connectors.secretId, projectId: repoTargets.projectId })
     .from(repoTargets)
     .innerJoin(repos, eq(repos.id, repoTargets.repoId))
     .leftJoin(connectors, eq(connectors.id, repos.connectorId))
-    .where(and(eq(repos.id, c.repo), isNull(repos.deletedAt), isNull(repoTargets.deletedAt)))
+    .where(and(eq(repos.id, repoId), isNull(repos.deletedAt), isNull(repoTargets.deletedAt)))
     .orderBy(asc(repoTargets.createdAt));
   if (!rows.length) return null;
   const [item] = task.workItemId
@@ -257,14 +257,61 @@ async function taskGitOf(tx: Tx, sources: SourceSettings, c: TaskClaims): Promis
         .where(eq(tickets.id, task.workItemId))
     : [];
   const row = rows.find((r) => r.projectId === item?.projectId) ?? rows[0]!;
-  return {
-    projectId: row.projectId,
-    nodeRunId: null,
-    taskId: task.id,
-    cloneUrl: row.repo.cloneUrl,
-    policy: { branches: [task.branch], ci_paths: await ciPathsOf(tx, row.projectId) },
-    credential: await credentialIn(tx, sources, c.ws, row.secretId ?? undefined),
+  const policy: GitPushPolicy = {
+    branches: [task.branch],
+    ci_paths: await ciPathsOf(tx, row.projectId),
   };
+  return { task, row, policy };
+}
+
+/** A token's task, while it is open: the repository as the task's owner sees it, the task's branch. */
+async function taskGitOf(tx: Tx, sources: SourceSettings, c: TaskClaims): Promise<StepGit | null> {
+  const t = await taskRepoOf(tx, c.task, c.repo);
+  if (!t) return null;
+  return {
+    projectId: t.row.projectId,
+    nodeRunId: null,
+    taskId: t.task.id,
+    cloneUrl: t.row.repo.cloneUrl,
+    policy: t.policy,
+    credential: await credentialIn(tx, sources, c.ws, t.row.secretId ?? undefined),
+  };
+}
+
+/**
+ * 本机代码目录的任务推回目录（AC6-7f）：按这份规则查，查的是成员电脑上的执行器（Git 代理够不着目录）；null：不是
+ * 这个任务的代码目录
+ */
+export async function folderPushPolicy(
+  tx: Tx,
+  taskId: string,
+  repoId: string,
+): Promise<GitPushPolicy | null> {
+  const t = await taskRepoOf(tx, taskId, repoId);
+  return t && t.row.repo.sourceType === 'local' ? t.policy : null;
+}
+
+/** 推回目录的结果记一行：推了的交付门禁才认，拒了的写明原因 */
+export async function recordFolderPush(
+  tx: Tx,
+  ctx: ActorCtx,
+  o: { taskId: string; repoId: string; update: RefUpdate; refused?: Omit<PushRefusal, 'ref'> },
+): Promise<void> {
+  const t = await taskRepoOf(tx, o.taskId, o.repoId);
+  if (!t || t.row.repo.sourceType !== 'local') return;
+  await insertRow(tx, ctx, gitPushes, {
+    projectId: t.row.projectId,
+    repoId: o.repoId,
+    nodeRunId: null,
+    taskId: o.taskId,
+    runnerId: null,
+    ref: o.update.ref,
+    oldSha: o.update.old,
+    newSha: o.update.new,
+    outcome: o.refused ? 'refused' : 'pushed',
+    reason: o.refused ? [o.refused.reason, ...(o.refused.paths ?? [])].join(' ') : null,
+    via: 'computer',
+  });
 }
 
 /** How long a task's token is good for: it sits in the task workspace's git config (taskGitAccess) */

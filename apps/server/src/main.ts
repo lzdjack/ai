@@ -11,7 +11,7 @@ import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
 import { aiReviewer } from './ai/reviewer.ts';
-import { computerTools } from './ai/computer-tools.ts';
+import { computerLink } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
@@ -159,21 +159,21 @@ if (role === 'ai-worker' || role === 'all') {
   const settings = aiWorkerSettings(c);
   // commands to computers go to the cc-app holding the computer's connection (runner-relay)
   relayFrom(db);
+  const vault =
+    role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket);
+  const computer = computerLink(db, computerSettings(c).tools, vault);
   const workDeps = {
     db,
-    vault: role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
+    vault,
     plugins: pluginSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+    handIn: computer.handIn,
   };
   const worker = await startAiWorker({
     db,
     settings,
     notifications: notifications(db),
-    tools: [
-      ...workTools(workDeps),
-      ...taskTools(workDeps),
-      ...computerTools(db, computerSettings(c).tools, workDeps.vault),
-    ],
+    tools: [...workTools(workDeps), ...taskTools(workDeps), ...computer.tools],
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),
