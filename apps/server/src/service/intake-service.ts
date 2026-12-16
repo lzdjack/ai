@@ -34,6 +34,7 @@ import {
   type UnmatchedItemRow,
   type DeleteConfigQuery,
   type DeleteResult,
+  isTicketSource,
   withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -547,6 +548,22 @@ interface Plan {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The connector's next pull, at the shortest poll interval of its triggers. */
+function enqueueNext(
+  tx: Tx,
+  ctx: ActorCtx,
+  connectorId: string,
+  ts: { pollIntervalSec: number }[],
+) {
+  const interval = Math.min(...ts.map((t) => t.pollIntervalSec));
+  return enqueueWork(tx, ctx, {
+    kind: INTAKE_COLLECT,
+    singletonKey: singletonOf(connectorId),
+    payload: { connector_id: connectorId },
+    runAfter: new Date(Date.now() + interval * 1000),
+  });
+}
+
 async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
   // 1. what to pull, and the run row (committed: a pull in progress shows)
   const plan = await withLeaseTx(db, lease, async (tx, ctx): Promise<Plan | null> => {
@@ -564,7 +581,32 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       await completeWork(tx, lease);
       return null;
     }
-    const plugin = ticketSourceOf(await connectorsIn(tx, s), c.pluginId);
+    const plugin = (await connectorsIn(tx, s)).get(c.pluginId);
+    // its plugin taken away in the market (uninstalled, disabled): a failed run, the chain goes on
+    // and picks up once it is back; thrown here it would hold the lease and the batch behind it
+    if (!plugin || !isTicketSource(plugin)) {
+      const [run] = await tx
+        .insert(collectRuns)
+        .values({
+          workspaceId: ctx.workspaceId,
+          connectorId,
+          finishedAt: sql`now()`,
+          ok: false,
+          attempts: 0,
+          error: `connector plugin ${c.pluginId} is not installed`,
+        })
+        .returning();
+      await completeWork(tx, lease);
+      await enqueueNext(tx, ctx, connectorId, ts);
+      await publish(tx, ctx, {
+        entity: 'collect_run',
+        entityId: run!.id,
+        op: 'upsert',
+        rev: 0,
+        row: { connector_id: connectorId, ok: false, created: 0 },
+      });
+      return null;
+    }
     const o = await openConnector(tx, s, connectorId);
     const [lastOk] = await tx
       .select({ at: collectRuns.startedAt })
@@ -671,13 +713,7 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
     // a project that got ready since: its waiting tickets start now (06 §4.5)
     await startWaitingRounds(tx, ctx);
     await completeWork(tx, lease);
-    const interval = Math.min(...plan.triggers.map((t) => t.pollIntervalSec));
-    await enqueueWork(tx, ctx, {
-      kind: INTAKE_COLLECT,
-      singletonKey: singletonOf(plan.connectorId),
-      payload: { connector_id: plan.connectorId },
-      runAfter: new Date(Date.now() + interval * 1000),
-    });
+    await enqueueNext(tx, ctx, plan.connectorId, plan.triggers);
     await publish(tx, ctx, {
       entity: 'collect_run',
       entityId: plan.runId,

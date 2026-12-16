@@ -718,13 +718,19 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
       config: { base_url: `http://${name}.test` },
       credential: { token: `${name}-token` },
     });
-  async function pull(connectorId: string) {
+  /** 立即采集, or (`due`) the pull already queued made due, as its time comes */
+  async function pull(connectorId: string, due = false) {
     const st = async () =>
       ((await call('GET', `${ws()}/intake/sources`)).body.items as CollectStatus[]).find(
         (x) => x.connector_id === connectorId,
       )!;
     const before = (await st()).last_run?.started_at ?? '';
-    await call('POST', `${ws()}/connectors/${connectorId}/collect`);
+    if (due)
+      await su.query(
+        "update work_items set run_after = now() where kind = 'intake_collect' and status = 'queued' and payload->>'connector_id' = $1",
+        [connectorId],
+      );
+    else await call('POST', `${ws()}/connectors/${connectorId}/collect`);
     for (let i = 0; i < 200; i += 1) {
       const s = await st();
       if (s.last_run && s.last_run.started_at !== before && s.last_run.finished_at) return s;
@@ -845,6 +851,20 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
       config: { base_url: 'http://one.test' },
       credential: { token: 'one-token' },
     });
+
+    // its plugin gone from under the connection anyway (the deployment's market no longer lists it):
+    // the pull is a failed run and the next one stays queued, nothing holds the queue; back, it pulls
+    const status = (v: string) =>
+      su.query('update workspace_modules set status = $1 where module_id = $2', [v, TYPE]);
+    await status('disabled');
+    expect((await pull(id, true)).last_run).toMatchObject({ ok: false, created: 0 });
+    const queued = await su.query(
+      "select status from work_items where kind = 'intake_collect' and payload->>'connector_id' = $1 and status in ('queued', 'leased')",
+      [id],
+    );
+    expect(queued.rows).toEqual([{ status: 'queued' }]);
+    await status('enabled');
+    expect((await pull(id)).last_run).toMatchObject({ ok: true });
 
     // a plugin is not turned off under connections in use: they are removed first, then its kind of
     // connector is gone and nothing reaches its service
