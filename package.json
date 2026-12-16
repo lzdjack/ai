@@ -51,7 +51,6 @@
     "runner:pack": "node tools/runner/pack.mjs",
     "runner:fingerprint": "node --import tsx apps/bot-executor/src/fingerprint.ts",
     "runner:try": "tsx tools/runner/try.ts",
-    "runner:fix": "tsx tools/runner/fix.ts",
     "eval": "tsx tools/eval/run.ts",
     "eval:cases": "tsx tools/eval/cases.ts",
     "eval:compare": "tsx tools/eval/compare.ts",

@@ -1,7 +1,7 @@
 // 设置 → 全局 AI → 按单选模型与跑分 (M2f-2; design PC-设置-全局AI-按单选模型 / -加一条按单选模型, 01 §10.5):
-// which engine and model a project's tickets are fixed with, top to bottom the first that matches,
-// and the eval runs that back them. A route is saved only with a recent score of its engine and
-// model in its project; the score is run on the executor's machine and listed here when done.
+// which model a project's tickets are fixed with, top to bottom the first that matches, and the eval
+// runs that back them. A route is saved only with a recent score of its model in its project; the
+// score is run on the executor's machine and listed here when done.
 import {
   ENGINE_ROUTE_CAUSES,
   ENGINE_THINKING,
@@ -16,7 +16,6 @@ import {
   type RepoRow,
 } from '@cloudcraft/core-protocol';
 import {
-  BotIcon,
   Card,
   CheckBoldIcon,
   CloseIcon,
@@ -45,9 +44,6 @@ function duration(t: Translate, ms: number | null) {
 }
 
 const usd = (v: number | null) => (v === null ? '—' : `$${v.toFixed(2)}`);
-
-const engineName = (ai: AiSettingsView, id: string | null) =>
-  id ? (ai.engines.find((e) => e.id === id)?.name ?? id) : null;
 
 /** 修好 9 / 10, green while it counts, orange once older than the score days */
 function ScoreMark(p: { s: EngineScore | null; plain?: boolean }) {
@@ -145,7 +141,7 @@ export function EngineRouteCards(p: {
             `${r.project.name}${t('rt.dot')}${r.repo?.path ?? t('rt.all_repos')}`,
             t(`rt.cause.${r.cause}`),
             <span className="f13 mono ell">{r.model}</span>,
-            `${engineName(p.ai, r.engine)}${t('rt.dot')}${t(`rt.think.${r.thinking}.long`)}`,
+            t(`rt.think.${r.thinking}.long`),
             <ScoreMark s={r.score} />,
             scoreSub(r.score),
             list.can_edit ? (
@@ -189,7 +185,7 @@ export function EngineRouteCards(p: {
         </div>
         <div className="rt-run is-head">
           <span>{t('rt.run.name')}</span>
-          <span>{t('rt.run.engine')}</span>
+          <span>{t('rt.f.model')}</span>
           <span>{t('rt.run.fixed')}</span>
           <span>{t('rt.run.time')}</span>
           <span>{t('rt.run.cost')}</span>
@@ -199,11 +195,7 @@ export function EngineRouteCards(p: {
           list.runs.map((r) => (
             <div key={r.id} className="rt-run">
               <span className="f13 w6 ell">{r.name}</span>
-              <span className="f12 mono t2 ell">
-                {[engineName(p.ai, r.engine), r.model ?? t('rt.main')]
-                  .filter(Boolean)
-                  .join(t('rt.dot'))}
-              </span>
+              <span className="f12 mono t2 ell">{r.model ?? t('rt.main')}</span>
               <span className="f13 ell">
                 {`${r.fixed} / ${r.of}`}
                 <span className="f11 t3">{` · ${r.projects.join(t('ik.sep'))}`}</span>
@@ -249,13 +241,11 @@ function RouteDialog(p: {
 }) {
   const t = useT();
   const r = p.route;
-  const engines = p.ai.engines;
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [project, setProject] = useState(r?.project.id ?? '');
   const [repo, setRepo] = useState(r?.repo?.id ?? ALL);
   const [cause, setCause] = useState<EngineRouteCause>(r?.cause ?? 'any');
-  const [engine, setEngine] = useState(r?.engine ?? engines[0]?.id ?? '');
   const [model, setModel] = useState(r?.model ?? '');
   const [thinking, setThinking] = useState<EngineThinking>(r?.thinking ?? 'default');
   const [cmp, setCmp] = useState<EngineScoreCompare | null>(null);
@@ -275,17 +265,17 @@ function RouteDialog(p: {
   useEffect(() => {
     setCmp(null);
     const m = model.trim();
-    if (!project || !engine || !m) return;
+    if (!project || !m) return;
     const h = setTimeout(() => {
-      platform.engineScore({ project_id: project, engine, model: m }).then(setCmp, () => {});
+      platform.engineScore({ project_id: project, model: m }).then(setCmp, () => {});
     }, 300);
     return () => clearTimeout(h);
-  }, [platform, project, engine, model]);
+  }, [platform, project, model]);
 
   const projectName = projects.find((x) => x.id === project)?.name ?? '';
   const chosen = cmp?.chosen ?? null;
   const ok = !!chosen && !chosen.stale;
-  const ready = !!project && !!engine && !!model.trim() && ok;
+  const ready = !!project && !!model.trim() && ok;
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -296,7 +286,6 @@ function RouteDialog(p: {
           project_id: project,
           repo_id: repo === ALL ? null : repo,
           cause,
-          engine,
           model: model.trim(),
           thinking,
         }),
@@ -378,18 +367,11 @@ function RouteDialog(p: {
   const sep = t('rt.dot');
   const cur = cmp?.current;
   const curUse = cur
-    ? [
-        engineName(p.ai, cur.engine) ?? engineName(p.ai, engines[0]?.id ?? null),
-        cur.engine ? cur.model : t('rt.main.of', { model: cur.model ?? '—' }),
-      ]
-        .filter(Boolean)
-        .join(sep)
+    ? cur.main
+      ? t('rt.main.of', { model: cur.model ?? '—' })
+      : (cur.model ?? '')
     : '';
-  const chosenUse = [
-    engineName(p.ai, engine),
-    model.trim(),
-    ...(thinking === 'default' ? [] : [t(`rt.think.${thinking}`)]),
-  ]
+  const chosenUse = [model.trim(), ...(thinking === 'default' ? [] : [t(`rt.think.${thinking}`)])]
     .filter(Boolean)
     .join(sep);
   const projectRepos = repos.filter((x) => x.project_id === project);
@@ -455,21 +437,6 @@ function RouteDialog(p: {
         <div className="f12 t3 w6" style={{ marginTop: 10 }}>
           {t('rt.col.use')}
         </div>
-        {field(
-          t('rt.f.engine'),
-          engines.length ? (
-            <Pick
-              value={engine}
-              label={t('rt.f.engine')}
-              face={face(<BotIcon width={13} height={13} />, engineName(p.ai, engine))}
-              options={engines.map((e) => [e.id, e.name] as const)}
-              onChange={setEngine}
-            />
-          ) : (
-            <span className="f12 t3">{t('ai.engine.none')}</span>
-          ),
-          t('rt.f.engine.hint'),
-        )}
         {field(
           t('rt.f.model'),
           <label className="cc-input cc-input-sm f13 mono" style={{ width: '100%' }}>

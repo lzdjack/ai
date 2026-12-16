@@ -86,7 +86,6 @@ const HOST: RunnerHost = {
   slots: 1,
   isolation: 'process_sandboxed',
   version: 'test',
-  engine: null,
 };
 
 /**

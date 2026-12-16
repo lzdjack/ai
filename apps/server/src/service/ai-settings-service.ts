@@ -9,7 +9,6 @@ import {
   type AiSettingsView,
   type AiTryResult,
   type CredentialEnvelope,
-  type RunnerHost,
   type SetAiGatewayRequest,
   type UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
@@ -141,13 +140,6 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
   const online = (await listRunnerRows(tx)).filter(
     (x) => x.online && x.status === 'online' && x.runner_roles.includes('bot'),
   );
-  const engines = new Map<string, AiSettingsView['engines'][number]>();
-  for (const x of online) {
-    const e = (x.host as RunnerHost | null)?.engine;
-    if (!e) continue;
-    const key = `${e.id}@${e.version}`;
-    engines.set(key, { ...e, runners: (engines.get(key)?.runners ?? 0) + 1 });
-  }
   const u = await aiUsageToday(tx, me?.tz ?? 'Asia/Shanghai');
   const changes = r
     ? await tx
@@ -170,7 +162,6 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
     gateway: gatewayView(r, info),
     server_default: !!info?.model,
     last_try: r?.s.lastTry ?? null,
-    engines: [...engines.values()],
     prompt: r?.s.prompt ?? '',
     browser_repro: r?.s.browserRepro ?? true,
     stop_rules: r?.s.stopRules ?? AI_STOP_DEFAULTS,

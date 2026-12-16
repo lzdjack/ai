@@ -4018,16 +4018,6 @@
             }
           },
           {
-            "name": "engine",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            }
-          },
-          {
             "name": "model",
             "in": "query",
             "required": true,
@@ -23309,8 +23299,7 @@
           "memory_used",
           "slots",
           "isolation",
-          "version",
-          "engine"
+          "version"
         ],
         "properties": {
           "os": {
@@ -23357,29 +23346,6 @@
           "version": {
             "type": "string",
             "maxLength": 40
-          },
-          "engine": {
-            "type": "object",
-            "required": [
-              "id",
-              "name",
-              "version"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "maxLength": 80
-              },
-              "name": {
-                "type": "string",
-                "maxLength": 80
-              },
-              "version": {
-                "type": "string",
-                "maxLength": 40
-              }
-            },
-            "nullable": true
           },
           "plugins": {
             "type": "array",
@@ -23565,7 +23531,6 @@
           "project_id",
           "repo_id",
           "cause",
-          "engine",
           "model",
           "thinking"
         ],
@@ -23588,11 +23553,6 @@
               "rework"
             ],
             "type": "string"
-          },
-          "engine": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
           },
           "model": {
             "type": "string",

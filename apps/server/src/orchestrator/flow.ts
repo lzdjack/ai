@@ -39,7 +39,6 @@ export const AI_TASK_STEP = 'ai_task_step';
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
 export const BOT_NODE_KINDS = new Set([
   'host_prepare',
-  'ai_agent',
   'deterministic_verify',
   // a command of a workspace's own YAML plugin (06 §12.1 L1)
   'plugin_command',
@@ -52,11 +51,11 @@ const RELEASE_SLOTS = new Set(['publish', 'release', 'verify', 'rollback']);
  * network), the release executor for merges and the publish / release / verify slots (credentials,
  * never repository code), cc-sys workers for the rest (opening MRs, notifications).
  */
-export function workKindFor(node: PlanNode | undefined, flowKind?: string) {
+export function workKindFor(node: PlanNode | undefined) {
   const kind = node?.node_kind;
   const c = node?.config ?? {};
-  // a round's AI step is a task of the AI colleague's, not a step of an executor (06 §16.16)
-  if (kind === 'ai_agent' && flowKind === 'round') return AI_TASK_STEP;
+  // an AI step is a task of the AI colleague's, not a step of an executor (06 §16.16)
+  if (kind === 'ai_agent') return AI_TASK_STEP;
   if (kind && BOT_NODE_KINDS.has(kind)) return BOT_STEP;
   if (kind === 'release_deploy' && c.slot === 'build') return BOT_STEP;
   // a command release deploys with the repository's own command: repository code, so a Bot executor
@@ -203,10 +202,7 @@ async function signal(
       }
       case 'enqueue_work': {
         const nodeRunId = opened.get(runKey(c))!;
-        const kind = workKindFor(
-          (flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey),
-          flow.kind,
-        );
+        const kind = workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey));
         await enqueueWork(tx, ctx, {
           kind,
           singletonKey: `node_run:${nodeRunId}`,
@@ -238,7 +234,7 @@ async function signal(
           // so does the one resolving a trial merge's conflict (06 §6.5)
           const resolving =
             (stopped?.structuredOutput as { resolve?: boolean } | null)?.resolve === true;
-          if (workKindFor(of, flow.kind) === AI_TASK_STEP || resolving)
+          if (workKindFor(of) === AI_TASK_STEP || resolving)
             await enqueueWork(tx, ctx, {
               kind: AI_TASK_STEP,
               singletonKey: `ai_task_stop:${c.nodeRunId}`,

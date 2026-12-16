@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "唯一契约：TypeBox 定义、UI Block、RunnerTransport、AgentRuntimePlugin",
+  "description": "唯一契约：TypeBox 定义、UI Block、RunnerTransport",
   "exports": {
     ".": "./src/index.ts",
     "./envelope": "./src/envelope.ts",

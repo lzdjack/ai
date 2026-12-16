@@ -2,12 +2,7 @@
 // secrets masked on the host, sent when the step ends. The page reads it whole, so it keeps to 4 MiB
 // (recordings may be bigger: EVIDENCE_LIMIT is the upload cap, not this).
 import { redactText, redactUrl, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
-import {
-  type AgentEvent,
-  type StepLog,
-  type StepLogLine,
-  type StepLogSection,
-} from '@cloudcraft/core-protocol';
+import { type StepLog, type StepLogLine, type StepLogSection } from '@cloudcraft/core-protocol';
 
 const LOG_LIMIT = 4 * 1024 * 1024;
 
@@ -53,29 +48,6 @@ export function textSection(
       return { text: t, ...(l ? { level: l } : {}) };
     });
   return { ...o, lines, omitted };
-}
-
-/** The engine's events, one line each: what it ran, what it said, what went wrong. */
-export function agentSection(jsonl: string): StepLogSection {
-  const lines: StepLogLine[] = [];
-  const add = (at: number, text: string, l?: StepLogLine['level']) => {
-    for (const t of text.split('\n').filter((x) => x.trim()))
-      lines.push({ at: new Date(at).toISOString(), text: clean(t), ...(l ? { level: l } : {}) });
-  };
-  for (const raw of jsonl.split('\n')) {
-    if (!raw) continue;
-    let e: AgentEvent & { at: number };
-    try {
-      e = JSON.parse(raw) as AgentEvent & { at: number };
-    } catch {
-      continue; // a line cut off when the executor died
-    }
-    if (e.type === 'tool_start') add(e.at, `$ ${e.tool} ${e.summary}`);
-    else if (e.type === 'tool_end' && e.is_error) add(e.at, `${e.tool} failed`, 'error');
-    else if (e.type === 'text') add(e.at, e.text);
-    else if (e.type === 'error') add(e.at, e.message, 'error');
-  }
-  return { kind: 'agent', lines, omitted: 0 };
 }
 
 export function browserSection(side: 'base' | 'head', r: BrowserRunResult): StepLogSection {

@@ -13,7 +13,7 @@ async function ruleIds(filePath: string, code: string): Promise<string[]> {
 
 const violations: Array<[string, string, string, string]> = [
   // [说明, 文件, 代码, 期望命中的规则]
-  ['应用引用插件', 'apps/server/src/a.ts', "import '@cloudcraft/runtime-pi';", 'cc/boundaries'],
+  ['应用引用插件', 'apps/server/src/a.ts', "import '@cloudcraft/connector-demo';", 'cc/boundaries'],
   [
     '核心包引用应用',
     'packages/core-protocol/src/a.ts',
@@ -22,7 +22,7 @@ const violations: Array<[string, string, string, string]> = [
   ],
   [
     '插件引用别的插件',
-    'plugins/runtime-pi/src/a.ts',
+    'plugins/connector-demo/src/a.ts',
     "import '@cloudcraft/connector-gitlab';",
     'cc/boundaries',
   ],
@@ -114,10 +114,7 @@ describe('防跑偏检查', () => {
         'apps/server/src/a.ts',
         "import '@cloudcraft/core-protocol';\nexport const f = (c: { canSteer: boolean }) => c.canSteer;",
       ],
-      [
-        'plugins/runtime-pi/src/a.ts',
-        "import '@cloudcraft/core-protocol';\nimport '@cloudcraft/mcp-tool-host';",
-      ],
+      ['plugins/connector-demo/src/a.ts', "import '@cloudcraft/core-protocol';"],
       [
         'packages/workbench-ui/src/a.tsx',
         "import '@cloudcraft/ui-kit';\nexport const s = { color: 'var(--blue)' };",

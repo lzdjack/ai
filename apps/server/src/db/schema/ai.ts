@@ -79,10 +79,10 @@ export const aiSettings = workspaceTable(
 );
 
 /**
- * 按单选模型 (06 §2.13 engine_routes, §8 第 6 项; M2f-2): which engine and model a project's tickets are
- * fixed with, by repository and by first round or rework. Tried by position, the first that matches
- * wins; none: the main model. Saved only with a recent eval score of that engine and model in the
- * project (basis_run_id is the run that let it be saved). A round freezes the route it took.
+ * 按单选模型 (06 §2.13 engine_routes, §8 第 6 项; M2f-2): which model a project's tickets are fixed
+ * with, by repository and by first round or rework. Tried by position, the first that matches wins;
+ * none: the main model. Saved only with a recent eval score of that model in the project
+ * (basis_run_id is the run that let it be saved). A round freezes the route it took.
  */
 export const engineRoutes = projectTable(
   'engine_routes',
@@ -91,8 +91,6 @@ export const engineRoutes = projectTable(
     repoId: uuid(),
     cause: text().notNull().default('any'),
     position: integer().notNull(),
-    /** the engine plugin's id as executors report it */
-    engine: text().notNull(),
     model: text().notNull(),
     thinking: text().notNull().default('default'),
     basisRunId: uuid(),

@@ -27,10 +27,6 @@ import {
   type RotateKeysRequest,
   type RunnerSealedKeys,
   type RotateKeysResponse,
-  type CloseModelRoundRequest,
-  type ModelRoundUsage,
-  type OpenModelRoundRequest,
-  type OpenModelRoundResponse,
 } from '@cloudcraft/core-protocol';
 import { tunnelClient, type PluginCall, type PluginReply } from './tunnel.ts';
 
@@ -127,11 +123,6 @@ export function runnerTransport(
       tunnel.call<RunnerSealedKeys>(creds, 'sealedKeys', {}),
     rotateKeys: (creds: RunnerCredentials, req: RotateKeysRequest) =>
       tunnel.call<RotateKeysResponse>(creds, 'rotateKeys', req),
-    // model rounds when no model proxy is beside this executor (M3j)
-    openModelRound: (creds: RunnerCredentials, req: OpenModelRoundRequest) =>
-      tunnel.call<OpenModelRoundResponse>(creds, 'openModelRound', req),
-    closeModelRound: (creds: RunnerCredentials, req: CloseModelRoundRequest) =>
-      tunnel.call<ModelRoundUsage>(creds, 'closeModelRound', req),
     /** whether cc-app accepts these credentials (a tunnel of their own, closed right after) */
     accepts: (creds: RunnerCredentials) => tunnel.accepts(creds),
     close: () => tunnel.close(),

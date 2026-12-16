@@ -17,8 +17,6 @@ import { kernelGit } from '@cloudcraft/kernel-git';
 import { allowedFolders, answerLocalCall, localFolders } from '@cloudcraft/kernel-git/local';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
-import { proxyClient, serverModel } from './agent/proxy-client.ts';
-import { loadRuntime } from './agent/registry.ts';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
 import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo, memoryUsed } from './runner/host.ts';
@@ -42,7 +40,6 @@ import {
 } from './sandbox/orphans.ts';
 import { ATLAS_DEFAULTS } from './steps/atlas.ts';
 import { envLogin, envSecretOf } from './steps/env-login.ts';
-import { fixStep } from './steps/fix.ts';
 import { commandRelease } from './steps/command-release.ts';
 import { pluginCommand } from './steps/plugin-command.ts';
 import { prepareStep } from './steps/prepare.ts';
@@ -81,16 +78,6 @@ const Env = Type.Object({
   CC_RUNNER_TRANSCODE_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
   /** share of memory in use above which no new round is taken (where the system tells it) */
   CC_RUNNER_MEMORY_PAUSE: Type.Number({ exclusiveMinimum: 0, maximum: 1, default: 0.85 }),
-  /** engine plugin to load (module name; its default export is an AgentRuntimePlugin) */
-  CC_AGENT_RUNTIME: Type.String({ default: '@cloudcraft/runtime-pi' }),
-  /** the model proxy's control socket; defaults to <data dir>/run/llm-proxy.sock */
-  CC_LLM_PROXY_SOCKET: Type.Optional(Type.String()),
-  /**
-   * where model rounds go (M3j): proxy, the model proxy beside this executor (its socket); server,
-   * through cc-app to the server's model proxy, for an executor on another machine. Unset: proxy when
-   * its socket is there, else server.
-   */
-  CC_RUNNER_MODEL: Type.Optional(Type.Union([Type.Literal('proxy'), Type.Literal('server')])),
   /**
    * process mode: a browser already on this machine (Chrome, Edge) that browser steps launch instead
    * of a Playwright download (M3j); with its own temporary profile, never the user's
@@ -274,7 +261,6 @@ const slots = new SlotPool({
   ...(env.CC_RUNNER_BUILD_SLOTS ? { build: env.CC_RUNNER_BUILD_SLOTS } : {}),
   ...(env.CC_RUNNER_TRANSCODE_SLOTS ? { transcode: env.CC_RUNNER_TRANSCODE_SLOTS } : {}),
 });
-const runtime = await loadRuntime(env.CC_AGENT_RUNTIME);
 // git through the server's Git proxy (数据加密: envelopes, pushes checked here); the executor's own
 // token only for repos without a credential reference (local drills)
 const gitAuth = gitAuthSource({
@@ -330,14 +316,6 @@ const npm = {
       })
     : null,
 };
-// model rounds: the proxy beside this executor, or the server's (M3j)
-const proxySocket = env.CC_LLM_PROXY_SOCKET ?? path.join(env.CC_DATA_DIR, 'run', 'llm-proxy.sock');
-const modelVia = env.CC_RUNNER_MODEL ?? (fs.existsSync(proxySocket) ? 'proxy' : 'server');
-const model =
-  modelVia === 'proxy'
-    ? proxyClient(proxySocket)
-    : serverModel({ server: env.CC_RUNNER_SERVER, transport, creds });
-log(`model rounds via ${modelVia === 'proxy' ? proxySocket : env.CC_RUNNER_SERVER}`);
 // secrets of environment accounts a step names, opened here (sign-in, the Bot's browser, replays)
 const envSecret = envSecretOf({ transport, creds, sealed: opener });
 const handlers: Record<string, StepHandler> = {
@@ -376,15 +354,6 @@ const handlers: Record<string, StepHandler> = {
         ...a,
       }),
   }),
-  fix: fixStep({
-    sandbox,
-    workspaces,
-    proxy: model,
-    runtime,
-    labels,
-    slots,
-    envSecret,
-  }),
   // 06 §6.5: a trial merge before an MR; a test branch's conflict is resolved by the ticket's task on
   // a port/ branch, which this step then checks and builds
   trial_merge: trialMerge({
@@ -411,7 +380,6 @@ const handlers: Record<string, StepHandler> = {
 /** By node kind; a deterministic_verify node names its check in config.action. */
 const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }) => {
   if (step.node_kind === 'host_prepare') return handlers.prepare!;
-  if (step.node_kind === 'ai_agent') return handlers.fix!;
   if (step.node_kind === 'release_deploy')
     return String(step.config.action).startsWith('command_')
       ? handlers.command_release!
@@ -420,7 +388,7 @@ const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }
   return handlers[String(step.config.action)] ?? null;
 };
 
-const machine = hostInfo({ slots: slots.limits.fix, runtime, isolation: sandbox.isolation });
+const machine = hostInfo({ slots: slots.limits.fix, isolation: sandbox.isolation });
 const loop = startRunnerLoop({
   transport,
   creds,
@@ -441,7 +409,7 @@ process.send?.({ cc_runner: 'up', runner_id: creds.runnerId, workspace_id: creds
 log(
   `up, slots ${Object.entries(slots.limits)
     .map(([k, n]) => `${k} ${n}`)
-    .join(', ')}, isolation ${sandbox.isolation}, engine ${runtime.manifest.name}`,
+    .join(', ')}, isolation ${sandbox.isolation}`,
 );
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {

@@ -20,20 +20,11 @@ export const RUNNER_PATHS = {
   uploadArtifact: '/v1/runner/artifact',
   fetchArtifact: '/v1/runner/artifact/fetch',
   /**
-   * Model traffic of an executor on another machine (M3j): its sandbox's requests, forwarded by the
-   * server to its model proxy, so the model credential never leaves the server. Streams, so it is
-   * not a control frame; signed in with RUNNER_MODEL_AUTH, the round token stays the request's own.
-   */
-  model: '/v1/runner/llm',
-  /**
    * The Git proxy (06 §16.2 D9, §16.13; AC4d-2): `<git>/<repo_id>` stands for a repository of the step,
    * reached with the short-lived token of RunnerGitAccess; pushes pass the step's push rules first.
    */
   git: '/v1/runner/git',
 } as const;
-
-/** The header an executor signs its model traffic with: `<runner_id>:<secret>` (M3j). */
-export const RUNNER_MODEL_AUTH = 'x-cc-runner';
 
 /** The control tunnel: the executor dials out, says hello with its secret, then sends calls. */
 export const RUNNER_TUNNEL_PATH = '/v1/runner/tunnel';
@@ -51,8 +42,6 @@ export const RUNNER_RPCS = [
   'providerCall',
   'rotateKeys',
   'sealedKeys',
-  'openModelRound',
-  'closeModelRound',
 ] as const;
 export type RunnerRpc = (typeof RUNNER_RPCS)[number];
 
@@ -244,20 +233,11 @@ export const RunnerHost = Type.Object({
   /** null where the system does not tell (macOS counts its file cache as used) */
   // null first: the validator would otherwise read it as 0
   memory_used: Type.Union([Type.Null(), Type.Number({ minimum: 0, maximum: 1 })]),
-  /** rounds it fixes at once (the fix slots, 06 §5.3a) */
+  /** steps it runs at once (06 §5.3a) */
   slots: Type.Integer({ minimum: 0, maximum: 32 }),
   /** how its runs are kept apart; null: it runs no sandbox (the release executor) */
   isolation: Type.Union([Type.Null(), Type.Enum([...ISOLATION_TIERS])]),
   version: Type.String({ maxLength: 40 }),
-  /** the engine plugin it loaded; the release executor has none */
-  engine: Type.Union([
-    Type.Object({
-      id: Type.String({ maxLength: 80 }),
-      name: Type.String({ maxLength: 80 }),
-      version: Type.String({ maxLength: 40 }),
-    }),
-    Type.Null(),
-  ]),
   /** the plugin services it runs for the workspace (M3t) and how each is doing */
   plugins: Type.Optional(Type.Array(RunnerPluginState, { maxItems: 50 })),
 });
@@ -661,41 +641,3 @@ export const MergeOnServerResult = Type.Object({
   error: Type.Union([Type.String(), Type.Null()]),
 });
 export type MergeOnServerResult = Static<typeof MergeOnServerResult>;
-
-/**
- * A model round of an executor on another machine (M3j): registered with the server's model proxy
- * while the executor holds the AI step's lease. The round token is the executor's own (64 hex), the
- * one its sandbox then sends with every model request.
- */
-export const OpenModelRoundRequest = Type.Object({
-  ...HeldLease.properties,
-  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
-  max_requests: Type.Optional(Type.Integer({ minimum: 1 })),
-  max_tokens: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])),
-  /** the workspace's own model, sealed to the server's model proxy (the step carried it) */
-  gateway: Type.Optional(Type.Object({ envelope: CredentialEnvelope, model: Type.String() })),
-  /** another model of the server's own upstream */
-  model: Type.Optional(Type.String()),
-});
-export type OpenModelRoundRequest = Static<typeof OpenModelRoundRequest>;
-export const OpenModelRoundResponse = Type.Object({ api: Type.String(), model: Type.String() });
-export type OpenModelRoundResponse = Static<typeof OpenModelRoundResponse>;
-
-export const CloseModelRoundRequest = Type.Object({
-  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
-});
-export type CloseModelRoundRequest = Static<typeof CloseModelRoundRequest>;
-/** What the proxy counted for the round; null when it was not open. */
-export const ModelRoundUsage = Type.Union([
-  Type.Object({
-    requests: Type.Integer(),
-    failed: Type.Integer(),
-    last_failed: Type.Optional(Type.Boolean()),
-    ms: Type.Number(),
-    input: Type.Integer(),
-    output: Type.Integer(),
-    cacheRead: Type.Integer(),
-  }),
-  Type.Null(),
-]);
-export type ModelRoundUsage = Static<typeof ModelRoundUsage>;

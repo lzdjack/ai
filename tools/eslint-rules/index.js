@@ -89,7 +89,7 @@ function allowed(from, to) {
         to.dir === 'packages/slot-contract'
       );
     case 'plugin':
-      return to.dir === 'packages/core-protocol' || to.dir === 'packages/mcp-tool-host';
+      return to.dir === 'packages/core-protocol';
     case 'plugin-ui':
     case 'plugin-build':
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/ui-kit';

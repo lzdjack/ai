@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { diffSnapshot } from '../src/steps/diff-snapshot.ts';
-import { agentSection, packLog, textSection } from '../src/steps/step-log.ts';
+import { packLog, textSection } from '../src/steps/step-log.ts';
 
 let dir = '';
 let base = '';
@@ -68,11 +68,6 @@ it('步骤日志：去掉颜色码、遮住密钥、只给没过的命令标错�
   expect(textSection({ kind: 'base-repro', ok: true }, 'Error: expected').lines[0]!.level).toBe(
     undefined,
   );
-  expect(
-    agentSection(
-      '{"at":0,"type":"tool_start","tool":"bash","summary":"pnpm test"}\n{"at":1,"type":"turn_end"}\n{"at":2,"ty',
-    ).lines.map((l) => l.text),
-  ).toEqual(['$ bash pnpm test']);
   const big = textSection({ kind: 'head-tests' }, 'x'.repeat(1900).concat('\n').repeat(4000));
   const packed = packLog([big]);
   expect(packed.length).toBeLessThanOrEqual(4 * 1024 * 1024);

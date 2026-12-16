@@ -51,15 +51,13 @@ import {
   secretItems,
   workspaceModules,
 } from '../db/schema/index.ts';
-import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { ENV_LOGIN, envAccountRefs, loginFinished } from './env-account-service.ts';
 import { carryOver, changed as encryptionChanged } from './encryption-service.ts';
 import { credentialOf, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
-import { applySupplementAcks, supplementsFor, unreadSupplements } from './supplement-service.ts';
-import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
+import { applySupplementAcks, unreadSupplements } from './supplement-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { defer, deliveryStepFinished, prepareDeliveryStep } from './release-step-service.ts';
 import { localRunnersOf } from './local-folders.ts';
@@ -556,52 +554,16 @@ async function assignment(
     const acceptance = task && flow.ticketId ? await acceptanceOf(tx, flow.ticketId) : null;
     if (acceptance) config = { ...config, acceptance };
   }
-  // a step run again after its workspace was dropped builds it on the branch this round's prepare
-  // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken
-  if (flow.kind === 'round' && node.node_kind === 'ai_agent') {
-    const branch = await preparedBranch(tx, flow.id, plan);
-    if (branch) config = { ...config, branch };
-  }
   // run again, by itself or sent on by a person: without what the attempt before left in a workspace
-  // (06 §5.8); a check that goes back to the AI step in the same segment keeps it. A later AI step
-  // goes on from what the first one did this time; one whose executor went down goes on from its
-  // checkpoint. A person's hand-over starts clean anyway (config.human).
+  // (06 §5.8). A person's hand-over starts clean anyway (config.human).
   if (
     flow.kind === 'round' &&
     config.human !== true &&
     (run.autoRetryNo > 0 || (!next && run.attemptNo > 1)) &&
     item.attempts === 1 &&
-    (node.node_kind === 'host_prepare' ||
-      node === plan.nodes.find((n) => n.node_kind === 'ai_agent' && !n.skip))
+    node.node_kind === 'host_prepare'
   )
     config = { ...config, fresh_workspace: true };
-  // the workspace's own model goes with the step, sealed for the model proxy and never stored in the plan
-  if (node.node_kind === 'ai_agent') {
-    const gateway = await gatewayOf(tx);
-    // a route's model replaces the main one; the gateway's credential stays the same (M2f-2)
-    const model = typeof config.model === 'string' ? config.model : null;
-    if (gateway) config = { ...config, gateway: model ? { ...gateway, model } : gateway };
-    // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
-    if (flow.kind === 'round') {
-      const answers = [
-        ...(await answersFor(tx, flow.id, run.nodeKey)),
-        ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
-      ];
-      const check = await lastRejection(tx, flow.id);
-      const supplements = await supplementsFor(tx, flow.id);
-      const evidence = await evidenceFor(tx, flow.id);
-      config = {
-        ...config,
-        material: {
-          ...((config.material ?? {}) as Record<string, unknown>),
-          ...(answers.length ? { answers } : {}),
-          ...(check ? { check } : {}),
-          ...(supplements.length ? { supplements } : {}),
-          ...(evidence.length ? { evidence } : {}),
-        },
-      };
-    }
-  }
   let repos = plan.repos ?? [];
   if (isPluginRun(flow)) ({ config, repos } = await prepareCommand(tx, ctx, run, flow, node));
   // 本机代码目录 (M3k): a Bot step on a repository in a computer's folders runs on that computer's

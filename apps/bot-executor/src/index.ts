@@ -53,12 +53,4 @@ export {
   type StepResult,
 } from './runner/loop.ts';
 export { trialBuild, type TrialBuildOptions } from './steps/trial-build.ts';
-export {
-  DEFAULT_DRIVE_LIMITS,
-  FOLLOW_UP,
-  driveAgent,
-  type DriveLimits,
-  type DriveResult,
-} from './agent/driver.ts';
-export { loadRuntime } from './agent/registry.ts';
 export { branchFor } from './steps/workspace.ts';

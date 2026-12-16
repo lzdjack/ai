@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { StepAssignment } from '@cloudcraft/core-protocol';
+import type { StepAssignment, TaskDelivery } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { defaultSlots, SlotPool } from '../src/runner/slots.ts';
 import { processSandbox } from '../src/sandbox/process.ts';
@@ -17,6 +17,7 @@ const spec = { id: 'r', name: 'demo', ref: 'main', build_command: 'true', test_c
 let root = '';
 let origin = '';
 let workspaces: Workspaces;
+const handed = new Map<string, TaskDelivery & { branch: string }>();
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
     cwd,
@@ -37,7 +38,6 @@ function flow(id: string, repro: string, extra: Record<string, string> = {}) {
   fs.writeFileSync(path.join(repoDir, 'a.txt'), 'old\n');
   git(repoDir, 'add', '-A');
   git(repoDir, 'commit', '-qm', 'base');
-  const base = git(repoDir, 'rev-parse', 'HEAD');
   git(repoDir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const branch = `fix/demo/${id}`;
   git(repoDir, 'checkout', '-qb', branch);
@@ -49,30 +49,26 @@ function flow(id: string, repro: string, extra: Record<string, string> = {}) {
   }
   git(repoDir, 'add', '-A');
   git(repoDir, 'commit', '-qm', 'fix');
-  const head = git(repoDir, 'rev-parse', 'HEAD');
+  // the task pushed it (the bare origin stands in for the platform) and handed it in
+  git(repoDir, 'push', '-q', 'origin', branch);
   fs.writeFileSync(
     path.join(flowDir, 'state.json'),
     JSON.stringify({
       branch,
       mounts: [{ host: workDir, container: WORK.container, env: WORK.env }],
-      delivery: {
-        root_cause: 'r',
-        summary: 's',
-        verification: 'v',
-        repro_tests: ['demo/check.test.sh'],
-      },
-      changes: [
-        {
-          repo: 'demo',
-          base_sha: base,
-          head_sha: head,
-          files: ['M a.txt', 'A check.test.sh', ...Object.keys(extra).map((f) => `A ${f}`)],
-          added: 2,
-          deleted: 1,
-        },
-      ],
     }),
   );
+  handed.set(id, {
+    task_id: 't',
+    branch,
+    heads: { demo: git(repoDir, 'rev-parse', 'HEAD') },
+    root_cause: 'r',
+    summary: 's',
+    verification: 'v',
+    repro_tests: ['demo/check.test.sh'],
+    model: null,
+    claims: [],
+  });
 }
 
 const replay = (id: string) =>
@@ -92,7 +88,7 @@ const replay = (id: string) =>
       flow_instance_id: id,
       node_key: 'verify',
       attempt_no: 1,
-      config: { action: 'replay', checks: ['replay'] },
+      config: { action: 'replay', checks: ['replay'], task_delivery: handed.get(id) },
       repos: [spec],
     } as unknown as StepAssignment,
     new AbortController().signal,

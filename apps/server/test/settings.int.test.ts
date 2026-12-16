@@ -27,6 +27,7 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { events } from '../src/db/events.ts';
 import {
   aiSettings,
+  nodeRuns,
   roleBindings,
   roles,
   runnerKeys,
@@ -120,7 +121,6 @@ const HOST: RunnerHost = {
   memory_used: null,
   slots: 2,
   version: '0.0.0',
-  engine: { id: 'runtime-x', name: 'X', version: '1.0.0' },
 };
 
 const heartbeat = (runner: { id: string; secret: string }, freeSlots = 0) =>
@@ -579,25 +579,6 @@ describe('设置 → 全局 AI', () => {
     const log = await asUser((tx) => tx.select().from(events));
     expect(JSON.stringify(log)).not.toContain('sk-12345678');
 
-    // it travels with the AI step, still sealed, and not in the stored plan
-    const made = await call<RunnerEnrollment>('POST', `${ws()}/runners`, {
-      body: { name: 'ai', role: 'bot' },
-    });
-    const { runner } = await enroll(made.body.token);
-    await asUser((tx, ctx) =>
-      pgOrchestrator.startFlow(tx, ctx, {
-        projectId: A.projectId,
-        // an executor's AI step (a ticket's round gives it to a task instead, 06 §16.2 D6)
-        kind: 'eval',
-        plan: {
-          plan_schema_version: PLAN_SCHEMA_VERSION,
-          nodes: [{ key: 'fix', kind: 'auto', node_kind: 'ai_agent' }],
-        },
-      }),
-    );
-    const step = (await heartbeat(runner, 1)).body.assigned.find((s) => s.node_key === 'fix')!;
-    expect(step.config.gateway).toMatchObject({ model: 'm1', envelope: { secret_id: secret.id } });
-
     // only the model's name: the stored key stays; another address needs it again
     rev = r.body.rev;
     r = await put(rev, { ...gw, model: 'm2' });
@@ -622,15 +603,11 @@ describe('设置 → 全局 AI', () => {
     expect(old).toMatchObject({ ciphertext: null, rotationState: 'revoked_purged' });
   });
 
-  it('运行情况：今天 AI 步骤的调用、失败和平均响应，按用量现算；在线引擎来自执行器上报', async () => {
-    const made = await call<RunnerEnrollment>('POST', `${ws()}/runners`, {
-      body: { name: 'stats', role: 'bot' },
-    });
-    const { runner } = await enroll(made.body.token);
+  it('运行情况：今天 AI 步骤的调用、失败和平均响应，按用量现算', async () => {
+    // an AI step whose task finished today with what the model proxy counted
     const flow = await asUser((tx, ctx) =>
       pgOrchestrator.startFlow(tx, ctx, {
         projectId: A.projectId,
-        // an executor's AI step (a ticket's round gives it to a task instead, 06 §16.2 D6)
         kind: 'eval',
         plan: {
           plan_schema_version: PLAN_SCHEMA_VERSION,
@@ -638,22 +615,21 @@ describe('设置 → 全局 AI', () => {
         },
       }),
     );
-    const step = (await heartbeat(runner, 4)).body.assigned.find(
-      (s) => s.flow_instance_id === flow,
-    )!;
-    const done = await rpc(server, runner, 'completeRoundStep', {
-      work_item_id: step.work_item_id,
-      lease_token: step.lease_token,
-      fence: step.fence,
-      outcome: 'done',
-      output: {
-        usage: { requests: 4, failed: 1, ms: 6000, input: 10, output: 5, cacheRead: 0 },
-      },
-    });
-    expect(done).toMatchObject({ status: 200 });
+    await asUser((tx) =>
+      tx
+        .update(nodeRuns)
+        .set({
+          status: 'done',
+          startedAt: new Date(),
+          finishedAt: new Date(),
+          structuredOutput: {
+            usage: { requests: 4, failed: 1, ms: 6000, input: 10, output: 5, cacheRead: 0 },
+          },
+        })
+        .where(eq(nodeRuns.flowInstanceId, flow)),
+    );
     const v = await aiView();
     expect(v.stats).toMatchObject({ requests: 4, failed: 1, avg_ms: 1500 });
-    expect(v.engines).toMatchObject([{ id: 'runtime-x', name: 'X', version: '1.0.0' }]);
     proxyUp = false;
     expect(await aiView()).toMatchObject({ proxy_online: false, gateway: { source: 'none' } });
     proxyUp = true;

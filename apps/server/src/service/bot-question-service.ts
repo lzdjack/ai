@@ -16,7 +16,7 @@ import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 
 type Question = typeof botQuestions.$inferSelect;
-/** ask_user's arguments as the step wrote them back (packages/mcp-tool-host AskUserParams) */
+/** ask_user's arguments as the step wrote them back */
 interface AskUser {
   title: string;
   why: string;
