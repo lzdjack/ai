@@ -269,10 +269,14 @@ export const ConfigSchema = Type.Object({
   CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
   // 手机锁屏推送（06 §3.7、§13.6 第 4 项）：APNs / FCM 的地址，不填就不推。本机都指向 sim 的模拟推送服务
   // （http://127.0.0.1:<CC_SIM_PORT>，FCM 再加 /v1/projects/<项目>）。正式环境的令牌只放 .env
+  // 苹果正式地址 https://api.push.apple.com，开发签名的 App 用 https://api.sandbox.push.apple.com
   CC_PUSH_APNS_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   // App 的 Bundle ID（apns-topic）
   CC_PUSH_APNS_TOPIC: Type.String({ minLength: 1, default: 'dev.cloudcraft.cloudcraft' }),
-  CC_PUSH_APNS_AUTH: Type.Optional(Type.String({ minLength: 16 })),
+  // 苹果推送密钥：开发者后台下载的 .p8 放在 <数据目录>/keys/apns.p8，这里填它的密钥 ID 和团队 ID，
+  // 服务端用它自己签令牌、不到一小时换一次（苹果的令牌一小时过期）。模拟推送服务不用填
+  CC_PUSH_APNS_KEY_ID: Type.Optional(Type.String({ pattern: '^[A-Z0-9]{10}$' })),
+  CC_PUSH_APNS_TEAM_ID: Type.Optional(Type.String({ pattern: '^[A-Z0-9]{10}$' })),
   CC_PUSH_FCM_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_PUSH_FCM_AUTH: Type.Optional(Type.String({ minLength: 16 })),
   CC_PUSH_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 10_000 }),
