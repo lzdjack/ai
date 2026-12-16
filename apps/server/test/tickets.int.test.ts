@@ -582,7 +582,8 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         [created.body.flow_id],
       )
     ).rows[0];
-    expect(blind).toMatchObject({ branch: expect.stringMatching(/^ai\//), status: 'done' });
+    // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
+    expect(blind).toMatchObject({ branch: 'fix/main/M-1-acceptance', status: 'done' });
     expect(blind.payload.brief).toMatchObject({
       writes_acceptance: true,
       repro: '1. 打开 /#/approvals',
