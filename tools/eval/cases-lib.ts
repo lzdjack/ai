@@ -1,6 +1,6 @@
 // pnpm eval:cases 的纯函数：命令行参数、花钱前的估算、每例结果怎么归类、成功率按口径分栏、改动文件重合。
 import type { EvalStage } from '@cloudcraft/server';
-import type { Usage } from '../runner/fix-round.ts';
+import type { Usage } from './common.ts';
 import { costOf, type Pricing } from './common.ts';
 
 export interface CaseArgs {
