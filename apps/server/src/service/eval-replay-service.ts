@@ -1,14 +1,13 @@
 // Replaying frozen eval cases by hand (docs/06 §8 item 6, P10e): `pnpm eval:cases` reads the cases of
 // one workspace through its own transaction (RLS: nothing of another workspace shows) and replays each
-// on the plan its round ran, as if the Bot saw the ticket for the first time. No route, no page, no
-// permission: the full replayer and choosing a route by results are M2 (02 M1 收尾).
-import type { DeliveryRepoFacts, NodeSkills, RepoSpec } from '@cloudcraft/core-protocol';
+// as a new ticket of the eval's own workspace (AC6-7b2), as if the Bot saw it for the first time. No
+// route, no page, no permission: choosing a route by results is M2 (02 M1 收尾).
+import type { DeliveryRepoFacts, NodeSkills, RepoSettings } from '@cloudcraft/core-protocol';
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { evalCases, flowInstances, projects, rounds } from '../db/schema/index.ts';
-import type { Plan, PlanNode } from '../orchestrator/advance.ts';
+import type { Plan } from '../orchestrator/advance.ts';
 import { roundSkills } from './skill-service.ts';
-import { reportOf } from './ticket-service.ts';
 import { currentWorkflow } from './workflow-service.ts';
 
 export interface FrozenTicket {
@@ -90,17 +89,16 @@ export async function readEvalCases(tx: Tx, f: CaseFilter = {}): Promise<FrozenC
   }));
 }
 
-export interface ReplayTarget {
-  /** where each repository of the plan is cloned from in the replay, by repository name */
-  repo: (spec: RepoSpec) => Pick<RepoSpec, 'clone_url' | 'ref'>;
-  /** the fix branch the replay pushes (in the replay's own repositories only) */
-  branch: string;
-  /** the test environment for a browser repro; null: none reachable */
-  envUrl: string | null;
-  /** extra settings of every AI step (the drill engine's patches) */
-  engine?: Record<string, unknown>;
-  /** the Skills of each AI step by node key, in place of the frozen ones (a step not named has none) */
-  skills?: Record<string, NodeSkills>;
+/** What replaying a case as a ticket needs (AC6-7b2), read from the round it froze. */
+export interface CaseReplay {
+  /** the ticket as it was first written: no review, no answers, no notes */
+  ticket: { title: string; body: string; repro_steps: string[]; priority: string };
+  /** each repository the round ran on, where it was cloned from, and the settings it ran with */
+  repos: { name: string; clone_url: string; ref: string; settings: Partial<RepoSettings> }[];
+  /** the test environment the round's machine check opened; null: none */
+  env_url: string | null;
+  /** the Skills the round's AI steps got, by node key */
+  skills: Record<string, NodeSkills>;
 }
 
 /** The Skills the project's AI steps would get now (an eval run with skills 'current'). */
@@ -109,73 +107,46 @@ export async function currentSkillsOf(tx: Tx, ctx: ActorCtx, projectId: string) 
   return (await roundSkills(tx, ctx, projectId, workflow.graph)).byNode;
 }
 
-const RUNS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
-
-const omit = <T extends object>(o: T, ...keys: string[]) =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k))) as T;
-
 /**
- * The plan of a replay: the frozen round's preparing, AI and machine-check steps on the replay's own
- * repositories, ending at a person. The material is the report alone, as a first round reads it:
- * no review, no answers, no notes. No automatic retries (they would pay twice), no delivery steps.
- * The machine check always stops the replay, also where the template only reminds (06 §5.7): a score
- * counts what held, and nobody reviews a replay.
+ * A case replayed as a ticket of the eval's own workspace: the report as a first round reads it, the
+ * repositories with the settings they ran with (never their credential), the round's test
+ * environment and its Skills. The workflow, gates and model are the eval workspace's own.
  */
-export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
+export function replayOf(c: FrozenCase): CaseReplay {
   if (!c.plan) throw new Error('the round this case froze has no plan any more');
   const repos = (c.plan.repos ?? []).map((spec) => ({
-    ...omit(spec, 'credential_ref'),
-    ...t.repo(spec),
+    name: spec.name,
+    clone_url: spec.clone_url,
+    ref: spec.ref,
+    settings: Object.fromEntries(
+      (
+        [
+          'build_command',
+          'test_command',
+          'typecheck_command',
+          'verify_strategy',
+          'dist_dir',
+          'asset_url_patterns',
+        ] as const
+      ).flatMap((k) => (spec[k] === undefined ? [] : [[k, spec[k]]])),
+    ) as Partial<RepoSettings>,
   }));
-  const end = c.plan.nodes.findIndex((n) => n.kind === 'human');
-  const exec = (end < 0 ? c.plan.nodes : c.plan.nodes.slice(0, end)).filter(
-    (n) => n.kind === 'auto' && RUNS.has(n.node_kind ?? ''),
-  );
-  const material = {
-    title: c.ticket.title,
-    body: reportOf({ body: c.ticket.body, reproSteps: c.ticket.repro_steps ?? [] }),
-  };
-  const nodes = exec.map((n): PlanNode => {
-    // a step skipped by its condition stays skipped; one kept from an earlier round runs now
-    const skip = n.skip?.status === 'skipped' ? { skip: n.skip } : {};
-    const base = { key: n.key, kind: n.kind, node_kind: n.node_kind, title: n.title, ...skip };
-    const cfg = n.config ?? {};
-    switch (n.node_kind) {
-      case 'host_prepare':
-        return { ...base, config: { branch: t.branch, fresh: true } };
-      case 'ai_agent': {
-        // the batch's own engine and model, not what a route chose for the round back then (M2f-2)
-        const rest = omit(
-          cfg,
-          'material',
-          'ratchet',
-          'engine_id',
-          'model',
-          'route',
-          'engine',
-          ...(t.skills ? ['skills'] : []),
-        );
-        const skills = t.skills?.[n.key];
-        return {
-          ...base,
-          config: {
-            ...rest,
-            ...(skills ? { skills } : {}),
-            branch: t.branch,
-            material,
-            ...(t.engine ? { engine: t.engine } : {}),
-          },
-        };
-      }
-      default: {
-        const rest = omit(cfg, 'env_url', 'prev_heads', 'ratchet', 'gate');
-        return { ...base, config: { ...rest, ...(t.envUrl ? { env_url: t.envUrl } : {}) } };
-      }
-    }
-  });
+  const skills: Record<string, NodeSkills> = {};
+  for (const n of c.plan.nodes)
+    if (n.node_kind === 'ai_agent' && (n.config as { skills?: NodeSkills } | undefined)?.skills)
+      skills[n.key] = (n.config as { skills: NodeSkills }).skills;
   return {
-    plan_schema_version: c.plan.plan_schema_version,
+    ticket: {
+      title: c.ticket.title,
+      body: c.ticket.body,
+      repro_steps: c.ticket.repro_steps ?? [],
+      priority: c.ticket.priority,
+    },
     repos,
-    nodes: [...nodes, { key: c.plan.nodes[end]?.key ?? 'review', kind: 'human' }],
+    env_url:
+      c.plan.nodes
+        .map((n) => (n.config as { env_url?: string } | undefined)?.env_url)
+        .find(Boolean) ?? null,
+    skills,
   };
 }

@@ -35,7 +35,7 @@ import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
-import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
+import { readEvalCases } from '../src/service/eval-replay-service.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
@@ -1635,7 +1635,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     );
   }, 60_000);
 
-  it('机审只提醒时的评测用例：没过、勾选通过的轮次不收，打回的照收；检查全过的照旧收成通过，回放时没过就停', async () => {
+  it('机审只提醒时的评测用例：没过、勾选通过的轮次不收，打回的照收；检查全过的照旧收成通过', async () => {
     await useSoftGate(true);
     /** Plays round 1 with what the checks found, reviews it and returns the ticket's eval cases. */
     const reviewed = async (title: string, checked: object, decision: object) => {
@@ -1683,12 +1683,6 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       p.nodes.find((n) => n.node_kind === 'deterministic_verify')!.config!.gate;
     const frozen = held.cases[0]!;
     expect(gateOf(frozen.plan!)).toBe('soft');
-    const replay = replayPlanOf(frozen, {
-      repo: (s) => ({ clone_url: `http://sim.test/eval/${s.name}.git`, ref: 'main' }),
-      branch: 'fix/eval/case-soft',
-      envUrl: null,
-    });
-    expect(gateOf(replay)).toBeUndefined();
   }, 60_000);
 
   it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {

@@ -9,7 +9,7 @@ describe('pnpm eval:cases（P10e）', () => {
         space: 'walk',
         label: 'approved',
         limit: 5,
-        engine: 'real',
+        drill: false,
         yes: false,
       },
     );
@@ -18,8 +18,8 @@ describe('pnpm eval:cases（P10e）', () => {
       limit: 50,
       project: 'web',
     });
-    expect(parseCaseArgs(['--engine', 'drill', '--limit', '2', '--yes'])).toMatchObject({
-      engine: 'drill',
+    expect(parseCaseArgs(['--drill', '--limit', '2', '--yes'])).toMatchObject({
+      drill: true,
       limit: 2,
       yes: true,
     });
@@ -27,6 +27,8 @@ describe('pnpm eval:cases（P10e）', () => {
     expect(() => parseCaseArgs(['--limit', '0'])).toThrow('1～200');
     expect(() => parseCaseArgs(['--space'])).toThrow('要跟值');
     expect(() => parseCaseArgs(['web-bug'])).toThrow('看不懂');
+    expect(() => parseCaseArgs(['--thinking', 'high'])).toThrow('不再支持');
+    expect(() => parseCaseArgs(['--drill', '--model', 'x'])).toThrow('只对真实模型');
   });
 
   it('花钱前的估算按 S3 实测每例用量算；没配单价只给用量', () => {

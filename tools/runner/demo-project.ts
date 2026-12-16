@@ -28,6 +28,23 @@ export async function ensurePlugin(call: Call, ws: string, id: string, hostScope
     await call('PUT', `${ws}/modules/${id}/state`, { state: 'enabled' });
 }
 
+/** The workspace's connector to the simulated GitLab, made when it has none. */
+export async function simGitlab(call: Call, ws: string, simBase: string, botToken: string) {
+  await ensurePlugin(call, ws, 'connector-gitlab');
+  const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
+  return (
+    conns.find(
+      (x) => x.plugin_id === 'connector-gitlab' && (x.config as Json).base_url === simBase,
+    ) ??
+    (await call('POST', `${ws}/connectors`, {
+      plugin_id: 'connector-gitlab',
+      name: '模拟 GitLab',
+      config: { base_url: simBase },
+      credential: { token: botToken },
+    }))
+  );
+}
+
 export async function setupDemoProject(o: {
   call: Call;
   ws: string;
@@ -39,18 +56,7 @@ export async function setupDemoProject(o: {
 }) {
   const { call, ws, simBase } = o;
   const namespace = o.namespace ?? DEMO_NAMESPACE;
-  await ensurePlugin(call, ws, 'connector-gitlab');
-  const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
-  const conn =
-    conns.find(
-      (x) => x.plugin_id === 'connector-gitlab' && (x.config as Json).base_url === simBase,
-    ) ??
-    (await call('POST', `${ws}/connectors`, {
-      plugin_id: 'connector-gitlab',
-      name: '模拟 GitLab',
-      config: { base_url: simBase },
-      credential: { token: o.botToken },
-    }));
+  const conn = await simGitlab(call, ws, simBase, o.botToken);
   const remote = (
     (await call('GET', `${ws}/connectors/${conn.id}/remote-repos?q=${namespace}`)).items as Json[]
   ).filter((r) => DEMO_REPOS.some((n) => r.path === `${namespace}/${n}`));

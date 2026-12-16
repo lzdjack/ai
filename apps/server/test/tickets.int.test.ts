@@ -44,7 +44,7 @@ import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
 import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
-import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
+import { readEvalCases, replayOf } from '../src/service/eval-replay-service.ts';
 import {
   evalCasesOfRuns,
   findEvalRuns,
@@ -1311,7 +1311,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
         title: '导出按钮没反应',
       },
     ]);
-    // P10e: read in the workspace's own transaction and replayed as a first look at the ticket
+    // P10e: read in the workspace's own transaction; replayed as a new ticket, a first look (AC6-7b2)
     const cases = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
@@ -1325,20 +1325,11 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       heads: { 'demo-web': expect.stringMatching(/^[0-9a-f]{40}$/) },
     });
     expect(frozen.plan?.nodes.length).toBeGreaterThan(0);
-    const replay = replayPlanOf(frozen, {
-      repo: (s) => ({ clone_url: `http://sim.test/eval/case-${s.name}.git`, ref: 'main' }),
-      branch: 'fix/eval/case-1',
-      envUrl: null,
-    });
-    expect(replay.repos!.every((r) => r.clone_url.startsWith('http://sim.test/eval/'))).toBe(true);
-    expect(replay.repos!.some((r) => 'credential_ref' in r)).toBe(false);
-    expect(replay.nodes.map((n) => n.kind)).toEqual([
-      ...replay.nodes.slice(0, -1).map(() => 'auto'),
-      'human',
-    ]);
-    expect(replay.nodes.some((n) => n.auto_retry !== undefined || n.hold_on_fail)).toBe(false);
-    const ai = replay.nodes.find((n) => n.node_kind === 'ai_agent')!;
-    expect(ai.config!.material).toEqual({ title: '导出按钮没反应', body: expect.any(String) });
+    const replay = replayOf(frozen);
+    expect(replay.ticket).toMatchObject({ title: '导出按钮没反应', priority: expect.any(String) });
+    expect(replay.repos.length).toBeGreaterThan(0);
+    expect(replay.repos.every((r) => r.clone_url && r.ref)).toBe(true);
+    expect(JSON.stringify(replay)).not.toContain('credential_ref');
     expect(JSON.stringify(replay)).not.toContain('管理员账号点了还是没反应');
     // M2f-1: each batch keeps its scores under its configuration; batches compare in SQL
     const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>

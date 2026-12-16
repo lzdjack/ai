@@ -13,14 +13,13 @@ export interface CaseArgs {
   project: string | null;
   label: 'approved' | 'rejected' | null;
   limit: number;
-  thinking: string;
-  /** real：真实模型（要花钱，必须 --yes）；drill：演练引擎，不调模型 */
-  engine: 'real' | 'drill';
-  /** 换一个模型跑（只对 real）；不填用 CC_LLM_MODEL */
+  /** 接演练假模型，照人工最终改动打补丁、不调模型；不带：.env 里的真实模型（要花钱，必须 --yes） */
+  drill: boolean;
+  /** 换一个模型跑（只对真实模型，给「按单选模型」跑分）；不填用 CC_LLM_MODEL */
   model: string | null;
   /** frozen：用例那一轮当时的 Skill；current：项目现在的 Skill */
   skills: 'frozen' | 'current';
-  /** 这批成绩叫什么，对比时用；不填按引擎、模型、thinking、Skill 拼 */
+  /** 这批成绩叫什么，对比时用；不填按模型、Skill 拼 */
   name: string | null;
   yes: boolean;
 }
@@ -31,8 +30,6 @@ const VALUE_FLAGS = new Set([
   '--project',
   '--label',
   '--limit',
-  '--thinking',
-  '--engine',
   '--model',
   '--skills',
   '--name',
@@ -47,8 +44,7 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     project: null,
     label: null,
     limit: 5,
-    thinking: 'medium',
-    engine: 'real',
+    drill: false,
     model: null,
     skills: 'frozen',
     name: null,
@@ -59,14 +55,19 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     const x = argv[i]!;
     if (x === '--list') a.list = true;
     else if (x === '--yes') a.yes = true;
+    else if (x === '--drill') a.drill = true;
+    // 按工单回放（AC6-7b2）：AI 步是任务会话，没有引擎可选，thinking 跟服务端设置走
+    else if (x === '--thinking' || x === '--engine')
+      throw new Error(
+        `${x} 不再支持：回放的 AI 步由任务会话做，换模型用 --model，不调模型用 --drill`,
+      );
     else if (VALUE_FLAGS.has(x)) {
       const v = argv[(i += 1)];
       if (v === undefined || v.startsWith('--')) throw new Error(`${x} 后面要跟值`);
       if (x === '--space') a.space = v;
+      else if (x === '--model') a.model = v;
       else if (x === '--as') a.as = v;
       else if (x === '--project') a.project = v;
-      else if (x === '--thinking') a.thinking = v;
-      else if (x === '--model') a.model = v;
       else if (x === '--name') a.name = v;
       else if (x === '--skills') {
         if (v !== 'frozen' && v !== 'current') throw new Error('--skills 只能是 frozen 或 current');
@@ -75,9 +76,6 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
         if (v !== 'approved' && v !== 'rejected')
           throw new Error('--label 只能是 approved 或 rejected');
         a.label = v;
-      } else if (x === '--engine') {
-        if (v !== 'real' && v !== 'drill') throw new Error('--engine 只能是 real 或 drill');
-        a.engine = v;
       } else {
         const n = Number(v);
         if (!Number.isInteger(n) || n < 1 || n > 200) throw new Error('--limit 是 1～200 的整数');
@@ -88,14 +86,14 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     else throw new Error(`看不懂的参数：${x}`);
   }
   if (a.list && !limitSet) a.limit = 50;
-  if (a.model && a.engine !== 'real') throw new Error('--model 只对真实模型有用');
+  if (a.model && a.drill) throw new Error('--model 只对真实模型有用');
   return a;
 }
 
-/** 一批成绩的默认名字：引擎或模型、thinking、Skill 用哪版 */
+/** 一批成绩的默认名字：模型（假模型叫 drill）、Skill 用哪版 */
 export function runName(a: CaseArgs, model: string | null) {
   if (a.name) return a.name;
-  const who = a.engine === 'drill' ? 'drill' : `${model ?? '?'} thinking=${a.thinking}`;
+  const who = a.drill ? 'drill' : (model ?? '?');
   return `${who} skills=${a.skills}`;
 }
 

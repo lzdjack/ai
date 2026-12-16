@@ -1,54 +1,54 @@
-// pnpm eval:cases —— 评测用例手动批量回放（docs/06 §8 第 6 项，P10e）：从一个空间冻结的评测用例里选一批，
-// 按每例当时那一轮的计划重跑「准备 → AI 步 → 宿主机回放判定」，像 Bot 第一次看到这张单（不带打回意见、答复、
-// 补充说明），再给报告。每批的成绩按配置（引擎、模型、thinking、Skill 版本）记进库里的评测批次（M2f-1），
-// 用 pnpm eval:compare 对比；按成绩选路由是 M2f-2。
+// pnpm eval:cases —— 评测用例手动批量回放（docs/06 §8 第 6 项，P10e；AC6-7b2 起按工单走）：从一个空间冻结的
+// 评测用例里选一批，每例在评测自己的服务端（演练库）建一张单重跑，像 Bot 第一次看到这张单（只给原单，不带打回
+// 意见、答复、补充说明），AI 步由任务会话做，等到「待我审核」或「需要协助」再出报告。每批的成绩按配置（模型、
+// Skill 版本）记进源空间的评测批次（M2f-1），用 pnpm eval:compare 对比；按成绩选路由是 M2f-2。
 //
 //   pnpm eval:cases --space <空间> --list                     只列用例
 //   pnpm eval:cases --space <空间> [id 前缀…] [--project 名] [--label approved|rejected] [--limit N]
-//                   [--thinking low|medium|high] [--engine real|drill] [--model 模型]
-//                   [--skills frozen|current] [--name 配置名] [--yes] [--as 邮箱]
+//                   [--drill | --model 模型] [--skills frozen|current] [--name 配置名] [--yes] [--as 邮箱]
 //
-// 隔离：每例把相关仓的基线提交推到模拟 GitLab 的 eval/ 命名空间里本例专用的仓，主分支停在基线；回放推的 fix/
-// 分支只落在那里，不碰原仓，也不改原单、轮次、用例。收尾删掉本次建的仓、工作目录；容器随执行器清掉。
+// 每例一个临时项目：相关仓的基线提交推到模拟 GitLab 本例专用的命名空间（eval-c<用例>/<仓名>，仓名照旧，
+// 依赖按目录名找得到），主分支停在基线，仓库设置照当时那一轮；当时的测试环境连得上就配上。工作流、门禁和模型
+// 用评测空间自己的，模型用 .env 里的或 --model 换的；Skill 用当时那一轮的（--skills frozen）或项目现在的（current），正文从源空间读出来，在临时
+// 项目里建成项目自己的规则。不碰原单、轮次、用例；收尾删掉本次建的仓，演练库下次重建。
 // 读用例走空间自己的事务（RLS 生效），只为找到空间和身份才用迁移账号查一次编号，和其他演练一样。
-// 真实引擎要花钱：不带 --yes 只打印将跑几例和估算用量后退出。--engine drill 用演练引擎（不调模型）：有
-// CC_PATCH_ENGINE_FILE 就用它，没有就照人工最终改动打补丁，用来走通整条回放。
+// 真实模型要花钱：不带 --yes 只打印将跑几例和估算用量后退出；跑之前先问用户。--drill 接演练假模型（不调模型）：
+// 照人工最终改动打补丁，有冻结的复现测试就拿它交盲写的验收检查，用来走通整条回放。
 import fs from 'node:fs';
 import os from 'node:os';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
   WORK,
   installRoundDeps,
-  loadRuntime,
   sh,
   workspaceCaches,
   type Sandbox,
 } from '@cloudcraft/bot-executor';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
-import { startLlmProxy } from '@cloudcraft/llm-proxy';
+import type { DeliveryCard, NodeSkills } from '@cloudcraft/core-protocol';
 import {
+  accountSettings,
   createDb,
   currentSkillsOf,
   finishEvalRun,
   readEvalCases,
   recordEvalResult,
-  replayPlanOf,
+  replayOf,
+  signAccessToken,
   startEvalRun,
   withWorkspaceTx,
   type FrozenCase,
 } from '@cloudcraft/server';
-import type { NodeSkills } from '@cloudcraft/core-protocol';
-import { ROOT, git, withSim } from '../fixtures/lib.ts';
+import { git, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
-import { checkRoundIsolation } from '../runner/fix-round.ts';
+import { simGitlab } from '../runner/demo-project.ts';
+import { startDrillAi, type DrillSubject } from '../runner/drill-model.ts';
 import { drillSandbox, fail, sec, startHarness, waitFor } from '../runner/harness.ts';
 import {
   PLATFORM_PASSED,
   SKIPPED,
   STAGE_TEXT,
   estimate,
-  failedStage,
   overlap,
   parseCaseArgs,
   runName,
@@ -68,7 +68,9 @@ import {
 } from './common.ts';
 
 const EVAL_NAMESPACE = 'eval';
-type Out = Record<string, unknown>;
+/** a ticket that has not reached review or help by then is stopped */
+const TICKET_TIMEOUT_MS = 40 * 60_000;
+type Json = Record<string, unknown>;
 
 let args: ReturnType<typeof parseCaseArgs>;
 try {
@@ -80,8 +82,10 @@ const c = loadConfig();
 if (!args!.space) fail('要指定空间：--space <空间名或标识>');
 const a = args!;
 const api = c.CC_LLM_API ?? 'openai-responses';
-const price = pricing(c);
+const price = a.drill ? null : pricing(c);
 const short8 = (id: string) => id.slice(0, 8);
+/** the executor's sandbox for the hidden tests (see sandbox()); declared before the run awaits */
+let opened: Sandbox | null = null;
 
 const who = await spaceOf(c, a.space!, a.as);
 const db = createDb(databaseUrls(c).app, { max: 4 });
@@ -96,16 +100,8 @@ const cases = await inSpace((tx) =>
     limit: a.ids.length ? 200 : a.limit,
   }),
 );
-// the drill engine calls no model; --model only names the configuration it stands in for
-const model = a.engine === 'real' ? (a.model ?? c.CC_LLM_MODEL ?? null) : (a.model ?? null);
-// the engine the executor loads, and its id as executors report it (what 按单选模型 matches on)
-const runtimeSpec =
-  a.engine === 'drill'
-    ? path.join(ROOT, 'tools', 'runner', 'patch-engine.ts')
-    : createRequire(path.join(ROOT, 'apps', 'bot-executor', 'package.json')).resolve(
-        process.env.CC_AGENT_RUNTIME ?? '@cloudcraft/runtime-pi',
-      );
-const engineId = (await loadRuntime(runtimeSpec)).manifest.id;
+// the task sessions' model: --model, or the one .env gives (the fake one with --drill)
+const model = a.drill ? 'drill' : (a.model ?? c.CC_LLM_MODEL ?? null);
 
 if (a.list || !cases.length) {
   if (!cases.length) console.log('没有符合条件的评测用例');
@@ -121,7 +117,7 @@ if (a.list || !cases.length) {
         x.model ?? '—',
         // local time, like everything else the person sees
         new Date(x.frozen_at).toLocaleString('sv-SE').slice(0, 16),
-        x.ticket.title.slice(0, 40),
+        x.ticket.title?.slice(0, 40) ?? '（冻结时没留原单）',
       ].join('  '),
     );
   await db.close();
@@ -131,7 +127,7 @@ if (a.list || !cases.length) {
 console.log(
   `· 选中 ${cases.length} 例（空间 ${a.space}）：${cases.map((x) => short8(x.id)).join('、')}`,
 );
-if (a.engine === 'real') {
+if (!a.drill) {
   if (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY)
     fail('~/.cloudcraft-dev/.env 里的模型接入还没填（填好后先跑 pnpm llm:check）');
   const est = estimate(cases.length, price, api);
@@ -139,7 +135,7 @@ if (a.engine === 'real') {
     `· 按 S3 实测估算：${usageText(est.usage)}${est.cost === null ? '（没配单价，没算钱）' : `，约 ${usd(est.cost)}`}`,
   );
   if (!a.yes) {
-    console.log('· 真实模型要花钱，确认后加 --yes 再跑；只想走通流程用 --engine drill');
+    console.log('· 真实模型要花钱，确认后加 --yes 再跑；只想走通流程用 --drill');
     await db.close();
     process.exit(0);
   }
@@ -151,10 +147,11 @@ if (a.skills === 'current')
   for (const p of new Set(cases.map((x) => x.project_id)))
     skillsNow.set(p, await inSpace((tx, ctx) => currentSkillsOf(tx, ctx, p)));
 const config = {
-  engine: engineId,
+  // the AI step is a task session (AC6-7b2); the executor's engines are gone
+  engine: a.drill ? 'drill' : 'task',
   model,
-  api: a.engine === 'real' ? api : null,
-  thinking: a.engine === 'real' ? a.thinking : null,
+  api: a.drill ? null : api,
+  thinking: null,
   skills: a.skills,
 };
 const runId = await inSpace((tx, ctx) =>
@@ -174,6 +171,7 @@ console.log(`· 评测批次 ${short8(runId)}「${runName(a, model)}」`);
 
 interface CaseResult {
   c: FrozenCase;
+  no: string | null;
   stage: CaseStage;
   reason: string | null;
   ms: number;
@@ -192,42 +190,55 @@ process.on('SIGINT', () => {
 
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-eval-cases-'));
-  const proxy = await startLlmProxy({
-    upstream:
-      a.engine === 'real'
-        ? { api, baseUrl: c.CC_LLM_BASE_URL!, apiKey: c.CC_LLM_API_KEY!, model: model! }
-        : // the drill engine never calls it; the executor still needs a proxy to talk to
-          { api, baseUrl: 'http://127.0.0.1:9', apiKey: 'drill', model: 'drill' },
-    port: 0,
-    controlSocket: path.join(scratch, 'llm-proxy.sock'),
-  });
-  const h = await startHarness(c, { leaseSeconds: 30 });
+  // what the fake model plays: the case running now, put in before its ticket is made
+  const subjects: DrillSubject[] = [];
+  // --model: only the replay's model proxy asks another model upstream; the server and .env stay
+  const ai = await startDrillAi(
+    { ...c, ...(a.model ? { CC_LLM_MODEL: a.model } : {}) },
+    { bugs: [], subjects, model: !a.drill, dir: scratch },
+  );
+  let h: Awaited<ReturnType<typeof startHarness>> | null = null;
+  let token = '';
+  let ws = '';
+  const call = async (method: string, p: string, body?: unknown) => {
+    const res = await fetch(`${h!.server}${p}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = (await res.json().catch(() => ({}))) as Json;
+    if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${JSON.stringify(json)}`);
+    return json;
+  };
   const started = new Date();
   const results: CaseResult[] = [];
   const made: string[] = [];
   const maintainer = await maintainerToken(simBase);
   const gitToken = await botToken(simBase);
   try {
-    console.log(
-      a.engine === 'real'
-        ? `· 本次模型 ${proxy.info.model}（${proxy.info.api}，thinking=${a.thinking}）`
-        : `· 演练引擎（不调模型）${process.env.CC_PATCH_ENGINE_FILE ? `：${process.env.CC_PATCH_ENGINE_FILE}` : '：照人工最终改动打补丁'}`,
-    );
-    const iso = await checkRoundIsolation(sandbox(), proxy.info.port);
-    if (iso.failed.length) throw new Error(`本轮网络隔离自检没过：${iso.failed.join('；')}`);
-    h.startExecutor({
-      CC_RUNNER_GIT_TOKEN: gitToken,
-      CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('eval-cases'),
-      CC_LLM_PROXY_SOCKET: path.join(scratch, 'llm-proxy.sock'),
-      CC_AGENT_RUNTIME: runtimeSpec,
-      ...(a.engine === 'drill' ? { CC_PATCH_ENGINE_FILE: process.env.CC_PATCH_ENGINE_FILE } : {}),
-    });
+    console.log(`· AI 步：${ai.label}`);
     for (const x of cases) {
       if (stopping) break;
       console.log(`\n▶ ${short8(x.id)} ${x.ticket.external_key ?? ''} ${x.ticket.title}`);
+      // a whole server of its own for each case, on a drill database made afresh: the ticket of the
+      // case before still holds its repositories (they cannot leave the workspace), and a repository
+      // joins the project of a same-named one it links with
+      await h?.close();
+      h = await startHarness(c, {
+        leaseSeconds: 30,
+        integrations: true,
+        tasks: { llmProxySocket: ai.llmProxySocket },
+      });
+      token = signAccessToken(accountSettings(c), h.team.user);
+      ws = `/v1/workspaces/${h.team.ws}`;
+      const conn = await simGitlab(call, ws, simBase, gitToken);
+      h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('eval-cases') });
       const reset = await fetch(`${simBase}/__sim/envs/test/data/reset`, { method: 'POST' });
       if (!reset.ok) throw new Error(`测试环境数据没能复原（${reset.status}）`);
-      const r = await replayCase(x, path.join(scratch, short8(x.id)));
+      const r = await replayCase(x, path.join(scratch, short8(x.id)), conn.id as string);
       results.push(r);
       await inSpace((tx, ctx) =>
         recordEvalResult(tx, ctx, runId, {
@@ -236,7 +247,7 @@ await withSim(c, async (simBase) => {
           reason: r.reason,
           ms: r.ms,
           usage: r.usage,
-          cost_usd: costOf(r.usage, price, api),
+          cost_usd: r.usage ? costOf(r.usage, price, api) : null,
           bot_files: r.bot_files,
           notes: r.notes,
         }),
@@ -244,7 +255,8 @@ await withSim(c, async (simBase) => {
       console.log(line(r));
     }
   } catch (e) {
-    console.error(`\n✗ ${(e as Error).message}`);
+    // a failed fetch says only "fetch failed": where, and why (refused, reset), is in the stack and the cause
+    console.error(`\n✗ ${(e as Error).stack}`, (e as Error).cause ?? '');
     process.exitCode = 1;
   } finally {
     await inSpace((tx, ctx) =>
@@ -264,8 +276,8 @@ await withSim(c, async (simBase) => {
         `· 成绩记在评测批次 ${short8(runId)}，对比：pnpm eval:compare --space ${a.space} ${short8(runId)} <另一批>`,
       );
     }
-    await h.close();
-    await proxy.close();
+    await h?.close();
+    await ai.close();
     await db.close();
     for (const full of made)
       await fetch(`${simBase}/__sim/gitlab/projects?path=${encodeURIComponent(full)}`, {
@@ -274,11 +286,12 @@ await withSim(c, async (simBase) => {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 
-  /** 一例：复原基线 → 拼回放计划 → 跑到人工节点 → 复核 */
-  async function replayCase(x: FrozenCase, dir: string): Promise<CaseResult> {
+  /** 一例：复原基线 → 临时项目 → 建单走到审核或需要协助 → 复核 */
+  async function replayCase(x: FrozenCase, dir: string, connectorId: string): Promise<CaseResult> {
     const t0 = Date.now();
     const res: CaseResult = {
       c: x,
+      no: null,
       stage: 'timeout',
       reason: null,
       ms: 0,
@@ -294,13 +307,16 @@ await withSim(c, async (simBase) => {
       return res;
     };
     if (!x.plan) return done('no_plan');
+    if (!x.ticket.title) return done('no_plan', '冻结时没留原单');
+    const rp = replayOf(x);
+    const ns = `${EVAL_NAMESPACE}-c${short8(x.id)}`;
     fs.mkdirSync(dir, { recursive: true });
     try {
       // ---- 原仓的基线（和人工最终提交）推到本例专用的仓；原仓只读 ----
       const orig = new Map<string, string>();
       const evalRepo = new Map<string, string>();
-      const patches: Record<string, string> = {};
-      for (const spec of x.plan.repos ?? []) {
+      const patches: [string, string][] = [];
+      for (const spec of rp.repos) {
         const bare = path.join(dir, 'orig', `${spec.name}.git`);
         const cloned = await git(dir, ['clone', '-q', '--bare', spec.clone_url, bare], {
           token: gitToken,
@@ -318,7 +334,7 @@ await withSim(c, async (simBase) => {
         }
         const has = await git(bare, ['cat-file', '-e', `${base}^{commit}`], { allowFail: true });
         if (!has.ok) return done('no_base', `${spec.name} 的基线 ${base.slice(0, 8)} 不在了`);
-        if (facts && a.engine === 'drill' && !process.env.CC_PATCH_ENGINE_FILE) {
+        if (facts && a.drill) {
           const d = await git(bare, ['diff', '--binary', facts.base_sha, facts.head_sha], {
             allowFail: true,
           });
@@ -327,9 +343,9 @@ await withSim(c, async (simBase) => {
               'no_base',
               `${spec.name} 的人工最终提交 ${facts.head_sha.slice(0, 8)} 不在了`,
             );
-          if (d.out.trim()) patches[spec.name] = d.out;
+          if (d.out.trim()) patches.push([spec.name, d.out]);
         }
-        const full = `${EVAL_NAMESPACE}/c${short8(x.id)}-${spec.name}`;
+        const full = `${ns}/${spec.name}`;
         await fetch(`${simBase}/__sim/gitlab/projects?path=${encodeURIComponent(full)}`, {
           method: 'DELETE',
         });
@@ -346,82 +362,208 @@ await withSim(c, async (simBase) => {
         evalRepo.set(spec.name, `${simBase}/${full}.git`);
       }
 
-      // ---- 测试环境：连不上就不做浏览器复核 ----
-      const frozenEnv = x.plan.nodes
-        .map((n) => (n.config as { env_url?: string } | undefined)?.env_url)
-        .find(Boolean);
-      const envUrl = frozenEnv && (await reachable(frozenEnv)) ? frozenEnv : null;
-      if (frozenEnv && !envUrl) res.notes.push(`测试环境 ${frozenEnv} 连不上，没做浏览器复核`);
+      // ---- 临时项目：接本例的仓，设置照当时那一轮 ----
+      const project = await attach(connectorId, ns, rp.repos);
+      if (rp.env_url && (await reachable(rp.env_url)))
+        await call('POST', `${ws}/projects/${project}/environments`, {
+          env_code: 'test',
+          name: '测试环境',
+          env_tier: 'test_gate',
+          entry_url: rp.env_url,
+        });
+      else if (rp.env_url) res.notes.push(`测试环境 ${rp.env_url} 连不上，没配`);
+      const skills = a.skills === 'current' ? (skillsNow.get(x.project_id) ?? {}) : rp.skills;
+      res.notes.push(...(await copySkills(project, skills)));
 
-      const plan = replayPlanOf(x, {
-        repo: (spec) => ({ clone_url: evalRepo.get(spec.name)!, ref: 'main' }),
-        branch: `fix/eval/c${short8(x.id)}`,
-        envUrl,
-        ...(a.skills === 'current' ? { skills: skillsNow.get(x.project_id) ?? {} } : {}),
-        ...(Object.keys(patches).length
-          ? {
-              engine: {
-                patches,
-                delivery: {
-                  root_cause: 'drill: the person’s final change',
-                  summary: `applied the final change of ${Object.keys(patches).join(', ')}`,
-                  repro_tests: x.repro.tests,
-                  verification: 'drill: replayed by the host',
-                },
-              },
-            }
-          : {}),
-      });
-      const end = plan.nodes.at(-1)!.key;
-      const flowId = await h.startFlow(plan);
-      let runs: Awaited<ReturnType<typeof h.runsOf>>;
+      if (a.drill) {
+        subjects.length = 0;
+        subjects.push({
+          id: short8(x.id),
+          title: rp.ticket.title,
+          acceptance: await acceptanceOf(x, orig),
+          patches,
+          texts: {
+            root_cause: '演练：照人工最终改动',
+            summary: `演练：打上人工最终改动（${patches.map(([r]) => r).join('、') || '没有改动'}）`,
+            verification: '演练：由平台回放判定',
+          },
+          repro_tests: x.repro.tests,
+        });
+      }
+
+      // ---- 照原单建单，走到待我审核或需要协助 ----
+      const ticket = await call('POST', `${ws}/projects/${project}/tickets`, rp.ticket);
+      res.no = ticket.no as string;
+      let detail: Json | null = null;
       try {
-        runs = await waitFor(
-          '回放走到人工节点',
+        detail = await waitFor(
+          '进入待我审核或需要协助',
           async () => {
             if (stopping) throw new Error('interrupted');
-            const rs = await h.runsOf(flowId);
-            return rs.some((r) => r.status === 'failed') || rs.some((r) => r.nodeKey === end)
-              ? rs
-              : null;
+            const d = await call('GET', `${ws}/tickets/${ticket.id}`);
+            return d.status === 'in_review' || d.status === 'needs_help' ? d : null;
           },
-          40 * 60_000,
+          TICKET_TIMEOUT_MS,
         );
       } catch (e) {
-        const rs = await h.runsOf(flowId);
-        res.usage = usageOf(plan.nodes, rs);
-        return done(
-          (e as Error).message === 'interrupted' ? 'interrupted' : 'timeout',
-          (e as Error).message,
-        );
+        res.reason = (e as Error).message;
       }
-      res.usage = usageOf(plan.nodes, runs);
-      const kindOf = (key: string) => plan.nodes.find((n) => n.key === key)?.node_kind;
-      const lastAi = runs.filter((r) => kindOf(r.nodeKey) === 'ai_agent').at(-1);
-      res.bot_files = (
-        ((lastAi?.structuredOutput as Out | null)?.changes ?? []) as {
-          repo: string;
-          files: string[];
-        }[]
-      ).flatMap((ch) => ch.files.map((f) => `${ch.repo}/${f}`));
-      const failed = runs.find((r) => r.status === 'failed');
-      if (failed)
-        return done(failedStage(kindOf(failed.nodeKey)), (failed.errorRaw ?? '').slice(0, 300));
+      const runs = await h!.roundRunsOf(ticket.id as string);
+      const aiRuns = runs.filter((r) => (r.structuredOutput as Json | null)?.usage);
+      if (aiRuns.length)
+        res.usage = addUsage(aiRuns.map((r) => (r.structuredOutput as { usage: Usage }).usage));
+      if (!detail) {
+        // stop it: its task and computer give way to the next case
+        await call('POST', `${ws}/tickets/${ticket.id}/stop`).catch(() => {});
+        return done(res.reason === 'interrupted' ? 'interrupted' : 'timeout', res.reason);
+      }
+      const round = (detail.rounds as Json[])[0]!;
+      if (detail.status === 'needs_help') {
+        const failed = runs.find((r) => r.status === 'failed');
+        const stage =
+          failed?.nodeKey === 'prepare'
+            ? 'prepare'
+            : failed?.nodeKey === 'verify'
+              ? 'verify'
+              : 'fix';
+        return done(stage, String(round.reason ?? failed?.errorRaw ?? '').slice(0, 300) || null);
+      }
+      const card = round.delivery as DeliveryCard;
+      res.bot_files = card.repos.flatMap((r) => r.files.map((f) => `${r.repo}/${f}`));
+      const failedChecks = card.checks.filter((y) => !y.ok);
+      if (failedChecks.length)
+        return done('verify', `没过：${failedChecks.map((y) => y.key).join('、')}`);
 
       // ---- 复核：只有通过的用例拿冻结的复现测试当复核测试（Bot 看不到） ----
-      if (x.label !== 'approved' || !x.repro.tests.length) return done('unchecked');
-      const verify = runs.filter((r) => kindOf(r.nodeKey) === 'deterministic_verify').at(-1);
-      const pushed = ((verify?.structuredOutput as Out | null)?.pushed ?? []) as {
-        repo: string;
-        branch: string;
-      }[];
+      if (x.label !== 'approved' || !hasTests(x)) return done('unchecked');
+      const pushed = card.repos.map((r) => ({ repo: r.repo, branch: r.branch }));
       return await hiddenCheck(x, dir, orig, evalRepo, pushed, done);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 
-  /** 复核测试（人工最终提交里的文件）：基线失败、Bot 分支通过才算修好 */
+  /** This case's repositories into a project of their own, with the settings the round ran with. */
+  async function attach(
+    connectorId: string,
+    ns: string,
+    specs: ReturnType<typeof replayOf>['repos'],
+  ) {
+    const remote = (
+      (await call('GET', `${ws}/connectors/${connectorId}/remote-repos?q=${ns}`)).items as Json[]
+    ).filter((r) => String(r.path).startsWith(`${ns}/`));
+    const attached = (
+      (await call('POST', `${ws}/repos/batch-attach`, {
+        connector_id: connectorId,
+        remote_ids: remote.map((r) => r.remote_id),
+      })) as { items: Json[] }
+    ).items;
+    let project: string | null = null;
+    for (const spec of specs) {
+      const row = attached.find((r) => String(r.path) === `${ns}/${spec.name}`);
+      if (!row) throw new Error(`回放仓 ${ns}/${spec.name} 没接上`);
+      const set = await call('PATCH', `${ws}/repos/${row.id}`, {
+        access_mode: 'read_write',
+        ...(project ? { project_id: project } : {}),
+        settings: spec.settings,
+      });
+      project ??= set.project_id as string;
+    }
+    return project ?? fail('这一例没有仓库');
+  }
+
+  /**
+   * The case's Skills as rules of the replay's project: what was loaded stays loaded, the catalog stays
+   * on demand. Where they hung (workspace, project, a step) and how they mounted is not kept: every AI
+   * step of the replay gets them all. Returns notes for the report.
+   */
+  async function copySkills(project: string, byNode: Record<string, NodeSkills>) {
+    const notes: string[] = [];
+    const seen = new Set<string>();
+    if (Object.keys(byNode).length > 1)
+      notes.push(
+        `当时 ${Object.keys(byNode).length} 个 AI 步各有 Skill，回放里合在一起给每个 AI 步`,
+      );
+    for (const s of Object.values(byNode)) {
+      const all = [
+        ...s.rules.map((r) => ({
+          name: r.name,
+          body: r.body,
+          mode: 'always_on',
+          summary: undefined,
+        })),
+        ...s.catalog.map((r) => ({
+          name: r.name,
+          body: r.body,
+          mode: 'on_demand',
+          summary: r.summary,
+        })),
+      ];
+      for (const sk of all) {
+        if (seen.has(sk.name)) continue;
+        seen.add(sk.name);
+        await call('POST', `${ws}/skills`, {
+          name: sk.name.slice(0, 40),
+          kind: 'coding',
+          project_id: project,
+          load_mode: sk.mode,
+          body: sk.body,
+          ...(sk.summary ? { summary: sk.summary } : {}),
+        }).catch((e: unknown) =>
+          notes.push(`Skill「${sk.name}」没建上：${(e as Error).message.slice(0, 120)}`),
+        );
+      }
+    }
+    if (seen.size)
+      notes.push(
+        `Skill（${a.skills === 'current' ? '项目现在的' : '当时那一轮的'}）${seen.size} 条`,
+      );
+    return notes;
+  }
+
+  /** --drill: the blind task hands in the first test of the case it can take */
+  async function acceptanceOf(x: FrozenCase, orig: Map<string, string>) {
+    const t = (await frozenTests(x, orig))[0];
+    if (!t) return null;
+    const named = /describe\(\s*['"`]([^'"`]+)['"`]/.exec(t.content)?.[1];
+    return {
+      repo: t.repo,
+      path: t.file,
+      content: t.content,
+      expected_failure: named ?? path.basename(t.file),
+    };
+  }
+
+  /**
+   * The case's tests a replay checks with, as the round had them: its repro tests in the person's
+   * final commit, and its acceptance check on the blind task's commits (not always delivered with the
+   * fix). One path once; those it cannot take from the source repo are left out.
+   */
+  async function frozenTests(x: FrozenCase, orig: Map<string, string>) {
+    const wanted: { t: string; at: (repo: string) => string | undefined }[] = [
+      ...x.repro.tests.map((t) => ({
+        t,
+        at: (repo: string) => x.repos.find((r) => r.repo === repo)?.head_sha,
+      })),
+      ...(x.repro.acceptance?.tests ?? []).map((t) => ({
+        t,
+        at: (repo: string) => x.repro.acceptance!.heads[repo],
+      })),
+    ];
+    const out: { repo: string; file: string; content: string }[] = [];
+    for (const { t, at } of wanted) {
+      const [repo, ...rest] = t.split('/');
+      const file = rest.join('/');
+      const commit = at(repo!);
+      if (!commit || !orig.has(repo!) || out.some((o) => o.repo === repo && o.file === file))
+        continue;
+      const shown = await git(orig.get(repo!)!, ['show', `${commit}:${file}`], { allowFail: true });
+      if (shown.ok) out.push({ repo: repo!, file, content: shown.out });
+    }
+    return out;
+  }
+
+  /** 复核测试（冻结的复现测试和验收检查）：基线失败、Bot 分支通过才算修好 */
   async function hiddenCheck(
     x: FrozenCase,
     dir: string,
@@ -445,27 +587,19 @@ await withSim(c, async (simBase) => {
     }
     // the tests sit outside the repos and are copied in after each checkout
     const byRepo = new Map<string, string[]>();
-    for (const t of x.repro.tests) {
-      const [repo, ...rest] = t.split('/');
-      const facts = x.repos.find((r) => r.repo === repo);
-      const spec = x.plan!.repos?.find((s) => s.name === repo);
-      if (!facts || !spec?.test_command) continue;
-      const file = rest.join('/');
-      const shown = await git(orig.get(repo!)!, ['show', `${facts.head_sha}:${file}`], {
-        allowFail: true,
-      });
-      if (!shown.ok) continue;
-      const to = path.join(workDir, '.hidden', repo!, file);
+    for (const t of await frozenTests(x, orig)) {
+      if (!x.plan!.repos?.find((s) => s.name === t.repo)?.test_command) continue;
+      const to = path.join(workDir, '.hidden', t.repo, t.file);
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.writeFileSync(to, shown.out);
-      byRepo.set(repo!, [...(byRepo.get(repo!) ?? []), file]);
+      fs.writeFileSync(to, t.content);
+      byRepo.set(t.repo, [...(byRepo.get(t.repo) ?? []), t.file]);
     }
     if (!byRepo.size) return done('unchecked', '冻结的复现测试取不出来');
     const deps = await installRoundDeps({
       sandbox: sandbox(),
       workDir,
       repos: names,
-      cacheRoot: workspaceCaches(c.CC_DATA_DIR, h.team.ws).deps,
+      cacheRoot: workspaceCaches(c.CC_DATA_DIR, h!.team.ws).deps,
       roundDir: path.join(dir, 'check'),
     });
     if (!deps.ok) return done('hidden', `复核装依赖失败：${deps.label}`);
@@ -504,8 +638,12 @@ await withSim(c, async (simBase) => {
   }
 });
 
+/** frozen with tests a replay can be checked with (repro tests or an acceptance check) */
+function hasTests(x: FrozenCase) {
+  return x.repro.tests.length > 0 || Boolean(x.repro.acceptance?.tests.length);
+}
+
 /** the executor's sandbox, opened once (building the image when it runs on Docker) */
-let opened: Sandbox | null = null;
 function sandbox() {
   return (opened ??= drillSandbox(c));
 }
@@ -522,18 +660,6 @@ async function reachable(url: string) {
   return fetch(url, { signal: AbortSignal.timeout(3000) })
     .then(() => true)
     .catch(() => false);
-}
-
-/** AI 步的用量相加（一轮可能有几个 AI 步） */
-function usageOf(
-  nodes: { key: string; node_kind?: string }[],
-  runs: { nodeKey: string; structuredOutput: unknown }[],
-): Usage | null {
-  const ai = new Set(nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key));
-  const us = runs
-    .filter((r) => ai.has(r.nodeKey))
-    .map((r) => ((r.structuredOutput as Out | null)?.usage as Usage | undefined) ?? null);
-  return us.some(Boolean) ? addUsage(us) : null;
 }
 
 function line(r: CaseResult) {
@@ -567,7 +693,7 @@ function summary(rs: CaseResult[]) {
       label: r.c.label,
       stage: r.stage,
       reject_cause: r.c.reject_cause,
-      has_tests: r.c.repro.tests.length > 0,
+      has_tests: hasTests(r.c),
     })),
   );
   const v = t.approved.verified;
@@ -598,17 +724,16 @@ function report(started: Date, rs: CaseResult[]) {
     config,
     started_at: started.toISOString(),
     space: a.space,
-    engine: a.engine,
+    drill: a.drill,
     model,
-    api,
-    thinking: a.thinking,
+    api: config.api,
     pricing_per_million_usd: price,
     tally: tally(
       rs.map((r) => ({
         label: r.c.label,
         stage: r.stage,
         reject_cause: r.c.reject_cause,
-        has_tests: r.c.repro.tests.length > 0,
+        has_tests: hasTests(r.c),
       })),
     ),
     results: rs.map((r) => ({
