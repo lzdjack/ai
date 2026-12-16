@@ -1,0 +1,26 @@
+# 单机部署（docs/06 §16.14「客户自部署：单机」，docs/07 §4.7）：由 pnpm prod:up 带上配置里的环境变量启动，不要直接 docker compose up。
+# 和开发用的 infra/compose.yaml 分开：不带测试邮箱和开发入口，容器随 Docker 开机自动起来。
+name: cloudcraft-prod
+
+services:
+  postgres:
+    build: ../postgres
+    image: cloudcraft/postgres:16.16-bigm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${CC_PG_SUPERUSER_PASSWORD:?}
+      POSTGRES_DB: ${CC_PG_DATABASE:?}
+      CC_MIGRATOR_PASSWORD: ${CC_PG_MIGRATOR_PASSWORD:?}
+      CC_APP_PASSWORD: ${CC_PG_APP_PASSWORD:?}
+      CC_CHECKER_PASSWORD: ${CC_PG_CHECKER_PASSWORD:?}
+    ports:
+      - '127.0.0.1:${CC_PG_PORT:?}:5432'
+    volumes:
+      - ${CC_DATA_DIR:?}/pg:/var/lib/postgresql/data
+      - ../postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
