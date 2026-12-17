@@ -6734,5 +6734,13 @@
   "aic.mem.rail.when": "AI 什么时候自己记",
   "aic.mem.rail.when_note": "你说「记一下」，或它觉得以后用得上时记一条，并在对话里告诉你。那一轮读过工单原文、网页或命令输出，就先放在「待你确认」，你点了才用。",
   "aic.mem.rail.who": "谁看得到",
-  "aic.mem.rail.who_note": "记住的要求和记忆只有你自己看得到、改得了，管理员也看不到。团队知识空间里都看得到，管理员才能批准和删除。"
+  "aic.mem.rail.who_note": "记住的要求和记忆只有你自己看得到、改得了，管理员也看不到。团队知识空间里都看得到，管理员才能批准和删除。",
+  "m.aic.mem.head": "AI 同事回答时会带上这些 · 你的只有你看得到",
+  "m.aic.mem.foot": "改代码的任务和定时不带记忆；批准团队知识要在电脑上",
+  "m.aic.mem.write": "写一条",
+  "m.aic.mem.write_title": "写一条记忆",
+  "m.aic.mem.edit_title": "改这条记忆",
+  "m.aic.mem.wait": "待批准",
+  "m.aic.rule.to_user": "改成所有对话",
+  "m.aic.rule.to_session": "改成只这个话题"
 }

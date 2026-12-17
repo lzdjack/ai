@@ -6734,5 +6734,13 @@
   "aic.mem.rail.when": "When the AI writes things down",
   "aic.mem.rail.when_note": "When you say “note this”, or when it thinks something will help later, it writes one down and tells you. If that turn read ticket text, a web page or command output, it waits under “Waiting for you” until you confirm.",
   "aic.mem.rail.who": "Who can see them",
-  "aic.mem.rail.who_note": "Standing instructions and memories are only visible to you, not even to admins. Team knowledge is visible to everyone in the space; only admins approve and delete it."
+  "aic.mem.rail.who_note": "Standing instructions and memories are only visible to you, not even to admins. Team knowledge is visible to everyone in the space; only admins approve and delete it.",
+  "m.aic.mem.head": "Your AI colleague uses these when answering · only you can see yours",
+  "m.aic.mem.foot": "Coding tasks and routines don't use memory; approve team knowledge on a computer",
+  "m.aic.mem.write": "Write one",
+  "m.aic.mem.write_title": "New memory",
+  "m.aic.mem.edit_title": "Edit this memory",
+  "m.aic.mem.wait": "Awaiting approval",
+  "m.aic.rule.to_user": "Use in all conversations",
+  "m.aic.rule.to_session": "Only in this topic"
 }

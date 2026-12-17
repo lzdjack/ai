@@ -6734,5 +6734,13 @@
   "aic.mem.rail.when": "b5e9abd8592c",
   "aic.mem.rail.when_note": "116527bef35e",
   "aic.mem.rail.who": "143782e9a9e9",
-  "aic.mem.rail.who_note": "a82669f42f21"
+  "aic.mem.rail.who_note": "a82669f42f21",
+  "m.aic.mem.head": "cc46e40328f1",
+  "m.aic.mem.foot": "1e95edef3745",
+  "m.aic.mem.write": "38fac8a8096f",
+  "m.aic.mem.write_title": "ce18240cfc24",
+  "m.aic.mem.edit_title": "8dcca2d20fab",
+  "m.aic.mem.wait": "f755b01e2711",
+  "m.aic.rule.to_user": "f6ab13c85b18",
+  "m.aic.rule.to_session": "5c2904de43fb"
 }
