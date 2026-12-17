@@ -1639,12 +1639,93 @@ def _rt_kv(k, v):
     return f'<div class="row g8 f13" style="margin-top:7px;align-items:flex-start;line-height:1.5"><span class="t3" style="width:58px;flex:none">{k}</span><div class="grow">{v}</div></div>'
 
 
+# 结果卡（AC7b，06 §16.19）：定时照 Skill 交的 JSON 界面，手机端的零件照 apps/mobile/lib/ui_spec/ui_card.dart
+_TONE = {"blue": "var(--ink-blue)", "green": "var(--ink-green)", "orange": "var(--ink-orange)", "red": "var(--ink-red)"}
+
+
+def muis(title, *blocks, note=""):
+    nt = f'<span class="f12 t3" style="flex:none">{note}</span>' if note else ""
+    body = "".join(f'<div style="margin-top:10px">{b}</div>' for b in blocks)
+    return (f'<div class="dcard" style="margin:0;padding:14px;border-radius:18px"><div class="row g8">'
+            f'<span style="width:26px;height:26px;border-radius:8px;background:var(--fill);color:var(--text-2);display:inline-flex;align-items:center;justify-content:center;flex:none">{I("clock",14)}</span>'
+            f'<span class="grow ell" style="font-size:15px;font-weight:700">{title}</span>{nt}</div>{body}</div>')
+
+
+def mu_stats(*items):
+    cell = lambda x: (f'<div class="col grow" style="gap:2px;padding:9px 10px;border-radius:12px;background:var(--fill);min-width:0">'
+                      f'<span style="font-size:20px;font-weight:700;color:{_TONE.get(x[2] if len(x) > 2 else "", "var(--text)")}">{x[0]}</span><span class="f12 t3 ell">{x[1]}</span></div>')
+    return '<div class="row g8">' + "".join(cell(x) for x in items) + '</div>'
+
+
+def mu_text(t, tone=""):
+    return f'<div style="font-size:14px;line-height:1.55;color:{_TONE.get(tone, "var(--text-2)")}">{t}</div>'
+
+
+def _mu_btn(t):
+    return f'<span style="height:28px;padding:0 12px;border-radius:999px;background:var(--glass-2);border:1px solid var(--border-ctl);display:inline-flex;align-items:center;font-size:13px;font-weight:600;flex:none">{t}</span>'
+
+
+def _mu_sub(t):
+    return f'<span class="f12 t3 ell">{t}</span>' if t else ""
+
+
+def mu_list(rows, title="", btn=""):
+    head = f'<div class="f12 t3" style="font-weight:600;margin-bottom:6px">{title}</div>' if title else ""
+    row = lambda i, r: (f'<div class="row g8" style="min-height:44px;padding:6px 0;{"border-top:1px solid var(--hair)" if i else ""}">'
+                        f'<div class="col grow" style="min-width:0;gap:1px"><span class="ell" style="font-size:14px;color:{_TONE.get(r[2] if len(r) > 2 else "", "var(--text)")}">{r[0]}</span>'
+                        f'{_mu_sub(r[1])}</div>{_mu_btn(btn) if btn else ""}</div>')
+    return f'{head}<div style="padding:2px 12px;border-radius:12px;background:var(--fill)">{"".join(row(i, r) for i, r in enumerate(rows))}</div>'
+
+
+def mu_table(cols, rows):
+    cell = lambda v, head=False: f'<span class="grow ell" style="flex:1;{"font-size:12px;font-weight:600;color:var(--text-3)" if head else "font-size:14px"}">{v}</span>'
+    head = '<div class="row" style="padding:6px 0">' + "".join(cell(c, True) for c in cols) + '</div>'
+    body = "".join('<div class="row" style="padding:8px 0;border-top:1px solid var(--hair)">' + "".join(cell(v) for v in r) + '</div>' for r in rows)
+    return f'<div style="padding:4px 12px;border-radius:12px;background:var(--fill)">{head}{body}</div>'
+
+
+def mu_steps(*steps):
+    """手机上每步平分一行、名字写在圆点下面；圆点和任务卡的步骤条同一个样子：做完打勾、走到这一步、没过打叉、没到空着"""
+    bg = {"done": "var(--btn-ok-bg)", "current": "var(--btn-run-bg)", "failed": "var(--btn-danger-bg)", "todo": "var(--fill)"}
+    ink = {"done": "var(--ink-green)", "current": "var(--ink-teal)", "failed": "var(--ink-red)", "todo": "var(--text-3)"}
+    glyph = {"done": I("check", 11, 2.8), "current": I("loader", 11, 2.8), "failed": I("x", 10, 2.8), "todo": ""}
+    ring = lambda st: ";box-shadow:0 0 0 3px color-mix(in srgb,var(--teal) 22%,transparent)" if st == "current" else ""
+    line = lambda on: f'<span style="flex:1;height:2px;background:{"var(--green)" if on else "var(--hair)"}"></span>'
+    gap = '<span style="flex:1"></span>'
+    out = []
+    for i, (t, st) in enumerate(steps):
+        left = gap if i == 0 else line(st != "todo")
+        right = gap if i == len(steps) - 1 else line(steps[i + 1][1] != "todo")
+        dot = (f'<span style="width:18px;height:18px;margin:0 4px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:{bg[st]}{ring(st)}">{glyph[st]}</span>')
+        out.append(f'<div class="col" style="flex:1;min-width:0;align-items:stretch"><div class="row">{left}{dot}{right}</div>'
+                   f'<span style="margin-top:5px;text-align:center;font-size:12px;font-weight:600;color:{ink[st]}">{t}</span></div>')
+    return '<div class="row" style="align-items:flex-start">' + "".join(out) + '</div>'
+
+
+def mu_link(t):
+    return f'<span class="row" style="gap:3px;font-size:14px;font-weight:500;color:var(--ink-blue)">{t}{I("chevr",12)}</span>'
+
+
+def mu_btn(t):
+    return _mu_btn(t)
+
+
+def mu_old():
+    return '<div class="f12 t3">这一块要更新 App 才能看</div>'
+
+
+def m_brief(new, review, fixed, *rest):
+    return muis("早报", mu_stats((new, "新进的单"), (review, "等你审核", "blue"), (fixed, "昨晚修好", "green")), *rest, note="照 Skill「早报」出的")
+
+
 def m_routine_card():
     card = _mcard("clock", "var(--btn-pri-bg)", "建定时：每天 09:00 早报", "24 小时内有效",
                   _rt_kv("什么时候", "工作日 09:00 · 第一次明天 09:00")
                   + _rt_kv("做什么", "汇总新进的单、等我审核的、昨晚修好的；卡住的单单独说")
                   + _rt_kv("能用工具", _rt_chips())
                   + _rt_kv("按谁权限", "你的 · 每次跑前重新核对")
+                  + _rt_kv("结果放哪", "这里一份，主对话里也出卡")
+                  + _rt_kv("照 Skill", "早报 · 第 1 版")
                   + f'<div class="row g6 f12 t3" style="margin-top:9px;padding:8px 10px;border-radius:10px;background:var(--fill);line-height:1.5">{I("lock",12)}建好以后只用这 4 样，要换得重新建</div>',
                   _mbtns(("取消", _SEC), ("建定时", _PRI)))
     inner = f'''<div class="pad">
@@ -1661,22 +1742,59 @@ def m_routine_card():
 
 def m_routine():
     sep = lambda t: f'<div class="row g8 f12 t3"><span style="flex:1;height:1px;background:var(--hair)"></span>{t}<span style="flex:1;height:1px;background:var(--hair)"></span></div>'
-    cell = lambda n, t: f'<div class="col grow" style="gap:1px;padding:8px 10px;border-radius:10px;background:var(--fill)"><span style="font-size:18px;font-weight:700">{n}</span><span class="f11 t3">{t}</span></div>'
-    brief = lambda a, b, c, note: f'''<div class="dcard" style="margin:0;padding:12px 14px"><div class="row g8" style="margin-bottom:8px"><span class="grow" style="font-size:14.5px;font-weight:700">早报</span><span class="f11 t3">只用定下的 4 样工具</span></div>
-    <div class="row g6">{cell(a, "新进")}{cell(b, "等你审核")}{cell(c, "昨晚修好")}</div><div class="f13 t2" style="margin-top:8px;line-height:1.5">{note}</div></div>'''
     inner = f'''{nav("话题和任务", "定时", "")}
 <div class="pad" style="padding-top:2px">
   <div class="row g8"><span class="grow ell" style="font-size:18px;font-weight:700">每天 09:00 早报</span><span class="tg tg-g">开着</span></div>
   <div class="f12 t3" style="margin-top:4px">工作日 09:00 · 下次明天 09:00</div>
+  <div class="f12 t3" style="margin-top:2px">卡照 Skill「早报」第 1 版出</div>
   <div class="row g8" style="margin-top:10px"><span class="chip glass">暂停</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">删除</span><span class="grow"></span><span class="chip" style="background:var(--fill)">{I("lock",13)}能用 4 样工具</span></div>
 </div>
-{_feed(206, 120, f"""
+{_feed(232, 120, f"""
   {sep("昨天 09:00")}
-  {brief(5, 2, 1, "TK-20833 两轮没过检查，停在需要协助。")}
-  {_mdone("clock", "var(--text-3)", "已过期", "Jira 评论 · TK-20790", "30 分钟没人点，没做")}
+  {m_brief(5, 2, 1, mu_text("TK-20833 两轮没过检查，停在需要协助。"))}
   {sep("今天 09:00")}
-  {brief(3, 1, 2, "分诊没把握的 1 张在收单里等人认领。")}""")}
+  {m_brief(3, 1, 2, mu_list([("TK-20833 导出按钮点了没反应", "需要协助", "orange"), ("TK-20869 分组切换后列表空白", "在收单里等人认领")], title="要你看的"))}""")}
 <div class="pad" style="position:absolute;left:0;right:0;bottom:40px"><div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("bell",13)}跑完通知你，免打扰时段不推；连续 5 次没看自动暂停。要改回主对话说</div></div>'''
+    return phone(inner)
+
+
+def m_uis_home():
+    """主对话里的早报卡：数字格、一段话、列表（每条带按钮）、链接；点按钮发进主对话，按点的人走。"""
+    c = m_brief(5, 2, 1,
+                mu_text("TK-20833 两轮没过检查，停在需要协助。"),
+                mu_list([("TK-20871 点击分组后卡住", "第 2 轮 · 等你审核"), ("TK-20855 进度条不刷新", "第 1 轮 · 等你审核")], title="等你审核", btn="打回"),
+                mu_link("看今天进的单"))
+    sep = lambda t: f'<div class="row g8 f11 t3"><span style="flex:1;height:1px;background:var(--hair)"></span>{t}<span style="flex:1;height:1px;background:var(--hair)"></span></div>'
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+</div>
+{_feed(112, 104, f"""
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">好的，今天先看 TK-20871</span><span class="f11 t3">昨天 18:20</span></div>
+  {sep("今天 09:00 · 早报")}
+  {c}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
+def m_uis_more():
+    """其他零件：进度、表格、标颜色的一段话、按钮；App 认不得的零件写「要更新 App 才能看」。"""
+    c2 = muis("发布回顾",
+              mu_steps(("发测试", "done"), ("复测", "done"), ("合回主分支", "current"), ("发正式", "todo")),
+              mu_table(["项目", "发了", "复测没过", "回滚"], [["审批中心", 3, 1, 0], ["考勤", 2, 0, 0], ["绩效", 1, 0, 1]]),
+              mu_text("绩效周三的正式版回滚过一次。", "orange"),
+              mu_btn("开一个话题聊回滚"),
+              note="照 Skill「发布回顾」出的")
+    c3 = muis("收单情况", mu_stats((12, "今天进的单"), (2, "没认领", "orange")), mu_old())
+    sep = lambda t: f'<div class="row g8 f11 t3"><span style="flex:1;height:1px;background:var(--hair)"></span>{t}<span style="flex:1;height:1px;background:var(--hair)"></span></div>'
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+</div>
+{_feed(112, 104, f"""
+  {sep("昨天 18:00 · 收单情况")}
+  {c3}
+  {sep("今天 16:00 · 发布回顾")}
+  {c2}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
     return phone(inner)
 
 
@@ -1744,6 +1862,7 @@ BOARDS = {
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面；最下面一行进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
+    "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
     "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
