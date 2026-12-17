@@ -17,7 +17,7 @@ import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.
 import { refOf } from '../src/service/computer-inside.ts';
 import { egressCa } from '../src/service/egress-tls.ts';
 import type { EnvProvider } from '../src/service/env-provider.ts';
-import type { ComputerProvider } from '@cloudcraft/core-protocol';
+import type { ComputerIsolation, ComputerProvider } from '@cloudcraft/core-protocol';
 import {
   ENV_CONTROLLER_DEFAULTS,
   startEnvController,
@@ -35,6 +35,8 @@ export interface ProviderUnderTest {
   alive: (envId: string) => Promise<boolean>;
   /** 每台电脑一个 microVM（kata）：电脑里是自己的内核，不是宿主机的 */
   ownKernel?: boolean;
+  /** 新电脑记的隔离程度，和服务端同一个算法（Docker 的 auto 要先查这台机器）；不填按提供方报的 */
+  isolation?: () => Promise<ComputerIsolation>;
 }
 
 /** 同一套提供方测试（AC5-2 docker、AC5-3 k8s）：本机没有对应环境时整组跳过 */
@@ -62,8 +64,8 @@ export function serverComputerSuite(p: ProviderUnderTest | null, skipTitle: stri
       offlineWaitMs: 120_000,
       servers: {
         provider: p!.name,
-        isolation: p!.provider.capabilities().isolation,
-        onlyFor: null,
+        isolation: p!.isolation ?? (async () => p!.provider.capabilities().isolation),
+        pilots: null,
       },
     }).find((x) => x.name === name)!;
     const who = { sessionId: session.sessionId, userId: A.userId, workspaceId: A.workspaceId };
@@ -195,7 +197,7 @@ export function serverComputerSuite(p: ProviderUnderTest | null, skipTitle: stri
       env = id;
       expect(await row()).toMatchObject({
         state: 'online',
-        isolation_level: p!.provider.capabilities().isolation,
+        isolation_level: await (p!.isolation?.() ?? p!.provider.capabilities().isolation),
         provider_ref: refOf(env),
       });
       expect(await p!.alive(env)).toBe(true);
