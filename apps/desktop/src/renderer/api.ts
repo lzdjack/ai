@@ -125,6 +125,9 @@ import type {
   AiConstraint,
   AiConstraintList,
   AiReceipt,
+  AiRoutine,
+  AiRoutineDetail,
+  AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
   AiSessionList,
@@ -915,6 +918,11 @@ export function aiCalls(ws: string): AiCalls {
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),
     confirmAcceptance: (id, version) =>
       call<unknown>('POST', `${a}/acceptance-checks/${id}/confirm`, { version }),
+    routines: () => call<AiRoutineList>('GET', `${a}/routines`),
+    routine: (id) => call<AiRoutineDetail>('GET', `${a}/routines/${id}`),
+    setRoutine: (id, status) => call<AiRoutine>('PATCH', `${a}/routines/${id}`, { status }),
+    deleteRoutine: (id) => call<unknown>('DELETE', `${a}/routines/${id}`),
+    routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
   };
 }
 

@@ -802,7 +802,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         n.ref_id,
         noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
       );
-    } else if (n.ref_type === 'ai_session' && n.ref_id) {
+    } else if ((n.ref_type === 'ai_session' || n.ref_type === 'ai_routine') && n.ref_id) {
       slots.closePage();
       setAiOpen(n.ref_id);
       setDock('ai');

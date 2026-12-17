@@ -11,6 +11,9 @@ import type {
   AiItem,
   AiReceipt,
   AiRef,
+  AiRoutine,
+  AiRoutineDetail,
+  AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
   AiSessionList,
@@ -53,6 +56,12 @@ export interface AiCalls {
   task(sessionId: string): Promise<AiTaskDetail>;
   /** 人确认验收检查（§16.12 第 2 步），按版本 */
   confirmAcceptance(id: string, version: number): Promise<unknown>;
+  /** 定时（AC7a）：列表、详情、暂停继续、删除、打开看过了 */
+  routines(): Promise<AiRoutineList>;
+  routine(id: string): Promise<AiRoutineDetail>;
+  setRoutine(id: string, status: AiRoutine['status']): Promise<AiRoutine>;
+  deleteRoutine(id: string): Promise<unknown>;
+  routineSeen(id: string): Promise<unknown>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

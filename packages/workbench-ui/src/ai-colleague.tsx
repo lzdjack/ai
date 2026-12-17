@@ -7,6 +7,8 @@ import type {
   AiSettledCard,
   AiItem,
   AiRef,
+  AiRoutine,
+  AiRoutineDetail,
   AiSessionSummary,
   AiTaskSummary,
   TicketSummary,
@@ -85,6 +87,13 @@ import {
   useAiTask,
 } from './ai-task.tsx';
 import { TaskResultCard } from './ai-result.tsx';
+import {
+  AiRoutineMain,
+  AiRoutineRail,
+  routineSub,
+  routineWhen,
+  useAiRoutines,
+} from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -133,6 +142,8 @@ export function AiSessionsColumn(p: {
   /** 还什么都没有：只有主对话，下面留出位置 */
   first: boolean;
   workItemOf: (s: AiSessionSummary) => string | null;
+  /** 定时（AC7a）：选中的是它的会话 */
+  routines?: AiRoutine[];
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
@@ -144,6 +155,9 @@ export function AiSessionsColumn(p: {
     !q.trim() || (s.title ?? '').toLowerCase().includes(q.trim().toLowerCase());
   const topics = all.filter((s) => s.kind === 'topic' && hit(s));
   const tasks = all.filter((s) => s.kind === 'task' && hit(s));
+  const routines = (p.routines ?? []).filter(
+    (r) => !q.trim() || r.title.toLowerCase().includes(q.trim().toLowerCase()),
+  );
   return (
     <section className="glass panel col aic-left">
       <div className="row aic-left-hd">
@@ -224,7 +238,22 @@ export function AiSessionsColumn(p: {
                 onClick={() => p.onSelect(s.id)}
               />
             ))}
-            {q.trim() && !topics.length && !tasks.length ? (
+            {routines.length ? <div className="aic-gh">{t('aic.group.routines')}</div> : null}
+            {routines.map((r) => (
+              <SessionRow
+                key={r.id}
+                on={p.selected === r.session_id}
+                lead={
+                  <span className="aic-ic">
+                    <ClockIcon />
+                  </span>
+                }
+                title={r.title}
+                sub={`${routineWhen(r, t)} · ${routineSub(r, t)}`}
+                onClick={() => p.onSelect(r.session_id)}
+              />
+            ))}
+            {q.trim() && !topics.length && !tasks.length && !routines.length ? (
               <div className="f12 t3 aic-ph-note">{t('aic.search_none', { q: q.trim() })}</div>
             ) : null}
           </>
@@ -1077,13 +1106,32 @@ export function AiColleaguePage(p: {
   const t = useT();
   const list = useAiSessions(p.calls);
   const [picked, setPicked] = useState<string | null>(p.open ?? null);
+  const main = list.items?.find((s) => s.kind === 'main') ?? null;
+  const { reload } = list;
+  // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
+  const rt = useAiRoutines(p.calls, list.items);
   useEffect(() => {
     if (p.open) setPicked(p.open);
   }, [p.open]);
-  const main = list.items?.find((s) => s.kind === 'main') ?? null;
-  const id = picked ?? main?.id ?? null;
-  const { reload } = list;
+  // 通知点进来带的是定时的编号：打开它的会话
+  const id = rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null;
   const model = useAiSession(p.calls, p.live, id, reload);
+  const routine = rt.items.find((r) => r.session_id === id) ?? null;
+  const [routineDetail, setRoutineDetail] = useState<AiRoutineDetail | null>(null);
+  const routineKey = `${routine?.id}:${routine?.status}:${routine?.last_run?.outcome}:${model.detail?.items.length}`;
+  useEffect(() => {
+    if (!routine) return;
+    let live = true;
+    p.calls.routine(routine.id).then(
+      (r) => live && setRoutineDetail(r),
+      () => {},
+    );
+    // 打开看了：没人看的次数清零
+    if (routine.unseen_runs) void p.calls.routineSeen(routine.id).then(rt.reload, () => {});
+    return () => {
+      live = false;
+    };
+  }, [p.calls, routineKey]);
   const summary = list.items?.find((s) => s.id === id) ?? model.detail?.session ?? null;
   const byId = useMemo(() => new Map(p.tickets.map((x) => [x.id, x])), [p.tickets]);
   const workItemOf = useCallback(
@@ -1130,6 +1178,7 @@ export function AiColleaguePage(p: {
   const first =
     !!list.items &&
     list.items.length === 1 &&
+    !rt.items.length &&
     !!model.detail &&
     model.detail.session.kind === 'main' &&
     !model.detail.items.length &&
@@ -1183,10 +1232,33 @@ export function AiColleaguePage(p: {
         selected={id}
         first={first}
         workItemOf={workItemOf}
+        routines={rt.items}
         onSelect={setPicked}
         onNew={() => void newTopic()}
       />
-      {first ? (
+      {routine ? (
+        <>
+          <AiRoutineMain
+            key={routine.id}
+            routine={routine}
+            detail={routineDetail?.id === routine.id ? routineDetail : null}
+            model={model}
+            onStatus={async (status) => {
+              await p.calls.setRoutine(routine.id, status);
+              await rt.reload();
+            }}
+            onDelete={async () => {
+              await p.calls.deleteRoutine(routine.id);
+              setPicked(null);
+              await rt.reload();
+            }}
+            onMain={() => setPicked(null)}
+          />
+          <aside className="glass panel col g12 wb-rail aic-rail">
+            <AiRoutineRail routine={routine} />
+          </aside>
+        </>
+      ) : first ? (
         <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)} />
       ) : (
         <AiConversation
@@ -1221,7 +1293,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {first ? null : (
+      {first || routine ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'task' ? (
             task ? (
