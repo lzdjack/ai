@@ -42,8 +42,5 @@ describe('恢复预览：设置展开成一行一项', () => {
         'connector-gitlab',
       ),
     ).toEqual(['插件设置', '*访问令牌（Token）|之前填的|现在填的', ' 其他设置|1|1']);
-    expect(
-      rows('stop_rules', [{ kind: 'files', count: 10 }], [{ kind: 'text', text: '要改数据库' }]),
-    ).toEqual(['什么时候停下来找人', '*一次要改超过 10 个文件|有|已移除', '*要改数据库|没有|有']);
   });
 });

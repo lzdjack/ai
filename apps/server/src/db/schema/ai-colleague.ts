@@ -53,6 +53,8 @@ import {
   AI_MEMORY_STATUSES,
   AI_OUTLET_CLAIM_STATUSES,
   AI_SCHEDULE_STATUSES,
+  AI_ROUTINE_OUTCOMES,
+  AI_ROUTINE_PAUSE_REASONS,
   AI_SESSION_KINDS,
   AI_SESSION_STATUSES,
   AI_TASK_KINDS,
@@ -820,14 +822,30 @@ export const schedules = workspaceTable(
   {
     ownerUserId: uuid().references(() => users.id),
     agentProfileId: uuid().notNull(),
-    /** cron、事件条件等 */
+    /** 给人看的名字（「每天 09:00 早报」） */
+    title: text().notNull(),
+    /** 每次做什么：本人确认过的那句 */
+    prompt: text().notNull(),
+    /** 多久跑一次（AiRoutineRule）；事件条件随 AC7b 加 */
     rule: jsonb().notNull(),
+    /** 建的时候冻结的工具（AI_ROUTINE_TOOLS 里的） */
     toolScope: jsonb().notNull(),
+    /** 每次跑的结果都进这个会话（kind = routine_run），不进主对话 */
+    sessionId: uuid().notNull(),
     status: text().notNull().default('active'),
+    pauseReason: text(),
+    /** 下一次到点；停着或只一次且跑过的为空 */
+    nextAt: ts(),
+    /** 跑完了还没打开看的次数 */
+    unseenRuns: integer().notNull().default(0),
+    /** 早报（AC7b）：到点时系统另算三格数字，主对话里出早报卡 */
+    briefing: boolean().notNull().default(false),
   },
   (t) => [
     enumCheck('schedules_status_check', 'status', AI_SCHEDULE_STATUSES),
+    enumCheck('schedules_pause_reason_check', 'pause_reason', AI_ROUTINE_PAUSE_REASONS),
     sameWs('schedules_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
+    sameWs('schedules_session_fk', t.workspaceId, t.sessionId, aiSessions),
   ],
   { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
 );
@@ -837,12 +855,22 @@ export const scheduleFires = workspaceTable(
   {
     scheduleId: uuid().notNull(),
     plannedAt: ts().notNull(),
-    /** 到点写进会话的那条输入 */
+    /** 到点写进会话的那条输入；没跑的没有 */
     inboxId: uuid(),
+    /** 跑完了才有 */
+    outcome: text(),
+    /** 没跑成、没跑的原因：回合结束的原因，或 owner_left */
+    reason: text(),
+    finishedAt: ts(),
+    /** 早报：到点时按主人的权限数的（AiBriefingCounts）；不是早报的为空 */
+    counts: jsonb(),
+    /** AI 同事这次最后说的那句（跑完才有）；早报卡上显示 */
+    note: text(),
   },
   (t) => [
     sameWs('schedule_fires_schedule_fk', t.workspaceId, t.scheduleId, schedules),
     sameWs('schedule_fires_inbox_fk', t.workspaceId, t.inboxId, aiInbox),
+    enumCheck('schedule_fires_outcome_check', 'outcome', AI_ROUTINE_OUTCOMES),
     unique('schedule_fires_key').on(t.scheduleId, t.plannedAt),
   ],
   { audit: false },

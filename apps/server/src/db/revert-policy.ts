@@ -39,7 +39,7 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'retest_policy',
   ],
   // the limits and the model are not rewound: the next change sets them
-  ai_settings: ['prompt', 'browser_repro', 'stop_rules'],
+  ai_settings: ['prompt', 'browser_repro'],
   // collect_since is the trigger's cursor: never rewound
   triggers: [
     'mode',

@@ -1,10 +1,9 @@
 // 设置 → 全局 AI (docs/06 §2.4 ai_settings, §2.10 llm_gateway, §5.4): which model the Bot uses, what it
-// may do by itself, when it stops for people and the prompt every fix carries. One row per workspace,
+// may do by itself, how long one fix may run and the prompt every fix carries (when to stop for people, too). One row per workspace,
 // written on the first change; without it everything runs with the recommended defaults.
 import crypto from 'node:crypto';
 import {
   AI_LIMIT_DEFAULTS,
-  AI_STOP_DEFAULTS,
   grants,
   type AiSettingsView,
   type AiTryResult,
@@ -68,32 +67,19 @@ export async function aiModels(tx: Tx): Promise<{ gateway: ModelGateway | null; 
   return { gateway: own(r), ...(review === undefined ? {} : { review: review.trim() }) };
 }
 
-/** What a round's AI steps carry from these settings; frozen when the round starts. */
+/**
+ * What a round's AI steps carry from these settings; frozen when the round starts. The task doing the
+ * step is stopped and the step handed to people once one of the limits is reached (ai-node-service.ts).
+ */
 export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   const r = await rowOf(tx);
-  if (!r) return {};
-  const { timeout_minutes, max_turns, max_requests, max_tokens } = {
-    ...AI_LIMIT_DEFAULTS,
-    ...r.s.limits,
-  };
-  // not auto_retry: the server retries (autoRetryLimit), the engine runs a step once
-  const limits = { timeout_minutes, max_turns, max_requests, max_tokens };
-  const rules = r.s.stopRules ?? AI_STOP_DEFAULTS;
-  const prompt = r.s.prompt.trim();
-  const files = rules.find((x) => x.kind === 'files');
-  const same = rules.find((x) => x.kind === 'same_error');
-  const when = rules.flatMap((x) => (x.kind === 'text' ? [x.text] : []));
+  // not auto_retry: the server retries (autoRetryLimit)
+  const { timeout_minutes, max_requests } = { ...AI_LIMIT_DEFAULTS, ...r?.s.limits };
+  const prompt = r?.s.prompt.trim();
   return {
-    limits: {
-      ...limits,
-      // without the rule the engine's own breaker still has to end a stuck run (06 §5.4)
-      max_consecutive_tool_errors: same?.count ?? 10,
-    },
+    limits: { timeout_minutes, max_requests },
     ...(prompt ? { shared_prompt: prompt } : {}),
-    ...(r.s.browserRepro ? {} : { browser_repro: false }),
-    ...(files || when.length
-      ? { stop: { ...(files ? { max_files: files.count } : {}), ...(when.length ? { when } : {}) } }
-      : {}),
+    ...(!r || r.s.browserRepro ? {} : { browser_repro: false }),
   };
 }
 
@@ -164,7 +150,6 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
     last_try: r?.s.lastTry ?? null,
     prompt: r?.s.prompt ?? '',
     browser_repro: r?.s.browserRepro ?? true,
-    stop_rules: r?.s.stopRules ?? AI_STOP_DEFAULTS,
     limits: { ...AI_LIMIT_DEFAULTS, ...r?.s.limits },
     stats: {
       runners_online: online.length,
@@ -201,9 +186,6 @@ export async function updateAiSettings(
   ws: string,
   req: UpdateAiSettingsRequest,
 ): Promise<AiSettingsView> {
-  for (const kind of ['same_error', 'files'] as const)
-    if ((req.stop_rules ?? []).filter((x) => x.kind === kind).length > 1)
-      throw new ApiFailure(400, 'ai.stop_rule_twice');
   const info = await infoOf(proxy);
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId);
@@ -216,7 +198,6 @@ export async function updateAiSettings(
       {
         ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
         ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
-        ...(req.stop_rules ? { stopRules: req.stop_rules } : {}),
         ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
       },
       { expectedRev: req.rev },

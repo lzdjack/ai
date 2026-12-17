@@ -322,29 +322,15 @@
 .st-mark.is-on {
   color: var(--ink-green);
 }
-.st-rule {
-  height: 28px;
-  padding: 0 12px;
-  font-size: 12.5px;
-  gap: 6px;
-}
-.st-rule > button {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  display: inline-flex;
-  opacity: 0.7;
-  cursor: pointer;
-}
-.st-rule > button:hover {
-  opacity: 1;
-}
 .st-lims {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
-  margin-top: 10px;
+  margin-top: 6px;
+}
+.st-lim {
+  min-width: 0;
+  height: 28px;
 }
 .st-area {
   width: 100%;

@@ -60,6 +60,13 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
   },
   /** gathered once a day at the person's digest hour (01 §10.8) */
   { key: 'platform_confirm', desktop: false, mobile: true, events: ['platform_confirm'] },
+  /** AI 同事的定时（AC7a）：跑完了、没跑成、自动暂停了；没跑成和停了照样受免打扰管，结束时汇总 */
+  {
+    key: 'ai_routine',
+    desktop: true,
+    mobile: true,
+    events: ['routine_done', 'routine_failed', 'routine_paused'],
+  },
 ];
 
 /**

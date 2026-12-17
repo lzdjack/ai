@@ -38,17 +38,25 @@ const textOf = (m: Messages[number]) =>
     ? m.content
     : m.content.map((b) => ('text' in b ? b.text : '')).join('');
 
+/** 定时到点的那条输入里，剧本是「每次做什么」那一行（ai-routine-service.ts runText） */
+const JOB = 'Job, as the person confirmed it: ';
+/** 消息里的剧本：用户消息本身（带引用时引用附在后面），或定时输入里的那一行 */
+function scriptOf(text: string): string | undefined {
+  if (text.startsWith('{"calls"')) return text.split('\n\n<reference ')[0];
+  const line = text.split('\n').find((l) => l.startsWith(`${JOB}{"calls"`));
+  return line?.slice(JOB.length);
+}
+
 /** 每次请求收到的对话，测试看模型到底读到了什么 */
 export const asked: { text: string; messages: string[] }[] = [];
 const step: Step = (context) => {
   faux.appendResponses([step]);
   const at = context.messages.findLastIndex(
-    (m) => m.role === 'user' && textOf(m).startsWith('{"calls"'),
+    (m) => m.role === 'user' && scriptOf(textOf(m)) !== undefined,
   );
   // 整理旧对话的请求：对话被转成一段文字交给模型，没有剧本
   if (at < 0) return fauxAssistantMessage([fauxText(SUMMARY)]);
-  // 带引用时，引用附在剧本后面
-  const script = JSON.parse(textOf(context.messages[at]!).split('\n\n<reference ')[0]!) as Script;
+  const script = JSON.parse(scriptOf(textOf(context.messages[at]!))!) as Script;
   asked.push({
     text: textOf(context.messages[at]!),
     messages: context.messages.map((m) => `${m.role}: ${textOf(m)}`),

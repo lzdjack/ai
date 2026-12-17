@@ -270,9 +270,32 @@ export const USER_CHANGE_KINDS = [
   'inbox_item',
   'card_count',
   'task_updated',
+  'routine_updated',
 ] as const;
 
 export const AI_SCHEDULE_STATUSES = ['active', 'paused'] as const;
+/**
+ * 定时为什么停着（AC7a）：本人点了暂停；连续几次跑完都没人打开看，自动暂停；定时的主人不在这个空间了。
+ * 后两种在界面上是橙色「停了」。
+ */
+export const AI_ROUTINE_PAUSE_REASONS = ['by_user', 'unseen', 'owner_left'] as const;
+export type AiRoutinePauseReason = (typeof AI_ROUTINE_PAUSE_REASONS)[number];
+/** 多久跑一次：工作日、每天、每周几、每隔几小时、只一次；时间都按建定时的人的时区 */
+export const AI_ROUTINE_KINDS = ['weekdays', 'daily', 'weekly', 'hourly', 'once'] as const;
+export type AiRoutineKind = (typeof AI_ROUTINE_KINDS)[number];
+/**
+ * 定时能用的工具（06 §16.2 D13）：后台没人看着，只开查东西的。建的时候从这里挑，挑中的冻结在定时上，之后每次只用这几样。
+ */
+export const AI_ROUTINE_TOOLS = [
+  'find_tickets',
+  'read_ticket',
+  'list_releases',
+  'intake_status',
+] as const;
+export type AiRoutineTool = (typeof AI_ROUTINE_TOOLS)[number];
+/** 一次跑得怎样：跑完了；没跑成（额度、模型出错、停下）；没跑（定时停了、主人不在了） */
+export const AI_ROUTINE_OUTCOMES = ['done', 'failed', 'skipped'] as const;
+export type AiRoutineOutcome = (typeof AI_ROUTINE_OUTCOMES)[number];
 export const AI_CONSTRAINT_SCOPES = ['session', 'user'] as const;
 export const AI_MEMORY_SCOPES = ['user', 'space'] as const;
 export const AI_MEMORY_STATUSES = ['active', 'pending_confirm', 'deleted'] as const;

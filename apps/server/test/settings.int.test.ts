@@ -441,7 +441,7 @@ describe('设置 → 执行器连的地址', () => {
 });
 
 describe('设置 → 全局 AI', () => {
-  it('没改过时用推荐默认值，修复步骤不带额外配置；普通成员能看不能改', async () => {
+  it('没改过时用推荐默认值，修复步骤只带默认上限；普通成员能看不能改', async () => {
     const v = await aiView();
     expect(v).toMatchObject({
       rev: 0,
@@ -450,18 +450,13 @@ describe('设置 → 全局 AI', () => {
       gateway: { source: 'server', model: 'server-model', base_url: null, key_hint: null },
       prompt: '',
       browser_repro: true,
-      stop_rules: [{ kind: 'same_error', count: 3 }],
-      limits: {
-        timeout_minutes: 60,
-        max_turns: 150,
-        max_requests: 200,
-        max_tokens: null,
-        auto_retry: 1,
-      },
+      limits: { timeout_minutes: 60, max_requests: 200, auto_retry: 1 },
       last_try: null,
       changes: [],
     });
-    expect(await asUser((tx) => aiStepConfig(tx))).toEqual({});
+    expect(await asUser((tx) => aiStepConfig(tx))).toEqual({
+      limits: { timeout_minutes: 60, max_requests: 200 },
+    });
     expect(await asUser((tx) => autoRetryLimit(tx))).toBe(1);
     const seen = await call<AiSettingsView>('GET', `${ws()}/ai-settings`, { token: member });
     expect(seen.body.can_edit).toBe(false);
@@ -475,63 +470,30 @@ describe('设置 → 全局 AI', () => {
       ).toBe(403);
   });
 
-  it('改提示词、停下条件、上限和浏览器复现：版本冲突 409、留操作记录、可恢复，进到修复步骤里', async () => {
+  it('改提示词、上限和浏览器复现：版本冲突 409、留操作记录、可恢复，进到修复步骤里', async () => {
     const save = (rev: number, body: object) =>
       call<AiSettingsView>('PATCH', `${ws()}/ai-settings`, { body: { rev, ...body } });
-    let r = await save(0, { prompt: ' 先复现再改 ' });
+    let r = await save(0, { prompt: ' 先复现再改；要改数据库先问人 ' });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ rev: 1, prompt: '先复现再改' });
+    expect(r.body).toMatchObject({ rev: 1, prompt: '先复现再改；要改数据库先问人' });
     expect((await save(0, { prompt: '旧版本' })).status).toBe(409);
-    expect(
-      (
-        await save(1, {
-          stop_rules: [
-            { kind: 'files', count: 3 },
-            { kind: 'files', count: 5 },
-          ],
-        })
-      ).body.code,
-    ).toBe('ai.stop_rule_twice');
-    r = await save(1, {
-      browser_repro: false,
-      stop_rules: [
-        { kind: 'same_error', count: 2 },
-        { kind: 'files', count: 10 },
-        { kind: 'text', text: '要改接口约定或数据库' },
-      ],
-      limits: { timeout_minutes: 30, max_turns: 100, max_requests: 120, max_tokens: 400_000 },
-    });
+    const limits = { timeout_minutes: 30, max_requests: 120, auto_retry: 1 };
+    r = await save(1, { browser_repro: false, limits });
     expect(r.status).toBe(200);
+    // the server keeps auto_retry to itself; the AI step carries the rest
     expect(await asUser((tx) => aiStepConfig(tx))).toEqual({
-      limits: {
-        timeout_minutes: 30,
-        max_turns: 100,
-        max_requests: 120,
-        max_tokens: 400_000,
-        max_consecutive_tool_errors: 2,
-      },
-      shared_prompt: '先复现再改',
+      limits: { timeout_minutes: 30, max_requests: 120 },
+      shared_prompt: '先复现再改；要改数据库先问人',
       browser_repro: false,
-      stop: { max_files: 10, when: ['要改接口约定或数据库'] },
     });
-    // a page from before auto_retry saves without it: what is set stays (06 §5.8); the server keeps
-    // the count to itself
-    expect(r.body.limits.auto_retry).toBe(1);
-    const limits = { timeout_minutes: 30, max_turns: 100, max_requests: 120, max_tokens: 400_000 };
     for (const n of [-1, 4, 1.5])
       expect((await save(2, { limits: { ...limits, auto_retry: n } })).status).toBe(400);
     expect((await save(2, { limits: { ...limits, auto_retry: 0 } })).body.limits.auto_retry).toBe(
       0,
     );
-    expect((await save(3, { limits })).body.limits.auto_retry).toBe(0);
     expect(await asUser((tx) => autoRetryLimit(tx))).toBe(0);
-    expect(await asUser((tx) => aiStepConfig(tx))).not.toHaveProperty('limits.auto_retry');
-    // saved before there was an auto_retry
-    await asUser((tx) => tx.execute(sql`update ai_settings set limits = limits - 'auto_retry'`));
-    expect(await asUser((tx) => autoRetryLimit(tx))).toBe(1);
-    expect((await aiView()).limits.auto_retry).toBe(1);
     expect(r.body.changes.map((c) => c.fields.slice().sort())).toEqual([
-      ['browser_repro', 'limits', 'stop_rules'],
+      ['browser_repro', 'limits'],
       ['prompt'],
     ]);
 

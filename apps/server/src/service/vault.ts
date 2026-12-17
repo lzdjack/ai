@@ -37,16 +37,26 @@ export interface VaultPluginCall {
 export type VaultPluginOutcome =
   { result: McpToolResult; error: null } | { result: null; error: string };
 
-/** One repository of a task as its task workspace reaches it (AC6-2): through the Git proxy only. */
-export interface TaskRepoAccess {
+/**
+ * One repository of a task as its task workspace reaches it (AC6-2): through the Git proxy; a member's
+ * code folder (AC6-7f) from the folder itself, on the computer it is on.
+ */
+export type TaskRepoAccess = {
   repo_id: string;
-  /** the repository's path on its platform, e.g. group/app */
+  /** the repository's path on its platform, e.g. group/app; a code folder's name */
   path: string;
   default_branch: string;
-  /** where on the server the Git proxy serves it, and the header with the task's token */
-  url_path: string;
-  header: string;
-}
+} & (
+  | {
+      /** where on the server the Git proxy serves it, and the header with the task's token */
+      url_path: string;
+      header: string;
+    }
+  | {
+      /** the code folder on the member's computer */
+      local_path: string;
+    }
+);
 
 export interface TaskGit {
   branch: string;
@@ -169,18 +179,20 @@ export function localVault(
         return {
           branch: task.branch,
           ...(from ? { from } : {}),
-          repos: rows.map((r) => ({
+          repos: rows.map((r): TaskRepoAccess => ({
             repo_id: r.id,
             path: r.path,
             default_branch: r.defaultBranch,
-            ...(({ path, header }) => ({ url_path: path, header }))(
-              taskGitAccess(sources.masterKey, {
-                workspaceId: ws,
-                ownerUserId: userId,
-                taskId,
-                repoId: r.id,
-              }),
-            ),
+            ...(r.sourceType === 'local' && r.localPath
+              ? { local_path: r.localPath }
+              : (({ path, header }) => ({ url_path: path, header }))(
+                  taskGitAccess(sources.masterKey, {
+                    workspaceId: ws,
+                    ownerUserId: userId,
+                    taskId,
+                    repoId: r.id,
+                  }),
+                )),
           })),
           author: { name: me!.name, email: me!.email },
         };

@@ -215,6 +215,18 @@ async function signal(
               : {}),
           },
         });
+        // 一次修复的最长时间（全局 AI，06 §5.4）：到点还在做就停下交给人（ai-node-service.ts）
+        const minutes = (
+          (flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey)?.config?.limits as
+            { timeout_minutes?: number } | undefined
+        )?.timeout_minutes;
+        if (kind === AI_TASK_STEP && minutes)
+          await enqueueWork(tx, ctx, {
+            kind: AI_TASK_STEP,
+            singletonKey: `ai_task_timeout:${nodeRunId}`,
+            payload: { flow_instance_id: flowInstanceId, node_run_id: nodeRunId, limit: 'timeout' },
+            runAfter: new Date(Date.now() + minutes * 60_000),
+          });
         break;
       }
       case 'close_node': {
@@ -228,6 +240,10 @@ async function signal(
             kinds: [BOT_STEP, PLUGIN_STEP, AI_TASK_STEP],
           });
           await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+          await cancelWork(tx, {
+            singletonKey: `ai_task_timeout:${c.nodeRunId}`,
+            queuedOnly: true,
+          });
           // the task doing an AI step stops too, in its owner's name (ai-node-service.ts)
           const stopped = runs.find((r) => r.id === c.nodeRunId);
           const of = (flow.plan as Plan).nodes.find((n) => n.key === stopped?.nodeKey);

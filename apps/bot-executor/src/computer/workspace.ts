@@ -25,12 +25,15 @@ import type {
   FsSearchHit,
   FsWriteParams,
   FsWriteResult,
+  GitPushParams,
   ProcessReadParams,
   ProcessReadResult,
   ProcessSignalParams,
   ProcessStartParams,
   ProcessStartResult,
 } from '@cloudcraft/core-protocol/computer';
+import { COMPUTER_TASK_SCOPE, type ComputerScope } from '@cloudcraft/core-protocol/computer';
+import { PUSH_BRANCH, pushBack } from './push-back.ts';
 import { computerBrowser, type BrowserLimits } from './browser.ts';
 import { BASE_ENV, HOME_SECRETS, KEEP_ENV, seatbeltProfile } from '../sandbox/process.ts';
 
@@ -161,17 +164,39 @@ export function computerWorkspace(o: {
     owned(o.runAs.home);
   }
 
-  /** `rel` inside the root, by where it really is (links followed as far as they exist) */
-  function resolve(rel: string | undefined): string {
-    const abs = path.resolve(root, rel ?? '.');
+  /** where a call works: the root, or a task's own folder in it (AC6-7f), and the folders it reads from */
+  interface Base {
+    dir: string;
+    scoped: boolean;
+    sources: string[];
+  }
+  const whole: Base = { dir: root, scoped: false, sources: [] };
+  function baseOf(params: Record<string, unknown>): Base {
+    const p = params as ComputerScope;
+    if (p.scope === undefined) return whole;
+    if (!COMPUTER_TASK_SCOPE.test(p.scope))
+      throw new ComputerError('bad_request', `${p.scope} is not a task's folder`);
+    const sources = p.sources ?? [];
+    if (!sources.every((x) => typeof x === 'string' && path.isAbsolute(x)))
+      throw new ComputerError('bad_request', 'sources are absolute paths');
+    const dir = path.join(root, p.scope);
+    fs.mkdirSync(dir, { recursive: true });
+    owned(dir);
+    return { dir: fs.realpathSync(dir), scoped: true, sources };
+  }
+
+  /** `rel` inside the base, by where it really is (links followed as far as they exist) */
+  function resolve(rel: string | undefined, b: Base): string {
+    const base = b.dir;
+    const abs = path.resolve(base, rel ?? '.');
     let probe = abs;
     while (!fs.existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
     const real = path.join(fs.realpathSync(probe), path.relative(probe, abs));
-    if (!under(abs, root) || !under(real, root))
+    if (!under(abs, base) || !under(real, base))
       throw new ComputerError('outside_workspace', `${rel} is outside the working folder`);
     return real;
   }
-  const relOf = (abs: string) => path.relative(root, abs) || '.';
+  const relOf = (abs: string, b: Base) => path.relative(b.dir, abs) || '.';
 
   /** the run's environment, its HOME and temp dir in `runDir`, made in `making` (moved there after) */
   function envOf(runDir: string, making: string): Record<string, string> {
@@ -202,10 +227,10 @@ export function computerWorkspace(o: {
     };
   }
 
-  function start(p: ProcessStartParams): ProcessStartResult {
+  function start(p: ProcessStartParams, b: Base): ProcessStartResult {
     const runDir = path.join(runs, keyOf(p.call_id));
     if (fs.existsSync(runDir)) return { started: false };
-    const cwd = resolve(p.cwd);
+    const cwd = resolve(p.cwd, b);
     // made aside and moved into place in one step: the folder is the record, so the same call id never
     // starts a second run, and a folder that is there always has its spec
     const tmp = fs.mkdtempSync(path.join(runs, '.new-'));
@@ -213,10 +238,11 @@ export function computerWorkspace(o: {
     if (o.isolation === 'sandbox') {
       const profile = seatbeltProfile({
         denyRead,
-        shared: [],
-        own: [],
-        writable: [root, runDir],
-        readonly: [],
+        // a task's own folder: the rest of the working folder unread, the code folders read only
+        shared: b.scoped ? [root] : [],
+        own: b.scoped ? [b.dir, ...b.sources] : [],
+        writable: [b.dir, runDir],
+        readonly: b.sources,
         // out only through the egress outlet, under the AI network rules (AC5-4c)
         network: o.egress ? `localhost:${o.egress.port}` : 'none',
       });
@@ -307,8 +333,8 @@ export function computerWorkspace(o: {
     }
   }
 
-  function readFile(p: { path: string }): FsReadResult {
-    const file = resolve(p.path);
+  function readFile(p: { path: string }, b: Base): FsReadResult {
+    const file = resolve(p.path, b);
     if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
     if (!fs.statSync(file).isFile())
       throw new ComputerError('bad_request', `${p.path} is not a file`);
@@ -322,8 +348,8 @@ export function computerWorkspace(o: {
     };
   }
 
-  function list(p: { path?: string }): { entries: FsEntry[] } {
-    const dir = resolve(p.path);
+  function list(p: { path?: string }, b: Base): { entries: FsEntry[] } {
+    const dir = resolve(p.path, b);
     if (!fs.existsSync(dir))
       throw new ComputerError('not_found', `${p.path ?? '.'} does not exist`);
     const entries = fs
@@ -346,7 +372,10 @@ export function computerWorkspace(o: {
     return { entries };
   }
 
-  function search(p: { pattern: string; path?: string; regex?: boolean }): {
+  function search(
+    p: { pattern: string; path?: string; regex?: boolean },
+    b: Base,
+  ): {
     hits: FsSearchHit[];
     more: boolean;
   } {
@@ -376,13 +405,13 @@ export function computerWorkspace(o: {
         const lines = text.split('\n');
         for (let i = 0; i < lines.length; i++)
           if (re.test(lines[i]!)) {
-            hits.push({ path: relOf(full), line: i + 1, text: lines[i]!.slice(0, 300) });
+            hits.push({ path: relOf(full, b), line: i + 1, text: lines[i]!.slice(0, 300) });
             if (hits.length >= limits.searchHits) return false;
           }
       }
       return true;
     };
-    const complete = walk(resolve(p.path));
+    const complete = walk(resolve(p.path, b));
     return { hits, more: !complete };
   }
 
@@ -433,8 +462,8 @@ export function computerWorkspace(o: {
     return result;
   }
 
-  function write(p: FsWriteParams): FsWriteResult {
-    const file = resolve(p.path);
+  function write(p: FsWriteParams, b: Base): FsWriteResult {
+    const file = resolve(p.path, b);
     return recorded(p.call_id, file, Buffer.from(p.content), () => {
       if (p.expected_sha256 === undefined) return;
       const now = fs.existsSync(file) ? sha256(fs.readFileSync(file)) : '';
@@ -443,8 +472,8 @@ export function computerWorkspace(o: {
     });
   }
 
-  function edit(p: FsEditParams): FsWriteResult {
-    const file = resolve(p.path);
+  function edit(p: FsEditParams, b: Base): FsWriteResult {
+    const file = resolve(p.path, b);
     const rec = readJson<CallRecord>(path.join(calls, `${keyOf(p.call_id)}.json`));
     if (rec?.result) return rec.result;
     if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
@@ -476,6 +505,7 @@ export function computerWorkspace(o: {
   return {
     close: () => browser.close(),
     async handle(method, params) {
+      const b = baseOf(params);
       switch (method) {
         case 'browser.open': {
           const p = params as unknown as BrowserOpenParams;
@@ -492,21 +522,30 @@ export function computerWorkspace(o: {
         case 'view.input':
           return browser.input(params as unknown as ViewInput);
         case 'process.start':
-          return start(params as unknown as ProcessStartParams);
+          return start(params as unknown as ProcessStartParams, b);
         case 'process.read':
           return read(params as unknown as ProcessReadParams);
         case 'process.signal':
           return signal(params as unknown as ProcessSignalParams);
         case 'fs.read':
-          return readFile(params as { path: string });
+          return readFile(params as { path: string }, b);
         case 'fs.list':
-          return list(params as { path?: string });
+          return list(params as { path?: string }, b);
         case 'fs.search':
-          return search(params as { pattern: string; path?: string; regex?: boolean });
+          return search(params as { pattern: string; path?: string; regex?: boolean }, b);
         case 'fs.write':
-          return write(params as unknown as FsWriteParams);
+          return write(params as unknown as FsWriteParams, b);
         case 'fs.edit':
-          return edit(params as unknown as FsEditParams);
+          return edit(params as unknown as FsEditParams, b);
+        case 'git.push': {
+          const p = params as unknown as GitPushParams;
+          if (!b.scoped) throw new ComputerError('bad_request', "git.push is for a task's folder");
+          if (!PUSH_BRANCH.test(p.branch) || p.branch.includes('..'))
+            throw new ComputerError('bad_request', `${p.branch} is not a branch name`);
+          if (!b.sources.includes(p.to))
+            throw new ComputerError('bad_request', `${p.to} is not a folder this task reads from`);
+          return once(p.call_id, () => pushBack(resolve(p.from, b), p, o.dir));
+        }
       }
     },
     prune() {

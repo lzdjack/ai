@@ -175,6 +175,17 @@ export async function sessionTask(
   return { kind: s?.kind ?? '', taskId: t?.id ?? null, taskEnvId: t?.envId ?? null };
 }
 
+/** 任务的仓库里成员选的本机代码目录（AC6-7f）：在哪；没有就是空的 */
+export async function taskFolders(tx: Tx, taskId: string): Promise<string[]> {
+  const r = await tx.execute<{ local_path: string }>(sql`
+    select r.local_path from ai_tasks t
+    join repos r on r.id = any(t.repos) and r.workspace_id = t.workspace_id
+    where t.id = ${taskId} and r.source_type = 'local' and r.local_path is not null
+      and r.deleted_at is null
+    order by r.local_path`);
+  return r.rows.map((x) => x.local_path);
+}
+
 export async function setTaskComputer(tx: Tx, taskId: string, envId: string): Promise<void> {
   await tx.update(aiTasks).set({ envId, updatedAt: new Date() }).where(eq(aiTasks.id, taskId));
 }

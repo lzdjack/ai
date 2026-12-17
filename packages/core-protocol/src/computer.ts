@@ -206,6 +206,7 @@ export const COMPUTER_METHODS = [
   'browser.act',
   'view.frame',
   'view.input',
+  'git.push',
 ] as const;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
 
@@ -221,6 +222,38 @@ export const COMPUTER_ERRORS = [
   'no_browser',
 ] as const;
 export type ComputerErrorCode = (typeof COMPUTER_ERRORS)[number];
+
+/**
+ * 成员自己电脑上的任务工作区（AC6-7f，§16.2 D4「本机代码目录的任务」）：命令和文件调用都可以带上这两项。`scope`
+ * 是工作目录下这个任务自己的文件夹，带了就只在它里面读写，进程只能写它、读不到工作目录里别的；`sources` 是任务
+ * 从哪些代码目录检出（绝对路径），进程能读、不能写
+ */
+export interface ComputerScope {
+  scope?: string;
+  sources?: string[];
+}
+/** 任务文件夹的写法：`tasks/` 加任务编号 */
+export const COMPUTER_TASK_SCOPE = /^tasks\/[0-9a-f-]{36}$/;
+
+/**
+ * 把任务文件夹里暂存仓库（`from`，相对任务文件夹）的任务分支推回代码目录（`to`）：执行器在沙箱外做，推之前按
+ * `policy` 查（只推任务分支、只快进、不碰 CI 路径），推了、拒了都回给服务端记账
+ */
+export interface GitPushParams extends ComputerScope {
+  call_id: string;
+  from: string;
+  to: string;
+  branch: string;
+  policy: { branches: string[]; ci_paths: string[] };
+}
+export interface GitPushResult {
+  /** 暂存仓库里没有这条分支：什么都没推 */
+  update: { ref: string; old: string; new: string } | null;
+  refused?: {
+    reason: 'tag' | 'not_task_branch' | 'delete' | 'force' | 'ci_path';
+    paths?: string[];
+  };
+}
 
 /** 起一个进程；`call_id` 相同的再来一次不起第二个，回的还是第一次那个 */
 export interface ProcessStartParams {

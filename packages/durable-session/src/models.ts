@@ -10,6 +10,7 @@ import {
   type Model,
   type Models,
   type ProviderStreams,
+  type ThinkingLevel,
 } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
@@ -29,6 +30,8 @@ export interface ModelRoute {
   model: string;
   baseUrl: string;
   apiKey: string;
+  /** 让模型想多深；不给就按模型自己的默认 */
+  reasoning?: ThinkingLevel;
   /** 这次请求结束（答完、出错、被停）时调用一次 */
   close(): void;
 }
@@ -85,9 +88,16 @@ export const proxiedStreams = (route: () => Promise<ModelRoute>): ProviderStream
         model,
         async () => {
           const r = await route();
-          const real: Model<Api> = { ...model, api: r.api, id: r.model, baseUrl: r.baseUrl };
+          const real: Model<Api> = {
+            ...model,
+            api: r.api,
+            id: r.model,
+            baseUrl: r.baseUrl,
+            ...(r.reasoning ? { reasoning: true } : {}),
+          };
+          const think = r.reasoning ? { reasoning: r.reasoning } : {};
           return ending(
-            PROTOCOLS[r.api]()[call](real, context, { ...options, apiKey: r.apiKey }),
+            PROTOCOLS[r.api]()[call](real, context, { ...options, ...think, apiKey: r.apiKey }),
             () => r.close(),
           );
         },

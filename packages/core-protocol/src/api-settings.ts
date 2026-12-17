@@ -119,13 +119,16 @@ export type MyCapabilities = Static<typeof MyCapabilities>;
 
 export const MODEL_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const;
 
+/**
+ * How far one AI step of a round may go before it stops and is handed to people (06 §5.4). When to stop
+ * and ask is written in the shared prompt; the AI then stops through its own tool with a reason.
+ */
 export const AiLimits = Type.Object(
   {
+    /** minutes since the step started */
     timeout_minutes: Type.Integer({ minimum: 5, maximum: 240 }),
-    max_turns: Type.Integer({ minimum: 10, maximum: 1000 }),
+    /** answers of the model in one step */
     max_requests: Type.Integer({ minimum: 10, maximum: 1000 }),
-    /** tokens of one AI step, in and out; null: no cap */
-    max_tokens: Type.Union([Type.Integer({ minimum: 10_000, maximum: 100_000_000 }), Type.Null()]),
     /** how often a step that could not be run is run again before people are asked (06 §5.8) */
     auto_retry: Type.Integer({ minimum: 0, maximum: 3 }),
     /** the model that takes a second look at deliveries (06 §5.7); left out: the server's, '': none */
@@ -139,39 +142,14 @@ export const AiLimits = Type.Object(
 );
 export type AiLimits = Static<typeof AiLimits>;
 
-/** The engine's own defaults (06 §5.4): what a workspace that changed nothing runs with. */
+/** What a workspace that changed nothing runs with (06 §5.4). */
 export const AI_LIMIT_DEFAULTS: AiLimits = {
   timeout_minutes: 60,
-  max_turns: 150,
   max_requests: 200,
-  max_tokens: null,
   auto_retry: 1,
   score_days: 30,
   task_stuck_minutes: 10,
 };
-
-/**
- * When the Bot stops and asks people. same_error and files are checked by the host; a text is given
- * to the AI, which then stops through its own tool with a reason.
- */
-export const AiStopRule = Type.Union([
-  Type.Object(
-    { kind: Type.Literal('same_error'), count: Type.Integer({ minimum: 2, maximum: 10 }) },
-    closed,
-  ),
-  Type.Object(
-    { kind: Type.Literal('files'), count: Type.Integer({ minimum: 1, maximum: 100 }) },
-    closed,
-  ),
-  Type.Object(
-    { kind: Type.Literal('text'), text: Type.String({ minLength: 2, maxLength: 120 }) },
-    closed,
-  ),
-]);
-export type AiStopRule = Static<typeof AiStopRule>;
-
-/** A workspace that changed nothing: the same call failing three times in a row (06 §5.4). */
-export const AI_STOP_DEFAULTS: AiStopRule[] = [{ kind: 'same_error', count: 3 }];
 
 export const UpdateAiSettingsRequest = Type.Object(
   {
@@ -179,14 +157,7 @@ export const UpdateAiSettingsRequest = Type.Object(
     rev: Type.Integer({ minimum: 0 }),
     prompt: Type.Optional(Type.String({ maxLength: 4000 })),
     browser_repro: Type.Optional(Type.Boolean()),
-    stop_rules: Type.Optional(Type.Array(AiStopRule, { maxItems: 20 })),
-    /** auto_retry may be left out (clients from before it): it stays as it is */
-    limits: Type.Optional(
-      Type.Object(
-        { ...AiLimits.properties, auto_retry: Type.Optional(AiLimits.properties.auto_retry) },
-        closed,
-      ),
-    ),
+    limits: Type.Optional(AiLimits),
   },
   closed,
 );
@@ -243,7 +214,6 @@ export interface AiSettingsView {
   last_try: AiTryResult | null;
   prompt: string;
   browser_repro: boolean;
-  stop_rules: AiStopRule[];
   limits: AiLimits;
   stats: {
     runners_online: number;

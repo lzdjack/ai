@@ -26,7 +26,7 @@ import {
   SUBMIT_ACCEPTANCE_TOOL,
   TASK_STEP_TOOL,
 } from './task-brief.ts';
-import { defineAiTool, type AiTool, type AiToolWho } from './tools.ts';
+import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 开任务、拆子任务：在任务自己的电脑上干活，每次都问人 */
 const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', ask: true };
@@ -229,6 +229,16 @@ const splitTask = (d: WorkToolDeps) =>
       }),
   });
 
+/** 本机代码目录的任务先把改动推回目录（AC6-7f）；被拒了告诉模型为什么，不交 */
+async function handedIn(d: WorkToolDeps, call: AiToolCall, taskId: string) {
+  const refused = (await d.handIn?.run(call, taskId)) ?? [];
+  return refused.length
+    ? {
+        text: `Not handed in: taking your push into the code folder was refused. ${refused.join('; ')}. Fix it, push again, then hand it in again.`,
+      }
+    : null;
+}
+
 /** 工作流 AI 节点的任务交出改动（§16.12 第 4 步）：提交号由系统按 Git 代理的记录取，节点做完、交给机器检查 */
 const requestCheckTool = (d: WorkToolDeps) =>
   defineAiTool({
@@ -270,12 +280,15 @@ const requestCheckTool = (d: WorkToolDeps) =>
     }),
     effect: 'idempotent',
     classify: () => ON_COMPUTER,
+    env: (who) => d.handIn?.env(who) ?? Promise.resolve(null),
     describe: (a) => a.summary,
     run: (a, call) =>
       refusing(async () => {
         const s = await sessionOf(d, call);
         if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
         const taskId = s.taskId;
+        const refused = await handedIn(d, call, taskId);
+        if (refused) return refused;
         const out = await acting(d, call, (tx, ctx) =>
           requestCheck(tx, ctx, taskId, {
             root_cause: a.root_cause,
@@ -307,6 +320,7 @@ const submitAcceptanceTool = (d: WorkToolDeps) =>
     }),
     effect: 'idempotent',
     classify: () => ON_COMPUTER,
+    env: (who) => d.handIn?.env(who) ?? Promise.resolve(null),
     describe: (a) => a.cannot ?? (a.tests ?? []).join(', '),
     run: (a, call) =>
       refusing(async () => {
@@ -315,6 +329,8 @@ const submitAcceptanceTool = (d: WorkToolDeps) =>
         const taskId = s.taskId;
         if (!a.cannot && !(a.tests?.length && a.expected_failure))
           return Refused('task.acceptance_incomplete');
+        const refused = a.cannot ? null : await handedIn(d, call, taskId);
+        if (refused) return refused;
         const out = await acting(d, call, (tx, ctx) =>
           submitAcceptance(
             tx,

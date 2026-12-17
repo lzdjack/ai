@@ -1588,3 +1588,77 @@
   color: #fff;
   background: var(--btn-ok-bg);
 }
+
+/* 定时（AC7a）：每次跑的结果、底下「去主对话」、右栏 */
+.aic-rt-orb {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(135deg, var(--purple), var(--blue));
+}
+.aic-rt-miss {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.aic-rt-empty {
+  padding: 40px 0;
+  text-align: center;
+}
+.aic-rt-bar {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.aic-rt-text {
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.aic-rt-tools {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.aic-rt-kv {
+  padding: 9px 0;
+}
+.aic-rt-kv.is-sep {
+  border-top: 1px solid var(--hair);
+}
+.aic-rt-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+  line-height: 1.6;
+}
+
+/* 早报（AC7b）：三格数字，主对话和定时详情共用 */
+.aic-brief {
+  width: 660px;
+  max-width: 100%;
+  padding: 14px;
+}
+.aic-brief-cell {
+  flex: 1;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.aic-brief-n {
+  font-size: 20px;
+  font-weight: 700;
+}
+.aic-brief-cell.is-blue .aic-brief-n {
+  color: var(--ink-blue);
+}
+.aic-brief-cell.is-green .aic-brief-n {
+  color: var(--ink-green);
+}
+.aic-brief-foot {
+  margin-top: 10px;
+}

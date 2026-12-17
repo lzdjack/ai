@@ -1625,11 +1625,125 @@ def m_result_home():
     return phone(inner)
 
 
+
+# ---------- AI 同事 · 定时（AC7a）：建定时的确认卡、定时详情 ----------
+_RT_TOOLS = ("查单", "查轮次和审核", "查发布", "查收单情况")
+
+
+def _rt_chips():
+    return '<div class="row g6" style="flex-wrap:wrap;row-gap:6px">' + "".join(f'<span class="tg tg-n">{t}</span>' for t in _RT_TOOLS) + '</div>'
+
+
+def _rt_kv(k, v):
+    return f'<div class="row g8 f13" style="margin-top:7px;align-items:flex-start;line-height:1.5"><span class="t3" style="width:58px;flex:none">{k}</span><div class="grow">{v}</div></div>'
+
+
+def m_routine_card():
+    card = _mcard("clock", "var(--btn-pri-bg)", "建定时：每天 09:00 早报", "24 小时内有效",
+                  _rt_kv("什么时候", "工作日 09:00 · 第一次明天 09:00")
+                  + _rt_kv("做什么", "汇总新进的单、等我审核的、昨晚修好的；卡住的单单独说")
+                  + _rt_kv("能用工具", _rt_chips())
+                  + _rt_kv("按谁权限", "你的 · 每次跑前重新核对")
+                  + f'<div class="row g6 f12 t3" style="margin-top:9px;padding:8px 10px;border-radius:10px;background:var(--fill);line-height:1.5">{I("lock",12)}建好以后只用这 4 样，要换得重新建</div>',
+                  _mbtns(("取消", _SEC), ("建定时", _PRI)))
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+</div>
+{_feed(112, 104, f"""
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">每天 9 点给我发早报</span><span class="f11 t3">14:01</span></div>
+  {_ailine("AI 同事 · 14:02")}
+  <div style="font-size:14.5px;line-height:1.6">早报只需要查东西，我只用下面 4 样工具，周末不发。</div>
+  {card}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
+def m_routine():
+    sep = lambda t: f'<div class="row g8 f12 t3"><span style="flex:1;height:1px;background:var(--hair)"></span>{t}<span style="flex:1;height:1px;background:var(--hair)"></span></div>'
+    cell = lambda n, t: f'<div class="col grow" style="gap:1px;padding:8px 10px;border-radius:10px;background:var(--fill)"><span style="font-size:18px;font-weight:700">{n}</span><span class="f11 t3">{t}</span></div>'
+    brief = lambda a, b, c, note: f'''<div class="dcard" style="margin:0;padding:12px 14px"><div class="row g8" style="margin-bottom:8px"><span class="grow" style="font-size:14.5px;font-weight:700">早报</span><span class="f11 t3">只用定下的 4 样工具</span></div>
+    <div class="row g6">{cell(a, "新进")}{cell(b, "等你审核")}{cell(c, "昨晚修好")}</div><div class="f13 t2" style="margin-top:8px;line-height:1.5">{note}</div></div>'''
+    inner = f'''{nav("话题和任务", "定时", "")}
+<div class="pad" style="padding-top:2px">
+  <div class="row g8"><span class="grow ell" style="font-size:18px;font-weight:700">每天 09:00 早报</span><span class="tg tg-g">开着</span></div>
+  <div class="f12 t3" style="margin-top:4px">工作日 09:00 · 下次明天 09:00</div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass">暂停</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">删除</span><span class="grow"></span><span class="chip" style="background:var(--fill)">{I("lock",13)}能用 4 样工具</span></div>
+</div>
+{_feed(206, 120, f"""
+  {sep("昨天 09:00")}
+  {brief(5, 2, 1, "TK-20833 两轮没过检查，停在需要协助。")}
+  {_mdone("clock", "var(--text-3)", "已过期", "Jira 评论 · TK-20790", "30 分钟没人点，没做")}
+  {sep("今天 09:00")}
+  {brief(3, 1, 2, "分诊没把握的 1 张在收单里等人认领。")}""")}
+<div class="pad" style="position:absolute;left:0;right:0;bottom:40px"><div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("bell",13)}跑完通知你，免打扰时段不推；连续 5 次没看自动暂停。要改回主对话说</div></div>'''
+    return phone(inner)
+
+
+# ---------- AI 同事 · 记忆与规则（AC7c）：从「话题和任务」最下面一行进来 ----------
+def _mem_row(text, meta, right=None):
+    r = right or f'<span class="f12 t3" style="flex:none">{I("more",16)}</span>'
+    return (f'<div class="row g10" style="padding:11px 0;border-top:1px solid var(--hair);align-items:flex-start">'
+            f'<div class="col grow" style="gap:3px;min-width:0"><span style="font-size:14.5px;line-height:1.5">{text}</span><span class="f12 t3">{meta}</span></div>{r}</div>')
+
+
+def _mem_sec(title, sub, body, n):
+    return (f'<div class="dcard" style="margin:0;padding:13px 14px"><div class="row g8"><span style="font-size:15px;font-weight:700">{title}</span><span class="tg tg-n">{n}</span></div>'
+            f'<div class="f12 t3" style="margin:3px 0 4px;line-height:1.5">{sub}</div>{body}</div>')
+
+
+def _mem_add(t):
+    return f'<div class="row g8 f13 t3" style="margin-top:8px;height:44px;padding:0 12px;border-radius:12px;background:var(--fill)">{I("plus",15)}{t}</div>'
+
+
+def _mem_list(top, body):
+    """从上往下排的列表（不是对话流），底部羽化表示还能往下滚"""
+    return f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:40px;display:flex;flex-direction:column;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 28px);mask-image:linear-gradient(0deg,transparent 0,#000 28px)">{body}</div>'
+
+
+def m_memory():
+    pend = (f'<div class="dcard" style="margin:0;padding:13px 14px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
+            f'<div class="row g8"><span style="font-size:15px;font-weight:700">待你确认</span><span class="tg tg-o">1</span></div>'
+            f'<div class="f12 t3" style="margin:3px 0 8px;line-height:1.5">记这条的那一轮读过工单原文，你确认了才会用</div>'
+            f'<div style="font-size:14.5px;line-height:1.5">审批中心的测试环境每周三 20:00 重置数据，复测要避开</div>'
+            f'<div class="f12 t3" style="margin-top:3px">AI 在「点击分组后界面卡住」里记下 · 今天 10:12</div>'
+            f'{_mbtns(("不对，删掉", _SEC), ("对，记下", _PRI))}</div>')
+    rules = _mem_sec("记住的要求", "你亲口说过、点过「记住」的话，每次回答都带上",
+                     _mem_row("「改动超过 3 个文件先问我」", "所有对话 · 一直有效")
+                     + _mem_row("「这周先别动支付模块」", "所有对话 · 12 月 20 日前")
+                     + _mem_row("「回答用中文，代码注释用英文」", "只在「下周发布节奏」· 一直有效"), 3)
+    inner = f'''{nav("话题和任务", "记忆与规则", "")}
+{_mem_list(100, f"""
+  <div class="f12 t3" style="line-height:1.5;padding:0 2px">AI 同事回答时会带上这些 · 你的只有你看得到</div>
+  {pend}
+  {rules}""")}'''
+    return phone(inner)
+
+
+def m_memory_more():
+    mem = _mem_sec("记忆", "带上最近 20 条；改过的算你写的",
+                   _mem_row("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
+                   + _mem_row("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
+                   + _mem_add("写一条"), 2)
+    team = _mem_sec("团队知识", "每个人的 AI 同事都会带上；成员提，管理员批准才生效",
+                    _mem_row("正式环境发布窗口是工作日 10:00–17:00", "管理员批准 · 11 月 28 日")
+                    + _mem_row("老接口 /v1/flow 下个月下线，新代码用 /v2/flow", "李娜提的 · 待管理员批准",
+                               '<span class="tg tg-o" style="flex:none">待批准</span>')
+                    + _mem_add("提一条团队知识"), 2)
+    inner = f'''{nav("话题和任务", "记忆与规则", "")}
+{_mem_list(100, f"""
+  {mem}
+  {team}
+  <div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("lock",13)}改代码的任务和定时不带记忆；批准团队知识要在电脑上</div>""")}'''
+    return phone(inner)
+
+
 BOARDS = {
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
+    "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
+    "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),

@@ -5,6 +5,7 @@
 // Q1: the ops watch (health numbers past their thresholds go to workspace admins); P10c: the summary
 // of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest;
 // M2v-5: external plugin markets read again once a day; M3o: verified mail domains checked again.
+// AC7a: AI routines fired on time and their runs watched until they end.
 // M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up;
 // M2b-3: the plugin steps of flows, and plugin calls whose process went down, in the same pool.
 // Dispatch, collection and the other system tasks join this loop with their own steps.
@@ -22,6 +23,7 @@ import { startAiNodes } from './service/ai-node-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
+import { runRoutines, type RoutineSettings } from './service/ai-routine-service.ts';
 import { runPhonePushes } from './service/device-service.ts';
 import { pushChannels, type PushSettings } from './service/push-channels.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
@@ -72,6 +74,10 @@ export function startSysLoop(
     domains?: { dnsServers?: string[]; everyHours: number };
     /** how often cc-sys looks for workspaces due for that check */
     domainIntervalMs?: number;
+    /** AI routines (06 §16.2 D13): fired on time, their results watched; without it none run */
+    routines?: RoutineSettings;
+    /** how often cc-sys looks for routines due and runs that ended */
+    routineIntervalMs?: number;
     onError?: (e: unknown) => void;
   },
 ): SysLoop {
@@ -206,6 +212,16 @@ export function startSysLoop(
         });
       }, o.domainIntervalMs ?? 60_000)
     : null;
+  // AI routines (06 §16.2 D13): due ones write to their session; ended runs are noted and told
+  let routining: Promise<unknown> = Promise.resolve();
+  const { routines } = o;
+  const routine = routines
+    ? setInterval(() => {
+        routining = routining.then(() =>
+          runRoutines(db, routines, owner).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, o.routineIntervalMs ?? 2_000)
+    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -288,12 +304,14 @@ export function startSysLoop(
       if (purge) clearInterval(purge);
       if (recheck) clearInterval(recheck);
       if (sync) clearInterval(sync);
+      if (routine) clearInterval(routine);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
       await purging;
       await syncing;
       await rechecking;
+      await routining;
       await handing;
       await Promise.all(handling);
       await running;

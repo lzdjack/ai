@@ -2,11 +2,14 @@
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
   AiApprovalCard,
+  AiBriefing,
   AiConstraint,
   AiSessionGuard,
   AiSettledCard,
   AiItem,
   AiRef,
+  AiRoutine,
+  AiRoutineDetail,
   AiSessionSummary,
   AiTaskSummary,
   TicketSummary,
@@ -85,6 +88,15 @@ import {
   useAiTask,
 } from './ai-task.tsx';
 import { TaskResultCard } from './ai-result.tsx';
+import {
+  AiBriefingCard,
+  AiRoutineMain,
+  AiRoutineRail,
+  routineSub,
+  routineWhen,
+  useAiBriefings,
+  useAiRoutines,
+} from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -133,6 +145,8 @@ export function AiSessionsColumn(p: {
   /** 还什么都没有：只有主对话，下面留出位置 */
   first: boolean;
   workItemOf: (s: AiSessionSummary) => string | null;
+  /** 定时（AC7a）：选中的是它的会话 */
+  routines?: AiRoutine[];
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
@@ -144,6 +158,9 @@ export function AiSessionsColumn(p: {
     !q.trim() || (s.title ?? '').toLowerCase().includes(q.trim().toLowerCase());
   const topics = all.filter((s) => s.kind === 'topic' && hit(s));
   const tasks = all.filter((s) => s.kind === 'task' && hit(s));
+  const routines = (p.routines ?? []).filter(
+    (r) => !q.trim() || r.title.toLowerCase().includes(q.trim().toLowerCase()),
+  );
   return (
     <section className="glass panel col aic-left">
       <div className="row aic-left-hd">
@@ -224,7 +241,22 @@ export function AiSessionsColumn(p: {
                 onClick={() => p.onSelect(s.id)}
               />
             ))}
-            {q.trim() && !topics.length && !tasks.length ? (
+            {routines.length ? <div className="aic-gh">{t('aic.group.routines')}</div> : null}
+            {routines.map((r) => (
+              <SessionRow
+                key={r.id}
+                on={p.selected === r.session_id}
+                lead={
+                  <span className="aic-ic">
+                    <ClockIcon />
+                  </span>
+                }
+                title={r.title}
+                sub={`${routineWhen(r, t)} · ${routineSub(r, t)}`}
+                onClick={() => p.onSelect(r.session_id)}
+              />
+            ))}
+            {q.trim() && !topics.length && !tasks.length && !routines.length ? (
               <div className="f12 t3 aic-ph-note">{t('aic.search_none', { q: q.trim() })}</div>
             ) : null}
           </>
@@ -338,6 +370,10 @@ export interface AiConversationProps {
   onDecided?: () => void;
   /** 答过、过期、作废的卡：按时间插在对话里，收成一行 */
   settled?: AiSettledCard[];
+  /** 只在主对话：早报卡，按时间插在对话里 */
+  briefings?: AiBriefing[];
+  /** 早报卡上「看工单 ›」 */
+  onTickets?: () => void;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
 }
@@ -380,12 +416,18 @@ export function AiConversation(p: AiConversationProps) {
   };
 
   const flow: ReactNode[] = [];
-  const later = [...(p.settled ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+  const later: { at: string; node: () => ReactNode }[] = [
+    ...(p.settled ?? []).map((c) => ({
+      at: c.at,
+      node: () => <AiSettledRow key={`s${c.id}`} c={c} />,
+    })),
+    ...(p.briefings ?? []).map((b) => ({
+      at: b.planned_at,
+      node: () => <AiBriefingCard key={`b${b.id}`} b={b} onTickets={p.onTickets} />,
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
   const settledUntil = (at: string | null) => {
-    while (later.length && (at === null || later[0]!.at <= at)) {
-      const c = later.shift()!;
-      flow.push(<AiSettledRow key={`s${c.id}`} c={c} />);
-    }
+    while (later.length && (at === null || later[0]!.at <= at)) flow.push(later.shift()!.node());
   };
   const task = p.head.kind === 'task' ? p.head.task : null;
   // 任务里连在一起的工具调用收成一块（看了几个文件、改了几个文件、跑了几条命令）；报步骤的不单列，看步骤条
@@ -1071,19 +1113,41 @@ export function AiColleaguePage(p: {
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
   onBlocked?: () => void;
+  /** 早报卡上「看工单 ›」：回到工单列表 */
+  onTickets?: () => void;
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
 }) {
   const t = useT();
   const list = useAiSessions(p.calls);
   const [picked, setPicked] = useState<string | null>(p.open ?? null);
+  const main = list.items?.find((s) => s.kind === 'main') ?? null;
+  const { reload } = list;
+  // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
+  const rt = useAiRoutines(p.calls, list.items);
+  const briefings = useAiBriefings(p.calls, rt.items);
   useEffect(() => {
     if (p.open) setPicked(p.open);
   }, [p.open]);
-  const main = list.items?.find((s) => s.kind === 'main') ?? null;
-  const id = picked ?? main?.id ?? null;
-  const { reload } = list;
+  // 通知点进来带的是定时的编号：打开它的会话
+  const id = rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null;
   const model = useAiSession(p.calls, p.live, id, reload);
+  const routine = rt.items.find((r) => r.session_id === id) ?? null;
+  const [routineDetail, setRoutineDetail] = useState<AiRoutineDetail | null>(null);
+  const routineKey = `${routine?.id}:${routine?.status}:${routine?.last_run?.outcome}:${model.detail?.items.length}`;
+  useEffect(() => {
+    if (!routine) return;
+    let live = true;
+    p.calls.routine(routine.id).then(
+      (r) => live && setRoutineDetail(r),
+      () => {},
+    );
+    // 打开看了：没人看的次数清零
+    if (routine.unseen_runs) void p.calls.routineSeen(routine.id).then(rt.reload, () => {});
+    return () => {
+      live = false;
+    };
+  }, [p.calls, routineKey]);
   const summary = list.items?.find((s) => s.id === id) ?? model.detail?.session ?? null;
   const byId = useMemo(() => new Map(p.tickets.map((x) => [x.id, x])), [p.tickets]);
   const workItemOf = useCallback(
@@ -1130,6 +1194,7 @@ export function AiColleaguePage(p: {
   const first =
     !!list.items &&
     list.items.length === 1 &&
+    !rt.items.length &&
     !!model.detail &&
     model.detail.session.kind === 'main' &&
     !model.detail.items.length &&
@@ -1183,10 +1248,33 @@ export function AiColleaguePage(p: {
         selected={id}
         first={first}
         workItemOf={workItemOf}
+        routines={rt.items}
         onSelect={setPicked}
         onNew={() => void newTopic()}
       />
-      {first ? (
+      {routine ? (
+        <>
+          <AiRoutineMain
+            key={routine.id}
+            routine={routine}
+            detail={routineDetail?.id === routine.id ? routineDetail : null}
+            model={model}
+            onStatus={async (status) => {
+              await p.calls.setRoutine(routine.id, status);
+              await rt.reload();
+            }}
+            onDelete={async () => {
+              await p.calls.deleteRoutine(routine.id);
+              setPicked(null);
+              await rt.reload();
+            }}
+            onMain={() => setPicked(null)}
+          />
+          <aside className="glass panel col g12 wb-rail aic-rail">
+            <AiRoutineRail routine={routine} />
+          </aside>
+        </>
+      ) : first ? (
         <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)} />
       ) : (
         <AiConversation
@@ -1210,6 +1298,8 @@ export function AiColleaguePage(p: {
             p.onChanged();
           }}
           settled={g?.settled}
+          briefings={head.kind === 'main' ? briefings : undefined}
+          onTickets={p.onTickets}
           result={
             head.kind === 'task' && task?.result ? (
               <TaskResultCard
@@ -1221,7 +1311,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {first ? null : (
+      {first || routine ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'task' ? (
             task ? (

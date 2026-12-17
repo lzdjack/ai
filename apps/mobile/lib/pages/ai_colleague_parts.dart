@@ -16,6 +16,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui/tab_bar.dart' show ccAiTones;
+import 'ai_routine_page.dart' show AicBriefingCard;
 
 const _white = Color(0xFFFFFFFF);
 
@@ -841,15 +842,20 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     );
     final say = TextStyle(fontSize: 14.5, color: c.text, height: 1.6);
     // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
-    final later = [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled]
-      ..sort((a, b) => a.at.compareTo(b.at));
+    // and in the main conversation the briefings (AC7b), each where it was planned
+    final later = <(DateTime, Widget)>[
+      for (final x in [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled])
+        (DateTime.parse(x.at), AicSettledRow(x, key: ValueKey('s${x.id}'))),
+      if (widget.hello)
+        for (final b in ref.watch(aiBriefingsProvider).value ?? const <AiBriefing>[])
+          (b.plannedAt, AicBriefingCard(b, key: ValueKey('b${b.id}'))),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
     List<Widget> settledUntil(String? at, {bool all = false}) {
       if (at == null && !all) return const [];
       final until = at == null ? null : DateTime.parse(at);
       final out = <Widget>[];
-      while (later.isNotEmpty && (until == null || !DateTime.parse(later.first.at).isAfter(until))) {
-        final x = later.removeAt(0);
-        out.add(AicSettledRow(x, key: ValueKey('s${x.id}')));
+      while (later.isNotEmpty && (until == null || !later.first.$1.isAfter(until))) {
+        out.add(later.removeAt(0).$2);
       }
       return out;
     }

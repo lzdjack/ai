@@ -1166,7 +1166,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-设置-全局AI",
                 [("info", "「去插件市场 ›」 → 引擎插件", "g_market"), ("info", "「统一在设置→连接器管理 ›」", "g_set_conn")],
                 pins=[
-                    pin(57.5, 10.2, 18.2, 3.1, "g_ai", "问 AI「连续受阻几次会找人？」", "info"),
+                    pin(57.5, 10.2, 18.2, 3.1, "g_ai", "问 AI「一次修复最长多久？」", "info"),
                     pin(69.7, 41.3, 4.9, 2.1, "g_market", "去插件市场 ›", "warn"),
                     pin(62.5, 48.5, 12.0, 2.1, "g_set_conn", "统一在设置→连接器管理 ›", "info"),
                 ] + _pc_set_nav_pins("ai") + _pc_dock_pins("set"),

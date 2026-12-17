@@ -13,6 +13,15 @@ export interface WorkToolDeps {
   vault: Vault;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
+  /**
+   * 任务交出改动前把本机代码目录的任务推回目录（AC6-7f，`computerLink`）；回被拒的原因。没有就不推（没有成员
+   * 电脑的部署）
+   */
+  handIn?: {
+    /** 交出改动的工具用哪台电脑：只有本机代码目录的任务有（出口认领记下它，网关才下发） */
+    env(who: AiToolWho): Promise<string | null>;
+    run(call: AiToolCall, taskId: string): Promise<string[]>;
+  };
 }
 
 /** 团队同事的会话没有主人：这些工具只替人办 */

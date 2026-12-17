@@ -722,3 +722,37 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
   }
   return out;
 }
+
+/// The caller's routines (AC7a, ai-routine.tsx useAiRoutines).
+final aiRoutinesProvider = FutureProvider.autoDispose<List<AiRoutine>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiRoutines(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// One routine's runs, newest last; what each run said is in its session.
+final aiRoutineProvider = FutureProvider.autoDispose.family<AiRoutineDetail, String>((ref, id) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  try {
+    return await ref.read(apiProvider).ai.getWorkspacesAiRoutinesById(ws: ws, id: id);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// The briefing cards in the main conversation (AC7b, ai-routine.tsx useAiBriefings): read again when the routines are.
+final aiBriefingsProvider = FutureProvider.autoDispose<List<AiBriefing>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiRoutinesProvider);
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiBriefings(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
