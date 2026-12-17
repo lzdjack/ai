@@ -5,7 +5,9 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type Db } from '../src/db/client.ts';
+import { loadConfig } from '@cloudcraft/config';
 import { computerFor, useComputer, type ServerComputers } from '../src/service/computer-service.ts';
+import { computerSettings } from '../src/service/settings.ts';
 import {
   ENV_CONTROLLER_DEFAULTS,
   startEnvController,
@@ -21,7 +23,7 @@ let t: TestDb;
 let db: Db;
 let su: pg.Client;
 let controller: EnvController;
-const servers: ServerComputers = { provider: 'docker', isolation: 'container' };
+const servers: ServerComputers = { provider: 'docker', isolation: 'container', onlyFor: null };
 const calls: string[] = [];
 const provider: EnvProvider = {
   name: 'docker',
@@ -117,6 +119,39 @@ describe('服务端电脑', () => {
     const s = await seedSpace(db, 'server-computer-none');
     const session = await newAiSession(db, s);
     expect(await computerFor(db, { ...s, sessionId: session.sessionId }, null)).toBeNull();
+  });
+
+  it('托管时电脑不是 microVM，服务端电脑只给内部试点的空间；microVM 和自部署不限', async () => {
+    const servers = (env: Record<string, string>) =>
+      computerSettings(loadConfig({ ...process.env, CC_COMPUTER_PROVIDER: 'docker', ...env })).tools
+        .servers!;
+    const pilot = { CC_COMPUTER_PILOT_WORKSPACES: 'server-computer-pilot, other' };
+    const gated = servers({
+      CC_DEPLOY_MODE: 'saas',
+      CC_COMPUTER_DOCKER_RUNTIME: 'runsc',
+      ...pilot,
+    });
+    expect(gated).toMatchObject({ isolation: 'gvisor' });
+    expect([...gated.onlyFor!]).toEqual(['server-computer-pilot', 'other']);
+    expect(
+      servers({ CC_DEPLOY_MODE: 'saas', CC_COMPUTER_DOCKER_RUNTIME: 'kata', ...pilot }),
+    ).toMatchObject({
+      isolation: 'microvm',
+      onlyFor: null,
+    });
+    expect(
+      servers({ CC_DEPLOY_MODE: 'self_hosted', CC_COMPUTER_DOCKER_RUNTIME: 'runc' }).onlyFor,
+    ).toBeNull();
+    // 试点空间照常有个人电脑；别的空间只能用成员自己的电脑，没有就没有电脑
+    for (const [slug, has] of [
+      ['server-computer-pilot', true],
+      ['server-computer-outside', false],
+    ] as const) {
+      const s = await seedSpace(db, slug);
+      const session = await newAiSession(db, s);
+      const c = await computerFor(db, { ...s, sessionId: session.sessionId }, gated);
+      expect(c?.server ?? false).toBe(has);
+    }
   });
 
   it('超出槽位的排队，空出来按先后补上；不再来问的不排了', async () => {

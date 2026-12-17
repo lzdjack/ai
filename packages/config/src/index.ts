@@ -133,9 +133,14 @@ export const ConfigSchema = Type.Object({
     [Type.Literal('docker'), Type.Literal('k8s'), Type.Literal('none')],
     { default: 'docker' },
   ),
-  CC_COMPUTER_DOCKER_RUNTIME: Type.Union([Type.Literal('runsc'), Type.Literal('runc')], {
-    default: 'runsc',
-  }),
+  // kata：每台电脑一个 microVM（要 KVM，Docker 里登记名叫 kata 的运行时，见 docs/07 §4.8），托管对外开放必须用它
+  CC_COMPUTER_DOCKER_RUNTIME: Type.Union(
+    [Type.Literal('runsc'), Type.Literal('kata'), Type.Literal('runc')],
+    { default: 'runsc' },
+  ),
+  // 托管（CC_DEPLOY_MODE=saas）时电脑不是 microVM，服务端电脑只给这几个空间用（空间的短名，逗号分开，内部试点）；
+  // 别的空间只能用成员自己的电脑（06 §16.14「托管对外开放前必须 microVM」）。自部署不看它
+  CC_COMPUTER_PILOT_WORKSPACES: Type.String({ default: '' }),
   // 电脑跑在 K8s 上（客户自部署在 K8s，AC5-3）：哪个命名空间、kubeconfig 的哪个上下文（不填：集群里用 Pod 自己的
   // 身份，否则用当前上下文）、哪个运行时（默认 gVisor；kata 要 KVM 节点；runc 只给本机开发）和它的 RuntimeClass 名字
   // （不填和运行时同名）、电脑镜像（不填用本机 Docker 现建的代码沙箱镜像，只在本机开发时）、每台的盘多大、用哪种存储

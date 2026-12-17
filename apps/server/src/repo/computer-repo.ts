@@ -3,7 +3,7 @@
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ComputerIsolation, ComputerState } from '@cloudcraft/core-protocol';
 import type { Tx } from '../db/client.ts';
-import { aiEnvironments, aiSessions, aiTasks } from '../db/schema/index.ts';
+import { aiEnvironments, aiSessions, aiTasks, workspaces } from '../db/schema/index.ts';
 
 export type ComputerRow = typeof aiEnvironments.$inferSelect;
 
@@ -243,4 +243,13 @@ export async function takeoverOf(
     order by created_at limit 1`);
   const row = r.rows[0];
   return row ? { userId: row.holder_id, since: new Date(row.created_at) } : null;
+}
+
+/** 空间的短名：托管时只给内部试点的空间开服务端电脑，按短名对（CC_COMPUTER_PILOT_WORKSPACES） */
+export async function workspaceSlug(tx: Tx, ws: string): Promise<string> {
+  const [r] = await tx
+    .select({ slug: workspaces.slug })
+    .from(workspaces)
+    .where(eq(workspaces.id, ws));
+  return r?.slug ?? '';
 }
