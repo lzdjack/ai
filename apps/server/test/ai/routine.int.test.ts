@@ -1,6 +1,6 @@
 // AI 同事的定时（docs/06 §16.2 D13，AC7a）：在主对话里确认一张卡建定时（每次都要本人点，不给「以后都允许」）；
 // 到点 cc-sys 往定时自己的会话写一条输入，只能用建的时候冻结的工具；跑完通知本人，连续没人看自动暂停；
-// 主人不在空间了就停；别人看不到。工作进程是正式代码，模型是假的。
+// 主人不在空间了就停；别人看不到。早报（AC7b）另数三格数字、记下 AI 那句，主对话里出早报卡。工作进程是正式代码，模型是假的。
 import os from 'node:os';
 import type { AiCommand } from '@cloudcraft/core-protocol';
 import pg from 'pg';
@@ -21,6 +21,7 @@ import {
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import {
+  listBriefings,
   listRoutines,
   nextRun,
   readRoutine,
@@ -165,6 +166,7 @@ describe('AI 同事的定时', () => {
               kind: 'daily',
               time: '09:00',
               tools: ['find_tickets'],
+              briefing: true,
             },
           },
         ],
@@ -193,6 +195,7 @@ describe('AI 同事的定时', () => {
       expect.arrayContaining([
         { label: '什么时候', value: '每天 09:00' },
         { label: '能用的工具', value: '查单' },
+        { label: '早报', value: expect.stringContaining('早报卡') },
       ]),
     );
     expect(await listRoutines(db, A)).toMatchObject({ items: [] });
@@ -203,6 +206,7 @@ describe('AI 同事的定时', () => {
       status: 'active',
       tools: ['find_tickets'],
       unseen_runs: 0,
+      briefing: true,
     });
     expect(new Date(r.next_at!).getTime()).toBeGreaterThan(Date.now());
     // 定时的会话不在话题列表里；别人看不到这个定时
@@ -217,7 +221,21 @@ describe('AI 同事的定时', () => {
       const d = await readRoutine(db, A, r.id);
       return d.runs[0]?.outcome && d;
     });
-    expect(run1.runs).toMatchObject([{ outcome: 'done', reason: null }]);
+    expect(run1.runs).toMatchObject([
+      { outcome: 'done', reason: null, counts: { new_tickets: 0, to_review: 0, fixed: 0 } },
+    ]);
+    // 早报卡：数字是系统数的，下面是 AI 这次最后那句；只有本人看得到
+    expect((await listBriefings(db, A)).items).toMatchObject([
+      {
+        routine_id: r.id,
+        title: '早报',
+        outcome: 'done',
+        counts: { new_tickets: 0, to_review: 0, fixed: 0 },
+        note: 'Morning brief: nothing waits for you.',
+      },
+    ]);
+    expect((await listBriefings(db, O)).items).toEqual([]);
+    expect(lastAsked()).toContain('This is a briefing');
     expect(run1.unseen_runs).toBe(1);
     expect(new Date(run1.next_at!).getTime()).toBeGreaterThan(Date.now());
     const items = (await readAiSession(db, A, r.session_id, {})).items;

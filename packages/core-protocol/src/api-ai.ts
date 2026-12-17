@@ -386,12 +386,25 @@ export type AiRoutineRule = Static<typeof AiRoutineRule>;
 
 /** 一次跑的结果：跑完、没跑成、没跑（主人离开）；还在跑的为空 */
 export const AiRoutineRunOutcome = Nullable(Type.Enum([...AI_ROUTINE_OUTCOMES]));
+/** 早报的三格数字：到点时按主人的权限数，不是 AI 报的 */
+export const AiBriefingCounts = Type.Object({
+  /** 上次早报（第一次是前 24 小时）以来新进的单 */
+  new_tickets: Type.Integer(),
+  /** 现在等你审核的：你负责的单在审核，或合入审核、复测等着你 */
+  to_review: Type.Integer(),
+  /** 上次早报以来审核通过的 */
+  fixed: Type.Integer(),
+});
+export type AiBriefingCounts = Static<typeof AiBriefingCounts>;
+
 /** 一次跑：计划的时间和结果 */
 export const AiRoutineRun = Type.Object({
   planned_at: Type.String({ format: 'date-time' }),
   outcome: AiRoutineRunOutcome,
   /** 没跑成、没跑的原因（回合结束的原因或 owner_left）；列表里的最近一次不带 */
   reason: Type.Optional(Nullable(Type.String())),
+  /** 早报：这次数的三格 */
+  counts: Type.Optional(Nullable(AiBriefingCounts)),
 });
 export type AiRoutineRun = Static<typeof AiRoutineRun>;
 
@@ -410,6 +423,8 @@ export const AiRoutine = Type.Object({
   unseen_runs: Type.Integer(),
   /** 每次跑的结果在这个会话里 */
   session_id: uuid,
+  /** 早报：每次另数三格数字，主对话里出早报卡 */
+  briefing: Type.Boolean(),
   created_at: Type.String({ format: 'date-time' }),
   last_run: Nullable(AiRoutineRun),
 });
@@ -423,6 +438,24 @@ export const AiRoutineDetail = Type.Object({
   runs: Type.Array(AiRoutineRun),
 });
 export type AiRoutineDetail = Static<typeof AiRoutineDetail>;
+
+/** 主对话里的早报卡：按时间插在对话里，只给人看，不进模型的上下文 */
+export const AiBriefing = Type.Object({
+  /** 这一次触发 */
+  id: uuid,
+  routine_id: uuid,
+  title: Type.String(),
+  planned_at: Type.String({ format: 'date-time' }),
+  /** 定时上记的时区：卡上的「今天 09:00」按它写，和定时详情一致 */
+  timezone: Type.String(),
+  counts: AiBriefingCounts,
+  /** AI 同事这次最后说的那句；还在跑、没跑成的为空 */
+  note: Nullable(Type.String()),
+  outcome: AiRoutineRunOutcome,
+});
+export type AiBriefing = Static<typeof AiBriefing>;
+export const AiBriefingList = Type.Object({ items: Type.Array(AiBriefing) });
+export type AiBriefingList = Static<typeof AiBriefingList>;
 
 /** 暂停、继续；改几点跑、做什么回主对话说（重新建） */
 export const UpdateAiRoutineRequest = Type.Object({ status: Type.Enum([...AI_SCHEDULE_STATUSES]) });

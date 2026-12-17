@@ -6683,5 +6683,16 @@
   "aic.routine.notify_foot": "720ab04ccff3",
   "aic.routine.zone": "ee1c3450b386",
   "m.aic.routine.tools_n": "caeaac82c499",
-  "m.aic.routine.note": "68027b2539c7"
+  "m.aic.routine.note": "68027b2539c7",
+  "ai.routine.field.briefing": "7e703202dc0b",
+  "ai.routine.briefing_note": "b371d4da60e3",
+  "aic.brief.divider": "0adadc6f4f6c",
+  "aic.brief.hello": "18b99b9e63ae",
+  "aic.brief.new": "481b5df60f79",
+  "aic.brief.review": "2310d3640500",
+  "aic.brief.fixed": "74df7b271a14",
+  "aic.brief.open": "d586ea105cd4",
+  "aic.brief.running": "ee64f95d8070",
+  "aic.brief.failed": "86775fc2c065",
+  "aic.brief.counted": "75c0a53d0a05"
 }

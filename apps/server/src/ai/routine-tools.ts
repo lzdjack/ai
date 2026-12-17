@@ -1,7 +1,7 @@
 // 建定时（docs/06 §16.2 D13，AC7a）：AI 在主对话或话题里按本人说的话拟好几点跑、每次做什么、能用哪几样工具，
 // 出一张每次都要本人点的卡（不给「以后都允许」），批了才建。工具只能从查东西的几样里挑，建好就冻结。
 import { AI_ROUTINE_KINDS, AI_ROUTINE_TOOLS } from '@cloudcraft/core-protocol';
-import { arr, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
+import { arr, bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { and, eq, inArray } from 'drizzle-orm';
 import { aiSessions } from '../db/schema/index.ts';
 import { createRoutine, ruleText } from '../service/ai-routine-service.ts';
@@ -17,7 +17,7 @@ const createRoutineTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'create_routine',
     version: '1',
-    description: `Set up a routine: a short background run at fixed times that does one job and leaves the result for the person to read later (e.g. a morning summary of their tickets). Times are in the person's own time zone. kind: weekdays / daily / weekly (with weekday, 0 = Sunday) / hourly (every_hours, starting at time) need time "HH:MM"; once needs at (ISO date-time). tools: only what the job needs, from ${AI_ROUTINE_TOOLS.join(', ')}; the routine can use nothing else, ever. prompt: the job in the person's words. The person confirms a card before it exists; changing a routine means creating a new one.`,
+    description: `Set up a routine: a short background run at fixed times that does one job and leaves the result for the person to read later (e.g. a morning summary of their tickets). Times are in the person's own time zone. kind: weekdays / daily / weekly (with weekday, 0 = Sunday) / hourly (every_hours, starting at time) need time "HH:MM"; once needs at (ISO date-time). tools: only what the job needs, from ${AI_ROUTINE_TOOLS.join(', ')}; the routine can use nothing else, ever. prompt: the job in the person's words. briefing: true for a morning briefing or daily summary of their tickets; the system then counts new tickets, those waiting for their review and those fixed, and shows a briefing card in the main conversation with your answer under it. The person confirms a card before it exists; changing a routine means creating a new one.`,
     parameters: obj({
       title: str({ minLength: 1, maxLength: 40 }),
       prompt: str({ minLength: 1, maxLength: 1000 }),
@@ -27,6 +27,7 @@ const createRoutineTool = (d: WorkToolDeps) =>
       every_hours: opt(int({ minimum: 1, maximum: 12 })),
       at: opt(str({ minLength: 10, maxLength: 40 })),
       tools: arr(oneOf(AI_ROUTINE_TOOLS), { minItems: 1 }),
+      briefing: opt(bool()),
     }),
     effect: 'idempotent',
     // 后台一直跑、以本人身份查东西：每次都本人点，不给「以后都允许」
@@ -40,6 +41,9 @@ const createRoutineTool = (d: WorkToolDeps) =>
       { label: tr('ai.routine.field.prompt'), value: a.prompt },
       { label: tr('ai.routine.field.tools'), value: a.tools.map(label).join(tr('ai.routine.sep')) },
       { label: tr('ai.routine.field.as'), value: tr('ai.routine.as_you') },
+      ...(a.briefing
+        ? [{ label: tr('ai.routine.field.briefing'), value: tr('ai.routine.briefing_note') }]
+        : []),
     ],
     run: (a, call) =>
       refusing(async () => {
@@ -69,6 +73,7 @@ const createRoutineTool = (d: WorkToolDeps) =>
                 at: a.at,
               },
               tools: a.tools,
+              briefing: a.briefing === true,
             },
           );
         });
@@ -77,7 +82,7 @@ const createRoutineTool = (d: WorkToolDeps) =>
             text: 'Not done: routines are set up only in the main conversation or a topic.',
           };
         return {
-          text: `Routine created. First run: ${r.nextAt.toISOString()} (${r.rule.timezone}). Results go to the routine's own page, not this conversation.`,
+          text: `Routine created. First run: ${r.nextAt.toISOString()} (${r.rule.timezone}). Results go to the routine's own page, not this conversation${a.briefing ? '; each briefing also shows as a card in the main conversation' : ''}.`,
         };
       }),
   });

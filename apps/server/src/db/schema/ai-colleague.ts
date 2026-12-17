@@ -838,6 +838,8 @@ export const schedules = workspaceTable(
     nextAt: ts(),
     /** 跑完了还没打开看的次数 */
     unseenRuns: integer().notNull().default(0),
+    /** 早报（AC7b）：到点时系统另算三格数字，主对话里出早报卡 */
+    briefing: boolean().notNull().default(false),
   },
   (t) => [
     enumCheck('schedules_status_check', 'status', AI_SCHEDULE_STATUSES),
@@ -860,6 +862,10 @@ export const scheduleFires = workspaceTable(
     /** 没跑成、没跑的原因：回合结束的原因，或 owner_left */
     reason: text(),
     finishedAt: ts(),
+    /** 早报：到点时按主人的权限数的（AiBriefingCounts）；不是早报的为空 */
+    counts: jsonb(),
+    /** AI 同事这次最后说的那句（跑完才有）；早报卡上显示 */
+    note: text(),
   },
   (t) => [
     sameWs('schedule_fires_schedule_fk', t.workspaceId, t.scheduleId, schedules),

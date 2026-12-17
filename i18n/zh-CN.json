@@ -6683,5 +6683,16 @@
   "aic.routine.notify_foot": "免打扰时段不推送，结束后汇总一条。连续几次跑完你都没打开看，就自动暂停。",
   "aic.routine.zone": "（{zone}）",
   "m.aic.routine.tools_n": "能用 {n} 样工具",
-  "m.aic.routine.note": "跑完通知你，免打扰时段不推；连续几次没看自动暂停。要改回主对话说"
+  "m.aic.routine.note": "跑完通知你，免打扰时段不推；连续几次没看自动暂停。要改回主对话说",
+  "ai.routine.field.briefing": "早报",
+  "ai.routine.briefing_note": "每次另数新进的单、等你审核的、修好的，主对话里出一张早报卡",
+  "aic.brief.divider": "{when} · 早报",
+  "aic.brief.hello": "上次早报到现在：",
+  "aic.brief.new": "新进的单",
+  "aic.brief.review": "等你审核",
+  "aic.brief.fixed": "修好了",
+  "aic.brief.open": "看工单 ›",
+  "aic.brief.running": "AI 同事还在看，看完写在这里",
+  "aic.brief.failed": "这次 AI 同事没写成，数字照样是准的",
+  "aic.brief.counted": "数字由系统按你的权限数"
 }

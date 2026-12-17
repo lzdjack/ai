@@ -2044,6 +2044,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/briefings": {
+      "get": {
+        "operationId": "getWorkspacesAiBriefings",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBriefingList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/commands": {
       "post": {
         "operationId": "postWorkspacesAiCommands",
@@ -12982,6 +13023,88 @@
           }
         }
       },
+      "AiBriefing": {
+        "type": "object",
+        "required": [
+          "id",
+          "routine_id",
+          "title",
+          "planned_at",
+          "timezone",
+          "counts",
+          "note",
+          "outcome"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "routine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "planned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AiBriefingCounts"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiBriefingCounts": {
+        "type": "object",
+        "required": [
+          "new_tickets",
+          "to_review",
+          "fixed"
+        ],
+        "properties": {
+          "new_tickets": {
+            "type": "integer"
+          },
+          "to_review": {
+            "type": "integer"
+          },
+          "fixed": {
+            "type": "integer"
+          }
+        }
+      },
+      "AiBriefingList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiBriefing"
+            }
+          }
+        }
+      },
       "AiCallOutcome": {
         "enum": [
           "done",
@@ -14367,6 +14490,7 @@
           "next_at",
           "unseen_runs",
           "session_id",
+          "briefing",
           "created_at",
           "last_run"
         ],
@@ -14424,6 +14548,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "briefing": {
+            "type": "boolean"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -14451,6 +14578,7 @@
           "next_at",
           "unseen_runs",
           "session_id",
+          "briefing",
           "created_at",
           "last_run",
           "runs"
@@ -14508,6 +14636,9 @@
           "session_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "briefing": {
+            "type": "boolean"
           },
           "created_at": {
             "type": "string",
@@ -14616,6 +14747,14 @@
           },
           "reason": {
             "type": "string",
+            "nullable": true
+          },
+          "counts": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiBriefingCounts"
+              }
+            ],
             "nullable": true
           }
         }

@@ -6683,5 +6683,16 @@
   "aic.routine.notify_foot": "Nothing is pushed during quiet hours; you get one summary afterwards. If several runs finish without you opening them, it pauses itself.",
   "aic.routine.zone": " ({zone})",
   "m.aic.routine.tools_n": "{n} tools allowed",
-  "m.aic.routine.note": "You are notified when it finishes, not during quiet hours; it pauses itself if several runs go unopened. To change it, say so in the main conversation"
+  "m.aic.routine.note": "You are notified when it finishes, not during quiet hours; it pauses itself if several runs go unopened. To change it, say so in the main conversation",
+  "ai.routine.field.briefing": "Briefing",
+  "ai.routine.briefing_note": "Each run also counts new tickets, those waiting for your review and those fixed, and shows a briefing card in the main conversation",
+  "aic.brief.divider": "{when} · Briefing",
+  "aic.brief.hello": "Since the last briefing:",
+  "aic.brief.new": "New tickets",
+  "aic.brief.review": "Waiting for your review",
+  "aic.brief.fixed": "Fixed",
+  "aic.brief.open": "Open tickets ›",
+  "aic.brief.running": "Your AI colleague is still looking; it will write here when done",
+  "aic.brief.failed": "Your AI colleague could not write this time; the numbers are still right",
+  "aic.brief.counted": "Counted by the system with your permissions"
 }
