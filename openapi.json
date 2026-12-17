@@ -26766,6 +26766,10 @@
       },
       "UpdateAiConstraintRequest": {
         "type": "object",
+        "required": [
+          "scope",
+          "expires_at"
+        ],
         "properties": {
           "scope": {
             "enum": [

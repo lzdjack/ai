@@ -368,9 +368,10 @@ export const CreateAiConstraintRequest = Type.Object({
 export type CreateAiConstraintRequest = Static<typeof CreateAiConstraintRequest>;
 
 /** 可改作用范围和有效期，原话不能改 */
+/** 改范围和有效期：两项都照改后的样子发（手机端生成的客户端不发可选的空值，「一直有效」要能发 null） */
 export const UpdateAiConstraintRequest = Type.Object({
-  scope: Type.Optional(Type.Enum([...AI_CONSTRAINT_SCOPES])),
-  expires_at: Type.Optional(Nullable(Type.String({ format: 'date-time' }))),
+  scope: Type.Enum([...AI_CONSTRAINT_SCOPES]),
+  expires_at: Nullable(Type.String({ format: 'date-time' })),
 });
 export type UpdateAiConstraintRequest = Static<typeof UpdateAiConstraintRequest>;
 

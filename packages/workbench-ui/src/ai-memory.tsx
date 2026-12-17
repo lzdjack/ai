@@ -57,7 +57,12 @@ export function ConstraintRow(p: { c: AiConstraint; calls: AiCalls; onChanged: (
             size="xs"
             value={c.scope}
             onChange={(s) =>
-              save(() => p.calls.change(c.id, { scope: s as AiConstraint['scope'] }))
+              save(() =>
+                p.calls.change(c.id, {
+                  scope: s as AiConstraint['scope'],
+                  expires_at: c.expires_at,
+                }),
+              )
             }
             items={[
               { key: 'session', label: t('aic.rule.scope.session') },
@@ -71,7 +76,9 @@ export function ConstraintRow(p: { c: AiConstraint; calls: AiCalls; onChanged: (
                 type="button"
                 className="cc-btn cc-btn-xs cc-btn-sec"
                 disabled={busy}
-                onClick={() => save(() => p.calls.change(c.id, { expires_at: expiryAt(e) }))}
+                onClick={() =>
+                  save(() => p.calls.change(c.id, { scope: c.scope, expires_at: expiryAt(e) }))
+                }
               >
                 {t(`aic.rule.expiry.${e}`)}
               </button>

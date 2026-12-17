@@ -852,18 +852,13 @@ export async function updateAiConstraint(
         ),
       );
     if (!c) throw new NotFoundError();
-    const scope = body.scope ?? c.scope;
+    const scope = body.scope;
     const [n] = await tx
       .update(constraints)
       .set({
         scope,
         sessionId: scope === 'session' ? (c.sessionId ?? c.sourceSessionId) : null,
-        expiresAt:
-          body.expires_at === undefined
-            ? c.expiresAt
-            : body.expires_at === null
-              ? null
-              : new Date(body.expires_at),
+        expiresAt: body.expires_at === null ? null : new Date(body.expires_at),
         updatedAt: new Date(),
       })
       .where(eq(constraints.id, id))

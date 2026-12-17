@@ -227,6 +227,7 @@ describe('长对话的上下文', () => {
     expect(await texts(main.id)).toEqual(['以后回答都先写结论', '先别动手']);
     // 过期的不再带
     await updateAiConstraint(db, A, local.id, {
+      scope: 'user',
       expires_at: new Date(Date.now() - 1000).toISOString(),
     });
     expect(await texts(main.id)).toEqual(['以后回答都先写结论']);
