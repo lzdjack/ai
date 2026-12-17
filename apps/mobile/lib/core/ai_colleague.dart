@@ -756,3 +756,25 @@ final aiBriefingsProvider = FutureProvider.autoDispose<List<AiBriefing>>((ref) a
     throw ApiFailure.from(e);
   }
 });
+
+/// 记忆与规则页要的两份（AC7c，ai-memory.tsx useAiMemoryBook）：我的记忆和团队知识、我所有记住的要求；
+/// 「话题和任务」最下面那一行的数字也用它。
+typedef AiMemoryBook = ({AiMemoryList memories, List<AiConstraint> rules});
+
+final aiMemoryBookProvider = FutureProvider.autoDispose<AiMemoryBook>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  final ai = ref.read(apiProvider).ai;
+  try {
+    final (m, r) = await (ai.getWorkspacesAiMemories(ws: ws), ai.getWorkspacesAiConstraints(ws: ws)).wait;
+    return (memories: m, rules: r.items);
+  } on ParallelWaitError<(AiMemoryList?, AiConstraintList?), (AsyncError?, AsyncError?)> catch (e) {
+    throw ApiFailure.from(e.errors.$1?.error ?? e.errors.$2!.error);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// 待你确认的条数：AI 在读过外部内容的那一轮记下的个人记忆
+int aiMemoryPending(AiMemoryList m) =>
+    m.items.where((x) => x.scope == AiMemoryScope.user && x.status == AiMemoryStatus.pendingConfirm).length;

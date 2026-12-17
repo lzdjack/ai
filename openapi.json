@@ -2485,7 +2485,7 @@
           {
             "name": "session_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -2708,6 +2708,247 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/memories": {
+      "get": {
+        "operationId": "getWorkspacesAiMemories",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiMemoryList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesAiMemories",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiMemoryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiMemory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/memories/{id}": {
+      "patch": {
+        "operationId": "patchWorkspacesAiMemoriesById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiMemoryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiMemory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesAiMemoriesById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/memories/{id}/confirm": {
+      "post": {
+        "operationId": "postWorkspacesAiMemoriesByIdConfirm",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiMemory"
                 }
               }
             }
@@ -13534,6 +13775,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "session_title": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -14326,6 +14571,93 @@
           }
         },
         "additionalProperties": false
+      },
+      "AiMemory": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "text",
+          "status",
+          "by",
+          "author",
+          "mine",
+          "source_session_id",
+          "source_title",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "enum": [
+              "user",
+              "space"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending_confirm"
+            ],
+            "type": "string"
+          },
+          "by": {
+            "enum": [
+              "person",
+              "ai"
+            ],
+            "type": "string"
+          },
+          "author": {
+            "type": "string",
+            "nullable": true
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "source_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "source_title": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AiMemoryList": {
+        "type": "object",
+        "required": [
+          "items",
+          "can_approve",
+          "keeps"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiMemory"
+            }
+          },
+          "can_approve": {
+            "type": "boolean"
+          },
+          "keeps": {
+            "type": "integer"
+          }
+        }
       },
       "AiOpenTurnState": {
         "enum": [
@@ -16760,6 +17092,27 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          }
+        }
+      },
+      "CreateAiMemoryRequest": {
+        "type": "object",
+        "required": [
+          "scope",
+          "text"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "user",
+              "space"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
           }
         }
       },
@@ -26413,6 +26766,10 @@
       },
       "UpdateAiConstraintRequest": {
         "type": "object",
+        "required": [
+          "scope",
+          "expires_at"
+        ],
         "properties": {
           "scope": {
             "enum": [
@@ -26521,6 +26878,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdateAiMemoryRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
       },
       "UpdateAiRoutineRequest": {
         "type": "object",

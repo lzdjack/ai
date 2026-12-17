@@ -19,6 +19,7 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart';
 import 'ai_computer_parts.dart' show AicComputerChip;
+import 'ai_memory_page.dart' show AiMemoryEntry;
 import 'ai_routine_page.dart';
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
@@ -522,6 +523,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                     ),
                   ),
                 ],
+                if (q.isEmpty) const AiMemoryEntry(),
               ],
             ),
           ),

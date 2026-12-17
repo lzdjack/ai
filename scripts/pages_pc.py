@@ -4137,6 +4137,7 @@ def p_aimemory():
     act = lambda *xs: '<span class="row g6" style="flex:none">' + "".join(f'<span class="f12 {c}" style="padding:2px 6px">{t}</span>' for t, c in xs) + '</span>'
     edit = act(("改", "t3"), ("删", "t3"))
     def item(text, meta, right=edit, quote=False):
+        right = act(("改", "t3")) if quote and right == edit else right
         t = f"「{text}」" if quote else text
         return (f'<div class="row g10" style="padding:10px 0;border-top:1px solid var(--hair);align-items:flex-start">'
                 f'<div class="col grow" style="gap:3px;min-width:0"><span class="f14" style="line-height:1.55">{t}</span><span class="f12 t3">{meta}</span></div>{right}</div>')
@@ -4155,7 +4156,7 @@ def p_aimemory():
                 item("改动超过 3 个文件先问我", "所有对话 · 一直有效 · 12 月 9 日在主对话里说的", quote=True)
                 + item("这周先别动支付模块", "所有对话 · 12 月 20 日前 · 12 月 15 日在主对话里说的", quote=True)
                 + item("回答用中文，代码注释用英文", "只在「下周发布节奏」· 一直有效", quote=True), 3)
-    mem = sec("记忆", "AI 同事会带上最近的 20 条。你写的和 AI 记下的都可以改、删；改过的算你写的。",
+    mem = sec("记忆", "AI 同事会带上最近的 30 条。你写的和 AI 记下的都可以改、删；改过的算你写的。",
               item("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
               + item("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
               + add("写一条，比如「我负责支付组，代码在 pay-web」"), 2)
@@ -4173,7 +4174,7 @@ def p_aimemory():
     right = aside(
         f'<div class="card" style="padding:12px 14px"><div class="mini">回答时带上哪些</div>'
         f'<div class="kv2"><span class="t2">记住的要求</span><span class="f13 w6">每次都带</span></div>'
-        f'<div class="kv2"><span class="t2">记忆</span><span class="f13 w6">最近 20 条</span></div>'
+        f'<div class="kv2"><span class="t2">记忆</span><span class="f13 w6">最近 30 条</span></div>'
         f'<div class="kv2"><span class="t2">团队知识</span><span class="f13 w6">批准过的</span></div>'
         f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">改代码的任务和定时不带记忆，只照任务单和你定的做。</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">AI 什么时候自己记</div><div class="f13 t2" style="line-height:1.6">你说「记一下」，或它觉得以后用得上时记一条，并在对话里告诉你。那一轮读过工单原文、网页或命令输出，就先放在「待你确认」，你点了才用。</div></div>',

@@ -14,6 +14,10 @@ import type {
   AiRoutine,
   AiRoutineDetail,
   AiBriefingList,
+  AiMemory,
+  AiMemoryList,
+  CreateAiMemoryRequest,
+  UpdateAiMemoryRequest,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -39,7 +43,8 @@ export interface AiCalls {
   decide(id: string, decision: AiDecision): Promise<AiApprovalOutcome>;
   /** 话题右栏：从 since 起这个话题的审批统计，和最近答过的卡 */
   guard(sessionId: string, since: string): Promise<AiSessionGuard>;
-  constraints(sessionId: string): Promise<AiConstraintList>;
+  /** 不给话题：我所有记住的要求（记忆与规则页） */
+  constraints(sessionId?: string): Promise<AiConstraintList>;
   remember(body: CreateAiConstraintRequest): Promise<AiConstraint>;
   change(id: string, body: UpdateAiConstraintRequest): Promise<AiConstraint>;
   forget(id: string): Promise<unknown>;
@@ -65,6 +70,12 @@ export interface AiCalls {
   routineSeen(id: string): Promise<unknown>;
   /** 主对话里的早报卡 */
   briefings(): Promise<AiBriefingList>;
+  /** 记忆与规则（AC7c）：我的记忆和团队知识；写一条、改、确认或批准、删 */
+  memories(): Promise<AiMemoryList>;
+  addMemory(body: CreateAiMemoryRequest): Promise<AiMemory>;
+  editMemory(id: string, body: UpdateAiMemoryRequest): Promise<AiMemory>;
+  confirmMemory(id: string): Promise<AiMemory>;
+  deleteMemory(id: string): Promise<unknown>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

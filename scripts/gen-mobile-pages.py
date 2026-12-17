@@ -1147,12 +1147,11 @@ def m_ai_list():
     inner = f'''{nav("主对话", "话题和任务", f'<span class="nb2 glass">{I("plus",18)}</span>')}
 <div class="pad" style="height:740px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 90%,transparent);mask-image:linear-gradient(180deg,#000 90%,transparent)">
   <div class="row g8" style="height:40px;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",15)}<span class="f14">搜索话题和任务</span></div>
-  <div class="gh">任务<span>4</span></div>
+  <div class="gh">任务<span>3</span></div>
   <div class="grp glass">
     {lr(dot("orange"), "R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", "14:26", o)}
     {lr(dot("orange"), "修 TK-20833", "可能卡住 · 12 分钟没动静", "14:20", o)}
     {lr(dot("teal"), "复测 TK-20855", "浏览器复测中 · 4 分钟", "14:31")}
-    {lr(dot("blue"), "TK-20871 第 2 轮", "交付了 · 等你审核", "昨天")}
   </div>
   <div class="gh">话题<span>2</span></div>
   <div class="grp glass">
@@ -1162,7 +1161,9 @@ def m_ai_list():
   <div class="gh">定时</div>
   <div class="grp glass">
     {lr(box("clock"), "每天 09:00 早报", "工作日 · 下次明天 09:00")}
-    {lr(box("clock"), "每周五 发布回顾", "下次 12 月 19 日 17:00")}
+  </div>
+  <div class="grp glass" style="margin-top:14px">
+    {lr(box("book"), "记忆与规则", "记住的要求 3 · 待你确认 1", f'{I("chevr",14)}', o)}
   </div>
 </div>'''
     return phone(inner)
@@ -1720,7 +1721,7 @@ def m_memory():
 
 
 def m_memory_more():
-    mem = _mem_sec("记忆", "带上最近 20 条；改过的算你写的",
+    mem = _mem_sec("记忆", "带上最近 30 条；改过的算你写的",
                    _mem_row("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
                    + _mem_row("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
                    + _mem_add("写一条"), 2)
@@ -1740,7 +1741,7 @@ def m_memory_more():
 BOARDS = {
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
-    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
+    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面；最下面一行进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
     "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
