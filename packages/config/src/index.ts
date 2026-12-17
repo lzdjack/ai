@@ -133,10 +133,11 @@ export const ConfigSchema = Type.Object({
     [Type.Literal('docker'), Type.Literal('k8s'), Type.Literal('none')],
     { default: 'docker' },
   ),
-  // kata：每台电脑一个 microVM（要 KVM，Docker 里登记名叫 kata 的运行时，见 docs/07 §4.8），托管对外开放必须用它
+  // auto（默认）照这台机器定：有 KVM、Docker 登记了 kata 就每台电脑一个 microVM，否则登记了 runsc 用 gVisor，都没有
+  // 报错、不退到 runc；填 kata / runsc / runc 就是指定（runc 成员之间隔离较弱，只给本机开发）。装法见 docs/07 §4.8
   CC_COMPUTER_DOCKER_RUNTIME: Type.Union(
-    [Type.Literal('runsc'), Type.Literal('kata'), Type.Literal('runc')],
-    { default: 'runsc' },
+    [Type.Literal('auto'), Type.Literal('kata'), Type.Literal('runsc'), Type.Literal('runc')],
+    { default: 'auto' },
   ),
   // 托管（CC_DEPLOY_MODE=saas）时电脑不是 microVM，服务端电脑只给这几个空间用（空间的短名，逗号分开，内部试点）；
   // 别的空间只能用成员自己的电脑（06 §16.14「托管对外开放前必须 microVM」）。自部署不看它

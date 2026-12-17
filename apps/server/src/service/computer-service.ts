@@ -267,9 +267,10 @@ export async function ownComputer(
 /** 服务端电脑由谁提供、隔离到什么程度（环境控制器那边的配置）；没有服务端电脑时为 null */
 export interface ServerComputers {
   provider: ComputerProvider;
-  isolation: ComputerIsolation;
-  /** 只给这几个空间（短名）用；null 不限。托管时电脑不是 microVM 就只给内部试点（settings.ts serversOf） */
-  onlyFor: ReadonlySet<string> | null;
+  /** 新电脑记的隔离程度（Docker 的运行时是 auto 时要查这台机器，查不成就抛出原因） */
+  isolation: () => Promise<ComputerIsolation>;
+  /** 托管时的内部试点空间（短名）：电脑不是 microVM 时只给它们用；自部署是 null（settings.ts serversOf） */
+  pilots: ReadonlySet<string> | null;
 }
 
 export interface ComputerTarget {
@@ -295,10 +296,15 @@ export async function computerFor(
   who: Who & { sessionId: string },
   servers: ServerComputers | null,
 ): Promise<ComputerTarget | null> {
+  // 在事务外查：auto 时要问 Docker
+  const isolation = servers ? await servers.isolation() : null;
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    // 这个空间不在试点里：和没开服务端电脑一样，只能用成员自己的电脑
-    if (servers?.onlyFor && !servers.onlyFor.has(await workspaceSlug(tx, who.workspaceId)))
-      servers = null;
+    // 托管时电脑不是 microVM、这个空间不在试点里：和没开服务端电脑一样，只能用成员自己的电脑
+    const outside =
+      !!servers?.pilots &&
+      isolation !== 'microvm' &&
+      !servers.pilots.has(await workspaceSlug(tx, who.workspaceId));
+    const on = !outside && servers && isolation ? { provider: servers.provider, isolation } : null;
     const target = (r: Awaited<ReturnType<typeof computerById>>): ComputerTarget | null =>
       r && {
         id: r.id,
@@ -320,30 +326,30 @@ export async function computerFor(
       }
     }
     if (s.kind === 'task') {
-      if (!s.taskId || !servers) return null;
+      if (!s.taskId || !on) return null;
       if (s.taskEnvId) return target(await computerById(tx, s.taskEnvId));
       const row = await serverComputer(tx, {
         workspaceId: who.workspaceId,
         envKey: `task:${s.taskId}`,
         ownerUserId: who.userId,
         kind: 'task',
-        provider: servers.provider,
-        isolation: servers.isolation,
+        provider: on.provider,
+        isolation: on.isolation,
       });
       await setTaskComputer(tx, s.taskId, row.id);
       return target(row);
     }
     const device = await computerByKey(tx, deviceKey(who.userId));
     if (device && device.state !== 'removed') return target(device);
-    if (!servers) return null;
+    if (!on) return null;
     return target(
       await serverComputer(tx, {
         workspaceId: who.workspaceId,
         envKey: `personal:${who.userId}`,
         ownerUserId: who.userId,
         kind: 'personal',
-        provider: servers.provider,
-        isolation: servers.isolation,
+        provider: on.provider,
+        isolation: on.isolation,
       }),
     );
   });

@@ -4,6 +4,7 @@
 // --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
 // host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有服务端用户进得去的目录，里面两个
 // Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以服务端自己的用户跑。
+import fs from 'node:fs';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import {
   LOCKED_DOWN,
@@ -31,7 +32,8 @@ import {
 import type { EnvCapabilities, EnvConnect, EnvProvider, EnvSpec } from './env-provider.ts';
 
 export interface DockerProviderSettings {
-  runtime: 'runsc' | 'kata' | 'runc';
+  /** auto（默认）照这台机器有什么定，见 dockerRuntime；填了哪个就用哪个 */
+  runtime: DockerRuntime | 'auto';
   /** 仓库根：执行器源码只读挂进电脑，代码沙箱镜像的 Dockerfile 在它的 infra/sandbox 下 */
   executorDir: string;
 }
@@ -57,14 +59,50 @@ const volumes = (ref: string) => ({
   sys: `${ref}-sys`,
 });
 
+export type DockerRuntime = 'kata' | 'runsc' | 'runc';
+
 /** Docker 运行时对应的隔离程度：kata 每台电脑一个 microVM，runsc 是 gVisor，runc 只是容器 */
-export const dockerIsolation = (runtime: DockerProviderSettings['runtime']): ComputerIsolation =>
+export const dockerIsolation = (runtime: DockerRuntime): ComputerIsolation =>
   runtime === 'kata' ? 'microvm' : runtime === 'runsc' ? 'gvisor' : 'container';
+
+/**
+ * 电脑用哪个运行时：auto 照这台机器有什么定，部署的人不用自己判断（06 §16.14）。有 KVM、Docker 登记了 kata 就用
+ * kata（microVM），否则登记了 runsc 用 gVisor；都没有就说清楚，不自动退到 runc（runc 要管理员自己配）。填了哪个就查
+ * Docker 上有没有那个。查成了记住，没查成（Docker 还没起来）下次再查
+ */
+export function dockerRuntime(
+  want: DockerProviderSettings['runtime'],
+): () => Promise<DockerRuntime> {
+  let picked: Promise<DockerRuntime> | undefined;
+  return () =>
+    (picked ??= docker(['info', '--format', '{{json .Runtimes}}'])
+      .then((json) => {
+        const has = JSON.parse(json) as Record<string, unknown>;
+        if (want === 'auto') {
+          if ('kata' in has && fs.existsSync('/dev/kvm')) return 'kata';
+          if ('runsc' in has) return 'runsc';
+          throw new Error(
+            'Docker has neither Kata Containers (with KVM) nor gVisor: install one and register it as "kata" or "runsc", or set CC_COMPUTER_DOCKER_RUNTIME=runc (members are weakly isolated from each other)',
+          );
+        }
+        if (!(want in has))
+          throw new Error(
+            `Docker has no "${want}" runtime: install ${want === 'kata' ? 'Kata Containers' : 'gVisor'} and register it as "${want}", or set CC_COMPUTER_DOCKER_RUNTIME=runc (local development only)`,
+          );
+        return want;
+      })
+      .catch((e: unknown) => {
+        picked = undefined;
+        throw e;
+      }));
+}
 
 export function dockerProvider(s: DockerProviderSettings): EnvProvider {
   const { image, ready: ensureImage } = localSandboxImage(s.executorDir);
+  const runtime = dockerRuntime(s.runtime);
+  // auto 时开第一台电脑、查出用哪个运行时以后才是实际的隔离程度
   const caps: EnvCapabilities = {
-    isolation: dockerIsolation(s.runtime),
+    isolation: s.runtime === 'auto' ? 'container' : dockerIsolation(s.runtime),
     suspend: 'disk',
   };
 
@@ -94,21 +132,6 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     hostDirs.delete(ref);
     await sockets?.close();
   }
-
-  /** 配的运行时 Docker 上有没有（Docker Desktop 只有 runc）：没有就说清楚，不让电脑一直停在启动中 */
-  let runtimeChecked: Promise<void> | undefined;
-  const checkRuntime = () =>
-    (runtimeChecked ??= docker(['info', '--format', '{{json .Runtimes}}'])
-      .then((json) => {
-        if (!(s.runtime in (JSON.parse(json) as Record<string, unknown>)))
-          throw new Error(
-            `Docker has no "${s.runtime}" runtime: install ${s.runtime === 'kata' ? 'Kata Containers' : 'gVisor'} and register it as "${s.runtime}", or set CC_COMPUTER_DOCKER_RUNTIME=runc (local development only)`,
-          );
-      })
-      .catch((e: unknown) => {
-        runtimeChecked = undefined;
-        throw e;
-      }));
 
   /** Linux 原生 Docker 上每台在跑的电脑的套接字目录：服务端重启后没了，电脑要重新开机 */
   const hostDirs = new Map<string, HostSockets>();
@@ -161,12 +184,14 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         (!native || hostDirs.has(ref))
       )
         return ref;
-      await checkRuntime();
+      // 运行时 Docker 上没有就说清楚，不让电脑一直停在启动中（Docker Desktop 只有 runc）
+      const rt = await runtime();
+      caps.isolation = dockerIsolation(rt);
       await ensureImage();
       // a container that stopped (its executor ended) goes, and its relay and network; the volumes stay
       await down(ref);
       try {
-        await up(ref, envId, spec, connect, native, user);
+        await up(ref, envId, spec, connect, native, user, rt);
       } catch (e) {
         // half started (the relay is up, the computer is not): nothing of it stays behind
         await down(ref);
@@ -191,6 +216,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     connect: EnvConnect,
     native: boolean,
     user: string,
+    rt: DockerRuntime,
   ) {
     const label = `${COMPUTER_LABEL}=${envId}`;
     await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
@@ -219,7 +245,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     const v = volumes(ref);
     for (const name of Object.values(v))
       await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
-    const env = executorEnv(connect, caps.isolation);
+    const env = executorEnv(connect, dockerIsolation(rt));
     await docker([
       'run',
       '-d',
@@ -227,7 +253,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       '--init',
       '--name',
       ref,
-      `--runtime=${s.runtime}`,
+      `--runtime=${rt}`,
       '--label',
       label,
       `--network=${netOf(ref)}`,

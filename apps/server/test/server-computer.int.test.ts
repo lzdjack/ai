@@ -23,7 +23,11 @@ let t: TestDb;
 let db: Db;
 let su: pg.Client;
 let controller: EnvController;
-const servers: ServerComputers = { provider: 'docker', isolation: 'container', onlyFor: null };
+const servers: ServerComputers = {
+  provider: 'docker',
+  isolation: async () => 'container',
+  pilots: null,
+};
 const calls: string[] = [];
 const provider: EnvProvider = {
   name: 'docker',
@@ -131,26 +135,23 @@ describe('服务端电脑', () => {
       CC_COMPUTER_DOCKER_RUNTIME: 'runsc',
       ...pilot,
     });
-    expect(gated).toMatchObject({ isolation: 'gvisor' });
-    expect([...gated.onlyFor!]).toEqual(['server-computer-pilot', 'other']);
+    expect(await gated.isolation()).toBe('gvisor');
+    expect([...gated.pilots!]).toEqual(['server-computer-pilot', 'other']);
+    const vm = servers({ CC_DEPLOY_MODE: 'saas', CC_COMPUTER_DOCKER_RUNTIME: 'kata', ...pilot });
+    expect(await vm.isolation()).toBe('microvm');
     expect(
-      servers({ CC_DEPLOY_MODE: 'saas', CC_COMPUTER_DOCKER_RUNTIME: 'kata', ...pilot }),
-    ).toMatchObject({
-      isolation: 'microvm',
-      onlyFor: null,
-    });
-    expect(
-      servers({ CC_DEPLOY_MODE: 'self_hosted', CC_COMPUTER_DOCKER_RUNTIME: 'runc' }).onlyFor,
+      servers({ CC_DEPLOY_MODE: 'self_hosted', CC_COMPUTER_DOCKER_RUNTIME: 'runc' }).pilots,
     ).toBeNull();
-    // 试点空间照常有个人电脑；别的空间只能用成员自己的电脑，没有就没有电脑
-    for (const [slug, has] of [
+    // 不是 microVM 时试点空间照常有个人电脑，别的空间只能用成员自己的电脑（没有就没有电脑）；microVM 不限
+    for (const [slug, gatedHas] of [
       ['server-computer-pilot', true],
       ['server-computer-outside', false],
     ] as const) {
       const s = await seedSpace(db, slug);
       const session = await newAiSession(db, s);
-      const c = await computerFor(db, { ...s, sessionId: session.sessionId }, gated);
-      expect(c?.server ?? false).toBe(has);
+      const who = { ...s, sessionId: session.sessionId };
+      expect((await computerFor(db, who, gated))?.server ?? false).toBe(gatedHas);
+      expect((await computerFor(db, who, vm))?.server).toBe(true);
     }
   });
 
