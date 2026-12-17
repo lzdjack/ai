@@ -1,7 +1,7 @@
 // AI 同事 on the phone (01 §5, 06 §16.9): the main conversation as the first tab (定稿图 `移动端` screen 1), its topics
 // (定稿图 `移动端-AI同事-话题与任务` screen 1) and one topic (screen 3). The same sessions as the computer's AI 同事
 // page (packages/workbench-ui/src/ai-colleague.tsx): what is said on one shows on the other.
-// Not on the phone yet: the morning report, task cards, 进行中 / 可能卡住, tasks and schedules (AC5–AC7).
+// A task's session opens its own page (ai_task_page.dart, AC6-7d).
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -18,6 +18,8 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart';
+import 'ai_task_page.dart';
+import 'ai_task_parts.dart' show aiTaskDot, aiTaskNeedsYou, aiTaskSub;
 import 'ai_computer_parts.dart' show AicComputerChip;
 import 'ai_memory_page.dart' show AiMemoryEntry;
 import 'ai_routine_page.dart';
@@ -61,11 +63,23 @@ List<_Example> _examples(List<TicketSummary> items, L l) {
   ];
 }
 
-void _openTopic(BuildContext context, String id, {required VoidCallback onUnbuilt}) => Navigator.of(context).push(
-  CupertinoPageRoute<void>(
-    builder: (_) => AiTopicPage(id: id, onUnbuilt: onUnbuilt),
-  ),
-);
+/// a task's session opens the task page (AC6-7d), any other the topic
+void _openTopic(BuildContext context, String id, {required VoidCallback onUnbuilt}) {
+  final kind = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(aiSessionsProvider).value?.where((x) => x.id == id).firstOrNull?.kind;
+  void open(String next) => _openTopic(context, next, onUnbuilt: onUnbuilt);
+  unawaited(
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => kind == AiSessionSummaryKind.task
+            ? AiTaskPage(id: id, onUnbuilt: onUnbuilt, onOpen: open)
+            : AiTopicPage(id: id, onUnbuilt: onUnbuilt),
+      ),
+    ),
+  );
+}
 
 /// The AI tab: the main conversation.
 class AiColleagueTab extends ConsumerWidget {
@@ -388,14 +402,20 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
       final x? => _ticketNo(x),
       null => null,
     };
+    bool hit(AiSessionSummary s) =>
+        q.isEmpty ||
+        (s.title ?? l.aicTopicUntitled).toLowerCase().contains(q) ||
+        (no(s)?.toLowerCase().contains(q) ?? false);
+    final all = sessions.value ?? const <AiSessionSummary>[];
     final topics = [
-      for (final s in sessions.value ?? const <AiSessionSummary>[])
-        if (s.kind != AiSessionSummaryKind.main &&
-            (q.isEmpty ||
-                (s.title ?? l.aicTopicUntitled).toLowerCase().contains(q) ||
-                (no(s)?.toLowerCase().contains(q) ?? false)))
-          s,
+      for (final s in all)
+        if (s.kind == AiSessionSummaryKind.topic && hit(s)) s,
     ];
+    // tasks: the ones waiting for you first (PC ai-colleague.tsx)
+    final tasks = [
+      for (final s in all)
+        if (s.kind == AiSessionSummaryKind.task && s.task != null && hit(s)) s,
+    ]..sort((a, b) => (aiTaskNeedsYou(b.task!.state) ? 1 : 0) - (aiTaskNeedsYou(a.task!.state) ? 1 : 0));
     final routines = [
       for (final r in ref.watch(aiRoutinesProvider).value ?? const <AiRoutine>[])
         if (q.isEmpty || r.title.toLowerCase().contains(q)) r,
@@ -441,19 +461,21 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 14, 6, 7),
-                  child: Row(
-                    children: [
-                      Text(
-                        l.aicGroupTopics,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
-                      ),
-                      const SizedBox(width: 6),
-                      CcCount(topics.length),
-                    ],
+                // no topics yet but tasks: the tasks' group alone
+                if (topics.isNotEmpty || tasks.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 14, 6, 7),
+                    child: Row(
+                      children: [
+                        Text(
+                          l.aicGroupTopics,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
+                        ),
+                        const SizedBox(width: 6),
+                        CcCount(topics.length),
+                      ],
+                    ),
                   ),
-                ),
                 if (sessions.value == null)
                   Center(
                     child: sessions.hasError
@@ -463,7 +485,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                           )
                         : const CupertinoActivityIndicator(),
                   )
-                else if (topics.isEmpty && routines.isEmpty)
+                else if (topics.isEmpty && tasks.isEmpty && routines.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
@@ -495,6 +517,39 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                       ],
                     ),
                   ),
+                if (tasks.isNotEmpty) ...[
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(6, topics.isEmpty ? 14 : 18, 6, 7),
+                    child: Row(
+                      children: [
+                        Text(
+                          l.aicGroupTasks,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
+                        ),
+                        const SizedBox(width: 6),
+                        CcCount(tasks.length),
+                      ],
+                    ),
+                  ),
+                  CcGlass(
+                    radius: 18,
+                    padding: const EdgeInsets.all(4),
+                    child: Column(
+                      children: [
+                        for (final (i, s) in tasks.indexed)
+                          _TopicRow(
+                            first: i == 0,
+                            dot: aiTaskDot(s.task!.state, c),
+                            title: s.title ?? l.aicTopicUntitled,
+                            sub: aiTaskSub(s.task!, l, now),
+                            subInk: aiTaskNeedsYou(s.task!.state) ? c.inkOrange : null,
+                            at: shortTime(s.updatedAt, l, now),
+                            onTap: () => _openTopic(context, s.id, onUnbuilt: widget.onUnbuilt),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (routines.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(6, 18, 6, 7),
@@ -543,9 +598,13 @@ class _TopicRow extends StatelessWidget {
     required this.onTap,
     this.subInk,
     this.icon = CupertinoIcons.chat_bubble,
+    this.dot,
   });
   final bool first;
   final IconData icon;
+
+  /// a task: its state's dot in place of the icon
+  final Color? dot;
   final String title;
   final String sub;
   final Color? subInk;
@@ -566,12 +625,25 @@ class _TopicRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
-              child: Icon(icon, size: 14, color: c.text2),
-            ),
+            if (dot case final d?)
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(color: d, shape: BoxShape.circle),
+                  ),
+                ),
+              )
+            else
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
+                child: Icon(icon, size: 14, color: c.text2),
+              ),
             const SizedBox(width: 11),
             Expanded(
               child: Column(

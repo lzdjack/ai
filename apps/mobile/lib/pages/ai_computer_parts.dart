@@ -284,6 +284,48 @@ class _TaskRow extends StatelessWidget {
   }
 }
 
+/// 任务信息里「这个任务的电脑」一行（AC6-7d，同 PC TaskRail）：开着的能看画面；还没用过电脑时灰色说明
+class AicTaskPcRow extends StatelessWidget {
+  const AicTaskPcRow({super.key, required this.pc, required this.aiUsing, required this.onView});
+  final ComputerSummary? pc;
+  final bool aiUsing;
+  final void Function(ComputerSummary pc) onView;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final p = pc;
+    final x = p == null ? null : _look(p, l, aiUsing: aiUsing);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        children: [
+          _PcIcon(x?.tone ?? _Tone.gray),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  x?.title ?? l.aicTaskPcNone,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  x == null ? l.aicTaskPcNoneSub : l.mAicTaskPcKeep,
+                  style: TextStyle(fontSize: 12.5, color: c.text3),
+                ),
+              ],
+            ),
+          ),
+          if (p != null && p.state == ComputerSummaryState.online) _ViewButton(onTap: () => onView(p)),
+        ],
+      ),
+    );
+  }
+}
+
 class _ViewButton extends StatelessWidget {
   const _ViewButton({required this.onTap});
   final VoidCallback onTap;

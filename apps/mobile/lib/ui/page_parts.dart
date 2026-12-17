@@ -136,7 +136,7 @@ class CcSection extends StatelessWidget {
   }
 }
 
-enum CcTagTone { blue, green, orange, red, neutral }
+enum CcTagTone { blue, green, orange, red, teal, neutral }
 
 /// `.tag.tg-*`
 class CcTag extends StatelessWidget {
@@ -153,6 +153,7 @@ class CcTag extends StatelessWidget {
       CcTagTone.green => (c.inkGreen, tint(c.green, .14)),
       CcTagTone.orange => (c.inkOrange, tint(c.orange, .14)),
       CcTagTone.red => (c.inkRed, tint(c.red, .14)),
+      CcTagTone.teal => (c.inkTeal, tint(c.teal, .14)),
       CcTagTone.neutral => (c.text2, c.fill),
     };
     return Container(

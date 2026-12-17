@@ -17,6 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_routine_page.dart' show AicBriefingCard;
+import 'ai_task_parts.dart';
 
 const _white = Color(0xFFFFFFFF);
 
@@ -766,9 +767,23 @@ Map<int, _AnswerEnd> _answerEnds(List<AiItem> items) {
 
 /// One session's conversation, newest at the bottom; it scrolls up for what came before.
 class AicFeed extends ConsumerStatefulWidget {
-  const AicFeed({super.key, required this.sessionId, required this.onForked, this.hello = false, this.bottom = 0});
+  const AicFeed({
+    super.key,
+    required this.sessionId,
+    required this.onForked,
+    this.hello = false,
+    this.bottom = 0,
+    this.task,
+    this.tail,
+  });
   final String sessionId;
   final void Function(String id) onForked;
+
+  /// a task's conversation (AC6-7d): tool calls fold into what it did, questions and the stop get their cards
+  final AiTaskSummary? task;
+
+  /// under the conversation, before the running answer: a task's result card
+  final Widget? tail;
 
   /// the main conversation: an empty one says who the AI colleague is
   final bool hello;
@@ -860,6 +875,177 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       return out;
     }
 
+    Widget one(AiItem x) => switch (x.kind) {
+      AiItemKind.segment => divider(x.text),
+      AiItemKind.compaction => divider(
+        l.aicCompacted(x.covered ?? 0),
+        onTap: d!.hasMore ? () => unawaited(_run(_n.older)) : null,
+      ),
+      AiItemKind.user => Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
+          AicBubble(x.text),
+        ],
+      ),
+      AiItemKind.tool => Row(
+        children: [
+          Icon(
+            x.tool?.failed ?? false ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
+            size: 12,
+            color: x.tool?.failed ?? false ? c.inkOrange : c.text3,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '${aicToolLabel(l, x.tool?.name ?? '')}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
+              style: small,
+            ),
+          ),
+        ],
+      ),
+      AiItemKind.turnEnd when x.end != null => Row(
+        children: [
+          Icon(CupertinoIcons.exclamationmark_triangle, size: 12, color: c.inkOrange),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              [
+                aicEndReason(l, x.end!.reason),
+                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0)
+                  l.aicEndNotRun(n),
+                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0)
+                  l.aicEndInDoubt(n),
+              ].join(' · '),
+              style: small.copyWith(color: c.inkOrange),
+            ),
+          ),
+        ],
+      ),
+      AiItemKind.assistant => Builder(
+        builder: (_) {
+          final e = ends[x.id];
+          final u = e?.user;
+          final ver = u?.versions;
+          final readOnly = u?.readOnly ?? false;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AicLine(
+                [
+                  l.aicWho,
+                  if (x.at != null) shortTime(x.at!, l, now),
+                  if (ver != null) l.aicVersion(ver.at),
+                ].join(' · '),
+              ),
+              const SizedBox(height: 8),
+              Text.rich(
+                TextSpan(
+                  text: x.text,
+                  children: [
+                    if (x.aborted ?? false)
+                      TextSpan(
+                        text: ' ${l.aicAborted}',
+                        style: TextStyle(color: c.text3),
+                      ),
+                  ],
+                ),
+                style: say,
+              ),
+              if (e != null)
+                Wrap(
+                  spacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (ver != null && u != null)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          act(
+                            CupertinoIcons.chevron_left,
+                            '',
+                            running || ver.at <= 1
+                                ? null
+                                : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at - 1))),
+                          ),
+                          Text('${ver.at} / ${ver.of}', style: small),
+                          act(
+                            CupertinoIcons.chevron_right,
+                            '',
+                            running || ver.at >= ver.of
+                                ? null
+                                : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at + 1))),
+                          ),
+                        ],
+                      ),
+                    if (readOnly)
+                      act(
+                        CupertinoIcons.refresh,
+                        l.aicActRegenerate,
+                        running ? null : () => unawaited(_run(() => _n.regenerate(u!.id))),
+                      ),
+                    act(
+                      CupertinoIcons.arrow_branch,
+                      l.aicActFork,
+                      () => unawaited(_run(() async => widget.onForked(await _n.fork(e.forkAt)))),
+                    ),
+                    if (u != null && !readOnly) Text(l.aicActNoRegenerate, style: small),
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
+      _ => const SizedBox.shrink(),
+    };
+
+    // a task: tool calls in a row fold into one block (what it read, changed and ran); the reported steps are in the
+    // head; a question is a card, and the stop says how far it got (PC ai-colleague.tsx)
+    final t = widget.task;
+    final lastEnd = items.where((x) => x.kind == AiItemKind.turnEnd).lastOrNull;
+    final body = <Widget>[];
+    var tools = <AiItem>[];
+    void flush() {
+      if (tools.isEmpty) return;
+      body.add(AicTaskDid(key: ValueKey('d${tools.first.id}'), items: tools, line: one));
+      tools = [];
+    }
+
+    for (final (i, x) in items.indexed) {
+      body.addAll(settledUntil(x.at));
+      if (t != null && x.kind == AiItemKind.tool && x.question == null) {
+        if (x.step == null) tools.add(x);
+        continue;
+      }
+      flush();
+      if (x.kind == AiItemKind.brief && x.brief != null) {
+        body.add(AicTaskBrief(x.brief!));
+      } else if (t != null && x.question != null) {
+        final answered = items.skip(i + 1).any((y) => y.kind == AiItemKind.user);
+        body.add(
+          AicTaskQuestion(
+            item: x,
+            state: answered
+                ? AicQuestionState.answered
+                : aiTaskStopped(t)
+                ? AicQuestionState.voided
+                : t.state == AiTaskStateT.asking
+                ? AicQuestionState.live
+                : AicQuestionState.answered,
+            busy: running,
+            onAnswer: (a) => unawaited(_run(() => _n.send(a))),
+          ),
+        );
+      } else if (t?.state == AiTaskStateT.stopped &&
+          identical(x, lastEnd) &&
+          x.end?.reason == AiTurnEndReason.stopped) {
+        body.add(AicTaskStopped(item: x, items: items.take(i).toList(), task: t!));
+      } else {
+        body.add(one(x));
+      }
+    }
+    flush();
+
     final flow = <Widget>[
       if (v.failed && d == null) Text(l.aicFailed, style: TextStyle(fontSize: 13, color: c.text3)),
       if (d != null && d.hasMore && items.firstOrNull?.kind != AiItemKind.compaction)
@@ -891,133 +1077,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             ],
           ),
         ),
-      for (final x in items) ...[
-        ...settledUntil(x.at),
-        switch (x.kind) {
-          AiItemKind.segment => divider(x.text),
-          AiItemKind.compaction => divider(
-            l.aicCompacted(x.covered ?? 0),
-            onTap: d!.hasMore ? () => unawaited(_run(_n.older)) : null,
-          ),
-          AiItemKind.user => Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
-              AicBubble(x.text),
-            ],
-          ),
-          AiItemKind.tool => Row(
-            children: [
-              Icon(
-                x.tool?.failed ?? false ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
-                size: 12,
-                color: x.tool?.failed ?? false ? c.inkOrange : c.text3,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${aicToolLabel(l, x.tool?.name ?? '')}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
-                  style: small,
-                ),
-              ),
-            ],
-          ),
-          AiItemKind.turnEnd when x.end != null => Row(
-            children: [
-              Icon(CupertinoIcons.exclamationmark_triangle, size: 12, color: c.inkOrange),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  [
-                    aicEndReason(l, x.end!.reason),
-                    if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0)
-                      l.aicEndNotRun(n),
-                    if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0)
-                      l.aicEndInDoubt(n),
-                  ].join(' · '),
-                  style: small.copyWith(color: c.inkOrange),
-                ),
-              ),
-            ],
-          ),
-          AiItemKind.assistant => Builder(
-            builder: (_) {
-              final e = ends[x.id];
-              final u = e?.user;
-              final ver = u?.versions;
-              final readOnly = u?.readOnly ?? false;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AicLine(
-                    [
-                      l.aicWho,
-                      if (x.at != null) shortTime(x.at!, l, now),
-                      if (ver != null) l.aicVersion(ver.at),
-                    ].join(' · '),
-                  ),
-                  const SizedBox(height: 8),
-                  Text.rich(
-                    TextSpan(
-                      text: x.text,
-                      children: [
-                        if (x.aborted ?? false)
-                          TextSpan(
-                            text: ' ${l.aicAborted}',
-                            style: TextStyle(color: c.text3),
-                          ),
-                      ],
-                    ),
-                    style: say,
-                  ),
-                  if (e != null)
-                    Wrap(
-                      spacing: 12,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (ver != null && u != null)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              act(
-                                CupertinoIcons.chevron_left,
-                                '',
-                                running || ver.at <= 1
-                                    ? null
-                                    : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at - 1))),
-                              ),
-                              Text('${ver.at} / ${ver.of}', style: small),
-                              act(
-                                CupertinoIcons.chevron_right,
-                                '',
-                                running || ver.at >= ver.of
-                                    ? null
-                                    : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at + 1))),
-                              ),
-                            ],
-                          ),
-                        if (readOnly)
-                          act(
-                            CupertinoIcons.refresh,
-                            l.aicActRegenerate,
-                            running ? null : () => unawaited(_run(() => _n.regenerate(u!.id))),
-                          ),
-                        act(
-                          CupertinoIcons.arrow_branch,
-                          l.aicActFork,
-                          () => unawaited(_run(() async => widget.onForked(await _n.fork(e.forkAt)))),
-                        ),
-                        if (u != null && !readOnly) Text(l.aicActNoRegenerate, style: small),
-                      ],
-                    ),
-                ],
-              );
-            },
-          ),
-          _ => const SizedBox.shrink(),
-        },
-      ],
+      ...body,
       ...settledUntil(null, all: true),
+      ?widget.tail,
       if (running)
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
