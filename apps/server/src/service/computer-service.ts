@@ -29,6 +29,7 @@ import {
   setTaskComputer,
   taskFolders,
   wantComputer,
+  workspaceSlug,
   type ComputerRow,
 } from '../repo/computer-repo.ts';
 import { aiSettings } from '../db/schema/index.ts';
@@ -267,6 +268,8 @@ export async function ownComputer(
 export interface ServerComputers {
   provider: ComputerProvider;
   isolation: ComputerIsolation;
+  /** 只给这几个空间（短名）用；null 不限。托管时电脑不是 microVM 就只给内部试点（settings.ts serversOf） */
+  onlyFor: ReadonlySet<string> | null;
 }
 
 export interface ComputerTarget {
@@ -293,6 +296,9 @@ export async function computerFor(
   servers: ServerComputers | null,
 ): Promise<ComputerTarget | null> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    // 这个空间不在试点里：和没开服务端电脑一样，只能用成员自己的电脑
+    if (servers?.onlyFor && !servers.onlyFor.has(await workspaceSlug(tx, who.workspaceId)))
+      servers = null;
     const target = (r: Awaited<ReturnType<typeof computerById>>): ComputerTarget | null =>
       r && {
         id: r.id,

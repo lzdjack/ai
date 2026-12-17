@@ -3,6 +3,7 @@
 // 电脑、磁盘留着，再用时叫醒、文件还在。出网（AC4d-3）：电脑直接连不出去，经中继到出口代理，密钥只是占位符、发往
 // 规则写的地址时才换成真值，云元数据拦下。开发机没装 gVisor，用 runc（隔离程度照实记 container）。
 import https from 'node:https';
+import os from 'node:os';
 import type net from 'node:net';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -32,6 +33,8 @@ export interface ProviderUnderTest {
   provider: EnvProvider;
   /** 提供方那边还有没有这台电脑在跑的东西 */
   alive: (envId: string) => Promise<boolean>;
+  /** 每台电脑一个 microVM（kata）：电脑里是自己的内核，不是宿主机的 */
+  ownKernel?: boolean;
 }
 
 /** 同一套提供方测试（AC5-2 docker、AC5-3 k8s）：本机没有对应环境时整组跳过 */
@@ -57,7 +60,11 @@ export function serverComputerSuite(p: ProviderUnderTest | null, skipTitle: stri
     const tool = computerTools(db, {
       ...COMPUTER_TOOL_DEFAULTS,
       offlineWaitMs: 120_000,
-      servers: { provider: p!.name, isolation: 'container' },
+      servers: {
+        provider: p!.name,
+        isolation: p!.provider.capabilities().isolation,
+        onlyFor: null,
+      },
     }).find((x) => x.name === name)!;
     const who = { sessionId: session.sessionId, userId: A.userId, workspaceId: A.workspaceId };
     const envId = (await tool.env!(who)) ?? undefined;
@@ -171,13 +178,15 @@ export function serverComputerSuite(p: ProviderUnderTest | null, skipTitle: stri
     it('第一次用时起容器、执行器连回来；命令以普通用户跑，碰不到执行器的钥匙', async () => {
       const out = await use('computer_run', {
         command:
-          'id -u; echo kept > note.txt; ls /var/lib/cc-computer 2>&1 | head -1; touch /usr/x 2>&1 | head -1',
+          'id -u; echo kept > note.txt; ls /var/lib/cc-computer 2>&1 | head -1; touch /usr/x 2>&1 | head -1; echo "kernel $(uname -r)"',
         wait_seconds: 60,
       });
       expect(out).toContain('Exit code 0.');
       expect(out).toMatch(/^1000$/m);
       expect(out).toMatch(/Permission denied/);
       expect(out).toMatch(/Read-only file system/);
+      const kernel = /^kernel (.+)$/m.exec(out)?.[1];
+      if (p!.ownKernel) expect(kernel).not.toBe(os.release());
       const [{ id }] = (
         await su.query<{ id: string }>(`select id from ai_environments where env_key = $1`, [
           `personal:${A.userId}`,
@@ -186,7 +195,7 @@ export function serverComputerSuite(p: ProviderUnderTest | null, skipTitle: stri
       env = id;
       expect(await row()).toMatchObject({
         state: 'online',
-        isolation_level: 'container',
+        isolation_level: p!.provider.capabilities().isolation,
         provider_ref: refOf(env),
       });
       expect(await p!.alive(env)).toBe(true);

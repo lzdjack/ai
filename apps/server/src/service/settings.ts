@@ -8,7 +8,8 @@ import { llmProxySocket, type Config } from '@cloudcraft/config';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
-import type { DockerProviderSettings } from './docker-provider.ts';
+import type { ServerComputers } from './computer-service.ts';
+import { dockerIsolation, type DockerProviderSettings } from './docker-provider.ts';
 import type { K8sProviderSettings } from './k8s-provider.ts';
 import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
@@ -250,7 +251,7 @@ export function computerSettings(c: Config): {
     tools: {
       offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000,
       leaseMs: c.CC_COMPUTER_LEASE_SECONDS * 1000,
-      servers: provider && { provider: provider.kind, isolation: isolationOf(provider) },
+      servers: provider && serversOf(c, provider),
     },
     egress: {
       host: c.CC_EGRESS_HOST,
@@ -261,7 +262,20 @@ export function computerSettings(c: Config): {
 }
 
 /** 这种提供方的电脑隔离到什么程度（记在电脑上，界面照着写） */
+/**
+ * 服务端电脑给谁用：托管时电脑不是 microVM，只给内部试点的几个空间（06 §16.14「托管对外开放前必须 microVM，
+ * 不可降级」）；自部署和托管的 microVM 都不限
+ */
+export function serversOf(c: Config, p: ProviderSettings): ServerComputers {
+  const isolation = isolationOf(p);
+  const gated = c.CC_DEPLOY_MODE === 'saas' && isolation !== 'microvm';
+  const pilots = c.CC_COMPUTER_PILOT_WORKSPACES.split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return { provider: p.kind, isolation, onlyFor: gated ? new Set(pilots) : null };
+}
+
 export function isolationOf(p: ProviderSettings): ComputerIsolation {
-  if (p.kind === 'docker') return p.docker.runtime === 'runsc' ? 'gvisor' : 'container';
+  if (p.kind === 'docker') return dockerIsolation(p.docker.runtime);
   return p.k8s.runtime === 'gvisor' ? 'gvisor' : p.k8s.runtime === 'kata' ? 'microvm' : 'container';
 }

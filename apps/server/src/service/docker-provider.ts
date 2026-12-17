@@ -4,6 +4,7 @@
 // --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
 // host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有服务端用户进得去的目录，里面两个
 // Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以服务端自己的用户跑。
+import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import {
   LOCKED_DOWN,
   containerUser,
@@ -30,7 +31,7 @@ import {
 import type { EnvCapabilities, EnvConnect, EnvProvider, EnvSpec } from './env-provider.ts';
 
 export interface DockerProviderSettings {
-  runtime: 'runsc' | 'runc';
+  runtime: 'runsc' | 'kata' | 'runc';
   /** 仓库根：执行器源码只读挂进电脑，代码沙箱镜像的 Dockerfile 在它的 infra/sandbox 下 */
   executorDir: string;
 }
@@ -56,10 +57,14 @@ const volumes = (ref: string) => ({
   sys: `${ref}-sys`,
 });
 
+/** Docker 运行时对应的隔离程度：kata 每台电脑一个 microVM，runsc 是 gVisor，runc 只是容器 */
+export const dockerIsolation = (runtime: DockerProviderSettings['runtime']): ComputerIsolation =>
+  runtime === 'kata' ? 'microvm' : runtime === 'runsc' ? 'gvisor' : 'container';
+
 export function dockerProvider(s: DockerProviderSettings): EnvProvider {
   const { image, ready: ensureImage } = localSandboxImage(s.executorDir);
   const caps: EnvCapabilities = {
-    isolation: s.runtime === 'runsc' ? 'gvisor' : 'container',
+    isolation: dockerIsolation(s.runtime),
     suspend: 'disk',
   };
 
@@ -97,7 +102,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       .then((json) => {
         if (!(s.runtime in (JSON.parse(json) as Record<string, unknown>)))
           throw new Error(
-            `Docker has no "${s.runtime}" runtime: install gVisor, or set CC_COMPUTER_DOCKER_RUNTIME=runc (local development only)`,
+            `Docker has no "${s.runtime}" runtime: install ${s.runtime === 'kata' ? 'Kata Containers' : 'gVisor'} and register it as "${s.runtime}", or set CC_COMPUTER_DOCKER_RUNTIME=runc (local development only)`,
           );
       })
       .catch((e: unknown) => {
@@ -203,6 +208,14 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     );
     if (link.joinLater)
       await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
+    // 中继的地址直接写进电脑的 hosts：Docker 自带的域名解析在容器的网络命名空间里，kata 的 microVM 有自己的
+    // 网络栈、连不到它，查不到中继的名字
+    const relayIp = await docker([
+      'inspect',
+      '-f',
+      `{{(index .NetworkSettings.Networks "${netOf(ref)}").IPAddress}}`,
+      relayOf(ref),
+    ]);
     const v = volumes(ref);
     for (const name of Object.values(v))
       await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
@@ -218,6 +231,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       '--label',
       label,
       `--network=${netOf(ref)}`,
+      `--add-host=${RELAY}:${relayIp}`,
       '--user=0:0',
       ...LOCKED_DOWN,
       // the executor switches to the ordinary user for every run, owns what it writes for that user and

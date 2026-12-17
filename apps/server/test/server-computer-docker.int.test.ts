@@ -8,6 +8,8 @@ import { dockerProvider } from '../src/service/docker-provider.ts';
 import { serverComputerSuite } from './server-computer-suite.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../../..');
+/** 用哪个 Docker 运行时：默认 runc；有 KVM 和 Kata 的机器上设 CC_TEST_DOCKER_RUNTIME=kata 测 microVM（AC8） */
+const RUNTIME = (process.env.CC_TEST_DOCKER_RUNTIME ?? 'runc') as 'runc' | 'runsc' | 'kata';
 const hasDocker = (() => {
   try {
     execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 10_000 });
@@ -20,9 +22,10 @@ const hasDocker = (() => {
 serverComputerSuite(
   hasDocker
     ? {
-        title: 'Docker 里的服务端电脑',
+        title: `Docker 里的服务端电脑（${RUNTIME}）`,
         name: 'docker',
-        provider: dockerProvider({ runtime: 'runc', executorDir: REPO }),
+        provider: dockerProvider({ runtime: RUNTIME, executorDir: REPO }),
+        ownKernel: RUNTIME === 'kata',
         alive: async (env) =>
           execFileSync('docker', ['ps', '-q', '--filter', `label=${COMPUTER_LABEL}=${env}`])
             .toString()
