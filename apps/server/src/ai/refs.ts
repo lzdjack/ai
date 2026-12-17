@@ -4,7 +4,16 @@ import { AI_ASK_ENTRY, type AiRef } from '@cloudcraft/core-protocol';
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import { flowInstances, nodeRuns, rounds, skills, tickets } from '../db/schema/index.ts';
+import { bindArgs, type UiAction, type UiSpec } from '@cloudcraft/ui-spec';
+import {
+  flowInstances,
+  nodeRuns,
+  rounds,
+  scheduleFires,
+  schedules,
+  skills,
+  tickets,
+} from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { ticketName } from '../service/ticket-action.ts';
@@ -40,6 +49,8 @@ export async function resolveRefs(tx: Orm, refs: AiRef[]): Promise<AiRef[]> {
         case 'setup':
           if (!r.setup_step) throw missing();
           return { kind: 'setup', setup_step: r.setup_step };
+        case 'card_action':
+          return cardAction(tx, r);
         case 'code':
         case 'log': {
           if (!r.work_item_id || !r.round_no) throw missing();
@@ -128,6 +139,13 @@ function refLine(r: AiRef): string {
       return at({ read_with: 'read_skill', skill: r.skill_id, name: r.title });
     case 'setup':
       return at({ read_with: 'setup_status', step: r.setup_step });
+    case 'card_action':
+      return at({
+        card_button: r.title,
+        run: r.tool,
+        args: JSON.stringify(r.args ?? {}),
+        note: 'The person clicked this button on a result card: call run once with args, then say in one line what happened',
+      });
   }
 }
 
@@ -161,4 +179,37 @@ export const textOf = (m: NonNullable<EntryRecord['model']>[number] | undefined)
 export function askOf(e: Pick<EntryRecord, 'kind' | 'data' | 'model'>): Ask | undefined {
   if (e.kind === AI_ASK_ENTRY) return e.data as unknown as Ask;
   return e.kind === 'pi.user' ? { text: textOf(e.model?.[0]) } : undefined;
+}
+
+/**
+ * 结果卡上的按钮（§16.19）：从存着的卡里取调什么、参数，列表里的按钮绑上那一条；定时只有主人看得见（行级规则），
+ * 别人的、不存在的、那一块没有按钮的都退回。
+ */
+async function cardAction(tx: Orm, r: AiRef): Promise<AiRef> {
+  if (!r.result_id || !r.block) throw missing();
+  const [f] = await tx
+    .select({ result: scheduleFires.result })
+    .from(scheduleFires)
+    .innerJoin(schedules, eq(schedules.id, scheduleFires.scheduleId))
+    .where(and(eq(scheduleFires.id, r.result_id), isNull(schedules.deletedAt)));
+  const result = f?.result as { kind: string; spec?: UiSpec } | null | undefined;
+  const el = result?.kind === 'card' ? result.spec?.elements[r.block] : undefined;
+  const p = el?.props as
+    (UiAction & { button?: UiAction; items?: Record<string, unknown>[] }) | undefined;
+  const action =
+    el?.type === 'button'
+      ? { a: p as UiAction, item: {} }
+      : el?.type === 'list' && p?.button && r.item !== undefined && p.items?.[r.item]
+        ? { a: p.button, item: p.items[r.item]! }
+        : null;
+  if (!action) throw missing();
+  return {
+    kind: 'card_action',
+    result_id: r.result_id,
+    block: r.block,
+    ...(r.item !== undefined && el?.type === 'list' ? { item: r.item } : {}),
+    title: action.a.label,
+    tool: action.a.tool,
+    args: bindArgs(action.a.args, action.item),
+  };
 }

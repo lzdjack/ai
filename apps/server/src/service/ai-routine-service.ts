@@ -2,32 +2,35 @@
 // 那时定下。到点由 cc-sys 往定时自己的会话（routine_run）写一条输入，开一个短的后台回合，以定时主人的身份跑，每次
 // 先看主人还在不在这个空间；跑完通知本人（免打扰照样管），连续几次跑完没人打开看就自动暂停。
 // 到点和看结果都是 work_items 里的定时器（§2.9）：一个定时排着一项「到点」，每跑一次排一项「看结果」。
-// 早报（AC7b）是带 briefing 的定时：到点时另外以主人的身份数三格数字记在这次触发上，跑完记下 AI 最后那句，
-// 主对话按时间插一张早报卡，不进主对话的模型上下文。
+// 结果卡（AC7b，§16.19）：定时可以引用一份做卡的 Skill（建的时候记下版本），回合里 AI 用交卡工具交一张卡，过了
+// 通用校验记在这一次上；没交卡就记它最后那句。发到主对话的定时，主对话按时间插卡，不进主对话的模型上下文。
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import type {
-  AiBriefingCounts,
-  AiBriefingList,
   AiRoutine,
+  AiRoutineDelivery,
   AiRoutineDetail,
   AiRoutineList,
   AiRoutineOutcome,
   AiRoutinePauseReason,
+  AiRoutineResult,
+  AiRoutineResultList,
   AiRoutineRule,
   AiRoutineTool,
   AiSessionView,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { UiSpec } from '@cloudcraft/ui-spec';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Orm, Tx } from '../db/client.ts';
 import { readAs, withLeaseTx } from '../db/client.ts';
 import {
   aiInbox,
   aiSessions,
   aiSessionViews,
+  projects,
   scheduleFires,
   schedules,
-  ticketAssignees,
-  tickets,
+  skills,
+  skillVersions,
   userChanges,
   workItems,
   workspaceMembers,
@@ -39,8 +42,9 @@ import { newSession, type Who } from './ai-colleague-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
+import { ensureBuiltinSkills } from './skill-service.ts';
 import { notify, prefsOf } from './notify-service.ts';
-import { waitingOnMe } from './ticket-service.ts';
+import { ticketsNamed } from './assistant-tools.ts';
 
 export const ROUTINE = 'routine';
 
@@ -165,7 +169,9 @@ export interface NewRoutine {
   prompt: string;
   rule: Omit<AiRoutineRule, 'timezone'>;
   tools: AiRoutineTool[];
-  briefing?: boolean;
+  deliver: AiRoutineDelivery;
+  /** 照哪份做卡的 Skill 的哪一版（cardSkill 查到的） */
+  skill?: { id: string; version: number };
 }
 
 const changed = (tx: Tx, who: Who, refId: string) =>
@@ -193,7 +199,9 @@ export async function createRoutine(tx: Tx, ctx: ActorCtx, who: Who, r: NewRouti
       toolScope: [...new Set(r.tools)],
       sessionId: session.id,
       nextAt,
-      briefing: r.briefing ?? false,
+      deliver: r.deliver,
+      skillId: r.skill?.id ?? null,
+      skillVersion: r.skill?.version ?? null,
     })
     .returning({ id: schedules.id });
   await queueFire(tx, ctx, row!.id, who.userId, nextAt);
@@ -214,6 +222,36 @@ async function queueFire(tx: Tx, ctx: ActorCtx, id: string, owner: string, at: D
   await enqueueWork(tx, ctx, { kind: ROUTINE, singletonKey: key, payload, runAfter: at });
 }
 
+/**
+ * 建定时时引用的做卡 Skill：按键或名字找空间里生效的 card 种类，记下最新版。找不到返回能用的那几份的键，
+ * 让 AI 照着改。
+ */
+export async function cardSkill(tx: Tx, ctx: ActorCtx, name: string) {
+  await ensureBuiltinSkills(tx, ctx);
+  const rows = await tx
+    .select({ id: skills.id, key: skills.skillKey, name: skills.name })
+    .from(skills)
+    .where(
+      and(
+        eq(skills.kind, 'card'),
+        eq(skills.status, 'active'),
+        isNull(skills.deletedAt),
+        isNull(skills.projectId),
+      ),
+    );
+  const want = name.trim().toLowerCase();
+  const hit = rows.find((x) => x.key.toLowerCase() === want || x.name.toLowerCase() === want);
+  if (!hit) return { missing: rows.map((x) => x.key) };
+  const [v] = await tx
+    .select({ no: skillVersions.versionNo })
+    .from(skillVersions)
+    .where(eq(skillVersions.skillId, hit.id))
+    .orderBy(desc(skillVersions.versionNo))
+    .limit(1);
+  if (!v) return { missing: rows.map((x) => x.key) };
+  return { skill: { id: hit.id, version: v.no } };
+}
+
 /** 定时能用哪几样工具；不是定时的会话为空 */
 export async function routineScope(tx: Tx | Orm, sessionId: string) {
   const [s] = await tx
@@ -227,7 +265,23 @@ export async function routineScope(tx: Tx | Orm, sessionId: string) {
 
 type Row = typeof schedules.$inferSelect;
 
-function dto(r: Row, last: { plannedAt: Date; outcome: string | null } | undefined): AiRoutine {
+/** 定时引用的 Skill 叫什么（Skill 改名后跟着变，版本还是建的时候那一版） */
+async function skillNames(tx: Tx, rows: Row[]) {
+  const ids = [...new Set(rows.flatMap((r) => (r.skillId ? [r.skillId] : [])))];
+  const found = ids.length
+    ? await tx
+        .select({ id: skills.id, name: skills.name })
+        .from(skills)
+        .where(inArray(skills.id, ids))
+    : [];
+  return new Map(found.map((x) => [x.id, x.name]));
+}
+
+function dto(
+  r: Row,
+  last: { id: string; plannedAt: Date; outcome: string | null } | undefined,
+  names: Map<string, string>,
+): AiRoutine {
   return {
     id: r.id,
     title: r.title,
@@ -239,10 +293,15 @@ function dto(r: Row, last: { plannedAt: Date; outcome: string | null } | undefin
     next_at: r.nextAt?.toISOString() ?? null,
     unseen_runs: r.unseenRuns,
     session_id: r.sessionId,
-    briefing: r.briefing,
+    deliver: r.deliver as AiRoutineDelivery,
+    skill:
+      r.skillId && r.skillVersion
+        ? { id: r.skillId, name: names.get(r.skillId) ?? '', version: r.skillVersion }
+        : null,
     created_at: r.createdAt.toISOString(),
     last_run: last
       ? {
+          id: last.id,
           planned_at: last.plannedAt.toISOString(),
           outcome: last.outcome as AiRoutineOutcome | null,
         }
@@ -263,6 +322,7 @@ export async function listRoutines(db: Db, who: Who): Promise<AiRoutineList> {
       ? await tx
           .selectDistinctOn([scheduleFires.scheduleId], {
             scheduleId: scheduleFires.scheduleId,
+            id: scheduleFires.id,
             plannedAt: scheduleFires.plannedAt,
             outcome: scheduleFires.outcome,
           })
@@ -275,11 +335,13 @@ export async function listRoutines(db: Db, who: Who): Promise<AiRoutineList> {
           )
           .orderBy(scheduleFires.scheduleId, desc(scheduleFires.plannedAt))
       : [];
+    const names = await skillNames(tx, rows);
     return {
       items: rows.map((r) =>
         dto(
           r,
           last.find((x) => x.scheduleId === r.id),
+          names,
         ),
       ),
       next_cursor: null,
@@ -304,12 +366,13 @@ export async function readRoutine(db: Db, who: Who, id: string): Promise<AiRouti
       .orderBy(desc(scheduleFires.plannedAt))
       .limit(RUNS);
     return {
-      ...dto(r, runs[0]),
+      ...dto(r, runs[0], await skillNames(tx, [r])),
       runs: runs.reverse().map((x) => ({
+        id: x.id,
         planned_at: x.plannedAt.toISOString(),
         outcome: x.outcome as AiRoutineOutcome | null,
         reason: x.reason,
-        ...(r.briefing ? { counts: x.counts as AiBriefingCounts | null } : {}),
+        result: x.result as AiRoutineResult | null,
       })),
     };
   });
@@ -344,7 +407,7 @@ export async function setRoutineStatus(
       .returning();
     if (nextAt) await queueFire(tx, ctx, id, who.userId, nextAt);
     await changed(tx, who, id);
-    return dto(row!, undefined);
+    return dto(row!, undefined, await skillNames(tx, [row!]));
   });
 }
 
@@ -379,84 +442,13 @@ export async function seenRoutine(db: Db, who: Who, id: string): Promise<void> {
 
 export async function runRoutines(db: Db, s: RoutineSettings, owner: string) {
   const leases = await claimWork(db, { kinds: [ROUTINE], limit: 20, owner, leaseSeconds: 60 });
-  for (const lease of leases) {
-    const brief = await withLeaseTx(db, lease, (tx, ctx) => step(tx, ctx, lease, s));
-    if (brief) await countBriefing(db, lease.workspaceId, brief);
-  }
+  for (const lease of leases) await withLeaseTx(db, lease, (tx, ctx) => step(tx, ctx, lease, s));
 }
 
-/** 早报的这一次：数什么时候以来的 */
-type Brief = { fireId: string; routineId: string; owner: string; since: Date };
+const RESULT_DAYS = 7;
 
-/**
- * 早报的三格数字：系统任务看得到整个空间，所以另开一个以主人身份进空间的事务，和他自己的工单列表同一个可见范围。
- * 主人已经离开空间进不来，就不数。
- */
-async function countBriefing(db: Db, ws: string, b: Brief) {
-  try {
-    await inWorkspace(db, b.owner, ws, async (tx) => {
-      const counts = await briefingCounts(tx, b.owner, b.since);
-      await tx.update(scheduleFires).set({ counts }).where(eq(scheduleFires.id, b.fireId));
-      await tx
-        .insert(userChanges)
-        .values({ workspaceId: ws, userId: b.owner, kind: 'routine_updated', refId: b.routineId });
-    });
-  } catch (e) {
-    if (!(e instanceof ApiFailure)) throw e;
-  }
-}
-
-export async function briefingCounts(
-  tx: Tx,
-  userId: string,
-  since: Date,
-): Promise<AiBriefingCounts> {
-  const at = since.toISOString();
-  const [n] = (
-    await tx.execute<{ n: number }>(
-      sql`select count(*)::int as n from tickets where deleted_at is null and created_at >= ${at}::timestamptz`,
-    )
-  ).rows;
-  const mineIds = new Set(
-    (
-      await tx
-        .select({ id: ticketAssignees.ticketId })
-        .from(ticketAssignees)
-        .where(eq(ticketAssignees.userId, userId))
-    ).map((x) => x.id),
-  );
-  // 和工单列表「等你」一组同一个口径：你负责的在审核，或合入审核、复测等着你
-  const reviewing = mineIds.size
-    ? await tx
-        .select({ id: tickets.id })
-        .from(tickets)
-        .where(
-          and(
-            inArray(tickets.id, [...mineIds]),
-            eq(tickets.status, 'in_review'),
-            isNull(tickets.deletedAt),
-          ),
-        )
-    : [];
-  const waiting = await waitingOnMe(tx, userId, mineIds);
-  const [f] = (
-    await tx.execute<{ n: number }>(
-      sql`select count(distinct ro.ticket_id)::int as n
-            from reviews r join rounds ro on ro.id = r.round_id
-           where r.result = 'approved' and r.deleted_at is null and r.created_at >= ${at}::timestamptz`,
-    )
-  ).rows;
-  return {
-    new_tickets: n?.n ?? 0,
-    to_review: new Set([...reviewing.map((x) => x.id), ...waiting.keys()]).size,
-    fixed: f?.n ?? 0,
-  };
-}
-
-const BRIEFING_DAYS = 7;
-
-/** 主对话里的早报卡：最近一周数过的，新的在后 */
-export async function listBriefings(db: Db, who: Who): Promise<AiBriefingList> {
+/** 主对话里的结果卡：发到主对话的定时最近一周跑完的，新的在后；没跑成的也列，界面出一行灰字 */
+export async function listRoutineResults(db: Db, who: Who): Promise<AiRoutineResultList> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const rows = await tx
       .select({
@@ -465,43 +457,131 @@ export async function listBriefings(db: Db, who: Who): Promise<AiBriefingList> {
         title: schedules.title,
         rule: schedules.rule,
         plannedAt: scheduleFires.plannedAt,
-        counts: scheduleFires.counts,
-        note: scheduleFires.note,
+        finishedAt: scheduleFires.finishedAt,
         outcome: scheduleFires.outcome,
+        reason: scheduleFires.reason,
+        result: scheduleFires.result,
       })
       .from(scheduleFires)
       .innerJoin(schedules, eq(schedules.id, scheduleFires.scheduleId))
       .where(
         and(
           mine(who),
-          eq(schedules.briefing, true),
-          sql`${scheduleFires.counts} is not null`,
-          sql`${scheduleFires.plannedAt} > now() - make_interval(days => ${BRIEFING_DAYS})`,
+          eq(schedules.deliver, 'main'),
+          isNotNull(scheduleFires.finishedAt),
+          ne(scheduleFires.outcome, 'skipped'),
+          sql`${scheduleFires.plannedAt} > now() - make_interval(days => ${RESULT_DAYS})`,
         ),
       )
       .orderBy(desc(scheduleFires.plannedAt))
-      .limit(BRIEFING_DAYS * 2);
+      .limit(RESULT_DAYS * 24);
     return {
       items: rows.reverse().map((x) => ({
         id: x.id,
         routine_id: x.routineId,
         title: x.title,
         planned_at: x.plannedAt.toISOString(),
+        finished_at: x.finishedAt!.toISOString(),
         timezone: (x.rule as AiRoutineRule).timezone,
-        counts: x.counts as AiBriefingCounts,
-        note: x.note,
-        outcome: x.outcome as AiRoutineOutcome | null,
+        outcome: x.outcome as AiRoutineOutcome,
+        reason: x.reason,
+        result: x.result as AiRoutineResult | null,
       })),
     };
   });
 }
 
-async function step(
+/** 这个定时会话正在跑的那一次（交卡记在它上面）；不是定时的会话、已经跑完的没有 */
+export async function runningFire(tx: Tx, sessionId: string) {
+  const [f] = await tx
+    .select({
+      id: scheduleFires.id,
+      result: scheduleFires.result,
+      skillId: schedules.skillId,
+      skillVersion: schedules.skillVersion,
+    })
+    .from(scheduleFires)
+    .innerJoin(schedules, eq(schedules.id, scheduleFires.scheduleId))
+    .where(and(eq(schedules.sessionId, sessionId), isNull(scheduleFires.finishedAt)))
+    .orderBy(desc(scheduleFires.plannedAt))
+    .limit(1);
+  return f ?? null;
+}
+
+type CardSkill = { name: string; version: number };
+
+/** 交卡：记在正在跑的这一次上，带上照的是哪份 Skill 的哪一版 */
+export async function saveCard(tx: Tx, fireId: string, spec: UiSpec, skill: CardSkill | null) {
+  const result: AiRoutineResult = { kind: 'card', spec, skill };
+  await tx.update(scheduleFires).set({ result }).where(eq(scheduleFires.id, fireId));
+}
+
+/** 照哪份 Skill 做的：名字和版本，卡上能看出来 */
+export async function skillOf(
   tx: Tx,
-  ctx: ActorCtx,
-  lease: Lease,
-  s: RoutineSettings,
-): Promise<Brief | null> {
+  id: string | null,
+  version: number | null,
+): Promise<CardSkill | null> {
+  if (!id || !version) return null;
+  const [s] = await tx.select({ name: skills.name }).from(skills).where(eq(skills.id, id));
+  return s ? { name: s.name, version } : null;
+}
+
+/**
+ * 卡上引用的东西（ticket:M-12、project:<编号>、user:<编号>）里主人看不到的：按他的身份查（事务就是他的），
+ * 看不到的那几条由校验去掉，不报错（§16.19 校验第 3 条）。
+ */
+export async function hiddenRefs(tx: Tx, ws: string, refs: string[]): Promise<Set<string>> {
+  const hidden = new Set<string>();
+  const of = (kind: string) => refs.filter((r) => r.startsWith(`${kind}:`));
+  const id = (r: string) => r.slice(r.indexOf(':') + 1);
+  const named = of('ticket');
+  if (named.length) {
+    const { found } = await ticketsNamed(tx, named.map(id));
+    const seen = new Set(
+      found.flatMap((t) => [
+        `m-${t.seqNo}`,
+        ...(t.externalKey ? [t.externalKey.toLowerCase()] : []),
+      ]),
+    );
+    for (const r of named) if (!seen.has(id(r).toLowerCase())) hidden.add(r);
+  }
+  const uuidish = (r: string) => /^[0-9a-f-]{36}$/i.test(id(r));
+  const ps = of('project');
+  const pIds = ps.filter(uuidish).map(id);
+  const seenP = new Set(
+    (pIds.length
+      ? await tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(inArray(projects.id, pIds), isNull(projects.deletedAt)))
+      : []
+    ).map((x) => x.id),
+  );
+  for (const r of ps) if (!seenP.has(id(r))) hidden.add(r);
+  const us = of('user');
+  const uIds = us.filter(uuidish).map(id);
+  const seenU = new Set(
+    (uIds.length
+      ? await tx
+          .select({ id: workspaceMembers.userId })
+          .from(workspaceMembers)
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, ws),
+              inArray(workspaceMembers.userId, uIds),
+              eq(workspaceMembers.status, 'active'),
+              isNull(workspaceMembers.deletedAt),
+            ),
+          )
+      : []
+    ).map((x) => x.id),
+  );
+  for (const r of us) if (!seenU.has(id(r))) hidden.add(r);
+  return hidden;
+}
+
+async function step(tx: Tx, ctx: ActorCtx, lease: Lease, s: RoutineSettings): Promise<void> {
   const [item] = (
     await tx.execute<{ payload: Payload }>(
       sql`select payload from work_items where id = ${lease.workItemId}`,
@@ -509,8 +589,8 @@ async function step(
   ).rows;
   const p = item!.payload;
   // 定时是主人自己的行：以他的身份读写；他还在不在这个空间另外看
-  return readAs(tx, p.owner, async () =>
-    p.fire_id ? (await watch(tx, ctx, lease, p, s), null) : fire(tx, ctx, lease, p),
+  return readAs(tx, p.owner, () =>
+    p.fire_id ? watch(tx, ctx, lease, p, s) : fire(tx, ctx, lease, p),
   );
 }
 
@@ -531,19 +611,19 @@ async function present(tx: Tx, ws: string, userId: string) {
 }
 
 /** 到点：写一条输入叫醒定时的会话，排下一次和这一次的「看结果」 */
-async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<Brief | null> {
+async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<void> {
   const [r] = await tx
     .select()
     .from(schedules)
     .where(and(eq(schedules.id, p.schedule_id), isNull(schedules.deletedAt)))
     .for('update');
   await completeWork(tx, lease, 'done');
-  if (!r || r.status !== 'active' || !r.nextAt) return null;
+  if (!r || r.status !== 'active' || !r.nextAt) return;
   const planned = r.nextAt;
   // 暂停后又继续过，排着的这项早了：等到点再来
   if (planned.getTime() > Date.now() + 1_000) {
     await queueFire(tx, ctx, r.id, p.owner, planned);
-    return null;
+    return;
   }
   const who = { userId: p.owner, workspaceId: lease.workspaceId };
   if (!(await present(tx, lease.workspaceId, p.owner))) {
@@ -563,7 +643,7 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<Br
       .set({ status: 'paused', pauseReason: 'owner_left', nextAt: null, updatedAt: sql`now()` })
       .where(eq(schedules.id, r.id));
     await changed(tx, who, r.id);
-    return null;
+    return;
   }
   const next = nextRun(r.rule as AiRoutineRule, planned);
   await tx
@@ -577,12 +657,28 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<Br
     .values({ workspaceId: lease.workspaceId, scheduleId: r.id, plannedAt: planned })
     .onConflictDoNothing()
     .returning({ id: scheduleFires.id });
-  if (!f) return null;
+  if (!f) return;
+  const [prev] = await tx
+    .select({ at: scheduleFires.plannedAt })
+    .from(scheduleFires)
+    .where(and(eq(scheduleFires.scheduleId, r.id), sql`${scheduleFires.plannedAt} < ${planned}`))
+    .orderBy(desc(scheduleFires.plannedAt))
+    .limit(1);
+  const [skill] =
+    r.skillId && r.skillVersion
+      ? await tx
+          .select({ name: skills.name, body: skillVersions.body })
+          .from(skillVersions)
+          .innerJoin(skills, eq(skills.id, skillVersions.skillId))
+          .where(
+            and(eq(skillVersions.skillId, r.skillId), eq(skillVersions.versionNo, r.skillVersion)),
+          )
+      : [];
   const inbox = await postAiInbox(tx, {
     sessionId: r.sessionId,
     kind: 'message',
     clientMsgId: `routine:${f.id}`,
-    payload: { text: runText(r, planned) },
+    payload: { text: runText(r, planned, prev?.at ?? null, skill ?? null) },
   });
   await tx.update(scheduleFires).set({ inboxId: inbox.id }).where(eq(scheduleFires.id, f.id));
   await enqueueWork(tx, ctx, {
@@ -592,43 +688,43 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<Br
     runAfter: new Date(Date.now() + WATCH_MS),
   });
   await changed(tx, who, r.id);
-  if (!r.briefing) return null;
-  // 早报数上一次以来的；第一次数前 24 小时
-  const [prev] = await tx
-    .select({ at: scheduleFires.plannedAt })
-    .from(scheduleFires)
-    .where(and(eq(scheduleFires.scheduleId, r.id), sql`${scheduleFires.plannedAt} < ${planned}`))
-    .orderBy(desc(scheduleFires.plannedAt))
-    .limit(1);
-  return {
-    fireId: f.id,
-    routineId: r.id,
-    owner: p.owner,
-    since: prev?.at ?? new Date(planned.getTime() - DAY_MS),
-  };
 }
 
 const DAY_MS = 86_400_000;
 
 /** 给模型的那条输入：这次是哪一次、做什么、只能用什么。不带主对话 */
-function runText(r: Row, planned: Date) {
+function runText(
+  r: Row,
+  planned: Date,
+  prev: Date | null,
+  skill: { name: string; body: string } | null,
+) {
   const rule = r.rule as AiRoutineRule;
-  const at = new Intl.DateTimeFormat('en-CA', {
-    timeZone: rule.timezone,
-    dateStyle: 'short',
-    timeStyle: 'short',
-    hourCycle: 'h23',
-  }).format(planned);
+  const fmt = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: rule.timezone,
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    }).format(d);
+  const at = fmt(planned);
+  const since = prev ?? new Date(planned.getTime() - DAY_MS);
   return [
     '<system_note>',
     `Scheduled run "${r.title}", planned for ${at} (${rule.timezone}). Nobody is watching this run: do the job below with the allowed tools only, then answer with the result, written for the person to read later. Keep it short.`,
     `Job, as the person confirmed it: ${r.prompt}`,
     `Allowed tools: ${(r.toolScope as string[]).join(', ')}`,
-    ...(r.briefing
+    `${prev ? 'Previous run' : 'First run; 24 hours before it'}: ${fmt(since)} (${since.toISOString()})`,
+    ...(skill
       ? [
-          'This is a briefing: the system counts new tickets, those waiting for their review and those fixed, and shows the numbers above your answer. Do not repeat the counts; in one or two sentences say what needs their attention first.',
+          `Hand in the result as a card with post_result, made as this Skill says ("${skill.name}"):`,
+          '<skill>',
+          skill.body,
+          '</skill>',
         ]
-      : []),
+      : [
+          'If a card shows the result better than words, you may hand it in with post_result; otherwise just answer.',
+        ]),
     '</system_note>',
   ].join('\n');
 }
@@ -641,6 +737,7 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
       id: scheduleFires.id,
       createdAt: scheduleFires.createdAt,
       finishedAt: scheduleFires.finishedAt,
+      result: scheduleFires.result,
       inboxId: scheduleFires.inboxId,
       inboxStatus: aiInbox.status,
       sessionId: aiSessions.id,
@@ -662,14 +759,12 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
     return;
   }
   const { outcome, reason } = end ?? { outcome: 'failed' as const, reason: 'timeout' };
+  // 没交卡（或交不过）就记它最后那句（§16.19：不交卡时退回文字）
+  const said = outcome === 'done' && !f.result ? await lastSaid(tx, f.durableSessionId) : null;
+  const text: AiRoutineResult | null = said ? { kind: 'text', text: said } : null;
   await tx
     .update(scheduleFires)
-    .set({
-      outcome,
-      reason,
-      finishedAt: sql`now()`,
-      ...(outcome === 'done' ? { note: await lastSaid(tx, f.durableSessionId) } : {}),
-    })
+    .set({ outcome, reason, finishedAt: sql`now()`, ...(text ? { result: text } : {}) })
     .where(eq(scheduleFires.id, f.id));
   const [r] = await tx
     .update(schedules)

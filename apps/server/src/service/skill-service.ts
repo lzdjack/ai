@@ -37,7 +37,7 @@ import {
   type WorkflowIssue,
   type WorkflowNode,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
 import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
@@ -60,6 +60,9 @@ type Version = typeof skillVersions.$inferSelect;
  * Their text is in i18n under skill.builtin.<text>; raising `version` adds that version to every
  * workspace the next time Skills are read there, and rounds after that use it.
  */
+/** 内置的早报 Skill：定时引用它时按这个键找 */
+export const MORNING_BRIEFING = 'morning-briefing';
+
 const BUILTINS: {
   key: string;
   text: string;
@@ -96,6 +99,15 @@ const BUILTINS: {
     key: 'api-regression',
     text: 'api_regression',
     kind: 'verify',
+    loadMode: 'on_demand',
+    defaultOn: false,
+    version: 1,
+  },
+  // 早报（AC7b）：定时照它查三样、交一张卡；card 种类不进修单轮次
+  {
+    key: MORNING_BRIEFING,
+    text: 'morning_briefing',
+    kind: 'card',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
@@ -169,7 +181,12 @@ async function skillPool(tx: Tx, ctx: ActorCtx, projectId: string): Promise<Pool
     .select()
     .from(skills)
     .where(
-      and(isNull(skills.deletedAt), or(isNull(skills.projectId), eq(skills.projectId, projectId))),
+      and(
+        isNull(skills.deletedAt),
+        // 做卡的 Skill 只给定时这类引用它的地方用，不进修单轮次
+        ne(skills.kind, 'card'),
+        or(isNull(skills.projectId), eq(skills.projectId, projectId)),
+      ),
     )
     .orderBy(skills.createdAt, skills.skillKey);
   if (!rows.length) return [];

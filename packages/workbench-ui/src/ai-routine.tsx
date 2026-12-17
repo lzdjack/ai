@@ -1,13 +1,15 @@
 // AI 同事的定时（AC7a，docs/06 §16.2 D13）：左栏「定时」一组，点开看每次跑的结果。
 // 每次做什么、能用的工具都在建的时候由人确认，要改回主对话跟 AI 同事说（重新建一个）。
-// 早报（AC7b）：三格数字是系统按本人权限数的，主对话里按时间插一张早报卡，不进模型的上下文。
+// 结果卡（AC7b，§16.19）：AI 照 Skill 交的卡用 JSON 界面库画；结果放主对话的，主对话里按时间插，不进模型的上下文。
 import type {
-  AiBriefing,
-  AiBriefingCounts,
   AiItem,
+  AiRef,
   AiRoutine,
   AiRoutineDetail,
+  AiRoutineResult,
+  AiRoutineResultItem,
 } from '@cloudcraft/core-protocol';
+import { UiCard } from '@cloudcraft/ui-spec-react';
 import {
   ClockIcon,
   MessageIcon,
@@ -106,11 +108,11 @@ export function useAiRoutines(calls: AiCalls, key: unknown) {
   return { items, reload };
 }
 
-/** 主对话里的早报卡：定时列表变了（又跑了一次、数好了）就重读 */
-export function useAiBriefings(calls: AiCalls, key: unknown) {
-  const [items, setItems] = useState<AiBriefing[]>([]);
+/** 主对话里按时间插的定时结果：定时列表变了（又跑了一次）就重读 */
+export function useAiRoutineResults(calls: AiCalls, key: unknown) {
+  const [items, setItems] = useState<AiRoutineResultItem[]>([]);
   useEffect(() => {
-    calls.briefings().then(
+    calls.routineResults().then(
       (r) => setItems(r.items),
       () => {},
     );
@@ -118,67 +120,94 @@ export function useAiBriefings(calls: AiCalls, key: unknown) {
   return items;
 }
 
-/** 早报的三格：新进的单、等你审核、修好了 */
-function BriefCells({ c }: { c: AiBriefingCounts }) {
+/** 卡上点了什么：引用、站内地址、按钮（按钮带上引用发进主对话，由用的地方发） */
+export interface AiCardHandlers {
+  onRef?: (ref: string) => void;
+  onLink?: (href: string) => void;
+  onPress?: (label: string, ref: AiRef) => void;
+}
+
+/** 一次跑交的卡；标题右边写照哪份 Skill 出的 */
+function ResultCard(p: {
+  result: Extract<AiRoutineResult, { kind: 'card' }>;
+  runId: string;
+  title: string;
+  h: AiCardHandlers;
+}) {
   const t = useT();
-  const cell = (n: number, k: string, tone?: string) => (
-    <div className={`col aic-brief-cell${tone ? ` ${tone}` : ''}`}>
-      <span className="aic-brief-n">{n}</span>
-      <span className="f12 t3">{t(`aic.brief.${k}`)}</span>
-    </div>
-  );
+  const { onPress } = p.h;
   return (
-    <div className="row g8">
-      {cell(c.new_tickets, 'new')}
-      {cell(c.to_review, 'review', 'is-blue')}
-      {cell(c.fixed, 'fixed', 'is-green')}
+    <UiCard
+      spec={p.result.spec}
+      title={p.title}
+      note={p.result.skill ? t('aic.routine.by_skill', { name: p.result.skill.name }) : undefined}
+      onRef={p.h.onRef}
+      onLink={p.h.onLink}
+      onAction={
+        onPress
+          ? (a) =>
+              onPress(a.label, {
+                kind: 'card_action',
+                result_id: p.runId,
+                block: a.block,
+                ...(a.item === undefined ? {} : { item: a.item }),
+              })
+          : undefined
+      }
+    />
+  );
+}
+
+/** 没跑成、没跑的一行灰字 */
+function Missed(p: { outcome: AiRoutineDetail['runs'][number]['outcome']; reason: string | null }) {
+  const t = useT();
+  return (
+    <div className="row g8 f12 aic-rt-miss">
+      <ClockIcon width={13} height={13} />
+      {t(p.outcome === 'skipped' ? 'aic.routine.skipped' : 'aic.routine.failed', {
+        why: tOr(t, `ai.routine.reason.${p.reason ?? 'other'}`, 'ai.routine.reason.other'),
+      })}
     </div>
   );
 }
 
-/** 主对话里的早报卡：分隔线「今天 09:00 · 早报」，三格数字，下面一行是 AI 同事这次说的 */
-export function AiBriefingCard(p: { b: AiBriefing; onTickets?: () => void }) {
+/** 主对话里的一次定时结果：分隔线「今天 09:00 · 早报」，下面是交的卡、AI 那句话，或没跑成的一行灰字 */
+export function AiRoutineResultBlock(p: { x: AiRoutineResultItem; h: AiCardHandlers }) {
   const t = useT();
-  const b = p.b;
-  const note =
-    b.note ??
-    (b.outcome === null
-      ? t('aic.brief.running')
-      : b.outcome === 'done'
-        ? null
-        : t('aic.brief.failed'));
+  const x = p.x;
   return (
     <div className="col g8">
       <div className="aic-div">
-        {t('aic.brief.divider', { when: dayTime(b.planned_at, b.timezone, t) })}
+        {t('aic.routine.result_divider', {
+          when: dayTime(x.planned_at, x.timezone, t),
+          title: x.title,
+        })}
       </div>
-      <div className="row g8 f12 t3">
-        <span className="aic-rt-orb">
-          <SparkleIcon width={11} height={11} />
-        </span>
-        {`${t('aic.who')} · ${t('aic.brief.hello')}`}
-      </div>
-      <div className="card aic-brief">
-        <BriefCells c={b.counts} />
-        <div className="row g8 f12 t3 aic-brief-foot">
-          <span className="grow">{note ?? t('aic.brief.counted')}</span>
-          {p.onTickets ? (
-            <button type="button" className="f12 wb-link rv-plain" onClick={p.onTickets}>
-              {t('aic.brief.open')}
-            </button>
-          ) : null}
+      {x.result?.kind === 'card' ? (
+        <ResultCard result={x.result} runId={x.id} title={x.title} h={p.h} />
+      ) : x.result?.kind === 'text' ? (
+        <div className="col g8">
+          <div className="row g8 f12 t3">
+            <span className="aic-rt-orb">
+              <SparkleIcon width={11} height={11} />
+            </span>
+            {t('aic.who')}
+          </div>
+          <div className="f14 aic-say">{x.result.text}</div>
         </div>
-      </div>
+      ) : null}
+      {x.outcome !== 'done' ? <Missed outcome={x.outcome} reason={x.reason} /> : null}
     </div>
   );
 }
 
 /** 一次跑：时间分隔线，下面是这次 AI 同事答的，或没跑成的原因 */
 interface Run {
+  id: string;
   at: string;
   outcome: AiRoutineDetail['runs'][number]['outcome'];
   reason: string | null;
-  counts: AiBriefingCounts | null;
+  result: AiRoutineResult | null;
   items: AiItem[];
 }
 
@@ -196,28 +225,29 @@ function runsOf(detail: AiRoutineDetail, items: AiItem[]): Run[] {
     .map((r) => {
       const i = r.outcome === 'skipped' ? -1 : ran.indexOf(r) - off;
       return {
+        id: r.id,
         at: r.planned_at,
         outcome: r.outcome,
         reason: r.reason ?? null,
-        counts: r.counts ?? null,
+        result: r.result ?? null,
         items: i >= 0 ? (parts[i] ?? []) : [],
       };
     })
     .filter((r) => r.outcome === 'skipped' || r.items.length || r.outcome);
 }
 
-function RunBlock({ run, tz, t }: { run: Run; tz: string; t: Translate }) {
+function RunBlock(p: { run: Run; title: string; tz: string; h: AiCardHandlers }) {
+  const t = useT();
+  const { run, tz } = p;
   const said = run.items.filter((x) => x.kind === 'assistant' && x.text);
   const last = said.at(-1);
+  const card = run.result?.kind === 'card' ? run.result : null;
   return (
     <div className="col g10">
       <div className="aic-div">{dayTime(run.at, tz, t)}</div>
-      {run.counts ? (
-        <div className="card aic-brief">
-          <BriefCells c={run.counts} />
-        </div>
-      ) : null}
-      {last ? (
+      {/* 交了卡就看卡：AI 交卡后那句只是「交了」 */}
+      {card ? <ResultCard result={card} runId={run.id} title={p.title} h={p.h} /> : null}
+      {last && !card ? (
         <div className="col g8">
           <div className="row g8 f12 t3">
             <span className="aic-rt-orb">
@@ -229,12 +259,7 @@ function RunBlock({ run, tz, t }: { run: Run; tz: string; t: Translate }) {
         </div>
       ) : null}
       {run.outcome === 'failed' || run.outcome === 'skipped' ? (
-        <div className="row g8 f12 aic-rt-miss">
-          <ClockIcon width={13} height={13} />
-          {t(run.outcome === 'skipped' ? 'aic.routine.skipped' : 'aic.routine.failed', {
-            why: tOr(t, `ai.routine.reason.${run.reason ?? 'other'}`, 'ai.routine.reason.other'),
-          })}
-        </div>
+        <Missed outcome={run.outcome} reason={run.reason} />
       ) : !run.outcome ? (
         <div className="f12 t3">{t('aic.routine.running')}</div>
       ) : null}
@@ -250,6 +275,8 @@ export function AiRoutineMain(p: {
   onStatus: (s: AiRoutine['status']) => Promise<void>;
   onDelete: () => Promise<void>;
   onMain: () => void;
+  /** 卡上点了什么；按钮发进主对话 */
+  h: AiCardHandlers;
 }) {
   const t = useT();
   const r = p.detail ?? p.routine;
@@ -310,7 +337,9 @@ export function AiRoutineMain(p: {
             <div className="f12 aic-rt-miss">{t(`aic.routine.paused_note.${r.pause_reason}`)}</div>
           ) : null}
           {runs.length ? (
-            runs.map((x) => <RunBlock key={x.at} run={x} tz={r.rule.timezone} t={t} />)
+            runs.map((x) => (
+              <RunBlock key={x.id} run={x} title={r.title} tz={r.rule.timezone} h={p.h} />
+            ))
           ) : (
             <div className="f13 t3 aic-rt-empty">
               {r.next_at
@@ -342,13 +371,24 @@ function Mini({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** 右栏：每次做什么、能用的工具、按谁的权限、什么时候通知你 */
+/** 右栏：每次做什么、结果放哪、能用的工具、按谁的权限、什么时候通知你 */
 export function AiRoutineRail({ routine }: { routine: AiRoutine }) {
   const t = useT();
   return (
     <>
       <Mini title={t('ai.routine.field.prompt')}>
         <div className="f13 t2 aic-rt-text">{routine.prompt}</div>
+      </Mini>
+      <Mini title={t('ai.routine.field.deliver')}>
+        <div className="f13 t2">{t(`ai.routine.deliver.${routine.deliver}`)}</div>
+        {routine.skill ? (
+          <div className="f12 t3">
+            {t('aic.routine.skill_note', {
+              name: routine.skill.name,
+              version: routine.skill.version,
+            })}
+          </div>
+        ) : null}
       </Mini>
       <Mini title={t('ai.routine.field.tools')}>
         <div className="row g6 aic-rt-tools">

@@ -1,20 +1,25 @@
 // AI 同事的定时（AC7a，图「移动端-AI同事-定时」第 2 屏）：每次跑的结果按时间排，能暂停、继续、删除；
-// 要改几点跑、做什么回主对话说。早报（AC7b）的三格数字由系统数，主对话里出早报卡。照 packages/workbench-ui/src/ai-routine.tsx。
+// 要改几点跑、做什么回主对话说。照 Skill 交了结果卡（AC7b）的，这里和主对话里都画那张卡（lib/ui_spec/ui_card.dart），
+// 卡上的按钮发进主对话按点的人走。照 packages/workbench-ui/src/ai-routine.tsx。
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../core/tickets.dart' show ticketsProvider;
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
+import '../ui_spec/ui_card.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'review_dock.dart' show showFailure;
+import 'ticket_page.dart' show TicketPage;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -111,65 +116,82 @@ List<_Run> _runsOf(List<AiRoutineRun> runs, List<AiItem> items) {
   ];
 }
 
-/// 早报的三格：新进的单、等你审核、修好了
-class _BriefCells extends StatelessWidget {
-  const _BriefCells(this.counts);
-  final AiBriefingCounts counts;
+/// 结果卡上按钮点下去：把按钮上的字连同「点的是哪张卡哪一块哪一条」的引用发进主对话（ai-routine.tsx AiCardHandlers.onPress）
+typedef AicCardPress = Future<void> Function(String label, AiRef ref);
+
+/// 定时交的一张结果卡（ai-routine.tsx ResultCard）：工单号开工单（不在手上的列表里就去工单页），网址用浏览器开，
+/// 站内的 /tickets 去工单页；按钮按点的人走主对话
+class AicResultCard extends ConsumerWidget {
+  const AicResultCard({
+    super.key,
+    required this.result,
+    required this.runId,
+    required this.title,
+    required this.onUnbuilt,
+    this.press,
+  });
+  final AiRoutineResultAiRoutineResultCard result;
+  final String runId;
+  final String title;
+  final VoidCallback onUnbuilt;
+  final AicCardPress? press;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    void tickets() {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      ref.read(shellTabProvider.notifier).select(CcTab.chat);
+    }
+
+    final press = this.press;
+    return UiCard(
+      spec: result.spec,
+      title: title,
+      note: result.skill == null ? null : l.aicRoutineBySkill(result.skill!.name),
+      onRef: (r) {
+        final no = r.startsWith('ticket:') ? r.substring(7) : null;
+        final t = no == null
+            ? null
+            : (ref.read(ticketsProvider).value ?? const <TicketSummary>[]).where((x) => x.no == no).firstOrNull;
+        if (t == null) return tickets();
+        unawaited(
+          Navigator.of(context).push(
+            CupertinoPageRoute<void>(
+              builder: (_) => TicketPage(id: t.id, onUnbuilt: onUnbuilt),
+            ),
+          ),
+        );
+      },
+      onLink: (href) {
+        if (href.startsWith('http://') || href.startsWith('https://')) {
+          unawaited(launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication));
+        } else if (href.startsWith('/tickets')) {
+          tickets();
+        }
+      },
+      onAction: press == null
+          ? null
+          : (a) => unawaited(
+              press(a.label, AiRef(kind: AiRefKind.cardAction, resultId: runId, block: a.block, item: a.item)),
+            ),
+    );
+  }
+}
+
+/// 主对话里的一次定时结果（ai-routine.tsx AiRoutineResultBlock）：分隔线「今天 09:00 · 早报」，下面是交的卡、
+/// AI 那句话，或没跑成的一行灰字；不进模型的上下文
+class AicRoutineResultBlock extends StatelessWidget {
+  const AicRoutineResultBlock(this.x, {super.key, required this.onUnbuilt, this.press});
+  final AiRoutineResultItem x;
+  final VoidCallback onUnbuilt;
+  final AicCardPress? press;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    Widget cell(int n, String label, Color ink) => Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$n',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: c.text3),
-            ),
-          ],
-        ),
-      ),
-    );
-    return Row(
-      children: [
-        cell(counts.newTickets, l.aicBriefNew, c.text),
-        const SizedBox(width: 8),
-        cell(counts.toReview, l.aicBriefReview, c.inkBlue),
-        const SizedBox(width: 8),
-        cell(counts.fixed, l.aicBriefFixed, c.inkGreen),
-      ],
-    );
-  }
-}
-
-/// 主对话里的早报卡：分隔线「今天 09:00 · 早报」，三格数字，下面一行是 AI 同事这次说的；不进模型的上下文
-class AicBriefingCard extends ConsumerWidget {
-  const AicBriefingCard(this.b, {super.key});
-  final AiBriefing b;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = L.of(context);
-    final c = context.cc;
-    final note =
-        b.note ??
-        switch (b.outcome) {
-          null => l.aicBriefRunning,
-          AiBriefingOutcome.done => l.aicBriefCounted,
-          _ => l.aicBriefFailed,
-        };
+    final r = x.result;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -177,49 +199,66 @@ class AicBriefingCard extends ConsumerWidget {
           children: [
             Expanded(child: Container(height: 1, color: c.hair)),
             const SizedBox(width: 10),
-            Text(l.aicBriefDivider(_dayTime(b.plannedAt, l)), style: TextStyle(fontSize: 11.5, color: c.text3)),
+            Flexible(
+              flex: 3,
+              child: Text(
+                l.aicRoutineResultDivider(x.title, _dayTime(x.plannedAt, l)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: c.text3),
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(child: Container(height: 1, color: c.hair)),
           ],
         ),
         const SizedBox(height: 10),
-        Text('${l.aicWho} · ${l.aicBriefHello}', style: TextStyle(fontSize: 12, color: c.text3)),
-        const SizedBox(height: 6),
-        CcGlass(
-          radius: 18,
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _BriefCells(b.counts),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(note, style: TextStyle(fontSize: 13, color: c.text2, height: 1.5)),
-                  ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => ref.read(shellTabProvider.notifier).select(CcTab.chat),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: Text(l.aicBriefOpen, style: TextStyle(fontSize: 13, color: c.inkBlue)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+        if (r is AiRoutineResultAiRoutineResultCard)
+          AicResultCard(result: r, runId: x.id, title: x.title, onUnbuilt: onUnbuilt, press: press)
+        else if (r is AiRoutineResultAiRoutineResultText)
+          _Said(text: r.text),
+        if (x.outcome != AiRoutineResultItemOutcome.done) ...[
+          if (r != null) const SizedBox(height: 8),
+          _Miss(
+            text: x.outcome == AiRoutineResultItemOutcome.skipped
+                ? l.aicRoutineSkipped(_reason(x.reason, l))
+                : l.aicRoutineFailed(_reason(x.reason, l)),
           ),
-        ),
+        ],
       ],
     );
   }
 }
 
+/// AI 同事这次说的（没交卡时）
+class _Said extends StatelessWidget {
+  const _Said({required this.text, this.at});
+  final String text;
+  final String? at;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return CcGlass(
+      radius: 18,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text([l.aicWho, ?at].join(' · '), style: TextStyle(fontSize: 12, color: c.text3)),
+          const SizedBox(height: 6),
+          Text(text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
+        ],
+      ),
+    );
+  }
+}
+
 class AiRoutinePage extends ConsumerStatefulWidget {
-  const AiRoutinePage({super.key, required this.id});
+  const AiRoutinePage({super.key, required this.id, required this.onUnbuilt});
   final String id;
+  final VoidCallback onUnbuilt;
 
   @override
   ConsumerState<AiRoutinePage> createState() => _AiRoutinePageState();
@@ -242,6 +281,16 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 卡上的按钮：发进主对话，按点的人走正常的调工具流程，再回到主对话看确认卡（ai-colleague.tsx 同）
+  Future<void> _press(String label, AiRef r) async {
+    final main = ref.read(aiSessionsProvider).value?.where((s) => s.kind == AiSessionSummaryKind.main).firstOrNull;
+    if (main == null) return;
+    await ref.read(aiSessionProvider(main.id).notifier).send(label, refs: [r]);
+    if (!mounted) return;
+    Navigator.of(context).popUntil((x) => x.isFirst);
+    ref.read(shellTabProvider.notifier).select(CcTab.ai);
   }
 
   Future<void> _delete() async {
@@ -340,6 +389,15 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, color: c.text3),
                   ),
+                  if (r.skill case final sk?) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      l.aicRoutineSkillNote(sk.name, sk.version),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: c.text3),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -438,7 +496,8 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
                       style: TextStyle(fontSize: 13, color: c.text3),
                     ),
                   ),
-                for (final x in runs.reversed) _RunBlock(run: x),
+                for (final x in runs.reversed)
+                  _RunBlock(run: x, title: r?.title ?? '', onUnbuilt: widget.onUnbuilt, press: _press),
               ],
             ),
           ),
@@ -449,8 +508,11 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
 }
 
 class _RunBlock extends StatelessWidget {
-  const _RunBlock({required this.run});
+  const _RunBlock({required this.run, required this.title, required this.onUnbuilt, required this.press});
   final _Run run;
+  final String title;
+  final VoidCallback onUnbuilt;
+  final AicCardPress press;
 
   @override
   Widget build(BuildContext context) {
@@ -474,28 +536,12 @@ class _RunBlock extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          if (run.run.counts case final counts?) ...[
-            CcGlass(radius: 18, padding: const EdgeInsets.all(12), child: _BriefCells(counts)),
-            const SizedBox(height: 8),
-          ],
-          if (said != null)
-            CcGlass(
-              radius: 18,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    [l.aicWho, if (said.at != null) _dayTime(DateTime.parse(said.at!), l)].join(' · '),
-                    style: TextStyle(fontSize: 12, color: c.text3),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(said.text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
-                ],
-              ),
-            ),
+          if (run.run.result case final AiRoutineResultAiRoutineResultCard card)
+            AicResultCard(result: card, runId: run.run.id, title: title, onUnbuilt: onUnbuilt, press: press)
+          else if (said != null)
+            _Said(text: said.text, at: said.at == null ? null : _dayTime(DateTime.parse(said.at!), l)),
           if (o == AiRoutineRunOutcome.failed || o == AiRoutineRunOutcome.skipped) ...[
-            if (said != null) const SizedBox(height: 8),
+            if (said != null || run.run.result != null) const SizedBox(height: 8),
             _Miss(
               text: o == AiRoutineRunOutcome.skipped
                   ? l.aicRoutineSkipped(_reason(run.run.reason, l))

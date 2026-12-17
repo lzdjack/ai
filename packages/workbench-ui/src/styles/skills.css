@@ -20,6 +20,10 @@
 .sk-ic.is-verify {
   background: linear-gradient(160deg, #5edb7a, #28b04f);
 }
+/* 出卡的 Skill（定时结果卡、早报，§16.19） */
+.sk-ic.is-card {
+  background: linear-gradient(160deg, #c08cff, #8a4dff);
+}
 .sk-filter {
   margin: 0 6px 4px;
 }

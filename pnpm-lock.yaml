@@ -339,6 +339,9 @@ importers:
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../../packages/llm-gateway
+      '@cloudcraft/ui-spec':
+        specifier: workspace:*
+        version: link:../../packages/ui-spec
       '@fastify/static':
         specifier: 11.0.0
         version: 11.0.0
@@ -480,6 +483,9 @@ importers:
       '@cloudcraft/slot-contract':
         specifier: workspace:*
         version: link:../slot-contract
+      '@cloudcraft/ui-spec':
+        specifier: workspace:*
+        version: link:../ui-spec
       typebox:
         specifier: 1.4.7
         version: 1.4.7
@@ -560,6 +566,28 @@ importers:
         specifier: 8.3.8
         version: 8.3.8(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/ui-spec:
+    dependencies:
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
+
+  packages/ui-spec-react:
+    dependencies:
+      '@cloudcraft/ui-kit':
+        specifier: workspace:*
+        version: link:../ui-kit
+      '@cloudcraft/ui-spec':
+        specifier: workspace:*
+        version: link:../ui-spec
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+
   packages/workbench-ui:
     dependencies:
       '@cloudcraft/core-protocol':
@@ -568,6 +596,9 @@ importers:
       '@cloudcraft/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
+      '@cloudcraft/ui-spec-react':
+        specifier: workspace:*
+        version: link:../ui-spec-react
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0

@@ -184,8 +184,8 @@ export const AI_ASK_ENTRY = 'cc.ask';
 /** 话题关于什么（§16.1）：工作项另有 work_item_id；skill 是一份 Skill，setup 是这个空间的开工向导 */
 export const AI_ABOUT_KINDS = ['skill', 'setup'] as const;
 export type AiAboutKind = (typeof AI_ABOUT_KINDS)[number];
-/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步 */
-export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup'] as const;
+/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮 */
+export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup', 'card_action'] as const;
 /** 开工向导的步骤 */
 export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;
 
@@ -296,6 +296,9 @@ export type AiRoutineTool = (typeof AI_ROUTINE_TOOLS)[number];
 /** 一次跑得怎样：跑完了；没跑成（额度、模型出错、停下）；没跑（定时停了、主人不在了） */
 export const AI_ROUTINE_OUTCOMES = ['done', 'failed', 'skipped'] as const;
 export type AiRoutineOutcome = (typeof AI_ROUTINE_OUTCOMES)[number];
+/** 每次的结果发到哪：只在定时自己的页面，还是同时按时间插进主对话（AC7b） */
+export const AI_ROUTINE_DELIVERIES = ['routine', 'main'] as const;
+export type AiRoutineDelivery = (typeof AI_ROUTINE_DELIVERIES)[number];
 export const AI_CONSTRAINT_SCOPES = ['session', 'user'] as const;
 export const AI_MEMORY_SCOPES = ['user', 'space'] as const;
 export const AI_MEMORY_STATUSES = ['active', 'pending_confirm', 'deleted'] as const;

@@ -9,7 +9,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 /** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'plugin-ui'|'plugin-build'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
 
-const BROWSER_PACKAGES = new Set(['ui-kit', 'workbench-ui', 'admin-ui']);
+const BROWSER_PACKAGES = new Set(['ui-kit', 'ui-spec-react', 'workbench-ui', 'admin-ui']);
 
 /** 按目录判断元素类型 */
 function elementOfDir(relDir) {
@@ -82,11 +82,14 @@ function allowed(from, to) {
     case 'package':
       return to.kind === 'package' || to.kind === 'browser';
     case 'browser':
-      // 契约包（slot-contract）是给外部插件的公开约定，页面套件随它一起打包给官方集成仓库（02「页面套件随契约包发布」）
+      // 契约包（slot-contract）是给外部插件的公开约定，页面套件随它一起打包给官方集成仓库（02「页面套件随契约包发布」）；
+      // JSON 界面库（ui-spec 清单和校验、ui-spec-react 渲染器，06 §16.19）前后端共用
       return (
         to.dir === 'packages/core-protocol' ||
         to.dir === 'packages/ui-kit' ||
-        to.dir === 'packages/slot-contract'
+        to.dir === 'packages/slot-contract' ||
+        to.dir === 'packages/ui-spec' ||
+        to.dir === 'packages/ui-spec-react'
       );
     case 'plugin':
       return to.dir === 'packages/core-protocol';

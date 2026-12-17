@@ -1,6 +1,10 @@
 // AI 同事的接口（docs/06 §16.9）：会话列表、会话记录、上行命令和回执，以及 WebSocket 上的会话事件、逐字增量、快照。
 // 会话事件的 seq 是写入单位的提交序号（commit_seq）：同一个会话里只增不减，但不连续（别的对话、文档也占号），
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
+import { UiSpec } from '@cloudcraft/ui-spec';
+
+/** 结果卡的界面 JSON（§16.19）：从这里导出，接口描述和手机端客户端里才有名字 */
+export { UiElement, UiSpec } from '@cloudcraft/ui-spec';
 import { Type, type Static } from 'typebox';
 import {
   AI_ABOUT_KINDS,
@@ -10,6 +14,7 @@ import {
   AI_CONSTRAINT_SCOPES,
   AI_REF_KINDS,
   AI_REJECT_REASONS,
+  AI_ROUTINE_DELIVERIES,
   AI_ROUTINE_KINDS,
   AI_ROUTINE_OUTCOMES,
   AI_ROUTINE_PAUSE_REASONS,
@@ -98,7 +103,18 @@ export const AiRef = Type.Object({
   rev: Type.Optional(Type.Integer({ minimum: 0 })),
   /** setup：向导的哪一步 */
   setup_step: Type.Optional(Type.Enum([...AI_SETUP_STEPS])),
-  /** 服务端写的：单号或 Skill 的名字 */
+  /**
+   * card_action：点了哪张结果卡（这一次跑）的哪一块、列表里第几条（06 §16.19「按钮」）。调什么、参数是什么由
+   * 服务端从存着的卡里取（tool、args），请求里带的不算
+   */
+  result_id: Type.Optional(uuid),
+  block: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+  item: Type.Optional(Type.Integer({ minimum: 0, maximum: 7 })),
+  tool: Type.Optional(Type.String({ maxLength: 80 })),
+  args: Type.Optional(
+    Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()])),
+  ),
+  /** 服务端写的：单号、Skill 的名字或按钮上的字 */
   title: Type.Optional(Type.String({ maxLength: 200 })),
   /** 服务端写的：log 那一步自己起的名字 */
   step_title: Type.Optional(Type.String({ maxLength: 200 })),
@@ -430,25 +446,30 @@ export type AiRoutineRule = Static<typeof AiRoutineRule>;
 
 /** 一次跑的结果：跑完、没跑成、没跑（主人离开）；还在跑的为空 */
 export const AiRoutineRunOutcome = Nullable(Type.Enum([...AI_ROUTINE_OUTCOMES]));
-/** 早报的三格数字：到点时按主人的权限数，不是 AI 报的 */
-export const AiBriefingCounts = Type.Object({
-  /** 上次早报（第一次是前 24 小时）以来新进的单 */
-  new_tickets: Type.Integer(),
-  /** 现在等你审核的：你负责的单在审核，或合入审核、复测等着你 */
-  to_review: Type.Integer(),
-  /** 上次早报以来审核通过的 */
-  fixed: Type.Integer(),
-});
-export type AiBriefingCounts = Static<typeof AiBriefingCounts>;
+/**
+ * 一次跑交的结果（AC7b，06 §16.19）：AI 用交卡工具交的一张卡（过了通用校验），或者没交卡、交不过时它最后说的那句。
+ * 卡照哪份 Skill 的哪一版做的记在上面。
+ */
+export const AiRoutineResult = Type.Union([
+  Type.Object({
+    kind: Type.Literal('card'),
+    spec: UiSpec,
+    skill: Nullable(Type.Object({ name: Type.String(), version: Type.Integer() })),
+  }),
+  Type.Object({ kind: Type.Literal('text'), text: Type.String() }),
+]);
+export type AiRoutineResult = Static<typeof AiRoutineResult>;
 
 /** 一次跑：计划的时间和结果 */
 export const AiRoutineRun = Type.Object({
+  /** 卡上的按钮靠它找到这张卡（AiRef card_action 的 result_id） */
+  id: uuid,
   planned_at: Type.String({ format: 'date-time' }),
   outcome: AiRoutineRunOutcome,
   /** 没跑成、没跑的原因（回合结束的原因或 owner_left）；列表里的最近一次不带 */
   reason: Type.Optional(Nullable(Type.String())),
-  /** 早报：这次数的三格 */
-  counts: Type.Optional(Nullable(AiBriefingCounts)),
+  /** 交的卡或最后那句；还在跑、没跑成的为空。列表里的最近一次不带 */
+  result: Type.Optional(Nullable(AiRoutineResult)),
 });
 export type AiRoutineRun = Static<typeof AiRoutineRun>;
 
@@ -467,8 +488,10 @@ export const AiRoutine = Type.Object({
   unseen_runs: Type.Integer(),
   /** 每次跑的结果在这个会话里 */
   session_id: uuid,
-  /** 早报：每次另数三格数字，主对话里出早报卡 */
-  briefing: Type.Boolean(),
+  /** 结果发到哪：main 的同时按时间插进主对话 */
+  deliver: Type.Enum([...AI_ROUTINE_DELIVERIES]),
+  /** 照哪份 Skill 做（引用时记下的版本）；没有的为空 */
+  skill: Nullable(Type.Object({ id: uuid, name: Type.String(), version: Type.Integer() })),
   created_at: Type.String({ format: 'date-time' }),
   last_run: Nullable(AiRoutineRun),
 });
@@ -483,23 +506,24 @@ export const AiRoutineDetail = Type.Object({
 });
 export type AiRoutineDetail = Static<typeof AiRoutineDetail>;
 
-/** 主对话里的早报卡：按时间插在对话里，只给人看，不进模型的上下文 */
-export const AiBriefing = Type.Object({
-  /** 这一次触发 */
+/** 主对话里按时间插的结果卡（deliver = main 的定时，最近 7 天）：只给人看，不进主对话的模型上下文 */
+export const AiRoutineResultItem = Type.Object({
+  /** 这一次跑 */
   id: uuid,
   routine_id: uuid,
   title: Type.String(),
   planned_at: Type.String({ format: 'date-time' }),
+  finished_at: Type.String({ format: 'date-time' }),
   /** 定时上记的时区：卡上的「今天 09:00」按它写，和定时详情一致 */
   timezone: Type.String(),
-  counts: AiBriefingCounts,
-  /** AI 同事这次最后说的那句；还在跑、没跑成的为空 */
-  note: Nullable(Type.String()),
-  outcome: AiRoutineRunOutcome,
+  outcome: Type.Enum([...AI_ROUTINE_OUTCOMES]),
+  /** 没跑成的原因；跑完的为空 */
+  reason: Nullable(Type.String()),
+  result: Nullable(AiRoutineResult),
 });
-export type AiBriefing = Static<typeof AiBriefing>;
-export const AiBriefingList = Type.Object({ items: Type.Array(AiBriefing) });
-export type AiBriefingList = Static<typeof AiBriefingList>;
+export type AiRoutineResultItem = Static<typeof AiRoutineResultItem>;
+export const AiRoutineResultList = Type.Object({ items: Type.Array(AiRoutineResultItem) });
+export type AiRoutineResultList = Static<typeof AiRoutineResultList>;
 
 /** 暂停、继续；改几点跑、做什么回主对话说（重新建） */
 export const UpdateAiRoutineRequest = Type.Object({ status: Type.Enum([...AI_SCHEDULE_STATUSES]) });

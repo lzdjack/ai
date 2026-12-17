@@ -10,12 +10,12 @@ import {
   AiConstraintQuery,
   AiRoutine,
   AiRoutineDetail,
-  AiBriefingList,
   AiMemory,
   AiMemoryList,
   CreateAiMemoryRequest,
   UpdateAiMemoryRequest,
   AiRoutineList,
+  AiRoutineResultList,
   UpdateAiRoutineRequest,
   CreateAiConstraintRequest,
   UpdateAiConstraintRequest,
@@ -53,7 +53,7 @@ import {
 } from '../service/ai-colleague-service.ts';
 import {
   deleteRoutine,
-  listBriefings,
+  listRoutineResults,
   listRoutines,
   readRoutine,
   seenRoutine,
@@ -252,11 +252,11 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
     { schema: { params: Ws, response: { 200: AiRoutineList } } },
     async (req) => listRoutines(db, who(req)),
   );
-  // 主对话里的早报卡（AC7b）：按时间插进对话，只给人看
+  // 主对话里的结果卡（AC7b）：发到主对话的定时最近一周的，按时间插进对话，只给人看
   app.get(
-    `${B}/briefings`,
-    { schema: { params: Ws, response: { 200: AiBriefingList } } },
-    async (req) => listBriefings(db, who(req)),
+    `${B}/routine-results`,
+    { schema: { params: Ws, response: { 200: AiRoutineResultList } } },
+    async (req) => listRoutineResults(db, who(req)),
   );
   app.get(
     `${B}/routines/:id`,

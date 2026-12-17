@@ -574,3 +574,35 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
   background:var(--glass-2);border:1px solid var(--border-ctl);font-size:12px;font-weight:600;color:var(--text-2);
 }
 
+
+/* ---------- 12. JSON 界面库零件（06 §16.19，card 场合）：PC 渲染器 packages/ui-spec-react 只用这里的类 ---------- */
+.cc-uis{display:flex;flex-direction:column;gap:10px;width:660px;max-width:100%;padding:14px 16px}
+.cc-uis-hd{display:flex;align-items:center;gap:8px;min-width:0}
+.cc-uis-ic{width:26px;height:26px;flex:none;border-radius:var(--r-sm);background:var(--fill);color:var(--text-2);display:inline-flex;align-items:center;justify-content:center}
+.cc-uis-title{flex:1;min-width:0;font-size:var(--fs-base);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-uis-note{flex:none;font-size:var(--fs-sm);color:var(--text-3)}
+.cc-uis-stats{display:flex;gap:8px}
+.cc-uis-stat{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:var(--r-lg);background:var(--fill)}
+.cc-uis-n{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.cc-uis-l{font-size:var(--fs-sm);color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-uis-text{font-size:var(--fs-md);color:var(--text-2);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.cc-uis-sub{font-size:var(--fs-sm);font-weight:600;color:var(--text-3)}
+.cc-uis-list{display:flex;flex-direction:column;border-radius:var(--r-lg);background:var(--fill);padding:2px 12px}
+.cc-uis-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 0;font-size:var(--fs-md)}
+.cc-uis-row+.cc-uis-row{border-top:1px solid var(--hair)}
+.cc-uis-row-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.cc-uis-row-t>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-uis-row-t>span+span{font-size:var(--fs-sm);color:var(--text-3)}
+.cc-uis-open{border:0;padding:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.cc-uis-open:hover{color:var(--ink-blue)}
+.cc-uis-steps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:8px}
+.cc-uis-step{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);font-weight:600;color:var(--text-3);white-space:nowrap}
+.cc-uis-ck{width:16px;height:16px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:var(--fill)}
+.cc-uis-step.is-done{color:var(--ink-green)}.cc-uis-step.is-done .cc-uis-ck{background:var(--btn-ok-bg)}
+.cc-uis-step.is-current{color:var(--ink-teal)}.cc-uis-step.is-current .cc-uis-ck{background:var(--btn-run-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 22%,transparent)}
+.cc-uis-step.is-failed{color:var(--ink-red)}.cc-uis-step.is-failed .cc-uis-ck{background:var(--btn-danger-bg)}
+.cc-uis-bar{width:22px;height:2px;border-radius:1px;background:var(--hair)}.cc-uis-bar.is-ok{background:var(--green)}
+.cc-uis-link{align-self:flex-start;border:0;padding:0;background:none;font:inherit;font-size:var(--fs-md);font-weight:500;color:var(--ink-blue);cursor:pointer}
+.cc-uis-act{align-self:flex-start}
+.cc-uis-old{font-size:var(--fs-sm);color:var(--text-3)}
+.cc-uis .is-blue{color:var(--ink-blue)}.cc-uis .is-green{color:var(--ink-green)}.cc-uis .is-orange{color:var(--ink-orange)}.cc-uis .is-red{color:var(--ink-red)}

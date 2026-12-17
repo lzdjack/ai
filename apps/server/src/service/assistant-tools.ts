@@ -45,6 +45,15 @@ const FindTickets = Type.Object({
   ),
   project: Type.Optional(Type.String({ maxLength: 120, description: 'project name' })),
   updated_within_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
+  created_since: Type.Optional(
+    Type.String({
+      format: 'date-time',
+      description: 'only tickets that came in at or after this time',
+    }),
+  ),
+  updated_since: Type.Optional(
+    Type.String({ format: 'date-time', description: 'only tickets changed at or after this time' }),
+  ),
 });
 const ReadTicket = Type.Object({
   ticket: Type.String({ maxLength: 120, description: 'its number, e.g. M-12 or OKR-412' }),
@@ -185,6 +194,8 @@ const findTickets = lookup<typeof FindTickets>({
         a.updated_within_days
           ? gte(tickets.updatedAt, new Date(Date.now() - a.updated_within_days * 86_400_000))
           : undefined,
+        a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
+        a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
       );
       const found = await tx
         .select({ t: tickets, project: projects.name, reason: rounds.helpReason })

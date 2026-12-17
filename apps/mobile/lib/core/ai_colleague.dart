@@ -745,13 +745,14 @@ final aiRoutineProvider = FutureProvider.autoDispose.family<AiRoutineDetail, Str
   }
 });
 
-/// The briefing cards in the main conversation (AC7b, ai-routine.tsx useAiBriefings): read again when the routines are.
-final aiBriefingsProvider = FutureProvider.autoDispose<List<AiBriefing>>((ref) async {
+/// The routines' results in the main conversation (AC7b, ai-routine.tsx useAiRoutineResults), the last 7 days:
+/// read again when the routines are.
+final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResultItem>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) throw ApiFailure('auth.signed_out', '');
   ref.watch(aiRoutinesProvider);
   try {
-    return (await ref.read(apiProvider).ai.getWorkspacesAiBriefings(ws: ws)).items;
+    return (await ref.read(apiProvider).ai.getWorkspacesAiRoutineResults(ws: ws)).items;
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }

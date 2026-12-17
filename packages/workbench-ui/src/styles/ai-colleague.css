@@ -1636,33 +1636,6 @@
   line-height: 1.6;
 }
 
-/* 早报（AC7b）：三格数字，主对话和定时详情共用 */
-.aic-brief {
-  width: 660px;
-  max-width: 100%;
-  padding: 14px;
-}
-.aic-brief-cell {
-  flex: 1;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--fill);
-}
-.aic-brief-n {
-  font-size: 20px;
-  font-weight: 700;
-}
-.aic-brief-cell.is-blue .aic-brief-n {
-  color: var(--ink-blue);
-}
-.aic-brief-cell.is-green .aic-brief-n {
-  color: var(--ink-green);
-}
-.aic-brief-foot {
-  margin-top: 10px;
-}
-
 /* —— 记忆与规则（AC7c，定稿图 PC-AI同事-记忆与规则） —— */
 .aic-left-foot {
   margin-top: 6px;

@@ -16,7 +16,7 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_parts.dart' show AiMark;
 
-enum _Filter { all, coding, verify }
+enum _Filter { all, coding, verify, card }
 
 String _hm(String iso) => DateFormat.Hm().format(DateTime.parse(iso).toLocal());
 
@@ -45,6 +45,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
       _Filter.all => true,
       _Filter.coding => s.kind == SkillListItemKind.coding,
       _Filter.verify => s.kind == SkillListItemKind.verify,
+      _Filter.card => s.kind == SkillListItemKind.card,
     };
     final mine = list?.items.where((s) => !isBuiltin(s) && keep(s)).toList() ?? const [];
     final builtin = list?.items.where((s) => isBuiltin(s) && keep(s)).toList() ?? const [];
@@ -86,6 +87,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                   (_Filter.all, Text(l.mSkAll)),
                   (_Filter.coding, Text(l.skKindCoding)),
                   (_Filter.verify, Text(l.skKindVerify)),
+                  (_Filter.card, Text(l.skKindCard)),
                 ],
                 value: _filter,
                 onChanged: (f) => setState(() => _filter = f),
@@ -189,22 +191,24 @@ class _Group extends StatelessWidget {
 }
 
 /// The kind's mark: an eye for 验证, code brackets for 编码.
+/// 改代码蓝、验证绿、出卡紫（skills-page.tsx KindIcon）
 class _KindMark extends StatelessWidget {
-  const _KindMark({required this.verify});
-  final bool verify;
+  const _KindMark(this.kind);
+  final SkillListItemKind kind;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
+    final (bg, icon) = switch (kind) {
+      SkillListItemKind.verify => (c.green, CupertinoIcons.eye),
+      SkillListItemKind.card => (c.purple, CupertinoIcons.square_stack_3d_up),
+      _ => (c.blue, CupertinoIcons.chevron_left_slash_chevron_right),
+    };
     return Container(
       width: 40,
       height: 40,
-      decoration: BoxDecoration(color: verify ? c.green : c.blue, borderRadius: BorderRadius.circular(CcSize.rMd)),
-      child: Icon(
-        verify ? CupertinoIcons.eye : CupertinoIcons.chevron_left_slash_chevron_right,
-        size: 20,
-        color: const Color(0xFFFFFFFF),
-      ),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(CcSize.rMd)),
+      child: Icon(icon, size: 20, color: const Color(0xFFFFFFFF)),
     );
   }
 }
@@ -235,7 +239,7 @@ class _SkillRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         child: Row(
           children: [
-            _KindMark(verify: s.kind == SkillListItemKind.verify),
+            _KindMark(s.kind),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -414,9 +418,11 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     _name.text = f?.name ?? d.name;
     _desc.text = f?.description ?? d.description;
     _body.text = f?.body ?? d.latest.body;
-    _kind = (f?.kind.json ?? d.kind.json) == 'verify'
-        ? SaveSkillDraftRequestKind.verify
-        : SaveSkillDraftRequestKind.coding;
+    _kind = switch (f?.kind.json ?? d.kind.json) {
+      'verify' => SaveSkillDraftRequestKind.verify,
+      'card' => SaveSkillDraftRequestKind.card,
+      _ => SaveSkillDraftRequestKind.coding,
+    };
     _savedAt = f?.savedAt;
     _filled = true;
   }
@@ -562,6 +568,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                               items: [
                                 (SaveSkillDraftRequestKind.coding, Text(l.skKindCoding)),
                                 (SaveSkillDraftRequestKind.verify, Text(l.skKindVerify)),
+                                (SaveSkillDraftRequestKind.card, Text(l.skKindCard)),
                               ],
                               value: _kind,
                               onChanged: (k) => setState(() => _kind = k),

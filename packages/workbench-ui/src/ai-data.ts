@@ -13,7 +13,7 @@ import type {
   AiRef,
   AiRoutine,
   AiRoutineDetail,
-  AiBriefingList,
+  AiRoutineResultList,
   AiMemory,
   AiMemoryList,
   CreateAiMemoryRequest,
@@ -68,8 +68,8 @@ export interface AiCalls {
   setRoutine(id: string, status: AiRoutine['status']): Promise<AiRoutine>;
   deleteRoutine(id: string): Promise<unknown>;
   routineSeen(id: string): Promise<unknown>;
-  /** 主对话里的早报卡 */
-  briefings(): Promise<AiBriefingList>;
+  /** 主对话里按时间插的定时结果（结果放主对话的，最近 7 天） */
+  routineResults(): Promise<AiRoutineResultList>;
   /** 记忆与规则（AC7c）：我的记忆和团队知识；写一条、改、确认或批准、删 */
   memories(): Promise<AiMemoryList>;
   addMemory(body: CreateAiMemoryRequest): Promise<AiMemory>;

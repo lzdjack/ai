@@ -76,7 +76,6 @@ def p_ai():
         t = T[tid]
         return trow(t, right_override="").replace('<span class="d10 ell"', f'<span class="tag tg-{stc}" style="height:17px;font-size:10.5px">{state}</span><span class="d10 ell"', 1)[:-12] + f'</div><span class="go{" sec" if sec else ""}" style="align-self:center">{btn}</span></div>'
 
-    stat = lambda n, l, c="var(--text)": f'<div class="col" style="flex:1;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="f20 w7 num" style="color:{c};font-size:20px">{n}</span><span class="f12 t3">{l}</span></div>'
     step = ai_step
     bar = lambda c: f'<span style="width:22px;height:2px;background:{c}"></span>'
 
@@ -88,13 +87,7 @@ def p_ai():
   </div>
   <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 24px);mask-image:linear-gradient(180deg,transparent 0,#000 24px)">
     <div class="divd">今天 09:00 · 早报</div>
-    <div class="col g8">
-      {ai_line("AI 同事 · 早上好，林某。昨天下班到现在：")}
-      <div class="card" style="width:660px;padding:14px">
-        <div class="row g10">{stat("5", "新进的单 · 团队同事分诊了 4 张")}{stat("2", "等你审核", "var(--ink-blue)")}{stat("1", "昨晚修好", "var(--ink-green)")}</div>
-        <div class="row g8 f12 t3" style="margin-top:10px"><span class="grow">分诊没把握的 1 张在「收单」里等人认领</span><span class="lnk">看今天进的单 ›</span></div>
-      </div>
-    </div>
+    {brief_card(5, 2, 1, u_text("团队同事分诊了 4 张；分诊没把握的 1 张在「收单」里等人认领。"), u_link("看今天进的单"))}
     <div class="me">TK-20855 用普通员工再测一次，重点看切换第二个周期。</div>
     <div class="col g8">
       {ai_line("AI 同事 · 开了一个任务，在独立的电脑上跑，不占你的电脑")}
@@ -4055,13 +4048,67 @@ def _tool_chips(tools=ROUTINE_TOOLS):
     return '<div class="row g6" style="flex-wrap:wrap">' + "".join(f'<span class="tag tg-n" style="height:24px;padding:0 10px">{t}</span>' for t in tools) + '</div>'
 
 
-def _brief(new, review, fixed, note):
-    """早报卡：三格数字 + 一行要你看的。"""
-    cell = lambda n, t: f'<div class="col grow" style="gap:2px;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="w7" style="font-size:20px">{n}</span><span class="f12 t3">{t}</span></div>'
-    return (f'<div class="card" style="padding:14px 16px">'
-            f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",13)}</span><span class="f14 w7 grow">早报</span><span class="f12 t3">只用了建定时时定下的 4 样工具</span></div>'
-            f'<div class="row g8" style="margin-top:10px">{cell(new, "新进的单")}{cell(review, "等你审核")}{cell(fixed, "昨晚修好")}</div>'
-            f'<div class="f13 t2" style="margin-top:10px;line-height:1.6">{note}</div></div>')
+# 结果卡（AC7b，06 §16.19）：定时照 Skill 交的 JSON 界面，零件和产品同一套 `.cc-uis-*`（tokens/components.css）
+def _tone(t):
+    return f" is-{t}" if t else ""
+
+
+def uis(title, *blocks, note=""):
+    nt = f'<span class="cc-uis-note">{note}</span>' if note else ""
+    return f'<div class="cc-card cc-uis"><div class="cc-uis-hd"><span class="cc-uis-ic">{I("clock",13)}</span><span class="cc-uis-title">{title}</span>{nt}</div>{"".join(blocks)}</div>'
+
+
+def u_stats(*items):
+    """items: (数字, 名字[, 颜色])"""
+    return '<div class="cc-uis-stats">' + "".join(f'<div class="cc-uis-stat"><span class="cc-uis-n{_tone(x[2] if len(x) > 2 else "")}">{x[0]}</span><span class="cc-uis-l">{x[1]}</span></div>' for x in items) + '</div>'
+
+
+def u_text(t, tone=""):
+    return f'<div class="cc-uis-text{_tone(tone)}">{t}</div>'
+
+
+def u_list(rows, title="", btn=""):
+    """rows: (标题, 小字[, 颜色])"""
+    head = f'<span class="cc-uis-sub">{title}</span>' if title else ""
+    b = f'<button class="cc-btn cc-btn-xs cc-btn-sec">{btn}</button>' if btn else ""
+    body = "".join(f'<div class="cc-uis-row"><span class="cc-uis-row-t"><span class="{("is-" + r[2]) if len(r) > 2 else ""}">{r[0]}</span>{f"<span>{r[1]}</span>" if r[1] else ""}</span>{b}</div>' for r in rows)
+    return f'<div class="col g6">{head}<div class="cc-uis-list">{body}</div></div>'
+
+
+def u_table(cols, rows):
+    th = "".join(f"<th>{c}</th>" for c in cols)
+    tr = "".join("<tr>" + "".join(f"<td>{v}</td>" for v in r) + "</tr>" for r in rows)
+    return f'<table class="cc-table"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>'
+
+
+def u_steps(*steps):
+    """steps: (名字, done / current / todo / failed)；和任务卡的步骤条同一个样子"""
+    glyph = {"done": I("check", 11, 2.6), "current": I("loader", 11, 2.6), "failed": I("x", 10, 2.6), "todo": ""}
+    out = []
+    for i, (t, st) in enumerate(steps):
+        if i:
+            out.append(f'<span class="cc-uis-bar{"" if st == "todo" else " is-ok"}"></span>')
+        out.append(f'<span class="cc-uis-step is-{st}"><span class="cc-uis-ck">{glyph[st]}</span>{t}</span>')
+    return '<div class="cc-uis-steps">' + "".join(out) + '</div>'
+
+
+def u_link(t):
+    return f'<button class="cc-uis-link row g4">{t}{I("chevr",12)}</button>'
+
+
+def u_btn(t):
+    return f'<button class="cc-btn cc-btn-sm cc-btn-sec cc-uis-act">{t}</button>'
+
+
+def u_old():
+    return '<div class="cc-uis-old">这一块要更新 App 才能看</div>'
+
+
+BRIEF_NOTE = "照 Skill「早报」出的"
+
+
+def brief_card(new, review, fixed, *rest):
+    return uis("早报", u_stats((new, "新进的单"), (review, "等你审核", "blue"), (fixed, "昨晚修好", "green")), *rest, note=BRIEF_NOTE)
 
 
 _FEED = 'class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)"'
@@ -4077,17 +4124,16 @@ def p_airoutine():
             f'<button class="cc-btn cc-btn-sm cc-btn-sec">暂停</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="color:var(--ink-red)">删除</button></div>'
             f'<div {_FEED}>'
             f'{sep("昨天 09:00")}'
-            f'{_brief(5, 2, 1, "TK-20833 修了两轮都没过检查，停在「需要协助」，建议你今天看一眼。")}'
+            f'{brief_card(5, 2, 1, u_text("TK-20833 修了两轮都没过检查，停在「需要协助」，建议你今天看一眼。"))}'
             f'{ai_done("clock", "var(--text-3)", "已过期", "在 Jira 给 TK-20790 发评论：已复现", "定时跑的时候出的卡 · 30 分钟没人点，没做")}'
             f'{sep("今天 09:00")}'
-            f'{ai_line("AI 同事 · 09:00 · 跑了 40 秒")}'
-            f'<div class="f14" style="line-height:1.7">TK-20871 第 2 轮已经交付，等你审核；审批中心昨晚发了测试，复测还没人做。</div>'
-            f'{_brief(3, 1, 2, "分诊没把握的 1 张在收单里等人认领 · <span class=lnk>看今天进的单 ›</span>")}'
+            f'{brief_card(3, 1, 2, u_text("TK-20871 第 2 轮已经交付等你审核；审批中心昨晚发了测试，复测还没人做。"), u_list([("TK-20833 导出按钮点了没反应", "修了两轮没过检查 · 需要协助", "orange"), ("TK-20869 分组切换后列表空白", "分诊没把握 · 在收单里等人认领")], title="要你看的"), u_link("看今天进的单"))}'
             f'</div>'
             f'<div style="padding:6px 40px 18px"><div class="row g10" style="height:46px;padding:0 16px;border-radius:14px;background:var(--fill);color:var(--text-3)">{I("msg",15)}<span class="f13 grow">要改几点跑、做什么，回主对话跟 AI 同事说，比如「早报改到 8:30」</span><span class="f13 lnk" style="font-weight:500">去主对话 ›</span></div></div>'
             f'</main>')
     right = aside(
         f'<div class="card" style="padding:12px 14px"><div class="mini">每次做什么</div><div class="f13 t2" style="line-height:1.6">汇总昨天 9 点到现在：新进的单、等我审核的、昨晚修好的；有卡住的单单独说。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">结果放哪</div><div class="f13 t2" style="line-height:1.6">这个定时里一份，主对话里也出一张卡</div><div class="f12 t3" style="margin-top:6px">卡照 Skill「早报」第 1 版出</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">能用的工具</div>{_tool_chips()}<div class="f12 t3" style="margin-top:8px;line-height:1.55">建的时候你确认过，之后每次只用这几样。都是查东西；要动东西会出卡问你，30 分钟没人点就作废、不做。</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">按谁的权限</div><div class="f13 t2" style="line-height:1.6">按你的权限查，每次跑之前重新核对。你离开这个空间或权限被收回，就不再跑。</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">什么时候通知你</div>'
@@ -4096,6 +4142,37 @@ def p_airoutine():
         f'<div class="kv2"><span class="t2">没跑成</span><span class="f13 w6">一定通知</span></div>'
         f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">免打扰时段（22:00–08:00）不推送，结束后汇总一条。连续 5 次跑完你都没打开看，就自动暂停。</div></div>')
     return ai_left("每天 09:00 早报") + main + right
+
+
+def p_aiuis():
+    """AI 同事 · 结果卡的零件（AC7b）：定时照 Skill 交的卡，8 种零件都在这三张卡里；App 认不得的零件写「要更新 App 才能看」。"""
+    sep = lambda t: f'<div class="divd">{t}</div>'
+    c1 = brief_card(5, 2, 1,
+                    u_list([("TK-20871 点击分组后界面卡住", "第 2 轮 · 等你审核"), ("TK-20855 进度条切换周期不刷新", "第 1 轮 · 等你审核")], title="等你审核", btn="打回"),
+                    u_link("看今天进的单"))
+    c2 = uis("每周五 发布回顾",
+             u_steps(("发测试", "done"), ("复测", "done"), ("合回主分支", "current"), ("发正式", "todo")),
+             u_table(["项目", "这周发了", "复测没过", "回滚"], [["审批中心", 3, 1, 0], ["绩效", 1, 0, 1]]),
+             u_text("绩效周三的正式版回滚过一次，原因在发布记录里。", "orange"),
+             u_btn("开一个话题聊回滚"),
+             note="照 Skill「发布回顾」出的")
+    c3 = uis("收单情况", u_stats((12, "今天进的单"), (2, "没认领", "orange")), u_old())
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px;border-bottom:1px solid var(--hair)">'
+            f'<span class="orb" style="width:30px;height:30px">{I("spark",15,style="color:#fff")}</span>'
+            f'<div class="col" style="gap:1px"><span class="f16 w7">主对话</span><span class="f12 t3">定时交的结果卡按时间插在对话里，不进 AI 同事的上下文</span></div></div>'
+            f'<div {_FEED}>{sep("今天 09:00 · 早报")}{c1}{sep("今天 16:00 · 每周五 发布回顾")}{c2}</div>'
+            f'<div style="padding:6px 40px 18px"><div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div></div>'
+            f'</main>')
+    part = lambda k, v: f'<div class="row g8" style="align-items:flex-start;padding:6px 0;border-top:1px solid var(--hair)"><span class="f13 t2" style="flex:none;width:52px">{k}</span><span class="f12 t3 grow" style="line-height:1.5">{v}</span></div>'
+    right = aside(
+        f'<div class="card" style="padding:12px 14px"><div class="mini">卡上能放的</div>'
+        f'{part("数字格", "2 到 4 格，每格是查出来的数")}{part("一段话", "AI 同事要你看的，可以标颜色")}{part("列表", "最多 8 条，点开工单；可以每条带一个按钮")}'
+        f'{part("表格", "最多 4 列 8 行")}{part("进度", "几步走到哪一步")}{part("链接", "站内页面，或这次查到的网址")}{part("按钮", "一张卡最多 2 个，列表里每条也能带一个")}</div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">点了按钮会怎样</div><div class="f13 t2" style="line-height:1.6">按点的人的权限做；要动东西的先出确认卡。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">App 比卡旧的时候</div><div class="f12 t3" style="margin-bottom:8px;line-height:1.5">认不得的那一块提示更新，其余照常显示</div>{c3.replace("cc-uis", "cc-uis", 1).replace('class="cc-card cc-uis"', 'class="cc-card cc-uis" style="padding:12px"')}</div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">数从哪来</div><div class="f13 t2" style="line-height:1.6">每个数都对得上这次查到的结果；你看不到的单不放。</div></div>')
+    return ai_left() + main + right
 
 
 def p_airoutine_new():
@@ -4107,6 +4184,8 @@ def p_airoutine_new():
             f'{row("什么时候", "工作日 09:00（北京时间）· 第一次是明天 09:00")}'
             f'{row("每次做什么", "汇总昨天 9 点到现在：新进的单、等我审核的、昨晚修好的；有卡住的单单独说")}'
             f'{row("能用的工具", _tool_chips())}'
+            f'{row("结果放哪", "这个定时里一份，主对话里也出一张卡")}'
+            f'{row("照哪份 Skill 出卡", "早报 · 第 1 版（内置）")}'
             f'{row("按谁的权限", "你的权限 · 每次跑之前重新核对，你离开空间或权限收回就停")}</div>'
             f'<div class="col g4 f12 t3" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:var(--fill);line-height:1.55">'
             f'<span class="row g6">{I("lock",12)}建好以后每次只用这 4 样工具，不会自己加；要换得重新建</span>'
@@ -4195,6 +4274,7 @@ PAGES = {
     "ai-cards": ("AI 同事 · 确认卡", "ai", p_aicards()),
     "ai-routine": ("AI 同事 · 定时", "ai", p_airoutine()),
     "ai-routine-new": ("AI 同事 · 建定时的确认卡", "ai", p_airoutine_new()),
+    "ai-uis": ("AI 同事 · 结果卡的零件", "ai", p_aiuis()),
     "ai-memory": ("AI 同事 · 记忆与规则", "ai", p_aimemory()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
