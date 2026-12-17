@@ -778,3 +778,43 @@ final aiMemoryBookProvider = FutureProvider.autoDispose<AiMemoryBook>((ref) asyn
 /// 待你确认的条数：AI 在读过外部内容的那一轮记下的个人记忆
 int aiMemoryPending(AiMemoryList m) =>
     m.items.where((x) => x.scope == AiMemoryScope.user && x.status == AiMemoryStatus.pendingConfirm).length;
+
+/// 一个任务的详情（AC6-7d，ai-task.tsx useAiTask）：页头、任务信息、结果卡都读它。状态和步骤是服务端按记录推算的；
+/// 每回一条、回合起停都重读一次，和电脑上一样。
+final aiTaskProvider = AsyncNotifierProvider.autoDispose.family<AiTaskNotifier, AiTaskDetail, String>(
+  AiTaskNotifier.new,
+);
+
+class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
+  AiTaskNotifier(this.sessionId);
+  final String sessionId;
+
+  @override
+  Future<AiTaskDetail> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) throw ApiFailure('auth.signed_out', '');
+    ref.watch(aiSessionProvider(sessionId).select((v) => (v.detail?.items.length, v.detail?.turn?.state)));
+    try {
+      return await ref.read(apiProvider).ai.getWorkspacesAiSessionsByIdTask(ws: ws, id: sessionId);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  /// 人确认验收检查（只有工单处理人能确认，带版本防并发）；确认了重读
+  Future<void> confirmAcceptance(String id, int version) async {
+    try {
+      await ref
+          .read(apiProvider)
+          .ai
+          .postWorkspacesAiAcceptanceChecksByIdConfirm(
+            ws: ref.read(authProvider).workspaceId!,
+            id: id,
+            body: ConfirmAcceptanceRequest(version: version),
+          );
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    ref.invalidateSelf();
+  }
+}
