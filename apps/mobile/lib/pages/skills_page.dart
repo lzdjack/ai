@@ -229,6 +229,11 @@ class _SkillRow extends StatelessWidget {
         ? '${l.skUseDraft(s.latest.versionNo + 1)} · ${l.mSkSaved(_hm(d.savedAt))}'
         : s.everywhere
         ? l.skUseEverywhere
+        // 出卡的不按项目启用，发布了就能在建定时的时候点名；复制来的还没发布 (skills-page.tsx useText)
+        : s.kind == SkillListItemKind.card && s.status == SkillListItemStatus.draft
+        ? l.skUseDraft(s.latest.versionNo)
+        : s.kind == SkillListItemKind.card
+        ? l.skUseCard(s.latest.versionNo)
         : using.isEmpty
         ? l.skUseNone
         : l.mSkUsing(using.join(' · '));
@@ -486,6 +491,24 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     }
   }
 
+  /// 出卡的 Skill：不按项目启用，发布了就能在建定时的时候点名
+  Future<void> _publish(SkillDetail d) async {
+    final l = L.of(context);
+    if (_dirty(d) && await _save() == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final done = await ref.read(skillProvider(d.id).notifier).publish();
+      if (mounted) setState(() => _fill(done));
+    } on ApiFailure catch (e) {
+      if (mounted) setState(() => _error = e.offline || e.message.isEmpty ? l.mLoginServerDown : e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _enable(SkillDetail d) async {
     var cur = d;
     if (_dirty(d)) {
@@ -612,6 +635,25 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
               child: readOnly
                   ? CcDock(
                       child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
+                    )
+                  : d?.kind == SkillDetailKind.card
+                  ? Builder(
+                      builder: (_) {
+                        // a draft or unsaved text goes out as the next version; a copy not yet published
+                        // goes out as it is (skills-page.tsx `publish`)
+                        final changed = d!.draft != null || _dirty(d);
+                        final publish = changed || d.status == SkillDetailStatus.draft;
+                        return CcDock(
+                          note: l.skRailCardHow(d.name),
+                          child: CcPrimaryButton(
+                            label: publish
+                                ? l.skRailPublish(d.latest.versionNo + (changed ? 1 : 0))
+                                : l.skRailPublished(d.latest.versionNo),
+                            busy: _busy,
+                            onPressed: !ready || !publish ? null : () => _publish(d),
+                          ),
+                        );
+                      },
                     )
                   : CcDock(
                       note: d == null ? l.skEmptyNote : l.mSkNext(d.latest.versionNo),

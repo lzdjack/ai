@@ -2361,6 +2361,51 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     expect(tk.status).toBe(201);
     const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
+
+    // a card Skill is not turned on per project: publishing alone makes it usable for routines
+    let card = (
+      await call('POST', sk(), {
+        name: '周报',
+        kind: 'card',
+        load_mode: 'on_demand',
+        description: '每周一张卡',
+        summary: '每周一张卡',
+        body: '# 周报',
+        draft: true,
+        origin: { via: 'file', file_name: '周报.md' },
+      })
+    ).body as unknown as Detail;
+    const on = await call('POST', `${sk(card.id)}/rollout`, {
+      rev: card.rev,
+      projects: [{ project_id: A.projectId, enabled: true }],
+    });
+    expect(on.body.code).toBe('skill.card_no_project');
+    card = (
+      await call('PUT', `${sk(card.id)}/draft`, {
+        name: '周报',
+        kind: 'card',
+        description: '每周一张卡',
+        body: '# 周报\n第 2 版',
+        rev: card.rev,
+      })
+    ).body as unknown as Detail;
+    card = (
+      await call('POST', `${sk(card.id)}/rollout`, {
+        rev: card.rev,
+        publish_draft: true,
+        projects: [],
+      })
+    ).body as unknown as Detail;
+    expect(card).toMatchObject({ status: 'active', draft: null, latest: { version_no: 2 } });
+    // a copy of the built-in 早报 is v1 not yet published: publishing it keeps v1
+    const brief = (
+      (await call('GET', sk())).body as { items: { id: string; skill_key: string }[] }
+    ).items.find((x) => x.skill_key === 'morning-briefing')!;
+    let mine = (await call('POST', `${sk(brief.id)}/copy`)).body as unknown as Detail;
+    expect(mine).toMatchObject({ status: 'draft', draft: null, latest: { version_no: 1 } });
+    mine = (await call('POST', `${sk(mine.id)}/rollout`, { rev: mine.rev, projects: [] }))
+      .body as unknown as Detail;
+    expect(mine).toMatchObject({ status: 'active', latest: { version_no: 1 } });
   });
 
   it('M2k-2：贴文件链接导入成草稿，非本平台 / 非文本 / 找不到 / 太长都说清楚；AI 起草和改只给结果不落库，采用后仍是草稿，启用前任何轮次不带、启用后下一轮才带', async () => {

@@ -6778,5 +6778,11 @@
   "m.aic.mem.edit_title": "改这条记忆",
   "m.aic.mem.wait": "待批准",
   "m.aic.rule.to_user": "改成所有对话",
-  "m.aic.rule.to_session": "改成只这个话题"
+  "m.aic.rule.to_session": "改成只这个话题",
+  "error.skill.card_no_project": "出卡的 Skill 不用启用到项目，发布了就能在建定时的时候点名",
+  "sk.rail.card": "定时怎么用",
+  "sk.rail.card_how": "建定时的时候跟 AI 同事点名，比如「每天 9 点照『{name}』给我发一张卡」。定时记下建的时候的版本，之后再改这个 Skill，已经建好的定时不跟着变。",
+  "sk.rail.publish": "发布 v{n}",
+  "sk.rail.published": "v{n} 已发布，建定时就能用",
+  "sk.use.card": "v{n} 可用"
 }

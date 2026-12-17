@@ -97,8 +97,10 @@ class AiColleagueTab extends ConsumerWidget {
     final tickets = ref.watch(ticketsProvider).value ?? const <TicketSummary>[];
     final waiting = _decisions(all, tickets);
     final v = main == null ? null : ref.watch(aiSessionProvider(main.id));
-    // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet
+    // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet and no 定时, whose result cards land in the feed
+    // (ai-colleague.tsx `first`)
     final first =
+        (ref.watch(aiRoutinesProvider).value?.isEmpty ?? false) &&
         v?.detail != null &&
         v!.detail!.items.isEmpty &&
         v.detail!.queued.isEmpty &&

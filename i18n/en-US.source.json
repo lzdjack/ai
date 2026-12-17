@@ -6778,5 +6778,11 @@
   "m.aic.mem.edit_title": "8dcca2d20fab",
   "m.aic.mem.wait": "f755b01e2711",
   "m.aic.rule.to_user": "f6ab13c85b18",
-  "m.aic.rule.to_session": "5c2904de43fb"
+  "m.aic.rule.to_session": "5c2904de43fb",
+  "error.skill.card_no_project": "b92feb84c413",
+  "sk.rail.card": "96e8ede15002",
+  "sk.rail.card_how": "baac0dcd4f0f",
+  "sk.rail.publish": "558b65b71636",
+  "sk.rail.published": "53c12d43adc8",
+  "sk.use.card": "e5aab2dabe6d"
 }

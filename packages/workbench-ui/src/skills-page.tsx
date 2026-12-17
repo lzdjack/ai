@@ -105,6 +105,8 @@ function useText(s: SkillListItem, t: Translate) {
   if (s.draft) return t('sk.use.draft', { n: s.latest.version_no + 1 });
   if (s.status === 'draft') return t('sk.use.draft', { n: s.latest.version_no });
   if (s.everywhere) return t('sk.use.everywhere');
+  // 出卡的不按项目启用，发布了就能在建定时的时候点名
+  if (s.kind === 'card') return t('sk.use.card', { n: s.latest.version_no });
   if (s.usage.length) return s.usage.map((u) => u.project_name).join(' · ');
   return t('sk.use.none');
 }
@@ -735,8 +737,10 @@ function EditorRail(p: {
 }) {
   const t = useT();
   const d = p.detail;
-  const publish = !!d && (!!d.draft || p.dirty);
-  const target = d ? d.latest.version_no + (publish ? 1 : 0) : 0;
+  // a draft or unsaved text goes out as the next version; a copy not yet published goes out as it is
+  const changed = !!d && (!!d.draft || p.dirty);
+  const publish = changed || d?.status === 'draft';
+  const target = d ? d.latest.version_no + (changed ? 1 : 0) : 0;
   const initial = useMemo(
     () =>
       Object.fromEntries(
@@ -809,58 +813,101 @@ function EditorRail(p: {
     }
   };
 
+  // 出卡的 Skill 不按项目启用：建定时的时候点名、记下版本，发布了就能用
+  const card = d.kind === 'card';
+  const publishCard = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const cur = p.dirty ? await p.saveFirst() : d;
+      if (!cur) return;
+      // a copy not yet published has no draft: it goes out as the version it has
+      p.onDone(
+        await p.calls.rollout(cur.id, { rev: cur.rev, publish_draft: !!cur.draft, projects: [] }),
+      );
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const used = (v: SkillVersionView) =>
     d.projects.filter((x) => x.applies && x.version_id === v.id).map((x) => x.name);
   const who = (id: string | null) => (id ? (d.people[id] ?? t('sk.someone')) : t('sk.platform'));
   return (
     <aside className="glass panel col g12 wb-rail">
       {p.ai}
-      <div className="card sk-card">
-        <div className="wb-mini">{t('sk.rail.enable')}</div>
-        {d.projects.length ? (
-          d.projects.map((x) => (
-            <label key={x.project_id} className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}>
-              <span
-                className={`cc-checkbox${checked[x.project_id] ? ' is-checked' : ''}${x.can_manage ? '' : ' is-disabled'}`}
-                role="checkbox"
-                aria-checked={!!checked[x.project_id]}
-                tabIndex={x.can_manage ? 0 : -1}
-                onClick={() =>
-                  x.can_manage && setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
-                }
-                onKeyDown={(e) =>
-                  e.key === ' ' &&
-                  x.can_manage &&
-                  setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
-                }
-              >
-                {checked[x.project_id] ? <CheckIcon width={11} height={11} /> : null}
-              </span>
-              <span className={`f13 grow ell${x.can_manage ? '' : ' t3'}`}>{x.name}</span>
-              <span className="f12 t3" style={{ flex: 'none' }}>
-                {status(x)}
-              </span>
-            </label>
-          ))
-        ) : (
-          <div className="f12 t3">{t('sk.rail.no_projects')}</div>
-        )}
-        <div className="cc-divider" style={{ margin: '6px 0' }} />
-        <div className="row g8 f13" style={{ padding: '4px 0' }}>
-          <span className="cc-radio is-checked" aria-hidden />
-          {t('sk.rail.next')}
+      {card ? (
+        <div className="card sk-card">
+          <div className="wb-mini">{t('sk.rail.card')}</div>
+          <div className="f12 t2">{t('sk.rail.card_how', { name: d.name })}</div>
+          {d.provenance === 'official' ? null : (
+            <button
+              type="button"
+              className="cc-btn cc-btn-pri sk-wide"
+              disabled={busy || !publish}
+              onClick={() => void publishCard()}
+            >
+              {publish
+                ? t('sk.rail.publish', { n: target })
+                : t('sk.rail.published', { n: d.latest.version_no })}
+            </button>
+          )}
+          {error ? <div className="wb-err">{error}</div> : null}
         </div>
-        <div className="f11 t3 sk-note">{runningNote(d, t)}</div>
-        <button
-          type="button"
-          className="cc-btn cc-btn-pri sk-wide"
-          disabled={busy || (!on.length && !off.length)}
-          onClick={() => void go()}
-        >
-          {label}
-        </button>
-        {error ? <div className="wb-err">{error}</div> : null}
-      </div>
+      ) : (
+        <div className="card sk-card">
+          <div className="wb-mini">{t('sk.rail.enable')}</div>
+          {d.projects.length ? (
+            d.projects.map((x) => (
+              <label
+                key={x.project_id}
+                className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}
+              >
+                <span
+                  className={`cc-checkbox${checked[x.project_id] ? ' is-checked' : ''}${x.can_manage ? '' : ' is-disabled'}`}
+                  role="checkbox"
+                  aria-checked={!!checked[x.project_id]}
+                  tabIndex={x.can_manage ? 0 : -1}
+                  onClick={() =>
+                    x.can_manage &&
+                    setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
+                  }
+                  onKeyDown={(e) =>
+                    e.key === ' ' &&
+                    x.can_manage &&
+                    setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
+                  }
+                >
+                  {checked[x.project_id] ? <CheckIcon width={11} height={11} /> : null}
+                </span>
+                <span className={`f13 grow ell${x.can_manage ? '' : ' t3'}`}>{x.name}</span>
+                <span className="f12 t3" style={{ flex: 'none' }}>
+                  {status(x)}
+                </span>
+              </label>
+            ))
+          ) : (
+            <div className="f12 t3">{t('sk.rail.no_projects')}</div>
+          )}
+          <div className="cc-divider" style={{ margin: '6px 0' }} />
+          <div className="row g8 f13" style={{ padding: '4px 0' }}>
+            <span className="cc-radio is-checked" aria-hidden />
+            {t('sk.rail.next')}
+          </div>
+          <div className="f11 t3 sk-note">{runningNote(d, t)}</div>
+          <button
+            type="button"
+            className="cc-btn cc-btn-pri sk-wide"
+            disabled={busy || (!on.length && !off.length)}
+            onClick={() => void go()}
+          >
+            {label}
+          </button>
+          {error ? <div className="wb-err">{error}</div> : null}
+        </div>
+      )}
       <div className="card sk-card">
         <div
           className="wb-mini sk-mini-link"
