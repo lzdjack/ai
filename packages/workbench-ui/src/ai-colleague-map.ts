@@ -132,7 +132,8 @@ export function examplesOf(items: TicketSummary[], sources: string[], t: Transla
           label: t('ast.ex.reject', { no: review.no }),
           fill: t('ast.ex.reject_fill', { no: review.no }),
         }
-      : look('ast.ex.releases'),
+      : // 没有等你审核的单时教一句建定时（AC7b 早报）；发布已经在输入框上面的三句里
+        { kind: 'do', label: t('ast.ex.briefing'), ask: t('ast.ex.briefing') },
     sources.length === 1 ? look('ast.ex.intake_of', { name: sources[0]! }) : look('ast.ex.intake'),
     stuck ? why('ast.ex.why', stuck.no) : any ? why('ast.ex.what', any.no) : look('ast.ex.fixing'),
   ];

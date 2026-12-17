@@ -16,7 +16,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui/tab_bar.dart' show ccAiTones;
-import 'ai_routine_page.dart' show AicBriefingCard;
+import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 
 const _white = Color(0xFFFFFFFF);
@@ -97,7 +97,7 @@ String refLabel(AiRef r, L l) {
       return x.endLine != null ? l.aiRefCodeLines(file, x.line!, x.endLine!) : l.aiRefCodeLine(file, x.line!);
     }
     if (r.kind == AiRefKind.log) return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
-    if (r.kind == AiRefKind.skill) return r.title ?? '';
+    if (r.kind == AiRefKind.skill || r.kind == AiRefKind.cardAction) return r.title ?? '';
     return switch (r.setupStep) {
       AiRefSetupStep.repos => l.aiRefSetup(2, l.obS2Name),
       AiRefSetupStep.envs => l.aiRefSetup(3, l.obS3Name),
@@ -110,6 +110,7 @@ String refLabel(AiRef r, L l) {
     AiRefKind.code => l.aiRefKindCode,
     AiRefKind.log => l.aiRefKindLog,
     AiRefKind.skill => l.aiRefKindSkill,
+    AiRefKind.cardAction => l.aiRefKindCardAction,
     _ => l.aiRefKindSetup,
   };
   return [kind, place(), if (r.roundNo != null) l.aiRefRound(r.roundNo!)].where((x) => x.isNotEmpty).join(' · ');
@@ -130,6 +131,7 @@ class AicRefQuote extends StatelessWidget {
       AiRefKind.code => CupertinoIcons.chevron_left_slash_chevron_right,
       AiRefKind.log => CupertinoIcons.square_list,
       AiRefKind.skill => CupertinoIcons.doc_text,
+      AiRefKind.cardAction => CupertinoIcons.clock,
       _ => CupertinoIcons.square_stack_3d_up,
     };
     return FractionallySizedBox(
@@ -715,6 +717,7 @@ String aicToolLabel(L l, String name) => switch (name) {
   'read_ticket' => l.aicToolReadTicket,
   'list_releases' => l.aicToolListReleases,
   'intake_status' => l.aicToolIntakeStatus,
+  'post_result' => l.aicToolPostResult,
   'send_back' => l.aicToolSendBack,
   'tell_bot' => l.aicToolTellBot,
   'search_tools' => l.aicToolSearchTools,
@@ -775,8 +778,12 @@ class AicFeed extends ConsumerStatefulWidget {
     this.bottom = 0,
     this.task,
     this.tail,
+    this.onUnbuilt,
   });
   final String sessionId;
+
+  /// the main conversation: a routine's result card opens a ticket the way the page does
+  final VoidCallback? onUnbuilt;
   final void Function(String id) onForked;
 
   /// a task's conversation (AC6-7d): tool calls fold into what it did, questions and the stop get their cards
@@ -857,13 +864,22 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     );
     final say = TextStyle(fontSize: 14.5, color: c.text, height: 1.6);
     // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
-    // and in the main conversation the briefings (AC7b), each where it was planned
+    // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
+    // in this conversation, so the tool runs as the one who pressed it
     final later = <(DateTime, Widget)>[
       for (final x in [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled])
         (DateTime.parse(x.at), AicSettledRow(x, key: ValueKey('s${x.id}'))),
       if (widget.hello)
-        for (final b in ref.watch(aiBriefingsProvider).value ?? const <AiBriefing>[])
-          (b.plannedAt, AicBriefingCard(b, key: ValueKey('b${b.id}'))),
+        for (final x in ref.watch(aiRoutineResultsProvider).value ?? const <AiRoutineResultItem>[])
+          (
+            x.plannedAt,
+            AicRoutineResultBlock(
+              x,
+              key: ValueKey('r${x.id}'),
+              onUnbuilt: widget.onUnbuilt ?? () {},
+              press: (text, r) => ref.read(aiSessionProvider(widget.sessionId).notifier).send(text, refs: [r]),
+            ),
+          ),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     List<Widget> settledUntil(String? at, {bool all = false}) {
       if (at == null && !all) return const [];

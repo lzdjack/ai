@@ -1,0 +1,18 @@
+{
+  "name": "@cloudcraft/ui-spec-react",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "JSON 界面库的 PC 渲染器（06 §16.19）：零件只用 tokens/components.css 的 .cc-uis-* 和 token；不认识的零件显示「更新 App 才能看」",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@cloudcraft/ui-kit": "workspace:*",
+    "@cloudcraft/ui-spec": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0"
+  }
+}

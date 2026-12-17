@@ -9,6 +9,7 @@ import cc from './tools/eslint-rules/index.js';
 const FRONTEND = [
   'packages/ui-kit/**',
   'packages/workbench-ui/**',
+  'packages/ui-spec-react/**',
   'packages/admin-ui/**',
   'apps/desktop/**',
   'apps/web/**',

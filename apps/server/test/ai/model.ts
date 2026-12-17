@@ -40,9 +40,17 @@ const textOf = (m: Messages[number]) =>
 
 /** 定时到点的那条输入里，剧本是「每次做什么」那一行（ai-routine-service.ts runText） */
 const JOB = 'Job, as the person confirmed it: ';
-/** 消息里的剧本：用户消息本身（带引用时引用附在后面），或定时输入里的那一行 */
+/** 结果卡上点了按钮（refs.ts refLine）：照引用调一次那个工具 */
+const BUTTON = /<reference card_button="[^"]*" run="([^"]+)" args="([^"]*)"/;
+/** 消息里的剧本：用户消息本身（带引用时引用附在后面），点了的按钮，或定时输入里的那一行 */
 function scriptOf(text: string): string | undefined {
   if (text.startsWith('{"calls"')) return text.split('\n\n<reference ')[0];
+  const button = BUTTON.exec(text);
+  if (button)
+    return JSON.stringify({
+      calls: [[{ name: button[1]!, args: JSON.parse(button[2]!.replaceAll("'", '"')) }]],
+      say: 'Done.',
+    } satisfies Script);
   const line = text.split('\n').find((l) => l.startsWith(`${JOB}{"calls"`));
   return line?.slice(JOB.length);
 }
@@ -66,13 +74,26 @@ const step: Step = (context) => {
     .filter((m) => m.role === 'assistant' && m.content.some((b) => b.type === 'toolCall')).length;
   const next = script.calls[done];
   if (!next) return fauxAssistantMessage([fauxText(script.say ?? 'ok')]);
+  // 参数里的 "$call:N" 换成这段剧本第 N 次调用的编号（模型看到的那个），卡上的数字靠它注明出处
+  const ids = context.messages
+    .slice(at)
+    .flatMap((m) => (m.role === 'assistant' ? m.content : []))
+    .flatMap((b) => (b.type === 'toolCall' ? [b.id] : []));
+  const cite = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? v.replace(/^\$call:(\d+)$/, (_, n: string) => ids[Number(n)] ?? v)
+      : Array.isArray(v)
+        ? v.map(cite)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cite(x)]))
+          : v;
   return fauxAssistantMessage(
     [
       ...(script.why && done === 0 ? [fauxText(script.why)] : []),
       ...next.map((c) =>
         typeof c === 'string'
           ? fauxToolCall(c, { step: c === 'broken' ? 0 : done })
-          : fauxToolCall(c.name, c.args),
+          : fauxToolCall(c.name, cite(c.args) as typeof c.args),
       ),
     ],
     { stopReason: 'toolUse' },

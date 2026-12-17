@@ -1,0 +1,13 @@
+{
+  "name": "@cloudcraft/ui-spec",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "JSON 界面库核心（06 §16.19）：格式、按场合分组的 TypeBox 零件清单、通用校验、给 AI 的说明；前后端共用，不依赖 React",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "typebox": "1.4.7"
+  }
+}

@@ -2044,47 +2044,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/ai/briefings": {
-      "get": {
-        "operationId": "getWorkspacesAiBriefings",
-        "tags": [
-          "ai"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiBriefingList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/ai/commands": {
       "post": {
         "operationId": "postWorkspacesAiCommands",
@@ -2949,6 +2908,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AiMemory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/routine-results": {
+      "get": {
+        "operationId": "getWorkspacesAiRoutineResults",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiRoutineResultList"
                 }
               }
             }
@@ -13264,88 +13264,6 @@
           }
         }
       },
-      "AiBriefing": {
-        "type": "object",
-        "required": [
-          "id",
-          "routine_id",
-          "title",
-          "planned_at",
-          "timezone",
-          "counts",
-          "note",
-          "outcome"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "routine_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "planned_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "timezone": {
-            "type": "string"
-          },
-          "counts": {
-            "$ref": "#/components/schemas/AiBriefingCounts"
-          },
-          "note": {
-            "type": "string",
-            "nullable": true
-          },
-          "outcome": {
-            "enum": [
-              "done",
-              "failed",
-              "skipped"
-            ],
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
-      "AiBriefingCounts": {
-        "type": "object",
-        "required": [
-          "new_tickets",
-          "to_review",
-          "fixed"
-        ],
-        "properties": {
-          "new_tickets": {
-            "type": "integer"
-          },
-          "to_review": {
-            "type": "integer"
-          },
-          "fixed": {
-            "type": "integer"
-          }
-        }
-      },
-      "AiBriefingList": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AiBriefing"
-            }
-          }
-        }
-      },
       "AiCallOutcome": {
         "enum": [
           "done",
@@ -14758,7 +14676,8 @@
               "code",
               "log",
               "skill",
-              "setup"
+              "setup",
+              "card_action"
             ],
             "type": "string"
           },
@@ -14799,6 +14718,40 @@
             ],
             "type": "string"
           },
+          "result_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "block": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "item": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
           "title": {
             "type": "string",
             "maxLength": 200
@@ -14822,7 +14775,8 @@
           "next_at",
           "unseen_runs",
           "session_id",
-          "briefing",
+          "deliver",
+          "skill",
           "created_at",
           "last_run"
         ],
@@ -14880,8 +14834,33 @@
             "type": "string",
             "format": "uuid"
           },
-          "briefing": {
-            "type": "boolean"
+          "deliver": {
+            "enum": [
+              "routine",
+              "main"
+            ],
+            "type": "string"
+          },
+          "skill": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
           },
           "created_at": {
             "type": "string",
@@ -14910,7 +14889,8 @@
           "next_at",
           "unseen_runs",
           "session_id",
-          "briefing",
+          "deliver",
+          "skill",
           "created_at",
           "last_run",
           "runs"
@@ -14969,8 +14949,33 @@
             "type": "string",
             "format": "uuid"
           },
-          "briefing": {
-            "type": "boolean"
+          "deliver": {
+            "enum": [
+              "routine",
+              "main"
+            ],
+            "type": "string"
+          },
+          "skill": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
           },
           "created_at": {
             "type": "string",
@@ -15012,6 +15017,148 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "AiRoutineResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiRoutineResultCard"
+          },
+          {
+            "$ref": "#/components/schemas/AiRoutineResultText"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "card": "#/components/schemas/AiRoutineResultCard",
+            "text": "#/components/schemas/AiRoutineResultText"
+          }
+        }
+      },
+      "AiRoutineResultCard": {
+        "type": "object",
+        "required": [
+          "kind",
+          "spec",
+          "skill"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card"
+            ]
+          },
+          "spec": {
+            "$ref": "#/components/schemas/UiSpec"
+          },
+          "skill": {
+            "type": "object",
+            "required": [
+              "name",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AiRoutineResultItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "routine_id",
+          "title",
+          "planned_at",
+          "finished_at",
+          "timezone",
+          "outcome",
+          "reason",
+          "result"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "routine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "planned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiRoutineResult"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "AiRoutineResultList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiRoutineResultItem"
+            }
+          }
+        }
+      },
+      "AiRoutineResultText": {
+        "type": "object",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text"
+            ]
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -15060,10 +15207,15 @@
       "AiRoutineRun": {
         "type": "object",
         "required": [
+          "id",
           "planned_at",
           "outcome"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "planned_at": {
             "type": "string",
             "format": "date-time"
@@ -15081,10 +15233,10 @@
             "type": "string",
             "nullable": true
           },
-          "counts": {
+          "result": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/AiBriefingCounts"
+                "$ref": "#/components/schemas/AiRoutineResult"
               }
             ],
             "nullable": true
@@ -17352,7 +17504,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -21938,7 +22091,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -24526,7 +24680,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -25272,7 +25427,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -25386,7 +25542,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -25476,7 +25633,8 @@
           "kind": {
             "enum": [
               "coding",
-              "verify"
+              "verify",
+              "card"
             ],
             "type": "string"
           },
@@ -26739,6 +26897,55 @@
             "type": "string"
           }
         }
+      },
+      "UiElement": {
+        "type": "object",
+        "required": [
+          "type",
+          "props"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "children": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "UiSpec": {
+        "type": "object",
+        "required": [
+          "root",
+          "elements"
+        ],
+        "properties": {
+          "root": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "elements": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UiElement"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "UnitUpgrade": {
         "type": "object",

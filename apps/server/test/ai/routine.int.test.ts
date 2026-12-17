@@ -1,8 +1,10 @@
 // AI 同事的定时（docs/06 §16.2 D13，AC7a）：在主对话里确认一张卡建定时（每次都要本人点，不给「以后都允许」）；
 // 到点 cc-sys 往定时自己的会话写一条输入，只能用建的时候冻结的工具；跑完通知本人，连续没人看自动暂停；
-// 主人不在空间了就停；别人看不到。早报（AC7b）另数三格数字、记下 AI 那句，主对话里出早报卡。工作进程是正式代码，模型是假的。
+// 主人不在空间了就停；别人看不到。结果卡（AC7b，§16.19）：AI 用 post_result 交卡，后端按清单校验、去掉主人看不到的
+// 条目，结果放主对话的按时间插卡；没交卡记最后那句；卡上的按钮按点的人走正常的调工具流程。工作进程是正式代码，模型是假的。
 import os from 'node:os';
 import type { AiCommand } from '@cloudcraft/core-protocol';
+import type { UiSpec } from '@cloudcraft/ui-spec';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { routineTools } from '../../src/ai/routine-tools.ts';
@@ -10,7 +12,9 @@ import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
-import { createDb, type Db } from '../../src/db/client.ts';
+import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
+import { tickets } from '../../src/db/schema/index.ts';
+import { insertRow } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
@@ -21,7 +25,7 @@ import {
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import {
-  listBriefings,
+  listRoutineResults,
   listRoutines,
   nextRun,
   readRoutine,
@@ -41,6 +45,8 @@ let su: pg.Pool;
 let waker: AiWaker;
 let A: Who;
 let O: Who;
+let projectA: string;
+let projectO: string;
 let worker: AiWorker;
 let workerDb: Db;
 let notes: Notifications;
@@ -54,8 +60,10 @@ beforeAll(async () => {
   su = new pg.Pool({ connectionString: t.superUrl, max: 4 });
   const S = await seedSpace(db, 'routine');
   A = { userId: S.userId, workspaceId: S.workspaceId };
+  projectA = S.projectId;
   const other = await seedSpace(db, 'routine-other');
   O = { userId: other.userId, workspaceId: other.workspaceId };
+  projectO = other.projectId;
   workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
   notes = notifications(workerDb);
   const deps = {
@@ -64,12 +72,14 @@ beforeAll(async () => {
     plugins: undefined,
     evidenceDir: os.tmpdir(),
   };
+  const work = workTools(deps);
   worker = await startAiWorker({
     db: workerDb,
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200 },
     name: 'worker',
     notifications: notes,
-    tools: [...workTools(deps), ...routineTools(deps)],
+    // 卡上的按钮能调的：AI 同事的工具
+    tools: [...work, ...routineTools(deps, () => work.map((x) => x.name))],
     reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -166,7 +176,6 @@ describe('AI 同事的定时', () => {
               kind: 'daily',
               time: '09:00',
               tools: ['find_tickets'],
-              briefing: true,
             },
           },
         ],
@@ -195,7 +204,7 @@ describe('AI 同事的定时', () => {
       expect.arrayContaining([
         { label: '什么时候', value: '每天 09:00' },
         { label: '能用的工具', value: '查单' },
-        { label: '早报', value: expect.stringContaining('早报卡') },
+        { label: '结果放哪', value: '只放在这个定时里' },
       ]),
     );
     expect(await listRoutines(db, A)).toMatchObject({ items: [] });
@@ -206,7 +215,8 @@ describe('AI 同事的定时', () => {
       status: 'active',
       tools: ['find_tickets'],
       unseen_runs: 0,
-      briefing: true,
+      deliver: 'routine',
+      skill: null,
     });
     expect(new Date(r.next_at!).getTime()).toBeGreaterThan(Date.now());
     // 定时的会话不在话题列表里；别人看不到这个定时
@@ -221,21 +231,16 @@ describe('AI 同事的定时', () => {
       const d = await readRoutine(db, A, r.id);
       return d.runs[0]?.outcome && d;
     });
+    // 没交卡：记下 AI 这次最后那句；结果只放在定时里，主对话里不出
     expect(run1.runs).toMatchObject([
-      { outcome: 'done', reason: null, counts: { new_tickets: 0, to_review: 0, fixed: 0 } },
-    ]);
-    // 早报卡：数字是系统数的，下面是 AI 这次最后那句；只有本人看得到
-    expect((await listBriefings(db, A)).items).toMatchObject([
       {
-        routine_id: r.id,
-        title: '早报',
         outcome: 'done',
-        counts: { new_tickets: 0, to_review: 0, fixed: 0 },
-        note: 'Morning brief: nothing waits for you.',
+        reason: null,
+        result: { kind: 'text', text: 'Morning brief: nothing waits for you.' },
       },
     ]);
-    expect((await listBriefings(db, O)).items).toEqual([]);
-    expect(lastAsked()).toContain('This is a briefing');
+    expect((await listRoutineResults(db, A)).items).toEqual([]);
+    expect(lastAsked()).toContain('you may hand it in with post_result');
     expect(run1.unseen_runs).toBe(1);
     expect(new Date(run1.next_at!).getTime()).toBeGreaterThan(Date.now());
     const items = (await readAiSession(db, A, r.session_id, {})).items;
@@ -299,5 +304,200 @@ describe('AI 同事的定时', () => {
     );
     expect(fires.rows.at(-1)).toEqual({ outcome: 'skipped', reason: 'owner_left', inbox_id: null });
     expect(fires.rowCount).toBe(3);
+  });
+
+  it('结果卡：交错了照错处重交，没出处的数字拒收，看不到的条目去掉，主对话按时间插卡；没交卡记那句话；会动东西的按钮弹确认卡', async () => {
+    // 上一个用例最后把 A 停用了
+    await su.query("update workspace_members set status = 'active' where user_id = $1", [A.userId]);
+    await withWorkspaceTx(db, A, (tx, ctx) =>
+      insertRow(tx, ctx, tickets, { projectId: projectA, title: 'Alarm', seqNo: 7 }),
+    );
+    await withWorkspaceTx(db, O, (tx, ctx) =>
+      insertRow(tx, ctx, tickets, { projectId: projectO, title: 'Other', seqNo: 8 }),
+    );
+    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
+    let n = 0;
+    /** 在主对话里让 AI 建一个定时，本人点确认 */
+    const confirmRoutine = async (args: { title: string } & Record<string, string | string[]>) => {
+      const before = (await listRoutines(db, A)).items.length;
+      const create: Script = { calls: [[{ name: 'create_routine', args }]], say: 'Set.' };
+      await aiCommand(
+        db,
+        A,
+        {
+          type: 'send',
+          session_id: main.id,
+          mode: 'auto',
+          text: JSON.stringify(create),
+          client_msg_id: `c${++n}`,
+        } as AiCommand,
+        waker,
+      );
+      const card = await until('the card', async () => {
+        const d = await readAiSession(db, A, main.id, {});
+        return d.turn?.state === 'waiting' && d.approvals[0];
+      });
+      await decideAiCard(db, A, card.id, { decision: 'approved' }, 'pc', waker);
+      const r = await until('the routine', async () => {
+        const all = (await listRoutines(db, A)).items;
+        return all.length > before && all.find((x) => x.title === args.title);
+      });
+      await until('the turn', async () => !(await readAiSession(db, A, main.id, {})).turn);
+      return { r, card };
+    };
+    const runOnce = async (id: string) => {
+      await due(id);
+      return until('the run', async () => {
+        await tick();
+        const d = await readRoutine(db, A, id);
+        return d.runs.at(-1)?.outcome && d.runs.at(-1);
+      });
+    };
+    const card = (blocks: Record<string, { type: string; props: Record<string, unknown> }>) => ({
+      root: 'c',
+      elements: { c: { type: 'card', props: {}, children: Object.keys(blocks) }, ...blocks },
+    });
+    const stat = (source: string) => ({
+      type: 'stats',
+      props: {
+        items: [
+          { label: '新', value: 1, source },
+          { label: '审', value: 1, source },
+        ],
+      },
+    });
+    const row = (no: string) => ({ title: no, ref: `ticket:${no}`, source: '$call:0' });
+    const job: Script = {
+      calls: [
+        [{ name: 'find_tickets', args: {} }],
+        // 1. 不认识的零件；2. 数字没有出处；3. 交对了，列表里有一条不存在、一条是别的空间的
+        [{ name: 'post_result', args: { card: card({ x: { type: 'chart', props: {} } }) } }],
+        [{ name: 'post_result', args: { card: card({ s: stat('call_nope') }) } }],
+        [
+          {
+            name: 'post_result',
+            args: {
+              card: card({
+                s: stat('$call:0'),
+                l: {
+                  type: 'list',
+                  props: {
+                    items: [row('M-7'), row('M-99'), row('M-8')],
+                    button: {
+                      label: '打回',
+                      tool: 'send_back',
+                      args: { ticket: '$item.id', round: 1, comment: 'x' },
+                    },
+                  },
+                },
+              }),
+            },
+          },
+        ],
+      ],
+    };
+    // 「每次做什么」最多 1000 字，剧本写得紧一点
+    expect(JSON.stringify(job).length).toBeLessThanOrEqual(1000);
+    const made = await confirmRoutine({
+      title: '早报卡',
+      prompt: JSON.stringify(job),
+      kind: 'daily',
+      time: '09:00',
+      tools: ['find_tickets'],
+      deliver: 'main',
+      skill: 'morning-briefing',
+    });
+    expect(made.card.fields).toEqual(
+      expect.arrayContaining([
+        { label: '结果放哪', value: '这个定时里一份，主对话里也出一张卡' },
+        { label: '照哪份 Skill 出卡', value: 'morning-briefing' },
+      ]),
+    );
+    expect(made.r).toMatchObject({ deliver: 'main', skill: { name: '早报', version: 1 } });
+
+    const run = await runOnce(made.r.id);
+    // 每次照 Skill 出卡；错了拿到错在哪，重交两次后交上
+    const said = lastAsked();
+    expect(said).toContain('Hand in the result as a card with post_result');
+    expect(said).toContain('<skill>');
+    expect(said).toContain('Card rejected (try 1 of 3)');
+    expect(said).toContain('elements.x');
+    expect(said).toContain('"call_nope" is not a tool call of this turn');
+    expect(said).toContain('Card accepted. 2 row(s)');
+    expect(run).toMatchObject({
+      outcome: 'done',
+      result: { kind: 'card', skill: { name: '早报', version: 1 } },
+    });
+    const spec = (run.result as { spec: UiSpec }).spec;
+    expect(spec.elements.l!.props.items).toEqual([
+      { title: 'M-7', ref: 'ticket:M-7', source: expect.any(String), source_tool: 'find_tickets' },
+    ]);
+    expect(spec.elements.c!.children).toEqual(['s', 'l']);
+
+    // 没交卡：记最后那句，也插进主对话
+    const plain = await confirmRoutine({
+      title: '只说话',
+      prompt: JSON.stringify({ calls: [], say: 'Nothing needs you today.' } satisfies Script),
+      kind: 'daily',
+      time: '10:00',
+      tools: ['find_tickets'],
+      deliver: 'main',
+    });
+    await runOnce(plain.r.id);
+    const results = (await listRoutineResults(db, A)).items;
+    expect(results).toMatchObject([
+      { routine_id: made.r.id, title: '早报卡', outcome: 'done', result: { kind: 'card' } },
+      {
+        routine_id: plain.r.id,
+        outcome: 'done',
+        result: { kind: 'text', text: 'Nothing needs you today.' },
+      },
+    ]);
+    expect((await listRoutineResults(db, O)).items).toEqual([]);
+
+    // 点卡上的「打回」：按点的人在主对话里调工具，会动东西的弹确认卡
+    await aiCommand(
+      db,
+      A,
+      {
+        type: 'send',
+        session_id: main.id,
+        mode: 'auto',
+        text: '打回',
+        refs: [{ kind: 'card_action', result_id: results[0]!.id, block: 'l', item: 0 }],
+        client_msg_id: 'b1',
+      } as AiCommand,
+      waker,
+    );
+    const ask = await until('the button card', async () => {
+      const d = await readAiSession(db, A, main.id, {});
+      return d.turn?.state === 'waiting' && d.approvals[0];
+    });
+    expect(ask.description).toContain('M-7');
+    expect(lastAsked()).toContain('card_button="打回" run="send_back"');
+    await decideAiCard(db, A, ask.id, { decision: 'denied' }, 'pc', waker);
+    await until('the turn', async () => !(await readAiSession(db, A, main.id, {})).turn);
+    // 别人的卡、卡上没有的那一块，都点不了
+    await ensureMain(db, O);
+    const mainO = (await listAiSessions(db, O)).items.find((x) => x.kind === 'main')!;
+    for (const [who, session, ref] of [
+      [O, mainO.id, { result_id: results[0]!.id, block: 'l', item: 0 }],
+      [A, main.id, { result_id: results[0]!.id, block: 's' }],
+    ] as const)
+      await expect(
+        aiCommand(
+          db,
+          who,
+          {
+            type: 'send',
+            session_id: session,
+            mode: 'auto',
+            text: 'click',
+            refs: [{ kind: 'card_action', ...ref }],
+            client_msg_id: `x${++n}`,
+          } as AiCommand,
+          waker,
+        ),
+      ).rejects.toMatchObject({ code: 'ai.ref_not_found' });
   });
 });

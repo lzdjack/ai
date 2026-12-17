@@ -17,6 +17,7 @@ import { taskTools } from './ai/task-tools.ts';
 import { memoryTools } from './ai/memory-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
+import type { AiTool } from './ai/tools.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
@@ -172,17 +173,19 @@ if (role === 'ai-worker' || role === 'all') {
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     handIn: computer.handIn,
   };
+  // 结果卡上的按钮能调的工具：就是 AI 同事这些（§16.19「按钮」）
+  const aiTools: AiTool[] = [
+    ...workTools(workDeps),
+    ...taskTools(workDeps),
+    ...routineTools(workDeps, () => aiTools.map((t) => t.name)),
+    ...memoryTools(workDeps),
+    ...computer.tools,
+  ];
   const worker = await startAiWorker({
     db,
     settings,
     notifications: notifications(db),
-    tools: [
-      ...workTools(workDeps),
-      ...taskTools(workDeps),
-      ...routineTools(workDeps),
-      ...memoryTools(workDeps),
-      ...computer.tools,
-    ],
+    tools: aiTools,
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),

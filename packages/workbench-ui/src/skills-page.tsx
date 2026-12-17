@@ -10,6 +10,7 @@ import {
   type SaveSkillDraftRequest,
   type AiSuggestion,
   type SkillDetail,
+  SKILL_KINDS,
   type SkillKind,
   type SkillLinkFile,
   type SkillList,
@@ -80,6 +81,8 @@ interface EditorHandle {
 const KindIcon = (p: { kind: SkillKind; size?: number }) =>
   p.kind === 'verify' ? (
     <EyeIcon width={p.size ?? 16} height={p.size ?? 16} />
+  ) : p.kind === 'card' ? (
+    <LayersIcon width={p.size ?? 16} height={p.size ?? 16} />
   ) : (
     <CodeIcon width={p.size ?? 16} height={p.size ?? 16} />
   );
@@ -147,7 +150,7 @@ function SkillListPanel(p: {
           size="sm"
           value={p.filter}
           onChange={p.onFilter}
-          items={(['all', 'coding', 'verify'] as const).map((k) => ({
+          items={(['all', ...SKILL_KINDS] as const).map((k) => ({
             key: k,
             label: t(`sk.filter.${k}`, { n: count(k) }),
           }))}
@@ -529,14 +532,14 @@ function SkillEditor(p: {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </label>
-          <div className="col" style={{ width: 150, flex: 'none' }}>
+          <div className="col" style={{ width: 200, flex: 'none' }}>
             <span className="wb-flabel">{t('sk.f.kind')}</span>
             <div className={`sk-seg${editable ? '' : ' is-ro'}`}>
               <Seg
                 size="lg"
                 value={form.kind}
                 onChange={(k) => editable && setForm({ ...form, kind: k })}
-                items={(['coding', 'verify'] as const).map((k) => ({
+                items={SKILL_KINDS.map((k) => ({
                   key: k,
                   label: t(`sk.kind.${k}`),
                 }))}
@@ -1480,14 +1483,14 @@ function ImportDialog(p: {
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
         </label>
-        <div className="col" style={{ width: 170, flex: 'none' }}>
+        <div className="col" style={{ width: 200, flex: 'none' }}>
           <span className="wb-flabel">{t('sk.f.kind')}</span>
           <div className="sk-seg">
             <Seg
               size="lg"
               value={form.kind}
               onChange={(k) => setForm({ ...form, kind: k })}
-              items={(['coding', 'verify'] as const).map((k) => ({
+              items={SKILL_KINDS.map((k) => ({
                 key: k,
                 label: t(`sk.kind.${k}`),
               }))}

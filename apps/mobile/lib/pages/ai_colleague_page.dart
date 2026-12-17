@@ -52,7 +52,8 @@ List<_Example> _examples(List<TicketSummary> items, L l) {
     if (review != null)
       (kind: l.astKindDo, label: l.astExReject(review.no), ask: null, fill: l.astExRejectFill(review.no))
     else
-      look(l.astExReleases),
+      // no review waiting: teach a routine (AC7b briefing); releases are already in the three above the input
+      (kind: l.astKindDo, label: l.astExBriefing, ask: l.astExBriefing, fill: null),
     look(l.astExIntake),
     if (stuck != null)
       why(l.astExWhy(stuck.no))
@@ -171,6 +172,7 @@ class AiColleagueTab extends ConsumerWidget {
                           : AicFeed(
                               sessionId: main.id,
                               hello: true,
+                              onUnbuilt: onUnbuilt,
                               // the input stands 106 above the bottom, the tab bar under it
                               bottom: 106 + CcSize.mInputH + 14,
                               onForked: (id) => _openTopic(context, id, onUnbuilt: onUnbuilt),
@@ -570,9 +572,11 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                             title: r.title,
                             sub: '${routineWhen(r.rule, l)} · ${routineSub(r, l)}',
                             at: '',
-                            onTap: () =>
-                                Navigator.of(context)
-                                    .push(CupertinoPageRoute<void>(builder: (_) => AiRoutinePage(id: r.id))),
+                            onTap: () => Navigator.of(context).push(
+                              CupertinoPageRoute<void>(
+                                builder: (_) => AiRoutinePage(id: r.id, onUnbuilt: widget.onUnbuilt),
+                              ),
+                            ),
                           ),
                       ],
                     ),

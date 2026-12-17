@@ -23,7 +23,7 @@ import { lineDiff } from './skill-text.ts';
 const fileName = (path: string) => path.split('/').at(-1) ?? path;
 const SETUP_NO = { connect: 1, repos: 2, envs: 3, check: 4 } as const;
 
-/** 「group-list.tsx 第 42–46 行」「部署 · 第 2 次」「页面交互回归」「第 1 步 · 连接器与鉴权」 */
+/** 「group-list.tsx 第 42–46 行」「部署 · 第 2 次」「页面交互回归」「第 1 步 · 连接器与鉴权」；结果卡上的按钮是按钮上的字 */
 export function refPlace(r: AiRef, t: Translate): string {
   if (r.kind === 'code' && r.location) {
     const l = r.location;
@@ -35,7 +35,7 @@ export function refPlace(r: AiRef, t: Translate): string {
   }
   if (r.kind === 'log')
     return t('ai.ref.log', { step: r.step_title ?? r.step_key ?? '', n: r.attempt_no ?? 1 });
-  if (r.kind === 'skill') return r.title ?? '';
+  if (r.kind === 'skill' || r.kind === 'card_action') return r.title ?? '';
   const no = r.setup_step ? SETUP_NO[r.setup_step] : 1;
   return t('ai.ref.setup', { n: no, step: t(`ob.s${no}.name`) });
 }
@@ -121,6 +121,9 @@ export function refKey(r: AiRef): string {
     r.attempt_no,
     r.skill_id,
     r.setup_step,
+    r.result_id,
+    r.block,
+    r.item,
   ].join('|');
 }
 

@@ -15,11 +15,14 @@ import {
   ToolTask,
   type Context,
   type ConversationId,
+  type EntryRecord,
   type HookApi,
   type ToolArgs,
   type ToolRegistration,
 } from '@cloudcraft/durable-session';
+import { and, eq, gte } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
+import { aiRecordEntries } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import {
   ApprovalSettled,
@@ -65,6 +68,15 @@ export interface AiToolCall extends AiToolWho {
   turn?: number;
   /** 停止或超时；真正在干活的一方应当跟着停 */
   signal: AbortSignal;
+  /** 这一回合在它之前的工具调用（`needsCalls` 的工具才有）：交卡时按它核对来源 */
+  calls?: ReadonlyMap<string, TurnCall>;
+}
+
+/** 本回合的一次工具调用：模型看到的调用编号 → 哪个工具、成没成、返回给模型的文字 */
+export interface TurnCall {
+  tool: string;
+  ok: boolean;
+  text: string;
 }
 
 export interface AiTool {
@@ -79,6 +91,10 @@ export interface AiTool {
   taints?: AiTaintSource;
   /** 要知道这一回合读没读过外部内容（`AiToolCall.turn`）；只有要的工具才去读回合编号 */
   needsTurn?: boolean;
+  /** 要读这一回合在它之前的工具调用（`AiToolCall.calls`） */
+  needsCalls?: boolean;
+  /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
+  routineOnly?: boolean;
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
@@ -144,6 +160,8 @@ const MAYBE_RUN =
   'Interrupted: this action may have been carried out. Check the current state before you decide whether to do it again.';
 const OUT_OF_ROUTINE =
   'Not executed: this routine may use only the tools the person allowed when it was set up. Do the job with those, or say what is missing.';
+const ROUTINE_ONLY =
+  'Not executed: this tool is for scheduled runs only. Answer here in plain text.';
 const REFUSED = {
   already_claimed: MAYBE_RUN,
   approval_invalid: 'Not executed: the confirmation does not cover this action.',
@@ -176,7 +194,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         isError,
         ...(cards ? { details: JSON.parse(JSON.stringify(cards)) as never } : {}),
       });
-      const { id: sessionId, ownerUserId } = await d.session(api.conversationId);
+      const { id: sessionId, ownerUserId, kind } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
       const late = AbortSignal.timeout(d.settings.toolCallMs);
       const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, late]) : late;
@@ -186,10 +204,20 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId };
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
-        const turn =
-          t.taints || t.needsTurn
-            ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0]
+        const live =
+          t.taints || t.needsTurn || t.needsCalls
+            ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run
             : undefined;
+        const turn = t.taints || t.needsTurn ? live?.inputs[0] : undefined;
+        const calls = t.needsCalls
+          ? await withAiSessionTx(
+              d.db,
+              d.lease,
+              (tx) =>
+                turnCalls(tx, d.lease.durableSessionId, Number(api.conversationId), live?.first),
+              d.settings,
+            )
+          : undefined;
         const work = throughOutlet(
           d.db,
           {
@@ -214,6 +242,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               envId,
               turn,
               signal,
+              calls,
             });
             return { value: r, resultRef: r.resultRef };
           },
@@ -230,7 +259,12 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               d.settings,
             );
         }
-        return say(r.text, false, r.cards);
+        // 定时的回合里结果带上调用编号：交卡时每个数字、每一条写明出自哪一次（§16.19 校验第 2 条）
+        return say(
+          kind === 'routine_run' ? `${r.text}\n[call id: ${api.callId}]` : r.text,
+          false,
+          r.cards,
+        );
       } catch (e) {
         if (e instanceof OutletRefusedError && e.answer !== 'lease_lost')
           return say(REFUSED[e.answer], true);
@@ -343,11 +377,11 @@ async function rule(
     workspaceId: d.lease.workspaceId,
   };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
-  // 定时的会话只用建的时候冻结的那几样（D13）
+  // 定时的会话只用建的时候冻结的那几样（D13）；交卡的工具只在定时里有
   if (session.kind === 'routine_run') {
     const scope = await inTx((tx) => routineScope(tx, session.id));
-    if (!scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
-  }
+    if (!tool.routineOnly && !scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
+  } else if (tool.routineOnly) return { block: ROUTINE_ONLY };
   const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
   const action = tool.describe(args);
   const g: GuardInput = {
@@ -465,3 +499,31 @@ async function turnSaid(
 }
 const WORDS_CHARS = 8_000;
 const RATIONALE_CHARS = 500;
+
+/** 这一回合（从 `first` 起）的工具调用和结果，按会话记录读 */
+async function turnCalls(
+  tx: Orm,
+  durableSessionId: string,
+  conversationId: number,
+  first: number | undefined,
+): Promise<Map<string, TurnCall>> {
+  const out = new Map<string, TurnCall>();
+  if (first === undefined) return out;
+  const rows = await tx
+    .select({ record: aiRecordEntries.record })
+    .from(aiRecordEntries)
+    .where(
+      and(
+        eq(aiRecordEntries.durableSessionId, durableSessionId),
+        eq(aiRecordEntries.conversationId, conversationId),
+        gte(aiRecordEntries.id, first),
+      ),
+    )
+    .orderBy(aiRecordEntries.id);
+  for (const { record } of rows) {
+    const m = (record as EntryRecord).model?.[0];
+    if (m?.role === 'toolResult')
+      out.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
+  }
+  return out;
+}

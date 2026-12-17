@@ -54,6 +54,7 @@ import {
   AI_OUTLET_CLAIM_STATUSES,
   AI_SCHEDULE_STATUSES,
   AI_ROUTINE_OUTCOMES,
+  AI_ROUTINE_DELIVERIES,
   AI_ROUTINE_PAUSE_REASONS,
   AI_SESSION_KINDS,
   AI_SESSION_STATUSES,
@@ -65,6 +66,7 @@ import {
   GATE_RESULTS,
   USER_CHANGE_KINDS,
 } from '@cloudcraft/core-protocol';
+import { skills } from './skills.ts';
 import { enumCheck, registerTenantTable, users, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
@@ -838,12 +840,17 @@ export const schedules = workspaceTable(
     nextAt: ts(),
     /** 跑完了还没打开看的次数 */
     unseenRuns: integer().notNull().default(0),
-    /** 早报（AC7b）：到点时系统另算三格数字，主对话里出早报卡 */
-    briefing: boolean().notNull().default(false),
+    /** 结果发到哪（AC7b）：routine 只在定时页面，main 同时按时间插进主对话 */
+    deliver: text().notNull().default('routine'),
+    /** 照哪份 Skill 做（card 种类），建的时候记下最新版；每次跑都照这一版 */
+    skillId: uuid(),
+    skillVersion: integer(),
   },
   (t) => [
     enumCheck('schedules_status_check', 'status', AI_SCHEDULE_STATUSES),
     enumCheck('schedules_pause_reason_check', 'pause_reason', AI_ROUTINE_PAUSE_REASONS),
+    enumCheck('schedules_deliver_check', 'deliver', AI_ROUTINE_DELIVERIES),
+    sameWs('schedules_skill_fk', t.workspaceId, t.skillId, skills),
     sameWs('schedules_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
     sameWs('schedules_session_fk', t.workspaceId, t.sessionId, aiSessions),
   ],
@@ -862,10 +869,8 @@ export const scheduleFires = workspaceTable(
     /** 没跑成、没跑的原因：回合结束的原因，或 owner_left */
     reason: text(),
     finishedAt: ts(),
-    /** 早报：到点时按主人的权限数的（AiBriefingCounts）；不是早报的为空 */
-    counts: jsonb(),
-    /** AI 同事这次最后说的那句（跑完才有）；早报卡上显示 */
-    note: text(),
+    /** 这次交的结果（AiRoutineResult）：过了校验的卡，或跑完时 AI 最后那句；跑完才有 */
+    result: jsonb(),
   },
   (t) => [
     sameWs('schedule_fires_schedule_fk', t.workspaceId, t.scheduleId, schedules),
