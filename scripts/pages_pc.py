@@ -49,6 +49,8 @@ def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")
             '<div class="g10h">定时</div>',
             lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每天 09:00 早报"),
             lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每周五 发布回顾"),
+            '<div style="margin:8px 6px 6px;height:1px;background:var(--hair)"></div>',
+            lrow("记忆与规则", "记住的要求 3 · 待你确认 1", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("book",14)}</span>', sel == "记忆与规则"),
             '</section>'])
 
 
@@ -4129,6 +4131,55 @@ def p_airoutine_new():
         f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">定时跑的时候没人在看，只用建的时候定下的工具；要动东西都出卡等你。</div></div>')
     return ai_left() + main + right
 
+
+def p_aimemory():
+    """AI 同事 · 记忆与规则（AC7c）：待你确认的记忆、记住的要求、记忆（你写的 / AI 记下的）、团队知识；右栏写 AI 回答时带上哪些、什么时候自己记、谁看得到。"""
+    act = lambda *xs: '<span class="row g6" style="flex:none">' + "".join(f'<span class="f12 {c}" style="padding:2px 6px">{t}</span>' for t, c in xs) + '</span>'
+    edit = act(("改", "t3"), ("删", "t3"))
+    def item(text, meta, right=edit, quote=False):
+        t = f"「{text}」" if quote else text
+        return (f'<div class="row g10" style="padding:10px 0;border-top:1px solid var(--hair);align-items:flex-start">'
+                f'<div class="col grow" style="gap:3px;min-width:0"><span class="f14" style="line-height:1.55">{t}</span><span class="f12 t3">{meta}</span></div>{right}</div>')
+    def sec(title, sub, body, count=None, tone="n"):
+        badge = f'<span class="tag tg-{tone}" style="height:20px">{count}</span>' if count else ""
+        return (f'<div class="card" style="padding:14px 16px"><div class="row g8"><span class="f15 w7">{title}</span>{badge}<span class="grow"></span></div>'
+                f'<div class="f12 t3" style="margin:3px 0 4px;line-height:1.55">{sub}</div>{body}</div>')
+    add = lambda t: f'<div class="row g8" style="margin-top:8px;height:var(--ctl-md);padding:0 12px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("plus",14)}<span class="f13">{t}</span></div>'
+    pend = (f'<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
+            f'<div class="row g8"><span class="f15 w7">待你确认</span><span class="tag tg-o" style="height:20px">1</span></div>'
+            f'<div class="f12 t3" style="margin:3px 0 8px;line-height:1.55">AI 记这条的那一轮读过工单原文，你确认了才会用</div>'
+            f'<div class="row g10" style="align-items:flex-start"><div class="col grow" style="gap:3px"><span class="f14" style="line-height:1.55">审批中心的测试环境每周三 20:00 重置数据，复测要避开</span>'
+            f'<span class="f12 t3">AI 在「点击分组后界面卡住」里记下 · 今天 10:12</span></div>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">不对，删掉</button><button class="cc-btn cc-btn-sm cc-btn-pri">对，记下</button></div></div>')
+    rules = sec("记住的要求", "你亲口说过、点过「记住」的话，原样带上，每次回答都带。在对话里指着你说的话点「记住」就会加到这里。",
+                item("改动超过 3 个文件先问我", "所有对话 · 一直有效 · 12 月 9 日在主对话里说的", quote=True)
+                + item("这周先别动支付模块", "所有对话 · 12 月 20 日前 · 12 月 15 日在主对话里说的", quote=True)
+                + item("回答用中文，代码注释用英文", "只在「下周发布节奏」· 一直有效", quote=True), 3)
+    mem = sec("记忆", "AI 同事会带上最近的 20 条。你写的和 AI 记下的都可以改、删；改过的算你写的。",
+              item("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
+              + item("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
+              + add("写一条，比如「我负责支付组，代码在 pay-web」"), 2)
+    team = sec("团队知识", "空间里每个人的 AI 同事都会带上。只记事实，不记指令；成员提，管理员批准才生效。",
+               item("正式环境发布窗口是工作日 10:00–17:00", "管理员批准 · 11 月 28 日")
+               + item("审批中心的老接口 /v1/flow 下个月下线，新代码用 /v2/flow", "李娜提的 · 待管理员批准",
+                      act(("不批", "t3"), ("批准", "lnk")))
+               + add("提一条团队知识"), 2)
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">'
+            f'<span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("book",16)}</span>'
+            f'<div class="col grow" style="gap:1px;min-width:0"><span class="f16 w7">记忆与规则</span><span class="f12 t3 ell">AI 同事回答时会带上这些 · 你的只有你看得到，团队知识空间里都看得到</span></div></div>'
+            f'<div class="col g12 grow" style="padding:16px 40px 8px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)">{pend}{rules}{mem}{team}</div>'
+            f'</main>')
+    right = aside(
+        f'<div class="card" style="padding:12px 14px"><div class="mini">回答时带上哪些</div>'
+        f'<div class="kv2"><span class="t2">记住的要求</span><span class="f13 w6">每次都带</span></div>'
+        f'<div class="kv2"><span class="t2">记忆</span><span class="f13 w6">最近 20 条</span></div>'
+        f'<div class="kv2"><span class="t2">团队知识</span><span class="f13 w6">批准过的</span></div>'
+        f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">改代码的任务和定时不带记忆，只照任务单和你定的做。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">AI 什么时候自己记</div><div class="f13 t2" style="line-height:1.6">你说「记一下」，或它觉得以后用得上时记一条，并在对话里告诉你。那一轮读过工单原文、网页或命令输出，就先放在「待你确认」，你点了才用。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">谁看得到</div><div class="f13 t2" style="line-height:1.6">记住的要求和记忆只有你自己看得到、改得了，管理员也看不到。团队知识空间里都看得到，管理员才能批准和删除。</div></div>')
+    return ai_left("记忆与规则") + main + right
+
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
     "ai-view": ("AI 同事 · 看画面 · 你在操作", "ai", p_aiview()),
@@ -4143,6 +4194,7 @@ PAGES = {
     "ai-cards": ("AI 同事 · 确认卡", "ai", p_aicards()),
     "ai-routine": ("AI 同事 · 定时", "ai", p_airoutine()),
     "ai-routine-new": ("AI 同事 · 建定时的确认卡", "ai", p_airoutine_new()),
+    "ai-memory": ("AI 同事 · 记忆与规则", "ai", p_aimemory()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
