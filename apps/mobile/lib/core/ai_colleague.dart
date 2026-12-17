@@ -744,3 +744,15 @@ final aiRoutineProvider = FutureProvider.autoDispose.family<AiRoutineDetail, Str
     throw ApiFailure.from(e);
   }
 });
+
+/// The briefing cards in the main conversation (AC7b, ai-routine.tsx useAiBriefings): read again when the routines are.
+final aiBriefingsProvider = FutureProvider.autoDispose<List<AiBriefing>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiRoutinesProvider);
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiBriefings(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});

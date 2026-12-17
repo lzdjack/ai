@@ -1,5 +1,5 @@
 // AI 同事的定时（AC7a，图「移动端-AI同事-定时」第 2 屏）：每次跑的结果按时间排，能暂停、继续、删除；
-// 要改几点跑、做什么回主对话说。照 packages/workbench-ui/src/ai-routine.tsx。
+// 要改几点跑、做什么回主对话说。早报（AC7b）的三格数字由系统数，主对话里出早报卡。照 packages/workbench-ui/src/ai-routine.tsx。
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -11,7 +11,9 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
+import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
+import 'shell_page.dart' show shellTabProvider;
 import 'review_dock.dart' show showFailure;
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -107,6 +109,112 @@ List<_Run> _runsOf(List<AiRoutineRun> runs, List<AiItem> items) {
         },
       ),
   ];
+}
+
+/// 早报的三格：新进的单、等你审核、修好了
+class _BriefCells extends StatelessWidget {
+  const _BriefCells(this.counts);
+  final AiBriefingCounts counts;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    Widget cell(int n, String label, Color ink) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$n',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: c.text3),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        cell(counts.newTickets, l.aicBriefNew, c.text),
+        const SizedBox(width: 8),
+        cell(counts.toReview, l.aicBriefReview, c.inkBlue),
+        const SizedBox(width: 8),
+        cell(counts.fixed, l.aicBriefFixed, c.inkGreen),
+      ],
+    );
+  }
+}
+
+/// 主对话里的早报卡：分隔线「今天 09:00 · 早报」，三格数字，下面一行是 AI 同事这次说的；不进模型的上下文
+class AicBriefingCard extends ConsumerWidget {
+  const AicBriefingCard(this.b, {super.key});
+  final AiBriefing b;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final c = context.cc;
+    final note =
+        b.note ??
+        switch (b.outcome) {
+          null => l.aicBriefRunning,
+          AiBriefingOutcome.done => l.aicBriefCounted,
+          _ => l.aicBriefFailed,
+        };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Container(height: 1, color: c.hair)),
+            const SizedBox(width: 10),
+            Text(l.aicBriefDivider(_dayTime(b.plannedAt, l)), style: TextStyle(fontSize: 11.5, color: c.text3)),
+            const SizedBox(width: 10),
+            Expanded(child: Container(height: 1, color: c.hair)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text('${l.aicWho} · ${l.aicBriefHello}', style: TextStyle(fontSize: 12, color: c.text3)),
+        const SizedBox(height: 6),
+        CcGlass(
+          radius: 18,
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _BriefCells(b.counts),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(note, style: TextStyle(fontSize: 13, color: c.text2, height: 1.5)),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => ref.read(shellTabProvider.notifier).select(CcTab.chat),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Text(l.aicBriefOpen, style: TextStyle(fontSize: 13, color: c.inkBlue)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class AiRoutinePage extends ConsumerStatefulWidget {
@@ -366,6 +474,10 @@ class _RunBlock extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (run.run.counts case final counts?) ...[
+            CcGlass(radius: 18, padding: const EdgeInsets.all(12), child: _BriefCells(counts)),
+            const SizedBox(height: 8),
+          ],
           if (said != null)
             CcGlass(
               radius: 18,
