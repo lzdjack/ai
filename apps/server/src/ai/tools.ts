@@ -77,6 +77,8 @@ export interface AiTool {
   classify?(args: object, who: AiToolWho): ActionClass | Promise<ActionClass>;
   /** 它返回的是外部内容：调用成功后这一回合算读过（§16.11） */
   taints?: AiTaintSource;
+  /** 要知道这一回合读没读过外部内容（`AiToolCall.turn`）；只有要的工具才去读回合编号 */
+  needsTurn?: boolean;
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
@@ -184,7 +186,10 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId };
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
-        const turn = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0];
+        const turn =
+          t.taints || t.needsTurn
+            ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0]
+            : undefined;
         const work = throughOutlet(
           d.db,
           {
