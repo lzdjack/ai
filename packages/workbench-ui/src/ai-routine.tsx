@@ -1,6 +1,13 @@
 // AI 同事的定时（AC7a，docs/06 §16.2 D13）：左栏「定时」一组，点开看每次跑的结果。
 // 每次做什么、能用的工具都在建的时候由人确认，要改回主对话跟 AI 同事说（重新建一个）。
-import type { AiItem, AiRoutine, AiRoutineDetail } from '@cloudcraft/core-protocol';
+// 早报（AC7b）：三格数字是系统按本人权限数的，主对话里按时间插一张早报卡，不进模型的上下文。
+import type {
+  AiBriefing,
+  AiBriefingCounts,
+  AiItem,
+  AiRoutine,
+  AiRoutineDetail,
+} from '@cloudcraft/core-protocol';
 import {
   ClockIcon,
   MessageIcon,
@@ -99,11 +106,79 @@ export function useAiRoutines(calls: AiCalls, key: unknown) {
   return { items, reload };
 }
 
+/** 主对话里的早报卡：定时列表变了（又跑了一次、数好了）就重读 */
+export function useAiBriefings(calls: AiCalls, key: unknown) {
+  const [items, setItems] = useState<AiBriefing[]>([]);
+  useEffect(() => {
+    calls.briefings().then(
+      (r) => setItems(r.items),
+      () => {},
+    );
+  }, [calls, key]);
+  return items;
+}
+
+/** 早报的三格：新进的单、等你审核、修好了 */
+function BriefCells({ c }: { c: AiBriefingCounts }) {
+  const t = useT();
+  const cell = (n: number, k: string, tone?: string) => (
+    <div className={`col aic-brief-cell${tone ? ` ${tone}` : ''}`}>
+      <span className="aic-brief-n">{n}</span>
+      <span className="f12 t3">{t(`aic.brief.${k}`)}</span>
+    </div>
+  );
+  return (
+    <div className="row g8">
+      {cell(c.new_tickets, 'new')}
+      {cell(c.to_review, 'review', 'is-blue')}
+      {cell(c.fixed, 'fixed', 'is-green')}
+    </div>
+  );
+}
+
+/** 主对话里的早报卡：分隔线「今天 09:00 · 早报」，三格数字，下面一行是 AI 同事这次说的 */
+export function AiBriefingCard(p: { b: AiBriefing; onTickets?: () => void }) {
+  const t = useT();
+  const b = p.b;
+  const note =
+    b.note ??
+    (b.outcome === null
+      ? t('aic.brief.running')
+      : b.outcome === 'done'
+        ? null
+        : t('aic.brief.failed'));
+  return (
+    <div className="col g8">
+      <div className="aic-div">
+        {t('aic.brief.divider', { when: dayTime(b.planned_at, b.timezone, t) })}
+      </div>
+      <div className="row g8 f12 t3">
+        <span className="aic-rt-orb">
+          <SparkleIcon width={11} height={11} />
+        </span>
+        {`${t('aic.who')} · ${t('aic.brief.hello')}`}
+      </div>
+      <div className="card aic-brief">
+        <BriefCells c={b.counts} />
+        <div className="row g8 f12 t3 aic-brief-foot">
+          <span className="grow">{note ?? t('aic.brief.counted')}</span>
+          {p.onTickets ? (
+            <button type="button" className="f12 wb-link rv-plain" onClick={p.onTickets}>
+              {t('aic.brief.open')}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 一次跑：时间分隔线，下面是这次 AI 同事答的，或没跑成的原因 */
 interface Run {
   at: string;
   outcome: AiRoutineDetail['runs'][number]['outcome'];
   reason: string | null;
+  counts: AiBriefingCounts | null;
   items: AiItem[];
 }
 
@@ -124,6 +199,7 @@ function runsOf(detail: AiRoutineDetail, items: AiItem[]): Run[] {
         at: r.planned_at,
         outcome: r.outcome,
         reason: r.reason ?? null,
+        counts: r.counts ?? null,
         items: i >= 0 ? (parts[i] ?? []) : [],
       };
     })
@@ -136,6 +212,11 @@ function RunBlock({ run, tz, t }: { run: Run; tz: string; t: Translate }) {
   return (
     <div className="col g10">
       <div className="aic-div">{dayTime(run.at, tz, t)}</div>
+      {run.counts ? (
+        <div className="card aic-brief">
+          <BriefCells c={run.counts} />
+        </div>
+      ) : null}
       {last ? (
         <div className="col g8">
           <div className="row g8 f12 t3">

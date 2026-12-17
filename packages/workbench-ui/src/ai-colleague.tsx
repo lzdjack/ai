@@ -2,6 +2,7 @@
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
   AiApprovalCard,
+  AiBriefing,
   AiConstraint,
   AiSessionGuard,
   AiSettledCard,
@@ -88,10 +89,12 @@ import {
 } from './ai-task.tsx';
 import { TaskResultCard } from './ai-result.tsx';
 import {
+  AiBriefingCard,
   AiRoutineMain,
   AiRoutineRail,
   routineSub,
   routineWhen,
+  useAiBriefings,
   useAiRoutines,
 } from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
@@ -367,6 +370,10 @@ export interface AiConversationProps {
   onDecided?: () => void;
   /** 答过、过期、作废的卡：按时间插在对话里，收成一行 */
   settled?: AiSettledCard[];
+  /** 只在主对话：早报卡，按时间插在对话里 */
+  briefings?: AiBriefing[];
+  /** 早报卡上「看工单 ›」 */
+  onTickets?: () => void;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
 }
@@ -409,12 +416,18 @@ export function AiConversation(p: AiConversationProps) {
   };
 
   const flow: ReactNode[] = [];
-  const later = [...(p.settled ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+  const later: { at: string; node: () => ReactNode }[] = [
+    ...(p.settled ?? []).map((c) => ({
+      at: c.at,
+      node: () => <AiSettledRow key={`s${c.id}`} c={c} />,
+    })),
+    ...(p.briefings ?? []).map((b) => ({
+      at: b.planned_at,
+      node: () => <AiBriefingCard key={`b${b.id}`} b={b} onTickets={p.onTickets} />,
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
   const settledUntil = (at: string | null) => {
-    while (later.length && (at === null || later[0]!.at <= at)) {
-      const c = later.shift()!;
-      flow.push(<AiSettledRow key={`s${c.id}`} c={c} />);
-    }
+    while (later.length && (at === null || later[0]!.at <= at)) flow.push(later.shift()!.node());
   };
   const task = p.head.kind === 'task' ? p.head.task : null;
   // 任务里连在一起的工具调用收成一块（看了几个文件、改了几个文件、跑了几条命令）；报步骤的不单列，看步骤条
@@ -1100,6 +1113,8 @@ export function AiColleaguePage(p: {
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
   onBlocked?: () => void;
+  /** 早报卡上「看工单 ›」：回到工单列表 */
+  onTickets?: () => void;
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
 }) {
@@ -1110,6 +1125,7 @@ export function AiColleaguePage(p: {
   const { reload } = list;
   // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
   const rt = useAiRoutines(p.calls, list.items);
+  const briefings = useAiBriefings(p.calls, rt.items);
   useEffect(() => {
     if (p.open) setPicked(p.open);
   }, [p.open]);
@@ -1282,6 +1298,8 @@ export function AiColleaguePage(p: {
             p.onChanged();
           }}
           settled={g?.settled}
+          briefings={head.kind === 'main' ? briefings : undefined}
+          onTickets={p.onTickets}
           result={
             head.kind === 'task' && task?.result ? (
               <TaskResultCard

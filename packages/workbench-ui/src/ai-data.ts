@@ -13,6 +13,7 @@ import type {
   AiRef,
   AiRoutine,
   AiRoutineDetail,
+  AiBriefingList,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -62,6 +63,8 @@ export interface AiCalls {
   setRoutine(id: string, status: AiRoutine['status']): Promise<AiRoutine>;
   deleteRoutine(id: string): Promise<unknown>;
   routineSeen(id: string): Promise<unknown>;
+  /** 主对话里的早报卡 */
+  briefings(): Promise<AiBriefingList>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

@@ -986,6 +986,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             void loadReleases();
           }}
           onBlocked={() => toSettings('ai', true)}
+          onTickets={() => setDock('chat')}
         />
       </Shell>
     );

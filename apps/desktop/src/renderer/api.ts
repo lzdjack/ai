@@ -127,6 +127,7 @@ import type {
   AiReceipt,
   AiRoutine,
   AiRoutineDetail,
+  AiBriefingList,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -923,6 +924,7 @@ export function aiCalls(ws: string): AiCalls {
     setRoutine: (id, status) => call<AiRoutine>('PATCH', `${a}/routines/${id}`, { status }),
     deleteRoutine: (id) => call<unknown>('DELETE', `${a}/routines/${id}`),
     routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
+    briefings: () => call<AiBriefingList>('GET', `${a}/briefings`),
   };
 }
 
