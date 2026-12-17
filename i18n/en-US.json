@@ -6694,5 +6694,6 @@
   "aic.brief.open": "Open tickets ›",
   "aic.brief.running": "Your AI colleague is still looking; it will write here when done",
   "aic.brief.failed": "Your AI colleague could not write this time; the numbers are still right",
-  "aic.brief.counted": "Counted by the system with your permissions"
+  "aic.brief.counted": "Counted by the system with your permissions",
+  "error.ai.memory.empty": "Write something before saving"
 }

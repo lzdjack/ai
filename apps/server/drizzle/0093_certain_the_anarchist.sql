@@ -1,0 +1,2 @@
+ALTER TABLE "memory_items" ADD COLUMN "author_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "memory_items" ADD CONSTRAINT "memory_items_author_user_id_users_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;

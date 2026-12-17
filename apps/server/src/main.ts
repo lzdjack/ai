@@ -14,6 +14,7 @@ import { aiReviewer } from './ai/reviewer.ts';
 import { computerLink } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
+import { memoryTools } from './ai/memory-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import { startAiWorker } from './ai/worker.ts';
@@ -179,6 +180,7 @@ if (role === 'ai-worker' || role === 'all') {
       ...workTools(workDeps),
       ...taskTools(workDeps),
       ...routineTools(workDeps),
+      ...memoryTools(workDeps),
       ...computer.tools,
     ],
     reviewer: aiReviewer(proxy),

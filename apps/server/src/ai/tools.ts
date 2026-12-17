@@ -61,6 +61,8 @@ export interface AiToolCall extends AiToolWho {
   outlet: { durableSessionId: string; token: number; callKey: string };
   /** 用的哪台电脑（`env` 说的） */
   envId?: string;
+  /** 这一回合的编号：按它查这一回合读没读过外部内容（§16.11） */
+  turn?: number;
   /** 停止或超时；真正在干活的一方应当跟着停 */
   signal: AbortSignal;
 }
@@ -182,6 +184,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId };
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
+        const turn = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0];
         const work = throughOutlet(
           d.db,
           {
@@ -204,6 +207,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
                 callKey,
               },
               envId,
+              turn,
               signal,
             });
             return { value: r, resultRef: r.resultRef };
@@ -213,7 +217,6 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         work.catch(() => {});
         const r = await Promise.race([work, aborted(signal)]);
         if (t.taints) {
-          const turn = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0];
           if (turn !== undefined)
             await withAiSessionTx(
               d.db,

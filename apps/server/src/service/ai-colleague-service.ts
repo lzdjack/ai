@@ -759,27 +759,40 @@ const constraintDto = (c: ConstraintRow): AiConstraint => ({
   created_at: c.createdAt.toISOString(),
 });
 
-/** 这个话题回答时会带上的要求（§16.2 D12）：所有对话的，加上只这个话题的；过期的不算 */
+/**
+ * 这个话题回答时会带上的要求（§16.2 D12）：所有对话的，加上只这个话题的；过期的不算。不给话题就列我所有的
+ * （记忆与规则页，AC7c），带上「只在这个话题」的话题标题。
+ */
 export async function listAiConstraints(
   db: Db,
   who: Who,
-  sessionId: string,
+  sessionId?: string,
 ): Promise<AiConstraintList> {
   return asReader(db, who, async (r) => {
-    await sessionRow(r, sessionId);
+    if (sessionId) await sessionRow(r, sessionId);
     const rows = await r.orm
-      .select()
+      .select({ c: constraints, title: aiSessions.title })
       .from(constraints)
+      .leftJoin(aiSessions, eq(aiSessions.id, constraints.sessionId))
       .where(
         and(
           eq(constraints.ownerUserId, who.userId),
           isNull(constraints.deletedAt),
           or(isNull(constraints.expiresAt), gt(constraints.expiresAt, new Date())),
-          or(eq(constraints.scope, 'user'), eq(constraints.sessionId, sessionId)),
+          sessionId
+            ? or(eq(constraints.scope, 'user'), eq(constraints.sessionId, sessionId))
+            : undefined,
         ),
       )
       .orderBy(asc(constraints.createdAt));
-    return { items: rows.map(constraintDto), next_cursor: null, has_more: false };
+    return {
+      items: rows.map((x) => ({
+        ...constraintDto(x.c),
+        ...(sessionId ? {} : { session_title: x.title }),
+      })),
+      next_cursor: null,
+      has_more: false,
+    };
   });
 }
 

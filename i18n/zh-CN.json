@@ -6694,5 +6694,6 @@
   "aic.brief.open": "看工单 ›",
   "aic.brief.running": "AI 同事还在看，看完写在这里",
   "aic.brief.failed": "这次 AI 同事没写成，数字照样是准的",
-  "aic.brief.counted": "数字由系统按你的权限数"
+  "aic.brief.counted": "数字由系统按你的权限数",
+  "error.ai.memory.empty": "写点内容再保存"
 }

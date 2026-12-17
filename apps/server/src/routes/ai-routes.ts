@@ -11,6 +11,10 @@ import {
   AiRoutine,
   AiRoutineDetail,
   AiBriefingList,
+  AiMemory,
+  AiMemoryList,
+  CreateAiMemoryRequest,
+  UpdateAiMemoryRequest,
   AiRoutineList,
   UpdateAiRoutineRequest,
   CreateAiConstraintRequest,
@@ -55,6 +59,13 @@ import {
   seenRoutine,
   setRoutineStatus,
 } from '../service/ai-routine-service.ts';
+import {
+  confirmMemory,
+  createMemory,
+  deleteMemory,
+  listMemories,
+  updateMemory,
+} from '../service/ai-memory-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 
@@ -194,6 +205,44 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
     { schema: { params: One, response: { 204: Type.Null() } } },
     async (req, reply) => {
       await deleteAiConstraint(db, who(req), (req.params as Static<typeof One>).id);
+      return reply.code(204).send();
+    },
+  );
+  // 记忆与团队知识（§16.2 D12，AC7c）：个人的只有本人；团队知识成员提、能管 AI 设置的人批准
+  app.get(
+    `${B}/memories`,
+    { schema: { params: Ws, response: { 200: AiMemoryList } } },
+    async (req) => listMemories(db, who(req)),
+  );
+  app.post(
+    `${B}/memories`,
+    { schema: { params: Ws, body: CreateAiMemoryRequest, response: { 201: AiMemory } } },
+    async (req, reply) => {
+      reply.code(201);
+      return createMemory(db, who(req), req.body as CreateAiMemoryRequest);
+    },
+  );
+  app.patch(
+    `${B}/memories/:id`,
+    { schema: { params: One, body: UpdateAiMemoryRequest, response: { 200: AiMemory } } },
+    async (req) =>
+      updateMemory(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        req.body as UpdateAiMemoryRequest,
+      ),
+  );
+  app.post(
+    `${B}/memories/:id/confirm`,
+    { schema: { params: One, response: { 200: AiMemory } } },
+    async (req) => confirmMemory(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.delete(
+    `${B}/memories/:id`,
+    { schema: { params: One, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await deleteMemory(db, who(req), (req.params as Static<typeof One>).id);
       return reply.code(204).send();
     },
   );

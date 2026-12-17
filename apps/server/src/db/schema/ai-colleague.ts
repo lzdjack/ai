@@ -907,6 +907,8 @@ export const memoryItems = workspaceTable(
   {
     scope: text().notNull(),
     ownerUserId: uuid().references(() => users.id),
+    /** 谁写的（团队知识是谁提的）；AI 记下的为空，本人改过就是本人 */
+    authorUserId: uuid().references(() => users.id),
     text: text().notNull(),
     sourceSessionId: uuid(),
     sourceEntryId: big(),

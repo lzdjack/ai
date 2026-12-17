@@ -66,17 +66,21 @@ async function readBackground(
         .join('\n\n'),
       tasks: '',
     };
-  const memories = await tx
-    .select({ text: memoryItems.text, trust: memoryItems.sourceTrust, at: memoryItems.updatedAt })
-    .from(memoryItems)
-    .where(
-      and(
-        eq(memoryItems.status, 'active'),
-        or(eq(memoryItems.scope, 'space'), eq(memoryItems.ownerUserId, owner)),
-      ),
-    )
-    .orderBy(desc(memoryItems.updatedAt))
-    .limit(s.memoryItems);
+  // 个人记忆带最近几条；团队知识（AC7c）是批准过的事实，另列一组
+  const remembered = (scope: 'user' | 'space') =>
+    tx
+      .select({ text: memoryItems.text, trust: memoryItems.sourceTrust, at: memoryItems.updatedAt })
+      .from(memoryItems)
+      .where(
+        and(
+          eq(memoryItems.status, 'active'),
+          scope === 'user' ? eq(memoryItems.ownerUserId, owner) : eq(memoryItems.scope, 'space'),
+        ),
+      )
+      .orderBy(desc(memoryItems.updatedAt))
+      .limit(s.memoryItems);
+  const memories = await remembered('user');
+  const team = await remembered('space');
   const tasks = await tx
     .select({
       id: aiTasks.id,
@@ -119,6 +123,10 @@ async function readBackground(
           (x) =>
             `${flat(x.text)} (${x.at.toISOString().slice(0, 10)}${x.trust === 'trusted' ? '' : ', unverified'})`,
         ),
+      ),
+      list(
+        'Team knowledge, facts an admin of this workspace approved:',
+        team.map((x) => flat(x.text)),
       ),
     ]
       .filter(Boolean)
