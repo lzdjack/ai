@@ -6681,5 +6681,7 @@
   "aic.routine.notify.failed": "Failed",
   "aic.routine.notify.failed_how": "Always",
   "aic.routine.notify_foot": "Nothing is pushed during quiet hours; you get one summary afterwards. If several runs finish without you opening them, it pauses itself.",
-  "aic.routine.zone": " ({zone})"
+  "aic.routine.zone": " ({zone})",
+  "m.aic.routine.tools_n": "{n} tools allowed",
+  "m.aic.routine.note": "You are notified when it finishes, not during quiet hours; it pauses itself if several runs go unopened. To change it, say so in the main conversation"
 }

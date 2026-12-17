@@ -123,7 +123,7 @@ function runsOf(detail: AiRoutineDetail, items: AiItem[]): Run[] {
       return {
         at: r.planned_at,
         outcome: r.outcome,
-        reason: r.reason,
+        reason: r.reason ?? null,
         items: i >= 0 ? (parts[i] ?? []) : [],
       };
     })

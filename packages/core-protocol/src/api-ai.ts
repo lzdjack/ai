@@ -384,6 +384,17 @@ export const AiRoutineRule = Type.Object({
 });
 export type AiRoutineRule = Static<typeof AiRoutineRule>;
 
+/** 一次跑的结果：跑完、没跑成、没跑（主人离开）；还在跑的为空 */
+export const AiRoutineRunOutcome = Nullable(Type.Enum([...AI_ROUTINE_OUTCOMES]));
+/** 一次跑：计划的时间和结果 */
+export const AiRoutineRun = Type.Object({
+  planned_at: Type.String({ format: 'date-time' }),
+  outcome: AiRoutineRunOutcome,
+  /** 没跑成、没跑的原因（回合结束的原因或 owner_left）；列表里的最近一次不带 */
+  reason: Type.Optional(Nullable(Type.String())),
+});
+export type AiRoutineRun = Static<typeof AiRoutineRun>;
+
 /** 一个定时：每次做什么、能用的工具都在建的时候定下，要换得重新建 */
 export const AiRoutine = Type.Object({
   id: uuid,
@@ -400,12 +411,7 @@ export const AiRoutine = Type.Object({
   /** 每次跑的结果在这个会话里 */
   session_id: uuid,
   created_at: Type.String({ format: 'date-time' }),
-  last_run: Nullable(
-    Type.Object({
-      planned_at: Type.String({ format: 'date-time' }),
-      outcome: Nullable(Type.Enum([...AI_ROUTINE_OUTCOMES])),
-    }),
-  ),
+  last_run: Nullable(AiRoutineRun),
 });
 export type AiRoutine = Static<typeof AiRoutine>;
 export const AiRoutineList = Page(AiRoutine);
@@ -414,14 +420,7 @@ export type AiRoutineList = Static<typeof AiRoutineList>;
 /** 定时详情：再加每次跑的时间和结果，新的在后；跑的内容读 session_id 的会话 */
 export const AiRoutineDetail = Type.Object({
   ...AiRoutine.properties,
-  runs: Type.Array(
-    Type.Object({
-      planned_at: Type.String({ format: 'date-time' }),
-      outcome: Nullable(Type.Enum([...AI_ROUTINE_OUTCOMES])),
-      /** 没跑成、没跑的原因（回合结束的原因或 owner_left） */
-      reason: Nullable(Type.String()),
-    }),
-  ),
+  runs: Type.Array(AiRoutineRun),
 });
 export type AiRoutineDetail = Static<typeof AiRoutineDetail>;
 

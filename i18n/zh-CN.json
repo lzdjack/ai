@@ -6681,5 +6681,7 @@
   "aic.routine.notify.failed": "没跑成",
   "aic.routine.notify.failed_how": "一定通知",
   "aic.routine.notify_foot": "免打扰时段不推送，结束后汇总一条。连续几次跑完你都没打开看，就自动暂停。",
-  "aic.routine.zone": "（{zone}）"
+  "aic.routine.zone": "（{zone}）",
+  "m.aic.routine.tools_n": "能用 {n} 样工具",
+  "m.aic.routine.note": "跑完通知你，免打扰时段不推；连续几次没看自动暂停。要改回主对话说"
 }

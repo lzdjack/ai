@@ -130,6 +130,11 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/ai/approvals/{id}/decision',
   // 手机确认卡（AC4c）：答过的卡收成一行、只能看的卡发到电脑
   'GET /v1/workspaces/{ws}/ai/sessions/{id}/guard',
+  'GET /v1/workspaces/{ws}/ai/routines',
+  'GET /v1/workspaces/{ws}/ai/routines/{id}',
+  'PATCH /v1/workspaces/{ws}/ai/routines/{id}',
+  'DELETE /v1/workspaces/{ws}/ai/routines/{id}',
+  'POST /v1/workspaces/{ws}/ai/routines/{id}/seen',
   'POST /v1/workspaces/{ws}/ai/approvals/{id}/send-to-pc',
   // 组织 · 数据加密（M3r）：只能看；装插件时填的密钥在手机上加密
   'GET /v1/workspaces/{ws}/encryption',

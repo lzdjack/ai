@@ -14429,26 +14429,11 @@
             "format": "date-time"
           },
           "last_run": {
-            "type": "object",
-            "required": [
-              "planned_at",
-              "outcome"
-            ],
-            "properties": {
-              "planned_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "outcome": {
-                "enum": [
-                  "done",
-                  "failed",
-                  "skipped"
-                ],
-                "type": "string",
-                "nullable": true
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiRoutineRun"
               }
-            },
+            ],
             "nullable": true
           }
         }
@@ -14529,56 +14514,17 @@
             "format": "date-time"
           },
           "last_run": {
-            "type": "object",
-            "required": [
-              "planned_at",
-              "outcome"
-            ],
-            "properties": {
-              "planned_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "outcome": {
-                "enum": [
-                  "done",
-                  "failed",
-                  "skipped"
-                ],
-                "type": "string",
-                "nullable": true
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiRoutineRun"
               }
-            },
+            ],
             "nullable": true
           },
           "runs": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "planned_at",
-                "outcome",
-                "reason"
-              ],
-              "properties": {
-                "planned_at": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "outcome": {
-                  "enum": [
-                    "done",
-                    "failed",
-                    "skipped"
-                  ],
-                  "type": "string",
-                  "nullable": true
-                },
-                "reason": {
-                  "type": "string",
-                  "nullable": true
-                }
-              }
+              "$ref": "#/components/schemas/AiRoutineRun"
             }
           }
         }
@@ -14645,6 +14591,32 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          }
+        }
+      },
+      "AiRoutineRun": {
+        "type": "object",
+        "required": [
+          "planned_at",
+          "outcome"
+        ],
+        "properties": {
+          "planned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

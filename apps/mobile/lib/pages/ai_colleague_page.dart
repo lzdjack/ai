@@ -19,6 +19,7 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart';
 import 'ai_computer_parts.dart' show AicComputerChip;
+import 'ai_routine_page.dart';
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
 
@@ -394,6 +395,10 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                 (no(s)?.toLowerCase().contains(q) ?? false)))
           s,
     ];
+    final routines = [
+      for (final r in ref.watch(aiRoutinesProvider).value ?? const <AiRoutine>[])
+        if (q.isEmpty || r.title.toLowerCase().contains(q)) r,
+    ];
     return CcPushedPage(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -457,7 +462,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                           )
                         : const CupertinoActivityIndicator(),
                   )
-                else if (topics.isEmpty)
+                else if (topics.isEmpty && routines.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
@@ -466,7 +471,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                       style: TextStyle(fontSize: 13, color: c.text3),
                     ),
                   )
-                else
+                else if (topics.isNotEmpty)
                   CcGlass(
                     radius: 18,
                     padding: const EdgeInsets.all(4),
@@ -489,6 +494,34 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                       ],
                     ),
                   ),
+                if (routines.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 18, 6, 7),
+                    child: Text(
+                      l.aicGroupRoutines,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
+                    ),
+                  ),
+                  CcGlass(
+                    radius: 18,
+                    padding: const EdgeInsets.all(4),
+                    child: Column(
+                      children: [
+                        for (final (i, r) in routines.indexed)
+                          _TopicRow(
+                            first: i == 0,
+                            icon: CupertinoIcons.clock,
+                            title: r.title,
+                            sub: '${routineWhen(r.rule, l)} · ${routineSub(r, l)}',
+                            at: '',
+                            onTap: () =>
+                                Navigator.of(context)
+                                    .push(CupertinoPageRoute<void>(builder: (_) => AiRoutinePage(id: r.id))),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -507,8 +540,10 @@ class _TopicRow extends StatelessWidget {
     required this.at,
     required this.onTap,
     this.subInk,
+    this.icon = CupertinoIcons.chat_bubble,
   });
   final bool first;
+  final IconData icon;
   final String title;
   final String sub;
   final Color? subInk;
@@ -533,7 +568,7 @@ class _TopicRow extends StatelessWidget {
               width: 28,
               height: 28,
               decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
-              child: Icon(CupertinoIcons.chat_bubble, size: 14, color: c.text2),
+              child: Icon(icon, size: 14, color: c.text2),
             ),
             const SizedBox(width: 11),
             Expanded(
