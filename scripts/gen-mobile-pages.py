@@ -1720,7 +1720,7 @@ def m_memory():
 
 
 def m_memory_more():
-    mem = _mem_sec("记忆", "带上最近 20 条；改过的算你写的",
+    mem = _mem_sec("记忆", "带上最近 30 条；改过的算你写的",
                    _mem_row("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
                    + _mem_row("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
                    + _mem_add("写一条"), 2)

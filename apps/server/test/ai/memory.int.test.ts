@@ -155,7 +155,7 @@ describe('记忆与规则', () => {
       ]),
     );
     // 下一轮带上生效的那条，待确认的不带
-    await say(main, '3', { say: 'Ok.' });
+    await say(main, '3', { calls: [], say: 'Ok.' });
     expect(background()).toContain('我负责审批中心');
     expect(background()).not.toContain('每周三 20:00');
 
@@ -172,7 +172,7 @@ describe('记忆与规则', () => {
       mine: true,
       source_session_id: null,
     });
-    await say(main, '4', { say: 'Ok.' });
+    await say(main, '4', { calls: [], say: 'Ok.' });
     expect(background()).toContain('每周三 20:00');
     expect(background()).toContain('我负责审批中心和工单');
     await deleteMemory(db, A, ai.id);
@@ -200,7 +200,7 @@ describe('记忆与规则', () => {
       await createMemory(db, A, { scope: 'space', text: '发布窗口是工作日 10:00–17:00' }),
     ).toMatchObject({ status: 'active' });
     const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
-    await say(main, '5', { say: 'Ok.' });
+    await say(main, '5', { calls: [], say: 'Ok.' });
     expect(background()).toContain('Team knowledge');
     expect(background()).toContain('/v1/flow');
   });

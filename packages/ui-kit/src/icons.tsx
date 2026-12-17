@@ -684,6 +684,15 @@ export const ClockIcon = line(
     <path d="M12 6v6l4 2" />
   </>,
 );
+/** 记忆与规则（定稿图 PC-AI同事-记忆与规则 的 book） */
+export const BookIcon = line(
+  14,
+  2,
+  <>
+    <path d="M4 19.5A2.5 2.5 0 016.5 17H20V2H6.5A2.5 2.5 0 004 4.5z" />
+    <path d="M4 19.5A2.5 2.5 0 006.5 22H20v-5" />
+  </>,
+);
 export const ReviewIcon = line(
   14,
   2.2,

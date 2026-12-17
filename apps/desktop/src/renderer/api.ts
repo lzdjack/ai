@@ -128,6 +128,8 @@ import type {
   AiRoutine,
   AiRoutineDetail,
   AiBriefingList,
+  AiMemory,
+  AiMemoryList,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -900,7 +902,10 @@ export function aiCalls(ws: string): AiCalls {
     guard: (id, since) =>
       call<AiSessionGuard>('GET', `${a}/sessions/${id}/guard?since=${encodeURIComponent(since)}`),
     constraints: (sessionId) =>
-      call<AiConstraintList>('GET', `${a}/constraints?session_id=${encodeURIComponent(sessionId)}`),
+      call<AiConstraintList>(
+        'GET',
+        `${a}/constraints${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`,
+      ),
     remember: (body) => call<AiConstraint>('POST', `${a}/constraints`, body),
     change: (id, body) => call<AiConstraint>('PATCH', `${a}/constraints/${id}`, body),
     forget: (id) => call<unknown>('DELETE', `${a}/constraints/${id}`),
@@ -925,6 +930,11 @@ export function aiCalls(ws: string): AiCalls {
     deleteRoutine: (id) => call<unknown>('DELETE', `${a}/routines/${id}`),
     routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
     briefings: () => call<AiBriefingList>('GET', `${a}/briefings`),
+    memories: () => call<AiMemoryList>('GET', `${a}/memories`),
+    addMemory: (body) => call<AiMemory>('POST', `${a}/memories`, body),
+    editMemory: (id, body) => call<AiMemory>('PATCH', `${a}/memories/${id}`, body),
+    confirmMemory: (id) => call<AiMemory>('POST', `${a}/memories/${id}/confirm`),
+    deleteMemory: (id) => call<unknown>('DELETE', `${a}/memories/${id}`),
   };
 }
 

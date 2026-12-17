@@ -16,6 +16,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
+  BookIcon,
   BranchIcon,
   CheckIcon,
   ChevronLeftIcon,
@@ -32,7 +33,6 @@ import {
   ReviewIcon,
   ScrollArea,
   SearchIcon,
-  Seg,
   ShieldCheckIcon,
   SparkleIcon,
   WarnIcon,
@@ -98,6 +98,13 @@ import {
   useAiRoutines,
 } from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
+import {
+  AiMemoryMain,
+  AiMemoryRail,
+  ConstraintRow,
+  useAiMemoryBook,
+  type AiMemoryBook,
+} from './ai-memory.tsx';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
 
@@ -139,6 +146,9 @@ function SessionRow(p: {
   );
 }
 
+/** 左栏「记忆与规则」那一行：不是会话，选中它时中间换成记忆与规则页 */
+export const MEMORY = 'memory';
+
 export function AiSessionsColumn(p: {
   sessions: AiSessionSummary[] | null;
   selected: string | null;
@@ -147,6 +157,8 @@ export function AiSessionsColumn(p: {
   workItemOf: (s: AiSessionSummary) => string | null;
   /** 定时（AC7a）：选中的是它的会话 */
   routines?: AiRoutine[];
+  /** 记忆与规则（AC7c）：最下面一行的数字；选中时 selected 是 MEMORY */
+  book?: AiMemoryBook;
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
@@ -262,6 +274,25 @@ export function AiSessionsColumn(p: {
           </>
         )}
       </ScrollArea>
+      {p.book && !p.first ? (
+        <div className="aic-left-foot">
+          <SessionRow
+            on={p.selected === MEMORY}
+            lead={
+              <span className="aic-ic">
+                <BookIcon />
+              </span>
+            }
+            title={t('aic.mem.title')}
+            sub={
+              p.book.pending
+                ? t('aic.mem.row_pending', { n: p.book.rules.length, m: p.book.pending })
+                : t('aic.mem.row', { n: p.book.rules.length })
+            }
+            onClick={() => p.onSelect(MEMORY)}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -888,86 +919,6 @@ function FirstOpen(p: { model: AiSessionModel; examples: AiExample[] }) {
 
 // ---------- 右栏 ----------
 
-const EXPIRY = ['never', 'today', 'week'] as const;
-type Expiry = (typeof EXPIRY)[number];
-function expiryAt(e: Expiry, now = new Date()): string | null {
-  if (e === 'never') return null;
-  const d = new Date(now);
-  if (e === 'today') d.setHours(23, 59, 0, 0);
-  else d.setDate(d.getDate() + 7);
-  return d.toISOString();
-}
-
-function ConstraintRow(p: { c: AiConstraint; calls: AiCalls; onChanged: () => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const c = p.c;
-  const until = c.expires_at
-    ? t('aic.rule.until', { at: shortTime(c.expires_at, t) })
-    : t('aic.rule.forever');
-  const save = (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    fn()
-      .then(p.onChanged)
-      .catch(() => {})
-      .finally(() => setBusy(false));
-  };
-  return (
-    <div className="col aic-rule">
-      <div className="row g8 aic-rule-top">
-        <span className="f13 grow aic-rule-txt">
-          {t('aic.rule.quote', { text: c.text })}
-          <br />
-          <span className="f12 t3">
-            {t(`aic.rule.scope.${c.scope}`)} · {until}
-          </span>
-        </span>
-        <button type="button" className="f12 wb-link rv-plain w6" onClick={() => setOpen(!open)}>
-          {t(open ? 'aic.rule.done' : 'aic.rule.edit')}
-        </button>
-      </div>
-      {open ? (
-        <div className="col g8 aic-rule-edit">
-          <Seg
-            size="xs"
-            value={c.scope}
-            onChange={(scope) =>
-              save(() => p.calls.change(c.id, { scope: scope as AiConstraint['scope'] }))
-            }
-            items={[
-              { key: 'session', label: t('aic.rule.scope.session') },
-              { key: 'user', label: t('aic.rule.scope.user') },
-            ]}
-          />
-          <div className="row g6 wrap">
-            {EXPIRY.map((e) => (
-              <button
-                key={e}
-                type="button"
-                className="cc-btn cc-btn-xs cc-btn-sec"
-                disabled={busy}
-                onClick={() => save(() => p.calls.change(c.id, { expires_at: expiryAt(e) }))}
-              >
-                {t(`aic.rule.expiry.${e}`)}
-              </button>
-            ))}
-            <span className="grow" />
-            <button
-              type="button"
-              className="cc-btn cc-btn-xs cc-btn-red"
-              disabled={busy}
-              onClick={() => save(() => p.calls.forget(c.id))}
-            >
-              {t('aic.rule.forget')}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 export function AiRules(p: { rules: AiConstraint[]; calls: AiCalls; onChanged: () => void }) {
   const t = useT();
   return (
@@ -1130,9 +1081,18 @@ export function AiColleaguePage(p: {
     if (p.open) setPicked(p.open);
   }, [p.open]);
   // 通知点进来带的是定时的编号：打开它的会话
-  const id = rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null;
+  const onMemory = picked === MEMORY;
+  const book = useAiMemoryBook(p.calls);
+  // 会话列表重读（刚答完一轮，AI 可能记了一条）时左栏的数字跟着重读
+  const bookReload = book.reload;
+  useEffect(() => {
+    if (list.items) void bookReload().catch(() => {});
+  }, [list.items, bookReload]);
+  const id = onMemory
+    ? (main?.id ?? null)
+    : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
   const model = useAiSession(p.calls, p.live, id, reload);
-  const routine = rt.items.find((r) => r.session_id === id) ?? null;
+  const routine = onMemory ? null : (rt.items.find((r) => r.session_id === id) ?? null);
   const [routineDetail, setRoutineDetail] = useState<AiRoutineDetail | null>(null);
   const routineKey = `${routine?.id}:${routine?.status}:${routine?.last_run?.outcome}:${model.detail?.items.length}`;
   useEffect(() => {
@@ -1245,14 +1205,25 @@ export function AiColleaguePage(p: {
     <>
       <AiSessionsColumn
         sessions={list.items}
-        selected={id}
+        selected={onMemory ? MEMORY : id}
         first={first}
         workItemOf={workItemOf}
         routines={rt.items}
-        onSelect={setPicked}
+        book={book}
+        onSelect={(x) => {
+          setPicked(x);
+          if (x === MEMORY) void book.reload().catch(() => {});
+        }}
         onNew={() => void newTopic()}
       />
-      {routine ? (
+      {onMemory ? (
+        <>
+          <AiMemoryMain book={book} calls={p.calls} />
+          <aside className="glass panel col g12 wb-rail aic-rail">
+            <AiMemoryRail keeps={book.memories?.keeps ?? 30} />
+          </aside>
+        </>
+      ) : routine ? (
         <>
           <AiRoutineMain
             key={routine.id}
@@ -1311,7 +1282,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {first || routine ? null : (
+      {first || routine || onMemory ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'task' ? (
             task ? (
