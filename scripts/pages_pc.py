@@ -4042,6 +4042,93 @@ def p_ailocal():
     return p_ai() + overlay
 
 
+
+# =====================================================================
+# AI 同事 · 定时（AC7a）：建的时候出卡、冻结能用的工具；到点在自己的会话里跑，结果按次排
+# =====================================================================
+ROUTINE_TOOLS = ("查单", "查轮次和审核", "查发布", "查收单情况")
+
+
+def _tool_chips(tools=ROUTINE_TOOLS):
+    return '<div class="row g6" style="flex-wrap:wrap">' + "".join(f'<span class="tag tg-n" style="height:24px;padding:0 10px">{t}</span>' for t in tools) + '</div>'
+
+
+def _brief(new, review, fixed, note):
+    """早报卡：三格数字 + 一行要你看的。"""
+    cell = lambda n, t: f'<div class="col grow" style="gap:2px;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="w7" style="font-size:20px">{n}</span><span class="f12 t3">{t}</span></div>'
+    return (f'<div class="card" style="padding:14px 16px">'
+            f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",13)}</span><span class="f14 w7 grow">早报</span><span class="f12 t3">只用了建定时时定下的 4 样工具</span></div>'
+            f'<div class="row g8" style="margin-top:10px">{cell(new, "新进的单")}{cell(review, "等你审核")}{cell(fixed, "昨晚修好")}</div>'
+            f'<div class="f13 t2" style="margin-top:10px;line-height:1.6">{note}</div></div>')
+
+
+_FEED = 'class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)"'
+
+
+def p_airoutine():
+    """AI 同事 · 定时详情：每次跑的结果按时间排（不进主对话的上下文）；右栏是做什么、能用的工具、按谁的权限、通知和自动暂停。"""
+    sep = lambda t: f'<div class="row g10 f12 t3"><span style="flex:1;height:1px;background:var(--hair)"></span>{t}<span style="flex:1;height:1px;background:var(--hair)"></span></div>'
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">'
+            f'<span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("clock",16)}</span>'
+            f'<div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">每天 09:00 早报</span><span class="tag tg-g" style="height:20px">开着</span></span><span class="f12 t3 ell">工作日 09:00（北京时间）· 下次明天 09:00 · 你 12 月 10 日建的</span></div>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">暂停</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="color:var(--ink-red)">删除</button></div>'
+            f'<div {_FEED}>'
+            f'{sep("昨天 09:00")}'
+            f'{_brief(5, 2, 1, "TK-20833 修了两轮都没过检查，停在「需要协助」，建议你今天看一眼。")}'
+            f'{ai_done("clock", "var(--text-3)", "已过期", "在 Jira 给 TK-20790 发评论：已复现", "定时跑的时候出的卡 · 30 分钟没人点，没做")}'
+            f'{sep("今天 09:00")}'
+            f'{ai_line("AI 同事 · 09:00 · 跑了 40 秒")}'
+            f'<div class="f14" style="line-height:1.7">TK-20871 第 2 轮已经交付，等你审核；审批中心昨晚发了测试，复测还没人做。</div>'
+            f'{_brief(3, 1, 2, "分诊没把握的 1 张在收单里等人认领 · <span class=lnk>看今天进的单 ›</span>")}'
+            f'</div>'
+            f'<div style="padding:6px 40px 18px"><div class="row g10" style="height:46px;padding:0 16px;border-radius:14px;background:var(--fill);color:var(--text-3)">{I("msg",15)}<span class="f13 grow">要改几点跑、做什么，回主对话跟 AI 同事说，比如「早报改到 8:30」</span><span class="f13 lnk" style="font-weight:500">去主对话 ›</span></div></div>'
+            f'</main>')
+    right = aside(
+        f'<div class="card" style="padding:12px 14px"><div class="mini">每次做什么</div><div class="f13 t2" style="line-height:1.6">汇总昨天 9 点到现在：新进的单、等我审核的、昨晚修好的；有卡住的单单独说。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">能用的工具</div>{_tool_chips()}<div class="f12 t3" style="margin-top:8px;line-height:1.55">建的时候你确认过，之后每次只用这几样。都是查东西；要动东西会出卡问你，30 分钟没人点就作废、不做。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">按谁的权限</div><div class="f13 t2" style="line-height:1.6">按你的权限查，每次跑之前重新核对。你离开这个空间或权限被收回，就不再跑。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">什么时候通知你</div>'
+        f'<div class="kv2"><span class="t2">跑完</span><span class="f13 w6">铃铛 · 手机</span></div>'
+        f'<div class="kv2"><span class="t2">有卡要你点</span><span class="f13 w6">铃铛 · 手机</span></div>'
+        f'<div class="kv2"><span class="t2">没跑成</span><span class="f13 w6">一定通知</span></div>'
+        f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">免打扰时段（22:00–08:00）不推送，结束后汇总一条。连续 5 次跑完你都没打开看，就自动暂停。</div></div>')
+    return ai_left("每天 09:00 早报") + main + right
+
+
+def p_airoutine_new():
+    """AI 同事 · 建定时的确认卡：几点跑、做什么、能用哪几样工具（冻结）、按谁的权限；一定要人点。"""
+    row = lambda k, v: f'<div class="row g8" style="align-items:flex-start"><span class="t3" style="width:72px;flex:none">{k}</span><div class="grow" style="color:var(--text)">{v}</div></div>'
+    card = (f'<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--blue) 35%,var(--stroke))">'
+            f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-pri-bg)">{I("clock",13)}</span><span class="f14 w7 grow ell">建一个定时：每天 09:00 早报</span><span class="f12 t3" style="flex:none">14:02 · 24 小时内有效</span></div>'
+            f'<div class="col g8 f13 t2" style="margin-top:12px;line-height:1.6">'
+            f'{row("什么时候", "工作日 09:00（北京时间）· 第一次是明天 09:00")}'
+            f'{row("每次做什么", "汇总昨天 9 点到现在：新进的单、等我审核的、昨晚修好的；有卡住的单单独说")}'
+            f'{row("能用的工具", _tool_chips())}'
+            f'{row("按谁的权限", "你的权限 · 每次跑之前重新核对，你离开空间或权限收回就停")}</div>'
+            f'<div class="col g4 f12 t3" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:var(--fill);line-height:1.55">'
+            f'<span class="row g6">{I("lock",12)}建好以后每次只用这 4 样工具，不会自己加；要换得重新建</span>'
+            f'<span class="row g6">{I("bell",12)}跑完通知你，免打扰时段不推送；连续 5 次没打开看自动暂停</span></div>'
+            f'<div class="row g8" style="margin-top:12px"><span class="row g6 f12" style="color:var(--ink-purple)">{I("spark",12)}AI 说明：你说「每天 9 点给我发早报」，工作日跑、只查不改</span><span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-pri">建定时</button></div></div>')
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">'
+            f'<span class="orb" style="width:32px;height:32px">{I("spark",15,style="color:#fff")}</span>'
+            f'<div class="col grow" style="gap:1px;min-width:0"><span class="f16 w7">主对话</span><span class="f12 t3">记得你说过的事，按你的权限办事</span></div></div>'
+            f'<div {_FEED}>'
+            f'<div class="col g4" style="align-items:flex-end"><div class="me">每天 9 点给我发早报</div><span class="f12 t3" style="padding-right:4px">14:01</span></div>'
+            f'{ai_line("AI 同事 · 14:02")}'
+            f'<div class="f14" style="line-height:1.7">好的。早报只需要查东西，我只用下面 4 样工具；周末不发。你确认后明天 9 点第一次跑。</div>'
+            f'{card}</div>'
+            f'<div style="padding:6px 40px 18px"><div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div></div>'
+            f'</main>')
+    right = aside(
+        f'<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">等你决定</span><span class="tag tg-b" style="height:20px">1</span></div>'
+        f'<div class="row g8" style="padding:7px 0;align-items:flex-start"><span style="display:flex;color:var(--ink-blue);margin-top:2px">{I("clock",13,2.4)}</span><span class="f13 grow" style="line-height:1.45">建定时 · 每天 09:00 早报<br><span class="f12 t3">只能你点 · 24 小时内有效</span></span></div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">你的定时</div>'
+        f'<div class="kv2"><span class="t2">每周五 发布回顾</span><span class="f12 t3">下次 12 月 19 日</span></div>'
+        f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">定时跑的时候没人在看，只用建的时候定下的工具；要动东西都出卡等你。</div></div>')
+    return ai_left() + main + right
+
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
     "ai-view": ("AI 同事 · 看画面 · 你在操作", "ai", p_aiview()),
@@ -4054,6 +4141,8 @@ PAGES = {
     "ai-result": ("AI 同事 · 改代码结果卡", "ai", p_airesult()),
     "ai-results": ("AI 同事 · 主对话里的结果卡", "ai", p_airesults()),
     "ai-cards": ("AI 同事 · 确认卡", "ai", p_aicards()),
+    "ai-routine": ("AI 同事 · 定时", "ai", p_airoutine()),
+    "ai-routine-new": ("AI 同事 · 建定时的确认卡", "ai", p_airoutine_new()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
