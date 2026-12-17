@@ -9,6 +9,9 @@ import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { AiToolSession } from './tools.ts';
 
+/** 定时的会话（D13）：每次到点来一条系统输入，说这次做什么、能用什么 */
+const ROUTINE_BACKGROUND = `This is a routine session: each scheduled run arrives as a <system_note> that says what to do and which tools you may use. Nobody watches while you work; the person reads the answer later, on the routine's page and from a notification. Answer with the result itself, short and concrete. Actions that need confirmation wait only a short while for the person and then are not done.`;
+
 /** 固定不变：改一个字，所有会话的提示缓存就全失效 */
 export const INSTRUCTIONS = `You are the person's AI colleague in a bug-fixing workbench. You work for one person, with the tools you are given, inside the permissions they gave you.
 
@@ -52,10 +55,13 @@ async function readBackground(
   const ruleLines = rules.map((x) =>
     x.expiresAt ? `${flat(x.text)} (until ${x.expiresAt.toISOString()})` : flat(x.text),
   );
-  // 任务会话（D6）：照任务单做，不读长期记忆、不看别的任务；单子要用时自己查
-  if (session.kind === 'task')
+  // 任务会话（D6）：照任务单做，不读长期记忆、不看别的任务；单子要用时自己查。定时（D13）一样：每次照那条输入做
+  if (session.kind === 'task' || session.kind === 'routine_run')
     return {
-      standing: [TASK_BACKGROUND, list('Standing instructions from the person:', ruleLines)]
+      standing: [
+        session.kind === 'task' ? TASK_BACKGROUND : ROUTINE_BACKGROUND,
+        list('Standing instructions from the person:', ruleLines),
+      ]
         .filter(Boolean)
         .join('\n\n'),
       tasks: '',

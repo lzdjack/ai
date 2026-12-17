@@ -14,6 +14,7 @@ import { aiReviewer } from './ai/reviewer.ts';
 import { computerLink } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
+import { routineTools } from './ai/routine-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
@@ -126,6 +127,7 @@ if (role === 'sys' || role === 'all')
       dnsServers: accountSettings(c).dnsServers,
       everyHours: c.CC_DOMAIN_RECHECK_HOURS,
     },
+    routines: { unseenPause: c.CC_AI_ROUTINE_UNSEEN_PAUSE },
     onError: (e) => console.error('cc-sys', e),
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
@@ -173,7 +175,12 @@ if (role === 'ai-worker' || role === 'all') {
     db,
     settings,
     notifications: notifications(db),
-    tools: [...workTools(workDeps), ...taskTools(workDeps), ...computer.tools],
+    tools: [
+      ...workTools(workDeps),
+      ...taskTools(workDeps),
+      ...routineTools(workDeps),
+      ...computer.tools,
+    ],
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),

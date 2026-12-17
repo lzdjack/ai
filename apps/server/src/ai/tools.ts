@@ -38,6 +38,7 @@ import {
   type AiReviewer,
   type GuardInput,
 } from './guard.ts';
+import { routineScope } from '../service/ai-routine-service.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { OutletRefusedError, throughOutlet } from './outlet.ts';
 import type { ToolCards } from './read.ts';
@@ -137,6 +138,8 @@ const NOT_RUN = {
 };
 const MAYBE_RUN =
   'Interrupted: this action may have been carried out. Check the current state before you decide whether to do it again.';
+const OUT_OF_ROUTINE =
+  'Not executed: this routine may use only the tools the person allowed when it was set up. Do the job with those, or say what is missing.';
 const REFUSED = {
   already_claimed: MAYBE_RUN,
   approval_invalid: 'Not executed: the confirmation does not cover this action.',
@@ -331,6 +334,12 @@ async function rule(
     userId: session.ownerUserId,
     workspaceId: d.lease.workspaceId,
   };
+  const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  // 定时的会话只用建的时候冻结的那几样（D13）
+  if (session.kind === 'routine_run') {
+    const scope = await inTx((tx) => routineScope(tx, session.id));
+    if (!scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
+  }
   const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
   const action = tool.describe(args);
   const g: GuardInput = {
@@ -363,7 +372,6 @@ async function rule(
     ttlMs: d.settings.approvalMs[origin],
     ...more,
   });
-  const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
   const p = await inTx(async (tx) => {
     const p = await plan(tx, g);
     const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;

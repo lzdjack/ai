@@ -8,6 +8,10 @@ import {
   AiConstraint,
   AiConstraintList,
   AiConstraintQuery,
+  AiRoutine,
+  AiRoutineDetail,
+  AiRoutineList,
+  UpdateAiRoutineRequest,
   CreateAiConstraintRequest,
   UpdateAiConstraintRequest,
   AiReceipt,
@@ -42,6 +46,13 @@ import {
   listAiSessions,
   readAiSession,
 } from '../service/ai-colleague-service.ts';
+import {
+  deleteRoutine,
+  listRoutines,
+  readRoutine,
+  seenRoutine,
+  setRoutineStatus,
+} from '../service/ai-routine-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 
@@ -182,6 +193,44 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
     async (req, reply) => {
       await deleteAiConstraint(db, who(req), (req.params as Static<typeof One>).id);
       return reply.code(204).send();
+    },
+  );
+  // 定时（§16.2 D13，AC7a）：建只在对话里由本人确认卡；这里看、暂停继续、删除、记下看过了
+  app.get(
+    `${B}/routines`,
+    { schema: { params: Ws, response: { 200: AiRoutineList } } },
+    async (req) => listRoutines(db, who(req)),
+  );
+  app.get(
+    `${B}/routines/:id`,
+    { schema: { params: One, response: { 200: AiRoutineDetail } } },
+    async (req) => readRoutine(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.patch(
+    `${B}/routines/:id`,
+    { schema: { params: One, body: UpdateAiRoutineRequest, response: { 200: AiRoutine } } },
+    async (req) =>
+      setRoutineStatus(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        (req.body as UpdateAiRoutineRequest).status,
+      ),
+  );
+  app.delete(
+    `${B}/routines/:id`,
+    { schema: { params: One, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await deleteRoutine(db, who(req), (req.params as Static<typeof One>).id);
+      return reply.code(204).send();
+    },
+  );
+  app.post(
+    `${B}/routines/:id/seen`,
+    { schema: { params: One, response: { 200: Ok } } },
+    async (req) => {
+      await seenRoutine(db, who(req), (req.params as Static<typeof One>).id);
+      return { ok: true };
     },
   );
 }

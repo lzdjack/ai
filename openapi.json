@@ -2684,6 +2684,246 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/routines": {
+      "get": {
+        "operationId": "getWorkspacesAiRoutines",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiRoutineList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/routines/{id}": {
+      "get": {
+        "operationId": "getWorkspacesAiRoutinesById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiRoutineDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchWorkspacesAiRoutinesById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiRoutineRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiRoutine"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesAiRoutinesById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/routines/{id}/seen": {
+      "post": {
+        "operationId": "postWorkspacesAiRoutinesByIdSeen",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/sessions": {
       "get": {
         "operationId": "getWorkspacesAiSessions",
@@ -14111,6 +14351,300 @@
           "step_title": {
             "type": "string",
             "maxLength": 200
+          }
+        }
+      },
+      "AiRoutine": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "prompt",
+          "rule",
+          "tools",
+          "status",
+          "pause_reason",
+          "next_at",
+          "unseen_runs",
+          "session_id",
+          "created_at",
+          "last_run"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/AiRoutineRule"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "find_tickets",
+                "read_ticket",
+                "list_releases",
+                "intake_status"
+              ],
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused"
+            ],
+            "type": "string"
+          },
+          "pause_reason": {
+            "enum": [
+              "by_user",
+              "unseen",
+              "owner_left"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "next_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "unseen_runs": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_run": {
+            "type": "object",
+            "required": [
+              "planned_at",
+              "outcome"
+            ],
+            "properties": {
+              "planned_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "outcome": {
+                "enum": [
+                  "done",
+                  "failed",
+                  "skipped"
+                ],
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AiRoutineDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "prompt",
+          "rule",
+          "tools",
+          "status",
+          "pause_reason",
+          "next_at",
+          "unseen_runs",
+          "session_id",
+          "created_at",
+          "last_run",
+          "runs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/AiRoutineRule"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "find_tickets",
+                "read_ticket",
+                "list_releases",
+                "intake_status"
+              ],
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused"
+            ],
+            "type": "string"
+          },
+          "pause_reason": {
+            "enum": [
+              "by_user",
+              "unseen",
+              "owner_left"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "next_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "unseen_runs": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_run": {
+            "type": "object",
+            "required": [
+              "planned_at",
+              "outcome"
+            ],
+            "properties": {
+              "planned_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "outcome": {
+                "enum": [
+                  "done",
+                  "failed",
+                  "skipped"
+                ],
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "planned_at",
+                "outcome",
+                "reason"
+              ],
+              "properties": {
+                "planned_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "outcome": {
+                  "enum": [
+                    "done",
+                    "failed",
+                    "skipped"
+                  ],
+                  "type": "string",
+                  "nullable": true
+                },
+                "reason": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiRoutineList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiRoutine"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiRoutineRule": {
+        "type": "object",
+        "required": [
+          "kind",
+          "timezone"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "weekdays",
+              "daily",
+              "weekly",
+              "hourly",
+              "once"
+            ],
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "weekday": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "every_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           }
         }
       },
@@ -25876,6 +26410,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdateAiRoutineRequest": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "active",
+              "paused"
+            ],
+            "type": "string"
+          }
+        }
       },
       "UpdateAiSettingsRequest": {
         "type": "object",
