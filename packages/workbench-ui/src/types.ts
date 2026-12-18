@@ -220,6 +220,8 @@ export interface TicketDetailVM {
   title: string;
   /** meta line before the priority, the priority, and after it */
   priority: string;
+  /** 分诊或手动打上的标签（01 §10.17 直接展示在标题元信息里） */
+  labels?: string[];
   metaAfter: string;
   state: { tone: StatusTone; text: string };
   counts: { code: number; evidence: number };
@@ -240,9 +242,11 @@ export interface TicketDetailVM {
       platformConfirmed?: boolean;
     };
     /** collected tickets: who handles it (fixer, the report's owner on the platform) */
-    who?: { fixer: string | null; owner?: string };
+    who?: { fixer: string | null; owner?: string; suggested?: string };
     /** no fixer yet: the hint card on matching members takes the place of environments / progress */
     fixerTip?: boolean;
+    /** 分得不对时: tip card shown when team agent has triaged this ticket */
+    triageTip?: boolean;
     timeline: { tone: StatusTone; title: string; sub: string; current?: boolean }[];
     env: { test: string; testNote?: string; prod: string; tester: string };
     progress: {

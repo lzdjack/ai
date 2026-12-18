@@ -28,7 +28,7 @@ import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
 import type { AiDecision } from './ai-data.ts';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryVM,
   EvidenceShotVM,
@@ -686,6 +686,8 @@ export function TicketView(
     tools?: ReactNode;
     /** plugins' cards in the conversation (ticket.timeline.cards and what they posted) */
     timeline?: ReactNode;
+    /** 团队同事分诊卡与补充信息请求（AC9d，排在收单分隔线下面） */
+    triage?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -734,7 +736,8 @@ export function TicketView(
           <div className="col grow" style={{ minWidth: 0 }}>
             <h1 className="ell">{k.title}</h1>
             <div className="f12 t3" style={{ marginTop: 2 }}>
-              {k.id} · <span style={{ color: 'var(--ink-red)' }}>{k.priority}</span> · {k.metaAfter}
+              {k.id} · <span style={{ color: 'var(--ink-red)' }}>{k.priority}</span>
+              {k.labels?.length ? ` · ${k.labels.join(t('triage.sep'))}` : ''} · {k.metaAfter}
               {k.fixerPending ? (
                 <>
                   {' · '}
@@ -780,26 +783,29 @@ export function TicketView(
           <ScrollArea className="grow wb-flow-scroll" style={{ minHeight: 0 }}>
             <div className="col g10 wb-flow" style={{ minHeight: '100%' }}>
               {k.flow.map((f, i) => (
-                <Flow
-                  key={i}
-                  item={f}
-                  actions={{
-                    onApprove: p.onApprove,
-                    onReject: p.onReject,
-                    busy: p.busy,
-                    onFixer: p.onFixer,
-                    onOpenRound: p.onOpenRound,
-                    onDecide: p.onDecide,
-                    onWithdraw: p.onWithdraw,
-                    onPlatformConfirm: p.onPlatformConfirm,
-                    onTakeover: p.onTakeover,
-                    takeover: p.takeover,
-                    second: p.second,
-                    sending,
-                    send,
-                  }}
-                />
+                <Fragment key={i}>
+                  <Flow
+                    item={f}
+                    actions={{
+                      onApprove: p.onApprove,
+                      onReject: p.onReject,
+                      busy: p.busy,
+                      onFixer: p.onFixer,
+                      onOpenRound: p.onOpenRound,
+                      onDecide: p.onDecide,
+                      onWithdraw: p.onWithdraw,
+                      onPlatformConfirm: p.onPlatformConfirm,
+                      onTakeover: p.onTakeover,
+                      takeover: p.takeover,
+                      second: p.second,
+                      sending,
+                      send,
+                    }}
+                  />
+                  {i === 0 && f.kind === 'divider' ? p.triage : null}
+                </Fragment>
               ))}
+              {k.flow[0]?.kind !== 'divider' ? p.triage : null}
               {p.timeline}
               <div ref={end} />
             </div>

@@ -113,12 +113,18 @@ export const CARD_PARTS = {
 /** 分诊建议的字段键（06 §16.18.6） */
 export const UI_FIELD_KEYS = ['project', 'kind', 'severity', 'assignee', 'labels'] as const;
 export type UiFieldKey = (typeof UI_FIELD_KEYS)[number];
-const FieldKey = Type.Union(UI_FIELD_KEYS.map((k) => Type.Literal(k)));
+const FieldKey = Type.Union([
+  Type.Literal('project'),
+  Type.Literal('kind'),
+  Type.Literal('severity'),
+  Type.Literal('assignee'),
+  Type.Literal('labels'),
+]);
 
 /** 分诊建议的把握度（06 §16.18.6） */
 export const UI_CONFIDENCES = ['high', 'medium', 'low'] as const;
 export type UiConfidence = (typeof UI_CONFIDENCES)[number];
-const Confidence = Type.Union(UI_CONFIDENCES.map((c) => Type.Literal(c)));
+const Confidence = Type.Union([Type.Literal('high'), Type.Literal('medium'), Type.Literal('low')]);
 
 /** 补充信息缺失项的 7 个键（06 §16.18.6、§16.18.8） */
 export const UI_MISSING_KEYS = [
@@ -131,7 +137,15 @@ export const UI_MISSING_KEYS = [
   'error_text',
 ] as const;
 export type UiMissingKey = (typeof UI_MISSING_KEYS)[number];
-const MissingKey = Type.Union(UI_MISSING_KEYS.map((k) => Type.Literal(k)));
+const MissingKey = Type.Union([
+  Type.Literal('repro_steps'),
+  Type.Literal('account'),
+  Type.Literal('environment'),
+  Type.Literal('expected'),
+  Type.Literal('frequency'),
+  Type.Literal('screenshot'),
+  Type.Literal('error_text'),
+]);
 
 /** suggestion 场合的零件（AC9b，06 §16.18.6、§16.19）：card 全部 + field、missing；不做 diff；field 无 AI 按钮 */
 export const SUGGESTION_PARTS = {

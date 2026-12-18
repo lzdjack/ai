@@ -54,3 +54,6 @@ export * from './plugin-market.tsx';
 export * from './domain-join.tsx';
 export * from './runner-setup.tsx';
 export * from './local-folders.tsx';
+export * from './ticket-triage.tsx';
+export * from './settings-team-agent.tsx';
+export * from './project-no-owner.tsx';

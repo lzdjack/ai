@@ -35,6 +35,13 @@ import type {
   RunnerConnectCheck,
   RunnerConnectInfo,
   SaveEngineRouteRequest,
+  TeamAgentStats,
+  TeamAgentView,
+  TriageRuleList,
+  TriageRuleRow,
+  UpdateTeamAgentRequest,
+  CreateTriageRuleRequest,
+  RejectTriageRuleRequest,
 } from '@cloudcraft/core-protocol';
 import type { ReactNode } from 'react';
 
@@ -89,6 +96,15 @@ export interface PlatformCalls {
   /** projects and their repositories, to pick which tickets a route takes */
   projects(): Promise<ProjectRow[]>;
   repos(): Promise<RepoRow[]>;
+  /** 团队同事设置、统计与分诊规则（AC9d，设置 → 全局 AI） */
+  teamAgent(): Promise<TeamAgentView>;
+  saveTeamAgent(body: UpdateTeamAgentRequest): Promise<TeamAgentView>;
+  teamAgentStats(days?: number): Promise<TeamAgentStats>;
+  triageRules(): Promise<TriageRuleList>;
+  createTriageRule(body: CreateTriageRuleRequest): Promise<TriageRuleRow>;
+  approveTriageRule(id: string): Promise<TriageRuleRow>;
+  rejectTriageRule(id: string, body: RejectTriageRuleRequest): Promise<TriageRuleRow>;
+  disableTriageRule(id: string): Promise<TriageRuleRow>;
 }
 
 /** 403: the page says who may see it instead of showing an error. */

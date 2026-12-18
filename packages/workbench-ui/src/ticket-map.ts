@@ -7,6 +7,7 @@ import type {
   TicketDetail,
   TicketStatus,
   TicketSummary,
+  TicketTriageView,
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
@@ -80,12 +81,19 @@ export function groupTickets(
   // with no fixer yet has nobody else to wait on, so it shows to whoever can see it
   const shown = items.filter(
     (x) =>
-      (scope === 'all' || x.is_assignee || !!x.waiting_on_me || x.missing_fixer) &&
+      (scope === 'all' ||
+        x.is_assignee ||
+        !!x.waiting_on_me ||
+        x.missing_fixer ||
+        !!x.waiting_reporter_me) &&
       (scope === 'all' || x.status !== 'done'),
   );
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
   for (const x of shown) {
     const nofixer = x.missing_fixer && x.status !== 'done';
+    const waitingReporterMe = !!x.waiting_reporter_me && x.status !== 'done';
+    const waitingReporter = !!x.waiting_reporter && x.status !== 'done';
+    const suggestedAssignee = x.status !== 'done' ? (x.triage_suggested_assignee ?? null) : null;
     // the task doing the AI step asks its owner while the round runs on
     const asking = x.question_open && x.status === 'fixing';
     // approved and the source still waits for 我已在原单确认 (05 step 13)
@@ -95,7 +103,7 @@ export function groupTickets(
     const human = x.status === 'fixing' && x.executor === 'human';
     const key = nofixer
       ? 'need_action'
-      : x.waiting_on_me || human
+      : waitingReporterMe || x.waiting_on_me || human
         ? 'waiting_you'
         : asking
           ? 'bot_asking'
@@ -111,28 +119,36 @@ export function groupTickets(
       reporter: { name: reporter, label: reporter.slice(0, 2) },
       status: nofixer
         ? 'red'
-        : x.waiting_on_me || asking
+        : waitingReporterMe || waitingReporter || x.waiting_on_me || asking
           ? 'orange'
           : human
             ? 'blue'
             : (TONE[x.status] ?? 'gray'),
       ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
-      note: nofixer
-        ? t('wb.list.nofixer')
-        : x.waiting_on_me
-          ? `${no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
-          : confirm
-            ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
-            : x.status === 'done' && x.close_reason === 'no_code_fix'
-              ? `${no} · ${t('wb.status.done_no_code')}`
-              : x.status === 'needs_help' && x.help_reason
-                ? `${no} · ${helpReasonText(x.help_reason, t)}`
-                : asking
-                  ? `${no} · ${t('wb.list.task_asking')}`
-                  : x.prod_rolled_back
-                    ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
-                    : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
-      ...(asking
+      note: waitingReporterMe
+        ? `${no} · ${t('wb.list.waiting_reporter_me')}`
+        : waitingReporter
+          ? `${no} · ${t('wb.list.waiting_reporter')}`
+          : nofixer && suggestedAssignee
+            ? `${no} · ${t('wb.list.waiting_owner_suggested', { name: suggestedAssignee })}`
+            : nofixer
+              ? t('wb.list.nofixer')
+              : suggestedAssignee && x.status === 'pending'
+                ? `${no} · ${t('wb.list.waiting_owner_suggested', { name: suggestedAssignee })}`
+                : x.waiting_on_me
+                  ? `${no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
+                  : confirm
+                    ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
+                    : x.status === 'done' && x.close_reason === 'no_code_fix'
+                      ? `${no} · ${t('wb.status.done_no_code')}`
+                      : x.status === 'needs_help' && x.help_reason
+                        ? `${no} · ${helpReasonText(x.help_reason, t)}`
+                        : asking
+                          ? `${no} · ${t('wb.list.task_asking')}`
+                          : x.prod_rolled_back
+                            ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
+                            : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+      ...(asking || waitingReporterMe || waitingReporter
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
           ? { noteTone: 'red' as const }
@@ -437,6 +453,8 @@ export function ticketVM(
     release?: string | null;
     /** an emergency rollback took its change off production (the list row's prod_rolled_back) */
     rolledBack?: boolean;
+    /** 团队同事分诊状态（AC9d，用于头部胶囊、右栏谁来处理与经过时间线） */
+    triage?: TicketTriageView | null;
   },
 ): TicketDetailVM {
   const { t } = o;
@@ -716,6 +734,55 @@ export function ticketVM(
       title: o.source ? t('wb.rail.collected', { source: o.source.name }) : t('wb.rail.created'),
       sub: d.rounds[0] ? shortTime(d.rounds[0].started_at, t) : '',
     },
+  ];
+  const latestTriage = o.triage?.latest ?? null;
+  if (latestTriage) {
+    const secs =
+      latestTriage.started_at && latestTriage.finished_at
+        ? Math.max(
+            1,
+            Math.round(
+              (new Date(latestTriage.finished_at).getTime() -
+                new Date(latestTriage.started_at).getTime()) /
+                1000,
+            ),
+          )
+        : null;
+    timeline.push({
+      tone:
+        latestTriage.status === 'done'
+          ? 'green'
+          : latestTriage.status === 'failed'
+            ? 'red'
+            : 'blue',
+      title: t(`wb.rail.triage.${latestTriage.status}`),
+      sub:
+        secs !== null
+          ? t('wb.rail.triage.took_sec', {
+              at: shortTime(latestTriage.finished_at!, t),
+              sec: secs,
+            })
+          : shortTime(latestTriage.queued_at, t),
+      current: latestTriage.status === 'running' || latestTriage.status === 'queued',
+    });
+  }
+  for (const ir of o.triage?.info_requests ?? []) {
+    if (ir.status === 'sent' || ir.status === 'pending_confirm' || ir.status === 'answered') {
+      timeline.push({
+        tone: ir.status === 'answered' ? 'green' : 'orange',
+        title: t(
+          ir.status === 'answered'
+            ? 'wb.rail.info.answered'
+            : ir.status === 'pending_confirm'
+              ? 'wb.rail.info.pending_confirm'
+              : 'wb.rail.info.sent',
+        ),
+        sub: shortTime(ir.answered_at ?? ir.sent_at ?? ir.created_at, t),
+        current: ir.status === 'sent',
+      });
+    }
+  }
+  timeline.push(
     ...d.rounds.flatMap((r) => {
       const xs: TicketDetailVM['rail']['timeline'] = [];
       if (r.takeover)
@@ -751,7 +818,7 @@ export function ticketVM(
         });
       return xs;
     }),
-  ];
+  );
   if (last && !last.review)
     timeline.push(
       stopped
@@ -797,6 +864,21 @@ export function ticketVM(
         t,
       )
     : undefined;
+  const triageSuggested =
+    latestTriage?.status === 'done'
+      ? latestTriage.suggestions.find(
+          (s) => s.key === 'assignee' && (!s.decision || s.decision.action === 'undone'),
+        )
+      : undefined;
+  const triageSuggestedName =
+    triageSuggested && typeof triageSuggested.display_value === 'string'
+      ? triageSuggested.display_value
+      : undefined;
+  const waitingReporterMe = (o.triage?.info_requests ?? []).some(
+    (ir) => ir.channel === 'in_app' && ir.status === 'sent' && ir.can_answer,
+  );
+  const r1Queue = d.rounds[0]?.status === 'queued' ? (d.rounds[0].queue_reason ?? null) : null;
+
   return {
     id: d.source?.external_key ?? d.no,
     ...(d.source && o.source
@@ -824,32 +906,41 @@ export function ticketVM(
       : {}),
     title: d.title,
     priority: d.priority,
+    ...(d.labels.length ? { labels: d.labels } : {}),
     metaAfter: !d.source
       ? t('wb.meta.manual', { project: o.projectName })
       : fixers && !nofixer
         ? t('wb.meta.collected', { project: o.projectName, fixers })
         : o.projectName,
-    state: nofixer
-      ? { tone: 'red', text: t('wb.nofixer.state') }
-      : taskAsking
-        ? { tone: 'orange', text: t('wb.status.task_asking') }
-        : d.status === 'approved' && pc?.status === 'pending'
-          ? { tone: 'green', text: t('wb.status.approved_platform') }
-          : {
-              tone: human ? 'blue' : TONE[d.status],
-              text: t(
-                human
-                  ? taken.checking
-                    ? 'wb.status.human_checking'
-                    : 'wb.status.human'
-                  : d.status === 'done' && noCode
-                    ? 'wb.status.done_no_code'
-                    : d.status === 'in_review' && noCode
-                      ? 'wb.status.in_review_no_code'
-                      : `wb.status.${d.status}`,
-                { round: d.current_round },
-              ),
-            },
+    state: waitingReporterMe
+      ? { tone: 'orange', text: t('triage.pill.waiting_me') }
+      : (r1Queue === 'waiting_owner' || nofixer) && latestTriage?.status === 'done'
+        ? { tone: 'orange', text: t('triage.pill.waiting_owner_triaged') }
+        : r1Queue === 'waiting_owner'
+          ? { tone: 'orange', text: t('triage.pill.waiting_owner') }
+          : r1Queue === 'waiting_triage'
+            ? { tone: 'blue', text: t('triage.pill.waiting_triage') }
+            : nofixer
+              ? { tone: 'red', text: t('wb.nofixer.state') }
+              : taskAsking
+                ? { tone: 'orange', text: t('wb.status.task_asking') }
+                : d.status === 'approved' && pc?.status === 'pending'
+                  ? { tone: 'green', text: t('wb.status.approved_platform') }
+                  : {
+                      tone: human ? 'blue' : TONE[d.status],
+                      text: t(
+                        human
+                          ? taken.checking
+                            ? 'wb.status.human_checking'
+                            : 'wb.status.human'
+                          : d.status === 'done' && noCode
+                            ? 'wb.status.done_no_code'
+                            : d.status === 'in_review' && noCode
+                              ? 'wb.status.in_review_no_code'
+                              : `wb.status.${d.status}`,
+                        { round: d.current_round },
+                      ),
+                    },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card?.screenshots.length ?? 0,
@@ -871,7 +962,7 @@ export function ticketVM(
             },
           }
         : {}),
-      ...(d.source
+      ...(d.source || triageSuggestedName
         ? {
             who: {
               fixer: nofixer ? null : fixers || null,
@@ -882,10 +973,12 @@ export function ticketVM(
                       : t('wb.rail.nobody'),
                   }
                 : {}),
+              ...(triageSuggestedName ? { suggested: triageSuggestedName } : {}),
             },
           }
         : {}),
       ...(nofixer ? { fixerTip: true } : {}),
+      ...(latestTriage?.status === 'done' ? { triageTip: true } : {}),
       timeline,
       env: {
         test: o.env ? o.env.entry_url.replace(/^https?:\/\//, '') : t('wb.rail.none'),
