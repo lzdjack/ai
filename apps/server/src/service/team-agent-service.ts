@@ -254,8 +254,8 @@ export function updateTriageRule(
       grants(perms, PERM_TRIAGE) && rule.status === 'pending' && rule.proposedBy === userId;
     if (!canManage && !canEditOwn)
       throw new ApiFailure(403, 'auth.forbidden', { permission: PERM_MANAGE });
-    if (rule.status !== 'pending' && rule.status !== 'active')
-      throw new ApiFailure(409, 'triage.rule_not_editable');
+    // 在用的规则改字等于换了一条没人批过的规则：先停用再重新提（06 §16.18.11「管理员批准才生效」）
+    if (rule.status !== 'pending') throw new ApiFailure(409, 'triage.rule_not_editable');
     const text = plain(req.text);
     if (!text || text.length > TRIAGE_RULE_TEXT_MAX)
       throw new ApiFailure(400, 'triage.rule_text_invalid');
