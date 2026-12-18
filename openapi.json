@@ -15441,6 +15441,9 @@
               }
             }
           },
+          "layout_draft": {
+            "$ref": "#/components/schemas/LayoutDraftCard"
+          },
           "suggestion": {
             "$ref": "#/components/schemas/AiSuggestion"
           },
@@ -18719,7 +18722,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },
@@ -20754,6 +20758,34 @@
             "type": "integer",
             "minimum": 1,
             "nullable": true
+          }
+        }
+      },
+      "LayoutDraftCard": {
+        "type": "object",
+        "required": [
+          "draft_id",
+          "slot",
+          "note",
+          "view",
+          "can_save"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/LayoutView"
+          },
+          "can_save": {
+            "type": "boolean"
           }
         }
       },
@@ -23645,7 +23677,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },
@@ -26338,7 +26371,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },
@@ -27085,7 +27119,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },
@@ -27200,7 +27235,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },
@@ -27291,7 +27327,8 @@
             "enum": [
               "coding",
               "verify",
-              "card"
+              "card",
+              "layout"
             ],
             "type": "string"
           },

@@ -1028,6 +1028,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         <AiColleaguePage
           key={ws + aiKey}
           initialText={aiText}
+          onDraft={(slot, draft) => layoutHost.open({ page: 'edit', slot, draft })}
           team={<LayoutSlot host={layoutHost} slot="ai_side" />}
           calls={aiApi}
           thisComputer={thisComputer}

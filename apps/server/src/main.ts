@@ -1,3 +1,4 @@
+import { layoutTools } from './ai/layout-tools.ts';
 // cc-app (HTTP) and cc-sys (background tasks) are one program in two processes (docs/06 §1.2):
 // `main.ts app`, `main.ts sys`; `main.ts ai` is the pool of AI session workers (docs/06 §16.4), each a process
 // of its own (`ai-worker`, started by the pool). `main.ts vault` is the one the AI workers go to for anything that
@@ -131,7 +132,11 @@ if (role === 'sys' || role === 'all')
     ops: opsSettings(c),
     plugins: pluginSettings(c),
     push: pushSettings(c),
-    evidence: { dir: path.join(c.CC_DATA_DIR, 'evidence'), traceDays: c.CC_TRACE_KEEP_DAYS },
+    evidence: {
+      dir: path.join(c.CC_DATA_DIR, 'evidence'),
+      traceDays: c.CC_TRACE_KEEP_DAYS,
+      draftDays: c.CC_LAYOUT_DRAFT_KEEP_DAYS,
+    },
     domains: {
       dnsServers: accountSettings(c).dnsServers,
       everyHours: c.CC_DOMAIN_RECHECK_HOURS,
@@ -188,6 +193,7 @@ if (role === 'ai-worker' || role === 'all') {
   // 结果卡上的按钮能调的工具：就是 AI 同事这些（§16.19「按钮」）
   const aiTools: AiTool[] = [
     ...workTools(workDeps),
+    ...layoutTools(workDeps, c.CC_LAYOUT_QUERY_TIMEOUT_MS),
     ...taskTools(workDeps),
     ...routineTools(workDeps, () => aiTools.map((t) => t.name)),
     ...memoryTools(workDeps),

@@ -1,3 +1,5 @@
+import { DraftCard } from './ai-cards.tsx';
+import { UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
@@ -363,6 +365,13 @@ function ToolLine({ item }: { item: AiItem }) {
   const t = useT();
   const name = item.tool?.name ?? '';
   const failed = item.tool?.failed;
+  if (name === 'save_layout' && item.text)
+    return (
+      <div className="cc-uis-fail">
+        <WarnIcon />
+        {item.text}
+      </div>
+    );
   return (
     <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : ''}`}>
       {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
@@ -522,7 +531,22 @@ export function AiConversation(p: AiConversationProps) {
       continue;
     }
     flushTools();
-    if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
+    const draft = x.layout_draft;
+    if (draft)
+      flow.push(
+        <DraftCard
+          key={x.id}
+          card={draft}
+          busy={busy}
+          open={() => p.cardHandlers?.onDraft?.(draft.slot, draft.draft_id)}
+          save={() =>
+            void run(() =>
+              m.send(t('ly.save'), [{ kind: 'card_action', draft_id: draft.draft_id }]),
+            )
+          }
+        />,
+      );
+    else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
     else if (task && x.question) {
       const answered = items.slice(i + 1).some((y) => y.kind === 'user');
       flow.push(
@@ -1094,6 +1118,7 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
 // ---------- 整页 ----------
 
 export function AiColleaguePage(p: {
+  onDraft?: (slot: UiSlot, id: string) => void;
   team?: ReactNode;
   initialText?: string;
   calls: AiCalls;
@@ -1151,6 +1176,10 @@ export function AiColleaguePage(p: {
   const routine = onMemory || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
   /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
   const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
+    onDraft: (slot, id) => {
+      const key = UI_SLOTS.find((x) => x === slot);
+      if (key) p.onDraft?.(key, id);
+    },
     onRef: (ref) => {
       const at = ref.indexOf(':');
       if (ref.slice(0, at) !== 'ticket') return;

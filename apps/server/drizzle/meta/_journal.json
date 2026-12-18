@@ -701,6 +701,13 @@
       "when": 1797616884872,
       "tag": "0099_foamy_abomination",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797619160083,
+      "tag": "0100_white_shaman",
+      "breakpoints": true
     }
   ]
 }

@@ -98,7 +98,7 @@ export interface AiTool {
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
-  describe(args: object): string;
+  describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
   fields?(args: object): AiCardField[];
   /** text 给模型，cards 给人看、模型看不到 */
@@ -112,7 +112,7 @@ export interface AiTool {
 export const defineAiTool = <P extends object>(
   t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'classify' | 'fields'> & {
     parameters: ToolRegistration<P>['parameters'];
-    describe(args: ToolArgs<P>): string;
+    describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
     fields?(args: ToolArgs<P>): AiCardField[];
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     run(args: ToolArgs<P>, call: AiToolCall): ReturnType<AiTool['run']>;
@@ -192,7 +192,29 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
       const say = (text: string, isError = false, cards?: ToolCards) => ({
         output: [{ type: 'text' as const, text }],
         isError,
-        ...(cards ? { details: JSON.parse(JSON.stringify(cards)) as never } : {}),
+        ...(cards
+          ? {
+              details: JSON.parse(
+                JSON.stringify(
+                  cards.layout_draft
+                    ? {
+                        ...cards,
+                        layout_draft: {
+                          ...cards.layout_draft,
+                          can_save: false,
+                          view: {
+                            ...cards.layout_draft.view,
+                            layout: null,
+                            can_edit: false,
+                            spec: null,
+                          },
+                        },
+                      }
+                    : cards,
+                ),
+              ) as never,
+            }
+          : {}),
       });
       const { id: sessionId, ownerUserId, kind } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
@@ -383,7 +405,7 @@ async function rule(
     if (!tool.routineOnly && !scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
   } else if (tool.routineOnly) return { block: ROUTINE_ONLY };
   const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
-  const action = tool.describe(args);
+  const action = await tool.describe(args, who);
   const g: GuardInput = {
     ...at,
     ownerUserId: session.ownerUserId,
@@ -411,7 +433,7 @@ async function rule(
     canRemember: false,
     reviewFailed: false,
     eligible: session.ownerUserId ? [session.ownerUserId] : [],
-    ttlMs: d.settings.approvalMs[origin],
+    ttlMs: tool.name === 'save_layout' ? 15 * 60000 : d.settings.approvalMs[origin],
     ...more,
   });
   const p = await inTx(async (tx) => {

@@ -81,7 +81,7 @@ interface EditorHandle {
 const KindIcon = (p: { kind: SkillKind; size?: number }) =>
   p.kind === 'verify' ? (
     <EyeIcon width={p.size ?? 16} height={p.size ?? 16} />
-  ) : p.kind === 'card' ? (
+  ) : p.kind === 'card' || p.kind === 'layout' ? (
     <LayersIcon width={p.size ?? 16} height={p.size ?? 16} />
   ) : (
     <CodeIcon width={p.size ?? 16} height={p.size ?? 16} />
@@ -106,7 +106,7 @@ function useText(s: SkillListItem, t: Translate) {
   if (s.status === 'draft') return t('sk.use.draft', { n: s.latest.version_no });
   if (s.everywhere) return t('sk.use.everywhere');
   // 出卡的不按项目启用，发布了就能在建定时的时候点名
-  if (s.kind === 'card') return t('sk.use.card', { n: s.latest.version_no });
+  if (s.kind === 'card' || s.kind === 'layout') return t('sk.use.card', { n: s.latest.version_no });
   if (s.usage.length) return s.usage.map((u) => u.project_name).join(' · ');
   return t('sk.use.none');
 }
@@ -814,7 +814,7 @@ function EditorRail(p: {
   };
 
   // 出卡的 Skill 不按项目启用：建定时的时候点名、记下版本，发布了就能用
-  const card = d.kind === 'card';
+  const card = d.kind === 'card' || d.kind === 'layout';
   const publishCard = async () => {
     setBusy(true);
     setError(null);

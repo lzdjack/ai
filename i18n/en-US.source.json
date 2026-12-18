@@ -7089,5 +7089,18 @@
   "ly.phone_help": "62e3a3cdf92e",
   "ly.phone_ask": "434be50d037b",
   "ly.phone_edit": "b4f759a13ceb",
-  "ly.phone_tip": "864fcb6a09fc"
+  "ly.phone_tip": "864fcb6a09fc",
+  "skill.builtin.layout.name": "10fb476e1881",
+  "skill.builtin.layout.desc": "90a28b2dfe3e",
+  "skill.builtin.layout.summary": "7c058eb53ede",
+  "skill.builtin.layout.body": "e3d61f46d167",
+  "sk.kind.layout": "10fb476e1881",
+  "ly.draft_open": "36912dcd43fb",
+  "ly.draft_pc": "b4f759a13ceb",
+  "ly.draft_hint": "ccf71ffd773b",
+  "ly.draft_source": "8aaea8d866a9",
+  "ly.draft_confirm": "adefc36dfc0a",
+  "ly.draft_stale": "448a1c541a78",
+  "ly.draft_done": "13fbb32b7594",
+  "ly.draft_build": "87e39ea0a98f"
 }

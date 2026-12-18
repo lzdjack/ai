@@ -137,7 +137,29 @@ export function versions(c: C, slot: string, cursor?: string): Promise<LayoutVer
     };
   });
 }
+export async function createDraft(c: C, slot: string, raw: unknown, note: string) {
+  const { spec, preview } = await inRead(c, async (tx) => {
+    known(slot);
+    const spec = checked(slot, raw);
+    return { spec, preview: await view(tx, c, slot, undefined, { spec }) };
+  });
+  const clean = plain(note);
+  const id = await inWorkspace(c.db, c.userId, c.ws, (tx) =>
+    repo.storeDraft(tx, c.ws, c.userId, slot, spec, clean, preview.layout?.version_no ?? null),
+  );
+  return { draft_id: id, note: clean, slot, view: preview, can_save: preview.can_edit };
+}
+
+export function previewDraft(c: C, id: string) {
+  return inRead(c, async (tx) => {
+    const d = await draftOf(tx, c, id);
+    const v = await view(tx, c, d.slot, undefined, { spec: d.spec });
+    return { draft_id: id, note: d.note, slot: d.slot, view: v, can_save: v.can_edit };
+  });
+}
 async function draftOf(tx: Tx, c: C, id: string) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
+    throw new ApiFailure(404, 'layout.draft_not_found');
   const d = await repo.ownDraft(tx, id, c.userId);
   if (!d) throw new ApiFailure(404, 'layout.draft_not_found');
   return d;
@@ -152,39 +174,52 @@ export function save(
   c: C,
   slot: string,
   p: LayoutSave | { base_version_no: number; version_no: number },
+  requestId?: string,
 ) {
-  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
-    await manage(tx, c, slot);
-    await repo.lockSlot(tx, c.ws, slot);
-    const current = await repo.version(tx, slot);
-    if ((current?.v.versionNo ?? null) !== p.base_version_no)
-      throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
-    if ('version_no' in p) {
-      const old = await repo.version(tx, slot, p.version_no);
-      if (!old) throw new ApiFailure(404, 'layout.version_not_found');
+  return inWorkspace(
+    c.db,
+    c.userId,
+    c.ws,
+    async (tx, ctx) => {
+      await manage(tx, c, slot);
+      await repo.lockSlot(tx, c.ws, slot);
+      const d = 'draft_id' in p && p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
+      if (d) {
+        if (d.slot !== slot) throw new ApiFailure(404, 'layout.draft_not_found');
+        const saved = await repo.savedDraft(tx, d.id);
+        if (saved) return saved;
+      }
+      const current = await repo.version(tx, slot);
+      if ((current?.v.versionNo ?? null) !== p.base_version_no)
+        throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
+      if ('version_no' in p) {
+        const old = await repo.version(tx, slot, p.version_no);
+        if (!old) throw new ApiFailure(404, 'layout.version_not_found');
+        return repo.append(
+          tx,
+          ctx,
+          slot,
+          current,
+          checked(slot, old.v.spec),
+          old.v.note,
+          p.version_no,
+        );
+      }
+
       return repo.append(
         tx,
         ctx,
         slot,
         current,
-        checked(slot, old.v.spec),
-        old.v.note,
-        p.version_no,
+        checked(slot, p.spec),
+        plain(p.note ?? d?.note ?? ''),
+        undefined,
+        d,
       );
-    }
-    const d = p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
-    if (d && d.slot !== slot) throw new ApiFailure(404, 'layout.draft_not_found');
-    return repo.append(
-      tx,
-      ctx,
-      slot,
-      current,
-      checked(slot, p.spec),
-      plain(p.note ?? d?.note ?? ''),
-      undefined,
-      d,
-    );
-  });
+    },
+    undefined,
+    requestId ? { clientSource: 'ai', requestId } : undefined,
+  );
 }
 export function remove(c: C, slot: string) {
   return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {

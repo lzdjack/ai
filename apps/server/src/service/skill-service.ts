@@ -105,6 +105,14 @@ const BUILTINS: {
     defaultOn: false,
     version: 1,
   },
+  {
+    key: 'layout',
+    text: 'layout',
+    kind: 'layout',
+    loadMode: 'on_demand',
+    defaultOn: false,
+    version: 1,
+  },
   // 早报（AC7b）：定时照它查三样、交一张卡；card 种类不进修单轮次
   {
     key: MORNING_BRIEFING,
@@ -196,6 +204,7 @@ async function skillPool(tx: Tx, ctx: ActorCtx, projectId: string): Promise<Pool
         isNull(skills.deletedAt),
         // 做卡的 Skill 只给定时这类引用它的地方用，不进修单轮次
         ne(skills.kind, 'card'),
+        ne(skills.kind, 'layout'),
         or(isNull(skills.projectId), eq(skills.projectId, projectId)),
       ),
     )
@@ -959,7 +968,7 @@ export function rolloutSkill(
       );
     // 出卡的 Skill 不按项目启用：建定时的时候点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」）。
     // 对它 rollout 就是发布：有草稿发成下一版，复制来还没发布的按现有的版本发
-    const card = s.kind === 'card';
+    const card = s.kind === 'card' || s.kind === 'layout';
     if (card && req.projects.some((p) => p.enabled))
       throw new ApiFailure(409, 'skill.card_no_project');
     if (card) await mustManage(tx, userId);
@@ -1000,7 +1009,8 @@ export function setProjectSkill(
     await mustManage(tx, userId, projectId);
     const s = await skillOf(tx, skillId);
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
-    if (req.enabled && s.kind === 'card') throw new ApiFailure(409, 'skill.card_no_project');
+    if (req.enabled && (s.kind === 'card' || s.kind === 'layout'))
+      throw new ApiFailure(409, 'skill.card_no_project');
     if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
       // only when it starts applying here; pinning another version of one already on does not
       const [on] = await tx

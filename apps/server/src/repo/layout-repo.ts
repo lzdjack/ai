@@ -156,7 +156,7 @@ export async function append(
   spec: UiSpec,
   note: string,
   from?: number,
-  skill?: { skillId: string | null; skillVersionNo: number | null },
+  skill?: { id: string; skillId: string | null; skillVersionNo: number | null },
 ) {
   const workspaceId = ctx.workspaceId;
   const versionNo = (current?.v.versionNo ?? 0) + 1;
@@ -171,6 +171,7 @@ export async function append(
         .values({ workspaceId, slot, currentVersionNo: versionNo })
         .returning();
   await tx.insert(versions).values({
+    id: skill?.id,
     workspaceId,
     versionNo,
     layoutId: row!.id,
@@ -212,4 +213,48 @@ export async function remove(tx: Tx, ctx: ActorCtx, current: Current) {
     before: { slot, version_no: currentVersionNo },
     revertMode: 'soft_undelete',
   });
+}
+
+import { skills, skillVersions } from '../db/schema/index.ts';
+import type { Db } from '../db/client.ts';
+export async function storeDraft(
+  tx: Tx,
+  workspaceId: string,
+  userId: string,
+  slot: string,
+  spec: UiSpec,
+  note: string,
+  baseVersionNo: number | null,
+) {
+  const [skill] = await tx
+    .select({ skillId: skills.id, skillVersionNo: skillVersions.versionNo })
+    .from(skills)
+    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
+    .where(
+      and(
+        eq(skills.skillKey, 'layout'),
+        eq(skills.kind, 'layout'),
+        eq(skills.provenance, 'official'),
+        isNull(skills.deletedAt),
+        isNull(skills.projectId),
+      ),
+    )
+    .orderBy(desc(skillVersions.versionNo))
+    .limit(1);
+  if (!skill) throw new Error('layout skill missing');
+  const [row] = await tx
+    .insert(drafts)
+    .values({ userId, workspaceId, slot, spec, note, baseVersionNo, ...skill })
+    .returning({ id: drafts.id });
+  return row!.id;
+}
+export async function savedDraft(tx: Tx, id: string) {
+  const [v] = await tx
+    .select({ version_no: versions.versionNo })
+    .from(versions)
+    .where(eq(versions.id, id));
+  return v;
+}
+export function purgeLayoutDrafts(db: Db, days: number) {
+  return db.orm.execute(sql`select sys_purge_layout_drafts(${days})`);
 }

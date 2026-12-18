@@ -122,6 +122,7 @@ export function useAiRoutineResults(calls: AiCalls, key: unknown) {
 
 /** 卡上点了什么：引用、站内地址、按钮（按钮带上引用发进主对话，由用的地方发） */
 export interface AiCardHandlers {
+  onDraft?: (slot: string, id: string) => void;
   onRef?: (ref: string) => void;
   onLink?: (href: string) => void;
   onPress?: (label: string, ref: AiRef) => void;

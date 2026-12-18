@@ -67,5 +67,5 @@ export const uiLayoutDrafts = workspaceTable(
     baseVersionNo: integer(),
   },
   () => [],
-  { ownerColumn: 'user_id', audit: false },
+  { ownerColumn: 'user_id', audit: false, definerAccess: true },
 );

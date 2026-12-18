@@ -7089,5 +7089,18 @@
   "ly.phone_help": "To arrange parts yourself, open the desktop app",
   "ly.phone_ask": "Tell AI what to include",
   "ly.phone_edit": "Edit on desktop",
-  "ly.phone_tip": "Open this conversation on your computer"
+  "ly.phone_tip": "Open this conversation on your computer",
+  "skill.builtin.layout.name": "Build layouts",
+  "skill.builtin.layout.desc": "Arrange what the team checks often into cards.",
+  "skill.builtin.layout.summary": "Draft team sections and boards.",
+  "skill.builtin.layout.body": "Give each tab one job. Start with a row of numbers, then two cards of equal height. Explain the content in each card title without extra headings. Use plain language and name the action and object on buttons. Use charts for trends, lists for actions and tables for comparisons. Bind only listed queries, using the current ticket’s project. Resolve values for each viewer. Never put results in the draft. Draft only and let the person decide whether to save.",
+  "sk.kind.layout": "Build layouts",
+  "ly.draft_open": "Open in editor",
+  "ly.draft_pc": "Edit on desktop",
+  "ly.draft_hint": "Open this conversation on desktop and choose “Open in editor”.",
+  "ly.draft_source": "Previewed with your access · Updated for each viewer · Checks passed",
+  "ly.draft_confirm": "Save version {n} to “{slot}”. Team members will see it there. You can revert in version history.",
+  "ly.draft_stale": "Someone saved a newer version. Check the editor first.",
+  "ly.draft_done": "Saved as version {n}",
+  "ly.draft_build": "Draft a team layout"
 }

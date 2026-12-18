@@ -134,6 +134,7 @@ export function aiRoutes(
         who(req),
         (req.params as Static<typeof One>).id,
         req.query as Static<typeof AiSessionQuery>,
+        layouts,
       ),
   );
   app.get(

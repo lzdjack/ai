@@ -390,13 +390,15 @@ export async function liveState(
   };
 }
 
+import { previewDraft } from './layout-service.ts';
 export async function readAiSession(
   db: Db,
   who: Who,
   sessionId: string,
   q: { before?: number; limit?: number },
+  layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiSessionDetail> {
-  return asReader(db, who, async (r) => {
+  const detail = await asReader(db, who, async (r) => {
     const row = await sessionRow(r, sessionId);
     const t = await transcript(r, {
       workspaceId: who.workspaceId,
@@ -420,6 +422,20 @@ export async function readAiSession(
       head_seq: t.headSeq,
     };
   });
+  // 会话持久化不含查询结果，每次读对话按当前权限恢复。
+  if (layouts)
+    for (const item of detail.items) {
+      if (!item.layout_draft) continue;
+      try {
+        item.layout_draft = await previewDraft(
+          { ...layouts, ws: who.workspaceId, userId: who.userId },
+          item.layout_draft.draft_id,
+        );
+      } catch (e) {
+        if (!(e instanceof ApiFailure)) throw e;
+      }
+    }
+  return detail;
 }
 
 /** 某一条用户的话：在不在这个话题当前看的对话里、它的前一条、原文 */

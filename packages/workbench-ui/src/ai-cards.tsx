@@ -322,3 +322,49 @@ export function cardSub(t: Translate, c: AiApprovalCard) {
 }
 
 export { TIER as AI_TIER_ICON };
+
+import { UiLayout } from '@cloudcraft/ui-spec-react';
+import type { LayoutDraftCard } from '@cloudcraft/core-protocol';
+export function DraftCard({
+  card,
+  busy,
+  open,
+  save,
+}: {
+  card: LayoutDraftCard;
+  busy: boolean;
+  open: () => void;
+  save: () => void;
+}) {
+  const t = useT();
+  if (!card.view.spec) return <div className="cc-uis-old">{t('error.layout.draft_not_found')}</div>;
+  return (
+    <section className="cc-card cc-uis">
+      <div className="cc-uis-hd">
+        <span className="cc-uis-ic is-team">
+          <SparkleIcon />
+        </span>
+        <span className="cc-uis-title">{card.note || t('ly.' + card.slot)}</span>
+        <span className="cc-uis-low">{t('ly.draft')}</span>
+      </div>
+      <UiLayout view={card.view} busy />
+      <div className="cc-uis-foot">
+        <CheckIcon />
+        {t('ly.draft_source')}
+      </div>
+      {!card.can_save && <div className="cc-uis-old">{t('error.layout.forbidden')}</div>}
+      <div className="cc-uis-fa">
+        <button className="cc-btn cc-btn-sm cc-btn-sec" disabled={!card.can_save} onClick={open}>
+          {t('ly.draft_open')}
+        </button>
+        <button
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={busy || !card.can_save}
+          onClick={save}
+        >
+          {t('ly.save')}
+        </button>
+      </div>
+    </section>
+  );
+}
