@@ -48,15 +48,21 @@ import { inWorkspace } from './iam-service.ts';
 import { ensureBuiltinSkills } from './skill-service.ts';
 import { notify, prefsOf } from './notify-service.ts';
 import { ticketsNamed } from './assistant-tools.ts';
+import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention.ts';
 
 export const ROUTINE = 'routine';
 
 export interface RoutineSettings {
   /** 连续这么多次跑完都没人打开看，自动暂停（D13「连续 N 次无人确认」） */
   unseenPause: number;
+  /** 主动检查查什么算要关注（CC_AI_ATTENTION_*） */
+  attention: AttentionSettings;
 }
-/** 和 CC_AI_ROUTINE_UNSEEN_PAUSE 的默认值一样 */
-export const DEFAULT_ROUTINE_SETTINGS: RoutineSettings = { unseenPause: 5 };
+/** 和 CC_AI_ROUTINE_UNSEEN_PAUSE、CC_AI_ATTENTION_* 的默认值一样 */
+export const DEFAULT_ROUTINE_SETTINGS: RoutineSettings = {
+  unseenPause: 5,
+  attention: DEFAULT_ATTENTION_SETTINGS,
+};
 
 /** 看结果多久看一次；跑了这么久还没结束就不等了，记成没跑成 */
 const WATCH_MS = 10_000;
@@ -621,7 +627,7 @@ async function step(tx: Tx, ctx: ActorCtx, lease: Lease, s: RoutineSettings): Pr
   const p = item!.payload;
   // 定时是主人自己的行：以他的身份读写；他还在不在这个空间另外看
   return readAs(tx, p.owner, () =>
-    p.fire_id ? watch(tx, ctx, lease, p, s) : fire(tx, ctx, lease, p),
+    p.fire_id ? watch(tx, ctx, lease, p, s) : fire(tx, ctx, lease, p, s),
   );
 }
 
@@ -642,7 +648,13 @@ async function present(tx: Tx, ws: string, userId: string) {
 }
 
 /** 到点：写一条输入叫醒定时的会话，排下一次和这一次的「看结果」 */
-async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<void> {
+async function fire(
+  tx: Tx,
+  ctx: ActorCtx,
+  lease: Lease,
+  p: Payload,
+  s: RoutineSettings,
+): Promise<void> {
   const [r] = await tx
     .select()
     .from(schedules)
@@ -683,7 +695,7 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<vo
     .where(eq(schedules.id, r.id));
   if (next) await queueFire(tx, ctx, r.id, p.owner, next);
   // 主动检查：代码先查（不调模型），没有新发现就不叫醒 AI、不记这一次
-  const plan = r.kind === 'proactive' ? await proactivePlan(tx, who, r.id) : null;
+  const plan = r.kind === 'proactive' ? await proactivePlan(tx, who, r.id, s.attention) : null;
   if (r.kind === 'proactive' && !plan) return;
   await startRun(tx, ctx, r, planned, plan);
 }

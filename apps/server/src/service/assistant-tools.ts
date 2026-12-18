@@ -13,7 +13,12 @@ import { Type, type Static, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
 import { projects, rounds, ticketAssignees, tickets } from '../db/schema/index.ts';
-import { attentionOf, canOpsHealth } from './attention.ts';
+import {
+  attentionOf,
+  canOpsHealth,
+  DEFAULT_ATTENTION_SETTINGS,
+  type AttentionSettings,
+} from './attention.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
@@ -100,6 +105,8 @@ export interface LookupCtx {
   userId: string;
   ws: string;
   evidenceDir: string;
+  /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
+  attention?: AttentionSettings;
 }
 
 export interface Lookup<T extends TObject = TObject> {
@@ -394,6 +401,7 @@ const findAttention = lookup<typeof FindAttention>({
       const found = await attentionOf(tx, c.userId, {
         checks,
         staleHours: a.stale_hours ?? 24,
+        settings: c.attention ?? DEFAULT_ATTENTION_SETTINGS,
         now,
       });
       return material({

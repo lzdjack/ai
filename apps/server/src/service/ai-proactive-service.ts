@@ -28,7 +28,7 @@ import {
   startRun,
   type RoutineSettings,
 } from './ai-routine-service.ts';
-import { attentionOf, canOpsHealth } from './attention.ts';
+import { attentionOf, canOpsHealth, type AttentionSettings } from './attention.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -151,6 +151,7 @@ function toDto(
         : null,
     unseen_count: m?.s.unseenRuns ?? 0,
     unseen_pause_limit: settings.unseenPause,
+    stuck_idle_hours: settings.attention.idleHours,
     next_check_at: m?.s.nextAt?.toISOString() ?? null,
     last_checked_at: m?.c.lastCheckedAt?.toISOString() ?? null,
     last_summary: (m?.c.lastSummary as AiProactiveLastSummary | null | undefined) ?? null,
@@ -277,9 +278,20 @@ async function reported(tx: Tx, m: Mine, digest: string): Promise<boolean> {
 }
 
 /** 按本人权限查一遍（不调模型），记上次检查；digests 是这次的新发现 */
-async function planOf(tx: Tx, who: Who, m: Mine, now: Date): Promise<ProactivePlan> {
+async function planOf(
+  tx: Tx,
+  who: Who,
+  m: Mine,
+  now: Date,
+  settings: AttentionSettings,
+): Promise<ProactivePlan> {
   const checks = sanitizeChecks(m.c.checks, await canOpsHealth(tx, who.userId));
-  const found = await attentionOf(tx, who.userId, { checks, staleHours: m.c.staleHours, now });
+  const found = await attentionOf(tx, who.userId, {
+    checks,
+    staleHours: m.c.staleHours,
+    settings,
+    now,
+  });
   const fresh = [];
   for (const f of found) if (!(await reported(tx, m, f.digest))) fresh.push(f);
   const lastSummary: AiProactiveLastSummary = {
@@ -305,10 +317,11 @@ export async function proactivePlan(
   tx: Tx,
   who: Who,
   scheduleId: string,
+  settings: AttentionSettings,
 ): Promise<ProactivePlan | null> {
   const m = await findMine(tx, who);
   if (!m || m.s.id !== scheduleId) return null;
-  const plan = await planOf(tx, who, m, new Date());
+  const plan = await planOf(tx, who, m, new Date(), settings);
   return plan.digests.length ? plan : null;
 }
 
@@ -330,7 +343,7 @@ export async function runProactiveNow(
       .update(aiProactiveConfigs)
       .set({ manualCheckedAt: now })
       .where(eq(aiProactiveConfigs.id, m.c.id));
-    const plan = await planOf(tx, who, m, now);
+    const plan = await planOf(tx, who, m, now, settings.attention);
     if (plan.digests.length) await startRun(tx, ctx, m.s, now, plan);
     return {
       checked_at: now.toISOString(),

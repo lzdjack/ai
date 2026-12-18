@@ -71,6 +71,7 @@ class FeedServer implements HttpClientAdapter {
     'pause_reason': null,
     'unseen_count': readF1 ? 0 : 1,
     'unseen_pause_limit': 5,
+    'stuck_idle_hours': 2,
     'next_check_at': null,
     'last_checked_at': lastCheckedAt,
     'last_summary': lastCheckedAt == null

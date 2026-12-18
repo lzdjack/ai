@@ -38,6 +38,7 @@ import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
 import type { Script } from './model.ts';
 import { asked, scriptedModel } from './model.ts';
+import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention.ts';
 
 let t: TestDb;
 let db: Db;
@@ -113,7 +114,7 @@ const tick = async () => {
   await su.query(
     "update work_items set run_after = now() where kind = 'routine' and status = 'queued' and singleton_key like 'routine_watch:%'",
   );
-  await runRoutines(db, { unseenPause: UNSEEN }, 'test');
+  await runRoutines(db, { unseenPause: UNSEEN, attention: DEFAULT_ATTENTION_SETTINGS }, 'test');
 };
 /** 让这个定时现在就到点 */
 const due = (id: string) =>

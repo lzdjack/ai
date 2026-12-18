@@ -3,7 +3,7 @@
 //    - 团队修单执行器默认带 computer 角色；无可用运行时拒勾选；管理员可改并发上限与开关
 //    - 本人电脑在线优先用本人电脑；本人电脑离线自动切到团队执行器个人电脑，并给 AI 带来换电脑提示
 //    - 托管模式下团队执行器只跑本空间任务，不受试点白名单拦；本机代码目录任务仍在本人电脑
-//    - 首次选空位最多的执行器并记进 provider_ref 固定绑定；该执行器离线时等它回来（报 computer.runner_offline），
+//    - 首次选空位最多的执行器并记进 runner_id 固定绑定；该执行器离线时等它回来（报 computer.runner_offline），
 //      不换机重建，也不阻塞其他执行器上的排队电脑
 //    - 管理员解绑执行器时，它上面所有成员（跨 owner）的电脑一起回收并断开
 // 2. 真实 Docker 端到端（本机无 Docker 时跳过；设 CC_TEST_DOCKER_RUNTIME=kata 或 auto 可在 Windows WSL 实测 Kata）：
@@ -43,7 +43,7 @@ import {
   startEnvController,
   type EnvController,
 } from '../src/service/env-controller.ts';
-import { formatRunnerRef, runnerProvider } from '../src/service/runner-provider.ts';
+import { runnerProvider } from '../src/service/runner-provider.ts';
 import { eq } from 'drizzle-orm';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -327,7 +327,7 @@ describe('团队执行器上的电脑（控制面、选电脑、固定绑定与�
       isolation: 'gvisor',
     });
 
-    // 3) 首次开机挑空位最多的 r2（personal=2 > r1 的 1），provider_ref 记下 r2 固定绑定
+    // 3) 首次开机挑空位最多的 r2（personal=2 > r1 的 1），runner_id 记下 r2 固定绑定
     expect(
       await useComputer(
         db,
@@ -340,14 +340,20 @@ describe('团队执行器上的电脑（控制面、选电脑、固定绑定与�
     expect(r2.calls.map((c) => c.method)).toEqual(['env.ensure']);
     expect(r1.calls).toHaveLength(0);
     const envRowA = (
-      await su.query<{ state: string; provider_ref: string; isolation_level: string }>(
-        'select state, provider_ref, isolation_level from ai_environments where id = $1',
+      await su.query<{
+        state: string;
+        runner_id: string;
+        provider_ref: string;
+        isolation_level: string;
+      }>(
+        'select state, runner_id, provider_ref, isolation_level from ai_environments where id = $1',
         [pick2!.id],
       )
     ).rows[0]!;
     expect(envRowA).toEqual({
       state: 'starting',
-      provider_ref: formatRunnerRef(r2.id, refOf(pick2!.id)),
+      runner_id: r2.id,
+      provider_ref: refOf(pick2!.id),
       isolation_level: 'gvisor',
     });
 
@@ -407,12 +413,12 @@ describe('团队执行器上的电脑（控制面、选电脑、固定绑定与�
     // 仍然绑在 r2、没被挪去 r1
     expect(
       (
-        await su.query<{ provider_ref: string }>(
-          'select provider_ref from ai_environments where id = $1',
+        await su.query<{ runner_id: string }>(
+          'select runner_id from ai_environments where id = $1',
           [pick2!.id],
         )
-      ).rows[0]!.provider_ref,
-    ).toBe(formatRunnerRef(r2.id, refOf(pick2!.id)));
+      ).rows[0]!.runner_id,
+    ).toBe(r2.id);
 
     // 成员 B 没绑定任何机器，直接落到在线的 r1
     const pickB = await computerFor(
@@ -431,14 +437,14 @@ describe('团队执行器上的电脑（控制面、选电脑、固定绑定与�
     expect(r1.calls.map((c) => c.method)).toEqual(['env.ensure']);
     expect(
       (
-        await su.query<{ provider_ref: string }>(
-          'select provider_ref from ai_environments where id = $1',
+        await su.query<{ runner_id: string }>(
+          'select runner_id from ai_environments where id = $1',
           [pickB!.id],
         )
-      ).rows[0]!.provider_ref,
-    ).toBe(formatRunnerRef(r1.id, refOf(pickB!.id)));
+      ).rows[0]!.runner_id,
+    ).toBe(r1.id);
 
-    // 5) 管理员（A）解绑 r1 → 成员 B（不同 owner）绑在 r1 上的电脑一起回收、清 provider_ref
+    // 5) 管理员（A）解绑 r1 → 成员 B（不同 owner）绑在 r1 上的电脑一起回收、清掉绑定
     const r1Summary = (await api<{ items: RunnerSummary[] }>('GET', '/runners')).body.items.find(
       (x) => x.id === r1.id,
     )!;
@@ -446,12 +452,22 @@ describe('团队执行器上的电脑（控制面、选电脑、固定绑定与�
     expect(rev.status).toBe(200);
     r1.close();
     const envRowB = (
-      await su.query<{ state: string; provider_ref: string | null; device_key_fpr: string | null }>(
-        'select state, provider_ref, device_key_fpr from ai_environments where id = $1',
+      await su.query<{
+        state: string;
+        runner_id: string | null;
+        provider_ref: string | null;
+        device_key_fpr: string | null;
+      }>(
+        'select state, runner_id, provider_ref, device_key_fpr from ai_environments where id = $1',
         [pickB!.id],
       )
     ).rows[0]!;
-    expect(envRowB).toEqual({ state: 'removed', provider_ref: null, device_key_fpr: null });
+    expect(envRowB).toEqual({
+      state: 'removed',
+      runner_id: null,
+      provider_ref: null,
+      device_key_fpr: null,
+    });
   });
 
   it('同一个会话中途从本人电脑切到团队执行器电脑时，AI 收到换电脑提示（不重复）', async () => {
@@ -724,8 +740,7 @@ describe.skipIf(!hasDocker)(`真实团队执行器上的电脑（Docker ${RUNTIM
     await controller?.stop();
     const rp = runnerProvider();
     for (const id of [personalEnvId, taskEnvId]) {
-      if (id && runnerId)
-        await rp.destroy(formatRunnerRef(runnerId, refOf(id))).catch(() => undefined);
+      if (id && runnerId) await rp.destroy(runnerId, refOf(id)).catch(() => undefined);
     }
     if (runnerProc && runnerProc.exitCode === null) {
       runnerProc.kill('SIGTERM');
@@ -765,15 +780,16 @@ describe.skipIf(!hasDocker)(`真实团队执行器上的电脑（Docker ${RUNTIM
       expect(kernel).not.toBe(os.release());
     }
     const envRow = (
-      await su.query<{ provider: string; state: string; provider_ref: string }>(
-        'select provider, state, provider_ref from ai_environments where id = $1',
+      await su.query<{ provider: string; state: string; runner_id: string; provider_ref: string }>(
+        'select provider, state, runner_id, provider_ref from ai_environments where id = $1',
         [personalEnvId],
       )
     ).rows[0]!;
     expect(envRow).toEqual({
       provider: 'runner',
       state: 'online',
-      provider_ref: formatRunnerRef(runnerId, refOf(personalEnvId)),
+      runner_id: runnerId,
+      provider_ref: refOf(personalEnvId),
     });
     expect(alive(personalEnvId)).toBe(true);
 

@@ -6855,7 +6855,7 @@
   "aic.proactive.check.stale_reviews": "Stale reviews",
   "aic.proactive.check.stale_reviews_sub": "Visible tickets waiting for review past threshold",
   "aic.proactive.check.stuck_tasks": "Stuck or needs help",
-  "aic.proactive.check.stuck_tasks_sub": "Your tickets needing help, or tasks waiting / idle over 2h",
+  "aic.proactive.check.stuck_tasks_sub": "Your tickets needing help, or tasks waiting / idle over {hours}h",
   "aic.proactive.check.pending_releases": "Pending or failed releases",
   "aic.proactive.check.pending_releases_sub": "Your releases awaiting retest/approval past threshold or failed",
   "aic.proactive.check.ops_health": "Intake & runner health",

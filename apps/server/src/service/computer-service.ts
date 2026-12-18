@@ -39,7 +39,6 @@ import { aiSettings } from '../db/schema/index.ts';
 import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
-import { parseRunnerRef } from './runner-provider.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 
 const CODE_LABEL = 'cloudcraft computer enroll';
@@ -324,8 +323,7 @@ export async function computerFor(
 
     const runnerOfflineOf = async (r: ComputerRow, fallbackOnline: boolean) => {
       if (r.provider !== 'runner') return false;
-      const p = r.providerRef ? parseRunnerRef(r.providerRef) : null;
-      return p ? !(await runnerCanHostComputers(tx, p.runnerId)) : !fallbackOnline;
+      return r.runnerId ? !(await runnerCanHostComputers(tx, r.runnerId)) : !fallbackOnline;
     };
 
     const s = await sessionTask(tx, who.sessionId);
