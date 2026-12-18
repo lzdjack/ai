@@ -30,7 +30,7 @@ export function LayoutBoard({ host, state }: { host: LayoutHost; state: ViewStat
     l = v?.layout;
   return (
     <main className="glass panel col grow wb-main">
-      <div className="row g10 ly-head">
+      <div className="row g10 cc-uis-layout-head">
         <span className="cc-uis-ic">
           <LayersIcon width={18} height={18} />
         </span>
@@ -45,7 +45,7 @@ export function LayoutBoard({ host, state }: { host: LayoutHost; state: ViewStat
         <LayoutTools slot="board" host={host} state={state} />
       </div>
       <ScrollArea className="grow">
-        <div className="ly-body">
+        <div className="cc-uis-layout-body">
           <LayoutContent
             slot="board"
             host={host}

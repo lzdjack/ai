@@ -7,7 +7,7 @@ import {
   type Member,
 } from '@cloudcraft/core-protocol';
 import { ScrollArea, Seg, useT, LayersIcon, PlusIcon, HistoryIcon } from '@cloudcraft/ui-kit';
-import { UiLayout } from '@cloudcraft/ui-spec-react';
+import { UiLayout, UiCardBlocks } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { dayTime } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
@@ -131,7 +131,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   }
   if (!catalog)
     return (
-      <main className="glass panel grow ly-body">
+      <main className="glass panel grow cc-uis-layout-body">
         <button className="cc-uis-link" onClick={back}>
           {t('ly.back')}
         </button>
@@ -213,30 +213,46 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
     return box(
       id,
       <div className="cc-card cc-uis" style={{ width: '100%', height: '100%' }}>
-        {!!x.props.title && <b>{String(x.props.title)}</b>}
-        {children.map((k) => {
-          const part = e[k]!;
-          if (!content || state !== 'ok')
+        {(!!x.props.title || !!x.props.note) && (
+          <div className="cc-uis-hd">
+            <span className="cc-uis-title">{String(x.props.title ?? '')}</span>
+            <span className="cc-uis-note">{String(x.props.note ?? '')}</span>
+          </div>
+        )}
+        {state === 'failed' || state === 'empty' ? (
+          <div className={state === 'failed' ? 'cc-uis-fail' : 'cc-uis-empty'}>
+            {state === 'failed' ? t('ly.failed') : String(x.props.empty || t('ly.empty'))}
+            {children.map((k) => (
+              <button
+                key={k}
+                className="cc-uis-link"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  select(k);
+                }}
+              >
+                {t('ly.part.' + e[k]!.type)}
+              </button>
+            ))}
+          </div>
+        ) : (
+          children.map((k) => {
+            const resolved = view?.spec?.elements[k];
+            if (!resolved || !view?.spec)
+              return box(k, <div className="cc-uis-empty">{t('ly.part.' + e[k]!.type)}</div>);
             return box(
               k,
-              <div className="cc-uis-empty">
-                {state === 'empty'
-                  ? String(x.props.empty || t('ly.empty'))
-                  : state === 'failed'
-                    ? t('ly.failed')
-                    : t('ly.part.' + part.type)}
-              </div>,
+              <UiCardBlocks
+                spec={{
+                  root: id,
+                  elements: { [id]: { type: 'card', props: {}, children: [k] }, [k]: resolved },
+                }}
+                onLink={() => select(k)}
+                onAction={() => select(k)}
+              />,
             );
-          const card = { ...content, props: {}, children: [k] };
-          return box(
-            k,
-            <UiLayout
-              view={{ spec: { root: id, elements: { [id]: card, [k]: view!.spec!.elements[k]! } } }}
-              onLink={() => {}}
-              onAction={() => select(k)}
-            />,
-          );
-        })}
+          })
+        )}
         {!children.length && <div className="cc-uis-drop">{t('ly.drop')}</div>}
       </div>,
     );
@@ -245,9 +261,9 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   const before = parent(spec, selected);
   return (
     <>
-      <aside className="glass panel col ly-parts">
+      <aside className="glass panel col cc-uis-layout-parts">
         <ScrollArea className="grow">
-          <div className="col g10 ly-stack">
+          <div className="col g10 cc-uis-layout-stack">
             <div className="row">
               <b className="grow f18">{t('ly.parts')}</b>
               <span className="t3 f12">{t('ly.drag')}</span>
@@ -285,7 +301,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
         </ScrollArea>
       </aside>
       <main className="glass panel col grow wb-main">
-        <div className="ly-head row g8">
+        <div className="cc-uis-layout-head row g8">
           <button
             onClick={() => {
               if (leave()) back();
@@ -323,7 +339,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </button>
         </div>
         {conflict && (
-          <div className="ly-body row g6" style={{ background: 'var(--fill)' }}>
+          <div className="cc-uis-layout-body row g6" style={{ background: 'var(--fill)' }}>
             <span className="grow" style={{ color: 'var(--ink-orange)' }}>
               {t('ly.conflict', {
                 n: conflict.version_no,
@@ -355,13 +371,13 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </div>
         )}
         <ScrollArea className="grow">
-          <div className="ly-body col g14">
+          <div className="cc-uis-layout-body col g14">
             {error && <div className="cc-uis-fail">{error}</div>}
             {comparison ? (
               <UiLayout view={comparison} />
             ) : (
               <>
-                <div className="row g8 ly-wrap">
+                <div className="row g8 cc-uis-layout-wrap">
                   {keys.length > 0 && (
                     <Seg
                       size="xs"
@@ -422,7 +438,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
             )}
           </div>
         </ScrollArea>
-        <div className="row ly-head g8 f12">
+        <div className="row cc-uis-layout-head g8 f12">
           <button
             style={{ color: check.ok ? 'var(--ink-green)' : 'var(--ink-red)' }}
             onClick={() => fix(false)}
@@ -439,11 +455,11 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
             t('ly.shared', { name: members.find((x) => x.user_id === as)?.display_name ?? '' })}
         </div>
       </main>
-      <aside className="glass panel col ly-props">
+      <aside className="glass panel col cc-uis-layout-props">
         <ScrollArea className="grow">
-          <div className="col g10 ly-stack">
+          <div className="col g10 cc-uis-layout-stack">
             {!check.ok && !editing ? (
-              <div className="cc-card col g10 ly-stack">
+              <div className="cc-card col g10 cc-uis-layout-stack">
                 <b>{t('ly.problems')}</b>
                 {problems.map((x, i) => (
                   <div key={i} className="col g6">
@@ -462,7 +478,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
               </div>
             ) : (
               <>
-                <div className="cc-card col g8 ly-stack">
+                <div className="cc-card col g8 cc-uis-layout-stack">
                   <div className="row g6">
                     {before && (
                       <button onClick={() => select(before)}>
@@ -485,7 +501,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                   />
                 </div>
                 {['why', 'action_hint'].map((k, i) => (
-                  <div className="cc-card col g8 ly-stack" key={k}>
+                  <div className="cc-card col g8 cc-uis-layout-stack" key={k}>
                     <b className="f13">{t('ly.' + k)}</b>
                     <span className="f13 t2">{t(i ? 'ly.action_note' : 'ly.why_note')}</span>
                   </div>

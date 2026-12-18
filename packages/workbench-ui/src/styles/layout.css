@@ -1,38 +1,38 @@
-.ly-head {
+.cc-uis-layout-head {
   padding: 18px 22px 14px;
   border-bottom: 1px solid var(--hair);
 }
-.ly-body {
+.cc-uis-layout-body {
   padding: 16px 22px;
 }
-.ly-stack {
+.cc-uis-layout-stack {
   margin: 4px;
   padding: 14px;
 }
-.ly-item {
+.cc-uis-layout-item {
   padding: 8px 6px;
   text-align: left;
 }
-.ly-parts {
+.cc-uis-layout-parts {
   width: 232px;
   flex: none;
 }
-.ly-props {
+.cc-uis-layout-props {
   width: 320px;
   flex: none;
 }
-.ly-field {
+.cc-uis-layout-field {
   display: grid;
   grid-template-columns: 66px minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   font-size: var(--fs-sm);
 }
-.ly-field input,
-.ly-field select {
+.cc-uis-layout-field input,
+.cc-uis-layout-field select {
   width: 100%;
   min-width: 0;
 }
-.ly-wrap {
+.cc-uis-layout-wrap {
   flex-wrap: wrap;
 }

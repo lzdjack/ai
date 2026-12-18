@@ -258,7 +258,7 @@ export function UiLayout({ view, onRetry, toolbar, mobile, ...handlers }: Layout
         );
       case 'card':
         return (
-          <div className="cc-card cc-uis" style={{ width: '100%', alignSelf: 'stretch' }}>
+          <div className="cc-card cc-uis is-fill" style={{ width: '100%', alignSelf: 'stretch' }}>
             {(title || note) && (
               <div className="cc-uis-hd">
                 <span className="cc-uis-title">{title}</span>

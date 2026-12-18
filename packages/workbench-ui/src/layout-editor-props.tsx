@@ -43,7 +43,7 @@ export function Properties({
     ),
   );
   const input = (label: string, v: unknown, on: (s: string) => void, kind = 'text') => (
-    <label className="ly-field">
+    <label className="cc-uis-layout-field">
       <span>{label}</span>
       <input
         type={kind}
@@ -61,7 +61,7 @@ export function Properties({
     text: (k: string) => string,
   ) {
     return (
-      <label className="ly-field">
+      <label className="cc-uis-layout-field">
         <span>{label}</span>
         <select
           className="cc-select cc-select-sm"
@@ -254,7 +254,7 @@ export function Properties({
               update({ items: items.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
             const query = queries.find((q) => q.name === item.bind.query);
             return (
-              <div className="col g8 ly-stack cc-card" key={i}>
+              <div className="col g8 cc-uis-layout-stack cc-card" key={i}>
                 <button className="row g6" onClick={() => set(i)}>
                   <span className="t3">{t('ly.cell', { n: i + 1 })}</span>
                   <b className="grow">{item.label}</b>
