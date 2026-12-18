@@ -113,11 +113,61 @@ export const CARD_PARTS = {
 export type UiPart = keyof typeof CARD_PARTS;
 export type UiProps<T extends UiPart> = Static<(typeof CARD_PARTS)[T]>;
 
-/** 场合：AC7b 只有 card；suggestion、form 随 AC9，layout 随 AC10 */
-export const UI_OCCASIONS = ['card'] as const;
+const Binding = props({ query: Label(120), args: Type.Record(Type.String(), Type.Unknown()) });
+export type LayoutBinding = Static<typeof Binding>;
+const limit = Type.Integer({ minimum: 1, maximum: 8 });
+export const LAYOUT_PARTS = {
+  page: props({}),
+  tabs: props({}),
+  tab: props({ label: Label(8) }),
+  group: props({ title: Type.Optional(Label(20)) }),
+  cols: props({}),
+  card: props({
+    title: Type.Optional(Label(30)),
+    note: Type.Optional(Label(30)),
+    empty: Type.Optional(Label(30)),
+  }),
+  stats: props({
+    items: Type.Array(props({ label: Label(12), tone: Type.Optional(Tone), bind: Binding }), {
+      minItems: 2,
+      maxItems: 4,
+    }),
+  }),
+  list: props({
+    title: Type.Optional(Label(30)),
+    bind: Binding,
+    title_fields: Type.Array(Label(), { minItems: 1, maxItems: 2 }),
+    sub_fields: Type.Array(Label(), { maxItems: 2 }),
+    limit,
+    button: Type.Optional(Action),
+  }),
+  table: props({
+    bind: Binding,
+    columns: Type.Array(props({ label: Label(16), field: Label() }), { minItems: 1, maxItems: 4 }),
+    limit,
+  }),
+  text: CARD_PARTS.text,
+  link: CARD_PARTS.link,
+  button: Action,
+};
+export type LayoutProps<K extends keyof typeof LAYOUT_PARTS> = Static<(typeof LAYOUT_PARTS)[K]>;
+export const LAYOUT_LIMITS = {
+  maxBytes: 16384,
+  cards: 12,
+  perTab: 6,
+  bindings: 12,
+  blocks: 4,
+  tabs: 5,
+  cols: 3,
+} as const;
+
+export const UI_OCCASIONS = ['card', 'layout'] as const;
 export type UiOccasion = (typeof UI_OCCASIONS)[number];
 
-export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = { card: CARD_PARTS };
+export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = {
+  card: CARD_PARTS,
+  layout: LAYOUT_PARTS,
+};
 
 /** 组合限制（§16.19「组合限制」），校验时查 */
 export const CARD_LIMITS = {
@@ -135,7 +185,7 @@ export const UiElement = Type.Object(
     type: Type.String({ minLength: 1, maxLength: 40 }),
     props: Type.Record(Type.String(), Type.Unknown()),
     children: Type.Optional(
-      Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: 8 }),
+      Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: LAYOUT_LIMITS.cards }),
     ),
   },
   { additionalProperties: false },

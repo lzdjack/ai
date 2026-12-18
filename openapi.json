@@ -15374,6 +15374,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "layout": {
+            "$ref": "#/components/schemas/LayoutAction"
+          },
           "block": {
             "type": "string",
             "minLength": 1,
@@ -20069,6 +20072,35 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "LayoutAction": {
+        "type": "object",
+        "required": [
+          "slot",
+          "version_no",
+          "element"
+        ],
+        "properties": {
+          "slot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "element": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "item_ref": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string",
+            "maxLength": 120
           }
         }
       },
@@ -27678,7 +27710,7 @@
           },
           "children": {
             "type": "array",
-            "maxItems": 8,
+            "maxItems": 12,
             "items": {
               "type": "string",
               "minLength": 1,

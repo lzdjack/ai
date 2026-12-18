@@ -1,6 +1,7 @@
 // AI 同事的接口（docs/06 §16.9）：会话列表、会话记录、上行命令和回执，以及 WebSocket 上的会话事件、逐字增量、快照。
 // 会话事件的 seq 是写入单位的提交序号（commit_seq）：同一个会话里只增不减，但不连续（别的对话、文档也占号），
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
+import { LayoutAction } from './api-layouts.ts';
 import { UiSpec } from '@cloudcraft/ui-spec';
 
 /** 结果卡的界面 JSON（§16.19）：从这里导出，接口描述和手机端客户端里才有名字 */
@@ -113,6 +114,7 @@ export const AiRef = Type.Object({
    * 服务端从存着的卡里取（tool、args），请求里带的不算
    */
   result_id: Type.Optional(uuid),
+  layout: Type.Optional(LayoutAction),
   block: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
   item: Type.Optional(Type.Integer({ minimum: 0, maximum: 7 })),
   tool: Type.Optional(Type.String({ maxLength: 80 })),
