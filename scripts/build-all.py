@@ -28,6 +28,7 @@ IMG = ROOT / "reference" / "images"
 GENERATORS = [
     ("gen-mobile.py", "reference/src/v4/mobile.html"),
     ("gen-pages.py",),
+    ("gen-layout.py",),
     ("gen-onboard.py",),
     ("gen-onboard-m.py",),
     ("gen-mobile-pages.py",),
@@ -92,6 +93,7 @@ RENDERS = [
     ("v5/pc-ai-view-ai.html", "", "pages/PC-AI同事-看画面-AI在操作"),
     ("v5/pc-ai-computer.html", "", "pages/PC-AI同事-我的电脑"),
     ("v5/pc-ai-local.html", "", "pages/PC-AI同事-登记本机"),
+    ("v5/pc-layout-editor.html", "", "pages/PC-工作台-区块编辑"),
     ("v5/pc-ask.html", "", "pages/PC-Bot提问回复"),
     ("v5/pc-skills.html", "", "pages/PC-Skills"),
     ("v5/pc-skimport.html", "", "pages/PC-Skills-导入"),

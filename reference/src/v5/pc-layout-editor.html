@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>工作台 · 编辑区块</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+</head><body><div class="root">
+<div class="tbar">
+  <div class="br"><span class="lg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7.2L3.6 12 8 16.8"/><path d="M16 7.2l4.4 4.8-4.4 4.8" opacity=".6"/><path d="M9.6 12.3l1.8 1.8 3.2-4"/></svg><svg class="spk" width="11" height="11" viewBox="0 0 24 24" fill="#fff"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="tt"><b>云匠</b><em>CloudCraft</em></span></div>
+  <div class="grow row" style="justify-content:center"><div class="glass tsearch"><i data-i="search" data-s="15"></i><span class="f13 grow">搜索工单、MR、发布记录</span><span class="kbd" style="border-color:var(--hair)">⌘F</span></div></div>
+  <div class="tright">
+    <span class="pill glass tpill"><i data-i="bot" data-s="13"></i>3 个 Bot 在线</span><span class="pill glass tpill"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span>Jira · 2 分钟前</span><span class="pill glass tpill" style="color:var(--ink-orange)"><span class="dot" style="width:7px;height:7px;background:var(--orange)"></span>Tita 采集失败 · 重试中</span>
+    <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
+  </div>
+</div>
+<div class="panels"><style>
+.layout-editor {display:flex; flex:1; flex-direction:column; gap:14px; min-width:0}
+.layout-editor .le-body {display:grid; grid-template-columns:240px 1fr 312px; gap:14px; flex:1; min-height:0}
+.layout-editor .le-hd {display:flex; align-items:center; gap:var(--sp-2); padding:0 var(--sp-5);
+  height:calc(var(--ctl-lg) + var(--sp-5)); border-bottom:1px solid var(--hair); font-size:var(--fs-lg)}
+.layout-editor .le-group {display:flex; flex-direction:column; gap:var(--sp-4); padding:var(--sp-5)}
+.layout-editor .le-group + .le-group {border-top:1px solid var(--hair)}
+.layout-editor .le-grid {display:grid; grid-template-columns:1fr 1fr; gap:var(--sp-3)}
+.layout-editor .le-grid button {flex-direction:column; height:calc(var(--ctl-lg) + var(--ctl-sm))}
+.layout-editor .le-canvas {display:flex; flex-direction:column; justify-content:center; margin:var(--sp-3); padding:var(--sp-5);
+  border:1px solid var(--hair); border-radius:var(--r-xl);
+  background:radial-gradient(var(--border-ctl) 1px, transparent 1px) center / var(--sp-5) var(--sp-5), var(--hover-tint)}
+.layout-editor .le-selection {position:relative; margin-top:var(--sp-4); outline:2px solid var(--blue);
+  box-shadow:0 0 0 var(--sp-1) var(--focus-halo); border-radius:var(--r-lg); padding:var(--sp-5) var(--sp-4) var(--sp-4)}
+.layout-editor .le-tools {position:absolute; right:var(--sp-3); top:calc(-1 * var(--sp-4));
+  background:var(--glass-elev); box-shadow:var(--shadow-pop); border-radius:var(--r-md); padding:0 var(--sp-1)}
+.layout-editor .le-drop {height:calc(var(--ctl-lg) + var(--sp-4)); border:1px dashed var(--border-ctl-hover);
+  border-radius:var(--r-lg); justify-content:center; color:var(--text-3)}
+</style><div class="layout-editor">
+      <div class="glass pn row g12" style="flex-direction:row;padding:var(--sp-4) var(--sp-5)">
+        <div class="col g4">
+          <span class="row g4 f12 t3"><span class="row g4 w6" style="color:var(--ink-blue)"><i data-i="chevl" data-s="12"></i>工作台</span> / 编辑区块</span>
+          <span class="row g8"><b style="font-size:var(--fs-xl)">我的工单</b><span class="cc-tag cc-tag-o">未保存</span></span>
+        </div>
+        <span class="grow"></span>
+        <span class="f12 t2">需要「搭界面」权限，保存后对整个空间生效</span>
+        <button class="cc-btn cc-btn-glass"><i data-i="history" data-s="16"></i>历史版本</button>
+        <button class="cc-btn cc-btn-glass">取消</button><button class="cc-btn cc-btn-pri"><i data-i="check" data-s="15" data-w="2.4"></i>保存并生效</button>
+      </div>
+      <div class="le-body"><aside class="glass pn">
+      <div class="le-hd"><i data-i="layers" data-s="17"></i><b>零件</b><span class="grow"></span><span class="t3 f12">拖到预览区添加</span></div>
+      <div class="le-group"><b class="f13 t2">布局</b><div class="le-grid"><button class="cc-btn cc-btn-glass"><svg width="48" height="28" viewBox="0 0 48 28" style="color:var(--ink-blue)"><rect x="1" y="1" width="21" height="26" rx="2" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-opacity=".62"/><rect x="26" y="1" width="21" height="26" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/></svg>分栏</button><button class="cc-btn cc-btn-glass"><svg width="48" height="28" viewBox="0 0 48 28" style="color:var(--ink-blue)"><rect x="1" y="1" width="14" height="6" rx="2" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-opacity=".62"/><rect x="18" y="1" width="14" height="6" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/><rect x="35" y="1" width="12" height="6" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/><rect x="1" y="10" width="46" height="17" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/></svg>标签页</button><button class="cc-btn cc-btn-glass"><svg width="48" height="28" viewBox="0 0 48 28" style="color:var(--ink-blue)"><rect x="1" y="1" width="22" height="4" rx="2" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-opacity=".62"/><rect x="1" y="8" width="46" height="8" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/><rect x="1" y="19" width="46" height="8" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/></svg>分组</button><button class="cc-btn cc-btn-glass"><svg width="48" height="28" viewBox="0 0 48 28" style="color:var(--ink-blue)"><rect x="1" y="1" width="46" height="26" rx="2" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-opacity=".62"/><rect x="6" y="6" width="13" height="16" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/><rect x="22" y="6" width="20" height="6" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/><rect x="22" y="15" width="20" height="7" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity=".62"/></svg>区块</button></div></div>
+      <div class="le-group"><b class="f13 t2">内容与操作</b><div class="col g6"><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-teal)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19v-6 M12 19V4 M19 19V9"/></svg></span><span class="grow w6">数字</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-text-3)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 7V4h16v3 M12 4v16 M8 20h8"/></svg></span><span class="grow w6">文字</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-blue)"><i data-i="list" data-s="17"></i></span><span class="grow w6">列表</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-teal)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3z M3 10h18 M3 15h18 M10 10v10"/></svg></span><span class="grow w6">表格</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-orange)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9a3 3 0 0 0 0 6h16a3 3 0 0 0 0-6z M5 12h7"/></svg></span><span class="grow w6">进度</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-purple)"><i data-i="link" data-s="17"></i></span><span class="grow w6">链接</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button><button class="cc-menu-item"><span class="cc-uis-ic" style="color:var(--ink-purple)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 17H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5 M14 12l3 9 2-4 4-2z"/></svg></span><span class="grow w6">按钮</span><span class="row t3"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg></span></button></div></div>
+    </aside><main class="glass pn">
+      <div class="le-hd"><i data-i="eye" data-s="17"></i><b>预览</b><span class="grow"></span>
+        <span class="row g6 f12 t2">按你的权限显示</span>
+        <button class="cc-icon-btn"><i data-i="refresh" data-s="15"></i></button></div>
+      <div class="le-canvas grow">
+        <section class="cc-card cc-uis" style="width:100%;padding:var(--sp-6);gap:var(--sp-6);box-shadow:var(--shadow);backdrop-filter:var(--blur-panel)">
+          <div class="cc-uis-hd"><span class="cc-uis-ic" style="color:var(--ink-blue)"><i data-i="inbox" data-s="17"></i></span>
+            <b class="grow" style="font-size:var(--fs-xl)">我的工单</b><span class="cc-uis-note row g6"><i data-i="folder" data-s="14"></i>全部项目</span></div>
+          <div class="cc-uis-stats"><div class="cc-uis-stat"><span class="cc-uis-n is-blue"><span class="row"><span class="grow">3</span><i data-i="review" data-s="18"></i></span></span><span class="cc-uis-l">待我审核</span></div><div class="cc-uis-stat"><span class="cc-uis-n is-orange"><span class="row"><span class="grow">1</span><i data-i="msg" data-s="18"></i></span></span><span class="cc-uis-l">等我答复</span></div><div class="cc-uis-stat"><span class="cc-uis-n is-green"><span class="row"><span class="grow">5</span><i data-i="bot" data-s="18"></i></span></span><span class="cc-uis-l">修复中</span></div></div>
+          <div class="le-selection col g12">
+            <div class="le-tools row">
+              <button class="cc-btn cc-btn-ghost cc-btn-xs" style="color:var(--ink-blue)"><svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="2" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="3" cy="14" r="1.2"/><circle cx="9" cy="2" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="9" cy="14" r="1.2"/></svg>列表</button>
+              <button class="cc-btn cc-btn-xs cc-btn-ghost"><i data-i="copy" data-s="15"></i></button>
+              <button class="cc-btn cc-btn-xs cc-btn-ghost"><i data-i="more" data-s="16"></i></button>
+            </div>
+            <div class="row g8"><i data-i="list" data-s="17" style="color:var(--ink-blue)"></i><b style="font-size:var(--fs-base)">待我审核</b><span class="cc-count">3</span></div>
+            <div class="col g6"><div class="cc-uis-list"><div class="cc-uis-row"><span class="cc-uis-row-t"><span class="">发起审批时点击分组，界面卡住</span><span>M-20871 · 审批中心 · 第 2 轮</span></span><button class="cc-btn cc-btn-xs cc-btn-sec">查交付记录</button></div><div class="cc-uis-row"><span class="cc-uis-row-t"><span class="">切换考核周期后，进度条没有刷新</span><span>M-20855 · 绩效管理 · 第 1 轮</span></span><button class="cc-btn cc-btn-xs cc-btn-sec">查交付记录</button></div><div class="cc-uis-row"><span class="cc-uis-row-t"><span class="">导出周报时，跨月的任务重复出现</span><span>M-20836 · 工作周报 · 第 1 轮</span></span><button class="cc-btn cc-btn-xs cc-btn-sec">查交付记录</button></div></div></div>
+          </div>
+          <div class="le-drop row g6 f13"><i data-i="plus" data-s="16"></i>拖到这里添加零件</div>
+        </section>
+      </div>
+    </main><aside class="glass pn">
+      <div class="le-hd"><i data-i="settings" data-s="17"></i><b>属性</b><span class="cc-tag cc-tag-b"><i data-i="list" data-s="13"></i>列表</span></div>
+      <div class="le-group">
+        <div class="col g6"><span class="f12 t2 w6">标题</span><span class="cc-input"><input value="待我审核"></span></div>
+      </div>
+      <div class="le-group">
+        <div class="row g8"><b class="grow f13">数据来源</b><span class="cc-tag cc-tag-t"><i data-i="lock" data-s="11"></i>只读</span></div>
+        <div class="col g6"><span class="f12 t2 w6">查询</span><span class="cc-select">
+      <i data-i="search" data-s="15" style="color:var(--text-3)"></i><span class="cc-sel-val">查找工单</span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-2)">
+          <div class="col g6"><span class="f12 t2 w6">项目</span><span class="cc-select">
+      <i data-i="folder" data-s="15" style="color:var(--text-3)"></i><span class="cc-sel-val">全部项目</span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></span></div>
+          <div class="col g6"><span class="f12 t2 w6">筛选条件</span><span class="cc-select">
+      <i data-i="filter" data-s="15" style="color:var(--text-3)"></i><span class="cc-sel-val">待我审核</span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></span></div>
+        </div>
+      </div>
+      <div class="le-group">
+        <b class="f13">标题下方显示</b>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4)">
+          <span class="row g8 f13"><span class="cc-checkbox is-checked"><i data-i="check" data-s="12" data-w="2.5"></i></span>工单号</span><span class="row g8 f13"><span class="cc-checkbox is-checked"><i data-i="check" data-s="12" data-w="2.5"></i></span>项目</span><span class="row g8 f13"><span class="cc-checkbox is-checked"><i data-i="check" data-s="12" data-w="2.5"></i></span>修复轮次</span><span class="row g8 f13"><span class="cc-checkbox"></span>优先级</span>
+        </div>
+      </div>
+      <div class="le-group">
+        <div class="col g6">
+          <div class="row g8 f13"><b class="grow">显示「查交付记录」按钮</b><span class="cc-switch on"></span></div>
+          <span class="t3 f12">点击后，AI 同事会查询这张工单的交付记录。</span>
+        </div>
+      </div>
+      <div class="grow"></div>
+      <div style="padding:var(--sp-5)"><div class="cc-banner cc-banner-info"><i data-i="shield" data-s="17" style="flex:none"></i>
+        <div><b>按查看人的权限查询</b><br>只保存布局和查询条件。同事打开时，看到的是等自己审核的工单。</div></div></div>
+    </aside></div>
+    </div></div>
+<nav class="dockv glass" aria-label="主菜单"><span class="dki"><span class="ap ap-ai"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg></span></span><span class="dsep"></span><span class="dki on"><span class="ap ap-chat"><svg width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="cb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M15 9.6c3.4 0 6.1 2.2 6.1 4.9 0 1.4-.7 2.6-1.8 3.5l.5 2.5-2.9-1.4c-.6.2-1.2.3-1.9.3-3.4 0-6.1-2.2-6.1-4.9s2.7-4.9 6.1-4.9z" fill="#B9DBFF"/><path d="M9.6 3.2c-4 0-7.2 2.6-7.2 5.8 0 1.7.9 3.2 2.3 4.2l-.6 3 3.5-1.7c.6.2 1.3.2 2 .2 4 0 7.2-2.6 7.2-5.8S13.6 3.2 9.6 3.2z" fill="url(#cb1)"/><circle cx="6.8" cy="9" r="1" fill="#fff"/><circle cx="9.6" cy="9" r="1" fill="#fff"/><circle cx="12.4" cy="9" r="1" fill="#fff"/></svg></span><b>4</b></span><span class="dki"><span class="ap ap-pub"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 2.6l8.4 4.7L12 12 3.6 7.3z" fill="#FFE2A8"/><path d="M3.6 7.3L12 12v9.4l-8.4-4.7z" fill="#fff" opacity=".95"/><path d="M20.4 7.3L12 12v9.4l8.4-4.7z" fill="#fff" opacity=".7"/><path d="M7.8 4.9l8.4 4.7v3.2" stroke="#FF8A00" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg></span><b>1</b></span><span class="dki"><span class="ap ap-rb"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></svg></span></span><span class="dki"><span class="ap ap-sk"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 13.2l8.6-4.4L12 4.4 3.4 8.8z" fill="#fff"/><path d="M3.4 12.6L12 17l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/><path d="M3.4 16.2L12 20.6l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg></span></span><span class="grow"></span><span class="dki"><span class="ap ap-mkt"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><path d="M16.9 13.2l1.1 2.7 2.7 1.1-2.7 1.1-1.1 2.7-1.1-2.7-2.7-1.1 2.7-1.1z" fill="#fff"/></svg></span></span><span class="dki"><span class="ap ap-set"><svg width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="gr1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#D9DCE3"/></linearGradient></defs><path d="M12 1.8l1.6 2.4 2.8-.7.5 2.9 2.8.9-.9 2.8 2.2 1.9-2.2 1.9.9 2.8-2.8.9-.5 2.9-2.8-.7L12 22.2l-1.6-2.4-2.8.7-.5-2.9-2.8-.9.9-2.8-2.2-1.9 2.2-1.9-.9-2.8 2.8-.9.5-2.9 2.8.7z" fill="url(#gr1)"/><circle cx="12" cy="12" r="5.2" fill="#8D919B"/><circle cx="12" cy="12" r="2.6" fill="#E9EBF0"/></svg></span></span></nav>
+
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>
