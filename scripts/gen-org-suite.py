@@ -367,6 +367,7 @@ def build_pc_roles():
         {perm_row("查看项目与 Bug 单", "只能看所属部门和授权项目里的", "on")}
         {perm_row("响应 Bot / 发起内置发布任务", "授权项目内提修、发测试与正式流水线", "on")}
         {perm_row("审核别人负责的代码", "只有本单修复人可以，不能修改", "locked_off")}
+        {perm_row("搭团队界面", "团队看板和各处的团队区块", "off")}
       </div>
       <div class="pcard">
         <div class="ph0">{I("shield",13,style="color:var(--ink-red)")}<span>组织、全局 AI 与凭据安全锁</span></div>

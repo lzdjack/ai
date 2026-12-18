@@ -633,6 +633,13 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
   background:var(--glass-2);border:1px solid var(--hair);font-size:var(--fs-md);font-weight:500;color:var(--text);cursor:grab;
 }
 .cc-uis-part>i:first-child,.cc-uis-part>svg:first-child{color:var(--text-3)}
+/* 卡片里的数没出来时：查询出错、没有数、正在查；编辑页检查没过时标红的那张卡 */
+.cc-uis-fail{display:flex;align-items:center;gap:8px;min-height:56px;font-size:var(--fs-sm);color:var(--text-2)}
+.cc-uis-fail>svg:first-child{flex:none;color:var(--ink-orange)}
+.cc-uis-empty{display:flex;align-items:center;justify-content:center;min-height:56px;font-size:var(--fs-sm);color:var(--text-3)}
+.cc-uis-load{display:flex;flex-direction:column;gap:8px}
+.cc-uis-load>.cc-skeleton{height:14px}
+.cc-uis-bad{outline:2px solid color-mix(in srgb,var(--red) 60%,transparent);outline-offset:3px;border-radius:var(--r-lg)}
 
 /* ---------- 12.2 suggestion 场合（AC9 分诊卡，06 §16.18、§16.19）：field 一行一条建议、missing 缺的信息 ---------- */
 .cc-uis-ic.is-team{background:linear-gradient(160deg,#5AD4C8,#1A9C9F);color:#fff}
