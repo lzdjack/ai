@@ -115,7 +115,25 @@ export async function enqueueOutbox(
   ctx: ActorCtx,
   topic: string,
   payload: Record<string, unknown>,
+  dedupeKey?: string,
 ): Promise<string> {
+  if (dedupeKey) {
+    const [row] = await tx
+      .insert(outbox)
+      .values({ workspaceId: ctx.workspaceId, topic, payload, dedupeKey })
+      .onConflictDoNothing({
+        target: [outbox.workspaceId, outbox.dedupeKey],
+        where: sql`dedupe_key is not null`,
+      })
+      .returning({ id: outbox.id });
+    if (row) return row.id;
+    const [existing] = await tx
+      .select({ id: outbox.id })
+      .from(outbox)
+      .where(and(eq(outbox.workspaceId, ctx.workspaceId), eq(outbox.dedupeKey, dedupeKey)))
+      .limit(1);
+    return existing!.id;
+  }
   const [row] = await tx
     .insert(outbox)
     .values({ workspaceId: ctx.workspaceId, topic, payload })

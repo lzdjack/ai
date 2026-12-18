@@ -20,6 +20,8 @@ export interface InboxInput {
   kind: AiInboxKind;
   payload?: Record<string, unknown>;
   expectedTurnId?: number;
+  /** 团队同事替谁发起的这一回合（重新分诊时记点击人，06 §16.18.1） */
+  onBehalfOf?: string | null;
 }
 
 /** 这几种输入一到，会话里还没结论的确认卡就作废（§16.10 第 5 条） */
@@ -77,6 +79,7 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
         ...(voided.length ? { voided: voided.map((x) => x.callKey) } : {}),
       },
       expectedTurnId: m.expectedTurnId,
+      ...(m.onBehalfOf ? { onBehalfOf: m.onBehalfOf } : {}),
       orderNo: sql`(select coalesce(max(order_no), 0) + 1 from ai_inbox where session_id = ${m.sessionId}::uuid)`,
     })
     .returning();

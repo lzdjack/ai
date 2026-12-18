@@ -38,6 +38,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { releaseWaitingTriageRoundsForWorkspace } from './ticket-service.ts';
 
 const PERM_MANAGE = 'core:team_agent:manage';
 const PERM_TRIAGE = 'core:tickets:triage';
@@ -129,6 +130,12 @@ export function updateTeamAgent(
       },
       { expectedRev: rev },
     );
+    // 关闭团队同事或调小等待时长时，立刻放行已到点的 waiting_triage 轮次，不让单子空等（06 §16.18.9）
+    if (!next.enabled || next.wait_before_fix_min === 0) {
+      await releaseWaitingTriageRoundsForWorkspace(tx, ctx);
+    } else if (next.wait_before_fix_min < current.wait_before_fix_min) {
+      await releaseWaitingTriageRoundsForWorkspace(tx, ctx, next.wait_before_fix_min);
+    }
     return buildTeamAgentView(tx, userId, ws);
   });
 }

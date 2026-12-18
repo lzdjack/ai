@@ -16,6 +16,7 @@ import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
 import { memoryTools } from './ai/memory-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
+import { triageTools } from './ai/triage-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import type { AiTool } from './ai/tools.ts';
 import { startAiWorker } from './ai/worker.ts';
@@ -40,6 +41,7 @@ import {
   pushSettings,
   secondReviewSettings,
   sourceSettings,
+  triageSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 import { dockerProvider } from '@cloudcraft/docker-sandbox';
@@ -133,6 +135,7 @@ if (role === 'sys' || role === 'all')
       everyHours: c.CC_DOMAIN_RECHECK_HOURS,
     },
     routines: routineSettings(c),
+    triage: triageSettings(c),
     onError: (e) => console.error('cc-sys', e),
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
@@ -181,13 +184,14 @@ if (role === 'ai-worker' || role === 'all') {
     attention: routineSettings(c).attention,
     handIn: computer.handIn,
   };
-  // 结果卡上的按钮能调的工具：就是 AI 同事这些（§16.19「按钮」）
+  // 结果卡上的按钮能调的工具：只含个人 AI 同事工具（不含团队同事分诊工具，§16.19「按钮」）
   const aiTools: AiTool[] = [
     ...workTools(workDeps),
     ...taskTools(workDeps),
-    ...routineTools(workDeps, () => aiTools.map((t) => t.name)),
+    ...routineTools(workDeps, () => aiTools.filter((t) => !t.triageOnly).map((t) => t.name)),
     ...memoryTools(workDeps),
     ...computer.tools,
+    ...triageTools({ db, triage: triageSettings(c), leaseSettings: settings }),
   ];
   const worker = await startAiWorker({
     db,

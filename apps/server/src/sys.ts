@@ -24,6 +24,12 @@ import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
 import { runRoutines, type RoutineSettings } from './service/ai-routine-service.ts';
+import {
+  DEFAULT_TRIAGE_SETTINGS,
+  runTriage,
+  type TriageSettings,
+} from './service/triage-service.ts';
+import { aiWaker } from './ai/wake.ts';
 import { runPhonePushes } from './service/device-service.ts';
 import { pushChannels, type PushSettings } from './service/push-channels.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
@@ -78,6 +84,10 @@ export function startSysLoop(
     routines?: RoutineSettings;
     /** how often cc-sys looks for routines due and runs that ended */
     routineIntervalMs?: number;
+    /** 团队同事收单分诊（06 §16.18.5、§16.18.10）：认领 ai_triage / triage_watch / triage_wait_timeout */
+    triage?: TriageSettings;
+    /** how often cc-sys looks for triage work items */
+    triageIntervalMs?: number;
     onError?: (e: unknown) => void;
   },
 ): SysLoop {
@@ -222,6 +232,15 @@ export function startSysLoop(
         );
       }, o.routineIntervalMs ?? 2_000)
     : null;
+  // 团队同事收单分诊（06 §16.18.5、§16.18.10）：每小时上限、等待超时与分诊结束放行
+  let triaging: Promise<unknown> = Promise.resolve();
+  const triageWaker = aiWaker(db);
+  const triageCfg = o.triage ?? DEFAULT_TRIAGE_SETTINGS;
+  const triage = setInterval(() => {
+    triaging = triaging.then(() =>
+      runTriage(db, triageCfg, owner, triageWaker).catch((e: unknown) => o.onError?.(e)),
+    );
+  }, o.triageIntervalMs ?? 2_000);
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -305,6 +324,7 @@ export function startSysLoop(
       if (recheck) clearInterval(recheck);
       if (sync) clearInterval(sync);
       if (routine) clearInterval(routine);
+      clearInterval(triage);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -312,6 +332,7 @@ export function startSysLoop(
       await syncing;
       await rechecking;
       await routining;
+      await triaging;
       await handing;
       await Promise.all(handling);
       await running;

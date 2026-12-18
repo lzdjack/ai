@@ -16,6 +16,7 @@ import {
   releaseTasks,
   ticketAssignees,
   tickets,
+  triageResults,
   users,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -28,6 +29,7 @@ import {
   cancelTicket,
   dropWaitingDelivery,
   releaseFacts,
+  releaseWaitingTriageRound,
   startWaitingOwnerRound,
   ticketSummary,
 } from './ticket-service.ts';
@@ -201,7 +203,21 @@ export function decideSourceRecall(
         sourceRecallKeptAt: new Date(),
         sourceRecallKeptBy: userId,
       } as never);
-      const started = await startWaitingOwnerRound(tx, ctx, t.id);
+      let started = await startWaitingOwnerRound(tx, ctx, t.id);
+      if (!started) {
+        const [activeTriage] = await tx
+          .select({ id: triageResults.id })
+          .from(triageResults)
+          .where(
+            and(
+              eq(triageResults.ticketId, t.id),
+              sql`${triageResults.status} in ('queued', 'running')`,
+              isNull(triageResults.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!activeTriage) started = await releaseWaitingTriageRound(tx, ctx, t.id);
+      }
       if (!started) await publishTicket(tx, ctx, next);
       return;
     }
