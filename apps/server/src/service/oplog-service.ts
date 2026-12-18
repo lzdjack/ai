@@ -52,6 +52,7 @@ import {
   credentialEnvelopes,
   secretItems,
   skillVersions,
+  uiLayouts,
   skills,
   tickets,
   triggers,
@@ -91,6 +92,7 @@ const TABLES: Record<string, TenantTable> = {
   triggers,
   workflow_templates: workflowTemplates,
   skills,
+  ui_layouts: uiLayouts,
   project_skills: projectSkills,
   release_configs: releaseConfigs,
   ai_settings: aiSettings,
@@ -99,6 +101,7 @@ const TABLES: Record<string, TenantTable> = {
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
 const MANAGE: Record<string, string> = {
+  ui_layouts: 'core:layouts:manage',
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
   module_configs: 'core:plugins:manage',
@@ -350,6 +353,7 @@ export function listOperationLogs(
       sql`not (${events.actionKind} = 'update' and coalesce(cardinality(${events.changedFields}), 0) = 0
         and ${events.revertOfEventId} is null and ${events.batchOpId} is null)`,
     ];
+    if (q.entity_type) where.push(eq(events.entityType, q.entity_type));
     if (q.project_id) where.push(eq(events.projectId, q.project_id));
     if (q.client_source) where.push(eq(events.clientSource, q.client_source));
     // counted before the page and the switch narrow it: 「已收起 / 含系统记录 N 条」 is the scope's number

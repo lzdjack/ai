@@ -3350,6 +3350,8 @@
   "org.perm.projects.manage.sub": "环境、发布配置、流程模板",
   "org.perm.projects.view_all": "查看全部项目",
   "org.perm.projects.view_all.sub": "不需要逐个项目授权",
+  "org.perm.layouts.manage": "搭团队界面",
+  "org.perm.layouts.manage.sub": "搭团队看板、工单里的团队区块和 AI 同事小部件，保存和退回历史版本",
   "org.perm.tickets.view": "查看项目与 Bug 单",
   "org.perm.tickets.view.sub": "只能看所属部门和授权项目里的",
   "org.perm.tickets.create": "提单与响应 Bot",

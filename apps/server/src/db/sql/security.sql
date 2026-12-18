@@ -1037,6 +1037,39 @@ drop trigger if exists cc_visible_to_creator on triggers;
 drop trigger if exists cc_audit_probe on triggers;
 create trigger cc_audit_probe after insert or update or delete on triggers for each row execute function cc_audit_probe('workspace_id');
 
+-- ui_layout_drafts (workspace)
+alter table ui_layout_drafts enable row level security;
+alter table ui_layout_drafts force row level security;
+drop policy if exists cc_tenant on ui_layout_drafts;
+create policy cc_tenant on ui_layout_drafts using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ui_layout_drafts;
+drop trigger if exists cc_append_only on ui_layout_drafts;
+drop trigger if exists cc_visible_to_creator on ui_layout_drafts;
+drop trigger if exists cc_audit_probe on ui_layout_drafts;
+
+-- ui_layout_versions (workspace, append-only)
+alter table ui_layout_versions enable row level security;
+alter table ui_layout_versions force row level security;
+drop policy if exists cc_tenant on ui_layout_versions;
+create policy cc_tenant on ui_layout_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ui_layout_versions;
+drop trigger if exists cc_append_only on ui_layout_versions;
+revoke update, delete, truncate on ui_layout_versions from cc_app;
+create trigger cc_append_only before update or delete on ui_layout_versions for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on ui_layout_versions;
+drop trigger if exists cc_audit_probe on ui_layout_versions;
+
+-- ui_layouts (workspace, audit)
+alter table ui_layouts enable row level security;
+alter table ui_layouts force row level security;
+drop policy if exists cc_tenant on ui_layouts;
+create policy cc_tenant on ui_layouts using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ui_layouts;
+drop trigger if exists cc_append_only on ui_layouts;
+drop trigger if exists cc_visible_to_creator on ui_layouts;
+drop trigger if exists cc_audit_probe on ui_layouts;
+create trigger cc_audit_probe after insert or update or delete on ui_layouts for each row execute function cc_audit_probe('workspace_id');
+
 -- user_changes (workspace, definer)
 alter table user_changes enable row level security;
 alter table user_changes force row level security;

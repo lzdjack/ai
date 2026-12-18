@@ -28,6 +28,7 @@ export const CORE_PERMISSIONS = [
   'core:projects:manage',
   /** sees every project of the workspace without a per-project binding */
   'core:projects:view_all',
+  'core:layouts:manage',
   'core:tickets:view',
   'core:tickets:create',
   'core:tickets:review',
@@ -83,6 +84,7 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:projects:create',
       'core:projects:manage',
       'core:projects:view_all',
+      'core:layouts:manage',
       'core:tickets:view',
       'core:tickets:create',
       'core:tickets:cancel',

@@ -7648,6 +7648,15 @@
             }
           },
           {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
             "name": "segment",
             "in": "query",
             "required": false,
