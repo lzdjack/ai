@@ -55,7 +55,7 @@ function strictBodyValidator(
         const uuidFields = checkKey ? ['ws', 'id', 'resultId'] : ['ws', 'id', 'reqId'];
         for (const f of uuidFields) {
           if (typeof rec[f] !== 'string' || !UUID_RE.test(rec[f] as string)) {
-            return { error: new ApiFailure(400, 'common.validation_failed') };
+            return { error: new ApiFailure(400, 'common.invalid_request') };
           }
         }
         if (
@@ -63,7 +63,7 @@ function strictBodyValidator(
           (typeof rec.key !== 'string' ||
             !(TRIAGE_FIELD_KEYS as readonly string[]).includes(rec.key))
         ) {
-          return { error: new ApiFailure(400, 'common.validation_failed') };
+          return { error: new ApiFailure(400, 'common.invalid_request') };
         }
         return { value: data };
       };
@@ -203,7 +203,7 @@ export function triageRoutes(
       },
       validatorCompiler: strictBodyValidator(
         AnswerInfoRequestRequest,
-        'info_request.answer_invalid',
+        'triage.info_request_answer_invalid',
         false,
       ),
     },
