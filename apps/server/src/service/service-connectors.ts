@@ -4,6 +4,9 @@
 // brings the connector's settings and credentials in `_meta["cloudcraft/connection"]`. Only the server
 // calls it; the release executor has its steps on such a connector done here (provider-call).
 import {
+  COMMENT_ERROR_FIELD,
+  COMMENT_ERRORS,
+  CommentFailed,
   CONNECTION_META,
   hasSealed,
   isSealed,
@@ -17,6 +20,7 @@ import {
   isSlot,
   type ArtifactLink,
   type CodeSourceConnector,
+  type CommentErrorCode,
   type ConnectorManifest,
   type ConnectorPlugin,
   type ConnectorType,
@@ -108,6 +112,13 @@ function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>
       const why = r.structuredContent?.[MERGE_REFUSAL_FIELD] as MergeRefusal | undefined;
       if (slot === 'code.merge@1' && why && REFUSALS.includes(why))
         throw new MergeRefused(why, text);
+      const commentErr = r.structuredContent?.[COMMENT_ERROR_FIELD] as CommentErrorCode | undefined;
+      if (
+        slot === 'tickets.comment@1' &&
+        commentErr &&
+        (COMMENT_ERRORS as readonly string[]).includes(commentErr)
+      )
+        throw new CommentFailed(commentErr, text);
       throw new Error(text);
     }
     if (sealAnswer && isSealed(r.structuredContent)) return r.structuredContent as never;
@@ -201,6 +212,15 @@ function ticketSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boo
       ? {
           states: async (config: Obj, credential: Obj, ids: string[]) =>
             (await call('tickets.states@1', { config, credential }, { external_ids: ids })).items,
+        }
+      : {}),
+    ...(has('tickets.comment@1')
+      ? {
+          comment: (
+            config: Obj,
+            credential: Obj,
+            req: { external_id: string; body: string; idempotency_key: string },
+          ) => call('tickets.comment@1', { config, credential }, req),
         }
       : {}),
   };

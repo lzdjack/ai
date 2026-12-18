@@ -6,6 +6,7 @@ import { OCCASION_LIMITS, UI_PARTS, UI_REF_KINDS, UI_TONES, type UiOccasion } fr
 const WHAT: Record<string, string> = {
   card: 'the root; its children are the blocks, top to bottom',
   suggestion: 'the root of a triage suggestion card; its children are the blocks, top to bottom',
+  form: 'the root of a form card; its children are the blocks, top to bottom',
   stats: 'a row of 2 to 4 numbers, each with a short label',
   text: 'a short paragraph, plain text',
   list: 'up to 8 rows (at most 3 in suggestion) with title, optional sub line, optional ref to open',
@@ -16,6 +17,9 @@ const WHAT: Record<string, string> = {
   field:
     'one triage field suggestion (current -> value, reason, optional quote, confidence, optional rule_id); actions are rendered by the workbench, never AI buttons',
   missing: 'missing ticket info keys and optional request_id',
+  input: 'a single-line or multi-line plain-text input field (<=500 chars)',
+  select: 'a dropdown whose options are provided by the system, with optional free-text "other"',
+  checkbox: 'a boolean yes/no toggle',
 };
 
 type Schema = TSchema & {
@@ -53,11 +57,13 @@ export function describeParts(occasion: UiOccasion): string {
   const perKindNote = Object.entries(limits.perKind)
     .map(([k, n]) => `${n} ${k}`)
     .join(', ');
-  const rules = `Rules: ${limits.minBlocks}-${limits.maxBlocks} blocks; at most ${limits.sameKind} of a kind${perKindNote ? ` (${perKindNote})` : ''}${limits.maxListItems ? `; list at most ${limits.maxListItems} items` : ''}; under ${limits.maxBytes} bytes; tone is one of ${UI_TONES.join(', ')}; ref is ${UI_REF_KINDS.map((k) => `${k}:<id>`).join(', ')} (tickets as ticket:M-12).`;
+  const rules = `Rules: ${limits.minBlocks}-${limits.maxBlocks} blocks; at most ${limits.sameKind} of a kind${perKindNote ? ` (${perKindNote})` : ''}${limits.maxListItems ? `; list at most ${limits.maxListItems} items` : ''}${limits.maxFormFields ? `; at most ${limits.maxFormFields} form fields total` : ''}; under ${limits.maxBytes} bytes; tone is one of ${UI_TONES.join(', ')}; ref is ${UI_REF_KINDS.map((k) => `${k}:<id>`).join(', ')} (tickets as ticket:M-12).`;
   const example =
     occasion === 'suggestion'
       ? 'Example: {"root":"s","elements":{"s":{"type":"suggestion","props":{"title":"Triage"},"children":["t","f1","m"]},"t":{"type":"text","props":{"text":"Filter state resets after reload."}},"f1":{"type":"field","props":{"key":"severity","label":"Severity","current":"P2","value":"P1","reason":"Blocks primary list view","confidence":"high","source":"<call id>"}},"m":{"type":"missing","props":{"keys":["repro_steps","environment"]}}}}'
-      : 'Example: {"root":"c","elements":{"c":{"type":"card","props":{"title":"Morning"},"children":["s","t"]},"s":{"type":"stats","props":{"items":[{"label":"New","value":3,"source":"<call id>"},{"label":"To review","value":1,"tone":"blue","source":"<call id>"}]}},"t":{"type":"text","props":{"text":"M-12 waits for your review first."}}}}';
+      : occasion === 'form'
+        ? 'Example: {"root":"f","elements":{"f":{"type":"form","props":{"title":"More info"},"children":["i1","s1"]},"i1":{"type":"input","props":{"name":"repro_steps","label":"Steps to reproduce","multiline":true,"max_length":500}},"s1":{"type":"select","props":{"name":"account","label":"Account","options":[{"value":"admin","label":"Admin"}],"allow_other":true}}}}'
+        : 'Example: {"root":"c","elements":{"c":{"type":"card","props":{"title":"Morning"},"children":["s","t"]},"s":{"type":"stats","props":{"items":[{"label":"New","value":3,"source":"<call id>"},{"label":"To review","value":1,"tone":"blue","source":"<call id>"}]}},"t":{"type":"text","props":{"text":"M-12 waits for your review first."}}}}';
   return [
     `The card is JSON: {"root": "<id>", "elements": {"<id>": {"type", "props", "children"?}}}. Only the root (type "${occasion}") has children.`,
     'Parts:',

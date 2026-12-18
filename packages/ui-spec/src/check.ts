@@ -2,6 +2,7 @@
 // 照着改了重交；引用了主人看不到的东西不报错，由调用方查完可见性后用 dropRefs 去掉那几条。
 import { Value } from 'typebox/value';
 import {
+  FORM_FIELD_TYPES,
   OCCASION_LIMITS,
   UI_PARTS,
   UiSpec,
@@ -56,6 +57,8 @@ export function checkSpec(raw: unknown, input: UiCheckInput): UiCheckResult {
       fail(`element "${id}" is not a child of the root; remove it or list it in children`);
   const count = new Map<string, number>();
   const fieldKeys = new Set<string>();
+  const formFieldNames = new Set<string>();
+  let formFieldCount = 0;
   blocks.forEach((id, i) => {
     const el = spec.elements[id];
     if (!el) return fail(`children lists "${id}", which is not in elements`);
@@ -74,12 +77,16 @@ export function checkSpec(raw: unknown, input: UiCheckInput): UiCheckResult {
       return;
     }
     count.set(el.type, (count.get(el.type) ?? 0) + 1);
+    if ((FORM_FIELD_TYPES as readonly string[]).includes(el.type)) formFieldCount += 1;
     if (el.type === 'link' && i !== blocks.length - 1) fail(`${at}: a link goes last`);
-    checkBlock(el, at, input, limits, fieldKeys, fail);
+    checkBlock(el, at, input, limits, fieldKeys, formFieldNames, fail);
   });
   for (const [type, n] of count) {
     const max = limits.perKind[type as UiPart] ?? limits.sameKind;
     if (n > max) fail(`at most ${max} ${type} block${max > 1 ? 's' : ''}, got ${n}`);
+  }
+  if (limits.maxFormFields !== undefined && formFieldCount > limits.maxFormFields) {
+    fail(`at most ${limits.maxFormFields} form fields, got ${formFieldCount}`);
   }
   const bytes = new TextEncoder().encode(JSON.stringify(spec)).length;
   if (bytes > limits.maxBytes)
@@ -97,6 +104,7 @@ function checkBlock(
   input: UiCheckInput,
   limits: OccasionLimits,
   fieldKeys: Set<string>,
+  formFieldNames: Set<string>,
   fail: Fail,
 ) {
   const p = el.props as Record<string, unknown>;
@@ -144,6 +152,26 @@ function checkBlock(
     case 'missing': {
       const keys = p.keys as string[];
       if (new Set(keys).size !== keys.length) fail(`${at}.props.keys: duplicate missing key`);
+      break;
+    }
+    case 'input':
+    case 'checkbox': {
+      const name = p.name as string;
+      if (formFieldNames.has(name)) fail(`${at}.props.name: duplicate form field "${name}"`);
+      formFieldNames.add(name);
+      break;
+    }
+    case 'select': {
+      const name = p.name as string;
+      if (formFieldNames.has(name)) fail(`${at}.props.name: duplicate form field "${name}"`);
+      formFieldNames.add(name);
+      const opts = p.options as { value: string; label: string }[];
+      const seenVal = new Set<string>();
+      opts.forEach((o, i) => {
+        if (seenVal.has(o.value))
+          fail(`${at}.props.options.${i}.value: duplicate option "${o.value}"`);
+        seenVal.add(o.value);
+      });
       break;
     }
     case 'table': {
@@ -203,7 +231,7 @@ export function plain(s: string): string {
     .trim();
 }
 
-const RAW_ID_KEYS = new Set(['href', 'source', 'rule_id', 'request_id', 'key']);
+const RAW_ID_KEYS = new Set(['href', 'source', 'rule_id', 'request_id', 'key', 'name']);
 
 function clean(x: unknown, key?: string): unknown {
   if (typeof x === 'string')

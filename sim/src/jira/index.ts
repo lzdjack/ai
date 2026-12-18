@@ -263,6 +263,33 @@ export class JiraSim {
     this.store.save();
   }
 
+  addComment(issue: JiraIssue, body: string, author: string) {
+    const text = body.trim();
+    if (!text) throw new HttpError(400, ['Comment body can not be empty!']);
+    if (text.length > 20_000) throw new HttpError(400, ['Comment body is too long']);
+    const at = now();
+    const c = { id: this.id(), author, body: text, created: at };
+    issue.comments.push(c);
+    issue.updated = at;
+    this.store.save();
+    return c;
+  }
+
+  private commentJson(
+    issue: JiraIssue,
+    c: { id: string; author: string; body: string; created: string },
+    base: string,
+  ) {
+    return {
+      id: c.id,
+      self: `${base}/rest/api/2/issue/${issue.id}/comment/${c.id}`,
+      author: this.person(c.author),
+      body: c.body,
+      created: c.created,
+      updated: c.created,
+    };
+  }
+
   private search(q: Record<string, string | undefined>, base: string) {
     let tree;
     try {
@@ -373,6 +400,31 @@ export class JiraSim {
         return reply.code(204).send();
       }),
     );
+    app.get(
+      '/rest/api/2/issue/:id/comment',
+      handle((req) => {
+        this.auth(req);
+        const i = this.find(req.params.id!);
+        const b = base(req);
+        return {
+          startAt: 0,
+          maxResults: i.comments.length,
+          total: i.comments.length,
+          comments: i.comments.map((c) => this.commentJson(i, c, b)),
+        };
+      }),
+    );
+    app.post(
+      '/rest/api/2/issue/:id/comment',
+      handle((req, reply) => {
+        const user = this.auth(req);
+        const i = this.find(req.params.id!);
+        const body = (req.body as { body?: unknown })?.body;
+        if (typeof body !== 'string') throw new HttpError(400, ['Comment body can not be empty!']);
+        const c = this.addComment(i, body, user.key);
+        return reply.code(201).send(this.commentJson(i, c, base(req)));
+      }),
+    );
 
     // 控制台（07 §5.3）：建单、改状态、改字段、加用户
     app.get('/__sim/jira', async () => ({
@@ -393,6 +445,22 @@ export class JiraSim {
         const i = this.find(req.params.key!);
         this.transition(i, String((req.body as { status?: string })?.status ?? ''));
         return this.issueJson(i, base(req), true);
+      }),
+    );
+    // 控制台模拟评论（如提单人回复补充信息）
+    app.post(
+      '/__sim/jira/issues/:key/comments',
+      handle((req, reply) => {
+        const i = this.find(req.params.key!);
+        const b = (req.body ?? {}) as { author?: unknown; body?: unknown };
+        if (typeof b.body !== 'string')
+          throw new HttpError(400, ['Comment body can not be empty!']);
+        const author =
+          typeof b.author === 'string' && b.author.trim()
+            ? b.author.trim()
+            : (i.reporter ?? 'wang.mou');
+        const c = this.addComment(i, b.body, author);
+        return reply.code(201).send(this.commentJson(i, c, base(req)));
       }),
     );
     // 撤回：报告人把单删掉，之后按 id / key 都查不到（404）

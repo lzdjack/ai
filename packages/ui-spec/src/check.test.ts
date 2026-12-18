@@ -275,4 +275,108 @@ describe('界面 JSON 的通用校验', () => {
     };
     expect(checkSpec(withButton, suggestionInput).ok).toBe(false);
   });
+
+  it('form 场合：校验 input、select、checkbox、字段上限 6 个与防重复', () => {
+    const formInput = {
+      occasion: 'form' as const,
+      calls: new Map() as UiCalls,
+      tools: new Set<string>(),
+    };
+    const valid = {
+      root: 'f',
+      elements: {
+        f: {
+          type: 'form',
+          props: { title: '补充信息', submit_label: '提交', skip_label: '先跳过' },
+          children: ['intro', 'f_steps', 'f_acc', 'f_chk'],
+        },
+        intro: { type: 'text', props: { text: '请补充 <b>2 项</b> 信息' } },
+        f_steps: {
+          type: 'input',
+          props: {
+            name: 'repro_steps',
+            label: '能说一下复现步骤吗？',
+            multiline: true,
+            max_length: 500,
+          },
+        },
+        f_acc: {
+          type: 'select',
+          props: {
+            name: 'account',
+            label: '用的是哪个账号？',
+            options: [
+              { value: 'test_admin', label: '测试管理员 (test_admin)' },
+              { value: 'test_user', label: '普通测试号 (test_user)' },
+            ],
+            allow_other: true,
+            other_placeholder: '别的，写上',
+          },
+        },
+        f_chk: {
+          type: 'checkbox',
+          props: { name: 'can_repro', label: '每次必现', default: false },
+        },
+      },
+    };
+    const ok = checkSpec(valid, formInput);
+    if (!ok.ok) throw new Error(ok.errors.join('\n'));
+    expect(ok.spec.elements.intro!.props.text).toBe('请补充 2 项 信息');
+    expect(ok.spec.elements.f_steps!.props.name).toBe('repro_steps');
+
+    const desc = describeParts('form');
+    expect(desc).toContain('- input:');
+    expect(desc).toContain('- select:');
+    expect(desc).toContain('- checkbox:');
+    expect(desc).toContain('at most 6 form fields total');
+
+    // 超过 6 个表单字段、重复 name、重复 select 选项、max_length > 500 全部拒收
+    const over = {
+      root: 'f',
+      elements: {
+        f: {
+          type: 'form',
+          props: {},
+          children: ['a', 'b', 'c', 'd', 'e', 'g', 'h'],
+        },
+        a: { type: 'input', props: { name: 'k1', label: '1' } },
+        b: { type: 'input', props: { name: 'k2', label: '2' } },
+        c: { type: 'input', props: { name: 'k3', label: '3' } },
+        d: { type: 'input', props: { name: 'k4', label: '4' } },
+        e: { type: 'checkbox', props: { name: 'k5', label: '5' } },
+        g: { type: 'checkbox', props: { name: 'k6', label: '6' } },
+        h: {
+          type: 'select',
+          props: {
+            name: 'k6',
+            label: '7',
+            options: [
+              { value: 'x', label: 'A' },
+              { value: 'x', label: 'B' },
+            ],
+          },
+        },
+      },
+    };
+    const bad = checkSpec(over, formInput);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.errors).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('duplicate form field "k6"'),
+          expect.stringContaining('duplicate option "x"'),
+          expect.stringContaining('at most 6 form fields, got 7'),
+        ]),
+      );
+    }
+
+    const tooLong = {
+      root: 'f',
+      elements: {
+        f: { type: 'form', props: {}, children: ['i1'] },
+        i1: { type: 'input', props: { name: 'repro_steps', label: '步骤', max_length: 501 } },
+      },
+    };
+    expect(checkSpec(tooLong, formInput).ok).toBe(false);
+  });
 });

@@ -168,20 +168,77 @@ export const SUGGESTION_PARTS = {
   }),
 } as const;
 
-export type UiPart = keyof typeof CARD_PARTS | keyof typeof SUGGESTION_PARTS;
+export const FORM_FIELD_NAME_PATTERN = '^[a-z][a-z0-9_]{0,39}$';
+const FormFieldName = Type.String({ pattern: FORM_FIELD_NAME_PATTERN });
+
+/** form 场合的零件（AC9c，06 §16.18.8、§16.19）：card 全部 + input、select、checkbox；表单字段合计 ≤6 */
+export const FORM_PARTS = {
+  form: props({
+    title: Type.Optional(Label(40)),
+    submit_label: Type.Optional(Label(20)),
+    skip_label: Type.Optional(Label(20)),
+  }),
+  stats: CARD_PARTS.stats,
+  text: CARD_PARTS.text,
+  list: CARD_PARTS.list,
+  table: CARD_PARTS.table,
+  progress: CARD_PARTS.progress,
+  link: CARD_PARTS.link,
+  button: CARD_PARTS.button,
+  input: props({
+    name: FormFieldName,
+    label: Label(60),
+    placeholder: Type.Optional(Type.String({ maxLength: 100 })),
+    multiline: Type.Optional(Type.Boolean()),
+    max_length: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+    required: Type.Optional(Type.Boolean()),
+    default: Type.Optional(Type.String({ maxLength: 500 })),
+  }),
+  select: props({
+    name: FormFieldName,
+    label: Label(60),
+    options: Type.Array(
+      Type.Object(
+        {
+          value: Type.String({ minLength: 1, maxLength: 120 }),
+          label: Label(60),
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 30 },
+    ),
+    allow_other: Type.Optional(Type.Boolean()),
+    other_placeholder: Type.Optional(Type.String({ maxLength: 60 })),
+    required: Type.Optional(Type.Boolean()),
+    default: Type.Optional(Type.String({ maxLength: 120 })),
+  }),
+  checkbox: props({
+    name: FormFieldName,
+    label: Label(60),
+    default: Type.Optional(Type.Boolean()),
+  }),
+} as const;
+
+export const FORM_FIELD_TYPES = ['input', 'select', 'checkbox'] as const;
+
+export type UiPart =
+  keyof typeof CARD_PARTS | keyof typeof SUGGESTION_PARTS | keyof typeof FORM_PARTS;
 export type UiProps<T extends UiPart> = T extends keyof typeof CARD_PARTS
   ? Static<(typeof CARD_PARTS)[T]>
   : T extends keyof typeof SUGGESTION_PARTS
     ? Static<(typeof SUGGESTION_PARTS)[T]>
-    : never;
+    : T extends keyof typeof FORM_PARTS
+      ? Static<(typeof FORM_PARTS)[T]>
+      : never;
 
-/** 场合：card（AC7b）、suggestion（AC9b）；form 随 AC9c，layout 随 AC10 */
-export const UI_OCCASIONS = ['card', 'suggestion'] as const;
+/** 场合：card（AC7b）、suggestion（AC9b）、form（AC9c）；layout 随 AC10 */
+export const UI_OCCASIONS = ['card', 'suggestion', 'form'] as const;
 export type UiOccasion = (typeof UI_OCCASIONS)[number];
 
 export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = {
   card: CARD_PARTS,
   suggestion: SUGGESTION_PARTS,
+  form: FORM_PARTS,
 };
 
 export interface OccasionLimits {
@@ -190,6 +247,8 @@ export interface OccasionLimits {
   perKind: Partial<Record<UiPart, number>>;
   sameKind: number;
   maxListItems?: number;
+  /** form 场合：input / select / checkbox 合计最多几个 */
+  maxFormFields?: number;
   maxBytes: number;
 }
 
@@ -214,9 +273,20 @@ export const SUGGESTION_LIMITS: OccasionLimits = {
   maxBytes: 6144,
 };
 
+/** form 场合组合限制（06 §16.19）：表单字段（input/select/checkbox）合计 ≤6，整张 ≤6 KB */
+export const FORM_LIMITS: OccasionLimits = {
+  minBlocks: 1,
+  maxBlocks: 8,
+  perKind: { stats: 1, text: 2, input: 6, select: 6, checkbox: 6 },
+  sameKind: 2,
+  maxFormFields: 6,
+  maxBytes: 6144,
+};
+
 export const OCCASION_LIMITS: Record<UiOccasion, OccasionLimits> = {
   card: CARD_LIMITS,
   suggestion: SUGGESTION_LIMITS,
+  form: FORM_LIMITS,
 };
 
 export const UiElement = Type.Object(

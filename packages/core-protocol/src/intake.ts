@@ -3,6 +3,7 @@
 // project matching, people and ticket creation are the core's, the same for every platform.
 import { Type, type Static, type TSchema } from 'typebox';
 import type {
+  CommentErrorCode,
   IntakeCondition,
   IntakeItem,
   RemoteProject,
@@ -19,6 +20,15 @@ export type {
 } from '@cloudcraft/slot-contract';
 export { TRIGGER_WIDGET } from '@cloudcraft/slot-contract';
 import type { ConnectorManifest, VerifyResult } from './connectors.ts';
+
+/** Why posting a comment on a source report failed (06 §16.18.8). */
+export class CommentFailed extends Error {
+  readonly code: CommentErrorCode;
+  constructor(code: CommentErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /**
  * A ticket-source plugin (06 §4.1). The core calls it from cc-sys with the shared read-only
@@ -58,6 +68,15 @@ export interface TicketSourceConnector {
     credential: Record<string, unknown>,
     externalIds: string[],
   ): Promise<SourceState[]>;
+  /**
+   * Posts one plain-text comment on a source report (optional, 06 §16.18.8). Without it, info
+   * requests for tickets from this connector are marked `unsupported`.
+   */
+  comment?(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    req: { external_id: string; body: string; idempotency_key: string },
+  ): Promise<{ comment_id: string; url?: string }>;
 }
 
 // ---------- API ----------

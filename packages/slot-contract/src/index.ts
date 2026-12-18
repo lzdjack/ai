@@ -17,7 +17,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '2.1.0';
+export const CONTRACT_VERSION = '2.2.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -27,6 +27,8 @@ export const CONNECTOR_META = 'cloudcraft/connector';
 export const CONNECTION_META = 'cloudcraft/connection';
 /** On a refused merge's structuredContent: why (MergeRefusal). */
 export const MERGE_REFUSAL_FIELD = 'merge_refusal';
+/** On a refused tickets.comment@1 structuredContent: why (CommentErrorCode). */
+export const COMMENT_ERROR_FIELD = 'comment_error';
 /** How the connector drawer renders a trigger field: see TriggerWidget. */
 export const TRIGGER_WIDGET = 'x-cc-widget';
 /**
@@ -107,6 +109,10 @@ export const MERGE_REFUSALS = [
 /** Why a merge was refused: the step fails with this reason and a person decides. */
 export type MergeRefusal = (typeof MERGE_REFUSALS)[number];
 
+/** Why posting a comment on a source report failed (06 §16.18.8). */
+export const COMMENT_ERRORS = ['not_found', 'forbidden', 'rate_limited', 'unavailable'] as const;
+export type CommentErrorCode = (typeof COMMENT_ERRORS)[number];
+
 /** Someone on the source platform, by the platform's own user id. */
 export const ExternalPerson = Type.Object({ external_id: Type.String(), display: Type.String() });
 export type ExternalPerson = Static<typeof ExternalPerson>;
@@ -118,7 +124,15 @@ export const IntakeSnapshot = Type.Object({
   environment: Nullable(Type.String()),
   affected_version: Nullable(Type.String()),
   comments: Type.Array(
-    Type.Object({ author: Type.String(), body: Type.String(), at: Type.String() }),
+    Type.Object({
+      author: Type.String(),
+      body: Type.String(),
+      at: Type.String(),
+      /** optional platform comment id (since 2.2.0), used to tell bot comments apart from replies */
+      id: Type.Optional(Type.String()),
+      /** optional platform author id (since 2.2.0), used to ignore the connector's own comments */
+      author_id: Type.Optional(Type.String()),
+    }),
   ),
   attachments: Type.Array(
     Type.Object({ name: Type.String(), url: Type.String(), size: Nullable(Type.Number()) }),
@@ -309,6 +323,18 @@ export const SLOT_SCHEMAS = {
   'tickets.states@1': [
     Type.Object({ external_ids: Type.Array(Type.String()) }),
     Type.Object({ items: Type.Array(SourceState) }),
+  ],
+  /** posts one plain-text comment on a source report (optional, since 2.2.0, 06 §16.18.8) */
+  'tickets.comment@1': [
+    Type.Object({
+      external_id: Type.String({ minLength: 1, maxLength: 200 }),
+      body: Type.String({ minLength: 1, maxLength: 2000 }),
+      idempotency_key: Type.String({ minLength: 1, maxLength: 120 }),
+    }),
+    Type.Object({
+      comment_id: Type.String({ minLength: 1 }),
+      url: Type.Optional(Type.String()),
+    }),
   ],
 
   // release: the connection carries the acting person's account and the target
