@@ -69,6 +69,7 @@ import {
   createCollectedTicket,
   notifyNewTicket,
   snapshotHash,
+  startWaitingOwnerRound,
   startWaitingRounds,
   ticketNo,
   ticketSummary,
@@ -1084,7 +1085,9 @@ async function settle(
     resolution,
     resolvedBy: ctx.actorUserId,
   } as never);
-  await publishTicket(tx, ctx, t!);
+  // 若该单第 1 轮在 waiting_owner 排队，补上修复人后马上开修（06 §16.18.9）
+  const started = await startWaitingOwnerRound(tx, ctx, issue.ticketId);
+  if (!started) await publishTicket(tx, ctx, t!);
 }
 
 async function issueRows(
@@ -1146,7 +1149,8 @@ export function resolveIdentityIssue(
         external_display: issue.externalDisplay ?? issue.externalId,
       });
     } else if (req.action === 'temp_override') {
-      await need(tx, userId, 'core:tickets:create');
+      if (!grants(await permissionsOf(tx, userId, issue.projectId), 'core:tickets:assign'))
+        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:assign' });
       const [member] = await tx
         .select()
         .from(workspaceMembers)

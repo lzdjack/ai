@@ -25,6 +25,8 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'evidence_keep_days',
     'evidence_keep_from',
     'evidence_purge_hour',
+    'no_owner_policy',
+    'fallback_owner_user_id',
   ],
   // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared
   module_configs: ['config_json'],
