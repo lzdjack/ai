@@ -1363,17 +1363,17 @@ begin
 end $$;
 
 -- 团队执行器上的电脑（AC8c）：按每台团队执行器自己的容量和空位挑（首次开挑在线、空位最多且修单最闲的那台，
--- 记进 provider_ref 之后一直固定在那台；那台离线就等、不换机器重建）。内存过 80% 时暂不开新电脑，修单槽位优先。
+-- 记进 runner_id 之后一直固定在那台；那台离线就等、不换机器重建）。内存过 80% 时暂不开新电脑，修单槽位优先。
 drop function if exists sys_runner_computer_take_slot(text);
 create or replace function sys_runner_computer_take_slot(p_kind text)
 returns table (
   workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid,
-  isolation_level text, provider_ref text, had_ref boolean
+  isolation_level text, runner_id uuid, provider_ref text, had_ref boolean
 )
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_env uuid;
-  v_old_ref text;
+  v_old_runner uuid;
   v_runner uuid;
   v_iso text;
 begin
@@ -1382,8 +1382,8 @@ begin
   where e.provider = 'runner' and e.kind = p_kind and e.state = 'queued'
     and e.last_active_at < now() - interval '30 seconds';
 
-  select q.id, q.provider_ref, pick.id, pick.iso
-  into v_env, v_old_ref, v_runner, v_iso
+  select q.id, q.runner_id, pick.id, pick.iso
+  into v_env, v_old_runner, v_runner, v_iso
   from ai_environments q
   cross join lateral (
     select r.id,
@@ -1394,7 +1394,7 @@ begin
                 where a.workspace_id = r.workspace_id and a.provider = 'runner'
                   and a.kind = p_kind and a.deleted_at is null
                   and a.state in ('starting', 'online', 'offline')
-                  and a.provider_ref like r.id::text || ':%')) as free_slots,
+                  and a.runner_id = r.id)) as free_slots,
            (select count(*)::int from work_items w
             where w.workspace_id = r.workspace_id and w.status = 'leased'
               and w.lease_expires_at > now()
@@ -1409,7 +1409,7 @@ begin
       and 'computer' = any(r.runner_roles)
       and r.host->'computers'->>'isolation' is not null
       and coalesce((r.host->>'memory_used')::double precision, 0) < 0.80
-      and (q.provider_ref is null or split_part(q.provider_ref, ':', 1) = r.id::text)
+      and (q.runner_id is null or q.runner_id = r.id)
     order by free_slots desc, running_steps asc, r.priority desc, r.id asc
     limit 1
   ) pick
@@ -1429,21 +1429,22 @@ begin
     state = 'starting',
     queued_at = null,
     device_key_fpr = null,
-    provider_ref = coalesce(e.provider_ref, v_runner::text || ':cc-env-' || e.id::text),
+    runner_id = coalesce(e.runner_id, v_runner),
+    provider_ref = coalesce(e.provider_ref, 'cc-env-' || e.id::text),
     isolation_level = v_iso,
     updated_at = now()
   where e.id = v_env
   returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level,
-    e.provider_ref, (v_old_ref is not null);
+    e.runner_id, e.provider_ref, (v_old_runner is not null);
 end $$;
 
 -- 醒着、没人占着、空闲过了时长的：该休眠了。任务工作区的任务已经结束（交了、取消了）的不等：它的会话不会再干活，
 -- 占着的槽位马上让给排队的任务（盲写验收检查交了，改代码的任务紧接着就要电脑）；任务重新开始时再叫醒，磁盘还在
 drop function if exists sys_computers_idle(text, int);
 create or replace function sys_computers_idle(p_kind text, p_idle_seconds int)
-returns table (env_id uuid, provider text, provider_ref text)
+returns table (env_id uuid, provider text, runner_id uuid, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.id, e.provider, e.provider_ref from ai_environments e
+  select e.id, e.provider, e.runner_id, e.provider_ref from ai_environments e
   where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline')
     and (
@@ -1466,9 +1467,10 @@ $$;
 drop function if exists sys_computers_lost(int);
 create or replace function sys_computers_lost(p_seconds int)
 returns table (workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid, isolation_level text,
-  provider text, provider_ref text)
+  provider text, runner_id uuid, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level, e.provider, e.provider_ref
+  select e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level, e.provider, e.runner_id,
+    e.provider_ref
   from ai_environments e
   where e.provider <> 'local-host' and e.deleted_at is null and e.state in ('starting', 'offline')
     and e.updated_at < now() - make_interval(secs => p_seconds)
@@ -1480,7 +1482,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
       e.provider <> 'runner'
       or (e.provider_ref is not null and exists (
         select 1 from runners r
-        where r.id::text = split_part(e.provider_ref, ':', 1)
+        where r.id = e.runner_id
           and r.workspace_id = e.workspace_id and r.deleted_at is null
           and r.status = 'online' and r.last_heartbeat_at > now() - interval '1 minute'
           and not r.drain_mode and 'computer' = any(r.runner_roles)
@@ -1522,9 +1524,9 @@ $$;
 -- 移除了、提供方那边的容器和磁盘还在的：删掉。团队执行器离线时先等它回来再删卷；执行器已解绑的直接标 runner_gone
 drop function if exists sys_computers_to_destroy();
 create or replace function sys_computers_to_destroy()
-returns table (env_id uuid, provider text, provider_ref text, runner_gone boolean)
+returns table (env_id uuid, provider text, runner_id uuid, provider_ref text, runner_gone boolean)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.id, e.provider, e.provider_ref,
+  select e.id, e.provider, e.runner_id, e.provider_ref,
          case when e.provider <> 'runner' then false
               else (r.id is null or r.deleted_at is not null or r.status = 'revoked')
          end as runner_gone
@@ -1532,7 +1534,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   left join runners r
     on e.provider = 'runner'
    and r.workspace_id = e.workspace_id
-   and r.id::text = split_part(e.provider_ref, ':', 1)
+   and r.id = e.runner_id
   where e.provider <> 'local-host' and e.state = 'removed' and e.provider_ref is not null
     and (
       e.provider <> 'runner'
@@ -1553,6 +1555,7 @@ begin
   update ai_environments e set
     state = coalesce(p_state, e.state),
     provider_ref = case when p_clear_ref then null else coalesce(p_ref, e.provider_ref) end,
+    runner_id = case when p_clear_ref then null else e.runner_id end,
     isolation_level = coalesce(p_isolation, e.isolation_level),
     device_key_fpr = case when p_forget_key then null else e.device_key_fpr end,
     queued_at = case when coalesce(p_state, e.state) = 'queued' then coalesce(e.queued_at, now()) end,
@@ -1575,6 +1578,7 @@ begin
     update ai_environments e set
       state = 'removed',
       provider_ref = null,
+      runner_id = null,
       device_key_fpr = null,
       queued_at = null,
       updated_at = now(),
@@ -1583,7 +1587,7 @@ begin
       and e.provider = 'runner'
       and e.deleted_at is null
       and e.state <> 'removed'
-      and e.provider_ref like p_runner::text || ':%'
+      and e.runner_id = p_runner
     returning e.id
   loop
     n := n + 1;
@@ -1603,7 +1607,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
       and e.provider = 'runner'
       and e.state <> 'removed'
       and e.deleted_at is null
-      and e.provider_ref like p_runner::text || ':%'
+      and e.runner_id = p_runner
   )
 $$;
 
@@ -1611,7 +1615,7 @@ $$;
 create or replace function sys_runner_computer_counts(p_workspace uuid)
 returns table (runner_id uuid, personal int, task int)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select split_part(e.provider_ref, ':', 1)::uuid as runner_id,
+  select e.runner_id,
          count(*) filter (where e.kind = 'personal')::int as personal,
          count(*) filter (where e.kind = 'task')::int as task
   from ai_environments e
@@ -1619,7 +1623,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and e.provider = 'runner'
     and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline')
-    and e.provider_ref is not null
+    and e.runner_id is not null
   group by 1
 $$;
 

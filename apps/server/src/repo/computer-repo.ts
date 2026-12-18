@@ -132,6 +132,7 @@ export async function serverComputer(
     set provider = excluded.provider,
         isolation_level = excluded.isolation_level,
         provider_ref = null,
+        runner_id = null,
         state = 'suspended',
         updated_at = now(),
         rev = ai_environments.rev + 1

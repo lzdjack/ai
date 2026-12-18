@@ -13,7 +13,7 @@ import type { EgressCa } from './egress-tls.ts';
 import type { EnvProvider, EnvSpec, ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
-import { parseRunnerRef, type RunnerEnvProvider } from './runner-provider.ts';
+import type { RunnerEnvProvider } from './runner-provider.ts';
 
 export interface EnvControllerSettings {
   /** 电脑里的执行器从哪连网关（中继能连到的地址） */
@@ -62,10 +62,12 @@ interface Waiting {
   owner_user_id: string;
   isolation_level: string;
   provider?: string;
+  runner_id?: string | null;
   provider_ref?: string | null;
 }
 
 interface RunnerWaiting extends Waiting {
+  runner_id: string;
   provider_ref: string;
   had_ref: boolean;
 }
@@ -154,14 +156,9 @@ export function startEnvController(o: {
     }
   }
 
-  /** 在团队执行器上起一台电脑（AC8c）；首次起失败时清掉未建盘的 provider_ref，已建过盘的保留绑定 */
+  /** 在团队执行器上起一台电脑（AC8c）；首次起失败时清掉未建盘的绑定，已建过盘的保留 */
   async function startRunner(w: RunnerWaiting, kind: ServerComputerKind) {
     if (!runners) return;
-    const parsed = parseRunnerRef(w.provider_ref);
-    if (!parsed) {
-      await mark(w.env_id, 'suspended', null, !w.had_ref, true).catch(() => undefined);
-      return;
-    }
     try {
       const code = serverComputerCode(o.masterKey, {
         workspaceId: w.workspace_id,
@@ -170,7 +167,7 @@ export function startEnvController(o: {
       });
       const eg = await egressFor(w, kind);
       const res = await runners.ensureOn(
-        parsed.runnerId,
+        w.runner_id,
         w.env_id,
         { kind, ...s.spec[kind] },
         { code, life: crypto.randomUUID(), egress: eg },
@@ -182,10 +179,17 @@ export function startEnvController(o: {
     }
   }
 
-  async function suspendOne(prov: string, ref: string | null) {
+  async function suspendOne(r: {
+    provider?: string;
+    runner_id?: string | null;
+    provider_ref?: string | null;
+  }) {
+    const ref = r.provider_ref;
     if (!ref) return;
-    if (prov === 'runner') await runners?.suspend(ref).catch((e: unknown) => o.onError?.(e));
-    else await provider?.suspend(ref).catch((e: unknown) => o.onError?.(e));
+    if (r.provider === 'runner') {
+      if (r.runner_id)
+        await runners?.suspend(r.runner_id, ref).catch((e: unknown) => o.onError?.(e));
+    } else await provider?.suspend(ref).catch((e: unknown) => o.onError?.(e));
   }
 
   async function sweep() {
@@ -199,6 +203,7 @@ export function startEnvController(o: {
     for (const r of await q<{
       env_id: string;
       provider: string;
+      runner_id: string | null;
       provider_ref: string;
       runner_gone: boolean;
     }>('select * from sys_computers_to_destroy()')) {
@@ -208,8 +213,8 @@ export function startEnvController(o: {
       }
       try {
         if (r.provider === 'runner') {
-          if (!runners) continue;
-          await runners.destroy(r.provider_ref);
+          if (!runners || !r.runner_id) continue;
+          await runners.destroy(r.runner_id, r.provider_ref);
         } else {
           if (!provider) continue;
           await provider.destroy(r.provider_ref);
@@ -244,25 +249,30 @@ export function startEnvController(o: {
       }
     // 没人占着、空闲过了时长的休眠：删掉容器、留下磁盘
     for (const kind of ['personal', 'task', 'scratch'] as const)
-      for (const r of await q<{ env_id: string; provider: string; provider_ref: string | null }>(
-        'select * from sys_computers_idle($1, $2)',
-        [kind, Math.round(s.idleMs[kind] / 1000)],
-      )) {
+      for (const r of await q<{
+        env_id: string;
+        provider: string;
+        runner_id: string | null;
+        provider_ref: string | null;
+      }>('select * from sys_computers_idle($1, $2)', [kind, Math.round(s.idleMs[kind] / 1000)])) {
         await mark(r.env_id, 'suspended', null, false, true);
-        await suspendOne(r.provider, r.provider_ref);
+        await suspendOne(r);
       }
     // 有人占着、执行器却一直没连上：重新起
     for (const r of await q<Waiting>('select * from sys_computers_lost($1)', [
       Math.round(s.lostMs / 1000),
     ])) {
       if (r.provider === 'runner') {
-        if (!runners || !r.provider_ref) continue;
+        if (!runners || !r.runner_id || !r.provider_ref) continue;
         await mark(r.env_id, 'starting', null, false, true);
-        await suspendOne('runner', r.provider_ref);
-        await startRunner({ ...r, provider_ref: r.provider_ref, had_ref: true }, kindOf(r.env_key));
+        await suspendOne(r);
+        await startRunner(
+          { ...r, runner_id: r.runner_id, provider_ref: r.provider_ref, had_ref: true },
+          kindOf(r.env_key),
+        );
       } else if (provider) {
         await mark(r.env_id, 'starting', null, false, true);
-        await suspendOne(r.provider ?? 'docker', r.provider_ref ?? null);
+        await suspendOne({ ...r, provider: r.provider ?? 'docker' });
         await startServer(r, kindOf(r.env_key));
       }
     }
