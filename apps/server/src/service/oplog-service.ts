@@ -61,6 +61,7 @@ import {
   workflowTemplates,
 } from '../db/schema/index.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
+import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
@@ -347,7 +348,9 @@ export function listOperationLogs(
   q: OpLogQuery,
 ): Promise<OpLogList> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, READ);
+    const layouts = q.segment === 'deleted' && q.entity_type === 'ui_layouts';
+    if (layouts) await need(tx, userId, manageOf('ui_layouts'));
+    else await need(tx, userId, READ);
     const limit = q.limit ?? 30;
     const where = [
       ...visible(s),
@@ -370,6 +373,7 @@ export function listOperationLogs(
       gt(events.createdAt, sql`now() - make_interval(days => ${s.recycleDays})`),
       sql`not exists (select 1 from operation_reverts r where r.target_event_id = ${events.id})`,
     ];
+    if (layouts) deletes.push(eq(events.entityType, 'ui_layouts'));
     if (q.segment === 'deleted') where.push(...deletes.slice(2));
     if (q.cursor) where.push(lt(events.seq, Number(q.cursor)));
     const page = await tx
@@ -386,6 +390,7 @@ export function listOperationLogs(
       page.map((x) => x.e),
     );
     for (const { e, actor } of page) {
+      if (layouts && !(await visibleLayout(tx, userId, e))) continue;
       const a = await assess(tx, e, s);
       if (q.segment === 'deleted' && a.block !== null && a.block !== 'parent_deleted') continue;
       items.push(itemOf(e, actor, a, await batchSize(tx, e), steps.get(e.id)));
@@ -398,7 +403,12 @@ export function listOperationLogs(
       .orderBy(desc(events.seq))
       .limit(200);
     let deleted = 0;
-    for (const e of candidates) if ((await assess(tx, e, s)).block === null) deleted++;
+    for (const e of candidates)
+      if (
+        (!layouts || (await visibleLayout(tx, userId, e))) &&
+        (await assess(tx, e, s)).block === null
+      )
+        deleted++;
     const more = items.length > limit;
     return {
       items: shown,
@@ -630,6 +640,41 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
   };
 }
 
+async function visibleLayout(tx: Tx, userId: string, e: Ev) {
+  const slot = (e.beforeSnapshot as Row | null)?.slot;
+  if (typeof slot !== 'string') return false;
+  if (!slot.startsWith('ext:')) return true;
+  try {
+    await pluginSlot(tx, { userId }, slot);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiFailure) return false;
+    throw error;
+  }
+}
+
+// 只有区块回收站使用搭界面权限，不能借此读取其他对象的记录。
+async function needRestore(tx: Tx, userId: string, id: string, write: boolean) {
+  const perms = await permissionsOf(tx, userId);
+  if (grants(perms, manageOf('ui_layouts'))) {
+    const [row] = await tx
+      .select()
+      .from(events)
+      .where(
+        and(
+          eq(events.id, id),
+          eq(events.eventCategory, 'workflow'),
+          eq(events.entityType, 'ui_layouts'),
+          eq(events.actionKind, 'soft_delete'),
+        ),
+      );
+    if (row) {
+      if (!(await visibleLayout(tx, userId, row))) throw new ApiFailure(403, 'auth.forbidden');
+      return;
+    }
+  }
+  await need(tx, userId, READ, ...(write ? [RESTORE] : []));
+}
 export function restorePreview(
   db: Db,
   s: OplogSettings,
@@ -638,7 +683,7 @@ export function restorePreview(
   eventId: string,
 ): Promise<RestorePreview> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, READ);
+    await needRestore(tx, userId, eventId, false);
     return preview(tx, ctx, await planOf(tx, s, eventId));
   });
 }
@@ -658,7 +703,7 @@ export function restoreOperation(
   key: string,
 ): Promise<RestoreResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, READ, RESTORE);
+    await needRestore(tx, userId, eventId, true);
     const done = await reverted(tx, eventId);
     if (done) {
       if (done.idempotencyKey !== key || done.revertedBy !== userId)

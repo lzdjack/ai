@@ -297,4 +297,20 @@ describe('可搭界面', () => {
       body: { code: 'oplog.key_conflict' },
     });
   });
+
+  it('只授搭界面也能找回自己删的区块，不能读其他操作记录', async () => {
+    const url = 'operation-logs?segment=deleted&entity_type=ui_layouts';
+    await su.query(
+      "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:layouts:manage')",
+      [A.workspaceId, member],
+    );
+    expect((await call('DELETE', 'board', undefined, member)).status).toBe(204);
+    expect((await call('GET', 'operation-logs', undefined, member)).status).toBe(403);
+    const list = await call('GET', url, undefined, member);
+    expect(list.status).toBe(200);
+    const path = 'operation-logs/' + list.body.items[0].id;
+    const { state_digest } = (await call('GET', path + '/restore-preview', undefined, member)).body;
+    expect((await call('POST', path + '/restore', { state_digest }, member)).status).toBe(200);
+    expect((await call('GET', 'board/view', undefined, member)).body.layout.version_no).toBe(1);
+  });
 });

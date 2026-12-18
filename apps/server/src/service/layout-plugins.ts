@@ -11,7 +11,7 @@ import type { LayoutContext } from './layout-resolve.ts';
 import { moduleRows, manifestOf, keyGate } from './module-keys.ts';
 import { assistantCatalog } from './plugin-call-service.ts';
 
-export async function pluginSlot(tx: Tx, c: LayoutContext, slot: string) {
+export async function pluginSlot(tx: Tx, c: Pick<LayoutContext, 'userId'>, slot: string) {
   const [prefix, id, name, ...extra] = slot.split(':');
   if (prefix !== 'ext' || !id || !name || extra.length)
     throw new ApiFailure(404, 'layout.unknown_slot');
