@@ -88,7 +88,7 @@ export function layoutRoutes(
   app.post(
     B + '/:slot/revert',
     { schema: { params: slot, body: LayoutRevert, response: { 200: LayoutSaved } } },
-    async (r) => ly.save(ctx(r), params(r).slot, r.body as Static<typeof LayoutRevert>),
+    async (r) => ly.revert(ctx(r), params(r).slot, r.body as Static<typeof LayoutRevert>),
   );
   app.delete(
     B + '/:slot',

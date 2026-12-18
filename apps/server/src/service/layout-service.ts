@@ -1,5 +1,6 @@
 import {
   grants,
+  type AiRef,
   LAYOUT_BUTTON_TOOLS,
   LAYOUT_QUERIES,
   UI_SLOTS,
@@ -11,7 +12,8 @@ import {
   type LayoutVersions,
   type UiSpec,
 } from '@cloudcraft/core-protocol';
-import { checkLayout, LAYOUT_PARTS, plain } from '@cloudcraft/ui-spec';
+import { tr } from './i18n.ts';
+import { bindArgs, type UiAction, checkLayout, LAYOUT_PARTS, plain } from '@cloudcraft/ui-spec';
 import type { Tx } from '../db/client.ts';
 import { recordEvent } from '../db/write.ts';
 import * as repo from '../repo/layout-repo.ts';
@@ -189,12 +191,31 @@ export function draft(c: C, id: string): Promise<LayoutDraft> {
     return { spec: d.spec, note: d.note, slot: d.slot, base_version_no: d.baseVersionNo };
   });
 }
-export function save(
-  c: C,
-  slot: string,
-  p: LayoutSave | { base_version_no: number; version_no: number },
-  requestId?: string,
-) {
+async function base(tx: Tx, slot: string, no: number | null) {
+  const current = await repo.version(tx, slot);
+  if ((current?.v.versionNo ?? null) !== no)
+    throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
+  return current;
+}
+export function revert(c: C, slot: string, p: { base_version_no: number; version_no: number }) {
+  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
+    await manage(tx, c, slot);
+    await repo.lockSlot(tx, c.ws, slot);
+    const current = await base(tx, slot, p.base_version_no);
+    const old = await repo.version(tx, slot, p.version_no);
+    if (!old) throw new ApiFailure(404, 'layout.version_not_found');
+    return repo.append(
+      tx,
+      ctx,
+      slot,
+      current,
+      await checked(tx, c, slot, old.v.spec),
+      old.v.note,
+      p.version_no,
+    );
+  });
+}
+export function save(c: C, slot: string, p: LayoutSave, requestId?: string) {
   return inWorkspace(
     c.db,
     c.userId,
@@ -202,29 +223,13 @@ export function save(
     async (tx, ctx) => {
       await manage(tx, c, slot);
       await repo.lockSlot(tx, c.ws, slot);
-      const d = 'draft_id' in p && p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
+      const d = p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
       if (d) {
         if (d.slot !== slot) throw new ApiFailure(404, 'layout.draft_not_found');
         const saved = await repo.savedDraft(tx, d.id);
         if (saved) return saved;
       }
-      const current = await repo.version(tx, slot);
-      if ((current?.v.versionNo ?? null) !== p.base_version_no)
-        throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
-      if ('version_no' in p) {
-        const old = await repo.version(tx, slot, p.version_no);
-        if (!old) throw new ApiFailure(404, 'layout.version_not_found');
-        return repo.append(
-          tx,
-          ctx,
-          slot,
-          current,
-          await checked(tx, c, slot, old.v.spec),
-          old.v.note,
-          p.version_no,
-        );
-      }
-
+      const current = await base(tx, slot, p.base_version_no);
       return repo.append(
         tx,
         ctx,
@@ -251,9 +256,6 @@ export function remove(c: C, slot: string) {
 }
 
 // 卡片只提交位置。工具、参数及列表项全部由服务端在点击者的快照中重建。
-import { bindArgs, type UiAction } from '@cloudcraft/ui-spec';
-import type { AiRef } from '@cloudcraft/core-protocol';
-import { tr } from './i18n.ts';
 export function layoutAction(c: C, r: AiRef): Promise<AiRef> {
   return inRead(c, async (tx): Promise<AiRef> => {
     if (r.draft_id) {
