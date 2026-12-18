@@ -685,7 +685,8 @@ async function portOf(
   if (!t || !round) return null;
   const owner = await ownerOf(tx, t);
   if (!owner) {
-    await portFailed(tx, ctxOfLease(lease), flow.id, run.id, 'waiting_owner');
+    // 合到别的分支也以负责人身份做；这时没有负责人（被移出、兜底人看不到项目）就停下交给人
+    await portFailed(tx, ctxOfLease(lease), flow.id, run.id, 'port.no_owner');
     return null;
   }
   const repoId = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey)?.config?.repo_id;
