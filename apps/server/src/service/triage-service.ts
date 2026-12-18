@@ -74,6 +74,7 @@ import {
   recentFinishedTriages,
   selectActiveTriageRules,
   selectLockedFieldKeys,
+  suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
 import { hiddenRefs } from './ai-routine-service.ts';
 import { publish } from './changes.ts';
@@ -706,6 +707,20 @@ export async function completeTriageSubmissionTx(
 
   // 不论有没有自动指定负责人，分诊完成立刻放行 waiting_triage 第 1 轮（06 §16.18.1、§16.18.9）
   await releaseWaitingTriageRound(tx, ctx, row.ticketId);
+  const [doneTicket] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, row.ticketId), isNull(tickets.deletedAt)));
+  if (doneTicket) {
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: doneTicket.id,
+      op: 'upsert',
+      rev: doneTicket.rev,
+      projectId: doneTicket.projectId,
+      row: ticketSummary(doneTicket),
+    });
+  }
   return true;
 }
 
@@ -736,6 +751,20 @@ export async function failTriageTx(
 
   // 失败绝不卡单：立刻放行第 1 轮（06 §16.18.15 第 2 条）
   await releaseWaitingTriageRound(tx, ctx, row.ticketId);
+  const [failedTicket] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, row.ticketId), isNull(tickets.deletedAt)));
+  if (failedTicket) {
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: failedTicket.id,
+      op: 'upsert',
+      rev: failedTicket.rev,
+      projectId: failedTicket.projectId,
+      row: ticketSummary(failedTicket),
+    });
+  }
 
   // 连续失败计数（中间有一次 done 就清零）：达到阈值时按冷却时间窗（notifyIntervalMin）去重通知管理员
   const recent = await recentFinishedTriages(tx, triageCfg.failureStreak);
@@ -943,6 +972,14 @@ async function startTriageRun(
     skillVersion: skill.version,
     model: settings.model,
     startedAt: new Date(),
+  });
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: ticket.id,
+    op: 'upsert',
+    rev: ticket.rev,
+    projectId: ticket.projectId,
+    row: ticketSummary(ticket),
   });
 
   await tx
@@ -1412,11 +1449,41 @@ async function buildTicketTriageViewTx(
     };
   }
 
+  const similarIds: string[] = [];
+  if (latest?.card) {
+    const refs = refsOf(latest.card)
+      .filter((r) => r.startsWith('ticket:'))
+      .map((r) => r.slice('ticket:'.length));
+    if (refs.length) {
+      const mNos = refs
+        .map((r) => (/^M-(\d+)$/.exec(r) ? Number(/^M-(\d+)$/.exec(r)![1]) : null))
+        .filter((n): n is number => n !== null);
+      const extKeys = refs.filter((r) => !/^M-\d+$/.test(r));
+      const matched = await tx
+        .select({ id: tickets.id })
+        .from(tickets)
+        .where(
+          and(
+            isNull(tickets.deletedAt),
+            mNos.length && extKeys.length
+              ? sql`(${inArray(tickets.seqNo, mNos)} or ${inArray(tickets.externalKey, extKeys)})`
+              : mNos.length
+                ? inArray(tickets.seqNo, mNos)
+                : inArray(tickets.externalKey, extKeys),
+          ),
+        );
+      for (const m of matched) similarIds.push(m.id);
+    }
+  }
+  const candRes = await suggestAssigneesRepo(tx, ws, ticket, ticket.projectId, similarIds);
+
   return {
     latest,
     history,
     info_requests: allInfoRequests,
     queue,
+    assignee_candidates: candRes.candidates,
+    labels_catalog: [...settings.labels],
     can_assign: canAssign,
     can_triage: canTriage,
     can_change_project: canChangeProject,

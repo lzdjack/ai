@@ -12201,6 +12201,28 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bug",
+                "requirement"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
           }
         ],
         "responses": {
@@ -28701,6 +28723,7 @@
           "can_manage",
           "can_triage",
           "settings",
+          "resolved_skill",
           "updated_at"
         ],
         "properties": {
@@ -28720,6 +28743,14 @@
           },
           "settings": {
             "$ref": "#/components/schemas/TeamAgentSettings"
+          },
+          "resolved_skill": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageSkillSummary"
+              }
+            ],
+            "nullable": true
           },
           "updated_at": {
             "type": "string"
@@ -28791,6 +28822,8 @@
           "title",
           "body",
           "priority",
+          "kind",
+          "labels",
           "status",
           "close_reason",
           "project_id",
@@ -28825,6 +28858,19 @@
           },
           "priority": {
             "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "status": {
             "enum": [
@@ -29296,6 +29342,8 @@
           "status",
           "close_reason",
           "priority",
+          "kind",
+          "labels",
           "current_round",
           "executor",
           "reporter_name",
@@ -29337,6 +29385,19 @@
           },
           "priority": {
             "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "current_round": {
             "type": "integer"
@@ -29383,6 +29444,16 @@
           "prod_rolled_back": {
             "type": "boolean"
           },
+          "triage_suggested_assignee": {
+            "type": "string",
+            "nullable": true
+          },
+          "waiting_reporter": {
+            "type": "boolean"
+          },
+          "waiting_reporter_me": {
+            "type": "boolean"
+          },
           "updated_at": {
             "type": "string"
           }
@@ -29395,6 +29466,8 @@
           "history",
           "info_requests",
           "queue",
+          "assignee_candidates",
+          "labels_catalog",
           "can_assign",
           "can_triage",
           "can_change_project",
@@ -29428,6 +29501,18 @@
               }
             ],
             "nullable": true
+          },
+          "assignee_candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageAssigneeCandidate"
+            }
+          },
+          "labels_catalog": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "can_assign": {
             "type": "boolean"
@@ -29492,6 +29577,36 @@
           },
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "TriageAssigneeCandidate": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "reason_code",
+          "open_tickets"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "source_identity",
+              "similar_ticket",
+              "project_lead"
+            ]
+          },
+          "open_tickets": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

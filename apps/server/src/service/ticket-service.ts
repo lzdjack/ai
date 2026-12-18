@@ -33,6 +33,8 @@ import {
   type ReviewRequest,
   type TaskDelivery,
   type TicketAttachment,
+  type TicketKind,
+  type TicketListQuery,
   type RiskLevel,
   type RatchetTest,
   type RiskRules,
@@ -123,7 +125,12 @@ import {
   loadTeamAgentSettings,
   queueTriageWaitTimeoutTx,
 } from '../repo/triage-repo.ts';
-import { triageResults } from '../db/schema/index.ts';
+import {
+  infoRequests,
+  triageDecisions,
+  triageResults,
+  type StoredTriageSuggestion,
+} from '../db/schema/index.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -152,6 +159,8 @@ export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   status: t.status,
   close_reason: t.closeReason,
   priority: t.priority,
+  kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+  labels: [...(t.labels ?? [])],
   current_round: t.currentRound,
 });
 /** Who works on a round: what a person took over is theirs. */
@@ -1145,12 +1154,15 @@ export function listEnvironments(db: Db, userId: string, ws: string, projectId: 
   });
 }
 
-export function listTickets(db: Db, userId: string, ws: string) {
+export function listTickets(db: Db, userId: string, ws: string, query?: TicketListQuery) {
   return inWorkspace(
     db,
     userId,
     ws,
     async (tx) => {
+      const filters = [isNull(tickets.deletedAt)];
+      if (query?.kind) filters.push(eq(tickets.kind, query.kind));
+      if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
       const rows = await tx
         .select({
           t: tickets,
@@ -1169,7 +1181,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           rounds,
           and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
         )
-        .where(isNull(tickets.deletedAt))
+        .where(and(...filters))
         .orderBy(desc(tickets.updatedAt))
         .limit(200);
       const mine = new Set(
@@ -1177,7 +1189,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           await tx
             .select({ id: ticketAssignees.ticketId })
             .from(ticketAssignees)
-            .where(eq(ticketAssignees.userId, userId))
+            .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
         ).map((x) => x.id),
       );
       const waiting = await waitingOnMe(tx, userId, mine);
@@ -1191,6 +1203,112 @@ export function listTickets(db: Db, userId: string, ws: string) {
         tx,
         rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : [])),
       );
+      // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
+      const ids = rows.map((r) => r.t.id);
+      const waitingReporter = new Set<string>();
+      const waitingReporterMe = new Set<string>();
+      const suggestedAssignee = new Map<string, string>();
+      if (ids.length) {
+        const sentReqs = await tx
+          .select({
+            ticketId: infoRequests.ticketId,
+            channel: infoRequests.channel,
+            createdBy: tickets.createdBy,
+          })
+          .from(infoRequests)
+          .innerJoin(tickets, eq(tickets.id, infoRequests.ticketId))
+          .where(
+            and(
+              inArray(infoRequests.ticketId, ids),
+              eq(infoRequests.status, 'sent'),
+              isNull(infoRequests.deletedAt),
+            ),
+          );
+        for (const req of sentReqs) {
+          waitingReporter.add(req.ticketId);
+          if (req.channel === 'in_app' && req.createdBy === userId) {
+            waitingReporterMe.add(req.ticketId);
+          }
+        }
+
+        const assignedSet = new Set(
+          (
+            await tx
+              .selectDistinct({ ticketId: ticketAssignees.ticketId })
+              .from(ticketAssignees)
+              .where(and(inArray(ticketAssignees.ticketId, ids), isNull(ticketAssignees.deletedAt)))
+          ).map((a) => a.ticketId),
+        );
+        const unassignedIds = ids.filter((id) => !assignedSet.has(id));
+        if (unassignedIds.length) {
+          const runs = await tx
+            .select({
+              id: triageResults.id,
+              ticketId: triageResults.ticketId,
+              runNo: triageResults.runNo,
+              suggestions: triageResults.suggestions,
+            })
+            .from(triageResults)
+            .where(
+              and(
+                inArray(triageResults.ticketId, unassignedIds),
+                eq(triageResults.status, 'done'),
+                isNull(triageResults.deletedAt),
+              ),
+            )
+            .orderBy(desc(triageResults.runNo));
+          const latestByTicket = new Map<string, (typeof runs)[number]>();
+          for (const run of runs) {
+            if (!latestByTicket.has(run.ticketId)) latestByTicket.set(run.ticketId, run);
+          }
+          const latestRunIds = [...latestByTicket.values()].map((r) => r.id);
+          const decidedAssigneeRuns = new Set<string>();
+          if (latestRunIds.length) {
+            const decRows = await tx
+              .select({
+                resultId: triageDecisions.triageResultId,
+                action: triageDecisions.action,
+              })
+              .from(triageDecisions)
+              .where(
+                and(
+                  inArray(triageDecisions.triageResultId, latestRunIds),
+                  eq(triageDecisions.key, 'assignee'),
+                  isNull(triageDecisions.deletedAt),
+                ),
+              )
+              .orderBy(desc(triageDecisions.createdAt));
+            const seenRun = new Set<string>();
+            for (const d of decRows) {
+              if (seenRun.has(d.resultId)) continue;
+              seenRun.add(d.resultId);
+              if (d.action !== 'undone') decidedAssigneeRuns.add(d.resultId);
+            }
+          }
+          const candidateUserIds = new Set<string>();
+          const ticketToUserId = new Map<string, string>();
+          for (const [tid, run] of latestByTicket) {
+            if (decidedAssigneeRuns.has(run.id)) continue;
+            const suggs = (run.suggestions ?? []) as StoredTriageSuggestion[];
+            const a = suggs.find((s) => s.key === 'assignee' && typeof s.value === 'string');
+            if (a && typeof a.value === 'string') {
+              ticketToUserId.set(tid, a.value);
+              candidateUserIds.add(a.value);
+            }
+          }
+          if (candidateUserIds.size) {
+            const uRows = await tx
+              .select({ id: users.id, name: users.displayName })
+              .from(users)
+              .where(inArray(users.id, [...candidateUserIds]));
+            const uMap = new Map(uRows.map((u) => [u.id, u.name]));
+            for (const [tid, uid] of ticketToUserId) {
+              const name = uMap.get(uid);
+              if (name) suggestedAssignee.set(tid, name);
+            }
+          }
+        }
+      }
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
@@ -1207,6 +1325,9 @@ export function listTickets(db: Db, userId: string, ws: string) {
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
           prod_rolled_back: rolledBack.has(r.t.id),
+          triage_suggested_assignee: suggestedAssignee.get(r.t.id) ?? null,
+          waiting_reporter: waitingReporter.has(r.t.id),
+          waiting_reporter_me: waitingReporterMe.has(r.t.id),
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -1407,6 +1528,8 @@ export function ticketDetail(
         body: t.body,
         restart,
         priority: t.priority,
+        kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+        labels: [...(t.labels ?? [])],
         status: t.status as TicketDetail['status'],
         close_reason: t.closeReason,
         project_id: t.projectId,

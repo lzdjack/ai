@@ -21,7 +21,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { plain } from '@cloudcraft/ui-spec';
 import { and, eq, isNull } from 'drizzle-orm';
-import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
+import { SNAPSHOT_READ, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { aiAgentProfiles, tickets, triageRules, users } from '../db/schema/index.ts';
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import {
@@ -38,6 +38,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { resolveTriageSkill } from './skill-service.ts';
 import { releaseWaitingTriageRoundsForWorkspace } from './ticket-service.ts';
 
 const PERM_MANAGE = 'core:team_agent:manage';
@@ -81,21 +82,29 @@ async function ruleDtoById(tx: Tx, id: string): Promise<TriageRuleRow> {
 
 // ---------- 团队同事设置与统计 ----------
 
-async function buildTeamAgentView(tx: Tx, userId: string, ws: string): Promise<TeamAgentView> {
+async function buildTeamAgentView(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ws: string,
+): Promise<TeamAgentView> {
   const row = await ensureTeamAgentRow(tx, ws);
   const perms = await permissionsOf(tx, userId);
+  const settings = readTeamAgentSettings(row.settings, serverTeamAgentDefaults());
+  const resolved = await resolveTriageSkill(tx, ctx, settings.skill);
   return {
     id: row.id,
     rev: row.rev,
     can_manage: grants(perms, PERM_MANAGE),
     can_triage: grants(perms, PERM_TRIAGE),
-    settings: readTeamAgentSettings(row.settings, serverTeamAgentDefaults()),
+    settings,
+    resolved_skill: { id: resolved.id, name: resolved.name, version: resolved.version },
     updated_at: row.updatedAt.toISOString(),
   };
 }
 
 export function getTeamAgent(db: Db, userId: string, ws: string): Promise<TeamAgentView> {
-  return inWorkspace(db, userId, ws, (tx) => buildTeamAgentView(tx, userId, ws));
+  return inWorkspace(db, userId, ws, (tx, ctx) => buildTeamAgentView(tx, ctx, userId, ws));
 }
 
 export function updateTeamAgent(
@@ -136,7 +145,7 @@ export function updateTeamAgent(
     } else if (next.wait_before_fix_min < current.wait_before_fix_min) {
       await releaseWaitingTriageRoundsForWorkspace(tx, ctx, next.wait_before_fix_min);
     }
-    return buildTeamAgentView(tx, userId, ws);
+    return buildTeamAgentView(tx, ctx, userId, ws);
   });
 }
 

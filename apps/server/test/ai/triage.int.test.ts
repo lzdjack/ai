@@ -1427,5 +1427,62 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
       },
     );
     expect(step).toEqual({ model: null, thinking: null, over: false });
+
+    // 6. AC9d: 列表按 kind / label 筛选、assignee_candidates、labels_catalog 与 resolved_skill
+    const taViewRes = await call('GET', `${wsA()}/team-agent`, adminId);
+    expect(taViewRes.status).toBe(200);
+    const taView = taViewRes.body as unknown as {
+      resolved_skill: { id: string; name: string; version: number } | null;
+      settings: { labels: string[] };
+    };
+    expect(taView.resolved_skill?.version).toBeGreaterThanOrEqual(1);
+    expect(view2.labels_catalog).toEqual(taView.settings.labels);
+    expect(Array.isArray(view2.assignee_candidates)).toBe(true);
+    expect(view2.assignee_candidates.length).toBeGreaterThan(0);
+
+    // 给 tk 改成 requirement 并加标签「前端」，验证按 kind / label 筛精确命中
+    const changeKind = await call(
+      'POST',
+      `${wsA()}/tickets/${tk.id}/triage/${run2.id}/fields/kind/change`,
+      adminId,
+      { value: 'requirement' },
+    );
+    expect(changeKind.status).toBe(200);
+    const firstLabel = taView.settings.labels[0]!;
+    const changeLabels = await call(
+      'POST',
+      `${wsA()}/tickets/${tk.id}/triage/${run2.id}/fields/labels/change`,
+      adminId,
+      { value: [firstLabel] },
+    );
+    expect(changeLabels.status).toBe(200);
+
+    const byKind = await call('GET', `${wsA()}/tickets?kind=requirement`, adminId);
+    expect(byKind.status).toBe(200);
+    const byKindItems = (
+      byKind.body as unknown as { items: { id: string; kind: string; labels: string[] }[] }
+    ).items;
+    expect(byKindItems.some((x) => x.id === tk.id && x.kind === 'requirement')).toBe(true);
+    expect(byKindItems.every((x) => x.kind === 'requirement')).toBe(true);
+
+    const byLabel = await call(
+      'GET',
+      `${wsA()}/tickets?label=${encodeURIComponent(firstLabel)}`,
+      adminId,
+    );
+    expect(byLabel.status).toBe(200);
+    const byLabelItems = (byLabel.body as unknown as { items: { id: string; labels: string[] }[] })
+      .items;
+    expect(byLabelItems.some((x) => x.id === tk.id && x.labels.includes(firstLabel))).toBe(true);
+    expect(byLabelItems.every((x) => x.labels.includes(firstLabel))).toBe(true);
+
+    const byBugOnly = await call(
+      'GET',
+      `${wsA()}/tickets?kind=bug&label=${encodeURIComponent(firstLabel)}`,
+      adminId,
+    );
+    expect(byBugOnly.status).toBe(200);
+    const byBugOnlyItems = (byBugOnly.body as unknown as { items: { id: string }[] }).items;
+    expect(byBugOnlyItems.some((x) => x.id === tk.id)).toBe(false);
   });
 });

@@ -523,12 +523,21 @@ export const UpdateTeamAgentRequest = Type.Object(
 );
 export type UpdateTeamAgentRequest = Static<typeof UpdateTeamAgentRequest>;
 
+export const TriageSkillSummary = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  version: Type.Integer({ minimum: 1 }),
+});
+export type TriageSkillSummary = Static<typeof TriageSkillSummary>;
+
 export const TeamAgentView = Type.Object({
   id: Uuid,
   rev: Type.Integer({ minimum: 0 }),
   can_manage: Type.Boolean(),
   can_triage: Type.Boolean(),
   settings: TeamAgentSettings,
+  /** 当前实际跟随的分诊 Skill（settings.skill 为 null 时为内置「收单分诊」最新版） */
+  resolved_skill: Nullable(TriageSkillSummary),
   updated_at: Type.String(),
 });
 export type TeamAgentView = Static<typeof TeamAgentView>;
@@ -736,12 +745,17 @@ export const TriageInfoRequestSummary = Type.Object({
 });
 export type TriageInfoRequestSummary = Static<typeof TriageInfoRequestSummary>;
 
-export const TriageSkillSummary = Type.Object({
-  id: Uuid,
+export const TriageAssigneeCandidate = Type.Object({
+  user_id: Uuid,
   name: Type.String(),
-  version: Type.Integer({ minimum: 1 }),
+  reason_code: Type.Union([
+    Type.Literal('source_identity'),
+    Type.Literal('similar_ticket'),
+    Type.Literal('project_lead'),
+  ]),
+  open_tickets: Type.Integer({ minimum: 0 }),
 });
-export type TriageSkillSummary = Static<typeof TriageSkillSummary>;
+export type TriageAssigneeCandidate = Static<typeof TriageAssigneeCandidate>;
 
 export const TriageResultView = Type.Object({
   id: Uuid,
@@ -788,6 +802,10 @@ export const TicketTriageView = Type.Object({
   history: Type.Array(TriageHistoryItem),
   info_requests: Type.Array(TriageInfoRequestSummary),
   queue: Nullable(TriageQueueInfo),
+  /** 「改」负责人时的系统候选列表（附理由和手上未结单数，最多 5 人） */
+  assignee_candidates: Type.Array(TriageAssigneeCandidate),
+  /** 本空间可供挑选的标签池（供「改」标签使用） */
+  labels_catalog: Type.Array(Type.String()),
   can_assign: Type.Boolean(),
   can_triage: Type.Boolean(),
   can_change_project: Type.Boolean(),

@@ -10,6 +10,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -29,6 +30,47 @@ const InfoReqParams = Type.Object({ ws: uuid, id: uuid, reqId: uuid });
 type TP = Static<typeof TicketParams>;
 type FP = Static<typeof FieldParams>;
 type IP = Static<typeof InfoReqParams>;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 跳过 Fastify 默认 Ajv coerceTypes='array' 对 string|string[] / string|boolean 联合体的错误强转：
+ * body 走 TypeBox 严格校验（保留 OpenAPI schema），params 逐字段校验 UUID 与枚举。
+ */
+function strictBodyValidator(
+  bodySchema: typeof ChangeTriageFieldRequest | typeof AnswerInfoRequestRequest,
+  bodyErrorCode: string,
+  checkKey: boolean,
+) {
+  return ({ httpPart }: { httpPart?: string }) => {
+    if (httpPart === 'body') {
+      return (data: unknown) =>
+        Value.Check(bodySchema, data)
+          ? { value: data }
+          : { error: new ApiFailure(400, bodyErrorCode) };
+    }
+    if (httpPart === 'params') {
+      return (data: unknown) => {
+        const rec = (data ?? {}) as Record<string, unknown>;
+        const uuidFields = checkKey ? ['ws', 'id', 'resultId'] : ['ws', 'id', 'reqId'];
+        for (const f of uuidFields) {
+          if (typeof rec[f] !== 'string' || !UUID_RE.test(rec[f] as string)) {
+            return { error: new ApiFailure(400, 'common.validation_failed') };
+          }
+        }
+        if (
+          checkKey &&
+          (typeof rec.key !== 'string' ||
+            !(TRIAGE_FIELD_KEYS as readonly string[]).includes(rec.key))
+        ) {
+          return { error: new ApiFailure(400, 'common.validation_failed') };
+        }
+        return { value: data };
+      };
+    }
+    return (data: unknown) => ({ value: data });
+  };
+}
 
 export function triageRoutes(
   app: FastifyInstance,
@@ -97,6 +139,11 @@ export function triageRoutes(
         body: ChangeTriageFieldRequest,
         response: { 200: TicketTriageView },
       },
+      validatorCompiler: strictBodyValidator(
+        ChangeTriageFieldRequest,
+        'triage.invalid_value',
+        true,
+      ),
     },
     async (req) =>
       triage.changeTriageField(
@@ -154,6 +201,11 @@ export function triageRoutes(
         body: AnswerInfoRequestRequest,
         response: { 200: TicketTriageView },
       },
+      validatorCompiler: strictBodyValidator(
+        AnswerInfoRequestRequest,
+        'info_request.answer_invalid',
+        false,
+      ),
     },
     async (req) =>
       triage.answerTicketInfoRequest(

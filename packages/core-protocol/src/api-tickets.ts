@@ -382,6 +382,16 @@ export const TicketSource = Type.Object({
 });
 export type TicketSource = Static<typeof TicketSource>;
 
+/** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
+export const TicketListQuery = Type.Object(
+  {
+    kind: Type.Optional(Type.Enum(TICKET_KINDS)),
+    label: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+  },
+  { additionalProperties: false },
+);
+export type TicketListQuery = Static<typeof TicketListQuery>;
+
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
 export const TicketSummary = Type.Object({
   id: Type.String(),
@@ -391,6 +401,8 @@ export const TicketSummary = Type.Object({
   /** why it is done: completed, cancelled, no_code_fix; null while it is open */
   close_reason: Nullable(Type.String()),
   priority: Type.String(),
+  kind: Type.Enum(TICKET_KINDS),
+  labels: Type.Array(Type.String()),
   current_round: Type.Integer(),
   /** who works on the current round */
   executor: RoundExecutor,
@@ -410,6 +422,12 @@ export const TicketSummary = Type.Object({
   platform_pending: Type.Boolean(),
   /** an emergency rollback took its change off production (the release tab's 「已回滚」) */
   prod_rolled_back: Type.Boolean(),
+  /** 团队同事分诊建议的负责人名字（仅在尚无负责人且最新分诊有未决建议时返回，01 §10.17） */
+  triage_suggested_assignee: Type.Optional(Nullable(Type.String())),
+  /** 有正在等待提单人回复的补充信息请求（01 §10.17） */
+  waiting_reporter: Type.Optional(Type.Boolean()),
+  /** 有正在等待当前查看者（站内提单人本人）填写的补充信息表单 */
+  waiting_reporter_me: Type.Optional(Type.Boolean()),
   updated_at: Type.String(),
 });
 export type TicketSummary = Static<typeof TicketSummary>;
@@ -540,6 +558,8 @@ export const TicketDetail = Type.Object({
   title: Type.String(),
   body: Type.String(),
   priority: Type.String(),
+  kind: Type.Enum(TICKET_KINDS),
+  labels: Type.Array(Type.String()),
   status: Type.Enum(TICKET_STATUSES),
   close_reason: Nullable(Type.String()),
   project_id: Type.String(),
