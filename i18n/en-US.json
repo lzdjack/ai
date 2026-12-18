@@ -5239,7 +5239,7 @@
   "m.org.off.n": "{n} to hand over",
   "m.org.off.moves": "These {n} items move with it (their name stays on the history).",
   "m.org.off.to": "Pick who takes over",
-  "m.sk.sub": "Coding and verify rules",
+  "m.sk.sub": "Coding, verify and card rules",
   "m.sk.all": "All",
   "m.sk.saved": "saved {hm}",
   "m.sk.using": "In use: {projects}",
@@ -6778,5 +6778,11 @@
   "m.aic.mem.edit_title": "Edit this memory",
   "m.aic.mem.wait": "Awaiting approval",
   "m.aic.rule.to_user": "Use in all conversations",
-  "m.aic.rule.to_session": "Only in this topic"
+  "m.aic.rule.to_session": "Only in this topic",
+  "error.skill.card_no_project": "Card Skills are not turned on per project: once published, name them when you set up a routine",
+  "sk.rail.card": "Using it in a routine",
+  "sk.rail.card_how": "Name it when you set up a routine with your AI colleague, e.g. \"every day at 9, send me a card following '{name}'\". A routine keeps the version it was created with; later changes to this Skill don't affect routines already set up.",
+  "sk.rail.publish": "Publish v{n}",
+  "sk.rail.published": "v{n} is published and ready for routines",
+  "sk.use.card": "v{n} ready"
 }

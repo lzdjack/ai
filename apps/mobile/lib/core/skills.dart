@@ -113,6 +113,20 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
       ),
     );
   }
+
+  /// A card Skill is not turned on per project (06 §16.19): publishing the draft makes it the version
+  /// routines set up from now on use.
+  Future<SkillDetail> publish() {
+    final d = state.value!;
+    return _put(
+      (api) => api.skills.postWorkspacesSkillsBySidRollout(
+        ws: _ws,
+        sid: d.id,
+        // a copy not yet published has no draft: it goes out as the version it has
+        body: SkillRolloutRequest(rev: d.rev, publishDraft: d.draft != null ? true : null, projects: const []),
+      ),
+    );
+  }
 }
 
 /// A line of the difference between two texts (skill-text.ts DiffLine).

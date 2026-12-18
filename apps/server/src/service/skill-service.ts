@@ -946,7 +946,13 @@ export function rolloutSkill(
         tx,
         req.projects.filter((p) => p.enabled).map((p) => p.project_id),
       );
-    let any = false;
+    // 出卡的 Skill 不按项目启用：建定时的时候点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」）。
+    // 对它 rollout 就是发布：有草稿发成下一版，复制来还没发布的按现有的版本发
+    const card = s.kind === 'card';
+    if (card && req.projects.some((p) => p.enabled))
+      throw new ApiFailure(409, 'skill.card_no_project');
+    if (card) await mustManage(tx, userId);
+    let any = card;
     for (const p of req.projects) {
       await project(tx, p.project_id);
       await mustManage(tx, userId, p.project_id);
@@ -983,6 +989,7 @@ export function setProjectSkill(
     await mustManage(tx, userId, projectId);
     const s = await skillOf(tx, skillId);
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
+    if (req.enabled && s.kind === 'card') throw new ApiFailure(409, 'skill.card_no_project');
     if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
       // only when it starts applying here; pinning another version of one already on does not
       const [on] = await tx
