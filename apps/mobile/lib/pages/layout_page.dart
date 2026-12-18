@@ -127,6 +127,13 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
         }
         final v = snapshot.requireData, layout = v.layout;
         if (layout == null && !v.canEdit) return const SizedBox.shrink();
+        if (widget.ticket != null && layout == null) {
+          return CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: sending ? null : () => ask(l.lyAskText(name)),
+            child: Text(l.lyTicketEmpty, style: TextStyle(fontSize: 13, color: c.inkBlue)),
+          );
+        }
         if (widget.row) {
           return Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -158,24 +165,9 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            Row(
-              children: [
-                if (widget.ticket != null)
-                  Expanded(
-                    child: CupertinoButton(
-                      onPressed: () {
-                        setState(() => folded = !folded);
-                        unawaited(ref.read(localStoreProvider).write(ws, pref, folded));
-                      },
-                      child: Row(
-                        children: [
-                          Text(name),
-                          Icon(folded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_up, size: 16),
-                        ],
-                      ),
-                    ),
-                  )
-                else
+            if (widget.ticket == null)
+              Row(
+                children: [
                   Expanded(
                     child: Text(
                       layout == null
@@ -188,82 +180,88 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
                       style: TextStyle(color: c.text3, fontSize: 12),
                     ),
                   ),
-                CupertinoButton(onPressed: reload, child: const Icon(CupertinoIcons.refresh, size: 18)),
-                if (v.canEdit)
-                  CupertinoButton(
-                    onPressed: history,
-                    child: Text(l.lyHistory, style: const TextStyle(fontSize: 13)),
-                  ),
-              ],
-            ),
+                  CupertinoButton(onPressed: reload, child: const Icon(CupertinoIcons.refresh, size: 18)),
+                  if (v.canEdit)
+                    CupertinoButton(
+                      onPressed: history,
+                      child: Text(l.lyHistory, style: const TextStyle(fontSize: 13)),
+                    ),
+                ],
+              ),
             if (error != null) Text(error!, style: TextStyle(color: c.inkRed)),
-            if (!folded)
-              if (layout == null) ...[
-                Icon(CupertinoIcons.square_stack_3d_up, color: c.inkBlue, size: 40),
-                Text(
-                  name + l.lyEmptySlot,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  widget.ticket == null ? l.lyHintBoard : l.lyHintTicketSide,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: c.text2, fontSize: 14),
-                ),
-                CcPrimaryButton(label: l.lyPhoneAsk, onPressed: () => ask(l.lyAskText(name))),
-                Text(
-                  l.lyPhoneHelp,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: c.text3, fontSize: 13),
-                ),
-              ] else
-                UiLayout(
-                  view: v,
-                  onRetry: reload,
-                  onRef: (key) {
-                    final ticket = ref.read(ticketsProvider).value?.where((x) => 'ticket:${x.no}' == key).firstOrNull;
-                    if (ticket != null) {
-                      unawaited(
-                        Navigator.of(context).push(
-                          CupertinoPageRoute<void>(
-                            builder: (_) => TicketPage(id: ticket.id, onUnbuilt: widget.onUnbuilt),
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  onLink: (href) {
-                    if (href == '/layouts/board') {
-                      unawaited(
-                        Navigator.of(context)
-                            .push(CupertinoPageRoute<void>(builder: (_) => TeamLayout(onUnbuilt: widget.onUnbuilt))),
-                      );
-                    } else if (href.startsWith('/tickets')) {
-                      switchTab(CcTab.chat);
-                    } else if (href.startsWith('/releases')) {
-                      switchTab(CcTab.release);
-                    }
-                  },
-                  onAction: (a) {
-                    final rows = v.spec!.elements[a.block]!.props['items'] as List?;
-                    final item = a.item == null ? null : rows?[a.item!] as Map?;
+            if (layout == null) ...[
+              Icon(CupertinoIcons.square_stack_3d_up, color: c.inkBlue, size: 40),
+              Text(
+                name + l.lyEmptySlot,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
+              ),
+              Text(
+                l.lyHintBoard,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.text2, fontSize: 14),
+              ),
+              CcPrimaryButton(label: l.lyPhoneAsk, onPressed: () => ask(l.lyAskText(name))),
+              Text(
+                l.lyPhoneHelp,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.text3, fontSize: 13),
+              ),
+            ] else
+              UiLayout(
+                view: v,
+                folded: folded,
+                onFold: widget.ticket == null
+                    ? null
+                    : () {
+                        setState(() => folded = !folded);
+                        unawaited(ref.read(localStoreProvider).write(ws, pref, folded));
+                      },
+                onRetry: reload,
+                onRef: (key) {
+                  final ticket = ref.read(ticketsProvider).value?.where((x) => 'ticket:${x.no}' == key).firstOrNull;
+                  if (ticket != null) {
                     unawaited(
-                      ask(
-                        a.label,
-                        AiRef(
-                          kind: AiRefKind.cardAction,
-                          layout: LayoutAction(
-                            slot: slot,
-                            versionNo: layout.versionNo,
-                            element: a.block,
-                            itemRef: item?['ref'] as String?,
-                            ticket: widget.ticket,
-                          ),
+                      Navigator.of(context).push(
+                        CupertinoPageRoute<void>(
+                          builder: (_) => TicketPage(id: ticket.id, onUnbuilt: widget.onUnbuilt),
                         ),
                       ),
                     );
-                  },
-                ),
+                  }
+                },
+                onLink: (href) {
+                  if (href == '/layouts/board') {
+                    unawaited(
+                      Navigator.of(context)
+                          .push(CupertinoPageRoute<void>(builder: (_) => TeamLayout(onUnbuilt: widget.onUnbuilt))),
+                    );
+                  } else if (href.startsWith('/tickets')) {
+                    switchTab(CcTab.chat);
+                  } else if (href.startsWith('/releases')) {
+                    switchTab(CcTab.release);
+                  }
+                },
+                onAction: (a) {
+                  final rows = v.spec!.elements[a.block]!.props['items'] as List?;
+                  final item = a.item == null ? null : rows?[a.item!] as Map?;
+                  unawaited(
+                    ask(
+                      a.label,
+                      AiRef(
+                        kind: AiRefKind.cardAction,
+                        layout: LayoutAction(
+                          slot: slot,
+                          versionNo: layout.versionNo,
+                          element: a.block,
+                          itemRef: item?['ref'] as String?,
+                          ticket: widget.ticket,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ],
         );
       },

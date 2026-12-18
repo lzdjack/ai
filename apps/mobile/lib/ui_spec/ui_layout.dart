@@ -8,8 +8,19 @@ import '../ui/widgets.dart';
 import 'ui_card.dart';
 
 class UiLayout extends StatefulWidget {
-  const UiLayout({super.key, required this.view, this.onRetry, this.onRef, this.onLink, this.onAction});
+  const UiLayout({
+    super.key,
+    required this.view,
+    this.folded = false,
+    this.onFold,
+    this.onRetry,
+    this.onRef,
+    this.onLink,
+    this.onAction,
+  });
   final LayoutView? view;
+  final bool folded;
+  final VoidCallback? onFold;
   final VoidCallback? onRetry;
   final ValueChanged<String>? onRef, onLink;
   final ValueChanged<UiAction>? onAction;
@@ -42,6 +53,8 @@ class _UiLayoutState extends State<UiLayout> {
     final e = spec.elements;
     final card = UiCard(spec: spec, title: '', onRef: widget.onRef, onLink: widget.onLink, onAction: widget.onAction);
     final old = Text(l.uisOld, style: TextStyle(color: c.text3, fontSize: 13));
+    // 工单区块的折叠入口跟着当前标签下第一张卡，折叠后只留它的标题。
+    bool headerShown = false;
     Widget draw(String id) {
       final x = e[id];
       if (x == null) return old;
@@ -49,6 +62,8 @@ class _UiLayoutState extends State<UiLayout> {
       final title = x.props['title'];
       final note = x.props['note'];
       final state = x.props['state'];
+      final header = widget.onFold != null && !headerShown && x.type == 'card';
+      if (header) headerShown = true;
       final label = Row(
         children: [
           Expanded(
@@ -57,11 +72,16 @@ class _UiLayoutState extends State<UiLayout> {
               style: TextStyle(fontSize: 15, color: c.text, fontWeight: FontWeight.w600),
             ),
           ),
-          if (note is String) Text(note, style: TextStyle(color: c.text3, fontSize: 12)),
+          if (header) ...[
+            Text(l.lyTicketSide, style: TextStyle(color: c.text3, fontSize: 12)),
+            Icon(widget.folded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_up, size: 14, color: c.text3),
+          ] else if (note is String)
+            Text(note, style: TextStyle(color: c.text3, fontSize: 12)),
         ],
       );
       if (x.type == 'tabs' && ids.isNotEmpty) {
         final key = ids.contains(tab) ? tab! : ids.first;
+        if (widget.folded) return draw(key);
         return Column(
           spacing: 12,
           children: [
@@ -78,6 +98,7 @@ class _UiLayoutState extends State<UiLayout> {
         );
       }
       if (['page', 'tab', 'group', 'cols'].contains(x.type)) {
+        if (widget.folded && ids.isNotEmpty) return draw(ids.first);
         return Column(
           spacing: 12,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -93,25 +114,30 @@ class _UiLayoutState extends State<UiLayout> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            if (title != null || note != null) label,
-            if (unknown)
-              old
-            else if (state == 'empty')
-              Center(
-                child: Text(x.props['empty'] as String? ?? l.lyEmpty, style: TextStyle(color: c.text3, fontSize: 13)),
-              )
-            else if (state == 'failed')
-              Row(
-                children: [
-                  Icon(CupertinoIcons.exclamationmark_triangle, color: c.inkOrange, size: 16),
-                  Expanded(
-                    child: Text(l.lyFailed, style: TextStyle(color: c.text2, fontSize: 13)),
-                  ),
-                  CupertinoButton(onPressed: widget.onRetry, child: Text(l.lyRetry)),
-                ],
-              )
-            else
-              for (final key in ids) UiPart(id: key, el: e[key]!, card: card),
+            if (header)
+              CupertinoButton(padding: EdgeInsets.zero, onPressed: widget.onFold, child: label)
+            else if (title != null || note != null)
+              label,
+            if (!widget.folded) ...[
+              if (unknown)
+                old
+              else if (state == 'empty')
+                Center(
+                  child: Text(x.props['empty'] as String? ?? l.lyEmpty, style: TextStyle(color: c.text3, fontSize: 13)),
+                )
+              else if (state == 'failed')
+                Row(
+                  children: [
+                    Icon(CupertinoIcons.exclamationmark_triangle, color: c.inkOrange, size: 16),
+                    Expanded(
+                      child: Text(l.lyFailed, style: TextStyle(color: c.text2, fontSize: 13)),
+                    ),
+                    CupertinoButton(onPressed: widget.onRetry, child: Text(l.lyRetry)),
+                  ],
+                )
+              else
+                for (final key in ids) UiPart(id: key, el: e[key]!, card: card),
+            ],
           ],
         ),
       );

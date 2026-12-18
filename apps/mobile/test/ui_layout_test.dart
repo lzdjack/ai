@@ -59,6 +59,22 @@ void main() {
       expect(find.text(l.lyEmpty), findsOneWidget);
       await tester.tap(find.text(l.lyRetry));
       expect(n, 1);
+      var folded = false;
+      await _pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, set) => UiLayout(view: view, folded: folded, onFold: () => set(() => folded = !folded)),
+        ),
+        dark: dark,
+      );
+      expect(find.text(l.lyTicketSide), findsOneWidget);
+      await tester.tap(find.text(l.lyTicketSide));
+      await tester.pump();
+      expect(find.text('卡标题'), findsOneWidget);
+      expect(find.text('另一张卡'), findsNothing);
+      await tester.tap(find.text(l.lyTicketSide));
+      await tester.pump();
+      expect(find.text('另一张卡'), findsOneWidget);
     });
   }
 }

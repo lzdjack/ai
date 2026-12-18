@@ -61,6 +61,7 @@
   "ly.stage.production": "正式",
   "ly.save": "保存",
   "ly.board": "团队看板",
+  "ly.ticket_empty": "团队区块还没搭 · 让 AI 同事起草",
   "ly.ticket_side": "团队区块",
   "ly.ai_side": "团队小部件",
   "ly.team": "团队自己搭的",
