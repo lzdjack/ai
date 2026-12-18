@@ -41,11 +41,12 @@ import {
   sourceSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
-import { dockerProvider } from './service/docker-provider.ts';
+import { dockerProvider } from '@cloudcraft/docker-sandbox';
 import { k8sProvider } from './service/k8s-provider.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
 import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
+import { runnerProvider } from './service/runner-provider.ts';
 
 const role = process.argv[2] ?? 'all';
 const c = loadConfig();
@@ -137,7 +138,7 @@ const computers = computerSettings(c);
 // the egress proxy sits with the controller: the only place the secrets of AI computers are opened. Server
 // computers reach it through their relay, the sandbox on a member's own computer through the gateway (AC5-4c)
 const ca = role === 'sys' || role === 'all' ? await egressCa(sources!.masterKey) : null;
-if (ca)
+if (ca) {
   await startEgressProxy({
     db,
     masterKey: sources!.masterKey,
@@ -145,13 +146,17 @@ if (ca)
     settings: computers.egress,
     onError: (e) => console.error('cc-sys egress', e),
   });
-if (ca && computers.provider) {
+  // cc-sys 经 cc-app 持有的执行器隧道给团队执行器发 env.* 指令（AC8c）
+  relayFrom(db);
+  // 即使服务端本身不开服务端电脑（CC_COMPUTER_PROVIDER=none），环境控制器也要起，负责团队执行器上的电脑（AC8c）
   startEnvController({
     db,
-    provider:
-      computers.provider.kind === 'docker'
+    provider: computers.provider
+      ? computers.provider.kind === 'docker'
         ? dockerProvider(computers.provider.docker)
-        : k8sProvider(computers.provider.k8s),
+        : k8sProvider(computers.provider.k8s)
+      : null,
+    runners: runnerProvider(),
     masterKey: sources!.masterKey,
     ca,
     settings: computers.controller,

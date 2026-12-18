@@ -10,6 +10,7 @@ import {
   BoltIcon,
   BoxIcon,
   Card,
+  CheckIcon,
   LoaderIcon,
   PlusIcon,
   RefreshIcon,
@@ -198,6 +199,12 @@ export function SettingsExecutors(p: {
               <span className={`cc-tag cc-tag-${isRelease(r) ? 'b' : 'g'}`}>
                 {t(isRelease(r) ? 'ex.kind.release' : 'ex.kind.bot')}
               </span>
+              {r.scope === 'team' &&
+              !isRelease(r) &&
+              r.roles.includes('computer') &&
+              r.host?.computers?.isolation ? (
+                <span className="cc-tag cc-tag-b">{t('ex.kind.computer')}</span>
+              ) : null}
               {r.drain_mode && (drained || !r.online) ? (
                 <span className="cc-tag cc-tag-o">
                   {t(drained ? 'ex.tag.drained' : 'ex.tag.draining')}
@@ -408,6 +415,9 @@ export function SettingsExecutors(p: {
         ) : (
           <>
             {shown?.host ? <Resources runner={shown} /> : null}
+            {shown && shown.scope === 'team' && !isRelease(shown) ? (
+              <RunnerComputersCard runner={shown} platform={platform} onDone={changed} />
+            ) : null}
             <Card style={{ padding: '12px 14px' }}>
               <div className="wb-mini">{t('ex.rail.net')}</div>
               <div className="f12 t2 st-rail-text">{t('ex.rail.net.sub')}</div>
@@ -551,6 +561,169 @@ function Resources(p: { runner: RunnerSummary }) {
           ? t('ex.res.at', { ago: ago(t, p.runner.last_heartbeat_at) })
           : null}
       </div>
+    </Card>
+  );
+}
+
+/** 团队执行器上「开 AI 同事电脑」的开关与容量设置（06 §16.8 AC8c） */
+function RunnerComputersCard(p: {
+  runner: RunnerSummary;
+  platform: PlatformCalls;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const r = p.runner;
+  const info = r.host?.computers;
+  const unavailable = r.status === 'online' && Boolean(info && !info.isolation);
+  const enabled = r.roles.includes('computer') && !unavailable;
+  const defPersonal = info?.slots.personal ?? 1;
+  const defTask = info?.slots.task ?? 1;
+  const curPersonal = r.computer_slots?.personal ?? defPersonal;
+  const curTask = r.computer_slots?.task ?? defTask;
+  const [personal, setPersonal] = useState(String(curPersonal));
+  const [task, setTask] = useState(String(curTask));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setPersonal(String(curPersonal));
+    setTask(String(curTask));
+    setError(null);
+  }, [r.id, r.rev, curPersonal, curTask]);
+
+  const parsed = (raw: string) => {
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 && n <= 32 ? n : null;
+  };
+  const pVal = parsed(personal);
+  const tVal = parsed(task);
+  const dirty = pVal !== null && tVal !== null && (pVal !== curPersonal || tVal !== curTask);
+
+  const save = async (next: {
+    enabled: boolean;
+    slots?: { personal: number; task: number } | null;
+  }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await p.platform.updateRunnerComputers(r.id, { ...next, rev: r.rev });
+      p.onDone();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card style={{ padding: '12px 14px' }}>
+      <div className="row g8">
+        <span className="wb-mini grow ell">{t('ex.comp.title')}</span>
+        {info?.isolation ? (
+          <span className="cc-tag cc-tag-g">{t(`ex.comp.iso.${info.isolation}`)}</span>
+        ) : unavailable ? (
+          <span className="cc-tag cc-tag-n">{t('ex.comp.unavail.tag')}</span>
+        ) : null}
+      </div>
+      <label
+        className="row g8"
+        style={{
+          marginTop: 8,
+          alignItems: 'flex-start',
+          cursor: unavailable || busy ? 'default' : 'pointer',
+        }}
+      >
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={enabled}
+          disabled={unavailable || busy}
+          className={`cc-checkbox${enabled ? ' is-checked' : ''}${unavailable || busy ? ' is-disabled' : ''}`}
+          onClick={() => void save({ enabled: !enabled })}
+        >
+          {enabled ? <CheckIcon width={11} height={11} /> : null}
+        </button>
+        <span className="col grow" style={{ gap: 2 }}>
+          <span className="f13 w6">{t('ex.comp.enable')}</span>
+          <span className="f12 t3">{t('ex.comp.enable.sub')}</span>
+        </span>
+      </label>
+      {unavailable ? (
+        <div className="f12 st-todo" style={{ marginTop: 8, lineHeight: 1.55 }}>
+          {t(`ex.comp.unavail.${info?.unavailable ?? 'no_runtime'}`)}
+        </div>
+      ) : enabled ? (
+        <>
+          <div className="row st-kv" style={{ marginTop: 10 }}>
+            <span className="f12 t2 grow">{t('ex.comp.running.label')}</span>
+            <span className="f12 mono w6">
+              {t('ex.comp.running', {
+                personal: r.running_computers.personal,
+                task: r.running_computers.task,
+              })}
+            </span>
+          </div>
+          <div className="row g8" style={{ marginTop: 8 }}>
+            <label className="col grow" style={{ gap: 3 }}>
+              <span className="f11 t3">{t('ex.comp.personal')}</span>
+              <input
+                type="number"
+                min={0}
+                max={32}
+                className="wb-input mono f12"
+                aria-label={t('ex.comp.personal')}
+                value={personal}
+                disabled={busy}
+                onChange={(e) => setPersonal(e.target.value)}
+              />
+            </label>
+            <label className="col grow" style={{ gap: 3 }}>
+              <span className="f11 t3">{t('ex.comp.task')}</span>
+              <input
+                type="number"
+                min={0}
+                max={32}
+                className="wb-input mono f12"
+                aria-label={t('ex.comp.task')}
+                value={task}
+                disabled={busy}
+                onChange={(e) => setTask(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="row g6" style={{ marginTop: 8 }}>
+            <span className="f11 t3 grow">
+              {t('ex.comp.default', { personal: defPersonal, task: defTask })}
+            </span>
+            {r.computer_slots ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-sec"
+                disabled={busy}
+                onClick={() => void save({ enabled: true, slots: null })}
+              >
+                {t('ex.comp.reset')}
+              </button>
+            ) : null}
+            {dirty ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-pri"
+                disabled={busy}
+                onClick={() =>
+                  void save({ enabled: true, slots: { personal: pVal!, task: tVal! } })
+                }
+              >
+                {t('rel.acct.save')}
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+      {error ? (
+        <div className="f12 cn-bad" style={{ marginTop: 8 }}>
+          {error}
+        </div>
+      ) : null}
     </Card>
   );
 }

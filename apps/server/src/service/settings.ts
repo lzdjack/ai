@@ -9,7 +9,11 @@ import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
 import type { ServerComputers } from './computer-service.ts';
-import { dockerIsolation, dockerRuntime, type DockerProviderSettings } from './docker-provider.ts';
+import {
+  dockerIsolation,
+  dockerRuntime,
+  type DockerProviderSettings,
+} from '@cloudcraft/docker-sandbox';
 import type { K8sProviderSettings } from './k8s-provider.ts';
 import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';

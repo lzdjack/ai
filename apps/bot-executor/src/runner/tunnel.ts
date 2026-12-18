@@ -9,6 +9,9 @@ import {
   RUNNER_TUNNEL_PATH,
   pluginParts,
   type RunnerRpc,
+  type TunnelEnvCall,
+  type TunnelEnvMethod,
+  type TunnelEnvReply,
   type TunnelPluginCall,
   type TunnelPluginReply,
   type TunnelReply,
@@ -47,6 +50,12 @@ export interface PluginReply {
   body: Buffer;
 }
 
+/** 控制面下发的电脑操作（env.ensure / suspend / destroy / status，AC8c） */
+export interface EnvCall {
+  method: TunnelEnvMethod;
+  params: Record<string, unknown>;
+}
+
 /** The server refused the tunnel: the runner was unbound, or its secret is not valid any more. */
 const refused = (code: number) =>
   code === RUNNER_CLOSE.revoked
@@ -60,6 +69,8 @@ export function tunnelClient(
     onRefused?: (e: RunnerApiError) => void;
     /** a call to one of the plugin services this executor runs */
     onPluginCall?: (call: PluginCall) => Promise<PluginReply>;
+    /** 控制面下发的电脑操作（开、休眠、回收、查状态，AC8c） */
+    onEnvCall?: (call: EnvCall) => Promise<unknown>;
   } = {},
 ) {
   const url = new URL(RUNNER_TUNNEL_PATH, server);
@@ -129,8 +140,26 @@ export function tunnelClient(
       );
       ws.addEventListener('message', (ev) => {
         const frame = JSON.parse(String(ev.data)) as
-          TunnelReply | { op: 'welcome' } | TunnelPluginCall;
+          TunnelReply | { op: 'welcome' } | TunnelPluginCall | TunnelEnvCall;
         if ('op' in frame && frame.op === 'plugin_call') return pluginFrame(frame);
+        if ('op' in frame && frame.op === 'env_call') {
+          const sendEnv = (r: TunnelEnvReply) => {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(r));
+          };
+          const answer = o.onEnvCall
+            ? o.onEnvCall({ method: frame.method, params: frame.params })
+            : Promise.reject(new Error('this executor does not host computers'));
+          void answer.then(
+            (result) => sendEnv({ op: 'env_reply', id: frame.id, result }),
+            (e: unknown) =>
+              sendEnv({
+                op: 'env_reply',
+                id: frame.id,
+                error: (e instanceof Error ? e.message : String(e)).slice(0, 2000),
+              }),
+          );
+          return;
+        }
         if ('op' in frame) {
           welcomed = true;
           clearTimeout(timer);

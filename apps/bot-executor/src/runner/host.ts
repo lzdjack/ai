@@ -2,7 +2,7 @@
 // size, how busy it is and the version it runs. No paths, no accounts.
 import fs from 'node:fs';
 import os from 'node:os';
-import type { IsolationTier, RunnerHost } from '@cloudcraft/core-protocol';
+import type { IsolationTier, RunnerHost, RunnerHostComputers } from '@cloudcraft/core-protocol';
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: 'macOS',
@@ -25,18 +25,24 @@ export function hostInfo(o: {
   slots: number;
   /** null: no sandbox (the release executor) */
   isolation: IsolationTier | null;
+  /** AI 同事电脑在这台机器上的能力与默认容量（AC8c） */
+  computers?: () => RunnerHostComputers | undefined;
 }): () => RunnerHost {
   const cpus = os.cpus().length;
-  return () => ({
-    os: SYSTEMS[process.platform] ?? process.platform,
-    arch: process.arch,
-    cpus,
-    memory_gb: Math.round(os.totalmem() / GB),
-    // the one-minute load over the cores; systems without a load average report 0
-    cpu_used: share(cpus ? (os.loadavg()[0] ?? 0) / cpus : 0),
-    memory_used: memoryUsed(),
-    slots: o.slots,
-    isolation: o.isolation,
-    version,
-  });
+  return () => {
+    const computers = o.computers?.();
+    return {
+      os: SYSTEMS[process.platform] ?? process.platform,
+      arch: process.arch,
+      cpus,
+      memory_gb: Math.round(os.totalmem() / GB),
+      // the one-minute load over the cores; systems without a load average report 0
+      cpu_used: share(cpus ? (os.loadavg()[0] ?? 0) / cpus : 0),
+      memory_used: memoryUsed(),
+      slots: o.slots,
+      isolation: o.isolation,
+      version,
+      ...(computers ? { computers } : {}),
+    };
+  };
 }

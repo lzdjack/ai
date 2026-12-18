@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { CoreV1Api, KubeConfig } from '@kubernetes/client-node';
 import { afterAll } from 'vitest';
-import { COMPUTER_LABEL } from '../src/service/computer-inside.ts';
+import { COMPUTER_LABEL } from '@cloudcraft/docker-sandbox';
 import { k8sProvider } from '../src/service/k8s-provider.ts';
 import { serverComputerSuite } from './server-computer-suite.ts';
 

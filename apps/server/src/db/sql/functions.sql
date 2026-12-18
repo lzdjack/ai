@@ -1332,9 +1332,9 @@ language sql stable security definer set search_path = public, pg_temp as $$
   )
 $$;
 
--- 环境控制器（06 §16.2 D5、§16.8，AC5-2）：服务端电脑的排队、休眠、回收要跨空间看，只在下面几个函数里做。
--- 醒着 = starting / online / offline，槽位按电脑种类数；排着的一方 30 秒没再来问（last_active_at 没更新）就
--- 不占队。成员自己的电脑（local-host）不归控制器管。
+-- 环境控制器（06 §16.2 D5、§16.8，AC5-2、AC8c）：受管电脑（服务端电脑 + 团队执行器上的电脑）的排队、休眠、
+-- 回收要跨空间看，只在下面几个函数里做。醒着 = starting / online / offline，排着的一方 30 秒没再来问
+-- （last_active_at 没更新）就不占队。成员自己的电脑（local-host）不归控制器管。
 create or replace function sys_computer_take_slot(p_kind text, p_limit int)
 returns table (workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid, isolation_level text)
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1343,9 +1343,10 @@ declare
 begin
   perform pg_advisory_xact_lock(hashtext('cc_computer_slot:' || p_kind));
   update ai_environments e set state = 'suspended', queued_at = null, updated_at = now()
-  where e.kind = p_kind and e.state = 'queued' and e.last_active_at < now() - interval '30 seconds';
+  where e.kind = p_kind and e.provider in ('docker', 'k8s') and e.state = 'queued'
+    and e.last_active_at < now() - interval '30 seconds';
   select count(*) into awake from ai_environments e
-  where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
+  where e.kind = p_kind and e.provider in ('docker', 'k8s') and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline');
   if awake >= p_limit then
     return;
@@ -1355,17 +1356,94 @@ begin
     updated_at = now()
   where e.id = (
     select q.id from ai_environments q
-    where q.kind = p_kind and q.state = 'queued' and q.deleted_at is null
+    where q.kind = p_kind and q.provider in ('docker', 'k8s') and q.state = 'queued'
+      and q.deleted_at is null
     order by q.queued_at, q.id limit 1 for update skip locked)
   returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level;
 end $$;
 
+-- 团队执行器上的电脑（AC8c）：按每台团队执行器自己的容量和空位挑（首次开挑在线、空位最多且修单最闲的那台，
+-- 记进 provider_ref 之后一直固定在那台；那台离线就等、不换机器重建）。内存过 80% 时暂不开新电脑，修单槽位优先。
+drop function if exists sys_runner_computer_take_slot(text);
+create or replace function sys_runner_computer_take_slot(p_kind text)
+returns table (
+  workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid,
+  isolation_level text, provider_ref text, had_ref boolean
+)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_env uuid;
+  v_old_ref text;
+  v_runner uuid;
+  v_iso text;
+begin
+  perform pg_advisory_xact_lock(hashtext('cc_runner_computer_slot:' || p_kind));
+  update ai_environments e set state = 'suspended', queued_at = null, updated_at = now()
+  where e.provider = 'runner' and e.kind = p_kind and e.state = 'queued'
+    and e.last_active_at < now() - interval '30 seconds';
+
+  select q.id, q.provider_ref, pick.id, pick.iso
+  into v_env, v_old_ref, v_runner, v_iso
+  from ai_environments q
+  cross join lateral (
+    select r.id,
+           r.host->'computers'->>'isolation' as iso,
+           (coalesce((r.computer_slots->>p_kind)::int,
+                     (r.host->'computers'->'slots'->>p_kind)::int, 0)
+             - (select count(*)::int from ai_environments a
+                where a.workspace_id = r.workspace_id and a.provider = 'runner'
+                  and a.kind = p_kind and a.deleted_at is null
+                  and a.state in ('starting', 'online', 'offline')
+                  and a.provider_ref like r.id::text || ':%')) as free_slots,
+           (select count(*)::int from work_items w
+            where w.workspace_id = r.workspace_id and w.status = 'leased'
+              and w.lease_expires_at > now()
+              and w.lease_owner = 'runner:' || r.id::text) as running_steps
+    from runners r
+    where r.workspace_id = q.workspace_id
+      and r.deleted_at is null
+      and r.status = 'online'
+      and r.last_heartbeat_at > now() - interval '1 minute'
+      and not r.drain_mode
+      and r.scope = 'team'
+      and 'computer' = any(r.runner_roles)
+      and r.host->'computers'->>'isolation' is not null
+      and coalesce((r.host->>'memory_used')::double precision, 0) < 0.80
+      and (q.provider_ref is null or split_part(q.provider_ref, ':', 1) = r.id::text)
+    order by free_slots desc, running_steps asc, r.priority desc, r.id asc
+    limit 1
+  ) pick
+  where q.provider = 'runner' and q.kind = p_kind and q.state = 'queued'
+    and q.deleted_at is null
+    and pick.free_slots > 0
+  order by q.queued_at, q.id
+  limit 1
+  for update of q skip locked;
+
+  if v_env is null then
+    return;
+  end if;
+
+  return query
+  update ai_environments e set
+    state = 'starting',
+    queued_at = null,
+    device_key_fpr = null,
+    provider_ref = coalesce(e.provider_ref, v_runner::text || ':cc-env-' || e.id::text),
+    isolation_level = v_iso,
+    updated_at = now()
+  where e.id = v_env
+  returning e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level,
+    e.provider_ref, (v_old_ref is not null);
+end $$;
+
 -- 醒着、没人占着、空闲过了时长的：该休眠了。任务工作区的任务已经结束（交了、取消了）的不等：它的会话不会再干活，
 -- 占着的槽位马上让给排队的任务（盲写验收检查交了，改代码的任务紧接着就要电脑）；任务重新开始时再叫醒，磁盘还在
+drop function if exists sys_computers_idle(text, int);
 create or replace function sys_computers_idle(p_kind text, p_idle_seconds int)
-returns table (env_id uuid, provider_ref text)
+returns table (env_id uuid, provider text, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.id, e.provider_ref from ai_environments e
+  select e.id, e.provider, e.provider_ref from ai_environments e
   where e.kind = p_kind and e.provider <> 'local-host' and e.deleted_at is null
     and e.state in ('starting', 'online', 'offline')
     and (
@@ -1384,12 +1462,13 @@ language sql stable security definer set search_path = public, pg_temp as $$
             and t.status = 'active')))
 $$;
 
--- 有人占着、执行器却这么久没连上（起不来或掉了）的：重新起
+-- 有人占着、执行器却这么久没连上（起不来或掉了）的：重新起。团队执行器上的电脑只在它绑定的那台执行器在线时重起
+drop function if exists sys_computers_lost(int);
 create or replace function sys_computers_lost(p_seconds int)
 returns table (workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid, isolation_level text,
-  provider_ref text)
+  provider text, provider_ref text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level, e.provider_ref
+  select e.workspace_id, e.id, e.env_key, e.owner_user_id, e.isolation_level, e.provider, e.provider_ref
   from ai_environments e
   where e.provider <> 'local-host' and e.deleted_at is null and e.state in ('starting', 'offline')
     and e.updated_at < now() - make_interval(secs => p_seconds)
@@ -1397,6 +1476,15 @@ language sql stable security definer set search_path = public, pg_temp as $$
       select 1 from ai_env_leases l
       where l.workspace_id = e.workspace_id and l.env_id = e.id and l.expires_at > now()
         and l.deleted_at is null)
+    and (
+      e.provider <> 'runner'
+      or (e.provider_ref is not null and exists (
+        select 1 from runners r
+        where r.id::text = split_part(e.provider_ref, ':', 1)
+          and r.workspace_id = e.workspace_id and r.deleted_at is null
+          and r.status = 'online' and r.last_heartbeat_at > now() - interval '1 minute'
+          and not r.drain_mode and 'computer' = any(r.runner_roles)
+          and r.host->'computers'->>'isolation' is not null)))
 $$;
 
 -- 到了回收的时候（D5）：个人电脑、草稿沙箱、验证环境按多久没用，任务工作区按任务结束了多久；有人占着的不收
@@ -1431,24 +1519,41 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and e.last_active_at < now() - make_interval(days => p_personal_days - p_notice_days)
 $$;
 
--- 移除了、提供方那边的容器和磁盘还在的：删掉
+-- 移除了、提供方那边的容器和磁盘还在的：删掉。团队执行器离线时先等它回来再删卷；执行器已解绑的直接标 runner_gone
+drop function if exists sys_computers_to_destroy();
 create or replace function sys_computers_to_destroy()
-returns table (env_id uuid, provider_ref text)
+returns table (env_id uuid, provider text, provider_ref text, runner_gone boolean)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select e.id, e.provider_ref from ai_environments e
+  select e.id, e.provider, e.provider_ref,
+         case when e.provider <> 'runner' then false
+              else (r.id is null or r.deleted_at is not null or r.status = 'revoked')
+         end as runner_gone
+  from ai_environments e
+  left join runners r
+    on e.provider = 'runner'
+   and r.workspace_id = e.workspace_id
+   and r.id::text = split_part(e.provider_ref, ':', 1)
   where e.provider <> 'local-host' and e.state = 'removed' and e.provider_ref is not null
+    and (
+      e.provider <> 'runner'
+      or r.id is null or r.deleted_at is not null or r.status = 'revoked'
+      or (r.status = 'online' and r.last_heartbeat_at > now() - interval '1 minute'))
 $$;
 
--- 控制器记下一台服务端电脑：p_state 为空时状态不动；p_ref 非空时记提供方那边叫它什么，p_clear_ref 清掉（删干净
--- 了）；p_forget_key 作废执行器这次开机的钥匙，网关马上断开它（休眠、删掉、重新起之前）
+-- 控制器记下一台受管电脑：p_state 为空时状态不动；p_ref 非空时记提供方那边叫它什么，p_clear_ref 清掉（删干净
+-- 了）；p_forget_key 作废执行器这次开机的钥匙，网关马上断开它（休眠、删掉、重新起之前）；p_isolation 非空时记实际隔离程度
+drop function if exists sys_computer_mark(uuid, text, text, boolean, boolean);
+drop function if exists sys_computer_mark(uuid, text, text, boolean, boolean, text);
 create or replace function sys_computer_mark(
-  p_env uuid, p_state text, p_ref text, p_clear_ref boolean, p_forget_key boolean
+  p_env uuid, p_state text, p_ref text, p_clear_ref boolean, p_forget_key boolean,
+  p_isolation text default null
 ) returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   update ai_environments e set
     state = coalesce(p_state, e.state),
     provider_ref = case when p_clear_ref then null else coalesce(p_ref, e.provider_ref) end,
+    isolation_level = coalesce(p_isolation, e.isolation_level),
     device_key_fpr = case when p_forget_key then null else e.device_key_fpr end,
     queued_at = case when coalesce(p_state, e.state) = 'queued' then coalesce(e.queued_at, now()) end,
     updated_at = now(), rev = e.rev + 1
@@ -1458,12 +1563,74 @@ begin
   end if;
 end $$;
 
+-- 管理员解绑一台团队执行器时（AC8c）：它上面所有成员的电脑一起回收并立刻断开，下次用到时在别的执行器上新建
+create or replace function sys_runner_computers_revoke(p_workspace uuid, p_runner uuid)
+returns int
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  r record;
+  n int := 0;
+begin
+  for r in
+    update ai_environments e set
+      state = 'removed',
+      provider_ref = null,
+      device_key_fpr = null,
+      queued_at = null,
+      updated_at = now(),
+      rev = e.rev + 1
+    where e.workspace_id = p_workspace
+      and e.provider = 'runner'
+      and e.deleted_at is null
+      and e.state <> 'removed'
+      and e.provider_ref like p_runner::text || ':%'
+    returning e.id
+  loop
+    n := n + 1;
+    perform pg_notify('cc_computer_changed', r.id::text);
+  end loop;
+  return n;
+end $$;
+
+-- 团队执行器上的电脑经网关出网通道（/v1/computers/egress，AC8c）时核对：这台电脑属于该空间且绑在这台执行器上
+create or replace function sys_runner_egress_ok(p_workspace uuid, p_runner uuid, p_env uuid)
+returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from ai_environments e
+    where e.id = p_env
+      and e.workspace_id = p_workspace
+      and e.provider = 'runner'
+      and e.state <> 'removed'
+      and e.deleted_at is null
+      and e.provider_ref like p_runner::text || ':%'
+  )
+$$;
+
+-- 设置 → 执行器（AC8c）：每台团队执行器上当前醒着的电脑台数（只回总数，不露成员信息）
+create or replace function sys_runner_computer_counts(p_workspace uuid)
+returns table (runner_id uuid, personal int, task int)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select split_part(e.provider_ref, ':', 1)::uuid as runner_id,
+         count(*) filter (where e.kind = 'personal')::int as personal,
+         count(*) filter (where e.kind = 'task')::int as task
+  from ai_environments e
+  where e.workspace_id = p_workspace
+    and e.provider = 'runner'
+    and e.deleted_at is null
+    and e.state in ('starting', 'online', 'offline')
+    and e.provider_ref is not null
+  group by 1
+$$;
+
 revoke all on function app_enter_computer(uuid, text) from public;
 revoke all on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) from public;
 grant execute on function app_enter_computer(uuid, text) to cc_app;
 grant execute on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) to cc_app;
 revoke all on function sys_computer_take_slot(text, int) from public;
 grant execute on function sys_computer_take_slot(text, int) to cc_app;
+revoke all on function sys_runner_computer_take_slot(text) from public;
+grant execute on function sys_runner_computer_take_slot(text) to cc_app;
 revoke all on function sys_computers_idle(text, int) from public;
 grant execute on function sys_computers_idle(text, int) to cc_app;
 revoke all on function sys_computers_lost(int) from public;
@@ -1474,8 +1641,14 @@ revoke all on function sys_computers_expiring(int, int) from public;
 grant execute on function sys_computers_expiring(int, int) to cc_app;
 revoke all on function sys_computers_to_destroy() from public;
 grant execute on function sys_computers_to_destroy() to cc_app;
-revoke all on function sys_computer_mark(uuid, text, text, boolean, boolean) from public;
-grant execute on function sys_computer_mark(uuid, text, text, boolean, boolean) to cc_app;
+revoke all on function sys_computer_mark(uuid, text, text, boolean, boolean, text) from public;
+grant execute on function sys_computer_mark(uuid, text, text, boolean, boolean, text) to cc_app;
+revoke all on function sys_runner_computers_revoke(uuid, uuid) from public;
+grant execute on function sys_runner_computers_revoke(uuid, uuid) to cc_app;
+revoke all on function sys_runner_egress_ok(uuid, uuid, uuid) from public;
+grant execute on function sys_runner_egress_ok(uuid, uuid, uuid) to cc_app;
+revoke all on function sys_runner_computer_counts(uuid) from public;
+grant execute on function sys_runner_computer_counts(uuid) to cc_app;
 
 -- 工作流的 AI 节点（AC6-3）：这个流程里在做的任务是谁的。任务只有负责人自己看得见，系统停任务、转补充说明前
 -- 用它找到负责人，再以负责人的身份去做

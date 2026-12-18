@@ -54,7 +54,7 @@ const RENEW_MS = 25_000;
 /** 卡片隔多久重读一次电脑的状态 */
 const LIST_MS = 10_000;
 
-/** 我的电脑：登记过的本机优先，其余取最近用过的那台服务器电脑 */
+/** 我的电脑：本人登记的电脑在线时优先，离线或没登记时看团队执行器 / 服务器上的个人电脑（06 §16.2 D4 AC8c） */
 export function useMyComputer(
   calls: AiCalls,
   /** 变了就马上重读（桌面端登记、移除本机后） */
@@ -71,7 +71,7 @@ export function useMyComputer(
           const server = [...r.items]
             .filter((x) => x.kind !== 'device')
             .sort((a, b) => (b.last_active_at ?? '').localeCompare(a.last_active_at ?? ''))[0];
-          setPc(device ?? server ?? null);
+          setPc(device?.state === 'online' ? device : (server ?? device ?? null));
         },
         () => {},
       );

@@ -125,3 +125,7 @@ export function containerUser(native: boolean): string {
   if (uid === 0) throw new Error('do not run as root with Linux Docker: use a user of its own');
   return `${uid}:${process.getgid!()}`;
 }
+
+export * from './env-provider.ts';
+export * from './computer-inside.ts';
+export * from './docker-provider.ts';

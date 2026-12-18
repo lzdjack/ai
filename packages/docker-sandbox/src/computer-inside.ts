@@ -1,10 +1,10 @@
-// 服务端电脑里面长什么样（docs/06 §16.8、§16.14）：各提供方（docker、k8s）共用。镜像沿用代码沙箱的镜像
-// （infra/sandbox），开发时执行器以源码跑（仓库只读挂进 /opt/cloudcraft，Node 直接剥类型）；工作目录、HOME、执行器
-// 自己的钥匙和账本各在一块盘上；执行器以 root 跑，命令一律以普通用户（1000）跑。出网（AC4d-3）：电脑只连得到它的
-// 中继（infra/sandbox/egress-relay.mjs），网关和出口代理都经中继到；命令的 HTTP(S)_PROXY 指向中继，只认出口代理的 CA。
+// 受管电脑里面长什么样（docs/06 §16.8、§16.14）：各提供方（docker、runner、k8s）共用。镜像沿用代码沙箱的镜像
+// （infra/sandbox），执行器以源码挂进 /opt/cloudcraft（Node 直接剥类型）；工作目录、HOME、执行器自己的钥匙和账本
+// 各在一块盘上；执行器以 root 跑，命令一律以普通用户（1000）跑。出网（AC4d-3）：电脑只连得到它的中继
+// （infra/sandbox/egress-relay.mjs），网关和出口代理都经中继到；命令的 HTTP(S)_PROXY 指向中继，只认出口代理的 CA。
 import path from 'node:path';
 import { type ComputerIsolation, egressRunEnv } from '@cloudcraft/core-protocol';
-import { ensureSandboxImage, sandboxImageTag } from '@cloudcraft/docker-sandbox';
+import { ensureSandboxImage, sandboxImageTag } from './index.ts';
 import type { EnvConnect } from './env-provider.ts';
 
 export const EXECUTOR = '/opt/cloudcraft';

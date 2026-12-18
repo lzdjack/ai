@@ -5,6 +5,7 @@
 // write-back carries the lease token and fence it was handed, so a runner that lost its lease cannot
 // write, and is signed with the runner's attest key, so a result nobody signed is refused.
 import { Type, type Static } from 'typebox';
+import { COMPUTER_ISOLATIONS } from './computer.ts';
 import { CredentialEnvelope } from './connectors.ts';
 import { EVIDENCE_TYPES } from './round-record.ts';
 
@@ -127,6 +128,29 @@ export const PLUGIN_HEADERS = [
   'mcp-protocol-version',
 ] as const;
 
+/** 控制面经执行器隧道发给团队执行器的电脑指令（06 §16.8 AC8c）：按电脑 id 幂等 */
+export const TUNNEL_ENV_METHODS = [
+  'env.ensure',
+  'env.suspend',
+  'env.destroy',
+  'env.status',
+] as const;
+export type TunnelEnvMethod = (typeof TUNNEL_ENV_METHODS)[number];
+export const TunnelEnvCall = Type.Object({
+  op: Type.Literal('env_call'),
+  id: Type.String({ maxLength: 40 }),
+  method: Type.Enum(TUNNEL_ENV_METHODS),
+  params: Type.Record(Type.String(), Type.Unknown()),
+});
+export type TunnelEnvCall = Static<typeof TunnelEnvCall>;
+export const TunnelEnvReply = Type.Object({
+  op: Type.Literal('env_reply'),
+  id: Type.String({ maxLength: 40 }),
+  result: Type.Optional(Type.Unknown()),
+  error: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+export type TunnelEnvReply = Static<typeof TunnelEnvReply>;
+
 /** Why the server closed a tunnel; the executor does not dial again with the same secret. */
 export const RUNNER_CLOSE = {
   /** hello missing, late or with a secret that does not match */
@@ -222,6 +246,33 @@ export const RunnerPluginSpec = Type.Object({
 });
 export type RunnerPluginSpec = Static<typeof RunnerPluginSpec>;
 
+/** 一台团队执行器开 AI 同事电脑的并发容量（个人电脑、任务工作区各几台，06 §16.8 AC8c） */
+export const RunnerComputerSlots = Type.Object(
+  {
+    personal: Type.Integer({ minimum: 0, maximum: 32 }),
+    task: Type.Integer({ minimum: 0, maximum: 32 }),
+  },
+  { additionalProperties: false },
+);
+export type RunnerComputerSlots = Static<typeof RunnerComputerSlots>;
+
+/** 执行器机器开不了 AI 同事电脑的原因类别 */
+export const RUNNER_COMPUTER_UNAVAILABLE = ['process_mode', 'no_docker', 'no_runtime'] as const;
+export type RunnerComputerUnavailable = (typeof RUNNER_COMPUTER_UNAVAILABLE)[number];
+
+/** 执行器上报的「能不能开电脑」与默认容量（06 §16.8 AC8c） */
+export const RunnerHostComputers = Type.Object({
+  /** 可用的电脑隔离程度；null = 这台机器开不了电脑，原因见 unavailable */
+  isolation: Type.Union([Type.Null(), Type.Enum(COMPUTER_ISOLATIONS)]),
+  /** 开不了电脑的原因类别 */
+  unavailable: Type.Optional(Type.Enum(RUNNER_COMPUTER_UNAVAILABLE)),
+  /** 报错原文（排障看） */
+  unavailable_detail: Type.Optional(Type.String({ maxLength: 300 })),
+  /** 执行器按本机内存算出的默认容量 */
+  slots: RunnerComputerSlots,
+});
+export type RunnerHostComputers = Static<typeof RunnerHostComputers>;
+
 /** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
 export const RunnerHost = Type.Object({
   os: Type.String({ maxLength: 40 }),
@@ -240,6 +291,8 @@ export const RunnerHost = Type.Object({
   version: Type.String({ maxLength: 40 }),
   /** the plugin services it runs for the workspace (M3t) and how each is doing */
   plugins: Type.Optional(Type.Array(RunnerPluginState, { maxItems: 50 })),
+  /** AI 同事电脑在这台机器上的能力与默认容量（AC8c） */
+  computers: Type.Optional(RunnerHostComputers),
 });
 export type RunnerHost = Static<typeof RunnerHost>;
 

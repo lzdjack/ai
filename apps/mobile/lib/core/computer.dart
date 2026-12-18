@@ -24,13 +24,13 @@ final computersProvider = FutureProvider.autoDispose<List<ComputerSummary>>((ref
   }
 });
 
-/// 我的电脑：登记过的本机优先，其余取最近用过的那台服务器上的电脑（ai-computer.tsx useMyComputer）
+/// 我的电脑：本人登记的电脑在线时优先，离线或没登记时看团队执行器 / 服务器上的个人电脑（06 §16.2 D4 AC8c）
 ComputerSummary? myComputer(List<ComputerSummary> all) {
   final device = all.where((c) => c.kind == ComputerSummaryKind.device).firstOrNull;
-  if (device != null) return device;
+  if (device != null && device.state == ComputerSummaryState.online) return device;
   final own = all.where((c) => c.kind == ComputerSummaryKind.personal).toList()
     ..sort((a, b) => (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0)));
-  return own.firstOrNull;
+  return own.firstOrNull ?? device;
 }
 
 /// 任务用的电脑：每个任务单独开的那几台

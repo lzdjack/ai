@@ -21,7 +21,7 @@ import {
   type EgressProxy,
 } from '../src/service/egress-proxy.ts';
 import { egressCa, type EgressCa } from '../src/service/egress-tls.ts';
-import type { ServerComputerKind } from '../src/service/env-provider.ts';
+import type { ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
 

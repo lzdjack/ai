@@ -1,7 +1,7 @@
 // Operations baseline (docs/06 §13.5): the workspace's health numbers with their alert thresholds,
 // and the executors with drain_mode, which an admin turns on before upgrading or restarting one.
 import { Type, type Static } from 'typebox';
-import { RunnerHost } from './runner-transport.ts';
+import { RunnerComputerSlots, RunnerHost } from './runner-transport.ts';
 
 /** What each metric measures (i18n ops.metric.*); thresholds come from the server's config. */
 export const OPS_METRICS = [
@@ -53,6 +53,7 @@ export type OpsMetrics = Static<typeof OpsMetrics>;
 export const RunnerSummary = Type.Object({
   id: Type.String({ format: 'uuid' }),
   name: Type.String(),
+  scope: Type.Union([Type.Literal('personal'), Type.Literal('team'), Type.Literal('cloud')]),
   roles: Type.Array(Type.String()),
   status: Type.Union([Type.Literal('pending'), Type.Literal('online'), Type.Literal('revoked')]),
   /** online: a heartbeat within the last minute */
@@ -79,6 +80,10 @@ export const RunnerSummary = Type.Object({
   ]),
   /** what its last heartbeat said about its machine; null: it never did */
   host: Type.Union([RunnerHost, Type.Null()]),
+  /** 管理员自定义的 AI 同事电脑容量覆盖；null 表示按执行器上报的默认值（AC8c） */
+  computer_slots: Type.Union([RunnerComputerSlots, Type.Null()]),
+  /** 这台执行器上当前醒着的 AI 同事电脑台数（AC8c） */
+  running_computers: RunnerComputerSlots,
   /** a pending one: until when its enrollment token works */
   enroll_expires_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
   last_heartbeat_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),

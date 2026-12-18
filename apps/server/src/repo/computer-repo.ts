@@ -4,6 +4,7 @@ import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ComputerIsolation, ComputerState } from '@cloudcraft/core-protocol';
 import type { Tx } from '../db/client.ts';
 import { aiEnvironments, aiSessions, aiTasks, workspaces } from '../db/schema/index.ts';
+import { HEARTBEAT_FRESH } from './runner-repo.ts';
 
 export type ComputerRow = typeof aiEnvironments.$inferSelect;
 
@@ -110,7 +111,7 @@ export async function enrollServerComputer(tx: Tx, envId: string, fpr: string): 
   return rows.length > 0;
 }
 
-/** 一台服务端电脑（没有就建一行、休眠着）；建在调用方的空间、以 owner 的名义 */
+/** 一台受管电脑（没有就建一行、休眠着）；回收过或从未起过的在切换提供方时更新到新提供方 */
 export async function serverComputer(
   tx: Tx,
   o: {
@@ -127,8 +128,75 @@ export async function serverComputer(
       state, last_active_at)
     values (${o.workspaceId}, ${o.envKey}, ${o.ownerUserId}, ${o.kind}, ${o.provider}, ${o.isolation},
       'suspended', now())
-    on conflict (workspace_id, env_key) do nothing`);
+    on conflict (workspace_id, env_key) do update
+    set provider = excluded.provider,
+        isolation_level = excluded.isolation_level,
+        provider_ref = null,
+        state = 'suspended',
+        updated_at = now(),
+        rev = ai_environments.rev + 1
+    where ai_environments.provider_ref is null
+      and ai_environments.state in ('removed', 'suspended')
+      and (ai_environments.provider <> excluded.provider or ai_environments.state = 'removed')`);
   return (await computerByKey(tx, o.envKey))!;
+}
+
+/**
+ * 本空间有没有能开 AI 同事电脑的团队执行器（AC8c）：scope=team、角色带 computer、机器有可用 Docker 运行时。
+ * 优先返回在线且未排空的；全离线时也返回一台，好让上层知道「有团队执行器只是离线了」。
+ */
+export async function teamComputerRunner(tx: Tx): Promise<{
+  id: string;
+  online: boolean;
+  isolation: ComputerIsolation;
+} | null> {
+  const r = await tx.execute<{ id: string; online: boolean; isolation: ComputerIsolation }>(sql`
+    select r.id,
+           coalesce(r.status = 'online' and not r.drain_mode and ${HEARTBEAT_FRESH}, false) as online,
+           r.host->'computers'->>'isolation' as isolation
+    from runners r
+    where r.deleted_at is null
+      and r.status <> 'revoked'
+      and r.scope = 'team'
+      and 'computer' = any(r.runner_roles)
+      and r.host->'computers'->>'isolation' is not null
+    order by 2 desc, r.priority desc, r.created_at asc
+    limit 1`);
+  return r.rows[0] ?? null;
+}
+
+/** 某台绑定的团队执行器现在能不能开电脑（在线、未排空、未解绑、仍带着 computer 角色且有可用运行时） */
+export async function runnerCanHostComputers(tx: Tx, runnerId: string): Promise<boolean> {
+  const r = await tx.execute<{ ok: boolean }>(sql`
+    select exists (
+      select 1 from runners r
+      where r.id = ${runnerId}::uuid
+        and r.deleted_at is null
+        and r.status = 'online'
+        and ${HEARTBEAT_FRESH}
+        and not r.drain_mode
+        and r.scope = 'team'
+        and 'computer' = any(r.runner_roles)
+        and r.host->'computers'->>'isolation' is not null
+    ) as ok`);
+  return r.rows[0]?.ok === true;
+}
+
+/** 这个会话上一次真正成功用过的电脑（AC8c：中途换了电脑时给模型带一句提示，不搬文件） */
+export async function lastSessionComputer(
+  tx: Tx,
+  sessionId: string,
+  excludeCallKey: string,
+): Promise<string | null> {
+  const r = await tx.execute<{ env_id: string }>(sql`
+    select env_id from ai_outlet_claims
+    where session_id = ${sessionId}::uuid
+      and env_id is not null
+      and status = 'succeeded'
+      and call_key <> ${excludeCallKey}
+    order by claimed_at desc
+    limit 1`);
+  return r.rows[0]?.env_id ?? null;
 }
 
 /**

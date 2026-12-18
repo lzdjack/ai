@@ -21,6 +21,7 @@ import {
   ComputerReplyPart,
   ComputerView,
   ComputerViewQuery,
+  RunnerEgressHello,
   ViewInput,
   type ComputerCommand,
   type ComputerReply,
@@ -29,10 +30,11 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { Db } from '../db/client.ts';
+import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { verifyEgressRelayToken } from '../service/egress-proxy.ts';
 import {
   COMPUTER_CHANGED,
   computerCallAllowed,
@@ -93,6 +95,8 @@ export interface ComputerEgressSettings {
 
 /** 出网通道里积压到这么多字节就先停一停读另一头 */
 const EGRESS_HIGH_WATER = 1 << 20;
+/** 单帧上限（小于网关 64KB 帧限制，避免大块数据触发 1009） */
+const EGRESS_CHUNK = 32 * 1024;
 
 export function computerRoutes(
   app: FastifyInstance,
@@ -389,32 +393,64 @@ export function computerRoutes(
       });
 
       async function open(frame: unknown) {
-        if (
-          !egress ||
-          !Value.Check(ComputerEgressHello, frame) ||
-          !proofHolds(frame.env_id, frame.public_key, frame.proof)
-        )
-          return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
-        let d: Awaited<ReturnType<typeof deviceEgress>>;
-        try {
-          d = await deviceEgress(db, masterKey, frame.env_id, keyFingerprint(frame.public_key));
-        } catch (e) {
-          req.log.error(e);
-          return socket.close(1011, 'error');
-        }
-        if (!d) return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+        if (!egress) return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+        let token: string | null = null;
+        if (Value.Check(ComputerEgressHello, frame)) {
+          if (!proofHolds(frame.env_id, frame.public_key, frame.proof))
+            return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+          try {
+            const d = await deviceEgress(
+              db,
+              masterKey,
+              frame.env_id,
+              keyFingerprint(frame.public_key),
+            );
+            token = d?.token ?? null;
+          } catch (e) {
+            req.log.error(e);
+            return socket.close(1011, 'error');
+          }
+        } else if (Value.Check(RunnerEgressHello, frame)) {
+          // 团队执行器上的电脑（AC8c）：核对执行器身份、中继令牌签名，以及这台电脑确实绑在该执行器上
+          const claims = verifyEgressRelayToken(masterKey, frame.token);
+          if (!claims) return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+          try {
+            const ok = await withRunnerTx(
+              db,
+              { runnerId: frame.runner_id, secret: frame.secret },
+              async (_tx, ctx) => {
+                if (ctx.workspaceId !== claims.ws) return false;
+                const r = await db.pool.query<{ ok: boolean }>(
+                  'select sys_runner_egress_ok($1, $2, $3) as ok',
+                  [ctx.workspaceId, frame.runner_id, claims.env],
+                );
+                return r.rows[0]?.ok === true;
+              },
+            );
+            if (ok) token = frame.token;
+          } catch (e) {
+            if (e instanceof RunnerAuthError)
+              return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+            req.log.error(e);
+            return socket.close(1011, 'error');
+          }
+        } else return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
+        if (!token) return socket.close(COMPUTER_CLOSE.unauthorized, 'unauthorized');
         if (socket.readyState !== 1) return;
         const host = ['0.0.0.0', '::'].includes(egress.host) ? '127.0.0.1' : egress.host;
         const conn = net.connect(egress.port, host, () => {
           clearTimeout(deadline);
-          conn.write(`CC-EGRESS ${d.token}\n`);
+          conn.write(`CC-EGRESS ${token}\n`);
           socket.send(COMPUTER_EGRESS_READY);
         });
         up = conn;
         conn.on('data', (chunk) => {
-          socket.send(chunk, () => {
-            if (socket.bufferedAmount < EGRESS_HIGH_WATER) conn.resume();
-          });
+          for (let i = 0; i < chunk.length; i += EGRESS_CHUNK) {
+            const slice = chunk.subarray(i, Math.min(i + EGRESS_CHUNK, chunk.length));
+            socket.send(slice, () => {
+              if (socket.bufferedAmount < EGRESS_HIGH_WATER) conn.resume();
+            });
+          }
           if (socket.bufferedAmount >= EGRESS_HIGH_WATER) conn.pause();
         });
         conn.on('drain', () => socket.resume());

@@ -10598,6 +10598,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/runners/{id}/computers": {
+      "put": {
+        "operationId": "putWorkspacesRunnersByIdComputers",
+        "tags": [
+          "runners"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRunnerComputersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/runners/{id}/drain": {
       "post": {
         "operationId": "postWorkspacesRunnersByIdDrain",
@@ -16951,6 +17011,7 @@
           "provider": {
             "enum": [
               "local-host",
+              "runner",
               "docker",
               "k8s"
             ],
@@ -17483,6 +17544,9 @@
               "release"
             ],
             "type": "string"
+          },
+          "computer": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -24100,6 +24164,26 @@
         },
         "additionalProperties": false
       },
+      "RunnerComputerSlots": {
+        "type": "object",
+        "required": [
+          "personal",
+          "task"
+        ],
+        "properties": {
+          "personal": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "task": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          }
+        },
+        "additionalProperties": false
+      },
       "RunnerConnectCheck": {
         "type": "object",
         "required": [
@@ -24265,6 +24349,44 @@
             "items": {
               "$ref": "#/components/schemas/RunnerPluginState"
             }
+          },
+          "computers": {
+            "$ref": "#/components/schemas/RunnerHostComputers"
+          }
+        }
+      },
+      "RunnerHostComputers": {
+        "type": "object",
+        "required": [
+          "isolation",
+          "slots"
+        ],
+        "properties": {
+          "isolation": {
+            "enum": [
+              "host",
+              "sandbox",
+              "container",
+              "gvisor",
+              "microvm"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "unavailable": {
+            "enum": [
+              "process_mode",
+              "no_docker",
+              "no_runtime"
+            ],
+            "type": "string"
+          },
+          "unavailable_detail": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "slots": {
+            "$ref": "#/components/schemas/RunnerComputerSlots"
           }
         }
       },
@@ -24326,6 +24448,7 @@
         "required": [
           "id",
           "name",
+          "scope",
           "roles",
           "status",
           "online",
@@ -24335,6 +24458,8 @@
           "running",
           "drain",
           "host",
+          "computer_slots",
+          "running_computers",
           "enroll_expires_at",
           "last_heartbeat_at",
           "rev"
@@ -24346,6 +24471,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "team",
+              "cloud"
+            ]
           },
           "roles": {
             "type": "array",
@@ -24420,6 +24553,17 @@
               }
             ],
             "nullable": true
+          },
+          "computer_slots": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunnerComputerSlots"
+              }
+            ],
+            "nullable": true
+          },
+          "running_computers": {
+            "$ref": "#/components/schemas/RunnerComputerSlots"
           },
           "enroll_expires_at": {
             "type": "string",
@@ -27409,6 +27553,30 @@
             }
           }
         }
+      },
+      "UpdateRunnerComputersRequest": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "rev"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "slots": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunnerComputerSlots"
+              }
+            ],
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "UploadAttachmentRequest": {
         "type": "object",

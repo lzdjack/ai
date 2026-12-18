@@ -35,8 +35,9 @@ import {
   refOf,
   relayForwards,
   sandboxDir,
-} from './computer-inside.ts';
-import type { EnvCapabilities, EnvProvider } from './env-provider.ts';
+  type EnvCapabilities,
+  type EnvProvider,
+} from '@cloudcraft/docker-sandbox';
 
 export interface K8sProviderSettings {
   /** 电脑跑在哪个运行时：gvisor、kata（microVM，要 KVM 节点）、runc（只给本机开发，成员之间隔离较弱） */

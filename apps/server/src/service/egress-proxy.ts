@@ -33,7 +33,7 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import type { EgressCa } from './egress-tls.ts';
-import type { ServerComputerKind } from './env-provider.ts';
+import type { ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { credentialOf } from './secrets.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 
@@ -77,6 +77,10 @@ export const egressKindOf = (kind: EgressIdentity['kind']): ServerComputerKind =
 /** 中继报给出口代理的令牌：只在中继容器里，电脑里没有 */
 export const egressRelayToken = (masterKey: Buffer, id: Omit<EgressIdentity, 'exp'>) =>
   signClaims<EgressIdentity>(masterKey, RELAY_LABEL, { ...id, exp: Date.now() + 400 * 86_400_000 });
+
+/** 核对中继令牌（网关给团队执行器上的电脑转出网通道前用，AC8c） */
+export const verifyEgressRelayToken = (masterKey: Buffer, token: string) =>
+  readClaims<EgressIdentity>(masterKey, RELAY_LABEL, token);
 
 /** 这台电脑里某条规则的密钥长什么样：只对这台电脑、这条规则有效 */
 export function egressPlaceholder(masterKey: Buffer, envId: string, ruleId: string): string {
