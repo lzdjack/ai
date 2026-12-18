@@ -4,8 +4,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { COMPUTER_LABEL, refOf } from '../src/service/computer-inside.ts';
-import { dockerIsolation, dockerProvider, dockerRuntime } from '../src/service/docker-provider.ts';
+import {
+  COMPUTER_LABEL,
+  dockerIsolation,
+  dockerProvider,
+  dockerRuntime,
+  refOf,
+} from '@cloudcraft/docker-sandbox';
 import { serverComputerSuite } from './server-computer-suite.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../../..');

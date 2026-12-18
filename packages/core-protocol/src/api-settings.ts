@@ -4,6 +4,7 @@
 // stored, so neither the API process nor an executor can read it back.
 import { Type, type Static } from 'typebox';
 import { RunnerSummary } from './api-ops.ts';
+import { RunnerComputerSlots } from './runner-transport.ts';
 
 const closed = { additionalProperties: false } as const;
 
@@ -15,6 +16,8 @@ export const CreateRunnerRequest = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 60 }),
     role: Type.Enum(RUNNER_KINDS),
+    /** 团队修单执行器是否默认勾选「开 AI 同事的电脑」（06 §16.8 AC8c；不填默认 true） */
+    computer: Type.Optional(Type.Boolean()),
   },
   closed,
 );
@@ -50,6 +53,18 @@ export const RenameRunnerRequest = Type.Object(
   closed,
 );
 export type RenameRunnerRequest = Static<typeof RenameRunnerRequest>;
+
+/** 设置 → 执行器：开关团队执行器的「开电脑」角色，并可选自定义个人电脑 / 任务工作区并发上限（AC8c） */
+export const UpdateRunnerComputersRequest = Type.Object(
+  {
+    enabled: Type.Boolean(),
+    /** 不传保留原值；传 null 恢复按执行器机器内存计算的默认值 */
+    slots: Type.Optional(Type.Union([RunnerComputerSlots, Type.Null()])),
+    rev: Type.Integer(),
+  },
+  closed,
+);
+export type UpdateRunnerComputersRequest = Static<typeof UpdateRunnerComputersRequest>;
 
 export const RevokeRunnerRequest = Type.Object({ rev: Type.Integer() }, closed);
 export type RevokeRunnerRequest = Static<typeof RevokeRunnerRequest>;

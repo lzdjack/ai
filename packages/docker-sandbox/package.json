@@ -3,8 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Docker 沙箱底座：调 docker、代码沙箱镜像、容器收紧参数、出网中继容器、Linux 原生 Docker 的判断与容器用户（服务端 docker 提供方和执行器共用，06 §16.16，仅 Node 端）",
+  "description": "Docker 沙箱底座：调 docker、代码沙箱镜像、容器收紧参数、出网中继容器、Linux 原生 Docker 的判断与容器用户，以及 Docker 电脑提供方与电脑内部约定（服务端和执行器共用，06 §16.8、§16.16，仅 Node 端）",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/egress-net": "workspace:*"
   }
 }

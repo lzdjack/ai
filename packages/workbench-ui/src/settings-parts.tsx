@@ -25,6 +25,7 @@ import type {
   RunnerSummary,
   SetAiGatewayRequest,
   UpdateAiSettingsRequest,
+  UpdateRunnerComputersRequest,
   EngineRouteList,
   EngineScoreCompare,
   EngineScoreQuery,
@@ -45,6 +46,7 @@ export interface PlatformCalls {
   saveRunnerConnect(url: string | null): Promise<RunnerConnectInfo>;
   checkRunnerConnect(url: string): Promise<RunnerConnectCheck>;
   renameRunner(id: string, name: string, rev: number): Promise<RunnerSummary>;
+  updateRunnerComputers(id: string, body: UpdateRunnerComputersRequest): Promise<RunnerSummary>;
   drainRunner(id: string, on: boolean): Promise<unknown>;
   revokeRunner(id: string, rev: number): Promise<RevokeRunnerResult>;
   runnerSteps(id: string): Promise<RunnerStep[]>;

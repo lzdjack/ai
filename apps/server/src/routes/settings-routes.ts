@@ -30,6 +30,7 @@ import {
   SetAiGatewayRequest,
   SetRunnerDrainRequest,
   UpdateAiSettingsRequest,
+  UpdateRunnerComputersRequest,
   MyCapabilities,
   RevokeRunnerResult,
 } from '@cloudcraft/core-protocol';
@@ -142,6 +143,24 @@ export function settingsRoutes(
     { schema: { params: Item, body: RenameRunnerRequest, response: { 200: RunnerSummary } } },
     async (req) =>
       admin.renameRunner(db, user(req), p(req).ws, p(req).id, req.body as RenameRunnerRequest),
+  );
+  app.put(
+    `${R}/:id/computers`,
+    {
+      schema: {
+        params: Item,
+        body: UpdateRunnerComputersRequest,
+        response: { 200: RunnerSummary },
+      },
+    },
+    async (req) =>
+      admin.updateRunnerComputers(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as UpdateRunnerComputersRequest,
+      ),
   );
   app.post(
     `${R}/:id/drain`,

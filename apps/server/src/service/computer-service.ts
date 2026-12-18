@@ -21,13 +21,16 @@ import {
   deviceKey,
   enrollDevice,
   enrollServerComputer,
+  lastSessionComputer,
   myComputers,
   removeComputer,
+  runnerCanHostComputers,
   serverComputer,
   sessionTask,
   setComputerState,
   setTaskComputer,
   taskFolders,
+  teamComputerRunner,
   wantComputer,
   workspaceSlug,
   type ComputerRow,
@@ -36,6 +39,7 @@ import { aiSettings } from '../db/schema/index.ts';
 import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
+import { parseRunnerRef } from './runner-provider.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 
 const CODE_LABEL = 'cloudcraft computer enroll';
@@ -276,10 +280,13 @@ export interface ServerComputers {
 export interface ComputerTarget {
   id: string;
   kind: string;
+  provider: ComputerProvider;
   state: ComputerState;
   isolation: ComputerIsolation;
-  /** 服务端电脑：要用时排队、叫醒，用一次占一次 */
+  /** 受管电脑（团队执行器或服务端电脑）：要用时排队、叫醒，用一次占一次 */
   server: boolean;
+  /** 团队执行器上的电脑，且它绑定的（或空间里的）团队执行器现在离线（AC8c） */
+  runnerOffline?: boolean;
   /**
    * 本机代码目录的任务在成员自己的电脑上（AC6-7f）：只在这个任务的文件夹里干活，代码目录只读；每次调用都带上
    * （`ComputerScope`）
@@ -288,71 +295,186 @@ export interface ComputerTarget {
 }
 
 /**
- * AI 在这个会话里用哪台电脑（D4，AC5-2）：任务会话用任务的工作区；其余先用成员自己登记的电脑，没有就用个人电脑。
- * 服务端电脑没有就建一行（休眠着，不叫醒）。以会话主人的身份读写：别的空间、别人的碰不到
+ * AI 在这个会话里用哪台电脑（06 §16.2 D4，AC5-2、AC8c）：
+ * - 任务会话：本机代码目录的任务只在本人电脑；别的任务优先用团队执行器上的任务工作区，没有团队执行器时才用服务端电脑。
+ * - 个人会话：本人登记的电脑在线就用它；不在线或没登记，用团队执行器上本人的个人电脑（已有绑定的固定留在这台执行器上，
+ *   离线也不换机重建）；空间没有团队执行器时才用服务端电脑（开了的话）；再没有、但登记过离线本机就等本机。
+ * 受管电脑没有就建一行（休眠着，不叫醒）。以会话主人的身份读写：别的空间、别人的碰不到。
  */
 export async function computerFor(
   db: Db,
   who: Who & { sessionId: string },
   servers: ServerComputers | null,
 ): Promise<ComputerTarget | null> {
-  // 在事务外查：auto 时要问 Docker
-  const isolation = servers ? await servers.isolation() : null;
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    // 托管时电脑不是 microVM、这个空间不在试点里：和没开服务端电脑一样，只能用成员自己的电脑
-    const outside =
-      !!servers?.pilots &&
-      isolation !== 'microvm' &&
-      !servers.pilots.has(await workspaceSlug(tx, who.workspaceId));
-    const on = !outside && servers && isolation ? { provider: servers.provider, isolation } : null;
-    const target = (r: Awaited<ReturnType<typeof computerById>>): ComputerTarget | null =>
+  // 先看会话、本人电脑和团队执行器：命中了就不用去问服务端 Docker 运行时（auto 时可能本机没装）
+  const first = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    const target = (
+      r: Awaited<ReturnType<typeof computerById>>,
+      runnerOffline = false,
+    ): ComputerTarget | null =>
       r && {
         id: r.id,
         kind: r.kind,
+        provider: r.provider as ComputerProvider,
         state: r.state as ComputerState,
         isolation: r.isolationLevel as ComputerIsolation,
         server: r.provider !== 'local-host',
+        ...(runnerOffline ? { runnerOffline: true } : {}),
       };
+
+    const runnerOfflineOf = async (r: ComputerRow, fallbackOnline: boolean) => {
+      if (r.provider !== 'runner') return false;
+      const p = r.providerRef ? parseRunnerRef(r.providerRef) : null;
+      return p ? !(await runnerCanHostComputers(tx, p.runnerId)) : !fallbackOnline;
+    };
+
     const s = await sessionTask(tx, who.sessionId);
     if (s.kind === 'task' && s.taskId) {
-      // 本机代码目录的任务（AC6-7f）：放在本人登记的那台电脑上；没有、移除了不改投服务端电脑（够不着目录）
+      // 本机代码目录的任务（AC6-7f）：放在本人登记的那台电脑上；没有、移除了不改投执行器或服务端电脑（够不着目录）
       const sources = await taskFolders(tx, s.taskId);
       if (sources.length) {
         const device = await computerByKey(tx, deviceKey(who.userId));
-        if (!device || device.state === 'removed') return null;
+        if (!device || device.state === 'removed') return { done: true as const, target: null };
         if (s.taskEnvId !== device.id) await setTaskComputer(tx, s.taskId, device.id);
         const t = target(device)!;
-        return { ...t, task: { scope: `tasks/${s.taskId}`, sources } };
+        return {
+          done: true as const,
+          target: { ...t, task: { scope: `tasks/${s.taskId}`, sources } },
+        };
       }
     }
+
+    const teamRunner = await teamComputerRunner(tx);
+
     if (s.kind === 'task') {
-      if (!s.taskId || !on) return null;
-      if (s.taskEnvId) return target(await computerById(tx, s.taskEnvId));
+      if (!s.taskId) return { done: true as const, target: null };
+      if (s.taskEnvId) {
+        const existing = await computerById(tx, s.taskEnvId);
+        if (!existing) return { done: true as const, target: null };
+        return {
+          done: true as const,
+          target: target(existing, await runnerOfflineOf(existing, teamRunner?.online ?? false)),
+        };
+      }
+      if (teamRunner) {
+        // 团队执行器只跑本空间的活，不受托管试点限制（06 §16.8 AC8c）
+        const row = await serverComputer(tx, {
+          workspaceId: who.workspaceId,
+          envKey: `task:${s.taskId}`,
+          ownerUserId: who.userId,
+          kind: 'task',
+          provider: 'runner',
+          isolation: teamRunner.isolation,
+        });
+        await setTaskComputer(tx, s.taskId, row.id);
+        return {
+          done: true as const,
+          target: target(row, await runnerOfflineOf(row, teamRunner.online)),
+        };
+      }
+      return { done: false as const, kind: 'task' as const, taskId: s.taskId };
+    }
+
+    // 个人会话：本人登记的电脑在线就优先用它
+    const device = await computerByKey(tx, deviceKey(who.userId));
+    if (device && device.state === 'online') return { done: true as const, target: target(device) };
+
+    // 已有团队执行器上的个人电脑（绑定的磁盘在那台执行器上，离线也不换机重建）
+    const existingPersonal = await computerByKey(tx, `personal:${who.userId}`);
+    if (
+      existingPersonal &&
+      existingPersonal.provider === 'runner' &&
+      existingPersonal.state !== 'removed'
+    ) {
+      return {
+        done: true as const,
+        target: target(
+          existingPersonal,
+          await runnerOfflineOf(existingPersonal, teamRunner?.online ?? false),
+        ),
+      };
+    }
+
+    // 空间有能开电脑的团队执行器：用它开本人的个人电脑
+    if (teamRunner) {
       const row = await serverComputer(tx, {
         workspaceId: who.workspaceId,
-        envKey: `task:${s.taskId}`,
+        envKey: `personal:${who.userId}`,
+        ownerUserId: who.userId,
+        kind: 'personal',
+        provider: 'runner',
+        isolation: teamRunner.isolation,
+      });
+      return {
+        done: true as const,
+        target: target(row, await runnerOfflineOf(row, teamRunner.online)),
+      };
+    }
+
+    // 没有团队执行器：看服务端电脑（开了的话），再不行回退到离线的本人电脑
+    return {
+      done: false as const,
+      kind: 'personal' as const,
+      offlineDevice: device && device.state !== 'removed' ? target(device) : null,
+    };
+  });
+
+  if (first.done) return first.target;
+  if (!servers) return first.kind === 'personal' ? first.offlineDevice : null;
+
+  // 在事务外查：auto 时要问 Docker
+  const isolation = await servers.isolation();
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    // 托管时电脑不是 microVM、这个空间不在试点里：和没开服务端电脑一样，只能用成员自己的电脑
+    const outside =
+      !!servers.pilots &&
+      isolation !== 'microvm' &&
+      !servers.pilots.has(await workspaceSlug(tx, who.workspaceId));
+    if (outside) return first.kind === 'personal' ? first.offlineDevice : null;
+    const target = (r: ComputerRow): ComputerTarget => ({
+      id: r.id,
+      kind: r.kind,
+      provider: r.provider as ComputerProvider,
+      state: r.state as ComputerState,
+      isolation: r.isolationLevel as ComputerIsolation,
+      server: r.provider !== 'local-host',
+    });
+    if (first.kind === 'task') {
+      const row = await serverComputer(tx, {
+        workspaceId: who.workspaceId,
+        envKey: `task:${first.taskId}`,
         ownerUserId: who.userId,
         kind: 'task',
-        provider: on.provider,
-        isolation: on.isolation,
+        provider: servers.provider,
+        isolation,
       });
-      await setTaskComputer(tx, s.taskId, row.id);
+      await setTaskComputer(tx, first.taskId, row.id);
       return target(row);
     }
-    const device = await computerByKey(tx, deviceKey(who.userId));
-    if (device && device.state !== 'removed') return target(device);
-    if (!on) return null;
     return target(
       await serverComputer(tx, {
         workspaceId: who.workspaceId,
         envKey: `personal:${who.userId}`,
         ownerUserId: who.userId,
         kind: 'personal',
-        provider: on.provider,
-        isolation: on.isolation,
+        provider: servers.provider,
+        isolation,
       }),
     );
   });
+}
+
+/** 查询这个会话上一次真正用过的电脑是不是别的（AC8c：中途切换电脑时给 AI 提示） */
+export async function switchedFromOtherComputer(
+  db: Db,
+  who: Who & { sessionId: string },
+  currentEnvId: string,
+  currentCallKey: string,
+): Promise<boolean> {
+  const prev = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
+    lastSessionComputer(tx, who.sessionId, currentCallKey),
+  );
+  return prev !== null && prev !== currentEnvId;
 }
 
 /** 会话要用这台服务端电脑：占到 `until`，休眠着的排上队并叫醒环境控制器；返回现在的状态 */

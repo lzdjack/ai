@@ -26,6 +26,20 @@ export function defaultSlots(cpus: number, memoryGb: number): SlotLimits {
   return { ...(t?.slots ?? SMALL) };
 }
 
+/**
+ * AI 同事电脑在这台团队执行器上的默认并发（06 §16.8 AC8c）：按机器核数和内存分档，给修单留出余量。
+ * 管理员可以在「设置 → 执行器」覆盖。
+ */
+export function defaultComputerSlots(
+  cpus: number,
+  memoryGb: number,
+): { personal: number; task: number } {
+  const gb = Math.round(memoryGb);
+  if (cpus >= 8 && gb >= 32) return { personal: 4, task: 3 };
+  if (cpus >= 4 && gb >= 16) return { personal: 2, task: 2 };
+  return { personal: 1, task: 1 };
+}
+
 /** A run waiting for its kind. */
 interface Waiter {
   grant(): void;

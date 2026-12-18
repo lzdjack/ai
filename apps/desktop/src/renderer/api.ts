@@ -621,6 +621,8 @@ export function platformCalls(ws: string): PlatformCalls {
       call<RunnerConnectCheck>('POST', `${w}/runners/connect/check`, { url }),
     renameRunner: (id, name, rev) =>
       call<RunnerSummary>('PATCH', `${w}/runners/${id}`, { name, rev }),
+    updateRunnerComputers: (id, body) =>
+      call<RunnerSummary>('PUT', `${w}/runners/${id}/computers`, body),
     drainRunner: (id, on) => call<unknown>('POST', `${w}/runners/${id}/drain`, { drain_mode: on }),
     revokeRunner: (id, rev) =>
       call<RevokeRunnerResult>('POST', `${w}/runners/${id}/revoke`, { rev }),

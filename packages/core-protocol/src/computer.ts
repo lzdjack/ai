@@ -49,8 +49,8 @@ export const COMPUTER_STATES = [
 ] as const;
 export type ComputerState = (typeof COMPUTER_STATES)[number];
 
-/** 电脑是谁提供的（§16.8）：成员自己的电脑、Docker、K8s；firecracker 是二期 */
-export const COMPUTER_PROVIDERS = ['local-host', 'docker', 'k8s'] as const;
+/** 电脑是谁提供的（§16.8）：成员自己的电脑、团队执行器、Docker、K8s；firecracker 是二期 */
+export const COMPUTER_PROVIDERS = ['local-host', 'runner', 'docker', 'k8s'] as const;
 export type ComputerProvider = (typeof COMPUTER_PROVIDERS)[number];
 
 // ---------- 数据面（执行器协议） ----------
@@ -150,6 +150,14 @@ export const ComputerEgressHello = Type.Object({
   proof: Proof,
 });
 export type ComputerEgressHello = Static<typeof ComputerEgressHello>;
+/** 团队执行器上的电脑出网通道的第一句（AC8c）：执行器拿自己的凭据和服务端发给中继的令牌，网关核对后转给出口代理 */
+export const RunnerEgressHello = Type.Object({
+  type: Type.Literal('runner_egress'),
+  runner_id: Type.String({ format: 'uuid' }),
+  secret: Type.String({ minLength: 20, maxLength: 200 }),
+  token: Type.String({ minLength: 1, maxLength: 2000 }),
+});
+export type RunnerEgressHello = Static<typeof RunnerEgressHello>;
 /** 网关接通出口代理后回的一句；之后只传字节 */
 export const COMPUTER_EGRESS_READY = 'ready';
 export const ComputerRefresh = Type.Object({ type: Type.Literal('refresh'), proof: Proof });

@@ -7,6 +7,7 @@
 // NOTIFYs on CALLS, the process holding it answers on ANSWERS, both in parts small enough for a NOTIFY.
 // Nobody holding it: no answer, and the caller's own timeout ends the call.
 import crypto from 'node:crypto';
+import type { TunnelEnvMethod } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { notifications, type Notifications } from '../realtime/notifications.ts';
 
@@ -33,6 +34,12 @@ export interface RelayFrame {
 export type FrameLink = (f: RelayFrame, signal: AbortSignal) => Promise<RelayFrame>;
 /** A tunnel of this process to one executor: puts a call down it and resolves with the answer. */
 export type RelayLink = (req: PluginRequest, signal: AbortSignal) => Promise<PluginAnswer>;
+/** 控制面经执行器隧道发给团队执行器的电脑指令（AC8c） */
+export type EnvLink = (
+  method: TunnelEnvMethod,
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+) => Promise<unknown>;
 
 const links = new Map<string, Set<FrameLink>>();
 
@@ -50,6 +57,7 @@ export function linkTarget(target: string, link: FrameLink): () => void {
 const linkOf = (target: string) => [...(links.get(target) ?? [])].at(-1) ?? null;
 
 const runnerTarget = (runnerId: string) => `runner:${runnerId}`;
+const runnerEnvTarget = (runnerId: string) => `runner-env:${runnerId}`;
 const frameOf = <T extends { body: Buffer }>({ body, ...head }: T): RelayFrame => ({ head, body });
 
 /** A tunnel to `runnerId` opened in this process; the function returned forgets it again. */
@@ -59,6 +67,18 @@ export function linkRunner(runnerId: string, link: RelayLink): () => void {
       .catch(() => offline())
       .then(frameOf),
   );
+}
+
+/** 连接到 `runnerId` 的电脑控制通道（AC8c）；返回的函数用于断开时取消登记 */
+export function linkRunnerEnv(runnerId: string, link: EnvLink): () => void {
+  return linkTarget(runnerEnvTarget(runnerId), async (f, signal) => {
+    const result = await link(
+      f.head.method as TunnelEnvMethod,
+      (f.head.params ?? {}) as Record<string, unknown>,
+      signal,
+    );
+    return { head: { result }, body: Buffer.alloc(0) };
+  });
 }
 
 // ---------- across processes ----------
@@ -246,4 +266,19 @@ export async function relayCall(
 ): Promise<PluginAnswer> {
   const f = await relayFrame(runnerTarget(runnerId), frameOf(req), signal);
   return { ...(f.head as Omit<PluginAnswer, 'body'>), body: f.body };
+}
+
+/** 经执行器隧道给团队执行器发一条电脑控制指令（env.ensure / suspend / destroy / status，AC8c） */
+export async function relayEnvCall<T>(
+  runnerId: string,
+  method: TunnelEnvMethod,
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<T> {
+  const f = await relayFrame(
+    runnerEnvTarget(runnerId),
+    { head: { method, params }, body: Buffer.alloc(0) },
+    signal,
+  );
+  return f.head.result as T;
 }

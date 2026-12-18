@@ -14,9 +14,8 @@ import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
 import { updateAiEgress } from '../src/service/ai-egress-service.ts';
 import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.ts';
-import { refOf } from '../src/service/computer-inside.ts';
+import { refOf, type EnvProvider } from '@cloudcraft/docker-sandbox';
 import { egressCa } from '../src/service/egress-tls.ts';
-import type { EnvProvider } from '../src/service/env-provider.ts';
 import type { ComputerIsolation, ComputerProvider } from '@cloudcraft/core-protocol';
 import {
   ENV_CONTROLLER_DEFAULTS,

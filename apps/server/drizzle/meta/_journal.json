@@ -666,6 +666,13 @@
       "when": 1797520950223,
       "tag": "0094_left_phantom_reporter",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797590847078,
+      "tag": "0095_simple_nighthawk",
+      "breakpoints": true
     }
   ]
 }

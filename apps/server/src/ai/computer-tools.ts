@@ -27,6 +27,7 @@ import { aiTasks } from '../db/schema/index.ts';
 import {
   computerFor,
   computerTarget,
+  switchedFromOtherComputer,
   useComputer,
   type ComputerFrameHead,
   type ServerComputers,
@@ -34,7 +35,7 @@ import {
 import { takenOver } from '../service/computer-view.ts';
 import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
-import { COMPUTER_SERVER } from '../service/computer-inside.ts';
+import { COMPUTER_SERVER } from '@cloudcraft/docker-sandbox';
 import type { Vault } from '../service/vault.ts';
 import { folderPushPolicy, recordFolderPush } from '../service/git-proxy.ts';
 import { checkoutNote, checkoutScript, holdingOf } from './task-workspace.ts';
@@ -74,6 +75,9 @@ const HANDED_BACK =
 /** 等过一次接手的其他调用：照常做了，告诉模型一声 */
 const TAKEN_NOTE =
   'Note: the person took over this computer for a while before this ran and has handed it back; what is on it, the browser page included, may have changed.';
+/** 同一个会话中途换了电脑（本人电脑离线切到团队执行器，或反过来，06 §16.2 D4 AC8c）：告诉模型文件和登录不在这台 */
+const SWITCHED_NOTE =
+  'Note: switched to a different computer (files and browser sign-ins from the computer you used earlier in this session are not here).';
 
 class ComputerRefused extends Error {
   constructor(readonly code: string) {
@@ -246,9 +250,10 @@ export function computerLink(
     const giveUp = Date.now() + s.offlineWaitMs;
     for (;;) {
       const now = await mine(call);
-      // 认领记的是哪台就只用哪台（中途换了电脑，这次调用不改投）
-      if (!now || now.id !== call.envId || (!now.server && now.state === 'removed'))
-        throw new ComputerRefused('computer.none');
+      // 认领记的是哪台就只用哪台（中途换了电脑，这次调用不改投，让模型重试拿到新电脑）
+      if (!now) throw new ComputerRefused('computer.none');
+      if (now.id !== call.envId) throw new ComputerRefused('computer.changed');
+      if (!now.server && now.state === 'removed') throw new ComputerRefused('computer.none');
       // 本机代码目录的任务（AC6-7f）：只在这个任务的文件夹里
       const head: ComputerFrameHead = {
         method,
@@ -280,7 +285,13 @@ export function computerLink(
         }
       }
       if (Date.now() >= giveUp)
-        throw new ComputerRefused(state === 'queued' ? 'computer.busy' : 'computer.offline');
+        throw new ComputerRefused(
+          now.runnerOffline
+            ? 'computer.runner_offline'
+            : state === 'queued'
+              ? 'computer.busy'
+              : 'computer.offline',
+        );
       await sleep(POLL_MS, call.signal);
     }
   }
@@ -288,8 +299,21 @@ export function computerLink(
   const refusing = async (call: AiToolCall, fn: () => Promise<{ text: string }>) => {
     try {
       const r = await fn();
+      const owner = ownerOf(call);
+      const switched =
+        call.envId &&
+        (await switchedFromOtherComputer(
+          db,
+          { userId: owner.userId, workspaceId: owner.ws, sessionId: call.sessionId },
+          call.envId,
+          call.outlet.callKey,
+        ));
       const first = checkedOut.get(call);
-      const notes = [first, tookOver.has(call) ? TAKEN_NOTE : undefined].filter(Boolean);
+      const notes = [
+        switched ? SWITCHED_NOTE : undefined,
+        first,
+        tookOver.has(call) ? TAKEN_NOTE : undefined,
+      ].filter(Boolean);
       return notes.length ? { ...r, text: `${notes.join('\n')}\n${r.text}` } : r;
     } catch (e) {
       if (e instanceof ComputerRefused)

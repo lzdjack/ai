@@ -14,7 +14,7 @@ import {
   type EnvController,
 } from '../src/service/env-controller.ts';
 import { egressCa } from '../src/service/egress-tls.ts';
-import type { EnvProvider } from '../src/service/env-provider.ts';
+import type { EnvProvider } from '@cloudcraft/docker-sandbox';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
 import { newAiSession, type AiSession } from './ai/seed.ts';

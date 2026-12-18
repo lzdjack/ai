@@ -10,9 +10,11 @@ import {
   type RevokeRunnerRequest,
   type RevokeRunnerResult,
   type RunnerEnrollment,
+  type RunnerHost,
   type RunnerList,
   type RunnerStep,
   type RunnerSummary,
+  type UpdateRunnerComputersRequest,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
@@ -37,6 +39,7 @@ const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerSummary => ({
   id: r.id,
   name: r.name,
+  scope: r.scope,
   roles: r.runner_roles,
   status: r.status,
   online: r.online,
@@ -49,6 +52,8 @@ const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerS
   })),
   drain: r.drain ? { by: r.drain.by, at: iso(r.drain.at)! } : null,
   host: r.host,
+  computer_slots: r.computer_slots,
+  running_computers: r.running_computers,
   enroll_expires_at: iso(r.enroll_expires_at),
   last_heartbeat_at: iso(r.last_heartbeat_at),
   rev: r.rev,
@@ -82,7 +87,9 @@ export function createRunner(
     await need(tx, userId);
     const name = req.name.trim();
     if (!name) throw new ApiFailure(400, 'runner.name_required');
-    const { runnerId, token } = await issueEnrollToken(tx, ctx, { name, roles: [req.role] });
+    // 团队修单执行器登记时默认带上 computer 角色（06 §16.8 AC8c）；机器无可用 Docker 运行时不会派给它
+    const roles = req.role === 'bot' && req.computer !== false ? ['bot', 'computer'] : [req.role];
+    const { runnerId, token } = await issueEnrollToken(tx, ctx, { name, roles });
     const runner = await one(tx, runnerId);
     return { runner, token, expires_at: runner.enroll_expires_at! };
   });
@@ -127,6 +134,44 @@ export function renameRunner(
     const name = req.name.trim();
     if (!name) throw new ApiFailure(400, 'runner.name_required');
     await updateRow(tx, ctx, runners, id, { name }, { expectedRev: req.rev });
+    return one(tx, id);
+  });
+}
+
+/**
+ * 开关团队执行器上的「开 AI 同事电脑」（computer 角色）并可选自定义个人电脑 / 任务工作区并发上限（AC8c）。
+ * 机器已上报没有可用 Docker 运行时时，勾选会被拒并说明原因。
+ */
+export function updateRunnerComputers(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: UpdateRunnerComputersRequest,
+): Promise<RunnerSummary> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId);
+    const r = await live(tx, id);
+    if (r.scope !== 'team' || !r.runnerRoles.includes('bot'))
+      throw new ApiFailure(409, 'runner.computer_team_bot_only');
+    const host = r.host as RunnerHost | null;
+    if (req.enabled && r.status === 'online' && host?.computers && !host.computers.isolation)
+      throw new ApiFailure(409, 'runner.computer_unavailable', {
+        reason: host.computers.unavailable ?? 'no_runtime',
+      });
+    const base = r.runnerRoles.filter((x) => x !== 'computer');
+    const nextRoles = req.enabled ? [...base, 'computer'] : base;
+    await updateRow(
+      tx,
+      ctx,
+      runners,
+      id,
+      {
+        runnerRoles: nextRoles,
+        ...(req.slots !== undefined ? { computerSlots: req.slots } : {}),
+      },
+      { expectedRev: req.rev },
+    );
     return one(tx, id);
   });
 }
@@ -185,6 +230,8 @@ export function revokeRunner(
       });
     // its open control tunnels are closed when this commits (runner-tunnel.ts)
     await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
+    // 这台执行器上的 AI 同事电脑一起回收并立刻断开（AC8c）
+    await tx.execute(sql`select sys_runner_computers_revoke(${ws}::uuid, ${id}::uuid)`);
     await encryptionChanged(tx, ctx, id);
     const exposed = await tx
       .selectDistinct({ name: connectors.name })

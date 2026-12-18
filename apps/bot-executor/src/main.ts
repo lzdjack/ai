@@ -18,10 +18,11 @@ import { allowedFolders, answerLocalCall, localFolders } from '@cloudcraft/kerne
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
+import { runnerComputers, type RunnerComputers } from './runner/computers.ts';
 import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
-import { defaultSlots, SlotPool } from './runner/slots.ts';
+import { defaultComputerSlots, defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
 import { useServerNetwork } from './runner/network.ts';
 import { pluginHost } from './runner/plugins.ts';
@@ -79,6 +80,17 @@ const Env = Type.Object({
   /** share of memory in use above which no new round is taken (where the system tells it) */
   CC_RUNNER_MEMORY_PAUSE: Type.Number({ exclusiveMinimum: 0, maximum: 1, default: 0.85 }),
   /**
+   * 团队执行器开 AI 同事电脑用的 Docker 运行时（06 §16.8 AC8c）：auto 默认优先 KVM+kata，否则 gVisor；
+   * 都没有时本机不能开电脑，runc 要显式配置
+   */
+  CC_COMPUTER_DOCKER_RUNTIME: Type.Union(
+    [Type.Literal('auto'), Type.Literal('kata'), Type.Literal('runsc'), Type.Literal('runc')],
+    { default: 'auto' },
+  ),
+  /** 这台执行器同时开几台个人电脑、几台任务工作区；不设按机器核数和内存算默认值 */
+  CC_COMPUTER_SLOTS_PERSONAL: Type.Optional(Type.Integer({ minimum: 0, maximum: 32 })),
+  CC_COMPUTER_SLOTS_TASK: Type.Optional(Type.Integer({ minimum: 0, maximum: 32 })),
+  /**
    * process mode: a browser already on this machine (Chrome, Edge) that browser steps launch instead
    * of a Playwright download (M3j); with its own temporary profile, never the user's
    */
@@ -135,6 +147,8 @@ allowLocalClones(localAllowed);
 let shutdown: (code: number) => void = (code) => process.exit(code);
 /** plugin services this executor runs for its workspace (M3t); set once it knows who it is */
 let plugins: ReturnType<typeof pluginHost> | null = null;
+/** AI 同事电脑托管（AC8c）；启动完沙箱后就绪 */
+let computers: RunnerComputers | null = null;
 /** opens what is sealed to this executor or to the workspace key (数据加密); set once it knows who it is */
 let sealed: SealedOpener | null = null;
 const starting = {
@@ -146,6 +160,10 @@ const transport = runnerTransport(env.CC_RUNNER_SERVER, {
   onRefused: (e) => {
     log(`${e.message}: stopping`);
     shutdown(3);
+  },
+  onEnvCall: async (c) => {
+    if (!computers) throw new Error('this executor is still starting');
+    return computers.handle(c);
   },
   onPluginCall: async (c) => {
     // 本机代码目录 (M3k): the server reads and merges the picked folders' repositories here
@@ -186,7 +204,8 @@ sealed = opener;
 const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
 const caches = workspaceCaches(env.CC_DATA_DIR, creds.workspaceId);
 const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
-const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
+const executorDir = path.resolve(import.meta.dirname, '../../..');
+const sandboxDir = path.join(executorDir, 'infra', 'sandbox');
 // the executor's identity and key, the dev secrets
 const denyRead = [
   dir,
@@ -234,11 +253,39 @@ const pluginsAt = pluginHost({
   log,
 });
 plugins = pluginsAt;
+const defaultComp = defaultComputerSlots(os.cpus().length, os.totalmem() / 1024 ** 3);
+const computersAt = runnerComputers({
+  server: env.CC_RUNNER_SERVER,
+  creds,
+  executorDir,
+  stepIsolation: sandbox.isolation,
+  runtime: env.CC_COMPUTER_DOCKER_RUNTIME,
+  slots: {
+    personal: env.CC_COMPUTER_SLOTS_PERSONAL ?? defaultComp.personal,
+    task: env.CC_COMPUTER_SLOTS_TASK ?? defaultComp.task,
+  },
+  log,
+});
+computers = computersAt;
+const computerState = await computersAt.ready();
+if (computerState.isolation)
+  log(
+    `computers: ${computerState.isolation}, slots personal ${computerState.slots.personal}, task ${computerState.slots.task}`,
+  );
+else if (computerState.unavailable && computerState.unavailable !== 'process_mode')
+  log(
+    `computers unavailable (${computerState.unavailable}): ${computerState.unavailable_detail ?? ''}`,
+  );
+const leftoverComputers = await computersAt.cleanupLeftovers();
+if (leftoverComputers)
+  log(
+    `ended ${leftoverComputers} computer container(s) left from a previous life of this executor`,
+  );
 const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
 shutdown = (code) => {
   sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
   fs.rmSync(workRoot, { recursive: true, force: true });
-  void pluginsAt.stop().finally(() => process.exit(code));
+  void Promise.all([pluginsAt.stop(), computersAt.stop()]).finally(() => process.exit(code));
 };
 fs.rmSync(workRoot, { recursive: true, force: true });
 if (leftovers) log(`ended ${leftovers} run(s) left from a previous life of this executor`);
@@ -388,7 +435,11 @@ const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }
   return handlers[String(step.config.action)] ?? null;
 };
 
-const machine = hostInfo({ slots: slots.limits.fix, isolation: sandbox.isolation });
+const machine = hostInfo({
+  slots: slots.limits.fix,
+  isolation: sandbox.isolation,
+  computers: () => computersAt.report(),
+});
 const loop = startRunnerLoop({
   transport,
   creds,
@@ -416,7 +467,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
     log('draining: finishing running steps, taking no new ones');
     void loop
       .stop()
-      .then(() => pluginsAt.stop())
+      .then(() => Promise.all([pluginsAt.stop(), computersAt.stop()]))
       .then(() => process.exit(0));
   });
 // started by the desktop client (M3j): when it quits, the channel closes and nothing manages this

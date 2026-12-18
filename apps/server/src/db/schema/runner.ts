@@ -16,7 +16,7 @@ import { enumCheck, users, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
-export const RUNNER_ROLES = ['bot', 'release'] as const;
+export const RUNNER_ROLES = ['bot', 'release', 'computer'] as const;
 
 export const runners = workspaceTable(
   'runners',
@@ -40,6 +40,8 @@ export const runners = workspaceTable(
     lastHeartbeatAt: ts(),
     /** the machine as its last heartbeat described it (runner-transport RunnerHost) */
     host: jsonb(),
+    /** 管理员设的 AI 同事电脑并发容量覆盖（{ personal, task }）；null 按执行器心跳默认值（AC8c） */
+    computerSlots: jsonb(),
     /** sha256 of the one-time enrollment token (cc_run_live_*), valid 15 minutes */
     enrollTokenHash: text(),
     enrollExpiresAt: ts(),

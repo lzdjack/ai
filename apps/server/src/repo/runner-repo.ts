@@ -1,7 +1,12 @@
 // SQL for executors and their leases (docs/06 §2.12, §5.3a). Every function runs inside a runner
 // transaction (withRunnerTx / withEnrollTx), so RLS keeps it to the runner's workspace.
 import crypto from 'node:crypto';
-import type { ModuleService, RunnerHost, RunnerPluginState } from '@cloudcraft/core-protocol';
+import type {
+  ModuleService,
+  RunnerComputerSlots,
+  RunnerHost,
+  RunnerPluginState,
+} from '@cloudcraft/core-protocol';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.ts';
@@ -253,6 +258,7 @@ export async function listRunnerRows(tx: Tx) {
   const r = await tx.execute<{
     id: string;
     name: string;
+    scope: 'personal' | 'team' | 'cloud';
     runner_roles: string[];
     status: 'pending' | 'online' | 'revoked';
     drain_mode: boolean;
@@ -268,11 +274,21 @@ export async function listRunnerRows(tx: Tx) {
     }[];
     drain: { by: string | null; at: string } | null;
     host: RunnerHost | null;
+    computer_slots: RunnerComputerSlots | null;
+    running_computers: RunnerComputerSlots;
     enroll_expires_at: Date | null;
     rev: number;
   }>(sql`
-    select r.id, r.name, r.runner_roles, r.status, r.drain_mode, r.last_heartbeat_at, r.rev,
-           r.host, r.enroll_expires_at,
+    with comp as (
+      select runner_id, personal, task
+        from sys_runner_computer_counts(current_setting('app.current_workspace_id', true)::uuid)
+    )
+    select r.id, r.name, r.scope, r.runner_roles, r.status, r.drain_mode, r.last_heartbeat_at, r.rev,
+           r.host, r.computer_slots, r.enroll_expires_at,
+           json_build_object(
+             'personal', coalesce(comp.personal, 0),
+             'task', coalesce(comp.task, 0)
+           ) as running_computers,
            (select coalesce(array_agg(distinct t.seq_no), '{}') from work_items w
               join flow_instances f on f.id = (w.payload->>'flow_instance_id')::uuid
               join tickets t on t.id = f.ticket_id
@@ -297,6 +313,7 @@ export async function listRunnerRows(tx: Tx) {
              where w.status = 'leased' and w.lease_expires_at > now()
                and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_steps
       from runners r
+      left join comp on comp.runner_id = r.id
      where r.deleted_at is null
      order by r.status = 'revoked', r.created_at desc`);
   return r.rows;

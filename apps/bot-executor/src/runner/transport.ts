@@ -28,7 +28,7 @@ import {
   type RunnerSealedKeys,
   type RotateKeysResponse,
 } from '@cloudcraft/core-protocol';
-import { tunnelClient, type PluginCall, type PluginReply } from './tunnel.ts';
+import { tunnelClient, type EnvCall, type PluginCall, type PluginReply } from './tunnel.ts';
 
 /** A refused call; `code` is the server's ApiError code (e.g. runner.lease_lost). */
 export class RunnerApiError extends Error {
@@ -72,6 +72,8 @@ export function runnerTransport(
     onRefused?: (e: RunnerApiError) => void;
     /** a call to one of the plugin services this executor runs (M3t) */
     onPluginCall?: (call: PluginCall) => Promise<PluginReply>;
+    /** 控制面下发的电脑操作（AC8c） */
+    onEnvCall?: (call: EnvCall) => Promise<unknown>;
   } = {},
 ) {
   const tunnel = tunnelClient(server, o);

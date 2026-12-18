@@ -9,11 +9,14 @@ import crypto from 'node:crypto';
 import {
   RUNNER_CLOSE,
   RUNNER_TUNNEL_PATH,
+  TunnelEnvReply,
   TunnelHello,
   TunnelPluginReply,
   TunnelRequest,
   pluginParts,
   type RunnerRpc,
+  type TunnelEnvCall,
+  type TunnelEnvMethod,
   type TunnelPluginCall,
   type TunnelReply,
 } from '@cloudcraft/core-protocol';
@@ -23,7 +26,12 @@ import type { TSchema } from 'typebox';
 import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
 import { localeOf } from '../service/i18n.ts';
 import { RUNNER_REVOKED } from '../service/runner-admin-service.ts';
-import { linkRunner, type PluginAnswer, type PluginRequest } from '../service/runner-relay.ts';
+import {
+  linkRunner,
+  linkRunnerEnv,
+  type PluginAnswer,
+  type PluginRequest,
+} from '../service/runner-relay.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import { apiErrorOf } from './api-error.ts';
 
@@ -68,26 +76,67 @@ export function runnerTunnel(
       let auth: RunnerAuth | null = null;
       let entered: Promise<boolean> | null = null;
       let unlink: (() => void) | null = null;
+      let unlinkEnv: (() => void) | null = null;
       /** plugin calls down this tunnel waiting for their answer, by id */
       const calls = new Map<
         string,
         { take: (f: TunnelPluginReply) => void; fail: (e: Error) => void }
       >();
+      /** 电脑控制调用（env.ensure / suspend / destroy / status，AC8c） */
+      const envCalls = new Map<
+        string,
+        { take: (f: TunnelEnvReply) => void; fail: (e: Error) => void }
+      >();
       const drop = () => {
         if (auth) open.get(auth.runnerId)?.delete(socket);
         unlink?.();
         unlink = null;
+        unlinkEnv?.();
+        unlinkEnv = null;
         for (const c of calls.values()) c.fail(new Error('the executor disconnected'));
         calls.clear();
+        for (const c of envCalls.values()) c.fail(new Error('the executor disconnected'));
+        envCalls.clear();
       };
       const late = setTimeout(() => socket.close(RUNNER_CLOSE.unauthorized, 'no hello'), HELLO_MS);
       socket.on('close', () => {
         clearTimeout(late);
         drop();
       });
-      const send = (r: TunnelReply | TunnelPluginCall | { op: 'welcome' }) => {
+      const send = (r: TunnelReply | TunnelPluginCall | TunnelEnvCall | { op: 'welcome' }) => {
         if (socket.readyState === 1) socket.send(JSON.stringify(r));
       };
+
+      /** 控制面下发一条电脑操作指令，等执行器回 env_reply */
+      const envCall = (
+        method: TunnelEnvMethod,
+        params: Record<string, unknown>,
+        signal: AbortSignal,
+      ) =>
+        new Promise<unknown>((resolve, reject) => {
+          const id = crypto.randomUUID();
+          const done = () => {
+            envCalls.delete(id);
+            signal.removeEventListener('abort', stop);
+          };
+          const stop = () => {
+            done();
+            reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+          };
+          signal.addEventListener('abort', stop, { once: true });
+          envCalls.set(id, {
+            take: (f) => {
+              done();
+              if (f.error !== undefined) reject(new Error(f.error));
+              else resolve(f.result);
+            },
+            fail: (e) => {
+              done();
+              reject(e);
+            },
+          });
+          send({ op: 'env_call', id, method, params });
+        });
 
       /** One call to a plugin service on this executor, its body in parts each way. */
       const pluginCall = (req: PluginRequest, signal: AbortSignal) =>
@@ -164,6 +213,7 @@ export function runnerTunnel(
         }
         send({ op: 'welcome' });
         unlink = linkRunner(auth.runnerId, pluginCall);
+        unlinkEnv = linkRunnerEnv(auth.runnerId, envCall);
         return true;
       }
 
@@ -211,6 +261,10 @@ export function runnerTunnel(
         if ((frame as { op?: unknown }).op === 'plugin_reply') {
           if (!Value.Check(TunnelPluginReply, frame)) return socket.close(1008, 'not a reply');
           return calls.get(frame.id)?.take(frame);
+        }
+        if ((frame as { op?: unknown }).op === 'env_reply') {
+          if (!Value.Check(TunnelEnvReply, frame)) return socket.close(1008, 'not a reply');
+          return envCalls.get(frame.id)?.take(frame);
         }
         // calls sent right after the hello wait for it
         void entered.then(async (ok) => {

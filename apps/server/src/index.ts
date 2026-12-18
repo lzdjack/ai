@@ -57,7 +57,7 @@ export {
   type Tx,
 } from './db/client.ts';
 export { ensureCheckerRole, migrateDatabase } from './db/migrate.ts';
-export { dockerProvider } from './service/docker-provider.ts';
+export { dockerProvider } from '@cloudcraft/docker-sandbox';
 export * as schema from './db/schema/index.ts';
 export { events } from './db/events.ts';
 export {

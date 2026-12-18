@@ -1,18 +1,11 @@
-// `docker` 提供方（docs/06 §16.8、§16.14，AC5-2）：一台服务端电脑 = 一个容器 + 三个卷。容器每次醒来都新建：根文件
-// 系统只读，工作目录、HOME 在磁盘卷上，执行器的钥匙和账本在它自己的卷上（只有 root 读写）；休眠就是删掉容器、留下卷。
-// 电脑里面的样子（镜像、目录、执行器的环境）各提供方共用，见 computer-inside.ts。出网（AC4d-3）：电脑只在自己的
-// --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
-// host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有服务端用户进得去的目录，里面两个
-// Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以服务端自己的用户跑。
+// `docker` 提供方（docs/06 §16.8、§16.14，AC5-2、AC8c）：一台电脑 = 一个容器 + 三个卷，服务端和团队执行器共用。
+// 容器每次醒来都新建：根文件系统只读，工作目录、HOME 在磁盘卷上，执行器的钥匙和账本在它自己的卷上（只有 root 读写）；
+// 休眠就是删掉容器、留下卷。电脑里面的样子（镜像、目录、执行器的环境）见 computer-inside.ts。出网（AC4d-3）：电脑只在
+// 自己的 --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
+// host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有本进程用户进得去的目录，里面两个
+// Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以本进程自己的用户跑。
 import fs from 'node:fs';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
-import {
-  LOCKED_DOWN,
-  containerUser,
-  docker,
-  egressRelayArgs,
-  nativeLinuxDocker,
-} from '@cloudcraft/docker-sandbox';
 import { hostSockets, type HostSockets } from '@cloudcraft/egress-net';
 import {
   COMPUTER_LABEL,
@@ -30,12 +23,19 @@ import {
   sandboxDir,
 } from './computer-inside.ts';
 import type { EnvCapabilities, EnvConnect, EnvProvider, EnvSpec } from './env-provider.ts';
+import { LOCKED_DOWN, containerUser, docker, egressRelayArgs, nativeLinuxDocker } from './index.ts';
 
 export interface DockerProviderSettings {
   /** auto（默认）照这台机器有什么定，见 dockerRuntime；填了哪个就用哪个 */
   runtime: DockerRuntime | 'auto';
-  /** 仓库根：执行器源码只读挂进电脑，代码沙箱镜像的 Dockerfile 在它的 infra/sandbox 下 */
+  /** 仓库根或执行器包目录：执行器源码只读挂进电脑，代码沙箱镜像的 Dockerfile 在它的 infra/sandbox 下 */
   executorDir: string;
+  /** 额外加在容器、中继、网络上的标签（不加在卷上），团队执行器用来在重启和退出时清掉自己上次留下的容器 */
+  labels?: Record<string, string>;
+  /**
+   * 只有这个实例自己起的中继才算有效（团队执行器的本机桥接端口每次重启都会换，不能复用上次进程留下的容器）
+   */
+  requireOwnRelay?: boolean;
 }
 
 const relayOf = (ref: string) => `${ref}-relay`;
@@ -45,7 +45,7 @@ const HOST_DIR = '/run/cc-host';
 const GATEWAY_SOCK = 'gateway.sock';
 const EGRESS_SOCK = 'egress.sock';
 
-/** 中继连得到的「宿主机」在服务端这边就是本机 */
+/** 中继连得到的「宿主机」在跑提供方的这台机器上就是本机 */
 const onHost = (host: string) => (host === 'host.docker.internal' ? '127.0.0.1' : host);
 
 function hostPort(address: string): { host: string; port: number } {
@@ -97,6 +97,20 @@ export function dockerRuntime(
       }));
 }
 
+/** 删掉带指定标签的电脑容器、中继和内部网络，留下磁盘卷（团队执行器启动或退出时清理用） */
+export async function stopLabeledComputers(labelKey: string, labelValue: string): Promise<number> {
+  const filter = `label=${labelKey}=${labelValue}`;
+  const containers = (await docker(['ps', '-aq', '--filter', filter]).catch(() => ''))
+    .split('\n')
+    .filter(Boolean);
+  if (containers.length) await docker(['rm', '-f', ...containers]).catch(() => undefined);
+  const nets = (await docker(['network', 'ls', '-q', '--filter', filter]).catch(() => ''))
+    .split('\n')
+    .filter(Boolean);
+  if (nets.length) await docker(['network', 'rm', ...nets]).catch(() => undefined);
+  return containers.length;
+}
+
 export function dockerProvider(s: DockerProviderSettings): EnvProvider {
   const { image, ready: ensureImage } = localSandboxImage(s.executorDir);
   const runtime = dockerRuntime(s.runtime);
@@ -105,6 +119,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     isolation: s.runtime === 'auto' ? 'container' : dockerIsolation(s.runtime),
     suspend: 'disk',
   };
+  const extraLabels = Object.entries(s.labels ?? {}).flatMap(([k, v]) => ['--label', `${k}=${v}`]);
 
   async function status(ref: string): Promise<'running' | 'stopped' | 'missing'> {
     try {
@@ -123,8 +138,12 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       await new Promise((r) => setTimeout(r, 200));
   }
 
+  /** 这个进程里起过、中继还指着它的电脑 */
+  const owned = new Set<string>();
+
   /** 电脑、它的中继和网络都删掉（卷留着） */
   async function down(ref: string) {
+    owned.delete(ref);
     await gone(ref);
     await gone(relayOf(ref));
     await docker(['network', 'rm', netOf(ref)]).catch(() => undefined);
@@ -133,7 +152,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     await sockets?.close();
   }
 
-  /** Linux 原生 Docker 上每台在跑的电脑的套接字目录：服务端重启后没了，电脑要重新开机 */
+  /** Linux 原生 Docker 上每台在跑的电脑的套接字目录：进程重启后没了，电脑要重新开机 */
   const hostDirs = new Map<string, HostSockets>();
   let host: { native: boolean; user: string } | undefined;
   const hostMode = () => {
@@ -181,7 +200,8 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       if (
         (await status(ref)) === 'running' &&
         (await status(relayOf(ref))) === 'running' &&
-        (!native || hostDirs.has(ref))
+        (!native || hostDirs.has(ref)) &&
+        (!s.requireOwnRelay || owned.has(ref))
       )
         return ref;
       // 运行时 Docker 上没有就说清楚，不让电脑一直停在启动中（Docker Desktop 只有 runc）
@@ -192,6 +212,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       await down(ref);
       try {
         await up(ref, envId, spec, connect, native, user, rt);
+        owned.add(ref);
       } catch (e) {
         // half started (the relay is up, the computer is not): nothing of it stays behind
         await down(ref);
@@ -219,7 +240,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     rt: DockerRuntime,
   ) {
     const label = `${COMPUTER_LABEL}=${envId}`;
-    await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
+    await docker(['network', 'create', '--internal', '--label', label, ...extraLabels, netOf(ref)]);
     const link = await relayLink(ref, connect, native);
     await docker(
       egressRelayArgs({
@@ -229,7 +250,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         user,
         forwards: link.forwards,
         token: connect.egress.token,
-        place: [...link.args, '--label', label],
+        place: [...link.args, '--label', label, ...extraLabels],
       }),
     );
     if (link.joinLater)
@@ -256,6 +277,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       `--runtime=${rt}`,
       '--label',
       label,
+      ...extraLabels,
       `--network=${netOf(ref)}`,
       `--add-host=${RELAY}:${relayIp}`,
       '--user=0:0',

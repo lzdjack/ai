@@ -1,5 +1,6 @@
-// 电脑的控制面（docs/06 §16.8 `EnvProvider`，AC5-2）：环境控制器经它起、休眠、删服务端电脑，按电脑幂等，日志只记
-// `provider_ref`。快照、分叉等有提供方支持时再加（二期 firecracker）；成员自己的电脑不经这里。
+// 电脑的控制面（docs/06 §16.8 `EnvProvider`，AC5-2、AC8c）：环境控制器经它起、休眠、删受管电脑（服务端电脑和
+// 团队执行器上的电脑），按电脑幂等，日志只记 `provider_ref`。快照、分叉等有提供方支持时再加（二期 firecracker）；
+// 成员自己的电脑不经这里。
 import type { ComputerIsolation, ComputerProvider } from '@cloudcraft/core-protocol';
 
 export type ServerComputerKind = 'personal' | 'task' | 'verify' | 'scratch';
