@@ -906,7 +906,7 @@ export function ticketVM(
       : {}),
     title: d.title,
     priority: d.priority,
-    ...(d.labels.length ? { labels: d.labels } : {}),
+    ...(d.labels?.length ? { labels: d.labels } : {}),
     metaAfter: !d.source
       ? t('wb.meta.manual', { project: o.projectName })
       : fixers && !nofixer
