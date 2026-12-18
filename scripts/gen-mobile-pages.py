@@ -1142,27 +1142,31 @@ def m_ai_list():
     box = lambda ic: f'<span style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2);display:flex;align-items:center;justify-content:center;flex:none">{I(ic,14)}</span>'
 
     def lr(lead, t, s, tm="", sc=""):
-        return f'<div class="lr" style="min-height:56px">{lead}<div class="col grow" style="min-width:0;gap:2px"><span class="lt ell" style="font-size:14.5px">{t}</span><span class="ls ell"{sc}>{s}</span></div><span class="tm">{tm}</span></div>'
+        return f'<div class="lr" style="min-height:50px;padding:8px 10px">{lead}<div class="col grow" style="min-width:0;gap:1px"><span class="lt ell" style="font-size:14.5px">{t}</span><span class="ls ell"{sc}>{s}</span></div><span class="tm">{tm}</span></div>'
     o = ' style="color:var(--ink-orange);font-weight:600"'
+    badge = '<span class="row g6" style="flex:none"><span style="min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--btn-pri-bg);color:#fff;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center">3</span>' + I("chevr", 14) + '</span>'
     inner = f'''{nav("主对话", "话题和任务", f'<span class="nb2 glass">{I("plus",18)}</span>')}
-<div class="pad" style="height:740px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 90%,transparent);mask-image:linear-gradient(180deg,#000 90%,transparent)">
+<div class="pad" style="height:740px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 92%,transparent);mask-image:linear-gradient(180deg,#000 92%,transparent)">
   <div class="row g8" style="height:40px;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",15)}<span class="f14">搜索话题和任务</span></div>
-  <div class="gh">任务<span>3</span></div>
+  <div class="grp glass" style="margin-top:10px">
+    {lr(box("bell"), "动态", "3 条未读 · 10 分钟前检查", badge)}
+  </div>
+  <div class="gh" style="padding-top:10px">任务<span>3</span></div>
   <div class="grp glass">
     {lr(dot("orange"), "R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", "14:26", o)}
     {lr(dot("orange"), "修 TK-20833", "可能卡住 · 12 分钟没动静", "14:20", o)}
     {lr(dot("teal"), "复测 TK-20855", "浏览器复测中 · 4 分钟", "14:31")}
   </div>
-  <div class="gh">话题<span>2</span></div>
+  <div class="gh" style="padding-top:10px">话题<span>2</span></div>
   <div class="grp glass">
     {lr(box("msg"), "点击分组后界面卡住", "TK-20871 · 工作项话题", "14:22")}
     {lr(box("msg"), "下周发布节奏", "3 条", "昨天")}
   </div>
-  <div class="gh">定时</div>
+  <div class="gh" style="padding-top:10px">定时</div>
   <div class="grp glass">
     {lr(box("clock"), "每天 09:00 早报", "工作日 · 下次明天 09:00")}
   </div>
-  <div class="grp glass" style="margin-top:14px">
+  <div class="grp glass" style="margin-top:10px">
     {lr(box("book"), "记忆与规则", "记住的要求 3 · 待你确认 1", f'{I("chevr",14)}', o)}
   </div>
 </div>'''
@@ -1856,14 +1860,77 @@ def m_memory_more():
     return phone(inner)
 
 
+# ---------- AI 同事 · 动态与主动检查（AC7d） ----------
+def m_feed():
+    udot = '<span style="width:7px;height:7px;border-radius:50%;background:var(--blue);flex:none"></span>'
+    c1 = (f'<div class="dcard" style="margin:0;padding:13px 14px;border:1px solid color-mix(in srgb,var(--blue) 36%,var(--stroke))">'
+          f'<div class="row g6" style="margin-bottom:9px">{udot}<span class="tg tg-b">主动检查</span><span class="f13 w7 grow ell">超时待审核</span><span class="f11 t3" style="flex:none">10 分钟前</span></div>'
+          f'<div class="col g8">'
+          f'{mu_stats((2, "超 24h 未审", "orange"), (1, "P1 优先", "red"))}'
+          f'{mu_text("2 张工单交付超 24 小时，建议优先审核。")}'
+          f'{mu_list([("TK-20871 点击分组后卡住", "P1 · 已等 26 小时", "orange"), ("TK-20855 进度条不刷新", "P2 · 已等 25 小时")], btn="审核")}'
+          f'</div>'
+          f'<div class="row g12" style="margin-top:10px;padding-top:9px;border-top:1px solid var(--hair)">'
+          f'<span class="f12 t3">暂时忽略（24h）</span><span class="grow"></span><span class="f12 lnk w6">标为已读</span></div></div>')
+    c2 = (f'<div class="dcard" style="margin:0;padding:13px 14px">'
+          f'<div class="row g6" style="margin-bottom:9px">{udot}<span class="tg tg-n">定时</span><span class="f13 w7 grow ell">每天 09:00 早报</span><span class="f11 t3" style="flex:none">今天 09:00</span></div>'
+          f'<div class="col g8">'
+          f'{mu_stats((3, "新进"), (1, "待审核", "blue"), (2, "已修好", "green"))}'
+          f'{mu_text("TK-20871 第 2 轮已交付；审批中心昨晚发了测试待复测。")}'
+          f'</div>'
+          f'<div class="row g8" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)">'
+          f'<span class="f11 t3 grow">标已读同步清零定时未看次数</span><span class="f12 lnk w6">去定时 ›</span></div></div>')
+    inner = f'''{nav("话题和任务", "动态", f'<span class="nb2 glass">{I("settings",17,2)}</span>')}
+<div class="pad" style="padding-top:2px">
+  {seg(["全部", "未读 3", "主动检查", "定时"], 0)}
+  <div class="row g8" style="margin-top:10px;padding:0 2px">
+    <span class="f12 t3 grow">最近 30 天 · 一切正常不打扰</span>
+    <span class="f12 lnk w6">全部已读</span>
+  </div>
+</div>
+{_mem_list(184, f"{c1}{c2}")}'''
+    return phone(inner)
+
+
+def m_feed_settings():
+    T = lambda on: f'<span class="tgl{" on" if on else ""}"></span>'
+    def item(t, d, on=True, badge=""):
+        bd = f'<span class="tg tg-n" style="height:18px;font-size:10.5px;padding:0 6px">{badge}</span>' if badge else ''
+        return (f'<div class="ir" style="min-height:52px"><div class="col grow" style="min-width:0;gap:1px">'
+                f'<span class="row g6"><span class="f14 w6 ell">{t}</span>{bd}</span>'
+                f'<span class="f12 t3 ell">{d}</span></div>{T(on)}</div>')
+    inner = f'''{nav("动态", "主动检查", "")}
+{_mem_list(100, f"""
+  <div class="grp glass">
+    <div class="ir" style="min-height:56px"><div class="col grow" style="min-width:0;gap:1px"><span class="f14 w7">主动检查</span><span class="f12 t3">默认关闭 · 只看不改，一切正常不发动态</span></div>{T(True)}</div>
+    <div class="ir"><span class="grow f14">多久查一次</span><em>每 2 小时{I("chevr",14)}</em></div>
+    <div class="ir"><span class="grow f14">超时判定</span><em>24 小时{I("chevr",14)}</em></div>
+  </div>
+  <div class="gh" style="padding-top:8px">检查哪几项</div>
+  <div class="grp glass">
+    {item("超时待审核", "交付超阈值未审的工单", True)}
+    {item("修复卡住或需要协助", "需要协助，或任务在问你 / 超 2h 无进展", True)}
+    {item("发布待复测或停滞", "超阈值未复测、待审批或失败的发布", True)}
+    {item("采集与执行器异常", "采集连续失败，或排队中且执行器全离线", True, "管理员")}
+  </div>
+  <div class="grp glass" style="margin-top:4px">
+    <div class="ir"><span class="ii" style="background:linear-gradient(160deg,#8E8CF5,#5856D6)">{I("moon",15,2)}</span><span class="grow f14">免打扰</span><em>22:00 – 08:00{I("chevr",14)}</em></div>
+  </div>
+  <div class="f12 t3" style="padding:0 4px;line-height:1.5">免打扰时段内只进「动态」不推送，08:00 结束时汇总推一条。连续 5 条未查看自动暂停。</div>
+  <div class="glass row g8" style="height:44px;border-radius:14px;justify-content:center;font-size:14px;font-weight:600;color:var(--ink-blue)">{I("refresh",15,2.2)}立即检查一次</div>
+  <div class="f11 t3" style="text-align:center">上次检查：10 分钟前 · 发现 1 项</div>""")}'''
+    return phone(inner)
+
+
 BOARDS = {
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
-    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面；最下面一行进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
+    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 最上面进动态，要你管的任务排前，最下面进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
     "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
     "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
+    "ai-feed": ("移动端 · AI 同事 · 动态", [(m_feed, "动态", "「话题和任务」最上面进来；主动检查发现和定时结果都在这里"), (m_feed_settings, "主动检查设置", "默认关闭 · 查什么、多久一次、免打扰时段不推送结束后汇总一条")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
