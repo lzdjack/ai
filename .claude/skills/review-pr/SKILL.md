@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: 审查云匠仓库里别的 AI 交来的 PR（按台账任务开发的功能 PR），从方案符合度、硬规则与安全、性能、抽象与复用、界面对照定稿图、测试几方面出审核意见，在 PR 最新提交上自己跑测试和走查出验收单，并可以发到 PR 上。功能逻辑问题默认只审不改、退回开发的 AI；方案问题、证明问题的测试、界面和小问题由我来改。用户说「审一下 PR」「审核 #123」「review 这个 PR」「看看这个 PR 能不能合」时使用。不合并、不批准。
+description: 审查云匠仓库里别的 AI 交来的 PR（按台账任务开发的功能 PR），从方案符合度、硬规则与安全、性能、抽象与复用、界面对照定稿图、测试几方面出审核意见，在 PR 最新提交上自己跑测试和走查出验收单，并可以发到 PR 上。功能逻辑问题默认只审不改、退回开发的 AI；方案问题、证明问题的测试、界面和小问题由我来改。用户说「审一下 PR」「审核 #123」「review 这个 PR」「看看这个 PR 能不能合」「复审」或直接贴 PR 链接时使用。不合并、不批准。
 ---
 
 # 审 PR（指挥审核）
@@ -37,21 +37,22 @@ description: 审查云匠仓库里别的 AI 交来的 PR（按台账任务开发
 
 ```bash
 gh pr view <号> --json title,state,isDraft,mergeable,mergeStateStatus,baseRefName,headRefName,additions,deletions,changedFiles,commits,body
-gh pr view <号> --json files -q '.files[]|"\(.additions)\t\(.deletions)\t\(.path)"' | sort -rn
 git fetch -q origin main <分支>
+git diff --numstat origin/main...origin/<分支> | sort -rn   # 文件按改动量排序（gh 的文件列表最多 100 个）
 git log --oneline origin/<分支>..origin/main | wc -l   # 落后 main 几个提交
 ```
 
 - 记下：打开 / 已合 / 已关、是不是草稿、有没有冲突、目标是不是 `main`、落后 main 多少。用户问「这个 PR 什么状态」时直接用这些回答。
-- 文件按改动量排序后，**先把生成物挑出去不读**：`openapi.json`、`apps/server/drizzle/meta/*`、`index.html`、`reference/src/**`、`pnpm-lock.yaml`、`i18n/en-US*.json`、Flutter 生成的客户端。剩下的才是要审的手写代码。
+- 文件按改动量排序后，**先把生成物挑出去不读**：`openapi.json`、`apps/server/drizzle/meta/*`、`index.html`、`reference/src/**`、`pnpm-lock.yaml`、`i18n/en-US*.json`、`apps/server/src/db/sql/builtin-roles.sql`、手机端生成的 `apps/mobile/lib/api/`、`apps/mobile/lib/gen/`。剩下的才是要审的手写代码。
+- 生成物不逐行读，但要看 `apps/server/src/db/sql/security.sql` 的 diff：新表有没有 RLS、只增不改的表是不是真的不能改，这是核对数据隔离最快的办法。
 - 迁移号：对比 `git ls-tree --name-only origin/main apps/server/drizzle/` 和 PR 分支，有没有和 main 撞号。
-- 不检出分支，用 `git show "origin/<分支>:<路径>"` 读文件，用 `git diff origin/main...origin/<分支> -- <路径>` 看改动。**zsh 里路径前的冒号会被当成修饰符，`"$B:apps/..."` 必须整体加引号。**
+- 读代码不检出分支，用 `git show "origin/<分支>:<路径>"` 读文件，用 `git diff origin/main...origin/<分支> -- <路径>` 看改动。**zsh 里路径前的冒号会被当成修饰符，`"$B:apps/..."` 必须整体加引号。** 要跑测试时按 4.2 的轻验证另建工作区。
 
 ## 2. 找到它该照什么做
 
-1. 从 PR 标题和提交信息找出任务号（如 AC10b），读 `docs/07` 台账里这几行的「需读」「验收要点」两列。
+1. 从 PR 标题和提交信息找出任务号（如 AC10b），读 `docs/07` 台账里这几行的「需读」「验收要点」两列。一个 PR 覆盖多个子任务（如 AC10a～g）时，把各行的验收要点合成一份清单逐条对。台账写了「主会话统一走查」的子任务，这个 PR 只做轻验证。
 2. 按「需读」只读 `06` 的对应章节：`python3 scripts/doc-section.py 06 <章节>`。方案有编号条目的，列成清单，后面逐条对照。
-3. 有开发简报的（主仓或 worktree 的 `.claude/handoff/`）读对应批次那一节：里面的「硬规则」「不做」是这次审核的硬标准。
+3. 读开发须知：先看 `06` 对应小节末尾的开发须知；旧任务的简报在主仓 `/Users/tita/ai-fix-workbench-ui/.claude/handoff/`（不入库，临时工作区里看不到）。里面的「硬规则」「不做」是这次审核的硬标准。都找不到就在报告里注明。
 4. 在 `docs/02` 里 `grep` 这个任务号和关键词，看有没有已经否掉的做法。
 
 ## 3. 读代码，按清单审
@@ -68,7 +69,7 @@ git log --oneline origin/<分支>..origin/main | wc -l   # 落后 main 几个提
 | F 测试与独立验证 | 方案要求的测试在不在、断言是不是真的测到；有没有改弱旧测试；自己跑过没有 |
 | G 流程 | 分支、提交、`06` 的「> 实现」、台账、交接栏、`build-index` |
 
-找到疑点要**核实再写**：读到调用方、读到 SQL、必要时跑那一个测试文件。拿不准的写成「请确认」，不要写成定论。
+找到疑点要**核实再写**：读到调用方、读到 SQL，必要时按 4.2 的轻验证跑那一个测试文件。拿不准的写成「请确认」，不要写成定论。
 
 ## 4. 界面和功能：以自己跑出来的为准
 
@@ -76,11 +77,11 @@ git log --oneline origin/<分支>..origin/main | wc -l   # 落后 main 几个提
 
 ### 4.1 先核对它的截图可不可信
 
-PR 附的对照图在 `~/.cloudcraft-dev/qa/<分支名>/对照/`（左定稿、右实测）。看图之前先核对：
+对照图的位置以 PR 描述写的为准（一般在 `~/.cloudcraft-dev/qa/<某个目录>/对照/`，目录名有按分支起的，也有按任务号起的；左定稿、右实测）。PR 描述没写路径就记「必须改：写明截图路径」。看图之前先核对：
 
 ```bash
-git log origin/<分支> -1 --format='%h %ci' -- packages/workbench-ui packages/ui-spec-react apps/web apps/mobile/lib tokens   # 最后一次改界面
-ls -lT -t ~/.cloudcraft-dev/qa/<分支名>/对照/ | head                                                                        # 图的生成时间
+git log origin/<分支> -1 --format='%h %ci' -- apps/desktop apps/web apps/mobile/lib packages/workbench-ui packages/ui-kit packages/admin-ui packages/ui-spec-react tokens i18n/zh-CN.json   # 最后一次改界面
+ls -lT -t <截图目录> | head   # 图的生成时间
 ```
 
 | 看到的情况 | 说明 | 怎么办 |
@@ -94,15 +95,24 @@ ls -lT -t ~/.cloudcraft-dev/qa/<分支名>/对照/ | head                       
 
 ### 4.2 什么时候做独立验证
 
-- PR 还是草稿、开发的 AI 还在改：只审代码，不做走查（代码还会变，测了要重测）。
-- PR 转成正式，或它说「改完了」并推送：做一轮完整的独立验证，所有疑点集中测一次。
-- 复审时只测上次意见涉及的部分，加一次 `pnpm verify`。
+分两档：
+
+| 档 | 什么时候 | 做什么 |
+|---|---|---|
+| 轻验证 | 任何时候都可以，草稿也做 | 建临时工作区，只跑和疑点相关的测试文件，写证明「必须改」的场景测试 |
+| 完整验证 | PR 转成正式，或它说「改完了」并推送 | 4.3 全部步骤：`pnpm verify`、走查、截图、验收单 |
+
+- 开发的 AI 还在改时只做轻验证：代码还会变，完整验证做了也要重做。
+- 复审只测上次意见涉及的部分，加一次 `pnpm verify`。
 
 ### 4.3 独立验证怎么做
 
 **环境**（不碰开发的 AI 正在用的服务和数据）：
 - 用单独的工作区检出 PR 最新提交，不检出到自己正在用的工作区：`git worktree add --detach <临时目录>/review-<号> origin/<分支>`，在里面 `pnpm install`。
-- 另起一对端口（`CC_APP_PORT`、`CC_WEB_PORT`、`CC_APP_SANDBOX_PORT`，避开 PR 描述里它用的端口），数据库只换 `CC_PG_DATABASE`，**不换 `CC_DATA_DIR`**（换了会重建数据库容器）。端口和起服务的写法见 `07` §4.2 和交接栏的「注意」。
+- 只跑测试（轻验证、`pnpm verify`）不用换库：集成测试每个文件自己克隆一个库。
+- 要起服务走查时：
+  - 新建一个库 `cc_review_<号>`，建库和授权照 `infra/postgres/init/01-roles.sh`，再带 `CC_PG_DATABASE=cc_review_<号>` 跑 `pnpm dev:up`。**只换 `CC_PG_DATABASE`，不换 `CC_DATA_DIR`**（换了会重建数据库容器）。
+  - 另起一组端口，避开 PR 描述里它用的端口：`CC_APP_PORT`、`CC_APP_SANDBOX_PORT` 起 cc-app，`CC_WEB_PORT` 起工作台，改了 /admin 的再加 `CC_ADMIN_WEB_PORT`。具体写法见 `07` §4.2 和交接栏的「注意」（「别的会话占着 4100 / 4300 时」那条）。
 - 注册验证码走 mailpit，走查账号用 `@example.test` 邮箱；先确认本机 `.env` 发信已切回 mailpit。
 - 真实模型、`pnpm eval` 不跑；AI 相关的走测试里的脚本模型。要跑真实模型先问用户。
 
@@ -112,7 +122,7 @@ ls -lT -t ~/.cloudcraft-dev/qa/<分支名>/对照/ | head                       
 3. **走查清单**：把台账「验收要点」和方案编号条目逐条变成走查步骤，至少覆盖：有权限 / 没权限两个账号、主流程从头走到尾、每种出错和空态、两人同时改的冲突、删除后恢复、跳转到别的页面的按钮。
 4. **电脑端**：用内置浏览器（`preview_start` 或 `navigate` 到验证端口），先 `get_page_text` / `read_page` 读文字确认内容和状态，再动手点（`computer` / `form_input`），看 `read_console_messages` 有没有报错、`read_network_requests` 有没有失败的请求。
 5. **手机端**：任务改了 `apps/mobile` 的，用 iOS 模拟器（先 `attach`，再按 `07` 的写法构建、`launch`），先 `inspect` 读界面再截图。
-6. **截图对照**：照定稿造走查数据（单号、数字、项目名和定稿一致），每个定稿状态亮暗各截一张，和定稿左右拼在一张图里，存到 `~/.cloudcraft-dev/qa/review-<号>/`，图名写页面、状态、亮暗和提交号。
+6. **截图对照**：照定稿造走查数据（单号、数字、项目名和定稿一致）。只截「必须改」和界面问题涉及的状态，再抽查 2～3 张主要页面（亮暗都要），和定稿左右拼在一张图里，存到 `~/.cloudcraft-dev/qa/review-<号>/`，图名写页面、状态、亮暗和提交号。
 7. **收尾**：停掉自己起的服务（只按自己记下的 PID 停），`git worktree remove` 删掉验证工作区，不留测试数据库以外的东西。
 
 ### 4.4 验收单
@@ -139,6 +149,8 @@ ls -lT -t ~/.cloudcraft-dev/qa/<分支名>/对照/ | head                       
 | 界面 | 和定稿图不一致、违反 `design.md` | 我在它交完后收尾（第 0 步例外 3） |
 | 顺手改 | 不影响行为的小问题（import 位置、样式借用、前缀） | 我在它交完后一起收尾，不单独返工 |
 
+复审时怎么确认改好了：「必须改」每条都要用测试或走查确认；其他级看 diff 就行。
+
 只有「必须改」为零、其余也改完、验收单上每条都是「过」，才算能合。验收单里还有「没验」的，结论写「改完再合」，并说清缺哪条验证。
 
 ## 6. 出报告
@@ -146,18 +158,20 @@ ls -lT -t ~/.cloudcraft-dev/qa/<分支名>/对照/ | head                       
 先给用户看，格式固定：
 
 ```markdown
+**审到的提交**：<短号>；这次做了轻验证 / 完整验证 / 没验证（没做写原因，比如 PR 还在改）
 **状态**：打开 / 草稿 / 有无冲突 / 落后 main 几个提交 / 迁移号是否撞
-**审到的提交**：<短号>；这次有没有做独立验证（没做写原因，比如 PR 还在改）
 **结论**：能合 / 改完再合（一句话说为什么）
 
 ## 做得对的（3～5 条，让开发的 AI 知道哪些别动）
 
-## 必须改
+## 必须改（编号全文连续，复审时按编号引用）
 1. **一句话说问题**（`路径` 的 `函数名`）。现在怎么做的、为什么不行（违反哪条规则或会出什么事）。改成：具体做法（新配置名和默认值、新错误码、新词条）。测试：加哪条场景测试证明改好了。
 
 ## 抽象
 ## 界面（对照图路径；标明「界面由指挥收尾，你不用改」，背后的逻辑问题除外）
 ## 顺手改（指挥收尾）
+## 方案问题（指挥已另开 PR 改 `06`，写 PR 链接和新口径）
+## 请确认（拿不准的，请开发的 AI 回答）
 
 ## 验收（做了独立验证才有这一节，格式见 4.4）
 
@@ -176,7 +190,7 @@ gh pr view <号> --json state -q .state     # 先确认还开着
 gh pr comment <号> --body-file <临时目录>/review-<号>.md
 ```
 
-- 评论开头写「指挥审核：先改下面几处，再把 PR 从草稿转成正式」（已经是正式 PR 就写「改完再请用户验收」）。有界面问题时加一句：「界面问题由指挥在你交完后收尾，改完逻辑请在 PR 上说一声交给我」。
+- 评论第一行写「审到的提交：<短号>」，复审时拿它做 diff 的起点。第二行写「指挥审核：先改下面几处，再把 PR 从草稿转成正式」（已经是正式 PR 就写「改完再请用户验收」）。有界面问题时加一句：「界面问题由指挥在你交完后收尾，改完逻辑请在 PR 上说一声交给我」。
 - 末尾带署名行（按当前会话的提交署名要求）。
 - 发完把评论链接给用户。
 - 复审：开发的 AI 推了新提交后，只看新提交（`git diff <上次审的提交>..origin/<分支>`），逐条核对上次的意见有没有改到；「必须改」的每一条都要用 4.3 的测试或走查确认改好了，不能只看它的说明。
