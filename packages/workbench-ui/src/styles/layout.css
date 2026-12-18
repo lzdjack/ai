@@ -10,6 +10,11 @@
   padding: 14px;
 }
 .cc-uis-layout-item {
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  border: 0;
   padding: 8px 6px;
   text-align: left;
 }

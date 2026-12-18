@@ -303,6 +303,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
       <main className="glass panel col grow wb-main">
         <div className="cc-uis-layout-head row g8">
           <button
+            className="cc-uis-link"
             onClick={() => {
               if (leave()) back();
             }}
@@ -440,6 +441,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
         </ScrollArea>
         <div className="row cc-uis-layout-head g8 f12">
           <button
+            className="cc-uis-link"
             style={{ color: check.ok ? 'var(--ink-green)' : 'var(--ink-red)' }}
             onClick={() => fix(false)}
           >
@@ -481,7 +483,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                 <div className="cc-card col g8 cc-uis-layout-stack">
                   <div className="row g6">
                     {before && (
-                      <button onClick={() => select(before)}>
+                      <button className="cc-uis-link" onClick={() => select(before)}>
                         ‹ {t('ly.part.' + e[before]!.type)}
                       </button>
                     )}
@@ -508,7 +510,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                 ))}
                 {before && (
                   <button
-                    style={{ color: 'var(--ink-red)' }}
+                    className="cc-btn cc-btn-sm cc-btn-red"
                     onClick={() =>
                       edit((s) => {
                         dropPart(s, selected);

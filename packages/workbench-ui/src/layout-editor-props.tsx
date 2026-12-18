@@ -255,7 +255,7 @@ export function Properties({
             const query = queries.find((q) => q.name === item.bind.query);
             return (
               <div className="col g8 cc-uis-layout-stack cc-card" key={i}>
-                <button className="row g6" onClick={() => set(i)}>
+                <button className="cc-uis-layout-item row g6" onClick={() => set(i)}>
                   <span className="t3">{t('ly.cell', { n: i + 1 })}</span>
                   <b className="grow">{item.label}</b>
                   <span className="t3">{query && nameOf(t, query)} ›</span>
