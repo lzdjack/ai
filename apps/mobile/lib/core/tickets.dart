@@ -86,11 +86,15 @@ String _status(L l, TicketSummary x, {bool human = false}) {
 
 Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, DateTime now) {
   final by = <TicketGroup, List<TicketRow>>{};
-  // 「我的」: assigned to me, a delivery step waits on me, or a collected ticket nobody fixes yet
+  // 「我的」: assigned to me, a delivery step waits on me, waiting on me to supply info, or nobody fixes yet
   for (final x in items.where(
-    (x) => (x.isAssignee || x.waitingOnMe != null || x.missingFixer) && x.status != TicketSummaryStatus.done,
+    (x) =>
+        (x.isAssignee || x.waitingOnMe != null || x.missingFixer || x.waitingReporterMe == true) &&
+        x.status != TicketSummaryStatus.done,
   )) {
     final nofixer = x.missingFixer;
+    final waitReporterMe = x.waitingReporterMe == true;
+    final waitReporter = x.waitingReporter == true;
     // the task doing the AI step asks its owner while the round runs on
     final asking = x.questionOpen && x.status == TicketSummaryStatus.fixing;
     final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
@@ -98,7 +102,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
     final waiting = x.waitingOnMe != null;
     final key = nofixer
         ? TicketGroup.needAction
-        : waiting || human
+        : waiting || human || waitReporterMe
         ? TicketGroup.waitingYou
         : asking
         ? TicketGroup.botAsking
@@ -107,12 +111,19 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         : (_byStatus[x.status] ?? TicketGroup.queued);
     final no = x.source?.externalKey ?? x.no;
     final reporter = x.reporterName ?? no;
+    final suggested = x.triageSuggestedAssignee?.trim();
     final note = nofixer
-        ? l.wbListNofixer
+        ? (suggested != null && suggested.isNotEmpty
+              ? '$no · ${l.wbListWaitingOwnerSuggested(suggested)}'
+              : l.wbListNofixer)
+        : waitReporterMe
+        ? '$no · ${l.wbListWaitingReporterMe}'
         : waiting
         ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
         : asking
         ? '$no · ${l.wbListTaskAsking}'
+        : waitReporter
+        ? '$no · ${l.wbListWaitingReporter}'
         : x.prodRolledBack
         ? '$no · ${l.wbListProdRolledBack(_status(l, x))}'
         : '$no · ${_status(l, x, human: human)}';
@@ -124,13 +135,13 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
             reporter: reporter,
             tone: nofixer
                 ? RowTone.red
-                : waiting || asking
+                : waiting || asking || waitReporterMe
                 ? RowTone.orange
                 : human
                 ? RowTone.blue
                 : (_tone[x.status] ?? RowTone.gray),
             note: note,
-            noteTone: asking
+            noteTone: asking || waitReporterMe || waitReporter
                 ? RowTone.orange
                 : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
             time: shortTime(x.updatedAt, l, now),

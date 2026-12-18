@@ -178,7 +178,7 @@ class AicTaskHead extends StatelessWidget {
             style: TextStyle(fontSize: 12.5, color: c.text3),
           ),
           const SizedBox(height: 9),
-          _Steps(task: x, bug: brief?.workItem?.kind == Kind3.bug),
+          _Steps(task: x, bug: brief?.workItem?.kind == Kind2.bug),
           if (onView != null || stopped || !ended) ...[
             const SizedBox(height: 2),
             Row(
@@ -387,7 +387,7 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
     final w = d.brief?.workItem;
     final r = d.result;
     final stopped = aiTaskStopped(d.task);
-    final bug = w?.kind == Kind3.bug;
+    final bug = w?.kind == Kind2.bug;
     final nav = Navigator.of(context);
     void push(Widget page) => nav
       ..pop()
@@ -815,7 +815,7 @@ class AicTaskBrief extends StatelessWidget {
               Text(
                 w == null
                     ? at
-                    : l.aicTaskBriefFrom(at, w.kind == Kind3.bug ? l.aicTaskKindBug : l.aicTaskKindRequirement, w.no),
+                    : l.aicTaskBriefFrom(at, w.kind == Kind2.bug ? l.aicTaskKindBug : l.aicTaskKindRequirement, w.no),
                 style: TextStyle(fontSize: 12, color: c.text3),
               ),
             ],

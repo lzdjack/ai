@@ -15,6 +15,8 @@ import '../core/release.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
+import '../core/tickets.dart';
+import '../core/triage.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
@@ -27,6 +29,7 @@ import 'evidence_parts.dart';
 import 'release_page.dart';
 import 'review_dock.dart';
 import 'no_access_view.dart';
+import 'ticket_triage_parts.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
   const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0});
@@ -61,6 +64,19 @@ class _TicketPageState extends ConsumerState<TicketPage> {
           ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt, onLog: () => setState(() => _tab = 3)),
     ),
   );
+
+  void _openTicketRef(String raw) {
+    final clean = raw.startsWith('ticket:') ? raw.substring(7) : raw;
+    final list = ref.read(ticketsProvider).value ?? const <TicketSummary>[];
+    final hit = list
+        .where((t) => t.id == clean || t.no == clean || t.source?.externalKey == clean)
+        .firstOrNull;
+    final targetId = hit?.id ?? (clean.contains('-') && clean.length >= 20 ? clean : null);
+    if (targetId == null || targetId == widget.id) return;
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(builder: (_) => TicketPage(id: targetId, onUnbuilt: widget.onUnbuilt)),
+    );
+  }
 
   /// down to the newest words once a question goes in
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -124,7 +140,9 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     }
     final r = reviewable(d);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
-    final card = d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
+    final card = d.rounds.isEmpty
+        ? null
+        : d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
@@ -210,6 +228,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                             if (_tab == 4)
                               ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
+                              TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
                               for (final x in flow)
                                 switch (x) {
                                   FlowDivider() => _Divider(x.text),
@@ -313,6 +332,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
               : null);
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
     if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
+    ref.invalidate(ticketTriageProvider(widget.id));
     await _n.reload();
   }
 }
@@ -370,7 +390,8 @@ class _Header extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (d.priority == 'P1') CcTag(d.priority, tone: CcTagTone.red),
+                    if (d.priority == 'P0' || d.priority == 'P1') CcTag(d.priority, tone: CcTagTone.red),
+                    if (d.missingFixer) CcTag(l.mTriageWaitingOwnerShort, tone: CcTagTone.orange),
                     CcTag(
                       queuedNow ? l.mTkStatusQueued(d.currentRound) : s.text,
                       tone: s.blue
@@ -382,6 +403,7 @@ class _Header extends StatelessWidget {
                           : CcTagTone.neutral,
                     ),
                     if (queuedNow && last?.cause == 'code_rejected') CcTag(l.mTkReworkTag, tone: CcTagTone.orange),
+                    for (final tag in d.labels.take(3)) CcTag(tag, tone: CcTagTone.neutral),
                   ],
                 ),
               ],
