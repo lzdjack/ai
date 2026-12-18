@@ -742,11 +742,11 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（149 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（150 张 · 含收单分诊及链路第 3 → 13 步）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含手动建单 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>149</em></button>
-      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>39</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>150</em></button>
+      <button class="chip-btn" data-cat="ticket">工单与审核（第 1～4、13 步） <em>40</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>17</em></button>
@@ -772,6 +772,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-我的电脑-亮色.png" alt="AI 同事 · 我的电脑六种状态 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-我的电脑-暗色.png" alt="AI 同事 · 我的电脑六种状态 暗色"><figcaption><b>[AC5-4] AI 同事 · 我的电脑</b> · 右栏「我的电脑」卡的六种状态：休眠中、正在唤醒、开着（看画面 / 接手）、排队中（同时开着的电脑满了，空出来自动唤醒）、用的是你的本机（隔离工作区，不休眠不排队）、还没登记本机（只在桌面端出现「登记本机」）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-登记本机-亮色.png" alt="AI 同事 · 登记本机 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-登记本机-暗色.png" alt="AI 同事 · 登记本机 暗色"><figcaption><b>[AC5-4] AI 同事 · 登记本机</b> · 桌面端右栏点「登记本机」：选隔离的工作区（推荐，看不到你的文档、钥匙和浏览器资料，出网照规则走）或直接用这台电脑（每次跑命令、改文件先问你，管理员可以关掉这个选项）；下面检查工具、浏览器，点登记后自动连上服务器</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-手动新建工单-亮色.png" alt="手动新建工单 亮色"><img class="img-d" src="reference/images/pages/PC-手动新建工单-暗色.png" alt="手动新建工单 暗色"><figcaption><b>[链路第 1～2 步 · 独立建单] 手动新建工单</b> · 点列表顶部 <code>+</code> 直接建单（不依赖 Jira / Tita），自动生成 <code>M-105</code> 入队派给 Bot，不产生原平台确认待办</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-收单分诊-亮色.png" alt="工单 · 收单分诊 亮色"><img class="img-d" src="reference/images/pages/PC-工单-收单分诊-暗色.png" alt="工单 · 收单分诊 暗色"><figcaption><b>[AC9 · 第 1～2 步] 团队同事 · 收单分诊（首图待确认）</b> · 原单经办人未关联，分诊卡引用原文和相似单推荐负责人。可改选、只为本单采纳或重新分诊。缺两项信息，补充请求只供预览，尚未发送。</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-亮色.png" alt="工单 · Bot 修复中 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-暗色.png" alt="工单 · Bot 修复中 暗色"><figcaption><b>[链路第 3 步] 工单 · Bot 修复中</b> · 步骤条实时进度、正在做的事和实时画面、中途补充标「已采纳」、我来接手 / 停止本轮</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-Bot提问回复-亮色.png" alt="Bot 在问你 亮色"><img class="img-d" src="reference/images/pages/PC-Bot提问回复-暗色.png" alt="Bot 在问你 暗色"><figcaption><b>[链路第 3a 步] Bot 在问你</b> · 一键回答、可选存为项目规则、回复后从原步骤继续</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-执行日志报错-亮色.png" alt="执行日志 · 报错 亮色"><img class="img-d" src="reference/images/pages/PC-执行日志报错-暗色.png" alt="执行日志 · 报错 暗色"><figcaption><b>[链路第 3 步 · 异常] 执行日志 · 报错</b> · 失败步骤、报错原文可复制、AI 解读单独展示、保留上次尝试</figcaption></figure>
