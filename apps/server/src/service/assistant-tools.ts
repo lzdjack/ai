@@ -8,11 +8,19 @@ import {
   grants,
   TICKET_STATUSES,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { Type, type Static, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
-import { projects, rounds, ticketAssignees, tickets } from '../db/schema/index.ts';
+import {
+  infoRequests,
+  projects,
+  rounds,
+  ticketAssignees,
+  tickets,
+  triageResults,
+} from '../db/schema/index.ts';
+import type { StoredTriageSuggestion } from '../db/schema/triage.ts';
 import {
   attentionOf,
   canOpsHealth,
@@ -78,7 +86,14 @@ const ListReleases = Type.Object({
   mine: Type.Optional(Type.Boolean()),
   ticket: Type.Optional(Type.String({ maxLength: 120 })),
 });
-const IntakeStatus = Type.Object({});
+const IntakeStatus = Type.Object({
+  since: Type.Optional(
+    Type.String({
+      format: 'date-time',
+      description: 'count triage results at or after this time (default: last 24 hours)',
+    }),
+  ),
+});
 const FindAttention = Type.Object({
   checks: Type.Optional(
     Type.Array(Type.Union(AI_PROACTIVE_CHECKS.map((c) => Type.Literal(c))), {
@@ -337,12 +352,13 @@ const intakeStatus = lookup<typeof IntakeStatus>({
   name: 'intake_status',
   taints: 'ticket',
   description:
-    'Tells how collecting tickets from the connected sources is going: last run, errors, and what happened to the latest reports.',
+    'Tells how collecting tickets from the connected sources and team intake triage are going: last run, errors, latest reports, and visible triage counts (triaged, low confidence, failed, waiting on reporter).',
   parameters: IntakeStatus,
-  run: async (c) => {
+  run: async (c, a) => {
     const { items } = await collectStatus(c.db, c.userId, c.ws);
     const recent = (await recentIntake(c.db, c.userId, c.ws)).items;
-    const seenIds = await inRead(c, async (tx) => {
+    const since = a.since ? new Date(a.since) : new Date(Date.now() - 24 * 3_600_000);
+    const seen = await inRead(c, async (tx) => {
       const ids = recent.flatMap((x) => (x.ticket_id ? [x.ticket_id] : []));
       const ps = recent.flatMap((x) => (x.project_id ? [x.project_id] : []));
       const t = ids.length
@@ -351,18 +367,129 @@ const intakeStatus = lookup<typeof IntakeStatus>({
       const p = ps.length
         ? await tx.select({ id: projects.id }).from(projects).where(inArray(projects.id, ps))
         : [];
+
+      // 分诊统计按问的人在 RLS 下能看到的工单过滤（06 §16.18.12）
+      const triageRows = await tx
+        .select({
+          ticketId: triageResults.ticketId,
+          runNo: triageResults.runNo,
+          status: triageResults.status,
+          suggestions: triageResults.suggestions,
+          errorCode: triageResults.errorCode,
+          seqNo: tickets.seqNo,
+          externalKey: tickets.externalKey,
+          title: tickets.title,
+          ticketStatus: tickets.status,
+        })
+        .from(triageResults)
+        .innerJoin(tickets, and(eq(tickets.id, triageResults.ticketId), isNull(tickets.deletedAt)))
+        .where(gte(triageResults.createdAt, since))
+        .orderBy(desc(triageResults.runNo));
+
+      const latestByTicket = new Map<string, (typeof triageRows)[number]>();
+      for (const row of triageRows) {
+        if (!latestByTicket.has(row.ticketId)) latestByTicket.set(row.ticketId, row);
+      }
+
+      let triaged = 0;
+      const lowConfidenceTickets: {
+        ref: string;
+        no: string;
+        source_no?: string;
+        title: string;
+        status: string;
+        low_confidence_fields: string[];
+      }[] = [];
+      const failedTickets: {
+        ref: string;
+        no: string;
+        source_no?: string;
+        title: string;
+        error_code: string | null;
+      }[] = [];
+
+      for (const r of latestByTicket.values()) {
+        const no = ticketNo(r.seqNo);
+        if (r.status === 'done') {
+          triaged++;
+          const sugs = (r.suggestions ?? []) as StoredTriageSuggestion[];
+          const lowFields = sugs.filter((s) => s.confidence === 'low').map((s) => s.key);
+          if (lowFields.length > 0) {
+            lowConfidenceTickets.push({
+              ref: `ticket:${no}`,
+              no,
+              ...(r.externalKey ? { source_no: r.externalKey } : {}),
+              title: r.title,
+              status: r.ticketStatus,
+              low_confidence_fields: lowFields,
+            });
+          }
+        } else if (r.status === 'failed') {
+          failedTickets.push({
+            ref: `ticket:${no}`,
+            no,
+            ...(r.externalKey ? { source_no: r.externalKey } : {}),
+            title: r.title,
+            error_code: r.errorCode,
+          });
+        }
+      }
+
+      const openReqs = await tx
+        .select({
+          ticketId: infoRequests.ticketId,
+          channel: infoRequests.channel,
+          status: infoRequests.status,
+          keys: infoRequests.keys,
+          seqNo: tickets.seqNo,
+          externalKey: tickets.externalKey,
+          title: tickets.title,
+        })
+        .from(infoRequests)
+        .innerJoin(
+          tickets,
+          and(
+            eq(tickets.id, infoRequests.ticketId),
+            isNull(tickets.deletedAt),
+            ne(tickets.status, 'done'),
+          ),
+        )
+        .where(inArray(infoRequests.status, ['pending_confirm', 'sent']))
+        .orderBy(desc(infoRequests.createdAt));
+
+      const waitingMap = new Map<string, (typeof openReqs)[number]>();
+      for (const r of openReqs) {
+        if (!waitingMap.has(r.ticketId)) waitingMap.set(r.ticketId, r);
+      }
+      const waitingReporterTickets = [...waitingMap.values()].map((r) => {
+        const no = ticketNo(r.seqNo);
+        return {
+          ref: `ticket:${no}`,
+          no,
+          ...(r.externalKey ? { source_no: r.externalKey } : {}),
+          title: r.title,
+          channel: r.channel,
+          status: r.status,
+          missing_keys: r.keys,
+        };
+      });
+
       return {
         ids: new Set([...t, ...p].map((x) => x.id)),
         // a report no project took has no project to see it by: those who manage the sources do
         unmatched: grants(await permissionsOf(tx, c.userId), 'core:connectors:manage'),
+        triaged,
+        lowConfidenceTickets,
+        failedTickets,
+        waitingReporterTickets,
       };
     });
     const visible = recent.filter((x) =>
       x.ticket_id
-        ? seenIds.ids.has(x.ticket_id)
+        ? seen.ids.has(x.ticket_id)
         : x.project_id
-          ? seenIds.ids.has(x.project_id)
-          : seenIds.unmatched,
+          ? seen.ids.has(x.project_id)
+          : seen.unmatched,
     );
     return material({
       sources: items.map((s: CollectStatus) => ({
@@ -381,6 +508,13 @@ const intakeStatus = lookup<typeof IntakeStatus>({
         missing_people: x.missing_people,
         at: x.at,
       })),
+      triaged: seen.triaged,
+      triage_low_confidence: seen.lowConfidenceTickets.length,
+      triage_failed: seen.failedTickets.length,
+      waiting_reporter: seen.waitingReporterTickets.length,
+      triage_low_confidence_tickets: seen.lowConfidenceTickets.slice(0, ROWS),
+      triage_failed_tickets: seen.failedTickets.slice(0, ROWS),
+      waiting_reporter_tickets: seen.waitingReporterTickets.slice(0, ROWS),
     });
   },
 });
