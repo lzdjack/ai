@@ -608,6 +608,19 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
     expect(await versions()).toEqual([{ version_no: 1, skill_version_no: 1, origin: 'ai_draft' }]);
   }
 
+  const team = (
+    await su.query(
+      `insert into skills(workspace_id,skill_key,name,kind,description,load_mode,provenance,trust_tier,status)
+    select workspace_id,'team-layout','团队版',kind,description,load_mode,'manual','T1','active' from skills where workspace_id=$1 and kind='layout' returning id`,
+      [s.workspaceId],
+    )
+  ).rows[0].id;
+  await su.query(
+    `insert into skill_versions(workspace_id,skill_id,version_no,body,summary,token_estimate)
+    values ($1,$2,2,'先列团队本周的待办','团队版',10)`,
+    [s.workspaceId, team],
+  );
+  const beforeTeam = asked.length;
   await send(JSON.stringify({ calls: [draft(spec)], say: 'Another' }));
   const newer = await until('new draft', async () => {
     const d = await detail();
@@ -617,6 +630,19 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
         ?.layout_draft
     );
   });
+  expect(
+    asked
+      .slice(beforeTeam)
+      .find((x) => x.text.includes('Another'))
+      ?.messages.join(' '),
+  ).toContain('先列团队本周的待办');
+  expect(
+    (
+      await su.query('select skill_id,skill_version_no from ui_layout_drafts where id=$1', [
+        newer.draft_id,
+      ])
+    ).rows,
+  ).toEqual([{ skill_id: team, skill_version_no: 2 }]);
   await send('保存', [{ kind: 'card_action', draft_id: newer.draft_id }]);
   const waiting = await until('confirm again', async () => {
     const d = await detail();

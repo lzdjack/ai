@@ -4,8 +4,7 @@ import { describeLayout } from '@cloudcraft/ui-spec';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import { createDraft, draft, save } from '../service/layout-service.ts';
-import { ensureBuiltinSkills } from '../service/skill-service.ts';
-import { acting, ctxOf, refusing, type WorkToolDeps } from './as-owner.ts';
+import { ctxOf, refusing, type WorkToolDeps } from './as-owner.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
 
 export function layoutTools(d: WorkToolDeps, timeoutMs: number): AiTool[] {
@@ -13,11 +12,7 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number): AiTool[] {
     defineAiTool({
       name: 'draft_layout',
       version: '1',
-      description: [
-        'Draft a team layout for review. board = team board, ticket_side = ticket details, ai_side = beside chat.',
-        tr('skill.builtin.layout.body'),
-        describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS }),
-      ].join('\n'),
+      description: describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS }),
       parameters: obj({ slot: oneOf(UI_SLOTS), spec: unknown(), note: str({ maxLength: 80 }) }),
       effect: 'read',
       needsCalls: true,
@@ -27,13 +22,16 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number): AiTool[] {
           const tries = [...(call.calls?.values() ?? [])].filter((x) => x.tool === 'draft_layout');
           if (tries.length > 2 || tries.some((x) => x.text.startsWith('Draft ready')))
             return { text: 'Stop drafting. Answer in plain text.' };
-          await acting(d, call, ensureBuiltinSkills);
+          // 接管发生在请求之后时，不用新读到的版本冒充模型看到的版本。
+          if (!call.layoutSkill)
+            return { text: 'Request the layout draft again with the current layout Skill.' };
           try {
             const card = await createDraft(
               { ...ctxOf(d, call), timeoutMs },
               a.slot,
               a.spec,
               a.note,
+              call.layoutSkill,
             );
             return {
               text: 'Draft ready. Wait for the user to choose Save. ' + card.draft_id,

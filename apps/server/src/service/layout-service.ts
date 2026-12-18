@@ -141,7 +141,13 @@ export function versions(c: C, slot: string, cursor?: string): Promise<LayoutVer
     };
   });
 }
-export async function createDraft(c: C, slot: string, raw: unknown, note: string) {
+export async function createDraft(
+  c: C,
+  slot: string,
+  raw: unknown,
+  note: string,
+  skill: { skillId: string; skillVersionNo: number },
+) {
   const { spec, preview } = await inRead(c, async (tx) => {
     await known(tx, c, slot);
     const spec = await checked(tx, c, slot, raw);
@@ -149,7 +155,16 @@ export async function createDraft(c: C, slot: string, raw: unknown, note: string
   });
   const clean = plain(note);
   const id = await inWorkspace(c.db, c.userId, c.ws, (tx) =>
-    repo.storeDraft(tx, c.ws, c.userId, slot, spec, clean, preview.layout?.version_no ?? null),
+    repo.storeDraft(
+      tx,
+      c.ws,
+      c.userId,
+      slot,
+      spec,
+      clean,
+      preview.layout?.version_no ?? null,
+      skill,
+    ),
   );
   return { draft_id: id, note: clean, slot, view: preview, can_save: preview.can_edit };
 }

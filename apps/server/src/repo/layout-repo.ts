@@ -41,6 +41,8 @@ export function withinTickets(ids?: string[]) {
 
 import { desc, gt, isNull, lt, or } from 'drizzle-orm';
 import {
+  skills,
+  skillVersions,
   uiLayouts as layouts,
   uiLayoutVersions as versions,
   uiLayoutDrafts as drafts,
@@ -215,8 +217,35 @@ export async function remove(tx: Tx, ctx: ActorCtx, current: Current) {
   });
 }
 
-import { skills, skillVersions } from '../db/schema/index.ts';
 import type { Db } from '../db/client.ts';
+// 团队发布的空间版优先，未发布的草稿和项目私有版不参与选择。
+export async function activeLayoutSkill(tx: Tx) {
+  const [skill] = await tx
+    .select({
+      skillId: skills.id,
+      skillVersionNo: skillVersions.versionNo,
+      body: skillVersions.body,
+    })
+    .from(skills)
+    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
+    .where(
+      and(
+        eq(skills.kind, 'layout'),
+        eq(skills.status, 'active'),
+        isNull(skills.projectId),
+        isNull(skills.deletedAt),
+        isNull(skillVersions.deletedAt),
+      ),
+    )
+    .orderBy(
+      eq(skills.provenance, 'official'),
+      desc(skillVersions.createdAt),
+      desc(skillVersions.versionNo),
+      skills.id,
+    )
+    .limit(1);
+  return skill;
+}
 export async function storeDraft(
   tx: Tx,
   workspaceId: string,
@@ -225,26 +254,20 @@ export async function storeDraft(
   spec: UiSpec,
   note: string,
   baseVersionNo: number | null,
+  skill: { skillId: string; skillVersionNo: number },
 ) {
-  const [skill] = await tx
-    .select({ skillId: skills.id, skillVersionNo: skillVersions.versionNo })
-    .from(skills)
-    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
-    .where(
-      and(
-        eq(skills.skillKey, 'layout'),
-        eq(skills.kind, 'layout'),
-        eq(skills.provenance, 'official'),
-        isNull(skills.deletedAt),
-        isNull(skills.projectId),
-      ),
-    )
-    .orderBy(desc(skillVersions.versionNo))
-    .limit(1);
-  if (!skill) throw new Error('layout skill missing');
   const [row] = await tx
     .insert(drafts)
-    .values({ userId, workspaceId, slot, spec, note, baseVersionNo, ...skill })
+    .values({
+      userId,
+      workspaceId,
+      slot,
+      spec,
+      note,
+      baseVersionNo,
+      skillId: skill.skillId,
+      skillVersionNo: skill.skillVersionNo,
+    })
     .returning({ id: drafts.id });
   return row!.id;
 }

@@ -2,7 +2,10 @@
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
 import { and, desc, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
-import type { Orm } from '../db/client.ts';
+import { activeLayoutSkill } from '../repo/layout-repo.ts';
+import { ensureBuiltinSkills } from '../service/skill-service.ts';
+import { inWorkspace } from '../service/iam-service.ts';
+import type { Db, Orm } from '../db/client.ts';
 import { aiTasks, constraints, memoryItems, skills, tickets } from '../db/schema/index.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
@@ -150,12 +153,29 @@ export function backgroundHook(
   s: AiWorkerSettings,
   inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
   session: (id: ConversationId) => Promise<AiToolSession>,
+  layout?: { db: Db; ws: string },
 ) {
+  type Skill = Awaited<ReturnType<typeof activeLayoutSkill>>;
+  async function skillFor(who: AiToolSession) {
+    if (!layout || !who.ownerUserId || who.kind === 'routine_run') return;
+    return inWorkspace(layout.db, who.ownerUserId, layout.ws, async (tx, ctx) => {
+      const current = await activeLayoutSkill(tx);
+      if (current) return current;
+      await ensureBuiltinSkills(tx, ctx);
+      return activeLayoutSkill(tx);
+    });
+  }
   const kept = new Map<
     number,
-    { turn: number | undefined; text: Promise<Background>; askedAt?: number }
+    {
+      turn: number | undefined;
+      text: Promise<Background>;
+      skill: Promise<Skill>;
+      shown?: Skill;
+      askedAt?: number;
+    }
   >();
-  return hook(GenerationTask, {
+  const background = hook(GenerationTask, {
     async beforeRequest({ messages }, api, context) {
       const live = await api.snapshot(LiveDoc, api.conversationId, context);
       const turn = live?.run?.first;
@@ -164,11 +184,12 @@ export function backgroundHook(
         const who = await session(api.conversationId);
         kept.set(
           api.conversationId,
-          (now = { turn, text: inTx((tx) => readBackground(tx, who, s)) }),
+          (now = { turn, skill: skillFor(who), text: inTx((tx) => readBackground(tx, who, s)) }),
         );
-        now.text.catch(() => kept.delete(api.conversationId));
+        Promise.all([now.text, now.skill]).catch(() => kept.delete(api.conversationId));
       }
-      const { standing, tasks } = await now.text;
+      const [{ standing, tasks }, skill] = await Promise.all([now.text, now.skill]);
+      now.shown = skill;
       const note = (text: string) =>
         text
           ? [
@@ -190,9 +211,23 @@ export function backgroundHook(
           ...note(standing),
           ...messages.slice(0, at),
           ...note(tasks),
+          ...note(
+            skill
+              ? `Only for draft_layout, use this team's layout guidance (v${skill.skillVersionNo}):\n${flat(skill.body)}`
+              : '',
+          ),
           ...messages.slice(at),
         ],
       };
     },
   });
+  return {
+    background,
+    layoutSkill(id: ConversationId, first?: number) {
+      const cached = kept.get(id);
+      if (!cached?.shown || cached.turn !== first) return;
+      const { skillId, skillVersionNo } = cached.shown;
+      return { skillId, skillVersionNo };
+    },
+  };
 }

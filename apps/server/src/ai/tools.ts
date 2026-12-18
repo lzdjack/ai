@@ -58,6 +58,7 @@ export interface AiToolWho {
 }
 
 export interface AiToolCall extends AiToolWho {
+  layoutSkill?: { skillId: string; skillVersionNo: number };
   /** 同一个调用每次都一样，目标系统靠它认出重来 */
   idempotencyKey: string;
   /** 这次调用在出口认领时记下的：哪个写入单位、以哪个令牌、第几个调用；执行器网关拿它核对（§16.8） */
@@ -169,6 +170,7 @@ const REFUSED = {
 };
 
 export interface ToolDeps {
+  layoutSkill?(id: ConversationId, first?: number): AiToolCall['layoutSkill'];
   db: Db;
   lease: AiSessionLease;
   settings: AiWorkerSettings;
@@ -255,6 +257,10 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
           async (idempotencyKey) => {
             const r = await t.run(args, {
               ...who,
+              layoutSkill:
+                t.name === 'draft_layout'
+                  ? d.layoutSkill?.(api.conversationId, live?.first)
+                  : undefined,
               idempotencyKey,
               outlet: {
                 durableSessionId: d.lease.durableSessionId,
