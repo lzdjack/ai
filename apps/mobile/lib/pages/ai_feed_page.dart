@@ -508,7 +508,6 @@ class _FeedCard extends StatelessWidget {
     final c = context.cc;
     final isUnread = item.readAt == null;
     final isProactive = item.kind == AiFeedItemKind.proactive;
-    final canDismiss = isProactive && item.sourceKey != 'paused';
     final isDismissed =
         item.dismissedUntil != null && item.dismissedUntil!.isAfter(now);
     final summaryColor = switch (item.tone) {
@@ -582,7 +581,7 @@ class _FeedCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                if (canDismiss)
+                if (isProactive)
                   CupertinoButton(
                     padding: EdgeInsets.zero,
                     minimumSize: const Size(0, 28),
@@ -601,7 +600,7 @@ class _FeedCard extends StatelessWidget {
                       style: TextStyle(fontSize: 11.5, color: c.text3),
                     ),
                   ),
-                if (canDismiss) const Spacer(),
+                if (isProactive) const Spacer(),
                 if (onOpenRoutine != null) ...[
                   CupertinoButton(
                     padding: const EdgeInsets.symmetric(horizontal: 6),

@@ -62,6 +62,8 @@ type Version = typeof skillVersions.$inferSelect;
  */
 /** 内置的早报 Skill：定时引用它时按这个键找 */
 export const MORNING_BRIEFING = 'morning-briefing';
+/** 内置的主动检查 Skill：主动检查那条定时有新发现时照它出卡 */
+export const PROACTIVE_CHECK = 'proactive-check';
 
 const BUILTINS: {
   key: string;
@@ -107,6 +109,15 @@ const BUILTINS: {
   {
     key: MORNING_BRIEFING,
     text: 'morning_briefing',
+    kind: 'card',
+    loadMode: 'on_demand',
+    defaultOn: false,
+    version: 1,
+  },
+  // 主动检查（AC7d）：代码查到新发现后，AI 照它用 find_attention 看一遍、交一张卡
+  {
+    key: PROACTIVE_CHECK,
+    text: 'proactive_check',
     kind: 'card',
     loadMode: 'on_demand',
     defaultOn: false,

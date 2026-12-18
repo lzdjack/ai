@@ -76,6 +76,7 @@ String _toolName(AiRoutineTools t, L l) => switch (t) {
   AiRoutineTools.findTickets => l.aiRoutineToolFindTickets,
   AiRoutineTools.readTicket => l.aiRoutineToolReadTicket,
   AiRoutineTools.listReleases => l.aiRoutineToolListReleases,
+  AiRoutineTools.findAttention => l.aiRoutineToolFindAttention,
   _ => l.aiRoutineToolIntakeStatus,
 };
 

@@ -45,8 +45,6 @@ import {
   AI_ENV_KINDS,
   AI_FEED_KINDS,
   AI_FEED_TONES,
-  AI_PROACTIVE_INTERVALS,
-  AI_PROACTIVE_PAUSE_REASONS,
   COMPUTER_ISOLATIONS,
   COMPUTER_PROVIDERS,
   COMPUTER_STATES,
@@ -56,6 +54,7 @@ import {
   AI_MEMORY_SCOPES,
   AI_MEMORY_STATUSES,
   AI_OUTLET_CLAIM_STATUSES,
+  AI_SCHEDULE_KINDS,
   AI_SCHEDULE_STATUSES,
   AI_ROUTINE_OUTCOMES,
   AI_ROUTINE_DELIVERIES,
@@ -826,6 +825,8 @@ export const auditLog = workspaceTable(
 export const schedules = workspaceTable(
   'schedules',
   {
+    /** routine：本人建的定时；proactive：主动检查（每人最多一条，AC7d） */
+    kind: text().notNull().default('routine'),
     ownerUserId: uuid().references(() => users.id),
     agentProfileId: uuid().notNull(),
     /** 给人看的名字（「每天 09:00 早报」） */
@@ -851,7 +852,11 @@ export const schedules = workspaceTable(
     skillVersion: integer(),
   },
   (t) => [
+    enumCheck('schedules_kind_check', 'kind', AI_SCHEDULE_KINDS),
     enumCheck('schedules_status_check', 'status', AI_SCHEDULE_STATUSES),
+    uniqueIndex('schedules_proactive_key')
+      .on(t.workspaceId, t.ownerUserId)
+      .where(sql`kind = 'proactive' and deleted_at is null`),
     enumCheck('schedules_pause_reason_check', 'pause_reason', AI_ROUTINE_PAUSE_REASONS),
     enumCheck('schedules_deliver_check', 'deliver', AI_ROUTINE_DELIVERIES),
     sameWs('schedules_skill_fk', t.workspaceId, t.skillId, skills),
@@ -875,6 +880,8 @@ export const scheduleFires = workspaceTable(
     finishedAt: ts(),
     /** 这次交的结果（AiRoutineResult）：过了校验的卡，或跑完时 AI 最后那句；跑完才有 */
     result: jsonb(),
+    /** 主动检查：到点时代码查出的新发现的指纹，跑完记进那条动态 */
+    findingDigests: text().array(),
   },
   (t) => [
     sameWs('schedule_fires_schedule_fk', t.workspaceId, t.scheduleId, schedules),
@@ -961,24 +968,22 @@ export const tenantShards = workspaceTable(
 
 // ---------- 「动态」收件箱与主动检查（AC7d，06 §16.2 D13） ----------
 
-/** 主动检查配置（按个人隔离，默认关闭）：查什么、多久一次、自动暂停计数与上次检查摘要 */
+/**
+ * 主动检查的设置（按个人隔离）：查哪几项、超时阈值和上次检查的摘要。开没开、多久一次、停的原因、未看次数都在它那条
+ * 定时（schedules.kind = proactive）上，不在这里另记一份。
+ */
 export const aiProactiveConfigs = workspaceTable(
   'ai_proactive_configs',
   {
     userId: uuid()
       .notNull()
       .references(() => users.id),
-    enabled: boolean().notNull().default(false),
+    scheduleId: uuid().notNull(),
     checks: text()
       .array()
       .notNull()
       .default(sql`'{stale_reviews,stuck_tasks,pending_releases}'::text[]`),
-    intervalKind: text().notNull().default('2h'),
-    dailyTime: text().notNull().default('10:00'),
     staleHours: integer().notNull().default(24),
-    pauseReason: text(),
-    unseenCount: integer().notNull().default(0),
-    nextCheckAt: ts(),
     lastCheckedAt: ts(),
     lastSummary: jsonb(),
     manualCheckedAt: ts(),
@@ -987,8 +992,7 @@ export const aiProactiveConfigs = workspaceTable(
     uniqueIndex('ai_proactive_configs_user_key')
       .on(t.workspaceId, t.userId)
       .where(sql`deleted_at is null`),
-    enumCheck('ai_proactive_configs_interval_check', 'interval_kind', AI_PROACTIVE_INTERVALS),
-    enumCheck('ai_proactive_configs_pause_check', 'pause_reason', AI_PROACTIVE_PAUSE_REASONS),
+    sameWs('ai_proactive_configs_schedule_fk', t.workspaceId, t.scheduleId, schedules),
     check('ai_proactive_configs_stale_hours_check', sql`stale_hours in (4, 12, 24, 48)`),
   ],
   { audit: false, ownerColumn: 'user_id' },
@@ -1012,8 +1016,8 @@ export const aiFeedItems = workspaceTable(
     card: jsonb(),
     /** 定时出卡时照哪份 Skill 出的（{ name, version }） */
     skill: jsonb(),
-    /** 主动检查命中对象指纹，用于 24h 去重与暂时忽略 */
-    findingDigest: text(),
+    /** 主动检查：这条报了哪些发现（每项检查一个指纹），24 小时内同样的不再报、暂时忽略按它静音 */
+    findingDigests: text().array(),
     readAt: ts(),
     dismissedUntil: ts(),
   },
@@ -1026,9 +1030,6 @@ export const aiFeedItems = workspaceTable(
       .on(t.workspaceId, t.scheduleFireId)
       .where(sql`schedule_fire_id is not null and deleted_at is null`),
     index('ai_feed_items_user_created_idx').on(t.workspaceId, t.userId, t.createdAt),
-    index('ai_feed_items_digest_idx')
-      .on(t.workspaceId, t.userId, t.sourceKey, t.findingDigest)
-      .where(sql`finding_digest is not null and deleted_at is null`),
   ],
   { audit: false, ownerColumn: 'user_id' },
 );

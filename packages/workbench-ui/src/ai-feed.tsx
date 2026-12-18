@@ -173,7 +173,6 @@ export function AiFeedMain(p: {
               const isUnread = !item.read_at;
               const isBusy = busyId === item.id;
               const isProactive = item.kind === 'proactive';
-              const canDismiss = isProactive && item.source_key !== 'paused';
               const isDismissed =
                 !!item.dismissed_until && new Date(item.dismissed_until).getTime() > Date.now();
               const footLeft = isProactive
@@ -209,7 +208,7 @@ export function AiFeedMain(p: {
 
                   <div className="row g8 aic-feed-card-ft">
                     <span className="f12 t3 grow ell">{footLeft}</span>
-                    {canDismiss ? (
+                    {isProactive ? (
                       <button
                         type="button"
                         className="cc-btn cc-btn-xs cc-btn-sec"

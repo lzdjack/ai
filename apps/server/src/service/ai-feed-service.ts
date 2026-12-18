@@ -1,26 +1,24 @@
-// 「动态」收件箱（docs/06 §16.2 D13，AC7d）：按个人隔离，收主动检查发现和定时跑完的结果，不进主对话上下文。
-// 标记已读或「全部标为已读」时，同步清零对应定时的 unseen_runs 和主动检查的 unseen_count；单条主动检查发现支持
-// 24 小时暂时忽略（dismissed_until）。
+// 「动态」收件箱（docs/06 §16.2 D13，AC7d）：按个人隔离，收定时和主动检查每次跑完的结果，不进主对话上下文。
+// 主动检查就是一条 kind = proactive 的定时，两种条目都挂在自己的定时上：标记已读或「全部标为已读」时同步清零那条定时
+// 的 unseen_runs；主动检查的条目支持 24 小时暂时忽略（dismissed_until）。
 import type {
   AiFeedItem,
   AiFeedList,
   AiFeedQuery,
   AiRoutineOutcome,
   AiRoutineResult,
+  AiScheduleKind,
 } from '@cloudcraft/core-protocol';
 import type { UiSpec } from '@cloudcraft/ui-spec';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
-import { aiFeedItems, aiProactiveConfigs, schedules, userChanges } from '../db/schema/index.ts';
+import { aiFeedItems, schedules, userChanges } from '../db/schema/index.ts';
 import type { Who } from './ai-colleague-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
-import {
-  DEFAULT_PROACTIVE_SETTINGS,
-  readProactiveConfigTx,
-  type ProactiveSettings,
-} from './ai-proactive-service.ts';
+import { readProactiveConfigTx } from './ai-proactive-service.ts';
+import { cardTitle, type RoutineSettings } from './ai-routine-service.ts';
 
 const FEED_RETENTION_DAYS = 30;
 const DISMISS_HOURS = 24;
@@ -63,8 +61,8 @@ const withinRetention = () =>
 export async function listFeed(
   db: Db,
   who: Who,
-  q: AiFeedQuery = {},
-  settings: ProactiveSettings = DEFAULT_PROACTIVE_SETTINGS,
+  q: AiFeedQuery,
+  settings: RoutineSettings,
 ): Promise<AiFeedList> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const filter = q.filter ?? 'all';
@@ -96,7 +94,29 @@ export async function listFeed(
   });
 }
 
-/** 标记单条动态已读：定时条目同步清零对应定时的 unseen_runs，主动检查条目同步清零 unseen_count */
+/** 那条定时没看的次数清零（主动检查也是一条定时） */
+async function clearUnseen(tx: Tx, who: Who, scheduleId: string) {
+  const cleared = await tx
+    .update(schedules)
+    .set({ unseenRuns: 0, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(schedules.id, scheduleId),
+        eq(schedules.ownerUserId, who.userId),
+        sql`${schedules.unseenRuns} > 0`,
+      ),
+    )
+    .returning({ id: schedules.id });
+  if (cleared.length)
+    await tx.insert(userChanges).values({
+      workspaceId: who.workspaceId,
+      userId: who.userId,
+      kind: 'routine_updated',
+      refId: scheduleId,
+    });
+}
+
+/** 标记单条动态已读：同步清零它那条定时没看的次数 */
 export async function markFeedRead(db: Db, who: Who, id: string): Promise<AiFeedItem> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [row] = await tx
@@ -111,44 +131,13 @@ export async function markFeedRead(db: Db, who: Who, id: string): Promise<AiFeed
           .set({ readAt: sql`now()`, updatedAt: sql`now()` })
           .where(eq(aiFeedItems.id, id))
           .returning();
-    if (row.kind === 'routine' && row.scheduleId) {
-      const cleared = await tx
-        .update(schedules)
-        .set({ unseenRuns: 0, updatedAt: sql`now()` })
-        .where(
-          and(
-            eq(schedules.id, row.scheduleId),
-            eq(schedules.ownerUserId, who.userId),
-            sql`${schedules.unseenRuns} > 0`,
-          ),
-        )
-        .returning({ id: schedules.id });
-      if (cleared.length) {
-        await tx.insert(userChanges).values({
-          workspaceId: who.workspaceId,
-          userId: who.userId,
-          kind: 'routine_updated',
-          refId: row.scheduleId,
-        });
-      }
-    } else if (row.kind === 'proactive') {
-      await tx
-        .update(aiProactiveConfigs)
-        .set({ unseenCount: 0, updatedAt: sql`now()` })
-        .where(
-          and(
-            eq(aiProactiveConfigs.userId, who.userId),
-            isNull(aiProactiveConfigs.deletedAt),
-            sql`${aiProactiveConfigs.unseenCount} > 0`,
-          ),
-        );
-    }
+    if (row.scheduleId) await clearUnseen(tx, who, row.scheduleId);
     await changedFeed(tx, who, id);
     return dto(updated!);
   });
 }
 
-/** 全部标为已读：同时清零本人全部定时的 unseen_runs 和主动检查的 unseen_count */
+/** 全部标为已读：同时清零本人全部定时（含主动检查）没看的次数 */
 export async function markAllFeedRead(db: Db, who: Who): Promise<void> {
   await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     await tx
@@ -174,16 +163,6 @@ export async function markAllFeedRead(db: Db, who: Who): Promise<void> {
         refId: s.id,
       });
     }
-    await tx
-      .update(aiProactiveConfigs)
-      .set({ unseenCount: 0, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(aiProactiveConfigs.userId, who.userId),
-          isNull(aiProactiveConfigs.deletedAt),
-          sql`${aiProactiveConfigs.unseenCount} > 0`,
-        ),
-      );
     await changedFeed(tx, who, null);
   });
 }
@@ -207,16 +186,7 @@ export async function dismissFeedItem(db: Db, who: Who, id: string): Promise<AiF
       })
       .where(eq(aiFeedItems.id, id))
       .returning();
-    await tx
-      .update(aiProactiveConfigs)
-      .set({ unseenCount: 0, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(aiProactiveConfigs.userId, who.userId),
-          isNull(aiProactiveConfigs.deletedAt),
-          sql`${aiProactiveConfigs.unseenCount} > 0`,
-        ),
-      );
+    if (row.scheduleId) await clearUnseen(tx, who, row.scheduleId);
     await changedFeed(tx, who, id);
     return dto(updated!);
   });
@@ -239,20 +209,23 @@ export async function markRoutineFeedReadTx(tx: Tx, who: Who, scheduleId: string
   if (updated.length) await changedFeed(tx, who, scheduleId);
 }
 
-/** 定时一次跑完后同步落一条动态，复用定时详情里的结果卡或文字（不重复调模型） */
-export async function recordRoutineFeedTx(
+/** 定时或主动检查一次跑完后落一条动态，用这次的结果卡或文字（不重复调模型）；返回新写的那条 */
+export async function recordRunFeedTx(
   tx: Tx,
   who: Who,
   p: {
+    kind: AiScheduleKind;
     scheduleId: string;
     fireId: string;
     title: string;
     outcome: AiRoutineOutcome;
     reason: string | null;
     result: AiRoutineResult | null;
+    /** 主动检查这次报的发现，24 小时去重和暂时忽略按它 */
+    digests?: string[] | null;
     pausedCount?: number;
   },
-): Promise<void> {
+): Promise<string | null> {
   let summary = '';
   let tone: AiFeedItem['tone'] = 'normal';
   let card: UiSpec | null = null;
@@ -272,7 +245,10 @@ export async function recordRoutineFeedTx(
   }
   if (p.pausedCount) {
     tone = 'orange';
-    const pauseNote = tr('notify.routine.paused_body', { count: p.pausedCount });
+    const pauseNote = tr(
+      p.kind === 'proactive' ? 'notify.proactive.paused_body' : 'notify.routine.paused_body',
+      { count: p.pausedCount },
+    );
     summary = summary ? `${summary} · ${pauseNote}` : pauseNote;
   }
   const [inserted] = await tx
@@ -280,19 +256,21 @@ export async function recordRoutineFeedTx(
     .values({
       workspaceId: who.workspaceId,
       userId: who.userId,
-      kind: 'routine',
-      sourceKey: `routine:${p.scheduleId}`,
+      kind: p.kind,
+      sourceKey: `${p.kind}:${p.scheduleId}`,
       scheduleId: p.scheduleId,
       scheduleFireId: p.fireId,
-      title: p.title,
+      title: (p.kind === 'proactive' && cardTitle(p.result)) || p.title,
       summary,
       tone,
       card,
       skill,
+      findingDigests: p.digests?.length ? p.digests : null,
     })
     .onConflictDoNothing()
     .returning({ id: aiFeedItems.id });
   if (inserted) await changedFeed(tx, who, inserted.id);
+  return inserted?.id ?? null;
 }
 
 const ROUTINE_REASONS: Record<string, true> = {

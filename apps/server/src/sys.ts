@@ -24,7 +24,6 @@ import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
 import { runRoutines, type RoutineSettings } from './service/ai-routine-service.ts';
-import { runProactiveChecks, type ProactiveSettings } from './service/ai-proactive-service.ts';
 import { runPhonePushes } from './service/device-service.ts';
 import { pushChannels, type PushSettings } from './service/push-channels.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
@@ -75,14 +74,10 @@ export function startSysLoop(
     domains?: { dnsServers?: string[]; everyHours: number };
     /** how often cc-sys looks for workspaces due for that check */
     domainIntervalMs?: number;
-    /** AI routines (06 §16.2 D13): fired on time, their results watched; without it none run */
+    /** AI routines and proactive checks (06 §16.2 D13): fired on time, their results watched; without it none run */
     routines?: RoutineSettings;
     /** how often cc-sys looks for routines due and runs that ended */
     routineIntervalMs?: number;
-    /** AI proactive checks (06 §16.2 D13, AC7d): opt-in read-only checks per user */
-    proactive?: ProactiveSettings;
-    /** how often cc-sys looks for due proactive checks */
-    proactiveIntervalMs?: number;
     onError?: (e: unknown) => void;
   },
 ): SysLoop {
@@ -227,16 +222,6 @@ export function startSysLoop(
         );
       }, o.routineIntervalMs ?? 2_000)
     : null;
-  // AI proactive checks (06 §16.2 D13, AC7d): opt-in read-only checks per user
-  let proacting: Promise<unknown> = Promise.resolve();
-  const { proactive } = o;
-  const proact = proactive
-    ? setInterval(() => {
-        proacting = proacting.then(() =>
-          runProactiveChecks(db, proactive, owner).catch((e: unknown) => o.onError?.(e)),
-        );
-      }, o.proactiveIntervalMs ?? 5_000)
-    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -320,7 +305,6 @@ export function startSysLoop(
       if (recheck) clearInterval(recheck);
       if (sync) clearInterval(sync);
       if (routine) clearInterval(routine);
-      if (proact) clearInterval(proact);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -328,7 +312,6 @@ export function startSysLoop(
       await syncing;
       await rechecking;
       await routining;
-      await proacting;
       await handing;
       await Promise.all(handling);
       await running;
