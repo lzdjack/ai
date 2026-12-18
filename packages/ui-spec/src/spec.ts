@@ -110,25 +110,114 @@ export const CARD_PARTS = {
   button: Action,
 } as const;
 
-export type UiPart = keyof typeof CARD_PARTS;
-export type UiProps<T extends UiPart> = Static<(typeof CARD_PARTS)[T]>;
+/** 分诊建议的字段键（06 §16.18.6） */
+export const UI_FIELD_KEYS = ['project', 'kind', 'severity', 'assignee', 'labels'] as const;
+export type UiFieldKey = (typeof UI_FIELD_KEYS)[number];
+const FieldKey = Type.Union(UI_FIELD_KEYS.map((k) => Type.Literal(k)));
 
-/** 场合：AC7b 只有 card；suggestion、form 随 AC9，layout 随 AC10 */
-export const UI_OCCASIONS = ['card'] as const;
+/** 分诊建议的把握度（06 §16.18.6） */
+export const UI_CONFIDENCES = ['high', 'medium', 'low'] as const;
+export type UiConfidence = (typeof UI_CONFIDENCES)[number];
+const Confidence = Type.Union(UI_CONFIDENCES.map((c) => Type.Literal(c)));
+
+/** 补充信息缺失项的 7 个键（06 §16.18.6、§16.18.8） */
+export const UI_MISSING_KEYS = [
+  'repro_steps',
+  'account',
+  'environment',
+  'expected',
+  'frequency',
+  'screenshot',
+  'error_text',
+] as const;
+export type UiMissingKey = (typeof UI_MISSING_KEYS)[number];
+const MissingKey = Type.Union(UI_MISSING_KEYS.map((k) => Type.Literal(k)));
+
+/** suggestion 场合的零件（AC9b，06 §16.18.6、§16.19）：card 全部 + field、missing；不做 diff；field 无 AI 按钮 */
+export const SUGGESTION_PARTS = {
+  suggestion: CARD_PARTS.card,
+  stats: CARD_PARTS.stats,
+  text: CARD_PARTS.text,
+  list: CARD_PARTS.list,
+  table: CARD_PARTS.table,
+  progress: CARD_PARTS.progress,
+  link: CARD_PARTS.link,
+  button: CARD_PARTS.button,
+  field: props({
+    key: FieldKey,
+    label: Label(20),
+    current: Type.Union([
+      Type.String({ maxLength: 120 }),
+      Type.Array(Type.String({ maxLength: 40 }), { maxItems: 20 }),
+      Type.Null(),
+    ]),
+    value: Type.Union([
+      Type.String({ maxLength: 120 }),
+      Type.Array(Type.String({ maxLength: 40 }), { maxItems: 10 }),
+    ]),
+    reason: Type.String({ minLength: 1, maxLength: 120 }),
+    quote: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    confidence: Confidence,
+    rule_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    ...Source,
+    ...SourceTool,
+  }),
+  missing: props({
+    keys: Type.Array(MissingKey, { minItems: 1, maxItems: 7 }),
+    request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  }),
+} as const;
+
+export type UiPart = keyof typeof CARD_PARTS | keyof typeof SUGGESTION_PARTS;
+export type UiProps<T extends UiPart> = T extends keyof typeof CARD_PARTS
+  ? Static<(typeof CARD_PARTS)[T]>
+  : T extends keyof typeof SUGGESTION_PARTS
+    ? Static<(typeof SUGGESTION_PARTS)[T]>
+    : never;
+
+/** 场合：card（AC7b）、suggestion（AC9b）；form 随 AC9c，layout 随 AC10 */
+export const UI_OCCASIONS = ['card', 'suggestion'] as const;
 export type UiOccasion = (typeof UI_OCCASIONS)[number];
 
-export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = { card: CARD_PARTS };
+export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = {
+  card: CARD_PARTS,
+  suggestion: SUGGESTION_PARTS,
+};
+
+export interface OccasionLimits {
+  minBlocks: number;
+  maxBlocks: number;
+  perKind: Partial<Record<UiPart, number>>;
+  sameKind: number;
+  maxListItems?: number;
+  maxBytes: number;
+}
 
 /** 组合限制（§16.19「组合限制」），校验时查 */
-export const CARD_LIMITS = {
+export const CARD_LIMITS: OccasionLimits = {
   minBlocks: 1,
   maxBlocks: 6,
   /** 同类零件最多几个；没写的按 `sameKind` */
-  perKind: { stats: 1 } as Partial<Record<UiPart, number>>,
+  perKind: { stats: 1 },
   sameKind: 2,
   /** 整张卡的 JSON 不超过这么多字节 */
   maxBytes: 4096,
-} as const;
+};
+
+/** suggestion 场合组合限制（06 §16.18.6）：text 1 段、field ≤5、相似单 list ≤1 且 ≤3 条、missing ≤1、整张 ≤6 KB */
+export const SUGGESTION_LIMITS: OccasionLimits = {
+  minBlocks: 1,
+  maxBlocks: 8,
+  perKind: { text: 1, field: 5, list: 1, missing: 1, stats: 1 },
+  sameKind: 2,
+  maxListItems: 3,
+  maxBytes: 6144,
+};
+
+export const OCCASION_LIMITS: Record<UiOccasion, OccasionLimits> = {
+  card: CARD_LIMITS,
+  suggestion: SUGGESTION_LIMITS,
+};
 
 export const UiElement = Type.Object(
   {

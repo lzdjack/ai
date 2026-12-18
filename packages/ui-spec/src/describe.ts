@@ -1,17 +1,21 @@
 // 按清单生成给 AI 的说明（docs/06 §16.19）：交卡的工具把它写进自己的说明里，AI 只看得到本场合的零件。
 // 每个零件的属性名和限制从 TypeBox 清单里读，这里只配一句它是干什么的。
 import type { TSchema } from 'typebox';
-import { CARD_LIMITS, UI_PARTS, UI_REF_KINDS, UI_TONES, type UiOccasion } from './spec.ts';
+import { OCCASION_LIMITS, UI_PARTS, UI_REF_KINDS, UI_TONES, type UiOccasion } from './spec.ts';
 
 const WHAT: Record<string, string> = {
   card: 'the root; its children are the blocks, top to bottom',
+  suggestion: 'the root of a triage suggestion card; its children are the blocks, top to bottom',
   stats: 'a row of 2 to 4 numbers, each with a short label',
   text: 'a short paragraph, plain text',
-  list: 'up to 8 rows (title, optional sub line, optional ref to open), optional button on each row',
+  list: 'up to 8 rows (at most 3 in suggestion) with title, optional sub line, optional ref to open',
   table: 'up to 4 columns and 8 rows',
   progress: 'up to 6 steps in order',
   link: 'one link to a page; it goes last',
   button: 'runs one tool by name when the person clicks it, as that person',
+  field:
+    'one triage field suggestion (current -> value, reason, optional quote, confidence, optional rule_id); actions are rendered by the workbench, never AI buttons',
+  missing: 'missing ticket info keys and optional request_id',
 };
 
 type Schema = TSchema & {
@@ -42,15 +46,24 @@ function shape(s: Schema): string {
 
 export function describeParts(occasion: UiOccasion): string {
   const parts = UI_PARTS[occasion];
+  const limits = OCCASION_LIMITS[occasion];
   const lines = Object.entries(parts).map(
     ([type, schema]) => `- ${type}: ${WHAT[type] ?? ''}. props ${shape(schema as Schema)}`,
   );
+  const perKindNote = Object.entries(limits.perKind)
+    .map(([k, n]) => `${n} ${k}`)
+    .join(', ');
+  const rules = `Rules: ${limits.minBlocks}-${limits.maxBlocks} blocks; at most ${limits.sameKind} of a kind${perKindNote ? ` (${perKindNote})` : ''}${limits.maxListItems ? `; list at most ${limits.maxListItems} items` : ''}; under ${limits.maxBytes} bytes; tone is one of ${UI_TONES.join(', ')}; ref is ${UI_REF_KINDS.map((k) => `${k}:<id>`).join(', ')} (tickets as ticket:M-12).`;
+  const example =
+    occasion === 'suggestion'
+      ? 'Example: {"root":"s","elements":{"s":{"type":"suggestion","props":{"title":"Triage"},"children":["t","f1","m"]},"t":{"type":"text","props":{"text":"Filter state resets after reload."}},"f1":{"type":"field","props":{"key":"severity","label":"Severity","current":"P2","value":"P1","reason":"Blocks primary list view","confidence":"high","source":"<call id>"}},"m":{"type":"missing","props":{"keys":["repro_steps","environment"]}}}}'
+      : 'Example: {"root":"c","elements":{"c":{"type":"card","props":{"title":"Morning"},"children":["s","t"]},"s":{"type":"stats","props":{"items":[{"label":"New","value":3,"source":"<call id>"},{"label":"To review","value":1,"tone":"blue","source":"<call id>"}]}},"t":{"type":"text","props":{"text":"M-12 waits for your review first."}}}}';
   return [
     `The card is JSON: {"root": "<id>", "elements": {"<id>": {"type", "props", "children"?}}}. Only the root (type "${occasion}") has children.`,
     'Parts:',
     ...lines,
-    `Rules: ${CARD_LIMITS.minBlocks}-${CARD_LIMITS.maxBlocks} blocks; at most ${CARD_LIMITS.sameKind} of a kind and 1 stats; under ${CARD_LIMITS.maxBytes} bytes; tone is one of ${UI_TONES.join(', ')}; ref is ${UI_REF_KINDS.map((k) => `${k}:<id>`).join(', ')} (tickets as ticket:M-12).`,
-    'Every number and row carries "source": the id of the tool call in this turn it came from; a stats value must appear in that call\'s result. Links are paths in this app ("/tickets") or addresses from this turn\'s tool results. A button\'s args may use "$item.ref" for the row it sits on, or "$item.id" for the part of its ref after the colon (M-12 for ticket:M-12).',
-    'Example: {"root":"c","elements":{"c":{"type":"card","props":{"title":"Morning"},"children":["s","t"]},"s":{"type":"stats","props":{"items":[{"label":"New","value":3,"source":"<call id>"},{"label":"To review","value":1,"tone":"blue","source":"<call id>"}]}},"t":{"type":"text","props":{"text":"M-12 waits for your review first."}}}}',
+    rules,
+    'Every number, row, and field carries "source": the id of the tool call in this turn it came from; a stats value must appear in that call\'s result. Links are paths in this app ("/tickets") or addresses from this turn\'s tool results. A button\'s args may use "$item.ref" for the row it sits on, or "$item.id" for the part of its ref after the colon (M-12 for ticket:M-12).',
+    example,
   ].join('\n');
 }
