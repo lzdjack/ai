@@ -15,6 +15,7 @@
 | 数据表、状态机 | `06` §2、§3 对应小节 |
 | 判断一项能力是内置还是插件 | `06` §12、§13.1 |
 | 这个方向是不是被否掉过 | `grep -n 关键词 docs/02-决策记录与禁区.md` |
+| 审别的 AI 交来的 PR | 用 `review-pr` 技能（`.claude/skills/review-pr/`：步骤在 `SKILL.md`，检查项在 `checklist.md`） |
 
 已经实现的部分读代码，不读文档（`06` 已实现的小节标题下有 `> 实现：<路径>`）。不读生成物：`index.html`、`reference/src/**`、`openapi.json`、`pnpm-lock.yaml`。
 
