@@ -25,7 +25,6 @@ import {
   nodeRuns,
   repos,
   rounds,
-  ticketAssignees,
   tickets,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -42,6 +41,7 @@ import { lastRejection, preparedBranch } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
+import { ownerOf } from './ticket-owner.ts';
 import type {
   AiSessionView,
   EngineThinking,
@@ -95,15 +95,22 @@ interface PortJob {
   port: { branch: string; fix: string; target: string; repo: string; files: string[] };
 }
 
-/** 负责人：工单的第一个负责人，没有就是建单的人（§16.2 D6「负责人是人」） */
-async function ownerOf(tx: Tx, t: typeof tickets.$inferSelect): Promise<string | null> {
-  const [a] = await tx
-    .select({ userId: ticketAssignees.userId })
-    .from(ticketAssignees)
-    .where(eq(ticketAssignees.ticketId, t.id))
-    .orderBy(ticketAssignees.createdAt)
-    .limit(1);
-  return a?.userId ?? t.createdBy ?? null;
+/** 没负责人时不开修、不报 task.no_owner，退回 waiting_owner 排队等认领（§16.18.9） */
+async function parkWaitingOwner(
+  tx: Tx,
+  ctx: ActorCtx,
+  flowId: string,
+  round: typeof rounds.$inferSelect,
+  t: typeof tickets.$inferSelect,
+) {
+  await pgOrchestrator.signal(tx, ctx, flowId, { type: 'cancel' });
+  await updateRow(tx, ctx, rounds, round.id, {
+    status: 'queued',
+    queueReason: 'waiting_owner',
+    flowInstanceId: null,
+  } as never);
+  const next = await updateRow(tx, ctx, tickets, t.id, { status: 'pending' } as never);
+  await publishTicket(tx, ctx, next);
 }
 
 function stepSkills(k: NodeSkills) {
@@ -636,11 +643,15 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   const owner = await ownerOf(tx, t);
   if (run.status !== 'running' || round.status !== 'fixing') return null;
   if (p.fence_token !== undefined && p.fence_token !== round.fenceToken) return null;
+  if (!owner) {
+    await parkWaitingOwner(tx, ctxOfLease(lease), flow.id, round, t);
+    return null;
+  }
   const plan = flow.plan as Plan;
   const branch = await preparedBranch(tx, flow.id, plan);
-  if (!owner || !branch) {
+  if (!branch) {
     await finishNode(tx, ctxOfLease(lease), flow.id, run.id, 'failed', {
-      error: !owner ? 'task.no_owner' : 'task.no_branch',
+      error: 'task.no_branch',
     });
     return null;
   }
@@ -674,7 +685,7 @@ async function portOf(
   if (!t || !round) return null;
   const owner = await ownerOf(tx, t);
   if (!owner) {
-    await portFailed(tx, ctxOfLease(lease), flow.id, run.id, 'task.no_owner');
+    await portFailed(tx, ctxOfLease(lease), flow.id, run.id, 'waiting_owner');
     return null;
   }
   const repoId = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey)?.config?.repo_id;

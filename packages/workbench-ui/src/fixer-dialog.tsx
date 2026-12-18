@@ -14,7 +14,7 @@ import { Dialog } from './review-dialogs.tsx';
 export type FixerWay = 'bind' | 'temp' | 'cancel';
 const PERMISSION: Record<FixerWay, string> = {
   bind: 'core:members:manage',
-  temp: 'core:tickets:create',
+  temp: 'core:tickets:assign',
   cancel: 'core:tickets:cancel',
 };
 
