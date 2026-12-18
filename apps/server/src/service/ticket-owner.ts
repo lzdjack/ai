@@ -3,7 +3,7 @@
 // 2. 没有，项目 no_owner_policy = 'fallback' → 以在职的 fallback_owner_user_id 开修；
 // 3. 都没有 → 返回 null（排 waiting_owner，不开修）。
 import type { ProjectNoOwnerPolicy } from '@cloudcraft/core-protocol';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { projects, ticketAssignees, workspaceMembers } from '../db/schema/index.ts';
 
@@ -21,10 +21,18 @@ export function pickOwner(input: OwnerInput): string | null {
   return null;
 }
 
-/** 项目的兜底负责人（仅当策略为 fallback 且兜底人在职时返回） */
+/** 这个成员现在能不能看到这个项目（部门、项目成员变动后会变，开修前要现查） */
+export async function canSeeProject(tx: Tx, userId: string, projectId: string): Promise<boolean> {
+  const { rows } = await tx.execute<{ ok: boolean }>(
+    sql`select ${projectId}::uuid = any(app_visible_to(${userId}::uuid)) as ok`,
+  );
+  return rows[0]?.ok === true;
+}
+
+/** 项目的兜底负责人：策略为 fallback、兜底人在职且现在还能看到这个项目时才返回，否则排 waiting_owner */
 export async function activeFallbackOwner(
   tx: Tx,
-  project: { noOwnerPolicy: string; fallbackOwnerUserId: string | null },
+  project: { id: string; noOwnerPolicy: string; fallbackOwnerUserId: string | null },
 ): Promise<string | null> {
   if (project.noOwnerPolicy !== 'fallback' || !project.fallbackOwnerUserId) return null;
   const [member] = await tx
@@ -38,7 +46,8 @@ export async function activeFallbackOwner(
       ),
     )
     .limit(1);
-  return member?.userId ?? null;
+  if (!member) return null;
+  return (await canSeeProject(tx, member.userId, project.id)) ? member.userId : null;
 }
 
 /** 按三条规则查一张工单当前应该以谁的身份开修；没有负责人且没配兜底人时返回 null */
@@ -56,6 +65,7 @@ export async function ownerOf(
 
   const [project] = await tx
     .select({
+      id: projects.id,
       noOwnerPolicy: projects.noOwnerPolicy,
       fallbackOwnerUserId: projects.fallbackOwnerUserId,
     })

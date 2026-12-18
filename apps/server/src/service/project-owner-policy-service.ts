@@ -7,7 +7,7 @@ import {
   type ProjectNoOwnerPolicyView,
   type SaveProjectNoOwnerPolicyRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { projects, users } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -15,6 +15,7 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { activeMember } from './org-service.ts';
 import { startWaitingOwnerRoundsForProject } from './ticket-service.ts';
+import { canSeeProject } from './ticket-owner.ts';
 
 const MANAGE = 'core:projects:manage';
 
@@ -74,12 +75,8 @@ export function saveProjectNoOwnerPolicy(
       if (!req.fallback_owner_user_id) throw new ApiFailure(400, 'project.fallback_owner_required');
       const member = await activeMember(tx, req.fallback_owner_user_id);
       if (!member) throw new ApiFailure(422, 'project.fallback_owner_not_member');
-      const visible = (
-        await tx.execute<{ ok: boolean }>(
-          sql`select ${projectId}::uuid = any(app_visible_to(${req.fallback_owner_user_id}::uuid)) as ok`,
-        )
-      ).rows[0]?.ok;
-      if (!visible) throw new ApiFailure(422, 'project.fallback_owner_not_member');
+      if (!(await canSeeProject(tx, req.fallback_owner_user_id, projectId)))
+        throw new ApiFailure(422, 'project.fallback_owner_not_member');
       fallbackOwnerUserId = req.fallback_owner_user_id;
     }
     const updated = await updateRow(

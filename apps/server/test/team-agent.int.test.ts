@@ -18,7 +18,7 @@ import type {
   TriageRuleRow,
 } from '@cloudcraft/core-protocol';
 import { defaultTeamAgentSettings } from '@cloudcraft/core-protocol';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import pg from 'pg';
 import { Type } from 'typebox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -37,7 +37,7 @@ import {
   users,
   workspaceMembers,
 } from '../src/db/schema/index.ts';
-import { findUnmatchedProbes, insertRow, updateRow } from '../src/db/write.ts';
+import { findUnmatchedProbes, insertRow, softDelete, updateRow } from '../src/db/write.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { startAiNodes } from '../src/service/ai-node-service.ts';
@@ -544,6 +544,12 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       expect(app.body.status).toBe('active');
       activeIds.push(id);
     }
+    // 在用的规则不能直接改字（管理员也不行），要先停用再重新提
+    const editActive = await call('PATCH', `${wsA()}/team-agent/rules/${activeIds[0]}`, adminId, {
+      text: '改过的在用规则',
+    });
+    expect(editActive.status).toBe(409);
+    expect(editActive.body.code).toBe('triage.rule_not_editable');
     // 再提并批准 26 条到 30 条（每批 5 条以内不撞每人 pending 上限）
     for (let i = 5; i <= 30; i++) {
       const p = await call('POST', `${wsA()}/team-agent/rules`, adminId, { text: `生效规则 ${i}` });
@@ -865,6 +871,35 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(r3.flow_instance_id).toBeTruthy();
     const task3 = await advancePrepareAndOpenTask(r3.flow_instance_id!);
     expect(task3.owner_user_id).toBe(fallbackId);
+
+    // 6. 兜底人后来被移出这个项目（看不到项目了）：再收进来的无负责人单不交给他，回到 waiting_owner
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const bindings = await tx
+        .select({ id: roleBindings.id })
+        .from(roleBindings)
+        .where(
+          and(
+            eq(roleBindings.userId, fallbackId),
+            eq(roleBindings.scopeType, 'project'),
+            isNull(roleBindings.deletedAt),
+          ),
+        );
+      expect(bindings.length).toBeGreaterThan(0);
+      for (const b of bindings) await softDelete(tx, ctx, roleBindings, b.id);
+    });
+    const rGone = report({
+      tags: ['triage'],
+      testers: [{ external_id: 'u-tester', display: 'Tester' }],
+    });
+    platform.reports.push(rGone);
+    await collectNow();
+    const t4 = await findTicket(rGone.external_id);
+    expect(t4.status).toBe('pending');
+    expect(await roundOf(t4.id)).toEqual({
+      status: 'queued',
+      queue_reason: 'waiting_owner',
+      flow_instance_id: null,
+    });
 
     // 所有写入均留有操作记录，无审计漏记
     const leaks = await withWorkspaceTx(
