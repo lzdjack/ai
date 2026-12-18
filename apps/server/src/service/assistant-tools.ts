@@ -25,7 +25,7 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
-import { ticketGroups, withinTickets } from '../repo/layout-repo.ts';
+import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseRows } from './release-list-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
 import { ticketNo, waitingOnMe } from './ticket-service.ts';

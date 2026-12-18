@@ -35,7 +35,7 @@ import { allowed, cfgOf } from './delivery-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import { conflictOf } from './merge-cleanup.ts';
 import { ticketNo } from './ticket-service.ts';
-import { withinTickets } from '../repo/layout-repo.ts';
+import { withinTickets } from '../repo/ticket-repo.ts';
 import { ticketsRolledBack } from '../repo/ticket-repo.ts';
 
 /** The newest delivery flows listed; older releases stay reachable from their ticket. */
