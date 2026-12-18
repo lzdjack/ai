@@ -4292,7 +4292,7 @@ def p_aifeed():
             ("TK-20871 点击分组后界面卡住", "P1 · 第 2 轮交付 · 已等 26 小时", "orange"),
             ("TK-20855 进度条切换周期不刷新", "P2 · 第 1 轮交付 · 已等 25 小时"),
         ], btn="去审核"),
-        "按你的权限实查 · 不消耗 AI 额度",
+        "按你的权限实查 · 有新发现才由 AI 写卡",
         '<button class="cc-btn cc-btn-xs cc-btn-sec">暂时忽略（24 小时）</button><button class="cc-btn cc-btn-xs cc-btn-sec">标为已读</button>',
         unread=True,
     )

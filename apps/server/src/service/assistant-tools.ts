@@ -2,12 +2,18 @@
 // queries the pages run, as the person asking and in a transaction of its own (RLS, permission keys), so
 // it never reads more than that person's own pages. What a tool hands out is data.
 import type { AiTaintSource, CollectStatus, ReleaseRow } from '@cloudcraft/core-protocol';
-import { grants, TICKET_STATUSES } from '@cloudcraft/core-protocol';
+import {
+  AI_PROACTIVE_CHECKS,
+  AI_PROACTIVE_STALE_HOURS,
+  grants,
+  TICKET_STATUSES,
+} from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { Type, type Static, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
 import { projects, rounds, ticketAssignees, tickets } from '../db/schema/index.ts';
+import { attentionOf, canOpsHealth } from './attention.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
@@ -68,6 +74,22 @@ const ListReleases = Type.Object({
   ticket: Type.Optional(Type.String({ maxLength: 120 })),
 });
 const IntakeStatus = Type.Object({});
+const FindAttention = Type.Object({
+  checks: Type.Optional(
+    Type.Array(Type.Union(AI_PROACTIVE_CHECKS.map((c) => Type.Literal(c))), {
+      description:
+        'which to look at (default: all this person may see). stale_reviews: delivered and waiting for review too long; stuck_tasks: their tickets needing help, their tasks waiting on them or idle; pending_releases: releases of theirs not retested, waiting for confirmation too long, or failed; ops_health: collecting or team runners in trouble (managers only)',
+    }),
+  ),
+  stale_hours: Type.Optional(
+    Type.Union(
+      AI_PROACTIVE_STALE_HOURS.map((h) => Type.Literal(h)),
+      {
+        description: 'how long counts as too long, in hours (default 24)',
+      },
+    ),
+  ),
+});
 
 export interface LookupCtx {
   db: Db;
@@ -356,11 +378,49 @@ const intakeStatus = lookup<typeof IntakeStatus>({
   },
 });
 
+const findAttention = lookup<typeof FindAttention>({
+  name: 'find_attention',
+  taints: 'ticket',
+  description:
+    'Finds what needs this person now: reviews waiting too long, fixes stuck or asking for help, releases not retested or failed, and (for managers) collecting or runners in trouble. Each finding has its numbers and items with refs.',
+  parameters: FindAttention,
+  run: (c, a) =>
+    inRead(c, async (tx) => {
+      const ops = await canOpsHealth(tx, c.userId);
+      const checks = (a.checks?.length ? a.checks : AI_PROACTIVE_CHECKS).filter(
+        (k) => k !== 'ops_health' || ops,
+      );
+      const now = new Date();
+      const found = await attentionOf(tx, c.userId, {
+        checks,
+        staleHours: a.stale_hours ?? 24,
+        now,
+      });
+      return material({
+        checked_at: now.toISOString(),
+        stale_hours: a.stale_hours ?? 24,
+        nothing_found_for: checks.filter((k) => !found.some((f) => f.check === k)),
+        findings: found.map((f) => ({
+          check: f.check,
+          total: f.total,
+          ...f.counts,
+          items: f.items,
+        })),
+      });
+    }),
+});
+
 /** models write null for what they leave out */
 export const givenOf = (args: Record<string, unknown> | null) =>
   args && Object.fromEntries(Object.entries(args).filter(([, v]) => v !== null));
 
-export const LOOKUPS: Lookup[] = [findTickets, readTicket, listReleases, intakeStatus];
+export const LOOKUPS: Lookup[] = [
+  findTickets,
+  readTicket,
+  listReleases,
+  intakeStatus,
+  findAttention,
+];
 
 /** Runs a lookup with what the model wrote as its arguments; a refusal comes back as a code. */
 export async function runLookup(

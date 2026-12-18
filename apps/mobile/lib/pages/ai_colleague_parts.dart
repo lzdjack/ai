@@ -717,6 +717,7 @@ String aicToolLabel(L l, String name) => switch (name) {
   'read_ticket' => l.aicToolReadTicket,
   'list_releases' => l.aicToolListReleases,
   'intake_status' => l.aicToolIntakeStatus,
+  'find_attention' => l.aicToolFindAttention,
   'post_result' => l.aicToolPostResult,
   'send_back' => l.aicToolSendBack,
   'tell_bot' => l.aicToolTellBot,

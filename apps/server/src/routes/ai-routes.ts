@@ -79,12 +79,11 @@ import {
   markFeedRead,
 } from '../service/ai-feed-service.ts';
 import {
-  DEFAULT_PROACTIVE_SETTINGS,
   readProactiveConfig,
   runProactiveNow,
   updateProactiveConfig,
-  type ProactiveSettings,
 } from '../service/ai-proactive-service.ts';
+import { DEFAULT_ROUTINE_SETTINGS, type RoutineSettings } from '../service/ai-routine-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 
@@ -101,7 +100,7 @@ export function aiRoutes(
   db: Db,
   a: AccountSettings,
   waker: AiWaker,
-  proactive: ProactiveSettings = DEFAULT_PROACTIVE_SETTINGS,
+  routines: RoutineSettings = DEFAULT_ROUTINE_SETTINGS,
 ) {
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -319,7 +318,7 @@ export function aiRoutes(
   app.get(
     `${B}/feed`,
     { schema: { params: Ws, querystring: AiFeedQuery, response: { 200: AiFeedList } } },
-    async (req) => listFeed(db, who(req), req.query as Static<typeof AiFeedQuery>, proactive),
+    async (req) => listFeed(db, who(req), req.query as Static<typeof AiFeedQuery>, routines),
   );
   app.post(`${B}/feed/read-all`, { schema: { params: Ws, response: { 200: Ok } } }, async (req) => {
     await markAllFeedRead(db, who(req));
@@ -338,7 +337,7 @@ export function aiRoutes(
   app.get(
     `${B}/proactive`,
     { schema: { params: Ws, response: { 200: AiProactiveConfig } } },
-    async (req) => readProactiveConfig(db, who(req), proactive),
+    async (req) => readProactiveConfig(db, who(req), routines),
   );
   app.patch(
     `${B}/proactive`,
@@ -350,11 +349,11 @@ export function aiRoutes(
       },
     },
     async (req) =>
-      updateProactiveConfig(db, who(req), req.body as UpdateAiProactiveConfigRequest, proactive),
+      updateProactiveConfig(db, who(req), req.body as UpdateAiProactiveConfigRequest, routines),
   );
   app.post(
     `${B}/proactive/run`,
     { schema: { params: Ws, response: { 200: RunAiProactiveResponse } } },
-    async (req) => runProactiveNow(db, who(req), proactive),
+    async (req) => runProactiveNow(db, who(req), routines),
   );
 }

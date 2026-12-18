@@ -15449,7 +15449,8 @@
                 "find_tickets",
                 "read_ticket",
                 "list_releases",
-                "intake_status"
+                "intake_status",
+                "find_attention"
               ],
               "type": "string"
             }
@@ -15564,7 +15565,8 @@
                 "find_tickets",
                 "read_ticket",
                 "list_releases",
-                "intake_status"
+                "intake_status",
+                "find_attention"
               ],
               "type": "string"
             }

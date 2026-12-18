@@ -16,6 +16,7 @@ import type {
   AiRoutineResultList,
   AiRoutineRule,
   AiRoutineTool,
+  AiScheduleKind,
   AiSessionView,
 } from '@cloudcraft/core-protocol';
 import type { UiSpec } from '@cloudcraft/ui-spec';
@@ -39,7 +40,8 @@ import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { textOf } from '../ai/refs.ts';
 import { newSession, type Who } from './ai-colleague-service.ts';
-import { markRoutineFeedReadTx, recordRoutineFeedTx } from './ai-feed-service.ts';
+import { markRoutineFeedReadTx, recordRunFeedTx } from './ai-feed-service.ts';
+import { proactivePlan, type ProactivePlan } from './ai-proactive-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -53,6 +55,8 @@ export interface RoutineSettings {
   /** 连续这么多次跑完都没人打开看，自动暂停（D13「连续 N 次无人确认」） */
   unseenPause: number;
 }
+/** 和 CC_AI_ROUTINE_UNSEEN_PAUSE 的默认值一样 */
+export const DEFAULT_ROUTINE_SETTINGS: RoutineSettings = { unseenPause: 5 };
 
 /** 看结果多久看一次；跑了这么久还没结束就不等了，记成没跑成 */
 const WATCH_MS = 10_000;
@@ -187,31 +191,50 @@ export async function createRoutine(tx: Tx, ctx: ActorCtx, who: Who, r: NewRouti
   if (rule.kind === 'once' ? !rule.at : !rule.time) throw new ApiFailure(400, 'routine.bad_rule');
   const nextAt = nextRun(rule, new Date());
   if (!nextAt) throw new ApiFailure(400, 'routine.never');
+  const row = await addSchedule(tx, who, { ...r, kind: 'routine', rule, nextAt });
+  await queueFire(tx, ctx, row.id, who.userId, nextAt);
+  await changed(tx, who, row.id);
+  return { id: row.id, nextAt, rule };
+}
+
+/** 写一条定时和它自己的会话（kind = routine_run，不进话题列表）；主动检查也用它 */
+export async function addSchedule(
+  tx: Tx,
+  who: Who,
+  r: Omit<NewRoutine, 'rule'> & {
+    kind: AiScheduleKind;
+    rule: AiRoutineRule;
+    nextAt: Date | null;
+    status?: AiRoutine['status'];
+    pauseReason?: AiRoutinePauseReason | null;
+  },
+) {
   const session = await newSession(tx, who, { kind: 'routine_run', title: r.title });
   const [row] = await tx
     .insert(schedules)
     .values({
       workspaceId: who.workspaceId,
+      kind: r.kind,
       ownerUserId: who.userId,
       agentProfileId: session.agentProfileId,
       title: r.title,
       prompt: r.prompt,
-      rule,
+      rule: r.rule,
       toolScope: [...new Set(r.tools)],
       sessionId: session.id,
-      nextAt,
+      status: r.status ?? 'active',
+      pauseReason: r.pauseReason ?? null,
+      nextAt: r.nextAt,
       deliver: r.deliver,
       skillId: r.skill?.id ?? null,
       skillVersion: r.skill?.version ?? null,
     })
-    .returning({ id: schedules.id });
-  await queueFire(tx, ctx, row!.id, who.userId, nextAt);
-  await changed(tx, who, row!.id);
-  return { id: row!.id, nextAt, rule };
+    .returning();
+  return row!;
 }
 
 /** 排上「到点」；已经排着的改成新的时间 */
-async function queueFire(tx: Tx, ctx: ActorCtx, id: string, owner: string, at: Date) {
+export async function queueFire(tx: Tx, ctx: ActorCtx, id: string, owner: string, at: Date) {
   const key = `routine:${id}`;
   const moved = await tx
     .update(workItems)
@@ -310,7 +333,13 @@ function dto(
   };
 }
 
-const mine = (who: Who) => and(eq(schedules.ownerUserId, who.userId), isNull(schedules.deletedAt));
+/** 定时页面只管本人建的定时；主动检查那条由「动态」页的设置管 */
+const mine = (who: Who) =>
+  and(
+    eq(schedules.ownerUserId, who.userId),
+    eq(schedules.kind, 'routine'),
+    isNull(schedules.deletedAt),
+  );
 
 export async function listRoutines(db: Db, who: Who): Promise<AiRoutineList> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
@@ -653,10 +682,32 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<vo
     .set({ nextAt: next, updatedAt: sql`now()` })
     .where(eq(schedules.id, r.id));
   if (next) await queueFire(tx, ctx, r.id, p.owner, next);
-  // 同一次只跑一回：崩溃后再来，这一刻已经有记录就不再写
+  // 主动检查：代码先查（不调模型），没有新发现就不叫醒 AI、不记这一次
+  const plan = r.kind === 'proactive' ? await proactivePlan(tx, who, r.id) : null;
+  if (r.kind === 'proactive' && !plan) return;
+  await startRun(tx, ctx, r, planned, plan);
+}
+
+/**
+ * 跑一次：记下这一次，往定时的会话写一条输入，排上「看结果」。同一时刻只跑一回：崩溃后再来，这一刻已经有记录就不再写。
+ * 主动检查的「立即检查一次」也从这里跑。
+ */
+export async function startRun(
+  tx: Tx,
+  ctx: ActorCtx,
+  r: Row,
+  planned: Date,
+  plan: ProactivePlan | null,
+): Promise<void> {
+  const who = { userId: r.ownerUserId!, workspaceId: r.workspaceId };
   const [f] = await tx
     .insert(scheduleFires)
-    .values({ workspaceId: lease.workspaceId, scheduleId: r.id, plannedAt: planned })
+    .values({
+      workspaceId: r.workspaceId,
+      scheduleId: r.id,
+      plannedAt: planned,
+      findingDigests: plan?.digests ?? null,
+    })
     .onConflictDoNothing()
     .returning({ id: scheduleFires.id });
   if (!f) return;
@@ -680,13 +731,13 @@ async function fire(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload): Promise<vo
     sessionId: r.sessionId,
     kind: 'message',
     clientMsgId: `routine:${f.id}`,
-    payload: { text: runText(r, planned, prev?.at ?? null, skill ?? null) },
+    payload: { text: runText(r, planned, prev?.at ?? null, skill ?? null, plan) },
   });
   await tx.update(scheduleFires).set({ inboxId: inbox.id }).where(eq(scheduleFires.id, f.id));
   await enqueueWork(tx, ctx, {
     kind: ROUTINE,
     singletonKey: `routine_watch:${f.id}`,
-    payload: { ...p, fire_id: f.id } satisfies Payload,
+    payload: { schedule_id: r.id, owner: who.userId, fire_id: f.id } satisfies Payload,
     runAfter: new Date(Date.now() + WATCH_MS),
   });
   await changed(tx, who, r.id);
@@ -700,6 +751,7 @@ function runText(
   planned: Date,
   prev: Date | null,
   skill: { name: string; body: string } | null,
+  plan: ProactivePlan | null,
 ) {
   const rule = r.rule as AiRoutineRule;
   const fmt = (d: Date) =>
@@ -716,6 +768,11 @@ function runText(
     `Scheduled run "${r.title}", planned for ${at} (${rule.timezone}). Nobody is watching this run: do the job below with the allowed tools only, then answer with the result, written for the person to read later. Keep it short.`,
     `Job, as the person confirmed it: ${r.prompt}`,
     `Allowed tools: ${(r.toolScope as string[]).join(', ')}`,
+    ...(plan
+      ? [
+          `New since the last check: call find_attention with ${JSON.stringify({ checks: plan.checks, stale_hours: plan.staleHours })}; the card is about what it finds.`,
+        ]
+      : []),
     `${prev ? 'Previous run' : 'First run; 24 hours before it'}: ${fmt(since)} (${since.toISOString()})`,
     ...(skill
       ? [
@@ -740,6 +797,7 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
       createdAt: scheduleFires.createdAt,
       finishedAt: scheduleFires.finishedAt,
       result: scheduleFires.result,
+      findingDigests: scheduleFires.findingDigests,
       inboxId: scheduleFires.inboxId,
       inboxStatus: aiInbox.status,
       sessionId: aiSessions.id,
@@ -777,49 +835,70 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
   const who = { userId: p.owner, workspaceId: lease.workspaceId };
   await changed(tx, who, r.id);
   if (r.deletedAt) return;
-  const tell = (eventType: string, title: string, body: string) =>
+  const paused = r.status === 'active' && r.unseenRuns >= s.unseenPause;
+  if (paused)
+    await tx
+      .update(schedules)
+      .set({ status: 'paused', pauseReason: 'unseen', nextAt: null, updatedAt: sql`now()` })
+      .where(eq(schedules.id, r.id));
+  const result = (f.result as AiRoutineResult | null) ?? text ?? null;
+  const feedId = await recordRunFeedTx(tx, who, {
+    kind: r.kind as AiScheduleKind,
+    scheduleId: r.id,
+    fireId: f.id,
+    title: r.title,
+    outcome,
+    reason,
+    result,
+    digests: f.findingDigests,
+    ...(paused ? { pausedCount: r.unseenRuns } : {}),
+  });
+  const why = tr(`ai.routine.reason.${reason && REASONS[reason] ? reason : 'other'}`);
+  // 主动检查的通知点开到那条动态；定时的点开到定时
+  const proactive = r.kind === 'proactive';
+  const tell = (event: string, title: string, body: string) =>
     notify(tx, ctx, p.owner, {
-      eventType,
-      dedupeKey: `${eventType}:${f.id}`,
+      eventType: event,
+      dedupeKey: `${event}:${f.id}`,
       title,
       body,
-      refType: 'ai_routine',
-      refId: r.id,
+      ...(proactive && feedId
+        ? { refType: 'ai_feed', refId: feedId }
+        : { refType: 'ai_routine', refId: r.id }),
     });
+  if (proactive) {
+    if (outcome === 'done')
+      await tell('proactive_finding', cardTitle(result) ?? r.title, tr('notify.proactive.open'));
+    else await tell('proactive_failed', tr('notify.proactive.failed'), why);
+    if (paused)
+      await tell(
+        'proactive_paused',
+        tr('notify.proactive.paused'),
+        tr('notify.proactive.paused_body', { count: r.unseenRuns }),
+      );
+    return;
+  }
   if (outcome === 'done')
     await tell(
       'routine_done',
       tr('notify.routine.done', { title: r.title }),
       tr('notify.routine.open'),
     );
-  else
-    await tell(
-      'routine_failed',
-      tr('notify.routine.failed', { title: r.title }),
-      tr(`ai.routine.reason.${reason && REASONS[reason] ? reason : 'other'}`),
-    );
-  const paused = r.status === 'active' && r.unseenRuns >= s.unseenPause;
-  if (paused) {
-    await tx
-      .update(schedules)
-      .set({ status: 'paused', pauseReason: 'unseen', nextAt: null, updatedAt: sql`now()` })
-      .where(eq(schedules.id, r.id));
+  else await tell('routine_failed', tr('notify.routine.failed', { title: r.title }), why);
+  if (paused)
     await tell(
       'routine_paused',
       tr('notify.routine.paused', { title: r.title }),
       tr('notify.routine.paused_body', { count: r.unseenRuns }),
     );
-  }
-  await recordRoutineFeedTx(tx, who, {
-    scheduleId: r.id,
-    fireId: f.id,
-    title: r.title,
-    outcome,
-    reason,
-    result: (f.result as AiRoutineResult | null) ?? text ?? null,
-    ...(paused ? { pausedCount: r.unseenRuns } : {}),
-  });
 }
+
+/** 卡上写的标题（主动检查的通知和动态用它） */
+export const cardTitle = (r: AiRoutineResult | null): string | null => {
+  if (r?.kind !== 'card') return null;
+  const title = (r.spec.elements[r.spec.root]?.props as { title?: unknown } | undefined)?.title;
+  return typeof title === 'string' && title ? title : null;
+};
 
 /** AI 同事在这个会话里最后说的那句（跑完了就是这次的回答） */
 async function lastSaid(tx: Tx, durableSessionId: string) {

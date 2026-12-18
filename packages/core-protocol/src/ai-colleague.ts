@@ -276,6 +276,12 @@ export const USER_CHANGE_KINDS = [
 
 export const AI_SCHEDULE_STATUSES = ['active', 'paused'] as const;
 /**
+ * 定时的种类：本人在对话里建的定时；主动检查（AC7d，每人最多一条，由「动态」页的设置管，不进定时列表）。两种走同一套
+ * 到点、会话、冻结工具、交卡、自动暂停。
+ */
+export const AI_SCHEDULE_KINDS = ['routine', 'proactive'] as const;
+export type AiScheduleKind = (typeof AI_SCHEDULE_KINDS)[number];
+/**
  * 定时为什么停着（AC7a）：本人点了暂停；连续几次跑完都没人打开看，自动暂停；定时的主人不在这个空间了。
  * 后两种在界面上是橙色「停了」。
  */
@@ -292,6 +298,7 @@ export const AI_ROUTINE_TOOLS = [
   'read_ticket',
   'list_releases',
   'intake_status',
+  'find_attention',
 ] as const;
 export type AiRoutineTool = (typeof AI_ROUTINE_TOOLS)[number];
 /** 一次跑得怎样：跑完了；没跑成（额度、模型出错、停下）；没跑（定时停了、主人不在了） */
