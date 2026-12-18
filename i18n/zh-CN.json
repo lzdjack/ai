@@ -25,6 +25,7 @@
   "ly.problem.field": "请从当前查询中重新选显示的内容",
   "ly.problem.args": "请检查条件和按钮参数",
   "ly.problem.context": "只有工单里的团队区块能用当前工单",
+  "ly.problem.list_button_needs_ref": "这项查询不能逐条定位，请移除列表按钮或换一项查询",
   "ly.problem.button_tool_not_allowed": "这个按钮不能用，请重新选择动作",
   "ly.problem.link": "请填写以单个斜杠开头的站内地址",
   "ly.problem.per_tab": "一个标签下最多放 6 张卡",

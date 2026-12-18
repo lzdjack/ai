@@ -7127,5 +7127,6 @@
   "ly.draft_stale": "Someone saved a newer version. Check the editor first.",
   "ly.draft_done": "Saved as version {n}",
   "ly.draft_build": "Draft a team layout",
-  "ly.plugin_preview": "Plugin cards are unavailable when previewing as someone else."
+  "ly.plugin_preview": "Plugin cards are unavailable when previewing as someone else.",
+  "ly.problem.list_button_needs_ref": "This query cannot identify individual rows. Remove the list button or choose another query."
 }

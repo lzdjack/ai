@@ -83,6 +83,9 @@ it('插件行必须声明引用才能放按钮', () => {
   };
   const test = (ref?: string) =>
     checkLayout(spec, { slot: 'board', catalog: { ...catalog, queries: [{ ...query, ref }] } });
-  expect(test().ok).toBe(false);
+  expect(test()).toMatchObject({
+    ok: false,
+    problems: [{ element: 'l', code: 'layout.list_button_needs_ref' }],
+  });
   expect(test('id').ok).toBe(true);
 });
