@@ -80,7 +80,10 @@ export function layoutRoutes(
   app.put(
     B + '/:slot',
     { schema: { params: slot, body: LayoutSave, response: { 200: LayoutSaved } } },
-    async (r) => ly.save(ctx(r), params(r).slot, r.body as LayoutSave),
+    async (r) => {
+      const { spec, note, base_version_no, draft_id } = r.body as LayoutSave;
+      return ly.save(ctx(r), params(r).slot, { spec, note, base_version_no, draft_id });
+    },
   );
   app.post(
     B + '/:slot/revert',
