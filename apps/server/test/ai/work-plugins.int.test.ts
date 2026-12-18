@@ -354,28 +354,64 @@ it('插件绑定按本人的项目现查，区块另查插件权限，停用只�
   };
   expect((await view(A.userId)).s.props.items[0].value).toBe(2);
   expect((await view(other)).s.props.items[0].value).toBe(1);
+  // 旧逻辑只拦总数。再用带逐行引用的声明验证同一个入口也不会动用他人凭据。
+  const rowSpec = {
+    ...spec,
+    elements: {
+      ...spec.elements,
+      s: { type: 'list', props: { bind, title_fields: ['title'], sub_fields: [], limit: 5 } },
+    },
+  };
   let invoked = 0;
-  const preview = await layoutPreview(
-    {
-      db,
-      plugins,
-      ws: A.workspaceId,
-      userId: A.userId,
-      evidenceDir: os.tmpdir(),
-      vault: {
-        ...vault,
-        pluginCall: (req) => {
-          invoked++;
-          return vault.pluginCall(req);
+  const previewAs = (spec: typeof body.spec | typeof rowSpec) =>
+    layoutPreview(
+      {
+        db,
+        plugins,
+        ws: A.workspaceId,
+        userId: A.userId,
+        evidenceDir: os.tmpdir(),
+        vault: {
+          ...vault,
+          pluginCall: (req) => {
+            invoked++;
+            return vault.pluginCall(req);
+          },
         },
       },
-    },
-    'board',
-    { spec, as_user: other },
-  );
+      'board',
+      { spec, as_user: other },
+    );
+  const preview = await previewAs(spec);
   expect(invoked).toBe(0);
   expect(preview.spec!.elements.a!.props.state).toBe('failed');
   expect(preview.spec!.elements.b!.props.state).toBe('ok');
+  const {
+    rows: [{ manifest_json: manifest }],
+  } = await su.query(
+    'select manifest_json from workspace_modules where workspace_id=$1 and module_id=$2',
+    [A.workspaceId, ID],
+  );
+  const replaceManifest = (value: object) =>
+    su.query(
+      'update workspace_modules set manifest_json=$3 where workspace_id=$1 and module_id=$2',
+      [A.workspaceId, ID, value],
+    );
+  const rows = structuredClone(manifest);
+  rows.contributes.capabilities.find((x: { name: string }) => x.name === 'status').layout_output = {
+    shape: 'rows',
+    fields: { title: '标题' },
+    ref: 'id',
+  };
+  try {
+    await replaceManifest(rows);
+    const list = await previewAs(rowSpec);
+    expect(invoked).toBe(0);
+    expect(list.spec!.elements.a!.props.state).toBe('failed');
+    expect(list.spec!.elements.b!.props.state).toBe('ok');
+  } finally {
+    await replaceManifest(manifest);
+  }
   await state('disabled');
   expect(await catalog()).not.toContainEqual(expect.objectContaining({ name: q }));
   const disabled = await view(A.userId);
