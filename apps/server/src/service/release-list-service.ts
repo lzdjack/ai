@@ -35,6 +35,7 @@ import { allowed, cfgOf } from './delivery-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import { conflictOf } from './merge-cleanup.ts';
 import { ticketNo } from './ticket-service.ts';
+import { withinTickets } from '../repo/layout-repo.ts';
 import { ticketsRolledBack } from '../repo/ticket-repo.ts';
 
 /** The newest delivery flows listed; older releases stay reachable from their ticket. */
@@ -167,338 +168,320 @@ const FINISHED: ReleaseRowState[] = [
 ];
 
 export function releaseList(db: Db, userId: string, ws: string): Promise<ReleaseList> {
-  return inWorkspace(
-    db,
-    userId,
-    ws,
-    async (tx) => {
-      const found = await tx
-        .select({ f: flowInstances, t: tickets, roundNo: rounds.roundNo })
-        .from(flowInstances)
-        .innerJoin(tickets, eq(tickets.id, flowInstances.ticketId))
-        .innerJoin(rounds, eq(rounds.id, flowInstances.roundId))
-        .where(and(eq(flowInstances.kind, 'delivery'), isNull(tickets.deletedAt)))
-        .orderBy(desc(flowInstances.updatedAt))
-        .limit(LIMIT + 1);
-      const flows = found.slice(0, LIMIT);
-      const notStarted = await approvedNotStarted(tx);
-      const ticketIds = [...flows.map((x) => x.t.id), ...notStarted.map((x) => x.t.id)];
-      const assignees = ticketIds.length
-        ? await tx
-            .select({ ticketId: ticketAssignees.ticketId, userId: ticketAssignees.userId })
-            .from(ticketAssignees)
-            .where(inArray(ticketAssignees.ticketId, ticketIds))
-            .orderBy(asc(ticketAssignees.createdAt))
-        : [];
-      const assigneesOf = (id: string) =>
-        assignees.filter((a) => a.ticketId === id).map((a) => a.userId);
+  return inWorkspace(db, userId, ws, (tx) => releaseRows(tx, userId), SNAPSHOT_READ);
+}
+export async function releaseRows(tx: Tx, userId: string, within?: string[]): Promise<ReleaseList> {
+  const found = await tx
+    .select({ f: flowInstances, t: tickets, roundNo: rounds.roundNo })
+    .from(flowInstances)
+    .innerJoin(tickets, eq(tickets.id, flowInstances.ticketId))
+    .innerJoin(rounds, eq(rounds.id, flowInstances.roundId))
+    .where(
+      and(eq(flowInstances.kind, 'delivery'), withinTickets(within), isNull(tickets.deletedAt)),
+    )
+    .orderBy(desc(flowInstances.updatedAt))
+    .limit(LIMIT + 1);
+  const flows = found.slice(0, LIMIT);
+  const notStarted = await approvedNotStarted(tx, within);
+  const ticketIds = [...flows.map((x) => x.t.id), ...notStarted.map((x) => x.t.id)];
+  const assignees = ticketIds.length
+    ? await tx
+        .select({ ticketId: ticketAssignees.ticketId, userId: ticketAssignees.userId })
+        .from(ticketAssignees)
+        .where(inArray(ticketAssignees.ticketId, ticketIds))
+        .orderBy(asc(ticketAssignees.createdAt))
+    : [];
+  const assigneesOf = (id: string) =>
+    assignees.filter((a) => a.ticketId === id).map((a) => a.userId);
 
-      /**
-       * Whether a step is the caller's to do: the policy names them. Under "anyone" it is listed
-       * only for the assignee, who carries the release (never for everyone who happens to be able).
-       */
-      const theirs = async (p: ActorPolicy, t: Ticket, permission: string) => {
-        const assigned = assigneesOf(t.id).includes(userId);
-        if (p.type === 'anyone') return assigned && (await allowed(tx, userId, p, t, permission));
-        return allowed(tx, userId, p, t, permission);
-      };
+  /**
+   * Whether a step is the caller's to do: the policy names them. Under "anyone" it is listed
+   * only for the assignee, who carries the release (never for everyone who happens to be able).
+   */
+  const theirs = async (p: ActorPolicy, t: Ticket, permission: string) => {
+    const assigned = assigneesOf(t.id).includes(userId);
+    if (p.type === 'anyone') return assigned && (await allowed(tx, userId, p, t, permission));
+    return allowed(tx, userId, p, t, permission);
+  };
 
-      const flowIds = flows.map((x) => x.f.id);
-      const runs = flowIds.length
-        ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
-        : [];
-      const tasks = flowIds.length
-        ? await tx
-            .select({ rt: releaseTasks, env: environments.name, repo: repos.path })
-            .from(releaseTasks)
-            .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
-            .innerJoin(repos, eq(repos.id, releaseTasks.repoId))
-            .where(inArray(releaseTasks.flowInstanceId, flowIds))
-            .orderBy(asc(releaseTasks.createdAt))
-        : [];
-      const records = tasks.length
-        ? await tx
-            .select()
-            .from(testRecords)
-            .where(
-              and(
-                inArray(
-                  testRecords.releaseTaskId,
-                  tasks.map((x) => x.rt.id),
-                ),
-                isNull(testRecords.deletedAt),
-              ),
-            )
-        : [];
-      const rejected = flowIds.length
-        ? await tx
-            .select({ flowId: mergeRequests.flowInstanceId, direction: mergeRequests.direction })
-            .from(mergeRequests)
-            .where(
-              and(
-                inArray(mergeRequests.flowInstanceId, flowIds),
-                eq(mergeRequests.state, 'rejected'),
-              ),
-            )
-        : [];
-      const bundleRows = flowIds.length
-        ? await tx
-            .select({
-              flowId: bundles.flowInstanceId,
-              envId: bundles.environmentId,
-              seqNo: bundles.seqNo,
-            })
-            .from(bundles)
-            .where(and(inArray(bundles.flowInstanceId, flowIds), isNull(bundles.deletedAt)))
-        : [];
-      const projectIds = [...new Set([...flows, ...notStarted].map((x) => x.t.projectId))];
-      const configs = projectIds.length
-        ? await tx
-            .select()
-            .from(releaseConfigs)
-            .where(inArray(releaseConfigs.projectId, projectIds))
-        : [];
-      const envs = projectIds.length
-        ? await tx
-            .select()
-            .from(environments)
-            .where(and(inArray(environments.projectId, projectIds), isNull(environments.deletedAt)))
-            .orderBy(asc(environments.sortOrder), asc(environments.createdAt))
-        : [];
-
-      // effective on production and taken off by an emergency rollback since (as the ticket list says)
-      const rolledBack = await ticketsRolledBack(tx, [...new Set(flows.map((x) => x.t.id))]);
-      const prodEnvIds = envs.filter((e) => e.envTier === 'production').map((e) => e.id);
-      const lastRollbacks =
-        rolledBack.size && prodEnvIds.length
-          ? await tx
-              .select()
-              .from(rollbacks)
-              .where(
-                and(inArray(rollbacks.environmentId, prodEnvIds), eq(rollbacks.status, 'done')),
-              )
-              .orderBy(desc(rollbacks.finishedAt))
-          : [];
-      const rolledBackOf = (ticketId: string, envId: string | undefined) => {
-        const r = rolledBack.has(ticketId)
-          ? lastRollbacks.find((x) => x.environmentId === envId)
-          : undefined;
-        return r?.finishedAt
-          ? {
-              version: (r.targetSnapshot as { version?: string | null } | null)?.version ?? null,
-              operator_id: r.operatorId,
-              at: r.finishedAt.toISOString(),
-            }
-          : null;
-      };
-
-      const items: ReleaseRow[] = [];
-      const base = (t: Ticket, roundNo: number, stage: ReleaseStage) => ({
-        key: `${t.id}:${roundNo}:${stage}`,
-        ticket_id: t.id,
-        ticket_no: ticketNo(t.seqNo),
-        ticket_title: t.title,
-        round_no: roundNo,
-        stage,
-        assignee_id: assigneesOf(t.id)[0] ?? null,
-      });
-
-      for (const { f, t, roundNo } of flows) {
-        const plan = f.plan as Plan;
-        const latest = stepRuns(
-          plan,
-          runs.filter((r) => r.flowInstanceId === f.id),
-        );
-        const assigned = assigneesOf(t.id).includes(userId);
-        const testerId = cfgOf(plan.nodes.find((n) => n.key === 'retest')).tester_id ?? null;
-        const configOf = (key: string) =>
-          cfgOf(plan.nodes.find((n) => deliveryStepKey(n.key) === key));
-        const taskIn = (envId: string | null) =>
-          tasks.filter((x) => x.rt.flowInstanceId === f.id && x.rt.environmentId === envId).at(-1);
-        const testTask = taskIn(configOf('test_build').env_id);
-        // an approval step (人工确认) waiting now, and the stage it holds up
-        const gate =
-          f.status === 'running'
-            ? plan.nodes.find(
-                (n) =>
-                  cfgOf(n).stage === 'approval' &&
-                  latest.get(deliveryStepKey(n.key))?.status === 'waiting_human',
-              )
-            : undefined;
-        const gateStage = gate
-          ? approvalStage(
-              plan.nodes.map((n) => n.key),
-              gate.key,
-            )
-          : null;
-        const record = records.find((r) => r.releaseTaskId === testTask?.rt.id);
-        for (const stage of ['test', 'production'] as const) {
-          const node = configOf(stage === 'test' ? 'test_build' : 'prod_build');
-          const task = stage === 'test' ? testTask : taskIn(node.env_id);
-          const mr = stage === 'test' ? 'test' : 'main';
-          const conflict = [`${mr}_mr_trial`, `${mr}_mr_merge`].some((k) => {
-            const r = latest.get(k);
-            return !!r && !!conflictOf(k, r.status, r.structuredOutput);
-          });
-          // production starts to exist when the merge back can be asked for, or ran into main, or an
-          // approval before it waits
-          if (
-            !task &&
-            gateStage !== 'production' &&
-            (stage === 'test' ||
-              (f.status === 'running'
-                ? latest.get('main_request')?.status !== 'waiting_human'
-                : !conflict))
-          )
-            continue;
-          const s = standing({
-            stage,
-            flowStatus: f.status,
-            plan,
-            runs: latest,
-            rejectedMr: rejected.some(
-              (m) => m.flowId === f.id && m.direction === (stage === 'test' ? 'to_env' : 'to_main'),
+  const flowIds = flows.map((x) => x.f.id);
+  const runs = flowIds.length
+    ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
+    : [];
+  const tasks = flowIds.length
+    ? await tx
+        .select({ rt: releaseTasks, env: environments.name, repo: repos.path })
+        .from(releaseTasks)
+        .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
+        .innerJoin(repos, eq(repos.id, releaseTasks.repoId))
+        .where(inArray(releaseTasks.flowInstanceId, flowIds))
+        .orderBy(asc(releaseTasks.createdAt))
+    : [];
+  const records = tasks.length
+    ? await tx
+        .select()
+        .from(testRecords)
+        .where(
+          and(
+            inArray(
+              testRecords.releaseTaskId,
+              tasks.map((x) => x.rt.id),
             ),
-            conflict,
-            taskStatus: task?.rt.status ?? null,
-            approval: gateStage === stage,
-          });
-          const rc = configs.find((c) => c.id === node.release_config_id);
-          const reviewers =
-            s.state === 'merge_review' && rc
-              ? stage === 'test'
-                ? rc.testBranchReviewers
-                : rc.mainBranchReviewers
-              : null;
-          let waiting = false;
-          if (reviewers)
-            // like the ticket list: a review open to "anyone" waits on nobody in particular
-            waiting =
-              reviewers.type !== 'anyone' &&
-              (await allowed(tx, userId, reviewers, t, 'core:tickets:review'));
-          else if (s.state === 'pending_retest') waiting = record?.testerId === userId;
-          else if (s.state === 'main_request') waiting = assigned;
-          else if (s.state === 'approval' && gate)
-            waiting = await theirs(
-              cfgOf(gate).approvers ?? { type: 'anyone' },
-              t,
-              cfgOf(gate).step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
-            );
-          else if (s.state === 'release_ready' && rc)
-            waiting = await theirs(
-              rc.envDeployerRules.production ?? { type: 'anyone' },
-              t,
-              'core:releases:run',
-            );
-          const mine =
-            assigned || waiting || task?.rt.triggeredBy === userId || testerId === userId;
-          const moved = DELIVERY_STEPS[stage]
-            .flat()
-            .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
-            .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
-            .flatMap((k) => {
-              const r = latest.get(k);
-              return [r?.startedAt, r?.finishedAt];
-            })
-            .filter((x): x is Date => !!x)
-            .map((x) => x.getTime());
-          const started = task?.rt.createdAt ?? f.createdAt;
-          items.push({
-            ...base(t, roundNo, stage),
-            environment_name: task?.env ?? envs.find((e) => e.id === node.env_id)?.name ?? null,
-            repo: task?.repo ?? null,
-            version: task?.rt.version ?? null,
-            bundle_no: (() => {
-              const b = bundleRows.find((x) => x.flowId === f.id && x.envId === node.env_id);
-              return b ? `B-${b.seqNo}` : null;
-            })(),
-            group: FINISHED.includes(s.state) ? 'done' : waiting ? 'waiting' : 'running',
-            state: s.state,
-            step: s.step,
-            steps_done: s.stepsDone,
-            mine,
-            conflict,
-            // before the merge back is asked for, the row is about whoever passed the retest
-            person_id: task?.rt.triggeredBy ?? record?.testerId ?? null,
-            reviewers,
-            tester_id: record?.testerId ?? testerId,
-            rolled_back:
-              stage === 'production' && s.state === 'effective'
-                ? rolledBackOf(t.id, task?.rt.environmentId)
-                : null,
-            at:
-              FINISHED.includes(s.state) || !task
-                ? new Date(Math.max(started.getTime(), ...moved)).toISOString()
-                : started.toISOString(),
-          });
+            isNull(testRecords.deletedAt),
+          ),
+        )
+    : [];
+  const rejected = flowIds.length
+    ? await tx
+        .select({ flowId: mergeRequests.flowInstanceId, direction: mergeRequests.direction })
+        .from(mergeRequests)
+        .where(
+          and(inArray(mergeRequests.flowInstanceId, flowIds), eq(mergeRequests.state, 'rejected')),
+        )
+    : [];
+  const bundleRows = flowIds.length
+    ? await tx
+        .select({
+          flowId: bundles.flowInstanceId,
+          envId: bundles.environmentId,
+          seqNo: bundles.seqNo,
+        })
+        .from(bundles)
+        .where(and(inArray(bundles.flowInstanceId, flowIds), isNull(bundles.deletedAt)))
+    : [];
+  const projectIds = [...new Set([...flows, ...notStarted].map((x) => x.t.projectId))];
+  const configs = projectIds.length
+    ? await tx.select().from(releaseConfigs).where(inArray(releaseConfigs.projectId, projectIds))
+    : [];
+  const envs = projectIds.length
+    ? await tx
+        .select()
+        .from(environments)
+        .where(and(inArray(environments.projectId, projectIds), isNull(environments.deletedAt)))
+        .orderBy(asc(environments.sortOrder), asc(environments.createdAt))
+    : [];
+
+  // effective on production and taken off by an emergency rollback since (as the ticket list says)
+  const rolledBack = await ticketsRolledBack(tx, [...new Set(flows.map((x) => x.t.id))]);
+  const prodEnvIds = envs.filter((e) => e.envTier === 'production').map((e) => e.id);
+  const lastRollbacks =
+    rolledBack.size && prodEnvIds.length
+      ? await tx
+          .select()
+          .from(rollbacks)
+          .where(and(inArray(rollbacks.environmentId, prodEnvIds), eq(rollbacks.status, 'done')))
+          .orderBy(desc(rollbacks.finishedAt))
+      : [];
+  const rolledBackOf = (ticketId: string, envId: string | undefined) => {
+    const r = rolledBack.has(ticketId)
+      ? lastRollbacks.find((x) => x.environmentId === envId)
+      : undefined;
+    return r?.finishedAt
+      ? {
+          version: (r.targetSnapshot as { version?: string | null } | null)?.version ?? null,
+          operator_id: r.operatorId,
+          at: r.finishedAt.toISOString(),
         }
-      }
+      : null;
+  };
 
-      // approved and not released yet: the release record appears as soon as the review passes
-      for (const { t, roundNo, approvedAt } of notStarted) {
-        const rc = configs.find((c) => c.projectId === t.projectId && !c.deletedAt);
-        // the same pick as the release tab's facts: one release setting per project in M1
-        const assigned = assigneesOf(t.id).includes(userId);
-        const waiting = rc
-          ? await theirs(
-              rc.envDeployerRules.test_gate ?? { type: 'assignee' },
-              t,
-              'core:releases:run',
-            )
-          : assigned;
-        items.push({
-          ...base(t, roundNo, 'test'),
-          environment_name:
-            envs.find((e) => e.projectId === t.projectId && e.envTier === 'test_gate')?.name ??
-            null,
-          repo: null,
-          version: null,
-          bundle_no: null,
-          group: waiting ? 'waiting' : 'running',
-          conflict: false,
-          state: 'before',
-          step: null,
-          steps_done: 0,
-          mine: assigned || waiting,
-          person_id: assigneesOf(t.id)[0] ?? null,
-          reviewers: null,
-          tester_id: null,
-          rolled_back: null,
-          at: approvedAt.toISOString(),
-        });
-      }
+  const items: ReleaseRow[] = [];
+  const base = (t: Ticket, roundNo: number, stage: ReleaseStage) => ({
+    key: `${t.id}:${roundNo}:${stage}`,
+    ticket_id: t.id,
+    ticket_no: ticketNo(t.seqNo),
+    ticket_title: t.title,
+    round_no: roundNo,
+    stage,
+    assignee_id: assigneesOf(t.id)[0] ?? null,
+  });
 
-      items.sort((a, b) => b.at.localeCompare(a.at));
-      const ids = [
-        ...new Set(
-          items.flatMap((x) => [
-            x.person_id,
-            x.assignee_id,
-            x.tester_id,
-            x.rolled_back?.operator_id,
-            ...(x.reviewers?.users ?? []),
-          ]),
+  for (const { f, t, roundNo } of flows) {
+    const plan = f.plan as Plan;
+    const latest = stepRuns(
+      plan,
+      runs.filter((r) => r.flowInstanceId === f.id),
+    );
+    const assigned = assigneesOf(t.id).includes(userId);
+    const testerId = cfgOf(plan.nodes.find((n) => n.key === 'retest')).tester_id ?? null;
+    const configOf = (key: string) => cfgOf(plan.nodes.find((n) => deliveryStepKey(n.key) === key));
+    const taskIn = (envId: string | null) =>
+      tasks.filter((x) => x.rt.flowInstanceId === f.id && x.rt.environmentId === envId).at(-1);
+    const testTask = taskIn(configOf('test_build').env_id);
+    // an approval step (人工确认) waiting now, and the stage it holds up
+    const gate =
+      f.status === 'running'
+        ? plan.nodes.find(
+            (n) =>
+              cfgOf(n).stage === 'approval' &&
+              latest.get(deliveryStepKey(n.key))?.status === 'waiting_human',
+          )
+        : undefined;
+    const gateStage = gate
+      ? approvalStage(
+          plan.nodes.map((n) => n.key),
+          gate.key,
+        )
+      : null;
+    const record = records.find((r) => r.releaseTaskId === testTask?.rt.id);
+    for (const stage of ['test', 'production'] as const) {
+      const node = configOf(stage === 'test' ? 'test_build' : 'prod_build');
+      const task = stage === 'test' ? testTask : taskIn(node.env_id);
+      const mr = stage === 'test' ? 'test' : 'main';
+      const conflict = [`${mr}_mr_trial`, `${mr}_mr_merge`].some((k) => {
+        const r = latest.get(k);
+        return !!r && !!conflictOf(k, r.status, r.structuredOutput);
+      });
+      // production starts to exist when the merge back can be asked for, or ran into main, or an
+      // approval before it waits
+      if (
+        !task &&
+        gateStage !== 'production' &&
+        (stage === 'test' ||
+          (f.status === 'running'
+            ? latest.get('main_request')?.status !== 'waiting_human'
+            : !conflict))
+      )
+        continue;
+      const s = standing({
+        stage,
+        flowStatus: f.status,
+        plan,
+        runs: latest,
+        rejectedMr: rejected.some(
+          (m) => m.flowId === f.id && m.direction === (stage === 'test' ? 'to_env' : 'to_main'),
         ),
-      ].filter((x): x is string => !!x);
-      const people = ids.length
-        ? await tx
-            .select({ id: users.id, name: users.displayName })
-            .from(users)
-            .where(inArray(users.id, ids))
-        : [];
-      return {
-        items,
-        next_cursor: null,
-        has_more: found.length > LIMIT,
-        people: Object.fromEntries(people.map((p) => [p.id, p.name])),
-      };
-    },
-    SNAPSHOT_READ,
-  );
+        conflict,
+        taskStatus: task?.rt.status ?? null,
+        approval: gateStage === stage,
+      });
+      const rc = configs.find((c) => c.id === node.release_config_id);
+      const reviewers =
+        s.state === 'merge_review' && rc
+          ? stage === 'test'
+            ? rc.testBranchReviewers
+            : rc.mainBranchReviewers
+          : null;
+      let waiting = false;
+      if (reviewers)
+        // like the ticket list: a review open to "anyone" waits on nobody in particular
+        waiting =
+          reviewers.type !== 'anyone' &&
+          (await allowed(tx, userId, reviewers, t, 'core:tickets:review'));
+      else if (s.state === 'pending_retest') waiting = record?.testerId === userId;
+      else if (s.state === 'main_request') waiting = assigned;
+      else if (s.state === 'approval' && gate)
+        waiting = await theirs(
+          cfgOf(gate).approvers ?? { type: 'anyone' },
+          t,
+          cfgOf(gate).step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
+        );
+      else if (s.state === 'release_ready' && rc)
+        waiting = await theirs(
+          rc.envDeployerRules.production ?? { type: 'anyone' },
+          t,
+          'core:releases:run',
+        );
+      const mine = assigned || waiting || task?.rt.triggeredBy === userId || testerId === userId;
+      const moved = DELIVERY_STEPS[stage]
+        .flat()
+        .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
+        .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
+        .flatMap((k) => {
+          const r = latest.get(k);
+          return [r?.startedAt, r?.finishedAt];
+        })
+        .filter((x): x is Date => !!x)
+        .map((x) => x.getTime());
+      const started = task?.rt.createdAt ?? f.createdAt;
+      items.push({
+        ...base(t, roundNo, stage),
+        environment_name: task?.env ?? envs.find((e) => e.id === node.env_id)?.name ?? null,
+        repo: task?.repo ?? null,
+        version: task?.rt.version ?? null,
+        bundle_no: (() => {
+          const b = bundleRows.find((x) => x.flowId === f.id && x.envId === node.env_id);
+          return b ? `B-${b.seqNo}` : null;
+        })(),
+        group: FINISHED.includes(s.state) ? 'done' : waiting ? 'waiting' : 'running',
+        state: s.state,
+        step: s.step,
+        steps_done: s.stepsDone,
+        mine,
+        conflict,
+        // before the merge back is asked for, the row is about whoever passed the retest
+        person_id: task?.rt.triggeredBy ?? record?.testerId ?? null,
+        reviewers,
+        tester_id: record?.testerId ?? testerId,
+        rolled_back:
+          stage === 'production' && s.state === 'effective'
+            ? rolledBackOf(t.id, task?.rt.environmentId)
+            : null,
+        at:
+          FINISHED.includes(s.state) || !task
+            ? new Date(Math.max(started.getTime(), ...moved)).toISOString()
+            : started.toISOString(),
+      });
+    }
+  }
+
+  // approved and not released yet: the release record appears as soon as the review passes
+  for (const { t, roundNo, approvedAt } of notStarted) {
+    const rc = configs.find((c) => c.projectId === t.projectId && !c.deletedAt);
+    // the same pick as the release tab's facts: one release setting per project in M1
+    const assigned = assigneesOf(t.id).includes(userId);
+    const waiting = rc
+      ? await theirs(rc.envDeployerRules.test_gate ?? { type: 'assignee' }, t, 'core:releases:run')
+      : assigned;
+    items.push({
+      ...base(t, roundNo, 'test'),
+      environment_name:
+        envs.find((e) => e.projectId === t.projectId && e.envTier === 'test_gate')?.name ?? null,
+      repo: null,
+      version: null,
+      bundle_no: null,
+      group: waiting ? 'waiting' : 'running',
+      conflict: false,
+      state: 'before',
+      step: null,
+      steps_done: 0,
+      mine: assigned || waiting,
+      person_id: assigneesOf(t.id)[0] ?? null,
+      reviewers: null,
+      tester_id: null,
+      rolled_back: null,
+      at: approvedAt.toISOString(),
+    });
+  }
+
+  items.sort((a, b) => b.at.localeCompare(a.at));
+  const ids = [
+    ...new Set(
+      items.flatMap((x) => [
+        x.person_id,
+        x.assignee_id,
+        x.tester_id,
+        x.rolled_back?.operator_id,
+        ...(x.reviewers?.users ?? []),
+      ]),
+    ),
+  ].filter((x): x is string => !!x);
+  const people = ids.length
+    ? await tx
+        .select({ id: users.id, name: users.displayName })
+        .from(users)
+        .where(inArray(users.id, ids))
+    : [];
+  return {
+    items,
+    next_cursor: null,
+    has_more: found.length > LIMIT,
+    people: Object.fromEntries(people.map((p) => [p.id, p.name])),
+  };
 }
 
 /** Approved tickets whose current round has no delivery flow yet. */
-async function approvedNotStarted(tx: Tx) {
+async function approvedNotStarted(tx: Tx, within?: string[]) {
   return tx
     .select({
       t: tickets,
@@ -514,6 +497,7 @@ async function approvedNotStarted(tx: Tx) {
     .where(
       and(
         eq(tickets.status, 'approved'),
+        withinTickets(within),
         isNull(tickets.deletedAt),
         sql`not exists (select 1 from flow_instances fi
               where fi.round_id = ${rounds.id} and fi.kind = 'delivery')`,

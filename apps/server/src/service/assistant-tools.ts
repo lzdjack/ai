@@ -6,7 +6,9 @@ import {
   AI_PROACTIVE_CHECKS,
   AI_PROACTIVE_STALE_HOURS,
   grants,
-  TICKET_STATUSES,
+  FindTickets,
+  ListReleases,
+  TicketStats,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { Type, type Static, type TObject } from 'typebox';
@@ -23,7 +25,8 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
-import { releaseList } from './release-list-service.ts';
+import { ticketGroups, withinTickets } from '../repo/layout-repo.ts';
+import { releaseRows } from './release-list-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
 import { ticketNo, waitingOnMe } from './ticket-service.ts';
 import type { Vault } from './vault.ts';
@@ -31,52 +34,8 @@ import type { Vault } from './vault.ts';
 const ROWS = 30;
 const TICKET_CHARS = 24_000;
 
-const FindTickets = Type.Object({
-  text: Type.Optional(
-    Type.String({
-      maxLength: 200,
-      description: 'words in the title or report, or a ticket number',
-    }),
-  ),
-  status: Type.Optional(Type.Array(Type.Union(TICKET_STATUSES.map((s) => Type.Literal(s))))),
-  mine: Type.Optional(Type.Boolean({ description: 'only tickets the person fixes' })),
-  waiting_for_me: Type.Optional(
-    Type.Union(
-      [
-        Type.Literal('review'),
-        Type.Literal('answer'),
-        Type.Literal('merge_review'),
-        Type.Literal('retest'),
-      ],
-      {
-        description:
-          'review: delivered, this person reviews it; answer: it needs help from this person; merge_review / retest: a release step waits on this person',
-      },
-    ),
-  ),
-  project: Type.Optional(Type.String({ maxLength: 120, description: 'project name' })),
-  updated_within_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
-  created_since: Type.Optional(
-    Type.String({
-      format: 'date-time',
-      description: 'only tickets that came in at or after this time',
-    }),
-  ),
-  updated_since: Type.Optional(
-    Type.String({ format: 'date-time', description: 'only tickets changed at or after this time' }),
-  ),
-});
 const ReadTicket = Type.Object({
   ticket: Type.String({ maxLength: 120, description: 'its number, e.g. M-12 or OKR-412' }),
-});
-const ListReleases = Type.Object({
-  group: Type.Optional(
-    Type.Union([Type.Literal('running'), Type.Literal('waiting'), Type.Literal('done')], {
-      description: 'running: in progress; waiting: waits for this person; done: finished',
-    }),
-  ),
-  mine: Type.Optional(Type.Boolean()),
-  ticket: Type.Optional(Type.String({ maxLength: 120 })),
 });
 const IntakeStatus = Type.Object({});
 const FindAttention = Type.Object({
@@ -109,12 +68,24 @@ export interface LookupCtx {
   attention?: AttentionSettings;
 }
 
+interface DataOptions {
+  tx: Tx;
+  within?: string[];
+}
+export interface LookupData {
+  total?: number;
+  tickets?: Record<string, unknown>[];
+  releases?: Record<string, unknown>[];
+  groups?: Record<string, unknown>[];
+  listed?: number;
+}
 export interface Lookup<T extends TObject = TObject> {
   name: string;
   description: string;
   parameters: T;
   /** 返回别人写的内容（报告、日志）：读过以后这一回合对外写要问人（§16.11） */
   taints?: AiTaintSource;
+  data?(c: LookupCtx, args: Static<T>, opts?: DataOptions): Promise<LookupData>;
   run(c: LookupCtx, args: Static<T>): Promise<string>;
 }
 export const lookup = <T extends TObject>(l: Lookup<T>) => l as unknown as Lookup;
@@ -184,90 +155,124 @@ export const material = (body: unknown) =>
 
 const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
-const findTickets = lookup<typeof FindTickets>({
+function query<T extends TObject>(
+  l: Omit<Lookup<T>, 'run' | 'data'> & {
+    data: (c: LookupCtx, a: Static<T>, o: DataOptions) => Promise<LookupData>;
+  },
+) {
+  const data = (c: LookupCtx, a: Static<T>, opts?: DataOptions) =>
+    opts ? l.data(c, a, opts) : inRead(c, (tx) => l.data(c, a, { tx }));
+  return lookup<T>({ ...l, data, run: async (c, a) => material(await data(c, a)) });
+}
+async function ticketFilters(
+  tx: Tx,
+  c: LookupCtx,
+  a: Static<typeof FindTickets>,
+  within?: string[],
+) {
+  const mine = await assignedTo(tx, c.userId);
+  const waiting = a.waiting_for_me ? await waitingOnMe(tx, c.userId, mine) : new Map();
+  const among = (ids: Iterable<string>) => {
+    const list = [...ids];
+    return list.length ? inArray(tickets.id, list) : sql`false`;
+  };
+  const step = a.waiting_for_me;
+  return and(
+    withinTickets(within),
+    isNull(tickets.deletedAt),
+    a.text
+      ? or(
+          ilike(tickets.title, like(a.text)),
+          ilike(tickets.body, like(a.text)),
+          ilike(tickets.externalKey, like(a.text)),
+          /^M-\d{1,9}$/i.test(a.text.trim())
+            ? eq(tickets.seqNo, Number(a.text.trim().slice(2)))
+            : undefined,
+        )
+      : undefined,
+    a.status?.length ? inArray(tickets.status, a.status) : undefined,
+    a.mine ? among(mine) : undefined,
+    step === 'review' || step === 'answer'
+      ? and(among(mine), eq(tickets.status, step === 'review' ? 'in_review' : 'needs_help'))
+      : undefined,
+    step === 'merge_review' || step === 'retest'
+      ? among([...waiting].filter(([, w]) => w === step).map(([id]) => id as string))
+      : undefined,
+    a.project ? ilike(projects.name, like(a.project)) : undefined,
+    a.updated_within_days
+      ? gte(tickets.updatedAt, new Date(Date.now() - a.updated_within_days * 86_400_000))
+      : undefined,
+    a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
+    a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
+  );
+}
+const ticketStats = query<typeof TicketStats>({
+  name: 'ticket_stats',
+  taints: 'ticket',
+  description:
+    'Group visible tickets by project, status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
+  parameters: TicketStats,
+  async data(c, a, { tx, within }) {
+    return {
+      groups: await ticketGroups(
+        tx,
+        await ticketFilters(tx, c, a, within),
+        a.group_by,
+        a.within_days,
+      ),
+    };
+  },
+});
+const findTickets = query<typeof FindTickets>({
   name: 'find_tickets',
   taints: 'ticket',
   description:
     'Searches the tickets this person can see, newest change first. Also the way to answer what waits for them.',
   parameters: FindTickets,
-  run: (c, a) =>
-    inRead(c, async (tx) => {
-      const mine = await assignedTo(tx, c.userId);
-      const waiting = a.waiting_for_me ? await waitingOnMe(tx, c.userId, mine) : new Map();
-      const among = (ids: Iterable<string>) => {
-        const list = [...ids];
-        return list.length ? inArray(tickets.id, list) : sql`false`;
-      };
-      const step = a.waiting_for_me;
-      const where = and(
-        isNull(tickets.deletedAt),
-        a.text
-          ? or(
-              ilike(tickets.title, like(a.text)),
-              ilike(tickets.body, like(a.text)),
-              ilike(tickets.externalKey, like(a.text)),
-              /^M-\d{1,9}$/i.test(a.text.trim())
-                ? eq(tickets.seqNo, Number(a.text.trim().slice(2)))
-                : undefined,
-            )
-          : undefined,
-        a.status?.length ? inArray(tickets.status, a.status) : undefined,
-        a.mine ? among(mine) : undefined,
-        step === 'review' || step === 'answer'
-          ? and(among(mine), eq(tickets.status, step === 'review' ? 'in_review' : 'needs_help'))
-          : undefined,
-        step === 'merge_review' || step === 'retest'
-          ? among([...waiting].filter(([, w]) => w === step).map(([id]) => id as string))
-          : undefined,
-        a.project ? ilike(projects.name, like(a.project)) : undefined,
-        a.updated_within_days
-          ? gte(tickets.updatedAt, new Date(Date.now() - a.updated_within_days * 86_400_000))
-          : undefined,
-        a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
-        a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
-      );
-      const found = await tx
-        .select({ t: tickets, project: projects.name, reason: rounds.helpReason })
-        .from(tickets)
-        .leftJoin(projects, eq(projects.id, tickets.projectId))
-        .leftJoin(
-          rounds,
-          and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
-        )
-        .where(where)
-        .orderBy(desc(tickets.updatedAt))
-        .limit(ROWS);
-      const [total] = await tx
-        .select({ n: sql<number>`count(*)::int` })
-        .from(tickets)
-        .leftJoin(projects, eq(projects.id, tickets.projectId))
-        .where(where);
-      const rows = await rowsOf(tx, c.userId, found);
-      return material({
-        total: total!.n,
-        listed: rows.length,
-        tickets: rows.map((r, i) => ({
-          ref: `ticket:${r.no}`,
-          no: r.no,
-          ...(r.external_key ? { source_no: r.external_key } : {}),
-          title: r.title,
-          status: r.status,
-          priority: r.priority,
-          round: r.current_round,
-          project: r.project_name,
-          fixed_by_this_person: r.is_assignee,
-          waits_for_this_person:
-            r.waiting_on_me ??
-            (r.is_assignee && r.status === 'in_review'
-              ? 'review'
-              : r.is_assignee && r.status === 'needs_help'
-                ? 'answer'
-                : null),
-          ...(r.status === 'needs_help' ? { needs_help: found[i]!.reason } : {}),
-          updated_at: found[i]!.t.updatedAt.toISOString(),
-        })),
-      });
-    }),
+  async data(c, a, { tx, within }) {
+    const where = await ticketFilters(tx, c, a, within);
+    const found = await tx
+      .select({ t: tickets, project: projects.name, reason: rounds.helpReason })
+      .from(tickets)
+      .leftJoin(projects, eq(projects.id, tickets.projectId))
+      .leftJoin(
+        rounds,
+        and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
+      )
+      .where(where)
+      .orderBy(desc(tickets.updatedAt))
+      .limit(ROWS);
+    const [total] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(tickets)
+      .leftJoin(projects, eq(projects.id, tickets.projectId))
+      .where(where);
+    const rows = await rowsOf(tx, c.userId, found);
+    return {
+      total: total!.n,
+      listed: rows.length,
+      tickets: rows.map((r, i) => ({
+        ref: `ticket:${r.no}`,
+        no: r.no,
+        ...(r.external_key ? { source_no: r.external_key } : {}),
+        title: r.title,
+        status: r.status,
+        priority: r.priority,
+        round: r.current_round,
+        project: r.project_name,
+        fixed_by_this_person: r.is_assignee,
+        waits_for_this_person:
+          r.waiting_on_me ??
+          (r.is_assignee && r.status === 'in_review'
+            ? 'review'
+            : r.is_assignee && r.status === 'needs_help'
+              ? 'answer'
+              : null),
+        ...(r.status === 'needs_help' ? { needs_help: found[i]!.reason } : {}),
+        updated_at: found[i]!.t.updatedAt.toISOString(),
+      })),
+    };
+  },
 });
 
 const readTicket = lookup<typeof ReadTicket>({
@@ -294,24 +299,22 @@ const readTicket = lookup<typeof ReadTicket>({
     }),
 });
 
-const listReleases = lookup<typeof ListReleases>({
+const listReleases = query<typeof ListReleases>({
   name: 'list_releases',
   description:
     'Lists the releases this person can see (a ticket round going to the test or production environment) and where each stands.',
   parameters: ListReleases,
-  run: async (c, a) => {
-    const only = a.ticket
-      ? await inRead(c, async (tx) => (await ticketsNamed(tx, [a.ticket!])).found[0]?.id ?? null)
-      : undefined;
+  async data(c, a, { tx, within }) {
+    const only = a.ticket ? ((await ticketsNamed(tx, [a.ticket])).found[0]?.id ?? null) : undefined;
     if (only === null) throw new ApiFailure(404, 'ticket.not_found');
-    const list = await releaseList(c.db, c.userId, c.ws);
+    const list = await releaseRows(tx, c.userId, within);
     const hits = list.items.filter(
       (r: ReleaseRow) =>
         (!a.group || r.group === a.group) &&
         (!a.mine || r.mine) &&
         (only === undefined || r.ticket_id === only),
     );
-    return material({
+    return {
       total: hits.length,
       listed: Math.min(hits.length, ROWS),
       releases: hits.slice(0, ROWS).map((r) => ({
@@ -329,7 +332,7 @@ const listReleases = lookup<typeof ListReleases>({
         fixer: r.assignee_id ? (list.people[r.assignee_id] ?? null) : null,
         at: r.at,
       })),
-    });
+    };
   },
 });
 
@@ -424,6 +427,7 @@ export const givenOf = (args: Record<string, unknown> | null) =>
 
 export const LOOKUPS: Lookup[] = [
   findTickets,
+  ticketStats,
   readTicket,
   listReleases,
   intakeStatus,
