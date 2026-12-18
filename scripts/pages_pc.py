@@ -2854,6 +2854,70 @@ def p_nofixer():
     return ticket_list("3320") + _nofixer_main() + _nofixer_right()
 
 
+def p_triage():
+    """AC9 首图：只建议本单负责人，外部原文触发的后台分诊不外发消息。"""
+    tid = "OKR-3320"
+    similar_title = "移动子目标后，父目标进度未刷新"
+    done = ("3168", "王芳", T["20871"][2], "green", similar_title, "j", "已修复 · 许宁", "", "", None)
+    # 未指派的单在「全部」里看，按 01 §3.3 把需要处理的放在最前。
+    groups = sorted(TICKETS, key=lambda group: group[0] != "需要处理")
+    groups.append(("已完成", None, [done]))
+    tickets = ticket_list("3320", groups=groups, show_all=True)
+    head = ticket_head(title=T["3320"][4], tid=tid, src="JIRA", pill=("p-red", "需要处理 · 缺修复人"),
+                       meta=f'{tid} · <span style="color:var(--ink-orange)">P2</span> · OKR · 修复人 <b style="color:var(--ink-red)">待指定</b> · 测试人 王某')
+    head = head.replace("代码改动 <b>3</b>", "代码改动").replace("证据 <b>4</b>", "证据")
+
+    owner = f'''<div class="col g8">
+  <div class="row g12"><span class="cc-avatar cc-avatar-lg" style="background:var(--btn-run-bg)">许</span>
+    <div class="col g4 grow"><span class="f12 t2">建议负责人</span><span class="f18 w7">许宁</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-glass">改选他人{I("chevd",12)}</button></div>
+  {u_text("原单提到「父目标的进度和子目标列表都没变」。许宁修过同一页面的进度刷新问题。")}
+</div>'''
+    similar = f'''<div class="cc-uis-list"><div class="cc-uis-row">
+  <span class="cc-tag cc-tag-b">相似单</span>
+  <span class="cc-uis-row-t"><span>OKR-3168 · {similar_title}</span></span>
+  <span class="f12 t2">许宁已修复</span>{I("chevr",14)}</div></div>'''
+    missing = f'''<div class="cc-banner cc-banner-warn" style="align-items:center">{I("alert",16)}
+  <div class="col g4 grow"><b class="f13" style="color:var(--ink-orange)">还缺两项信息</b>
+    <span class="f13">浏览器版本、问题发生时间</span>
+    <span>尚未向提单人发送请求</span></div>
+  <button class="cc-btn cc-btn-sm cc-btn-glass">预览补充请求{I("chevr",12)}</button></div>'''
+    actions = f'''<div class="row g8">
+  <button class="cc-btn cc-btn-ghost">{I("refresh",14)}重新分诊</button>
+  <span class="grow"></span><span class="f12 t2">只对本单生效</span>
+  <button class="cc-btn cc-btn-pri">{I("check",15,2.4)}采纳并指派给许宁</button></div>'''
+    card = uis('团队同事 · 分诊建议 <span class="cc-tag cc-tag-n">待采纳</span>',
+               '<div class="cc-divider"></div>', owner, similar, missing, actions,
+               note="收单分诊 v1 · 14:59", icon="users")
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{head}
+<div class="col g16 grow" style="justify-content:flex-end;padding:var(--sp-4) var(--sp-6)">
+  <div class="cc-card-flat col g8">
+    <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f13 w7 grow">原单 · 问题描述</span><span class="f12 t3">王某 · 今天 14:50</span></div>
+    {u_text("在目标详情页把子目标对齐到新的父目标，保存后提示成功。")}
+    {u_text("实际结果　父目标的进度和子目标列表都没变，要刷新两次才更新。")}
+    {u_text("预期结果　保存后就能看到新的进度和子目标。")}
+  </div>
+  <div class="cc-divider-text">14:58 从 Jira 收单 · 原单经办人未关联</div>
+  {card}
+</div>
+{composer(tid, "问这张单，或补充线索…")}
+</main>'''
+    right = aside(
+        '''<div class="cc-card"><div class="mini">谁来处理</div>
+  <div class="cc-kv"><span>修复人</span><b style="color:var(--ink-red)">待指定</b></div>
+  <div class="cc-kv"><span>原单经办人</span><span>周伟 · 未关联</span></div>
+  <div class="cc-kv"><span>测试人</span><span>王某（提单人）</span></div></div>''',
+        '''<div class="cc-card"><div class="mini">经过</div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:var(--sp-3)"><div class="f13 w6">从 Jira 收单</div><div class="f12 t3">14:58 · OKR 项目</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--blue)"></span><i></i></div><div style="padding-bottom:var(--sp-3)"><div class="f13 w6">团队同事给出分诊建议</div><div class="f12 t3">14:59 · 尚未指派</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--red)"></span></div><div><div class="f13 w6" style="color:var(--ink-red)">等待认领</div><div class="f12 t3">确定修复人后开始修复</div></div></div></div>''',
+        f'''<div class="cc-card col g8"><div class="mini">接下来</div>
+  {u_text("关联周伟的 Jira 账号后，今后就能自动把他的工单指派给对应成员。")}
+  {u_link("补上修复人")}</div>''')
+    return tickets + main + right
+
+
 def p_fixerpick():
     def opt(on, title, desc, extra="", danger=False):
         bd = "color-mix(in srgb,var(--blue) 55%,transparent)" if on else "var(--hair)"
@@ -4060,9 +4124,9 @@ def _tone(t):
     return f" is-{t}" if t else ""
 
 
-def uis(title, *blocks, note=""):
+def uis(title, *blocks, note="", icon="clock"):
     nt = f'<span class="cc-uis-note">{note}</span>' if note else ""
-    return f'<div class="cc-card cc-uis"><div class="cc-uis-hd"><span class="cc-uis-ic">{I("clock",13)}</span><span class="cc-uis-title">{title}</span>{nt}</div>{"".join(blocks)}</div>'
+    return f'<div class="cc-card cc-uis"><div class="cc-uis-hd"><span class="cc-uis-ic">{I(icon,13)}</span><span class="cc-uis-title">{title}</span>{nt}</div>{"".join(blocks)}</div>'
 
 
 def u_stats(*items):
@@ -4431,6 +4495,7 @@ PAGES = {
     "acctneed": ("工单 · 第一次发布配账号", "chat", p_acctneed()),
     "mrmain": ("发布 · 合回主分支 MR 审核", "pub", p_mrmain()),
     "confirm": ("工单 · 待原平台确认", "chat", p_confirm()),
+    "triage": ("工单 · 收单分诊", "chat", p_triage()),
     "nofixer": ("工单 · 缺修复人", "chat", p_nofixer()),
     "fixerpick": ("补上修复人", "chat", p_fixerpick()),
     "pubpassed": ("工单 · 发布 · 复测通过", "chat", p_pubpassed()),
