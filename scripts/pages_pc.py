@@ -4362,6 +4362,203 @@ def p_aifeed():
         f'<div class="row" style="margin-top:8px"><span class="f12 lnk w6 row g4">去通知设置调整免打扰 {I("chevr",12)}</span></div></div>')
     return ai_left("动态") + main + right
 
+# =====================================================================
+# 可搭界面（AC10，06 §16.19）：预留区块里团队自己搭的界面。区块：工单工作台的「团队看板」、工单详情右栏的团队区块、AI 同事首页右栏的团队小部件。
+# 零件和结果卡同一套 `.cc-uis-*`，排版零件（分栏、标签页、分组、区块）在 tokens/components.css 12.1。
+# =====================================================================
+_BOARD_IC = "background:linear-gradient(160deg,#5AC8FA,#007AFF)"
+
+
+def u_cols(*cols):
+    return f'<div class="cc-uis-cols" style="--cols:{len(cols)}">{"".join(cols)}</div>'
+
+
+def u_group(title, *items):
+    return f'<div class="cc-uis-group"><div class="cc-uis-group-t">{title}</div>{"".join(items)}</div>'
+
+
+def u_tabs(items, on=0):
+    return '<div class="cc-seg cc-seg-sm cc-uis-tabs">' + "".join(f'<span{" class=\"on\"" if i == on else ""}>{t}</span>' for i, t in enumerate(items)) + '</div>'
+
+
+def u_sec(title, *blocks, note="", pick=False):
+    """卡片：排版里的一张卡；没标题的卡（比如一排数字格）不画头部。pick：编辑页里选中的那一张。"""
+    nt = f'<span class="cc-uis-note">{note}</span>' if note else ""
+    hd = f'<div class="cc-uis-hd"><span class="cc-uis-title">{title}</span>{nt}</div>' if title else ""
+    return f'<div class="cc-card cc-uis is-fill{" cc-uis-pick" if pick else ""}">{hd}{"".join(blocks)}</div>'
+
+
+BOARD_TABS = ["本周", "发布", "我负责的模块"]
+
+
+def _sec_stats(pick=False, viewer="林某"):
+    n = (12, 3, 2, 8) if viewer == "林某" else (7, 2, 1, 5)
+    return u_sec("", u_stats((n[0], "本周进的单"), (n[1], "没认领", "orange"), (n[2], "需要协助", "red"), (n[3], "修好", "green")), pick=pick)
+
+
+def _sec_unclaimed(viewer="林某"):
+    rows = [("TK-20869 分组切换后列表空白", "审批中心 · 2 小时前"), ("TK-20873 导出文件名乱码", "考勤 · 5 小时前"), ("TK-20874 目标进度不更新", "绩效 · 昨天")]
+    if viewer != "林某":
+        rows = rows[:2]
+    return u_sec("没认领的单", u_list(rows, btn="认领"))
+
+
+def _sec_module():
+    return u_sec("按模块", u_table(["模块", "本周进的", "修好", "打回"], [["审批中心", 4, 3, 1], ["考勤", 5, 2, 0], ["绩效", 3, 1, 0]]), u_link("看全部模块"))
+
+
+def board_body(pick=False, drop=False, viewer="林某"):
+    """「本周」标签页：上面一排数字，下面左右两张一样高的卡；「这周的发布」放在「发布」标签页。"""
+    tail = f'<div class="cc-uis-drop">{I("plus",13,2.4)}放到这里</div>' if drop else ""
+    return f'<div class="cc-uis-page">{_sec_stats(pick, viewer)}{u_cols(_sec_unclaimed(viewer), _sec_module())}{tail}</div>'
+
+
+def tl_with_board(on=True):
+    pin = (f'<div class="r10{" on" if on else ""}" style="margin-bottom:2px"><span class="ic-box" style="width:34px;height:34px;border-radius:10px;{_BOARD_IC}">{I("layers",16)}</span>'
+           f'<div class="grow" style="min-width:0"><div class="row g6"><span class="t10 ell grow">团队看板</span></div>'
+           f'<div class="row g6" style="margin-top:3px"><span class="d10 ell">团队自己搭的 · 3 张没认领</span></div></div></div>')
+    return ticket_list(sel="").replace('<div class="g10h">', pin + '<div class="g10h">', 1)
+
+
+_FADE_B = "-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 40px),transparent)"
+
+
+def p_lyboard():
+    """工单工作台 · 团队看板（AC10）：工单列表最上面一行进来；标签页 + 两栏分组 + 区块，数按看的人能看到的单现查；有「搭界面」权限的人右上角能搭、看历史版本。"""
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px;border-bottom:1px solid var(--hair)">'
+            f'<span class="ic-box" style="width:32px;height:32px;border-radius:9px;{_BOARD_IC}">{I("layers",16)}</span>'
+            f'<div class="col" style="gap:1px"><span class="f16 w7">团队看板</span><span class="f12 t3">审批中心团队搭的 · 第 4 版 · 林某 12 月 17 日保存</span></div><span class="grow"></span>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I("history",14)}历史版本</button>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I("edit",14)}搭界面</button></div>'
+            f'<div class="col g14 grow" style="padding:16px 22px;min-height:0;overflow:hidden;{_FADE_B}">'
+            f'<div class="row g10">{u_tabs(BOARD_TABS)}<span class="grow"></span><span class="f12 t3 row g6">{I("eye",13)}按你能看的工单现查 · 14:32</span></div>'
+            f'{board_body()}</div></main>')
+    return tl_with_board() + main
+
+
+def slot_empty(desc):
+    return (f'<div class="cc-slot"><div class="cc-slot-hd"><span class="cc-slot-ic">{I("layers",14)}</span><span class="f13 w7 grow">团队区块</span><span class="tag tg-n">还没搭</span></div>'
+            f'<div class="f12 t3" style="line-height:1.6">{desc}</div>'
+            f'<div class="row g8"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("edit",13)}搭界面</button>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("spark",13)}让 AI 同事起草</button></div></div>')
+
+
+def p_lyslot():
+    """工单详情 · 团队区块的空态（AC10）：右栏最下面；只有有「搭界面」权限的人看得到空态和入口，别人这里什么都不显示。"""
+    html = p_working()
+    i = html.rfind("</aside>")
+    return html[:i] + slot_empty("放团队自己的卡片，看这张单的人都看得到。比如同一模块最近的单、这个模块找谁。") + html[i:]
+
+
+def _part(icon, name):
+    return f'<div class="cc-uis-part">{I(icon,15)}<span class="grow">{name}</span>{I("more",14,style="color:var(--text-3);transform:rotate(90deg)")}</div>'
+
+
+def p_lyedit():
+    """搭界面 · 编辑页（AC10）：左边零件（排版、内容、能绑的查询），中间按某个人的权限预览，右边选中那一块的属性；保存前过和 AI 起草一样的检查。"""
+    gh = lambda t: f'<div class="g10h" style="padding:8px 2px 2px">{t}</div>'
+    q = lambda n, s: f'<div class="row g8" style="padding:5px 2px"><span class="ic-box" style="width:22px;height:22px;border-radius:6px;background:var(--fill);color:var(--text-2)">{I("search",11)}</span><div class="col grow" style="gap:0;min-width:0"><span class="f12 w6 ell">{n}</span><span class="f11 t3 ell">{s}</span></div></div>'
+    left = (f'<section class="glass pn" style="width:232px;flex:none;padding:14px 12px;gap:7px">'
+            f'<div class="row" style="padding:0 2px"><span class="f16 w7 grow">零件</span><span class="f12 t3">拖到中间</span></div>'
+            f'{gh("排版")}{_part("layers","分栏")}{_part("folder","标签页")}{_part("list","分组")}{_part("file","卡片")}'
+            f'{gh("内容")}{_part("zap","数字格")}{_part("msg","一段话")}{_part("list","列表")}{_part("file","表格")}{_part("check","进度")}{_part("link","链接")}{_part("play","按钮")}'
+            f'{gh("能绑的数据")}{q("查工单","内置 · 只读")}{q("查发布记录","内置 · 只读")}{q("查 Jira 问题","Jira 插件 · 只读")}'
+            f'</section>')
+    head = (f'<div class="row g10" style="padding:12px 18px;border-bottom:1px solid var(--hair)">'
+            f'<span class="row g4 f13 t2" style="white-space:nowrap">{I("chevl",15)}团队看板</span><span style="width:1px;height:18px;background:var(--hair)"></span>'
+            f'<span class="f15 w7" style="white-space:nowrap">搭界面</span><span class="tag tg-o">草稿 · 没保存</span><span class="grow"></span>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I("history",14)}历史版本</button>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I("spark",14)}让 AI 改</button>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-pri">保存</button></div>')
+    main = (f'<main class="glass pn grow" style="min-width:0">{_DRW_CSS}{head}'
+            f'<div class="col g14 grow" style="padding:16px 22px;min-height:0;overflow:hidden;background:color-mix(in srgb,var(--fill) 40%,transparent);{_FADE_B}">'
+            f'<div class="row g10">{u_tabs(BOARD_TABS)}<span class="f12 lnk row g4">{I("plus",12,2.4)}加一个标签</span><span class="grow"></span><span class="f12 t3" style="white-space:nowrap">按谁看</span>{_dsel("王芳 · 测试", w=136)}<span class="cc-seg cc-seg-sm"><span class="on">电脑</span><span>手机</span></span></div>'
+            f'{board_body(pick=True, drop=True, viewer="王芳")}</div>'
+            f'<div class="row g8 f12" style="padding:10px 18px;border-top:1px solid var(--hair)"><span class="row g6" style="color:var(--ink-green)">{CK()}检查通过，能保存</span><span class="t3">· 3 个标签页 · 7 张卡 · 1.4 KB</span><span class="grow"></span><span class="t3">王芳看不到绩效的单，这里少一条</span></div>'
+            f'</main>')
+    cell = lambda n, name, src, extra="", open_=False: (
+        f'<div class="col g8" style="padding:10px 12px;border-radius:12px;background:var(--fill)">'
+        f'<div class="row g8"><span class="f12 t3" style="width:40px;flex:none;white-space:nowrap">第 {n} 格</span><span class="f13 w6 grow ell">{name}</span><span class="f12 t3">{src}</span>{I("chevd" if open_ else "chevr",13,style="color:var(--text-3)")}</div>{extra}</div>')
+    cond = (f'<div class="row g6" style="flex-wrap:wrap"><span class="tag tg-n" style="height:24px">状态 是 没认领 ×</span><span class="tag tg-n" style="height:24px">进来时间 本周 ×</span><span class="f12 lnk">+ 条件</span></div>')
+    opened = (f'{_dfld("名字", _dinp("没认领", False), 52)}{_dfld("数从哪来", _dsel("查工单"), 52)}'
+              f'{_dfld("条件", cond, 52)}{_dfld("显示", _dsel("条数"), 52)}'
+              f'{_dfld("颜色", "<span class=\"cc-seg cc-seg-xs\"><span>默认</span><span>蓝</span><span>绿</span><span class=\"on\">橙</span><span>红</span></span>", 52)}')
+    right = aside(
+        f'<div class="card" style="padding:12px 14px"><div class="row g8" style="margin-bottom:8px"><span class="mini" style="margin:0" >数字格</span><span class="f12 t3 grow">在「本周」最上面</span><span class="f12 t3">4 格</span></div>'
+        f'<div class="col g8">{cell(1, "本周进的单", "查工单")}{cell(2, "没认领", "查工单", opened, True)}{cell(3, "需要协助", "查工单")}{cell(4, "修好", "查工单")}</div>'
+        f'<div class="row g6 f12 lnk" style="margin-top:10px">{I("plus",12,2.4)}加一格</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">谁看都一样吗</div><div class="f12 t2" style="line-height:1.65">不一样。数按看的人能看到的工单现查，看不到的不算进来；界面里不存数。</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">按钮能做什么</div><div class="f12 t2" style="line-height:1.65">只能用已有的功能，比如「认领」。点的人按自己的权限做，要动东西的先出确认卡。</div></div>',
+        f'<div class="row g6 f12" style="padding:2px 4px;color:var(--ink-red)">{I("x",12,2.4)}删掉这一格</div>', w=320)
+    return left + main + right
+
+
+def p_lyhistory():
+    """搭界面 · 历史版本（AC10）：从编辑页或团队看板右上角进来。每次保存一版，谁改的、改了什么；选一版看当时的样子，退回也存成新的一版；删掉的区块能恢复。"""
+    vers = [("第 4 版", "现在用的", "林某 · 12-17 15:02", "加了「发布」标签页 · AI 同事起草", False),
+            ("第 3 版", "", "王芳 · 12-12 10:20", "没认领的单加了「认领」按钮", True),
+            ("第 2 版", "", "林某 · 12-10 18:40", "加了「按模块」表格", False),
+            ("第 1 版", "", "林某 · 12-08 09:15", "第一次搭 · AI 同事起草", False)]
+    vl = "".join(f'''<div class="col g2" style="padding:8px 10px;border-radius:12px;{"background:var(--glass-2);box-shadow:0 0 0 2px var(--blue)" if on else ""}">
+  <div class="row g8"><span class="f13 w7">{v}</span>{f'<span class="tag tg-g" style="height:18px">{st}</span>' if st else ""}<span class="grow"></span><span class="f11 t3">{who}</span></div>
+  <span class="f12 t2 ell">{note}</span></div>''' for v, st, who, note, on in vers)
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<header class="thead"><div class="row g10"><span class="ic-box" style="width:40px;height:40px;border-radius:11px;{_BOARD_IC}">{I("history",20)}</span>'
+            f'<div class="col grow" style="min-width:0"><h1>团队看板 · 历史版本</h1><div class="f12 t3" style="margin-top:2px">工单工作台的团队区块 · 4 个版本 · 每次保存记一版，旧版本不删，都记在操作记录里</div></div>'
+            f'<button class="cc-btn cc-btn-sec">{I("edit",14)}回到编辑</button></div></header>'
+            f'<div class="col g12 grow" style="padding:16px 22px;min-height:0;overflow:hidden;{_FADE_B}">'
+            f'<div class="row g10"><span class="sec grow">第 3 版当时的样子</span><span class="f12 t3">按你现在能看的出数</span></div>'
+            f'<div class="col g14" style="padding:16px;border-radius:16px;background:color-mix(in srgb,var(--fill) 50%,transparent);border:1px solid var(--hair)">'
+            f'<div class="row g10">{u_tabs(["本周", "我负责的模块"])}</div>{board_body()}</div></div>'
+            f'</main>')
+    right = aside(
+        f'<div class="card" style="padding:12px 12px"><div class="mini" style="padding:0 2px">版本</div><div class="col g4">{vl}</div></div>',
+        f'<div class="card" style="padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)"><div class="mini">第 3 版和现在比</div>'
+        f'<div class="row g8 f13" style="padding:4px 0"><span class="tag tg-r" style="height:19px">少了</span><span class="grow">「发布」标签页</span></div>'
+        f'<div class="row g8 f13" style="padding:4px 0 8px"><span class="tag tg-n" style="height:19px">一样</span><span class="grow t2">本周、我负责的模块</span></div>'
+        f'<div class="f12 t2" style="line-height:1.6;padding-top:8px;border-top:1px solid var(--hair)">退回会存成第 5 版，所有人打开团队看板就是这个样子；第 4 版留着，随时能换回来。</div>'
+        f'<button class="abtn a-pri" style="width:100%;justify-content:center;height:36px;margin-top:10px">{I("undo",14)}退回到第 3 版</button></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">删掉的区块</div>'
+        f'<div class="row g8" style="padding:4px 0"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("layers",14)}</span>'
+        f'<div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6 ell">首页小部件 · 值班表</span><span class="f12 t3">王芳 12-15 删的</span></div><span class="go sec">恢复</span></div></div>', w=320)
+    return main + right
+
+
+def p_lydraft():
+    """AI 同事 · 起草界面的预览卡（AC10）：说要什么，AI 同事起草、过检查，对话里出预览；有「搭界面」权限的人点保存才生效（走确认卡）。右栏最上面是首页的团队小部件。"""
+    inner = u_sec("同一模块最近 30 天", u_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
+                  u_list([("TK-20869 分组切换后列表空白", "没认领"), ("TK-20855 进度条切换周期不刷新", "第 1 轮 · 等你审核")]))
+    preview = (f'<div class="card" style="width:660px;padding:14px 16px">'
+               f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;{_BOARD_IC}">{I("layers",13)}</span>'
+               f'<span class="f14 w7 grow">预览 · 工单详情的团队区块</span><span class="tag tg-o">草稿</span><span class="f12 t3">拿 TK-20871 预览</span></div>'
+               f'<div style="margin-top:12px;padding:12px;border-radius:14px;background:color-mix(in srgb,var(--fill) 60%,transparent)">{inner}</div>'
+               f'<div class="row g8" style="margin-top:12px"><span class="f12 t3 grow">数从「查工单」来，每个人只看得到自己能看的单 · 检查通过</span>'
+               f'<button class="cc-btn cc-btn-sm cc-btn-sec">在编辑页打开</button><button class="cc-btn cc-btn-sm cc-btn-pri">保存</button></div></div>')
+    confirm = (f'<div class="card" style="width:660px;padding:14px 16px;border-color:color-mix(in srgb,var(--blue) 35%,var(--stroke))">'
+               f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-pri-bg)">{I("layers",13)}</span><span class="f14 w7 grow">保存到工单详情的团队区块</span><span class="f12 t3">14:36 · 15 分钟内有效</span></div>'
+               f'<div class="f13 t2" style="margin-top:8px;line-height:1.6">存成<b style="color:var(--text)">第 1 版</b>，所有人打开工单时右栏都会看到这一块。以后改了不满意，可以在历史版本里退回。</div>'
+               f'<div class="row g8" style="margin-top:10px"><span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-pri">确认保存</button></div></div>')
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px;border-bottom:1px solid var(--hair)">'
+            f'<span class="orb" style="width:30px;height:30px">{I("spark",15,style="color:#fff")}</span>'
+            f'<div class="col" style="gap:1px"><span class="f16 w7">主对话</span><span class="f12 t3">林某的 AI 同事 · 记得你说过的事，按你的权限办事</span></div></div>'
+            f'<div {_FEED}>'
+            f'<div class="me">工单详情里加一块：同一模块最近 30 天的单</div>'
+            f'<div class="col g8">{ai_line("AI 同事 · 起草好了，还没生效")}{preview}</div>'
+            f'<div class="col g8">{ai_line("AI 同事 · 保存要你确认")}{confirm}</div></div>'
+            f'<div style="padding:6px 40px 18px"><div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div></div>'
+            f'</main>')
+    widget = (f'<div class="card" style="padding:12px 14px"><div class="row g6" style="margin-bottom:8px"><span class="mini grow" style="margin:0">团队小部件</span><span class="f12 t3">审批中心团队搭的</span></div>'
+              f'<div class="col g10">{u_stats((3, "没认领", "orange"), (2, "需要协助", "red"))}{u_link("去团队看板")}</div></div>')
+    noperm = (f'<div class="card" style="padding:12px 14px"><div class="mini">别人请 AI 起草的时候</div>'
+              f'<div class="f12 t2" style="line-height:1.6;margin-bottom:10px">没有「搭界面」权限的人也能让 AI 同事起草、看预览，保存按钮是灰的。</div>'
+              f'<div class="row g8"><span class="f12 t3 grow">保存要有「搭界面」权限</span><button class="cc-btn cc-btn-sm cc-btn-pri" disabled style="opacity:.4">保存</button></div></div>')
+    check = (f'<div class="card" style="padding:12px 14px"><div class="mini">AI 起草的也要过检查</div>'
+             f'<div class="f12 t2" style="line-height:1.6">零件、条数、大小不对的，AI 同事会改好再交；只能绑只读的查询，界面里不存数。</div></div>')
+    return ai_left() + main + aside(widget, noperm, check)
+
+
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
     "ai-view": ("AI 同事 · 看画面 · 你在操作", "ai", p_aiview()),
@@ -4379,6 +4576,11 @@ PAGES = {
     "ai-uis": ("AI 同事 · 结果卡的零件", "ai", p_aiuis()),
     "ai-memory": ("AI 同事 · 记忆与规则", "ai", p_aimemory()),
     "ai-feed": ("AI 同事 · 动态", "ai", p_aifeed()),
+    "ly-draft": ("AI 同事 · 起草界面的预览卡", "ai", p_lydraft()),
+    "ly-board": ("工单工作台 · 团队看板", "chat", p_lyboard()),
+    "ly-slot": ("工单 · 团队区块还没搭", "chat", p_lyslot()),
+    "ly-edit": ("搭界面 · 编辑", "chat", p_lyedit()),
+    "ly-history": ("搭界面 · 历史版本", "chat", p_lyhistory()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),

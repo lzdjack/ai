@@ -2,7 +2,7 @@
 """AC9 团队同事收单分诊（06 §16.18、§16.19 suggestion / form 场合；01 §10.17）：PC 五张。
 ① 工单页上的分诊卡（缺修复人、缺信息的 Jira 单）；② 分诊卡的各种状态；③ 补充信息请求（成员在云匠里填 / 留言到原单）；
 ④ 设置 → 全局 AI → 团队同事；⑤ 同一页往下：缺信息时怎么问、分诊规则。
-卡上的零件用 tokens/components.css 第 12、12.1、12.2 节的 .cc-uis-*，和产品渲染器同一套类。
+卡上的零件用 tokens/components.css 第 12、12.2、12.3 节的 .cc-uis-*，和产品渲染器同一套类。
 外壳复用 shell_pc.py（顶栏、Dock、工单列表、工单头、输入框）和 pages_pc.py 的设置左栏、右栏。
 用法：python3 scripts/gen-team-triage.py
 """

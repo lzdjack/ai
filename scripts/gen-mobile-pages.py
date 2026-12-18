@@ -1673,19 +1673,21 @@ def _mu_sub(t):
     return f'<span class="f12 t3 ell">{t}</span>' if t else ""
 
 
-def mu_list(rows, title="", btn=""):
+def mu_list(rows, title="", btn="", flat=False):
     head = f'<div class="f12 t3" style="font-weight:600;margin-bottom:6px">{title}</div>' if title else ""
     row = lambda i, r: (f'<div class="row g8" style="min-height:44px;padding:6px 0;{"border-top:1px solid var(--hair)" if i else ""}">'
                         f'<div class="col grow" style="min-width:0;gap:1px"><span class="ell" style="font-size:14px;color:{_TONE.get(r[2] if len(r) > 2 else "", "var(--text)")}">{r[0]}</span>'
                         f'{_mu_sub(r[1])}</div>{_mu_btn(btn) if btn else ""}</div>')
-    return f'{head}<div style="padding:2px 12px;border-radius:12px;background:var(--fill)">{"".join(row(i, r) for i, r in enumerate(rows))}</div>'
+    box = "" if flat else "padding:2px 12px;border-radius:12px;background:var(--fill)"
+    return f'{head}<div style="{box}">{"".join(row(i, r) for i, r in enumerate(rows))}</div>'
 
 
-def mu_table(cols, rows):
+def mu_table(cols, rows, flat=False):
     cell = lambda v, head=False: f'<span class="grow ell" style="flex:1;{"font-size:12px;font-weight:600;color:var(--text-3)" if head else "font-size:14px"}">{v}</span>'
     head = '<div class="row" style="padding:6px 0">' + "".join(cell(c, True) for c in cols) + '</div>'
     body = "".join('<div class="row" style="padding:8px 0;border-top:1px solid var(--hair)">' + "".join(cell(v) for v in r) + '</div>' for r in rows)
-    return f'<div style="padding:4px 12px;border-radius:12px;background:var(--fill)">{head}{body}</div>'
+    box = "" if flat else "padding:4px 12px;border-radius:12px;background:var(--fill)"
+    return f'<div style="{box}">{head}{body}</div>'
 
 
 def mu_steps(*steps):
@@ -1922,6 +1924,132 @@ def m_feed_settings():
     return phone(inner)
 
 
+
+# ============ 可搭界面（AC10，06 §16.19）：手机上看搭好的区块、AI 起草、历史版本；手机上不做编辑页 ============
+_LY_IC = "background:linear-gradient(160deg,#5AC8FA,#007AFF)"
+
+
+def msec(title, *blocks, note=""):
+    """卡片：排版里的一张卡（不带定时的钟表图标）；手机上分栏改成从上往下排；没标题的卡不画头部。"""
+    nt = f'<span class="f12 t3" style="flex:none">{note}</span>' if note else ""
+    hd = (f'<div class="row g8" style="margin-bottom:10px"><span class="grow ell" style="font-size:15px;font-weight:700">{title}</span>{nt}</div>' if title else "")
+    body = "".join(f'<div style="{"margin-top:10px" if i else ""}">{b}</div>' for i, b in enumerate(blocks))
+    return f'<div class="dcard" style="margin:0;padding:14px;border-radius:18px">{hd}{body}</div>'
+
+
+def _mly_tabs():
+    return '<div class="cc-m-seg" style="margin-top:10px"><span class="on">本周</span><span>发布</span><span>我负责的模块</span></div>'
+
+
+def _top_list(top, bottom, body):
+    return (f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:{bottom}px;display:flex;flex-direction:column;gap:10px;overflow:hidden;'
+            f'-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 36px),transparent)">{body}</div>')
+
+
+def m_ly_board():
+    inner = f'''{nav("工单", "团队看板")}
+<div class="pad" style="padding-top:2px">
+  <div class="f12 t3">审批中心团队搭的 · 第 4 版 · 按你能看的单现查</div>
+  {_mly_tabs()}
+</div>
+{_top_list(184, 34, f"""
+  {msec("", mu_stats((12, "本周进的"), (3, "没认领", "orange"), (2, "要协助", "red"), (8, "修好", "green")))}
+  {msec("没认领的单", mu_list([("TK-20869 分组切换后列表空白", "审批中心 · 2 小时前"), ("TK-20873 导出文件名乱码", "考勤 · 5 小时前"), ("TK-20874 目标进度不更新", "绩效 · 昨天")], btn="认领", flat=True))}
+  {msec("按模块", mu_table(["模块", "进的", "修好", "打回"], [["审批中心", 4, 3, 1], ["考勤", 5, 2, 0], ["绩效", 3, 1, 0]], flat=True))}""")}'''
+    return phone(inner)
+
+
+def m_ly_ticket():
+    blk = msec("同一模块最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
+               mu_list([("TK-20869 分组切换后列表空白", "没认领"), ("TK-20855 进度条切换周期不刷新", "第 1 轮 · 等你审核")], flat=True),
+               note=f'<span class="row" style="gap:2px">团队区块{I("chevd",12)}</span>')
+    inner = f'''{nav("工单", "TK-20840")}
+{thead("考勤：导出月报后部门名显示乱码", '<span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">AI 修复中 · 第 1 轮</span>', 0)}
+{_top_list(214, 120, f"""
+  {blk}
+  <div class="dv" style="margin:2px 0 0"><span>第 1 轮 · 14:05 开始 · Bot-02</span></div>
+  <div class="dcard glass" style="margin:0;padding:12px 14px"><div class="row g8"><span class="grow" style="font-size:15px;font-weight:700">正在做：修后浏览器验证</span><span class="f12 t3">3 / 4</span></div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.55">导出「全公司」考勤月报，核对「部门」列</div></div>""")}
+<div class="dock2 glass"><div class="cmp"><span class="aitag"><span class="aid">{I("spark",11)}</span>本单 AI</span><span class="grow t3 ell">问这张单，或让 Bot 再做点什么…</span><span class="snd">{I("arrowup",15,2.4)}</span></div></div>'''
+    return phone(inner)
+
+
+def m_ly_empty():
+    inner = f'''{nav("工单", "团队看板", "")}
+<div class="pad">
+  {_ebox(f'<span class="ii" style="width:60px;height:60px;border-radius:18px;{_LY_IC};display:flex;align-items:center;justify-content:center;color:#fff">{I("layers",28,2)}</span>', "团队看板还没搭", "放团队都要看的数和单，比如没认领的单、<br>各模块这周修了多少")}
+  <div class="row g8" style="margin-top:22px"><span class="chip" style="flex:1;height:44px;justify-content:center;{_PRI}">{I("spark",14)}跟 AI 同事说要放什么</span></div>
+  <div class="f12 t3" style="text-align:center;margin-top:12px;line-height:1.6">要自己拖零件搭，请到电脑上<br>只有能「搭界面」的人看得到这一页</div>
+</div>'''
+    return phone(inner)
+
+
+def _mly_preview(save=True):
+    inner = msec("同一模块最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
+                 mu_list([("TK-20869 分组切换后列表空白", "没认领")], flat=True))
+    foot = (f'<div class="f12 t3" style="margin-top:10px;line-height:1.5">数从「查工单」来，每个人只看得到自己能看的单 · 检查通过</div>'
+            + (_mbtns(("在电脑上改", _SEC), ("保存", _PRI)) if save else ""))
+    return (f'<div class="dcard" style="margin:0;padding:12px 14px">'
+            f'<div class="row g8"><span style="width:22px;height:22px;border-radius:7px;{_LY_IC};color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">{I("layers",12)}</span>'
+            f'<span class="grow ell" style="font-size:15px;font-weight:700">预览 · 工单详情的团队区块</span><span class="tg" style="color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 14%,transparent)">草稿</span></div>'
+            f'<div style="margin-top:10px;padding:8px;border-radius:16px;background:var(--fill)">{inner}</div>{foot}</div>')
+
+
+_MLY_HEAD = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+</div>'''
+
+
+def m_ly_draft():
+    inner = f'''{_MLY_HEAD}
+{_feed(112, 104, f"""
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">工单详情里加一块：同一模块最近 30 天的单</span><span class="f11 t3">14:34</span></div>
+  {_ailine("AI 同事 · 起草好了，还没生效")}
+  {_mly_preview()}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
+def m_ly_confirm():
+    card = _mcard("layers", "var(--btn-pri-bg)", "保存到工单详情的团队区块", "15 分钟内有效",
+                  '<div class="f13 t2" style="margin-top:8px;line-height:1.6">存成<b style="color:var(--text)">第 1 版</b>，所有人打开工单都会看到这一块。不满意可以在历史版本里退回。</div>',
+                  _mbtns(("取消", _SEC), ("确认保存", _PRI)))
+    inner = f'''{_MLY_HEAD}
+{_feed(112, 104, f"""
+  {_mly_preview(save=False)}
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">保存</span><span class="f11 t3">14:36</span></div>
+  {_ailine("AI 同事 · 保存要你确认")}
+  {card}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
+def m_ly_history():
+    vers = [("第 4 版", "现在用的", "林某 · 12-17", "加了「发布」标签页 · AI 同事起草", False),
+            ("第 3 版", "", "王芳 · 12-12", "没认领的单加了「认领」按钮", True),
+            ("第 2 版", "", "林某 · 12-10", "加了「按模块」表格", False),
+            ("第 1 版", "", "林某 · 12-08", "第一次搭 · AI 同事起草", False)]
+    tag = lambda t: f'<span class="tg" style="color:var(--ink-green);background:color-mix(in srgb,var(--green) 14%,transparent)">{t}</span>' if t else ""
+    rows = "".join(
+        f'<div class="ir" style="min-height:62px;align-items:center"><div class="col grow" style="gap:3px;min-width:0"><div class="row g6"><span style="font-weight:700">{v}</span>{tag(st)}<span class="grow"></span><span class="f12 t3">{who}</span></div><span class="f13 t2 ell">{n}</span></div>'
+        f'<span style="width:22px;height:22px;border-radius:50%;flex:none;margin-left:8px;{"background:var(--btn-pri-bg);color:#fff;display:inline-flex;align-items:center;justify-content:center" if on else "border:1.5px solid var(--border-ctl)"}">{I("check",12,2.8) if on else ""}</span></div>'
+        for v, st, who, n, on in vers)
+    inner = f'''{nav("团队看板", "历史版本", "")}
+<div class="pad" style="padding-top:2px">
+  <div class="f12 t3">每次保存记一版，旧版本不删</div>
+  <div class="grp glass" style="margin-top:10px">{rows}</div>
+  <div class="dcard" style="margin:12px 0 0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)">
+    <div style="font-size:15px;font-weight:700">第 3 版和现在比</div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.6">少了「发布」标签页，其他一样。退回会存成第 5 版，第 4 版留着。</div>
+    {_mbtns(("看当时的样子", _SEC), ("退回到第 3 版", _PRI))}
+  </div>
+  <div class="gh" style="margin-top:14px">删掉的区块</div>
+  <div class="grp glass"><div class="ir" style="min-height:56px"><div class="col grow" style="gap:2px;min-width:0"><span style="font-weight:600">首页小部件 · 值班表</span><span class="f12 t3">王芳 12-15 删的</span></div><span class="chip" style="background:var(--fill)">恢复</span></div></div>
+</div>'''
+    return phone(inner)
+
+
+
 BOARDS = {
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
@@ -1931,6 +2059,8 @@ BOARDS = {
     "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
     "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
     "ai-feed": ("移动端 · AI 同事 · 动态", [(m_feed, "动态", "「话题和任务」最上面进来；主动检查发现和定时结果都在这里"), (m_feed_settings, "主动检查设置", "默认关闭 · 查什么、多久一次、免打扰时段不推送结束后汇总一条")]),
+    "ly-blocks": ("移动端 · 可搭界面 · 区块", [(m_ly_board, "团队看板", "工单列表最上面一行进来；电脑上两栏，手机上从上往下排"), (m_ly_ticket, "工单里的团队区块", "放在对话最上面，点标题能收起"), (m_ly_empty, "还没搭的时候", "只有能「搭界面」的人看得到；手机上让 AI 同事起草，拖零件到电脑上")]),
+    "ly-draft": ("移动端 · 可搭界面 · AI 起草与历史版本", [(m_ly_draft, "AI 同事起草", "说要放什么，对话里出预览；还没生效"), (m_ly_confirm, "点「保存」", "要有「搭界面」权限，确认后所有人看到"), (m_ly_history, "历史版本", "选一版退回，退回也存成新的一版；删掉的区块能恢复")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
