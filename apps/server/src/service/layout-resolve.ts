@@ -8,7 +8,9 @@ import { LOOKUPS, type LookupCtx, type LookupData } from './assistant-tools.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr, hasText } from './i18n.ts';
 
+import { pluginData } from './layout-plugins.ts';
 export interface LayoutContext extends LookupCtx {
+  intersectWith?: string;
   timeoutMs?: number;
   maxTickets?: number;
 }
@@ -68,8 +70,15 @@ export async function resolveLayout(
     if (!cache.has(key)) {
       try {
         const q = LAYOUT_QUERIES.find((x) => x.name === b.query);
+        if (!q) {
+          const result = await timed(tx, c.timeoutMs ?? 3000, (sub) =>
+            pluginData(sub, c, b.query, args),
+          );
+          cache.set(key, result);
+          return result;
+        }
         const lookup = LOOKUPS.find((x) => x.name === b.query);
-        if (!q || !lookup?.data || !Value.Check(q.parameters, args))
+        if (!lookup?.data || !Value.Check(q.parameters, args))
           throw new ApiFailure(422, 'layout.check_failed');
         const data = lookup.data;
         const result = await timed(tx, c.timeoutMs ?? 3000, (sub) =>

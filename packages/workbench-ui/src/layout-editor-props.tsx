@@ -325,9 +325,11 @@ export function Properties({
     if (el.type === 'list' || el.type === 'table') {
       const l = p as LayoutProps<'list'>;
       const cols = (p as LayoutProps<'table'>).columns;
-      const names = queries.find((x) => x.name === l.bind.query)?.fields ?? {};
+      const bound = queries.find((x) => x.name === l.bind.query);
+      const names = bound?.fields ?? {};
       const keys = Object.keys(names);
-      const field = (k: string) => t(names[k]!);
+      const field = (k: string) =>
+        queries.find((x) => x.name === l.bind.query)?.title ? names[k]! : t(names[k]!);
       return (
         <>
           {binding(l.bind, (bind) => {
@@ -341,7 +343,9 @@ export function Properties({
                       ? {
                           columns: [
                             {
-                              label: t(queries.find((q) => q.name === bind.query)!.fields[first]!),
+                              label: queries.find((q) => q.name === bind.query)?.title
+                                ? queries.find((q) => q.name === bind.query)!.fields[first]!
+                                : t(queries.find((q) => q.name === bind.query)!.fields[first]!),
                               field: first,
                             },
                           ],
@@ -407,7 +411,7 @@ export function Properties({
                   ))}
                 </div>
               ))}
-              {action(l.button, true)}
+              {(!bound?.title || bound.ref || l.button) && action(l.button, true)}
             </>
           )}
         </>

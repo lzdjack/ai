@@ -1,6 +1,7 @@
-import { UI_SLOTS, type UiSpec } from '@cloudcraft/core-protocol';
+import { type UiSpec } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
+  check,
   foreignKey,
   integer,
   jsonb,
@@ -23,7 +24,10 @@ export const uiLayouts = workspaceTable(
     uniqueIndex('ui_layouts_slot_key')
       .on(t.workspaceId, t.slot)
       .where(sql`deleted_at is null`),
-    enumCheck('ui_layouts_slot_check', 'slot', UI_SLOTS),
+    check(
+      'ui_layouts_slot_check',
+      sql`slot in ('board','ticket_side','ai_side') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'`,
+    ),
   ],
 );
 const content = () => ({

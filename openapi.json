@@ -21348,6 +21348,12 @@
                 "source": {
                   "type": "string"
                 },
+                "title": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
                 "parameters": {
                   "type": "object",
                   "additionalProperties": {}
@@ -23469,6 +23475,33 @@
           "read_only": {
             "type": "boolean"
           },
+          "layout_output": {
+            "type": "object",
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "enum": [
+                  "count",
+                  "rows"
+                ],
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,39}$"
+              }
+            }
+          },
           "destructive": {
             "type": "boolean"
           },
@@ -23759,6 +23792,27 @@
                 },
                 "mobile": {
                   "type": "boolean"
+                }
+              }
+            }
+          },
+          "layout_slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "required_permission"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                },
+                "required_permission": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
                 }
               }
             }

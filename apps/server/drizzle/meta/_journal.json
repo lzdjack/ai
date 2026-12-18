@@ -708,6 +708,13 @@
       "when": 1797619537306,
       "tag": "0100_violet_mandarin",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797619640548,
+      "tag": "0101_clumsy_puppet_master",
+      "breakpoints": true
     }
   ]
 }

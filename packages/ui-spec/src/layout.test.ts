@@ -65,3 +65,24 @@ it('清理文字，工单可以引用当前项目', () => {
     ).ok,
   ).toBe(true);
 });
+
+it('插件行必须声明引用才能放按钮', () => {
+  const query = { ...catalog.queries[0]!, name: 'demo.records', title: '查记录' };
+  const props = {
+    ...list,
+    bind: { query: query.name, args: {} },
+    button: { label: '查看', tool: 'read_ticket', args: { ticket: '$item.id' } },
+  };
+  const spec = {
+    root: 'p',
+    elements: {
+      p: { type: 'page', props: {}, children: ['c'] },
+      c: { type: 'card', props: {}, children: ['l'] },
+      l: { type: 'list', props },
+    },
+  };
+  const test = (ref?: string) =>
+    checkLayout(spec, { slot: 'board', catalog: { ...catalog, queries: [{ ...query, ref }] } });
+  expect(test().ok).toBe(false);
+  expect(test('id').ok).toBe(true);
+});

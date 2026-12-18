@@ -18,6 +18,8 @@ export interface LayoutOptions {
       parameters: object;
       shapes: readonly string[];
       fields: Record<string, string>;
+      ref?: string;
+      title?: string;
     }[];
     tools: readonly string[];
   };
@@ -133,6 +135,7 @@ export function checkLayout(
         fail(id, 'context');
       if (!Value.Check({ ...q.parameters, additionalProperties: false } as TSchema, b.args))
         fail(id, 'args');
+      if (type === 'list' && p.button && q.title && !q.ref) fail(id, 'button_tool_not_allowed');
       if (fields.some((k) => !Object.hasOwn(q.fields, k))) fail(id, 'field');
     }
     function button(a: UiAction) {

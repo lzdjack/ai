@@ -277,3 +277,85 @@ describe('AI 同事用插件的工具', () => {
     expect((await run('plugin_read', read)).text).toContain('capability.not_found');
   });
 });
+
+it('插件绑定按本人的项目现查，区块另查插件权限，停用只影响插件卡', async () => {
+  const state = async (status: 'enabled' | 'disabled') => {
+    const m = (
+      (await ok('GET', '/modules')).items as { id: string; rev: number; state: string }[]
+    ).find((x) => x.id === ID)!;
+    if (m.state !== status)
+      await ok('PUT', '/modules/' + ID + '/state', { state: status, rev: m.rev });
+  };
+  await state('enabled');
+  const other = (await seedSpace(db, 'layout-plugin-viewer')).userId;
+  await su.query('insert into workspace_members(workspace_id,user_id) values ($1,$2)', [
+    A.workspaceId,
+    other,
+  ]);
+  await su.query(
+    "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:tickets:view')",
+    [A.workspaceId, other],
+  );
+  await su.query(
+    "insert into role_bindings(workspace_id,user_id,role_id,scope_type,scope_id) select $1,$2,r.id,'project',p.id from roles r join projects p on p.workspace_id=r.workspace_id where r.workspace_id=$1 and r.key='member'",
+    [A.workspaceId, other],
+  );
+  await su.query("insert into projects(workspace_id,name,slug) values ($1,'其他','hidden')", [
+    A.workspaceId,
+  ]);
+  const q = ID + '.status';
+  const catalog = async () => (await ok('GET', '/layouts/catalog?slot=board')).queries;
+  expect(await catalog()).toContainEqual(
+    expect.objectContaining({ name: q, title: '查看状态', shapes: ['count'] }),
+  );
+  const bind = { query: q, args: {} };
+  const spec = {
+    root: 'p',
+    elements: {
+      p: { type: 'page', props: {}, children: ['a', 'b'] },
+      a: { type: 'card', props: {}, children: ['s'] },
+      s: {
+        type: 'stats',
+        props: {
+          items: [
+            { bind, label: '项目' },
+            { bind, label: '正常' },
+          ],
+        },
+      },
+      b: { type: 'card', props: {}, children: ['t'] },
+      t: { type: 'text', props: { text: '提示' } },
+    },
+  };
+  const body = { spec, base_version_no: null };
+  const slot = '/layouts/ext:' + ID + ':summary';
+  await expect(ok('PUT', slot, body)).rejects.toThrow('403');
+  const r = ((await ok('GET', '/roles')).items as { key: string; id: string; rev: number }[]).find(
+    (x) => x.key === 'asker',
+  )!;
+  await ok('PATCH', '/roles/' + r.id, {
+    rev: r.rev,
+    permissions: [
+      'core:tickets:view',
+      'ext:' + ID + ':records:view',
+      'ext:' + ID + ':records:write',
+    ],
+  });
+  await ok('PUT', slot, body);
+  await ok('PUT', '/layouts/board', body);
+  const view = async (id: string) => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/v1/workspaces/' + A.workspaceId + '/layouts/board/view',
+      headers: { authorization: 'Bearer ' + signAccessToken(settings, id) },
+    });
+    return res.json().spec.elements;
+  };
+  expect((await view(A.userId)).s.props.items[0].value).toBe(2);
+  expect((await view(other)).s.props.items[0].value).toBe(1);
+  await state('disabled');
+  expect(await catalog()).not.toContainEqual(expect.objectContaining({ name: q }));
+  const disabled = await view(A.userId);
+  expect(disabled.a.props.state).toBe('failed');
+  expect(disabled.b.props.state).toBe('ok');
+});

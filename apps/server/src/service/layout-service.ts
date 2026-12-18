@@ -20,18 +20,22 @@ import { ApiFailure } from './errors.ts';
 import { permissionsOf, inWorkspace } from './iam-service.ts';
 import { resolveLayout, type LayoutContext as C } from './layout-resolve.ts';
 
+import { pluginQueries, pluginSlot } from './layout-plugins.ts';
 const MANAGE = 'core:layouts:manage';
-function known(slot: string) {
-  if (!UI_SLOTS.some((x) => x === slot)) throw new ApiFailure(404, 'layout.unknown_slot');
+async function known(tx: Tx, c: C, slot: string) {
+  if (!UI_SLOTS.some((x) => x === slot)) await pluginSlot(tx, c, slot);
 }
 async function manage(tx: Tx, c: C, slot: string) {
   if (!grants(await permissionsOf(tx, c.userId), MANAGE))
     throw new ApiFailure(403, 'layout.forbidden');
-  known(slot);
+  await known(tx, c, slot);
 }
-function catalog(): LayoutCatalog {
+async function catalog(tx: Tx, c: C): Promise<LayoutCatalog> {
   return {
-    queries: LAYOUT_QUERIES.map((q) => ({ ...q, parameters: { ...q.parameters } })),
+    queries: [
+      ...LAYOUT_QUERIES.map((q) => ({ ...q, parameters: { ...q.parameters } })),
+      ...(await pluginQueries(tx, c)),
+    ],
     tools: [...LAYOUT_BUTTON_TOOLS],
     parts: Object.keys(LAYOUT_PARTS),
   };
@@ -39,11 +43,11 @@ function catalog(): LayoutCatalog {
 export function layoutCatalog(c: C, slot: string) {
   return inRead(c, async (tx) => {
     await manage(tx, c, slot);
-    return catalog();
+    return catalog(tx, c);
   });
 }
-function checked(slot: string, raw: unknown) {
-  const result = checkLayout(raw, { slot, catalog: catalog() });
+async function checked(tx: Tx, c: C, slot: string, raw: unknown) {
+  const result = checkLayout(raw, { slot, catalog: await catalog(tx, c) });
   if (!result.ok) throw new ApiFailure(422, 'layout.check_failed', { problems: result.problems });
   return result.spec;
 }
@@ -59,7 +63,7 @@ async function view(
   ticket?: string,
   preview?: { spec: UiSpec; within?: string[] },
 ): Promise<LayoutView> {
-  known(slot);
+  await known(tx, c, slot);
   const t =
     slot === 'ticket_side'
       ? await repo.layoutTicket(tx, preview ? ticket : (ticket ?? ''), preview?.within)
@@ -85,7 +89,7 @@ export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
   if (!p.as_user)
     return inRead(c, async (tx) => {
       await manage(tx, c, slot);
-      return view(tx, c, slot, p.ticket, { spec: checked(slot, p.spec) });
+      return view(tx, c, slot, p.ticket, { spec: await checked(tx, c, slot, p.spec) });
     });
   const userId = p.as_user;
   await inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
@@ -101,13 +105,13 @@ export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
   const preview = await inRead(c, async (tx) => {
     await manage(tx, c, slot);
     if (!(await repo.active(tx, userId))) throw new ApiFailure(404, 'layout.not_found');
-    const spec = checked(slot, p.spec);
+    const spec = await checked(tx, c, slot, p.spec);
     const max = c.maxTickets ?? 5000;
     const within = await repo.visibleIds(tx, max);
     if (within.length > max) throw new ApiFailure(422, 'layout.preview_too_wide');
     return { spec, within };
   });
-  const other = { ...c, userId };
+  const other = { ...c, userId, intersectWith: c.userId };
   return inRead(other, (tx) => view(tx, other, slot, p.ticket, preview));
 }
 export function source(c: C, slot: string, no?: number) {
@@ -139,8 +143,8 @@ export function versions(c: C, slot: string, cursor?: string): Promise<LayoutVer
 }
 export async function createDraft(c: C, slot: string, raw: unknown, note: string) {
   const { spec, preview } = await inRead(c, async (tx) => {
-    known(slot);
-    const spec = checked(slot, raw);
+    await known(tx, c, slot);
+    const spec = await checked(tx, c, slot, raw);
     return { spec, preview: await view(tx, c, slot, undefined, { spec }) };
   });
   const clean = plain(note);
@@ -200,7 +204,7 @@ export function save(
           ctx,
           slot,
           current,
-          checked(slot, old.v.spec),
+          await checked(tx, c, slot, old.v.spec),
           old.v.note,
           p.version_no,
         );
@@ -211,7 +215,7 @@ export function save(
         ctx,
         slot,
         current,
-        checked(slot, p.spec),
+        await checked(tx, c, slot, p.spec),
         plain(p.note ?? d?.note ?? ''),
         undefined,
         d,
@@ -256,7 +260,7 @@ export function layoutAction(c: C, r: AiRef): Promise<AiRef> {
     const el = current.v.spec.elements[a.element];
     if (!el || !['button', 'list'].includes(el.type)) throw stale();
     const button = (el.type === 'button' ? el.props : el.props.button) as UiAction | undefined;
-    if (!button || !catalog().tools.includes(button.tool)) throw stale();
+    if (!button || !LAYOUT_BUTTON_TOOLS.some((t) => t === button.tool)) throw stale();
     const card = Object.values(current.v.spec.elements).find(
       (e) => e.type === 'card' && e.children?.includes(a.element),
     );

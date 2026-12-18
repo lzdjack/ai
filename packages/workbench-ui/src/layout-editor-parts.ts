@@ -6,7 +6,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 export const nameOf = (t: Translate, q: LayoutCatalog['queries'][number]) =>
-  q.source === 'core' ? t('ly.query.' + q.name) : q.name;
+  q.title ?? t('ly.query.' + q.name);
 export function parent(s: UiSpec, id: string) {
   return Object.keys(s.elements).find((k) => s.elements[k]?.children?.includes(id));
 }

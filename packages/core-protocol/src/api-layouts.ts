@@ -112,6 +112,8 @@ export const LayoutCatalog = Type.Object({
     Type.Object({
       name: Type.String(),
       source: Type.String(),
+      title: Type.Optional(Type.String()),
+      ref: Type.Optional(Type.String()),
       parameters: Type.Record(Type.String(), Type.Unknown()),
       shapes: Type.Array(Type.String()),
       fields: Type.Record(Type.String(), Type.String()),
