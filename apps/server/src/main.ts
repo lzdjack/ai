@@ -88,6 +88,7 @@ if (role === 'app' || role === 'all') {
     egress: computerSettings(c).egress,
     layouts: {
       timeoutMs: c.CC_LAYOUT_QUERY_TIMEOUT_MS,
+      viewTimeoutMs: c.CC_LAYOUT_VIEW_TIMEOUT_MS,
       maxTickets: c.CC_LAYOUT_PREVIEW_MAX_TICKETS,
     },
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
@@ -193,7 +194,7 @@ if (role === 'ai-worker' || role === 'all') {
   // 结果卡上的按钮能调的工具：就是 AI 同事这些（§16.19「按钮」）
   const aiTools: AiTool[] = [
     ...workTools(workDeps),
-    ...layoutTools(workDeps, c.CC_LAYOUT_QUERY_TIMEOUT_MS),
+    ...layoutTools(workDeps, c.CC_LAYOUT_QUERY_TIMEOUT_MS, c.CC_LAYOUT_VIEW_TIMEOUT_MS),
     ...taskTools(workDeps),
     ...routineTools(workDeps, () => aiTools.map((t) => t.name)),
     ...memoryTools(workDeps),

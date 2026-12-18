@@ -71,6 +71,7 @@ export async function pluginData(
   c: LayoutContext,
   name: string,
   args: Row,
+  deadline: number,
 ): Promise<LookupData> {
   // 代看只能查内置数据，不能动用另一人的个人凭据或配额。
   if (c.intersectWith) throw new ApiFailure(403, 'auth.forbidden');
@@ -86,7 +87,7 @@ export async function pluginData(
   const output = tool.c.layout_output!;
   const projects = tool.projects;
   if (!projects.length) throw new ApiFailure(403, 'auth.forbidden');
-  const deadline = performance.now() + (c.timeoutMs ?? 3000);
+
   const run = async (project_id: string) => {
     const timeoutMs = Math.floor(deadline - performance.now());
     if (timeoutMs <= 0) throw new Error('timeout');

@@ -79,7 +79,7 @@ export function buildApp(o: {
   /** the Git proxy's mirrors and push limit (06 §16.13; main: CC_DATA_DIR, CC_GIT_PUSH_LIMIT_MB) */
   gitProxy?: GitProxySettings;
   /** recycle and log retention (main: CC_RECYCLE_KEEP_DAYS, CC_OPLOG_KEEP_DAYS) */
-  layouts?: { timeoutMs: number; maxTickets: number };
+  layouts?: { viewTimeoutMs?: number; timeoutMs: number; maxTickets: number };
   oplog?: OplogSettings;
   /** alert thresholds of the health numbers (main: CC_OPS_*) */
   ops?: OpsSettings;

@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { CLIENT_HEADER, type LayoutView, type UiSpec } from '@cloudcraft/core-protocol';
+import { localVault } from '../src/service/vault.ts';
+import { inRead } from '../src/service/assistant-tools.ts';
+import { resolveLayout } from '../src/service/layout-resolve.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
@@ -313,4 +316,39 @@ describe('可搭界面', () => {
     expect((await call('POST', path + '/restore', { state_digest }, member)).status).toBe(200);
     expect((await call('GET', 'board/view', undefined, member)).body.layout.version_no).toBe(1);
   });
+});
+
+it('慢查询耗尽整页时限后，后续绑定不再查询，静态卡仍能显示', async () => {
+  const source = structuredClone(spec);
+  source.elements.l!.props.bind = { query: 'find_tickets', args: { limit: 1 } };
+  source.elements.p!.children!.push('text');
+  source.elements.text = { type: 'card', props: {}, children: [] };
+  const ctx = {
+    db,
+    userId: A.userId,
+    ws: A.workspaceId,
+    vault: localVault(db, testSources(), undefined),
+    plugins: undefined,
+    evidenceDir: '.',
+    viewTimeoutMs: 180,
+    timeoutMs: 3000,
+  };
+  const locker = await su.connect();
+  try {
+    await locker.query('begin');
+    await locker.query('lock table tickets in access exclusive mode');
+    await inRead(ctx, async (tx) => {
+      const start = performance.now();
+      const view = await resolveLayout(tx, ctx, source);
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(150);
+      expect(elapsed).toBeLessThan(1200);
+      expect(view.elements.a!.props.state).toBe('failed');
+      expect(view.elements.b!.props.state).toBe('failed');
+      expect(view.elements.text!.props.state).toBe('ok');
+    });
+  } finally {
+    await locker.query('rollback');
+    locker.release();
+  }
 });

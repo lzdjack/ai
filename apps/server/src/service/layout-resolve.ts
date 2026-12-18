@@ -12,6 +12,7 @@ import { pluginData } from './layout-plugins.ts';
 export interface LayoutContext extends LookupCtx {
   intersectWith?: string;
   timeoutMs?: number;
+  viewTimeoutMs?: number;
   maxTickets?: number;
 }
 type Row = Record<string, unknown>;
@@ -51,9 +52,13 @@ export async function resolveLayout(
   ticket?: Context,
   within?: string[],
 ) {
+  const deadline = performance.now() + (c.viewTimeoutMs ?? 5000);
   const spec = structuredClone(source);
   const cache = new Map<string, LookupData | null>();
   async function read(b: LayoutBinding) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) throw new Error('timeout');
+    const ms = Math.min(c.timeoutMs ?? 3000, remaining);
     const args = Object.fromEntries(
       Object.entries(b.args)
         .sort(([a], [z]) => a.localeCompare(z))
@@ -71,8 +76,8 @@ export async function resolveLayout(
       try {
         const q = LAYOUT_QUERIES.find((x) => x.name === b.query);
         if (!q) {
-          const result = await timed(tx, c.timeoutMs ?? 3000, (sub) =>
-            pluginData(sub, c, b.query, args),
+          const result = await timed(tx, ms, (sub) =>
+            pluginData(sub, c, b.query, args, Math.min(deadline, performance.now() + ms)),
           );
           cache.set(key, result);
           return result;
@@ -81,9 +86,7 @@ export async function resolveLayout(
         if (!lookup?.data || !Value.Check(q.parameters, args))
           throw new ApiFailure(422, 'layout.check_failed');
         const data = lookup.data;
-        const result = await timed(tx, c.timeoutMs ?? 3000, (sub) =>
-          data(c, args as never, { tx: sub, within }),
-        );
+        const result = await timed(tx, ms, (sub) => data(c, args as never, { tx: sub, within }));
         cache.set(key, result);
       } catch (e) {
         console.warn('layout', {

@@ -7,7 +7,7 @@ import { createDraft, draft, save } from '../service/layout-service.ts';
 import { ctxOf, refusing, type WorkToolDeps } from './as-owner.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
 
-export function layoutTools(d: WorkToolDeps, timeoutMs: number): AiTool[] {
+export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: number): AiTool[] {
   return [
     defineAiTool({
       name: 'draft_layout',
@@ -27,7 +27,7 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number): AiTool[] {
             return { text: 'Request the layout draft again with the current layout Skill.' };
           try {
             const card = await createDraft(
-              { ...ctxOf(d, call), timeoutMs },
+              { ...ctxOf(d, call), timeoutMs, viewTimeoutMs },
               a.slot,
               a.spec,
               a.note,

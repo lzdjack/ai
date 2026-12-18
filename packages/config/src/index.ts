@@ -239,6 +239,7 @@ export const ConfigSchema = Type.Object({
   CC_AI_ROUTINE_UNSEEN_PAUSE: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),
   // 要本人关注的事（主动检查和 AI 同事的 find_attention，06 §16.2 D13）：名下任务几小时没动静算卡住；
   // 来源连续几次采集失败算异常
+  CC_LAYOUT_VIEW_TIMEOUT_MS: Type.Integer({ minimum: 1, default: 5000 }),
   CC_LAYOUT_QUERY_TIMEOUT_MS: Type.Integer({ minimum: 1, default: 3000 }),
   CC_LAYOUT_PREVIEW_MAX_TICKETS: Type.Integer({ minimum: 1, default: 5000 }),
   CC_LAYOUT_DRAFT_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
