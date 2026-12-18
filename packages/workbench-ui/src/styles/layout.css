@@ -1,15 +1,15 @@
-.cc-uis-layout-head {
+.ly-head {
   padding: 18px 22px 14px;
   border-bottom: 1px solid var(--hair);
 }
-.cc-uis-layout-body {
+.ly-body {
   padding: 16px 22px;
 }
-.cc-uis-layout-stack {
+.ly-stack {
   margin: 4px;
   padding: 14px;
 }
-.cc-uis-layout-item {
+.ly-item {
   background: none;
   color: var(--text);
   font: inherit;
@@ -18,26 +18,42 @@
   padding: 8px 6px;
   text-align: left;
 }
-.cc-uis-layout-parts {
+.ly-parts {
   width: 232px;
   flex: none;
 }
-.cc-uis-layout-props {
+.ly-props {
   width: 320px;
   flex: none;
 }
-.cc-uis-layout-field {
+.ly-field {
   display: grid;
   grid-template-columns: 66px minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   font-size: var(--fs-sm);
 }
-.cc-uis-layout-field input,
-.cc-uis-layout-field select {
+.ly-field input,
+.ly-field select {
   width: 100%;
   min-width: 0;
 }
-.cc-uis-layout-wrap {
+.ly-wrap {
   flex-wrap: wrap;
+}
+
+.ly-board-icon {
+  width: var(--ctl-lg);
+  height: var(--ctl-lg);
+  background: linear-gradient(160deg, var(--teal), var(--blue) 55%, var(--btn-pri-bg));
+}
+.ly-ok {
+  display: inline-flex;
+  border-radius: var(--r-full);
+  padding: 2px;
+  background: var(--btn-ok-bg);
+}
+.ly-delete {
+  color: var(--ink-red);
+  margin: 4px;
 }

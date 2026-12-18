@@ -7,7 +7,7 @@ import {
   type LayoutProps,
 } from '@cloudcraft/core-protocol';
 import { Seg, useT } from '@cloudcraft/ui-kit';
-import { useState } from 'react';
+
 import { nameOf } from './layout-editor-parts.ts';
 
 type Schema = {
@@ -19,18 +19,22 @@ type Schema = {
   title?: string;
 };
 export function Properties({
+  index,
+  set,
   el,
   catalog,
   side,
   change,
 }: {
+  index: number;
+  set: (i: number) => void;
   el: UiElement;
   catalog: LayoutCatalog;
   side: boolean;
   change: (p: UiElement['props']) => void;
 }) {
   const t = useT();
-  const [index, set] = useState(0);
+
   const p = el.props;
   const update = (patch: UiElement['props']) => change({ ...p, ...patch });
   const queries = catalog.queries.filter((q) =>
@@ -43,7 +47,7 @@ export function Properties({
     ),
   );
   const input = (label: string, v: unknown, on: (s: string) => void, kind = 'text') => (
-    <label className="cc-uis-layout-field">
+    <label className="ly-field">
       <span>{label}</span>
       <input
         type={kind}
@@ -61,7 +65,7 @@ export function Properties({
     text: (k: string) => string,
   ) {
     return (
-      <label className="cc-uis-layout-field">
+      <label className="ly-field">
         <span>{label}</span>
         <select
           className="cc-select cc-select-sm"
@@ -254,8 +258,8 @@ export function Properties({
               update({ items: items.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
             const query = queries.find((q) => q.name === item.bind.query);
             return (
-              <div className="col g8 cc-uis-layout-stack cc-card" key={i}>
-                <button className="cc-uis-layout-item row g6" onClick={() => set(i)}>
+              <div className="col g8 ly-stack cc-card" key={i}>
+                <button className="ly-item row g6" onClick={() => set(i)}>
                   <span className="t3">{t('ly.cell', { n: i + 1 })}</span>
                   <b className="grow">{item.label}</b>
                   <span className="t3">{query && nameOf(t, query)} ›</span>
@@ -274,17 +278,6 @@ export function Properties({
                       items={UI_TONES.map((key) => ({ key, label: t('ly.tone.' + key) }))}
                       onChange={(tone) => setItem({ tone })}
                     />
-                    {items.length > 2 && (
-                      <button
-                        className="cc-btn cc-btn-xs cc-btn-red"
-                        onClick={() => {
-                          set(0);
-                          update({ items: items.filter((_, j) => i !== j) });
-                        }}
-                      >
-                        {t('ly.remove_cell')}
-                      </button>
-                    )}
                   </>
                 )}
               </div>

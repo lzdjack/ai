@@ -6,7 +6,22 @@ import {
   type LayoutView,
   type Member,
 } from '@cloudcraft/core-protocol';
-import { ScrollArea, Seg, useT, LayersIcon, PlusIcon, HistoryIcon } from '@cloudcraft/ui-kit';
+import {
+  ScrollArea,
+  Seg,
+  useT,
+  CheckIcon,
+  SearchIcon,
+  LayersIcon,
+  FolderIcon,
+  FileIcon,
+  BoltIcon,
+  MessageIcon,
+  LinkIcon,
+  PlayIcon,
+  PlusIcon,
+  HistoryIcon,
+} from '@cloudcraft/ui-kit';
 import { UiLayout, UiCardBlocks } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { dayTime } from './intake-parts.tsx';
@@ -15,6 +30,40 @@ import { ancestor, dropPart, insertPart, nameOf, parent } from './layout-editor-
 import { Properties } from './layout-editor-props.tsx';
 import type { SlotProps } from './layout-slot.tsx';
 
+const partIcons: Record<string, typeof LayersIcon> = {
+  cols: LayersIcon,
+  tabs: FolderIcon,
+  card: FileIcon,
+  stats: BoltIcon,
+  text: MessageIcon,
+  link: LinkIcon,
+  button: PlayIcon,
+};
+function PartIcon({ type }: { type: string }) {
+  const Icon = partIcons[type];
+  if (Icon) return <Icon width={16} height={16} />;
+  const path =
+    type === 'table'
+      ? 'M3 4h18v16H3z M3 10h18 M10 10v10'
+      : type === 'group'
+        ? 'M3 4h18v6H3z M3 14h18v6H3z'
+        : 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11';
+  return (
+    <svg
+      aria-hidden
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
 export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?: string }) {
   const c = host.calls,
     t = useT();
@@ -29,6 +78,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   const [base, version] = useState<number | null>(null);
   const [conflict, stale] = useState<LayoutView['layout']>();
   const [comparison, compare] = useState<LayoutView>();
+  const [cell, chooseCell] = useState(0);
   const [selected, pick] = useState('p');
   const [view, show] = useState<LayoutView>();
   const [tab, switchTo] = useState('');
@@ -131,7 +181,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   }
   if (!catalog)
     return (
-      <main className="glass panel grow cc-uis-layout-body">
+      <main className="glass panel grow ly-body">
         <button className="cc-uis-link" onClick={back}>
           {t('ly.back')}
         </button>
@@ -275,11 +325,14 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   }
   const target = e[selected] ?? root;
   const before = parent(spec, selected);
+  const cells = target.type === 'stats' ? (target.props.items as unknown[]) : [];
+  const canRemoveCell = cells.length > 2;
+  const index = cell < cells.length ? cell : 0;
   return (
     <>
-      <aside className="glass panel col cc-uis-layout-parts">
+      <aside className="glass panel col ly-parts">
         <ScrollArea className="grow">
-          <div className="col g10 cc-uis-layout-stack">
+          <div className="col g10 ly-stack">
             <div className="row">
               <b className="grow f18">{t('ly.parts')}</b>
               <span className="t3 f12">{t('ly.drag')}</span>
@@ -297,7 +350,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                       onDragStart={(ev) => ev.dataTransfer.setData('text/plain', k)}
                       onClick={() => add(k)}
                     >
-                      <LayersIcon width={14} height={14} />
+                      <PartIcon type={k} />
                       {t('ly.part.' + k)}
                       <span className="grow" />⋮
                     </button>
@@ -306,18 +359,23 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
             ))}
             <b className="f12 t3">{t('ly.data')}</b>
             {catalog.queries.map((q) => (
-              <div key={q.name} className="col g4">
-                <b>{nameOf(t, q)}</b>
-                <span className="f12 t3">
-                  {q.source === 'core' ? t('ly.core') : q.source} · {t('ly.readonly')}
+              <div key={q.name} className="row g8">
+                <span className="cc-uis-ic">
+                  <SearchIcon width={14} height={14} />
                 </span>
+                <div className="col g4">
+                  <b>{nameOf(t, q)}</b>
+                  <span className="f12 t3">
+                    {q.source === 'core' ? t('ly.core') : q.source} · {t('ly.readonly')}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
         </ScrollArea>
       </aside>
       <main className="glass panel col grow wb-main">
-        <div className="cc-uis-layout-head row g8">
+        <div className="ly-head row g8">
           <button
             className="cc-uis-link"
             onClick={() => {
@@ -356,10 +414,11 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </button>
         </div>
         {conflict && (
-          <div className="cc-uis-layout-body row g6" style={{ background: 'var(--fill)' }}>
+          <div className="ly-body row g6" style={{ background: 'var(--fill)' }}>
             <span className="grow" style={{ color: 'var(--ink-orange)' }}>
               {t('ly.conflict', {
                 n: conflict.version_no,
+                base: base ?? 0,
                 who: conflict.saved_by,
                 date: dayTime(conflict.saved_at),
               })}
@@ -388,13 +447,13 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </div>
         )}
         <ScrollArea className="grow">
-          <div className="cc-uis-layout-body col g14">
+          <div className="ly-body col g14">
             {error && <div className="cc-uis-fail">{error}</div>}
             {comparison ? (
               <UiLayout view={comparison} />
             ) : (
               <>
-                <div className="row g8 cc-uis-layout-wrap">
+                <div className="row g8 ly-wrap">
                   {keys.length > 0 && (
                     <Seg
                       size="xs"
@@ -455,17 +514,27 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
             )}
           </div>
         </ScrollArea>
-        <div className="row cc-uis-layout-head g8 f12">
+        <div className="row ly-head g8 f12">
           <button
             className="cc-uis-link"
             style={{ color: check.ok ? 'var(--ink-green)' : 'var(--ink-red)' }}
             onClick={() => fix(false)}
           >
-            {check.ok ? t('ly.passed') : t('ly.blocked', { n: problems.length })}
+            {check.ok ? (
+              <span className="row g6">
+                <span className="cc-btn-pri ly-ok">
+                  <CheckIcon width={14} height={14} />
+                </span>
+                {t('ly.passed')}
+              </span>
+            ) : (
+              t('ly.blocked', { n: problems.length })
+            )}
           </button>
           <span className="grow t3">
             {t('ly.size', {
-              n: Object.keys(e).length,
+              tabs: keys.length,
+              cards: Object.values(e).filter((x) => x.type === 'card').length,
               size: (new TextEncoder().encode(JSON.stringify(spec)).length / 1024).toFixed(1),
             })}
           </span>
@@ -473,11 +542,11 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
             t('ly.shared', { name: members.find((x) => x.user_id === as)?.display_name ?? '' })}
         </div>
       </main>
-      <aside className="glass panel col cc-uis-layout-props">
+      <aside className="glass panel col ly-props">
         <ScrollArea className="grow">
-          <div className="col g10 cc-uis-layout-stack">
+          <div className="col g10 ly-stack">
             {!check.ok && !editing ? (
-              <div className="cc-card col g10 cc-uis-layout-stack">
+              <div className="cc-card col g10 ly-stack">
                 <b>{t('ly.problems')}</b>
                 {problems.map((x, i) => (
                   <div key={i} className="col g6">
@@ -496,7 +565,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
               </div>
             ) : (
               <>
-                <div className="cc-card col g8 cc-uis-layout-stack">
+                <div className="cc-card col g8 ly-stack">
                   <div className="row g6">
                     {before && (
                       <button className="cc-uis-link" onClick={() => select(before)}>
@@ -508,6 +577,8 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                   <Properties
                     key={selected}
                     el={target}
+                    index={index}
+                    set={chooseCell}
                     side={slot === 'ticket_side'}
                     catalog={catalog}
                     change={(props) =>
@@ -519,22 +590,27 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                   />
                 </div>
                 {['why', 'action_hint'].map((k, i) => (
-                  <div className="cc-card col g8 cc-uis-layout-stack" key={k}>
+                  <div className="cc-card col g8 ly-stack" key={k}>
                     <b className="f13">{t('ly.' + k)}</b>
                     <span className="f13 t2">{t(i ? 'ly.action_note' : 'ly.why_note')}</span>
                   </div>
                 ))}
                 {before && (
                   <button
-                    className="cc-btn cc-btn-sm cc-btn-red"
+                    className="cc-uis-link ly-delete"
                     onClick={() =>
                       edit((s) => {
+                        if (canRemoveCell) {
+                          s.elements[selected]!.props.items = cells.filter((_, i) => i !== index);
+                          chooseCell(0);
+                          return selected;
+                        }
                         dropPart(s, selected);
                         return before;
                       })
                     }
                   >
-                    × {t('ly.remove')}
+                    × {t(canRemoveCell ? 'ly.remove_cell' : 'ly.remove')}
                   </button>
                 )}
               </>

@@ -83,7 +83,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
   return (
     <>
       <main className="glass panel col grow wb-main">
-        <div className="row g10 cc-uis-layout-head">
+        <div className="row g10 ly-head">
           <HistoryIcon width={22} height={22} />
           <div className="grow col g4">
             <b className="f18">
@@ -99,7 +99,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
           </button>
         </div>
         <ScrollArea className="grow">
-          <div className="cc-uis-layout-body col g12">
+          <div className="ly-body col g12">
             {error && <div className="cc-uis-fail">{error}</div>}
             {selected ? (
               <>
@@ -107,7 +107,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                   <b className="grow">{t('ly.selected', { n: selected })}</b>
                   <span className="t3 f12">{t('ly.history_preview')}</span>
                 </div>
-                <div className="cc-card cc-uis-layout-body">
+                <div className="cc-card ly-body">
                   <UiLayout
                     view={view}
                     onRetry={() => refresh((x) => x + 1)}
@@ -126,14 +126,13 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
         <ScrollArea className="grow">
           <div className="col g12">
             {!!current && (
-              <div className="cc-card col g8 cc-uis-layout-stack">
+              <div className="cc-card col g8 ly-stack">
                 <b className="t3 f12">{t('ly.versions')}</b>
                 {items.map((x) => (
                   <button
                     key={x.version_no}
                     className={
-                      'col g6 cc-uis-layout-item' +
-                      (x.version_no === selected ? ' cc-uis-pick' : '')
+                      'wb-row col g6 ly-item' + (x.version_no === selected ? ' is-on' : '')
                     }
                     onClick={() => {
                       fail('');
@@ -141,18 +140,18 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                     }}
                   >
                     <span className="row g6">
-                      <b className="f14">{t('ly.version', { n: x.version_no })}</b>
+                      <b className="wb-row-title f14">{t('ly.version', { n: x.version_no })}</b>
                       {x.is_current && (
-                        <span className="f12" style={{ color: 'var(--ink-green)' }}>
+                        <span className="wb-row-note f12" style={{ color: 'var(--ink-green)' }}>
                           {t('ly.current')}
                         </span>
                       )}
                       <span className="grow" />
-                      <span className="t3 f12">
+                      <span className="wb-row-time t3 f12">
                         {x.created_by} · {dayTime(x.created_at)}
                       </span>
                     </span>
-                    <span className="t2 f13">
+                    <span className="wb-row-note t2 f13">
                       {[
                         x.reverted_from ? t('ly.reverted', { n: x.reverted_from }) : x.note,
                         x.origin === 'ai_draft' ? t('ly.ai_draft') : '',
@@ -181,7 +180,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               </div>
             )}
             {current && current !== selected && source && now ? (
-              <div className="cc-card col g10 cc-uis-layout-stack cc-uis-pick">
+              <div className="cc-card col g10 ly-stack">
                 <b>{t('ly.compare', { n: selected })}</b>
                 <div>
                   {JSON.stringify(source) === JSON.stringify(now)
@@ -201,7 +200,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               </div>
             ) : null}
             {removed.length > 0 && (
-              <div className="cc-card col g8 cc-uis-layout-stack">
+              <div className="cc-card col g8 ly-stack">
                 <b className="t3 f12">{t('ly.deleted')}</b>
                 {removed.map((r) => (
                   <div key={r.id} className="row g6">
