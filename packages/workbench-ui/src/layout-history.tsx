@@ -72,6 +72,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
     fail('');
     try {
       await fn();
+      select(0);
       refresh((x) => x + 1);
     } catch (e) {
       fail(errText(e));
@@ -82,7 +83,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
   return (
     <>
       <main className="glass panel col grow wb-main">
-        <div className="row g10 ly-head">
+        <div className="row g10 cc-uis-layout-head">
           <HistoryIcon width={22} height={22} />
           <div className="grow col g4">
             <b className="f18">
@@ -98,7 +99,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
           </button>
         </div>
         <ScrollArea className="grow">
-          <div className="ly-body col g12">
+          <div className="cc-uis-layout-body col g12">
             {error && <div className="cc-uis-fail">{error}</div>}
             {selected ? (
               <>
@@ -106,7 +107,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                   <b className="grow">{t('ly.selected', { n: selected })}</b>
                   <span className="t3 f12">{t('ly.history_preview')}</span>
                 </div>
-                <div className="cc-card ly-body">
+                <div className="cc-card cc-uis-layout-body">
                   <UiLayout
                     view={view}
                     onRetry={() => refresh((x) => x + 1)}
@@ -125,12 +126,15 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
         <ScrollArea className="grow">
           <div className="col g12">
             {!!current && (
-              <div className="cc-card col g8 ly-stack">
+              <div className="cc-card col g8 cc-uis-layout-stack">
                 <b className="t3 f12">{t('ly.versions')}</b>
                 {items.map((x) => (
                   <button
                     key={x.version_no}
-                    className={'col g6 ly-item' + (x.version_no === selected ? ' cc-uis-pick' : '')}
+                    className={
+                      'col g6 cc-uis-layout-item' +
+                      (x.version_no === selected ? ' cc-uis-pick' : '')
+                    }
                     onClick={() => {
                       fail('');
                       select(x.version_no);
@@ -177,7 +181,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               </div>
             )}
             {current && current !== selected && source && now ? (
-              <div className="cc-card col g10 ly-stack cc-uis-pick">
+              <div className="cc-card col g10 cc-uis-layout-stack cc-uis-pick">
                 <b>{t('ly.compare', { n: selected })}</b>
                 <div>
                   {JSON.stringify(source) === JSON.stringify(now)
@@ -197,7 +201,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               </div>
             ) : null}
             {removed.length > 0 && (
-              <div className="cc-card col g8 ly-stack">
+              <div className="cc-card col g8 cc-uis-layout-stack">
                 <b className="t3 f12">{t('ly.deleted')}</b>
                 {removed.map((r) => (
                   <div key={r.id} className="row g6">

@@ -1430,7 +1430,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {first || routine || onMemory || onFeed ? null : (
+      {routine || onMemory || onFeed ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'main' ? p.team : null}
           {head.kind === 'task' ? (
