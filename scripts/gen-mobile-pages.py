@@ -1938,7 +1938,7 @@ def msec(title, *blocks, note=""):
 
 
 def _mly_tabs():
-    return '<div class="cc-m-seg" style="margin-top:10px"><span class="on">本周</span><span>发布</span><span>我负责的模块</span></div>'
+    return '<div class="cc-m-seg" style="margin-top:10px"><span class="on">本周</span><span>发布</span><span>我的单</span></div>'
 
 
 def _top_list(top, bottom, body):
@@ -1949,19 +1949,19 @@ def _top_list(top, bottom, body):
 def m_ly_board():
     inner = f'''{nav("工单", "团队看板")}
 <div class="pad" style="padding-top:2px">
-  <div class="f12 t3">审批中心团队搭的 · 第 4 版 · 按你能看的单现查</div>
+  <div class="f12 t3">团队搭的 · 第 4 版 · 按你能看的单现查</div>
   {_mly_tabs()}
 </div>
 {_top_list(184, 34, f"""
-  {msec("", mu_stats((12, "本周进的"), (3, "没认领", "orange"), (2, "要协助", "red"), (8, "修好", "green")))}
-  {msec("没认领的单", mu_list([("TK-20869 分组切换后列表空白", "审批中心 · 2 小时前"), ("TK-20873 导出文件名乱码", "考勤 · 5 小时前"), ("TK-20874 目标进度不更新", "绩效 · 昨天")], btn="认领", flat=True))}
-  {msec("按模块", mu_table(["模块", "进的", "修好", "打回"], [["审批中心", 4, 3, 1], ["考勤", 5, 2, 0], ["绩效", 3, 1, 0]], flat=True))}""")}'''
+  {msec("", mu_stats((12, "本周进的"), (4, "等审核", "blue"), (3, "要协助", "red"), (8, "修好", "green")))}
+  {msec("需要协助的单", mu_list([("TK-20833 导出按钮点了没反应", "审批中心 · 两轮没过检查"), ("TK-20873 导出文件名乱码", "考勤 · 复现不出来"), ("TK-20874 目标进度不更新", "绩效 · 缺测试账号")], btn="看卡在哪", flat=True))}
+  {msec("按项目", mu_table(["项目", "进的", "修好", "打回"], [["审批中心", 4, 3, 1], ["考勤", 5, 2, 0], ["绩效", 3, 1, 0]], flat=True))}""")}'''
     return phone(inner)
 
 
 def m_ly_ticket():
-    blk = msec("同一模块最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
-               mu_list([("TK-20869 分组切换后列表空白", "没认领"), ("TK-20855 进度条切换周期不刷新", "第 1 轮 · 等你审核")], flat=True),
+    blk = msec("同一项目最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
+               mu_list([("TK-20869 分组切换后列表空白", "修复中 · 第 2 轮"), ("TK-20855 进度条切换周期不刷新", "第 1 轮 · 等你审核")], flat=True),
                note=f'<span class="row" style="gap:2px">团队区块{I("chevd",12)}</span>')
     inner = f'''{nav("工单", "TK-20840")}
 {thead("考勤：导出月报后部门名显示乱码", '<span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">AI 修复中 · 第 1 轮</span>', 0)}
@@ -1977,16 +1977,16 @@ def m_ly_ticket():
 def m_ly_empty():
     inner = f'''{nav("工单", "团队看板", "")}
 <div class="pad">
-  {_ebox(f'<span class="ii" style="width:60px;height:60px;border-radius:18px;{_LY_IC};display:flex;align-items:center;justify-content:center;color:#fff">{I("layers",28,2)}</span>', "团队看板还没搭", "放团队都要看的数和单，比如没认领的单、<br>各模块这周修了多少")}
+  {_ebox(f'<span class="ii" style="width:60px;height:60px;border-radius:18px;{_LY_IC};display:flex;align-items:center;justify-content:center;color:#fff">{I("layers",28,2)}</span>', "团队看板还没搭", "放团队都要看的数和单，比如需要协助的单、<br>各项目这周修了多少")}
   <div class="row g8" style="margin-top:22px"><span class="chip" style="flex:1;height:44px;justify-content:center;{_PRI}">{I("spark",14)}跟 AI 同事说要放什么</span></div>
-  <div class="f12 t3" style="text-align:center;margin-top:12px;line-height:1.6">要自己拖零件搭，请到电脑上<br>只有能「搭界面」的人看得到这一页</div>
+  <div class="f12 t3" style="text-align:center;margin-top:12px;line-height:1.6">要自己拖零件搭，请到电脑上<br>只有能搭团队界面的人看得到这一页</div>
 </div>'''
     return phone(inner)
 
 
 def _mly_preview(save=True):
-    inner = msec("同一模块最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
-                 mu_list([("TK-20869 分组切换后列表空白", "没认领")], flat=True))
+    inner = msec("同一项目最近 30 天", mu_stats((9, "进的单"), (6, "修好", "green"), (1, "打回", "orange")),
+                 mu_list([("TK-20869 分组切换后列表空白", "修复中 · 第 2 轮")], flat=True))
     foot = (f'<div class="f12 t3" style="margin-top:10px;line-height:1.5">数从「查工单」来，每个人只看得到自己能看的单 · 检查通过</div>'
             + (_mbtns(("在电脑上改", _SEC), ("保存", _PRI)) if save else ""))
     return (f'<div class="dcard" style="margin:0;padding:12px 14px">'
@@ -2003,7 +2003,7 @@ _MLY_HEAD = f'''<div class="pad">
 def m_ly_draft():
     inner = f'''{_MLY_HEAD}
 {_feed(112, 104, f"""
-  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">工单详情里加一块：同一模块最近 30 天的单</span><span class="f11 t3">14:34</span></div>
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">工单详情里加一块：同一项目最近 30 天的单</span><span class="f11 t3">14:34</span></div>
   {_ailine("AI 同事 · 起草好了，还没生效")}
   {_mly_preview()}""")}
 {_aicmp("跟 AI 同事说：查单、改代码…")}'''
@@ -2026,8 +2026,8 @@ def m_ly_confirm():
 
 def m_ly_history():
     vers = [("第 4 版", "现在用的", "林某 · 12-17", "加了「发布」标签页 · AI 同事起草", False),
-            ("第 3 版", "", "王芳 · 12-12", "没认领的单加了「认领」按钮", True),
-            ("第 2 版", "", "林某 · 12-10", "加了「按模块」表格", False),
+            ("第 3 版", "", "王芳 · 12-12", "需要协助的单加了「看卡在哪」按钮", True),
+            ("第 2 版", "", "林某 · 12-10", "加了「按项目」表格", False),
             ("第 1 版", "", "林某 · 12-08", "第一次搭 · AI 同事起草", False)]
     tag = lambda t: f'<span class="tg" style="color:var(--ink-green);background:color-mix(in srgb,var(--green) 14%,transparent)">{t}</span>' if t else ""
     rows = "".join(
@@ -2050,6 +2050,39 @@ def m_ly_history():
 
 
 
+def m_ly_states():
+    fail = msec("需要协助的单", f'<div class="row g8 f13 t2" style="min-height:48px"><span style="color:var(--ink-orange);display:inline-flex;flex:none">{I("alert",16,2.2)}</span><span class="grow">这张卡的数没查出来</span><span class="chip" style="background:var(--fill)">重试</span></div>')
+    old = msec("值班表", '<div class="f13 t3" style="min-height:40px;display:flex;align-items:center">这一块要更新 App 才能看</div>')
+    load = msec("按项目", '<div class="col g8"><span class="cc-skeleton" style="height:14px;width:100%"></span><span class="cc-skeleton" style="height:14px;width:80%"></span></div>')
+    empty = msec("这周打回的单", '<div class="f13 t3" style="min-height:40px;display:flex;align-items:center;justify-content:center">这周没有打回的单</div>')
+    inner = f'''{nav("工单", "团队看板")}
+<div class="pad" style="padding-top:2px">
+  <div class="f12 t3">团队搭的 · 第 4 版 · 按你能看的单现查</div>
+  {_mly_tabs()}
+</div>
+{_top_list(184, 34, f"""
+  {msec("", mu_stats((12, "本周进的"), (4, "等审核", "blue"), (3, "要协助", "red"), (8, "修好", "green")))}
+  {fail}
+  {old}
+  {empty}
+  {load}""")}'''
+    return phone(inner)
+
+
+def m_ly_noperm():
+    card = _mly_preview(save=False)
+    tail = (f'<div class="row g8" style="margin-top:-2px;padding:0 4px"><span class="f12 t3 grow">要有「搭团队界面」权限才能保存</span>'
+            f'<span class="chip" style="{_PRI};opacity:.4">保存</span></div>')
+    inner = f'''{_MLY_HEAD}
+{_feed(112, 104, f"""
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">工单详情里加一块：同一项目最近 30 天的单</span><span class="f11 t3">14:34</span></div>
+  {_ailine("AI 同事 · 起草好了，你可以先看看")}
+  {card}
+  {tail}""")}
+{_aicmp("跟 AI 同事说：查单、改代码…")}'''
+    return phone(inner)
+
+
 BOARDS = {
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
@@ -2059,8 +2092,9 @@ BOARDS = {
     "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
     "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
     "ai-feed": ("移动端 · AI 同事 · 动态", [(m_feed, "动态", "「话题和任务」最上面进来；主动检查发现和定时结果都在这里"), (m_feed_settings, "主动检查设置", "默认关闭 · 查什么、多久一次、免打扰时段不推送结束后汇总一条")]),
-    "ly-blocks": ("移动端 · 可搭界面 · 区块", [(m_ly_board, "团队看板", "工单列表最上面一行进来；电脑上两栏，手机上从上往下排"), (m_ly_ticket, "工单里的团队区块", "放在对话最上面，点标题能收起"), (m_ly_empty, "还没搭的时候", "只有能「搭界面」的人看得到；手机上让 AI 同事起草，拖零件到电脑上")]),
-    "ly-draft": ("移动端 · 可搭界面 · AI 起草与历史版本", [(m_ly_draft, "AI 同事起草", "说要放什么，对话里出预览；还没生效"), (m_ly_confirm, "点「保存」", "要有「搭界面」权限，确认后所有人看到"), (m_ly_history, "历史版本", "选一版退回，退回也存成新的一版；删掉的区块能恢复")]),
+    "ly-blocks": ("移动端 · 可搭界面 · 区块", [(m_ly_board, "团队看板", "工单列表最上面一行进来；电脑上两栏，手机上从上往下排"), (m_ly_ticket, "工单里的团队区块", "放在对话最上面，点标题能收起"), (m_ly_empty, "还没搭的时候", "只有能搭团队界面的人看得到；手机上让 AI 同事起草，拖零件到电脑上")]),
+    "ly-states": ("移动端 · 可搭界面 · 卡片的几种样子", [(m_ly_states, "卡片没出数的时候", "一张卡出错、认不得、没数据或正在查，别的卡照常"), (m_ly_noperm, "没权限的人请 AI 起草", "能看预览，保存是灰的")]),
+    "ly-draft": ("移动端 · 可搭界面 · AI 起草与历史版本", [(m_ly_draft, "AI 同事起草", "说要放什么，对话里出预览；还没生效"), (m_ly_confirm, "点「保存」", "要有「搭团队界面」权限，确认后所有人看到"), (m_ly_history, "历史版本", "选一版退回，退回也存成新的一版；删掉的区块能恢复")]),
     "ai-computer": ("移动端 · AI 同事 · 电脑与看画面", [(m_pc_sheet, "点「电脑休眠中」", "我的电脑和任务用的电脑都在这里"), (m_pc_view, "看画面 · 只能看", "接手要到电脑上，可以让电脑上提醒你"), (m_pc_queue, "电脑排队中", "同时开着的电脑满了，空出来自动开始")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
