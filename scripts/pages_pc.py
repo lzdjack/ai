@@ -1471,6 +1471,7 @@ def p_settings(removed=False, keep_on=False):
     ])
     g3 = "".join([
         item("ok", "工单来源", "管理员", 'Jira OKR「AI修复」→ 测试环境；Tita「AI干活」→ 正式环境（连接器可配）', done("2 分钟前收单")),
+        item("ok", "没负责人的单", "项目管理员", '收进来没有修复人的单先排队，等人认领或采纳团队同事的建议再开修（也可以先交给一个人）', done("排队等认领"), req=False, tag="可选"),
         item("ok", "工作流与 Skills", "项目管理员", '标准前端 6 节点（可定制 · 节级挂载 Skills 3 个）', done("3 个已启用")),
         item("wn", "发布配置", "项目管理员", '还没填 craft build / release 发布命令。不影响 Bot 修代码，但修完不能一键发测试', todo("去配置", False), req=False),
         item("ok", "截图和录像保留", "项目管理员", ('工单结束 90 天后自动删除截图、录像和浏览器回放' if keep_on else 'Bot 留下的截图、录像和浏览器回放一直保留，不自动删除'), done("保留 90 天" if keep_on else "不自动删除"), req=False, tag="可选"),
@@ -2812,7 +2813,7 @@ def p_confirm():
 # ---------- 收单 · 缺修复人（06 §4.4）：工单页 + 补修复人弹窗 ----------
 def _nofixer_main():
     head = ticket_head("对话", title="目标对齐后父目标不更新", tid="OKR-3320", src="JIRA",
-                       meta='OKR-3320 · <span style="color:var(--ink-orange)">P2</span> · OKR · 修复人 <span style="color:var(--ink-red);font-weight:700">待指定</span> · 测试人 王某 · 执行 Bot-02',
+                       meta='OKR-3320 · <span style="color:var(--ink-orange)">P2</span> · OKR · 修复人 <span style="color:var(--ink-red);font-weight:700">待指定</span> · 测试人 王某',
                        pill=("p-red", "需要处理 · 缺修复人")).replace("代码改动 <b>3</b>", "代码改动").replace("证据 <b>4</b>", "证据")
     XS = 'class="cc-btn cc-btn-sm'
     return f'''<main class="glass pn grow" style="min-width:0">
@@ -2826,11 +2827,11 @@ def _nofixer_main():
   <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
     <div class="card grow" style="padding:16px 18px;border-radius:20px;box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 40%,transparent),0 14px 30px -18px rgba(255,59,48,.45)">
       <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-danger-bg)">{I("users",14,2.2)}</span><span class="f15 w7 grow">这张单还没有修复人</span><span class="f12 t3">管理员和项目负责人都能处理</span></div>
-      <div class="f13 t2" style="margin-top:8px;line-height:1.65">Jira 经办人 <b style="color:var(--text)">周伟</b>（<span class="mono">zw01</span>）在云匠里还没关联成员，接单通知暂时没人收到。Bot 先照常修，审核要等修复人补上。</div>
+      <div class="f13 t2" style="margin-top:8px;line-height:1.65">Jira 经办人 <b style="color:var(--text)">周伟</b>（<span class="mono">zw01</span>）在云匠里还没关联成员，没人能接这张单。补上修复人以后，Bot 以他的身份开修（项目可以设成先交给一个人）。</div>
       <div class="row g8" style="margin-top:14px"><button {XS} cc-btn-pri">{I("link",13)}关联到成员</button><button {XS} cc-btn-glass">只这张单指定</button><span class="grow"></span><button {XS} cc-btn-ghost" style="color:var(--ink-red)">退回，不修了</button></div>
     </div></div>
   <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
-    <div class="card row g12 grow" style="padding:11px 14px;min-width:0"><span class="f14 w7">第 1 轮</span><span class="f12 t2 grow ell">Bot-02 复现中 · 用测试环境 OKR 管理员账号</span><span class="pill p-teal" style="height:22px">修复中</span></div></div>
+    <div class="card row g12 grow" style="padding:11px 14px;min-width:0"><span class="f14 w7">第 1 轮</span><span class="f12 t2 grow ell">还没开修 · 排队等修复人</span><span class="pill p-orange" style="height:22px">等修复人</span></div></div>
 </div>
 {composer("OKR-3320")}
 </main>'''
@@ -2844,8 +2845,8 @@ def _nofixer_right():
   <div class="kv2"><span class="t2">测试人</span><span class="f12">王某（提单人）</span></div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">经过</div>
   <div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">从 Jira 收单</div><div class="f12 t3">14:58 · OKR「AI修复」</div></div></div>
-  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">第 1 轮开始 · Bot-02</div><div class="f12 t3">14:58</div></div></div>
-  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--red)"></span></div><div><div class="f13 w6" style="color:var(--ink-red)">等补上修复人</div><div class="f12 t3">补上后通知他接单</div></div></div></div>''',
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">第 1 轮排队</div><div class="f12 t3">14:58 · 没有修复人，先不开修</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--red)"></span></div><div><div class="f13 w6" style="color:var(--ink-red)">等补上修复人</div><div class="f12 t3">补上后通知他，以他的身份开修</div></div></div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">以后怎么少遇到</div>
   <div class="f12 t2" style="line-height:1.65">在「成员与身份」给每个人填上 Jira、Tita 身份，收单时就能直接找到人。</div></div>''')
 

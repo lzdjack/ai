@@ -50,6 +50,8 @@ GENERATORS = [
     ("gen-mobile-evidence-verify-states.py",),
     ("gen-soft-gate.py",),
     ("gen-mobile-soft-gate.py",),
+    ("gen-team-triage.py",),        # 依赖 shell_pc、pages_pc（AC9 团队同事分诊）
+    ("gen-mobile-team-triage.py",),
     ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
@@ -172,6 +174,13 @@ RENDERS = [
     ("v5/m-soft-gate.html", "", "pages/移动端-审核通过-检查没过", 940, 1000),
     ("v5/m-evidence-verify-states.html", "", "pages/移动端-证据-没在页面上验过", 1880, 1000),
     ("v5/pc-soft-gate.html", "", "pages/PC-审核通过-检查没过", 1440, 800),
+    ("v5/pc-triage.html", "", "pages/PC-工单-团队同事分诊卡"),
+    ("v5/pc-triage-states.html", "", "pages/PC-工单-分诊卡-各种状态", 1440, 1760),
+    ("v5/pc-info-request.html", "", "pages/PC-工单-补充信息请求", 1440, 900),
+    ("v5/pc-aiset-team.html", "", "pages/PC-设置-全局AI-团队同事"),
+    ("v5/pc-aiset-team-rules.html", "", "pages/PC-设置-全局AI-团队同事-缺信息与分诊规则"),
+    ("v5/m-triage.html", "", "pages/移动端-工单-团队同事分诊卡", 1880, 1000),
+    ("v5/m-team-agent.html", "", "pages/移动端-设置-团队同事", 1440, 1000),
     ("v5/pc-recalled.html", "", "pages/PC-工单-原单已撤回"),
     ("v5/pc-myacct-pwd.html", "", "pages/PC-设置-我的账号-改密码"),
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),

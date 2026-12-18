@@ -640,3 +640,31 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
 .cc-uis-load{display:flex;flex-direction:column;gap:8px}
 .cc-uis-load>.cc-skeleton{height:14px}
 .cc-uis-bad{outline:2px solid color-mix(in srgb,var(--red) 60%,transparent);outline-offset:3px;border-radius:var(--r-lg)}
+
+/* ---------- 12.2 suggestion 场合（AC9 分诊卡，06 §16.18、§16.19）：field 一行一条建议、missing 缺的信息 ---------- */
+.cc-uis-ic.is-team{background:linear-gradient(160deg,#5AD4C8,#1A9C9F);color:#fff}
+.cc-uis-fields{display:flex;flex-direction:column;border-radius:var(--r-lg);background:var(--fill);padding:2px 12px}
+.cc-uis-field{display:grid;grid-template-columns:52px minmax(0,150px) minmax(0,1fr) auto;align-items:center;gap:12px;min-height:44px;padding:6px 0;font-size:var(--fs-md)}
+.cc-uis-field+.cc-uis-field{border-top:1px solid var(--hair)}
+.cc-uis-fk{font-size:var(--fs-sm);font-weight:600;color:var(--text-3);white-space:nowrap}
+.cc-uis-fv{display:flex;align-items:center;gap:6px;min-width:0;font-weight:600;white-space:nowrap}
+.cc-uis-fv>b{overflow:hidden;text-overflow:ellipsis}
+.cc-uis-was{font-weight:500;color:var(--text-3)}
+.cc-uis-why{font-size:var(--fs-sm);color:var(--text-2);line-height:1.5;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cc-uis-why q{quotes:"「" "」";color:var(--text-3)}
+.cc-uis-fa{display:flex;align-items:center;gap:6px;justify-content:flex-end;white-space:nowrap}
+.cc-uis-done{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-sm);color:var(--text-3);white-space:nowrap}
+.cc-uis-done.is-ok{color:var(--ink-green)}
+.cc-uis-low{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--r-xs);font-size:var(--fs-xs);font-weight:600;color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 13%,transparent)}
+.cc-uis-miss{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--r-lg);background:color-mix(in srgb,var(--orange) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--orange) 26%,transparent)}
+.cc-uis-chips{display:flex;gap:6px;flex-wrap:wrap}
+.cc-uis-foot{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--text-3);min-width:0}
+
+/* ---------- 12.3 form 场合（AC9 补充信息请求）：input、select、checkbox 用 .cc-input / .cc-select / .cc-checkbox，这里只排版 ---------- */
+.cc-uis-form{display:flex;flex-direction:column;gap:12px}
+.cc-uis-q1{display:flex;flex-direction:column;gap:6px}
+.cc-uis-ql{font-size:var(--fs-md);font-weight:600;color:var(--text)}
+.cc-uis-qh{font-size:var(--fs-sm);color:var(--text-3)}
+/* 团队同事的头像（工单对话里分诊卡左边、设置页、通知）：和 Bot 的紫色头像分开 */
+.cc-avatar-team{width:30px;height:30px;border-radius:9px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(160deg,#5AD4C8,#1A9C9F)}
+.cc-avatar-team.is-lg{width:44px;height:44px;border-radius:13px}
