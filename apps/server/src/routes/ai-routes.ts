@@ -8,6 +8,10 @@ import {
   AiConstraint,
   AiConstraintList,
   AiConstraintQuery,
+  AiFeedItem,
+  AiFeedList,
+  AiFeedQuery,
+  AiProactiveConfig,
   AiRoutine,
   AiRoutineDetail,
   AiMemory,
@@ -16,7 +20,9 @@ import {
   UpdateAiMemoryRequest,
   AiRoutineList,
   AiRoutineResultList,
+  UpdateAiProactiveConfigRequest,
   UpdateAiRoutineRequest,
+  RunAiProactiveResponse,
   CreateAiConstraintRequest,
   UpdateAiConstraintRequest,
   AiReceipt,
@@ -66,6 +72,19 @@ import {
   listMemories,
   updateMemory,
 } from '../service/ai-memory-service.ts';
+import {
+  dismissFeedItem,
+  listFeed,
+  markAllFeedRead,
+  markFeedRead,
+} from '../service/ai-feed-service.ts';
+import {
+  DEFAULT_PROACTIVE_SETTINGS,
+  readProactiveConfig,
+  runProactiveNow,
+  updateProactiveConfig,
+  type ProactiveSettings,
+} from '../service/ai-proactive-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 
@@ -77,7 +96,13 @@ const Cursor = Type.Object({ cursor: Type.Optional(Type.String()) });
 /** 「今天」从哪一刻算：客户端按本地时间给零点 */
 const Since = Type.Object({ since: Type.Optional(Type.String({ format: 'date-time' })) });
 
-export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker: AiWaker) {
+export function aiRoutes(
+  app: FastifyInstance,
+  db: Db,
+  a: AccountSettings,
+  waker: AiWaker,
+  proactive: ProactiveSettings = DEFAULT_PROACTIVE_SETTINGS,
+) {
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -289,5 +314,47 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
       await seenRoutine(db, who(req), (req.params as Static<typeof One>).id);
       return { ok: true };
     },
+  );
+  // 「动态」收件箱与主动检查（§16.2 D13，AC7d）：按本人隔离，默认关
+  app.get(
+    `${B}/feed`,
+    { schema: { params: Ws, querystring: AiFeedQuery, response: { 200: AiFeedList } } },
+    async (req) => listFeed(db, who(req), req.query as Static<typeof AiFeedQuery>, proactive),
+  );
+  app.post(`${B}/feed/read-all`, { schema: { params: Ws, response: { 200: Ok } } }, async (req) => {
+    await markAllFeedRead(db, who(req));
+    return { ok: true };
+  });
+  app.post(
+    `${B}/feed/:id/read`,
+    { schema: { params: One, response: { 200: AiFeedItem } } },
+    async (req) => markFeedRead(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.post(
+    `${B}/feed/:id/dismiss`,
+    { schema: { params: One, response: { 200: AiFeedItem } } },
+    async (req) => dismissFeedItem(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.get(
+    `${B}/proactive`,
+    { schema: { params: Ws, response: { 200: AiProactiveConfig } } },
+    async (req) => readProactiveConfig(db, who(req), proactive),
+  );
+  app.patch(
+    `${B}/proactive`,
+    {
+      schema: {
+        params: Ws,
+        body: UpdateAiProactiveConfigRequest,
+        response: { 200: AiProactiveConfig },
+      },
+    },
+    async (req) =>
+      updateProactiveConfig(db, who(req), req.body as UpdateAiProactiveConfigRequest, proactive),
+  );
+  app.post(
+    `${B}/proactive/run`,
+    { schema: { params: Ws, response: { 200: RunAiProactiveResponse } } },
+    async (req) => runProactiveNow(db, who(req), proactive),
   );
 }

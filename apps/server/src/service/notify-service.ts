@@ -176,8 +176,6 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
     n.alwaysPush || spec?.locked || !kindKey
       ? true
       : (p.kinds[kindKey]?.desktop ?? spec?.desktop ?? n.plugin?.desktop ?? true);
-  const quiet = push && !n.alwaysPush && severity !== 'critical' ? quietUntil(p, now) : null;
-  if (quiet) push = false;
   // the phone's own switch (「什么事推送到这台手机」), held back by the same quiet hours; 「发到 PC」 is for
   // the person's computer only
   let mobile =
@@ -186,7 +184,12 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
       : n.alwaysPush || spec?.locked || !kindKey
         ? true
         : (p.kinds[kindKey]?.mobile ?? spec?.mobile ?? n.plugin?.mobile ?? true);
-  if (mobile && !n.alwaysPush && severity !== 'critical' && quietUntil(p, now)) mobile = false;
+  const quiet =
+    (push || mobile) && !n.alwaysPush && severity !== 'critical' ? quietUntil(p, now) : null;
+  if (quiet) {
+    push = false;
+    mobile = false;
+  }
   // a burst: same kind, same thing, same window (bucket in the key, 06 §3.7); a critical notice
   // never hides in a burst of ordinary ones
   const bucket = Math.floor(now.getTime() / 1000 / p.burstWindowSec);

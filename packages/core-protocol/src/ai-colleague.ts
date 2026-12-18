@@ -271,6 +271,7 @@ export const USER_CHANGE_KINDS = [
   'card_count',
   'task_updated',
   'routine_updated',
+  'feed_updated',
 ] as const;
 
 export const AI_SCHEDULE_STATUSES = ['active', 'paused'] as const;
@@ -303,3 +304,28 @@ export const AI_CONSTRAINT_SCOPES = ['session', 'user'] as const;
 export const AI_MEMORY_SCOPES = ['user', 'space'] as const;
 export const AI_MEMORY_STATUSES = ['active', 'pending_confirm', 'deleted'] as const;
 export const AI_COMMITMENT_KINDS = ['watch', 'timer'] as const;
+
+/** 动态收件箱条目种类（AC7d，06 §16.2 D13）：主动检查发现、定时跑完的结果 */
+export const AI_FEED_KINDS = ['proactive', 'routine'] as const;
+export type AiFeedKind = (typeof AI_FEED_KINDS)[number];
+export const AI_FEED_TONES = ['normal', 'blue', 'orange', 'red', 'green'] as const;
+export type AiFeedTone = (typeof AI_FEED_TONES)[number];
+/** 主动检查项（AC7d）：前 3 项默认勾选；ops_health 仅对具备执行器或连接器管理权限的成员显示和生效 */
+export const AI_PROACTIVE_CHECKS = [
+  'stale_reviews',
+  'stuck_tasks',
+  'pending_releases',
+  'ops_health',
+] as const;
+export type AiProactiveCheck = (typeof AI_PROACTIVE_CHECKS)[number];
+export const AI_PROACTIVE_DEFAULT_CHECKS: readonly AiProactiveCheck[] = [
+  'stale_reviews',
+  'stuck_tasks',
+  'pending_releases',
+];
+export const AI_PROACTIVE_INTERVALS = ['1h', '2h', '4h', 'daily'] as const;
+export type AiProactiveInterval = (typeof AI_PROACTIVE_INTERVALS)[number];
+export const AI_PROACTIVE_STALE_HOURS = [4, 12, 24, 48] as const;
+export type AiProactiveStaleHours = (typeof AI_PROACTIVE_STALE_HOURS)[number];
+export const AI_PROACTIVE_PAUSE_REASONS = ['unseen', 'owner_left'] as const;
+export type AiProactivePauseReason = (typeof AI_PROACTIVE_PAUSE_REASONS)[number];

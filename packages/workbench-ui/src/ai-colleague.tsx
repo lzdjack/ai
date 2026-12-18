@@ -16,6 +16,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
+  BellIcon,
   BookIcon,
   BranchIcon,
   CheckIcon,
@@ -88,6 +89,7 @@ import {
   useAiTask,
 } from './ai-task.tsx';
 import { TaskResultCard } from './ai-result.tsx';
+import { AiFeedMain, AiFeedRail, useAiFeed, type AiFeedBook } from './ai-feed.tsx';
 import {
   AiRoutineMain,
   AiRoutineRail,
@@ -129,6 +131,7 @@ function SessionRow(p: {
   lead: ReactNode;
   title: string;
   sub: string;
+  badge?: number;
   onClick: () => void;
 }) {
   return (
@@ -143,10 +146,25 @@ function SessionRow(p: {
         <span className="f13 w6 ell">{p.title}</span>
         <span className="f11 t3 ell aic-row-sub">{p.sub}</span>
       </span>
+      {p.badge ? <span className="aic-row-badge">{p.badge > 99 ? '99+' : p.badge}</span> : null}
     </button>
   );
 }
 
+function feedRowSub(book: AiFeedBook, t: Translate): string {
+  const checked = book.proactive?.last_checked_at
+    ? shortTime(book.proactive.last_checked_at, t)
+    : null;
+  if (book.unread > 0) {
+    return checked
+      ? t('aic.feed.sub_unread_checked', { n: book.unread, at: checked })
+      : t('aic.feed.sub_unread', { n: book.unread });
+  }
+  return checked ? t('aic.feed.sub_checked', { at: checked }) : t('aic.feed.sub_empty');
+}
+
+/** 左栏「动态」那一行：不是会话，选中它时中间换成动态收件箱 */
+export const FEED = 'feed';
 /** 左栏「记忆与规则」那一行：不是会话，选中它时中间换成记忆与规则页 */
 export const MEMORY = 'memory';
 
@@ -158,6 +176,8 @@ export function AiSessionsColumn(p: {
   workItemOf: (s: AiSessionSummary) => string | null;
   /** 定时（AC7a）：选中的是它的会话 */
   routines?: AiRoutine[];
+  /** 「动态」收件箱（AC7d）：主对话正下方；选中时 selected 是 FEED */
+  feed?: AiFeedBook;
   /** 记忆与规则（AC7c）：最下面一行的数字；选中时 selected 是 MEMORY */
   book?: AiMemoryBook;
   onSelect: (id: string) => void;
@@ -205,6 +225,20 @@ export function AiSessionsColumn(p: {
             title={t('aic.main')}
             sub={p.first ? '' : sessionSub(main, t, null)}
             onClick={() => p.onSelect(main.id)}
+          />
+        ) : null}
+        {p.feed ? (
+          <SessionRow
+            on={p.selected === FEED}
+            lead={
+              <span className="aic-ic">
+                <BellIcon width={14} height={14} />
+              </span>
+            }
+            title={t('aic.feed.title')}
+            sub={feedRowSub(p.feed, t)}
+            badge={p.feed.unread || undefined}
+            onClick={() => p.onSelect(FEED)}
           />
         ) : null}
         {p.first ? (
@@ -1074,6 +1108,10 @@ export function AiColleaguePage(p: {
   onBlocked?: () => void;
   /** 结果卡上「看工单 ›」这类站内地址：回到工单列表 */
   onTickets?: () => void;
+  /** 主动检查卡链接「去发布列表」 */
+  onReleases?: () => void;
+  /** 主动检查右栏与卡链接跳转设置子页（免打扰 / 执行器 / 来源采集） */
+  onOpenSettings?: (section: 'notify' | 'executors' | 'sources') => void;
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
 }) {
@@ -1088,20 +1126,27 @@ export function AiColleaguePage(p: {
   useEffect(() => {
     if (p.open) setPicked(p.open);
   }, [p.open]);
-  // 通知点进来带的是定时的编号：打开它的会话
+  // 通知点进来带的是定时的编号或 FEED：打开对应视图
   const onMemory = picked === MEMORY;
+  const onFeed = picked === FEED;
   const book = useAiMemoryBook(p.calls);
-  // 会话列表重读（刚答完一轮，AI 可能记了一条）时左栏的数字跟着重读
+  const feed = useAiFeed(p.calls);
+  // 会话列表重读（刚答完一轮，或收到 feed_updated / routine_updated）时同步重读
   const bookReload = book.reload;
+  const feedReload = feed.reload;
   useEffect(() => {
-    if (list.items) void bookReload().catch(() => {});
-  }, [list.items, bookReload]);
-  const id = onMemory
-    ? (main?.id ?? null)
-    : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
+    if (list.items) {
+      void bookReload().catch(() => {});
+      void feedReload().catch(() => {});
+    }
+  }, [list.items, bookReload, feedReload]);
+  const id =
+    onMemory || onFeed
+      ? (main?.id ?? null)
+      : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
   const model = useAiSession(p.calls, p.live, id, reload);
-  const routine = onMemory ? null : (rt.items.find((r) => r.session_id === id) ?? null);
-  /** 结果卡上点了什么：单号打开那张单，站内地址回工单列表，外面的地址用浏览器开；按钮由 press 发 */
+  const routine = onMemory || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
+  /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
   const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onRef: (ref) => {
       const at = ref.indexOf(':');
@@ -1114,6 +1159,10 @@ export function AiColleaguePage(p: {
     onLink: (href) => {
       if (/^https?:\/\//.test(href)) window.open(href, '_blank', 'noopener');
       else if (href.startsWith('/tickets')) p.onTickets?.();
+      else if (href.startsWith('/releases')) p.onReleases?.();
+      else if (href.startsWith('/settings/runners')) p.onOpenSettings?.('executors');
+      else if (href.startsWith('/settings/sources')) p.onOpenSettings?.('sources');
+      else if (href.startsWith('/settings/notify')) p.onOpenSettings?.('notify');
     },
     ...(press ? { onPress: (text, ref) => void press(text, ref).catch(() => {}) } : {}),
   });
@@ -1126,8 +1175,13 @@ export function AiColleaguePage(p: {
       (r) => live && setRoutineDetail(r),
       () => {},
     );
-    // 打开看了：没人看的次数清零
-    if (routine.unseen_runs) void p.calls.routineSeen(routine.id).then(rt.reload, () => {});
+    // 打开看了：没人看的次数清零，并刷新动态未读数
+    if (routine.unseen_runs) {
+      void p.calls
+        .routineSeen(routine.id)
+        .then(() => Promise.all([rt.reload(), feed.reload()]))
+        .catch(() => {});
+    }
     return () => {
       live = false;
     };
@@ -1229,18 +1283,41 @@ export function AiColleaguePage(p: {
     <>
       <AiSessionsColumn
         sessions={list.items}
-        selected={onMemory ? MEMORY : id}
+        selected={onFeed ? FEED : onMemory ? MEMORY : id}
         first={first}
         workItemOf={workItemOf}
         routines={rt.items}
+        feed={feed}
         book={book}
         onSelect={(x) => {
           setPicked(x);
           if (x === MEMORY) void book.reload().catch(() => {});
+          if (x === FEED) void feed.reload().catch(() => {});
         }}
         onNew={() => void newTopic()}
       />
-      {onMemory ? (
+      {onFeed ? (
+        <>
+          <AiFeedMain
+            book={feed}
+            calls={p.calls}
+            h={cards()}
+            onOpenRoutine={(scheduleId) => setPicked(scheduleId)}
+            onReadChanged={() => void rt.reload().catch(() => {})}
+          />
+          <aside className="glass panel col wb-rail aic-rail" style={{ padding: 0 }}>
+            <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+              <div className="col g12" style={{ padding: '16px 14px' }}>
+                <AiFeedRail
+                  book={feed}
+                  calls={p.calls}
+                  onOpenNotify={p.onOpenSettings ? () => p.onOpenSettings!('notify') : undefined}
+                />
+              </div>
+            </ScrollArea>
+          </aside>
+        </>
+      ) : onMemory ? (
         <>
           <AiMemoryMain book={book} calls={p.calls} />
           <aside className="glass panel col g12 wb-rail aic-rail">
@@ -1319,7 +1396,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {first || routine || onMemory ? null : (
+      {first || routine || onMemory || onFeed ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'task' ? (
             task ? (

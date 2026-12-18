@@ -33,6 +33,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import {
   AiColleaguePage,
+  FEED,
   useAboutTopic,
   type CodeLocation,
   FixerDialog,
@@ -802,6 +803,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         n.ref_id,
         noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
       );
+    } else if (n.ref_type === 'ai_feed') {
+      slots.closePage();
+      setAiOpen(FEED);
+      setDock('ai');
     } else if ((n.ref_type === 'ai_session' || n.ref_type === 'ai_routine') && n.ref_id) {
       slots.closePage();
       setAiOpen(n.ref_id);
@@ -987,6 +992,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           }}
           onBlocked={() => toSettings('ai', true)}
           onTickets={() => setDock('chat')}
+          onReleases={() => setDock('release')}
+          onOpenSettings={(section) => toSettings(section)}
         />
       </Shell>
     );

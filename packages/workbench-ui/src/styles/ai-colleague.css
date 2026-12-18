@@ -1715,3 +1715,146 @@
 .aic-mem-note {
   line-height: 1.6;
 }
+
+/* —— 「动态」收件箱与主动检查（AC7d，定稿图 PC-AI同事-动态） —— */
+.aic-row-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--btn-pri-bg);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.aic-row.is-on .aic-row-badge {
+  background: rgba(255, 255, 255, 0.24);
+}
+.aic-feed-bar {
+  padding: 12px 24px 4px;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.aic-feed-list {
+  padding: 8px 24px 36px;
+}
+.aic-feed-card {
+  width: auto;
+  max-width: 100%;
+  padding: 14px 16px;
+  gap: 0;
+}
+.aic-feed-card.is-unread {
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--stroke));
+}
+.aic-feed-card-hd {
+  margin-bottom: 10px;
+}
+.aic-feed-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex: none;
+}
+.aic-feed-when {
+  flex: none;
+  white-space: nowrap;
+}
+.aic-feed-card-ft {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid var(--hair);
+  flex-wrap: wrap;
+}
+.aic-feed-empty {
+  padding: 28px 20px;
+  text-align: center;
+  line-height: 1.6;
+}
+.aic-feed-default-tag {
+  height: 18px;
+  font-size: 10.5px;
+  padding: 0 6px;
+}
+.aic-proactive-desc {
+  margin: 5px 0 10px;
+  line-height: 1.5;
+}
+.aic-proactive-warn {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+  line-height: 1.5;
+}
+.aic-proactive-chk {
+  align-items: flex-start;
+  padding: 6px 0;
+  border-top: 1px solid var(--hair);
+  cursor: pointer;
+}
+.aic-proactive-chk .cc-checkbox {
+  flex: none;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.aic-proactive-sub {
+  line-height: 1.4;
+}
+.aic-proactive-opt {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+.aic-proactive-opt.is-compact {
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: 0;
+}
+.aic-proactive-run {
+  width: 100%;
+  margin-top: 10px;
+  justify-content: center;
+}
+.aic-proactive-ok {
+  margin-top: 6px;
+  text-align: center;
+  color: var(--ink-green);
+}
+.aic-proactive-err {
+  margin-top: 6px;
+  text-align: center;
+  color: var(--ink-red);
+}
+.aic-proactive-last {
+  margin-top: 6px;
+  text-align: center;
+}
+.aic-proactive-dnd-row {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 2px;
+}
+.aic-proactive-note {
+  margin-top: 6px;
+  line-height: 1.55;
+}
+.aic-proactive-pause-foot {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hair);
+  line-height: 1.5;
+}
+.aic-proactive-goto {
+  margin-top: 8px;
+}

@@ -66,6 +66,7 @@ class AiWire {
     _send = send;
     // the list may have changed meanwhile
     _ref.invalidate(aiSessionsProvider);
+    _ref.invalidate(aiFeedProvider);
     for (final w in [..._watchers]) {
       w.reconnected();
     }
@@ -75,8 +76,12 @@ class AiWire {
   void lost() => _send = null;
 
   void message(String op, Map<String, Object?> d) {
-    // the caller's sessions changed: made, removed, started or finished answering
-    if (op == 'ai.user') return _ref.invalidate(aiSessionsProvider);
+    // the caller's sessions or feed changed: made, removed, started or finished answering
+    if (op == 'ai.user') {
+      _ref.invalidate(aiSessionsProvider);
+      _ref.invalidate(aiFeedProvider);
+      return;
+    }
     final id = d['session_id'];
     for (final w in [..._watchers]) {
       if (w.sessionId == id) w.on(op, d);
@@ -819,3 +824,14 @@ class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
     ref.invalidateSelf();
   }
 }
+
+/// 「动态」收件箱（AC7d，06 §16.2 D13）：按筛选条件读最近 30 天的主动检查发现与定时结果
+final aiFeedProvider = FutureProvider.autoDispose.family<AiFeedList, Filter>((ref, filter) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw StateError('no workspace');
+  try {
+    return await ref.read(apiProvider).ai.getWorkspacesAiFeed(ws: ws, filter: filter);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});

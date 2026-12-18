@@ -67,6 +67,13 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     mobile: true,
     events: ['routine_done', 'routine_failed', 'routine_paused'],
   },
+  /** AI 同事的主动检查（AC7d）：默认关，发现异常或连续未看自动暂停时通知；免打扰时段只进动态不推送，结束时汇总一条 */
+  {
+    key: 'ai_proactive',
+    desktop: true,
+    mobile: true,
+    events: ['proactive_finding', 'proactive_paused'],
+  },
 ];
 
 /**

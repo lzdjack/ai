@@ -12,6 +12,11 @@ import {
   AI_ACTION_TIERS,
   AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
+  AI_FEED_KINDS,
+  AI_FEED_TONES,
+  AI_PROACTIVE_CHECKS,
+  AI_PROACTIVE_INTERVALS,
+  AI_PROACTIVE_PAUSE_REASONS,
   AI_REF_KINDS,
   AI_REJECT_REASONS,
   AI_ROUTINE_DELIVERIES,
@@ -528,6 +533,89 @@ export type AiRoutineResultList = Static<typeof AiRoutineResultList>;
 /** 暂停、继续；改几点跑、做什么回主对话说（重新建） */
 export const UpdateAiRoutineRequest = Type.Object({ status: Type.Enum([...AI_SCHEDULE_STATUSES]) });
 export type UpdateAiRoutineRequest = Static<typeof UpdateAiRoutineRequest>;
+
+/** 主动检查上次执行摘要（AC7d，06 §16.2 D13） */
+export const AiProactiveLastSummary = Type.Object({
+  ok: Type.Boolean(),
+  findings: Type.Integer(),
+  checked_at: Type.String({ format: 'date-time' }),
+});
+export type AiProactiveLastSummary = Static<typeof AiProactiveLastSummary>;
+
+/** 个人主动检查配置（默认关，按 workspace + user 隔离） */
+export const AiProactiveConfig = Type.Object({
+  enabled: Type.Boolean(),
+  checks: Type.Array(Type.Enum([...AI_PROACTIVE_CHECKS])),
+  /** 当前用户能否配置并运行「采集与执行器异常」检查 */
+  can_ops_health: Type.Boolean(),
+  interval_kind: Type.Enum([...AI_PROACTIVE_INTERVALS]),
+  /** interval_kind = daily 时生效，按个人时区 HH:MM，默认 10:00 */
+  daily_time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }),
+  /** 超时判定小时数（4 / 12 / 24 / 48，默认 24） */
+  stale_hours: Type.Integer({ minimum: 4, maximum: 48 }),
+  pause_reason: Nullable(Type.Enum([...AI_PROACTIVE_PAUSE_REASONS])),
+  unseen_count: Type.Integer(),
+  unseen_pause_limit: Type.Integer(),
+  next_check_at: Nullable(Type.String({ format: 'date-time' })),
+  last_checked_at: Nullable(Type.String({ format: 'date-time' })),
+  last_summary: Nullable(AiProactiveLastSummary),
+  /** 当前用户的免打扰状态，供动态右栏与手机设置页展示联动 */
+  dnd: Type.Object({
+    enabled: Type.Boolean(),
+    start: Type.String(),
+    end: Type.String(),
+    timezone: Type.String(),
+  }),
+});
+export type AiProactiveConfig = Static<typeof AiProactiveConfig>;
+
+export const UpdateAiProactiveConfigRequest = Type.Object({
+  enabled: Type.Optional(Type.Boolean()),
+  checks: Type.Optional(Type.Array(Type.Enum([...AI_PROACTIVE_CHECKS]))),
+  interval_kind: Type.Optional(Type.Enum([...AI_PROACTIVE_INTERVALS])),
+  daily_time: Type.Optional(Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' })),
+  stale_hours: Type.Optional(Type.Integer({ minimum: 4, maximum: 48 })),
+});
+export type UpdateAiProactiveConfigRequest = Static<typeof UpdateAiProactiveConfigRequest>;
+
+/** 动态收件箱的一条记录（AC7d）：主动检查发现或定时结果，不进主对话上下文 */
+export const AiFeedItem = Type.Object({
+  id: uuid,
+  kind: Type.Enum([...AI_FEED_KINDS]),
+  source_key: Type.String(),
+  schedule_id: Nullable(uuid),
+  schedule_fire_id: Nullable(uuid),
+  title: Type.String(),
+  summary: Type.String(),
+  tone: Type.Enum([...AI_FEED_TONES]),
+  card: Nullable(UiSpec),
+  skill: Nullable(Type.Object({ name: Type.String(), version: Type.Integer() })),
+  read_at: Nullable(Type.String({ format: 'date-time' })),
+  dismissed_until: Nullable(Type.String({ format: 'date-time' })),
+  created_at: Type.String({ format: 'date-time' }),
+});
+export type AiFeedItem = Static<typeof AiFeedItem>;
+
+export const AiFeedList = Type.Object({
+  items: Type.Array(AiFeedItem),
+  unread_count: Type.Integer(),
+  proactive: AiProactiveConfig,
+});
+export type AiFeedList = Static<typeof AiFeedList>;
+
+export const AiFeedQuery = Type.Object({
+  filter: Type.Optional(Type.Enum(['all', 'unread', 'proactive', 'routine'])),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+export type AiFeedQuery = Static<typeof AiFeedQuery>;
+
+export const RunAiProactiveResponse = Type.Object({
+  checked_at: Type.String({ format: 'date-time' }),
+  findings: Type.Integer(),
+  created: Type.Integer(),
+  config: AiProactiveConfig,
+});
+export type RunAiProactiveResponse = Static<typeof RunAiProactiveResponse>;
 
 /** 答复一张确认卡：谁答、从哪个端答都取自登录会话，不取自请求体 */
 export const AiApprovalDecision = Type.Object({

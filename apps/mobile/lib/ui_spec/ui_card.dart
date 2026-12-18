@@ -13,6 +13,46 @@ import '../ui/widgets.dart';
 /// 点了按钮：哪一块（元素编号），列表里的是第几条
 typedef UiAction = ({String block, int? item, String label});
 
+/// 只画一张结果卡里面的各块，不带外层卡片和标题头（给「动态」收件箱复用，AC7d）
+class UiCardBlocks extends StatelessWidget {
+  const UiCardBlocks({
+    super.key,
+    required this.spec,
+    this.onRef,
+    this.onLink,
+    this.onAction,
+    this.busy = false,
+  });
+  final UiSpec spec;
+  final void Function(String ref)? onRef;
+  final void Function(String href)? onLink;
+  final void Function(UiAction a)? onAction;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final root = spec.elements[spec.root];
+    final host = UiCard(
+      spec: spec,
+      title: '',
+      onRef: onRef,
+      onLink: onLink,
+      onAction: onAction,
+      busy: busy,
+    );
+    final blocks = [
+      for (final id in root?.children ?? const <String>[])
+        if (spec.elements[id] case final el?) _Block(id: id, el: el, card: host),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, b) in blocks.indexed) ...[if (i > 0) const SizedBox(height: 10), b],
+      ],
+    );
+  }
+}
+
 class UiCard extends StatelessWidget {
   const UiCard({
     super.key,

@@ -48,6 +48,7 @@ import type { AccountSettings } from './service/account-service.ts';
 import { localeOf } from './service/i18n.ts';
 import type { RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
+import type { ProactiveSettings } from './service/ai-proactive-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 
 export type { ApiError };
@@ -94,6 +95,8 @@ export function buildApp(o: {
   desktopUpdatesDir?: string;
   /** the executor packages the enrollment command installs, under /runner/bundle/ (main: CC_RUNNER_BUNDLE_DIR); none: not served */
   runnerBundleDir?: string;
+  /** proactive check unseen-pause threshold (main: CC_AI_PROACTIVE_UNSEEN_PAUSE) */
+  proactive?: ProactiveSettings;
   /**
    * reverse proxies whose X-Forwarded-For is believed (main: CC_TRUST_PROXY, default loopback): the
    * source address the per-IP limits count; none: the socket's own address
@@ -189,7 +192,7 @@ export function buildApp(o: {
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
 
-  aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
+  aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.proactive);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {
