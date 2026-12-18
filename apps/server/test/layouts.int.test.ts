@@ -1,0 +1,231 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { CLIENT_HEADER, type LayoutView, type UiSpec } from '@cloudcraft/core-protocol';
+import { buildApp } from '../src/app.ts';
+import { createDb, type Db } from '../src/db/client.ts';
+import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { createTestDb, type TestDb } from './db.ts';
+import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+
+let test: TestDb, db: Db, su: pg.Pool, A: Space, member: string, app: ReturnType<typeof buildApp>;
+const { settings } = testAccounts();
+beforeAll(async () => {
+  test = await createTestDb();
+  db = createDb(test.appUrl);
+  su = new pg.Pool({ connectionString: test.superUrl });
+  A = await seedSpace(db, 'layouts');
+  member = (await seedSpace(db, 'other')).userId;
+  const ws = A.workspaceId;
+  await su.query('insert into workspace_members(workspace_id,user_id) values ($1,$2)', [
+    ws,
+    member,
+  ]);
+  await su.query(
+    "insert into role_bindings(workspace_id,user_id,role_id,scope_type,scope_id) select $1,$2,id,'project',$3 from roles where workspace_id=$1 and key='member'",
+    [ws, member, A.projectId],
+  );
+  await su.query(
+    "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:tickets:view')",
+    [ws, member],
+  );
+  const hidden = (
+    await su.query(
+      "insert into projects(workspace_id,name,slug) values ($1,'机密','secret') returning id",
+      [ws],
+    )
+  ).rows[0].id;
+  await su.query(
+    "insert into tickets(workspace_id,project_id,seq_no,title,status) values ($1,$2,1,'公开','pending'),($1,$3,2,'机密','pending')",
+    [ws, A.projectId, hidden],
+  );
+  app = buildApp({ db, accounts: settings, sources: testSources(), runner: {} as never });
+  await app.ready();
+});
+afterAll(async () => {
+  await app?.close();
+  await db?.close();
+  await su?.end();
+  await test?.drop();
+});
+
+async function call(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: object,
+  user = A.userId,
+) {
+  const r = await app.inject({
+    method,
+    url:
+      '/v1/workspaces/' +
+      A.workspaceId +
+      '/' +
+      (path.startsWith('operation-logs') ? '' : 'layouts/') +
+      path,
+    headers: {
+      authorization: 'Bearer ' + signAccessToken(settings, user),
+      [CLIENT_HEADER]: 'mobile',
+      'idempotency-key': crypto.randomUUID(),
+    },
+    payload: body,
+  });
+  return { status: r.statusCode, body: r.body ? r.json() : null };
+}
+const bind = { query: 'find_tickets', args: {} };
+const spec: UiSpec = {
+  root: 'p',
+  elements: {
+    p: { type: 'page', props: {}, children: ['a', 'b'] },
+    a: { type: 'card', props: {}, children: ['s'] },
+    b: { type: 'card', props: {}, children: ['l'] },
+    s: {
+      type: 'stats',
+      props: {
+        items: [
+          { bind, label: '全部' },
+          { bind, label: '总数' },
+        ],
+      },
+    },
+    l: {
+      type: 'list',
+      props: {
+        bind,
+        title_fields: ['no', 'title'],
+        sub_fields: [],
+        limit: 5,
+        button: { tool: 'read_ticket', label: '查看', args: { ticket: '$item.id' } },
+      },
+    },
+  },
+};
+const put = { spec, base_version_no: null };
+function expectView(v: LayoutView, n: number) {
+  expect(v.spec?.elements.s?.props.items).toMatchObject([{ value: n }, { value: n }]);
+  expect(v.spec?.elements.l?.props.items).toHaveLength(n);
+  expect(JSON.stringify(v)).not.toContain('find_tickets');
+  if (n === 1) expect(JSON.stringify(v)).not.toContain('机密');
+}
+describe('可搭界面', () => {
+  it('写、读源和预览都查权限，管理员能存，源里没有数', async () => {
+    for (const r of [
+      call('PUT', 'board', put, member),
+      call('DELETE', 'board', undefined, member),
+      call('GET', 'board/source', undefined, member),
+      call('POST', 'board/revert', { version_no: 1, base_version_no: 1 }, member),
+      call('POST', 'board/preview', { spec, as_user: A.userId }, member),
+    ]) {
+      expect(await r).toMatchObject({ status: 403, body: { code: 'layout.forbidden' } });
+    }
+    expect(await call('PUT', 'board', { ...put, spec: {} })).toMatchObject({
+      status: 422,
+      body: { code: 'layout.check_failed' },
+    });
+    expect(await call('PUT', 'board', put)).toEqual({ status: 200, body: { version_no: 1 } });
+    expect((await call('GET', 'board/source')).body.layout.spec).toEqual(spec);
+    expect(
+      (await call('GET', 'catalog?slot=board')).body.queries[0].parameters.properties,
+    ).toHaveProperty('mine');
+  });
+  it('同一份界面按本人现查，按他人预览记安全审计并取双方交集', async () => {
+    expectView((await call('GET', 'board/view')).body, 2);
+    expectView((await call('GET', 'board/view', undefined, member)).body, 1);
+    expectView((await call('POST', 'board/preview', { spec, as_user: member })).body, 1);
+    await su.query(
+      "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:layouts:manage')",
+      [A.workspaceId, member],
+    );
+    try {
+      expectView(
+        (await call('POST', 'board/preview', { spec, as_user: A.userId }, member)).body,
+        1,
+      );
+    } finally {
+      await su.query(
+        "delete from role_bindings where user_id=$1 and permission_key='core:layouts:manage'",
+        [member],
+      );
+    }
+    expect(
+      (
+        await su.query(
+          "select actor_user_id from events where event_category='security_audit' and entity_type='layout.preview_as' and entity_id=$1",
+          [A.userId],
+        )
+      ).rows,
+    ).toEqual([{ actor_user_id: member }]);
+  });
+  it('工单区块先查可见性，统计按分组现查', async () => {
+    const side = structuredClone(spec);
+    side.elements.l = {
+      type: 'table',
+      props: {
+        columns: [
+          { field: 'label', label: '项目' },
+          { field: 'created', label: '进的' },
+        ],
+        limit: 4,
+        bind: {
+          query: 'ticket_stats',
+          args: { group_by: 'project', within_days: 30, project: '$ticket.project' },
+        },
+      },
+    };
+    expect((await call('PUT', 'ticket_side', { ...put, spec: side })).status).toBe(200);
+    expect((await call('GET', 'ticket_side/view?ticket=M-2', undefined, member)).status).toBe(404);
+    const self = await call('GET', 'ticket_side/view?ticket=M-1', undefined, member);
+    expect(self.body.spec.elements.l.props.rows).toEqual([['layouts project', '1']]);
+  });
+  it('并发保存仅一人成功，退回新建版本', async () => {
+    const save = () => call('PUT', 'board', { spec, base_version_no: 1 });
+    expect((await Promise.all([save(), save()])).map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(await call('POST', 'board/revert', { version_no: 1, base_version_no: 2 })).toMatchObject(
+      { body: { version_no: 3 } },
+    );
+    expect((await call('GET', 'board/versions')).body.items).toMatchObject([
+      { version_no: 3, origin: 'revert', reverted_from: 1 },
+      { version_no: 2 },
+      { version_no: 1 },
+    ]);
+  });
+  it('一个查询失败、新零件都不影响别的卡', async () => {
+    const broken = structuredClone(spec);
+    broken.elements.l!.props.bind = { query: 'list_releases', args: { ticket: 'M-999' } };
+    broken.elements.l!.props.title_fields = ['title'];
+    expect((await call('PUT', 'ai_side', { ...put, spec: broken })).status).toBe(200);
+    const v = (await call('GET', 'ai_side/view')).body;
+    expect(v.spec.elements.a.props.state).toBe('ok');
+    expect(v.spec.elements.b.props.state).toBe('failed');
+    const future = structuredClone(spec);
+    future.elements.l = { type: 'future', props: {} };
+    await su.query(
+      "insert into ui_layout_versions (workspace_id,layout_id,version_no,spec,spec_format,origin,created_by) select workspace_id,id,2,$1,2,'editor',$2 from ui_layouts where slot='ai_side'",
+      [future, A.userId],
+    );
+    await su.query("update ui_layouts set current_version_no=2 where slot='ai_side'");
+    const changed = (await call('GET', 'ai_side/view')).body;
+    expect(changed.spec.elements.l.type).toBe('future');
+    expect(changed.spec.elements.a.props.state).toBe('ok');
+  });
+  it('删后从操作记录恢复，同位置已新搭时拒绝恢复', async () => {
+    const del = async () => {
+      expect((await call('DELETE', 'board')).status).toBe(204);
+      expect((await call('GET', 'board/view')).body.layout).toBeNull();
+      const entry = (await call('GET', 'operation-logs?segment=deleted&entity_type=ui_layouts'))
+        .body.items[0];
+      return 'operation-logs/' + entry.id;
+    };
+    const restore = async (path: string) => {
+      const { state_digest } = (await call('GET', path + '/restore-preview')).body;
+      return call('POST', path + '/restore', { state_digest });
+    };
+    expect(await restore(await del())).toMatchObject({ status: 200 });
+    expectView((await call('GET', 'board/view')).body, 2);
+    const path = await del();
+    await call('PUT', 'board', put);
+    expect(await restore(path)).toMatchObject({
+      status: 409,
+      body: { code: 'oplog.key_conflict' },
+    });
+  });
+});

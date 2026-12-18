@@ -1,0 +1,197 @@
+import {
+  grants,
+  LAYOUT_BUTTON_TOOLS,
+  LAYOUT_QUERIES,
+  UI_SLOTS,
+  type LayoutCatalog,
+  type LayoutDraft,
+  type LayoutPreview,
+  type LayoutSave,
+  type LayoutView,
+  type LayoutVersions,
+  type UiSpec,
+} from '@cloudcraft/core-protocol';
+import { checkLayout, LAYOUT_PARTS, plain } from '@cloudcraft/ui-spec';
+import type { Tx } from '../db/client.ts';
+import { recordEvent } from '../db/write.ts';
+import * as repo from '../repo/layout-repo.ts';
+import { inRead } from './assistant-tools.ts';
+import { ApiFailure } from './errors.ts';
+import { permissionsOf, inWorkspace } from './iam-service.ts';
+import { resolveLayout, type LayoutContext as C } from './layout-resolve.ts';
+
+const MANAGE = 'core:layouts:manage';
+function known(slot: string) {
+  if (!UI_SLOTS.some((x) => x === slot)) throw new ApiFailure(404, 'layout.unknown_slot');
+}
+async function manage(tx: Tx, c: C, slot: string) {
+  if (!grants(await permissionsOf(tx, c.userId), MANAGE))
+    throw new ApiFailure(403, 'layout.forbidden');
+  known(slot);
+}
+function catalog(): LayoutCatalog {
+  return {
+    queries: LAYOUT_QUERIES.map((q) => ({ ...q, parameters: { ...q.parameters } })),
+    tools: [...LAYOUT_BUTTON_TOOLS],
+    parts: Object.keys(LAYOUT_PARTS),
+  };
+}
+export function layoutCatalog(c: C, slot: string) {
+  return inRead(c, async (tx) => {
+    await manage(tx, c, slot);
+    return catalog();
+  });
+}
+function checked(slot: string, raw: unknown) {
+  const result = checkLayout(raw, { slot, catalog: catalog() });
+  if (!result.ok) throw new ApiFailure(422, 'layout.check_failed', { problems: result.problems });
+  return result.spec;
+}
+const info = (r: NonNullable<Awaited<ReturnType<typeof repo.version>>>) => ({
+  version_no: r.v.versionNo,
+  saved_by: r.by,
+  saved_at: r.v.createdAt.toISOString(),
+});
+async function view(
+  tx: Tx,
+  c: C,
+  slot: string,
+  ticket?: string,
+  preview?: { spec: UiSpec; within?: string[] },
+): Promise<LayoutView> {
+  known(slot);
+  const t =
+    slot === 'ticket_side'
+      ? await repo.layoutTicket(tx, preview ? ticket : (ticket ?? ''), preview?.within)
+      : undefined;
+  if (slot === 'ticket_side' && !t && !preview) throw new ApiFailure(404, 'ticket.not_found');
+  if (slot === 'ticket_side' && !t && ticket) throw new ApiFailure(404, 'ticket.not_found');
+  const permissions = await permissionsOf(tx, c.userId);
+  if (!t && !grants(permissions, 'core:tickets:view'))
+    throw new ApiFailure(403, 'layout.forbidden');
+  const current = await repo.version(tx, slot);
+  const spec = preview?.spec ?? current?.v.spec;
+  return {
+    layout: current ? info(current) : null,
+    can_edit: grants(permissions, MANAGE),
+    resolved_at: new Date().toISOString(),
+    spec: spec ? await resolveLayout(tx, c, spec, t, preview?.within) : null,
+  };
+}
+export function layoutView(c: C, slot: string, ticket?: string) {
+  return inRead(c, (tx) => view(tx, c, slot, ticket));
+}
+export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
+  if (!p.as_user)
+    return inRead(c, async (tx) => {
+      await manage(tx, c, slot);
+      return view(tx, c, slot, p.ticket, { spec: checked(slot, p.spec) });
+    });
+  const userId = p.as_user;
+  await inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
+    await manage(tx, c, slot);
+    await recordEvent(tx, ctx, {
+      category: 'security_audit',
+      action: 'create',
+      entityType: 'layout.preview_as',
+      entityId: userId,
+      after: { slot, as_user: userId },
+    });
+  });
+  const preview = await inRead(c, async (tx) => {
+    await manage(tx, c, slot);
+    if (!(await repo.active(tx, userId))) throw new ApiFailure(404, 'layout.not_found');
+    const spec = checked(slot, p.spec);
+    const max = c.maxTickets ?? 5000;
+    const within = await repo.visibleIds(tx, max);
+    if (within.length > max) throw new ApiFailure(422, 'layout.preview_too_wide');
+    return { spec, within };
+  });
+  const other = { ...c, userId };
+  return inRead(other, (tx) => view(tx, other, slot, p.ticket, preview));
+}
+export function source(c: C, slot: string, no?: number) {
+  return inRead(c, async (tx) => {
+    await manage(tx, c, slot);
+    const r = await repo.version(tx, slot, no);
+    if (no && !r) throw new ApiFailure(404, 'layout.version_not_found');
+    return { layout: r ? { version_no: r.v.versionNo, spec: r.v.spec } : null };
+  });
+}
+export function versions(c: C, slot: string, cursor?: string): Promise<LayoutVersions> {
+  return inRead(c, async (tx) => {
+    await manage(tx, c, slot);
+    const rows = await repo.history(tx, slot, cursor);
+    return {
+      items: rows.slice(0, 20).map(({ v, current, by }) => ({
+        version_no: v.versionNo,
+        note: v.note,
+        origin: v.origin,
+        reverted_from: v.revertedFrom,
+        created_by: by,
+        created_at: v.createdAt.toISOString(),
+        is_current: current === v.versionNo,
+      })),
+      has_more: rows.length > 20,
+      next_cursor: rows.length > 20 ? String(rows[19]!.v.versionNo) : null,
+    };
+  });
+}
+async function draftOf(tx: Tx, c: C, id: string) {
+  const d = await repo.ownDraft(tx, id, c.userId);
+  if (!d) throw new ApiFailure(404, 'layout.draft_not_found');
+  return d;
+}
+export function draft(c: C, id: string): Promise<LayoutDraft> {
+  return inRead(c, async (tx) => {
+    const d = await draftOf(tx, c, id);
+    return { spec: d.spec, note: d.note, slot: d.slot, base_version_no: d.baseVersionNo };
+  });
+}
+export function save(
+  c: C,
+  slot: string,
+  p: LayoutSave | { base_version_no: number; version_no: number },
+) {
+  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
+    await manage(tx, c, slot);
+    await repo.lockSlot(tx, c.ws, slot);
+    const current = await repo.version(tx, slot);
+    if ((current?.v.versionNo ?? null) !== p.base_version_no)
+      throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
+    if ('version_no' in p) {
+      const old = await repo.version(tx, slot, p.version_no);
+      if (!old) throw new ApiFailure(404, 'layout.version_not_found');
+      return repo.append(
+        tx,
+        ctx,
+        slot,
+        current,
+        checked(slot, old.v.spec),
+        old.v.note,
+        p.version_no,
+      );
+    }
+    const d = p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
+    if (d && d.slot !== slot) throw new ApiFailure(404, 'layout.draft_not_found');
+    return repo.append(
+      tx,
+      ctx,
+      slot,
+      current,
+      checked(slot, p.spec),
+      plain(p.note ?? d?.note ?? ''),
+      undefined,
+      d,
+    );
+  });
+}
+export function remove(c: C, slot: string) {
+  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
+    await manage(tx, c, slot);
+    await repo.lockSlot(tx, c.ws, slot);
+    const current = await repo.version(tx, slot);
+    if (!current) throw new ApiFailure(404, 'layout.not_found');
+    await repo.remove(tx, ctx, current);
+  });
+}

@@ -85,6 +85,10 @@ if (role === 'app' || role === 'all') {
     accounts: accountSettings(c),
     sources: sources!,
     egress: computerSettings(c).egress,
+    layouts: {
+      timeoutMs: c.CC_LAYOUT_QUERY_TIMEOUT_MS,
+      maxTickets: c.CC_LAYOUT_PREVIEW_MAX_TICKETS,
+    },
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(llmProxySocket(c)),

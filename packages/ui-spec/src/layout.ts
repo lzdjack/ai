@@ -96,7 +96,7 @@ export function checkLayout(
     }
     const p = (el.props = cleaned(el.props) as Record<string, unknown>);
     const schema = LAYOUT_PARTS[type as keyof typeof LAYOUT_PARTS];
-    if (!Value.Check(schema as TSchema, p)) {
+    if (!Value.Check(schema as TSchema, p as unknown)) {
       fail(
         id,
         type === 'table' && Array.isArray(p.columns) && p.columns.length > 4
