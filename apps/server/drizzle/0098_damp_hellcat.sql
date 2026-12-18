@@ -1,0 +1,4 @@
+ALTER TABLE "ai_environments" ADD COLUMN "runner_id" uuid;--> statement-breakpoint
+ALTER TABLE "ai_environments" ADD CONSTRAINT "ai_environments_runner_fk" FOREIGN KEY ("workspace_id","runner_id") REFERENCES "public"."runners"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ai_environments_runner_idx" ON "ai_environments" USING btree ("runner_id") WHERE "ai_environments"."runner_id" is not null;--> statement-breakpoint
+ALTER TABLE "ai_environments" ADD CONSTRAINT "ai_environments_runner_check" CHECK ("ai_environments"."runner_id" is null or "ai_environments"."provider" = 'runner');

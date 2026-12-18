@@ -69,6 +69,7 @@ import {
   GATE_RESULTS,
   USER_CHANGE_KINDS,
 } from '@cloudcraft/core-protocol';
+import { runners } from './runner.ts';
 import { skills } from './skills.ts';
 import { enumCheck, registerTenantTable, users, workspaceTable } from './tenant.ts';
 
@@ -587,7 +588,10 @@ export const aiEnvironments = workspaceTable(
     ownerUserId: uuid().references(() => users.id),
     kind: text().notNull(),
     provider: text().notNull(),
+    /** 提供方那边叫它什么（容器名、Pod 名） */
     providerRef: text(),
+    /** 团队执行器上的电脑（AC8c）绑在哪台执行器上：第一次开机时选定，磁盘在那台上，之后一直在那台开 */
+    runnerId: uuid(),
     isolationLevel: text().notNull(),
     state: text().notNull(),
     imageDigest: text(),
@@ -606,6 +610,11 @@ export const aiEnvironments = workspaceTable(
     enumCheck('ai_environments_isolation_check', 'isolation_level', COMPUTER_ISOLATIONS),
     enumCheck('ai_environments_state_check', 'state', COMPUTER_STATES),
     unique('ai_environments_key').on(t.workspaceId, t.envKey),
+    sameWs('ai_environments_runner_fk', t.workspaceId, t.runnerId, runners),
+    check('ai_environments_runner_check', sql`${t.runnerId} is null or ${t.provider} = 'runner'`),
+    index('ai_environments_runner_idx')
+      .on(t.runnerId)
+      .where(sql`${t.runnerId} is not null`),
   ],
   { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
 );

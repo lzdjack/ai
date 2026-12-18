@@ -369,7 +369,7 @@ export function AiFeedRail(p: { book: AiFeedBook; calls: AiCalls; onOpenNotify?:
                     ) : null}
                   </span>
                   <span className="f11 t3 aic-proactive-sub">
-                    {t(`aic.proactive.check.${key}_sub`)}
+                    {t(`aic.proactive.check.${key}_sub`, { hours: cfg.stuck_idle_hours })}
                   </span>
                 </span>
               </label>

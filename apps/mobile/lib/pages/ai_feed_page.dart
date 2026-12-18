@@ -65,14 +65,15 @@ String _intervalLabel(AiProactiveConfigIntervalKind k, L l, String dailyTime) =>
       _ => '${l.aicProactiveIntervalDaily} $dailyTime',
     };
 
-(String, String) _checkCopy(AiProactiveConfigChecks k, L l) => switch (k) {
+(String, String) _checkCopy(AiProactiveConfigChecks k, L l, int idleHours) =>
+    switch (k) {
   AiProactiveConfigChecks.staleReviews => (
     l.aicProactiveCheckStaleReviews,
     l.aicProactiveCheckStaleReviewsSub,
   ),
   AiProactiveConfigChecks.stuckTasks => (
     l.aicProactiveCheckStuckTasks,
-    l.aicProactiveCheckStuckTasksSub,
+    l.aicProactiveCheckStuckTasksSub(idleHours),
   ),
   AiProactiveConfigChecks.pendingReleases => (
     l.aicProactiveCheckPendingReleases,
@@ -955,7 +956,7 @@ class _AiProactiveSettingsPageState
                                             children: [
                                               Flexible(
                                                 child: Text(
-                                                  _checkCopy(key, l).$1,
+                                                  _checkCopy(key, l, cfg.stuckIdleHours).$1,
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -978,7 +979,7 @@ class _AiProactiveSettingsPageState
                                           ),
                                           const SizedBox(height: 1),
                                           Text(
-                                            _checkCopy(key, l).$2,
+                                            _checkCopy(key, l, cfg.stuckIdleHours).$2,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(

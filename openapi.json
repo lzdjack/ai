@@ -15113,6 +15113,7 @@
           "pause_reason",
           "unseen_count",
           "unseen_pause_limit",
+          "stuck_idle_hours",
           "next_check_at",
           "last_checked_at",
           "last_summary",
@@ -15167,6 +15168,9 @@
             "type": "integer"
           },
           "unseen_pause_limit": {
+            "type": "integer"
+          },
+          "stuck_idle_hours": {
             "type": "integer"
           },
           "next_check_at": {

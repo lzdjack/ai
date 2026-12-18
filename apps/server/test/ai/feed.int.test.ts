@@ -44,7 +44,7 @@ import { notifications, type Notifications } from '../../src/realtime/notificati
 import { newSession } from '../../src/service/ai-colleague-service.ts';
 import { recordRunFeedTx } from '../../src/service/ai-feed-service.ts';
 import { listRoutines, runRoutines, seenRoutine } from '../../src/service/ai-routine-service.ts';
-import { attentionOf } from '../../src/service/attention.ts';
+import { attentionOf, DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { NOTIFY_DIGEST, runNotifyDigests } from '../../src/service/notify-service.ts';
 import { localVault } from '../../src/service/vault.ts';
@@ -67,6 +67,7 @@ let notes: Notifications;
 const errors: unknown[] = [];
 const { settings } = testAccounts();
 const UNSEEN = 2;
+const ROUTINES = { unseenPause: UNSEEN, attention: DEFAULT_ATTENTION_SETTINGS };
 
 const asOwner = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
   withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
@@ -102,7 +103,7 @@ const tick = async () => {
   await su.query(
     "update work_items set run_after = now() where kind = 'routine' and status = 'queued' and singleton_key like 'routine_watch:%'",
   );
-  await runRoutines(db, { unseenPause: UNSEEN }, 'test');
+  await runRoutines(db, ROUTINES, 'test');
 };
 
 async function proactive(userId: string) {
@@ -251,7 +252,7 @@ beforeAll(async () => {
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
     sources: testSources(),
-    routines: { unseenPause: UNSEEN },
+    routines: ROUTINES,
   });
   workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
   notes = notifications(workerDb);
@@ -454,7 +455,8 @@ describe('AC7d 动态收件箱与主动检查', () => {
 
     // 只读检查本身：按本人权限、只出数据
     const all = ['stale_reviews', 'stuck_tasks', 'pending_releases', 'ops_health'] as const;
-    const found = await asOwner((tx) => attentionOf(tx, A.userId, { checks: all, staleHours: 24 }));
+    const ask = { checks: all, staleHours: 24, settings: DEFAULT_ATTENTION_SETTINGS };
+    const found = await asOwner((tx) => attentionOf(tx, A.userId, ask));
     const of = (c: string) => found.find((f) => f.check === c)!;
     expect(found.map((f) => f.check)).toEqual([...all]);
     expect(of('stale_reviews').items).toEqual([
@@ -477,10 +479,20 @@ describe('AC7d 动态收件箱与主动检查', () => {
       'collect_failing',
       'no_team_runner_online',
     ]);
+    // 阈值走部署配置：没动静 4 小时的任务在「6 小时算卡住」时不算；连续 3 次失败在「要 4 次」时不算
+    const lax = await asOwner((tx) =>
+      attentionOf(tx, A.userId, { ...ask, settings: { idleHours: 6, failedCollects: 4 } }),
+    );
+    expect(lax.find((f) => f.check === 'stuck_tasks')!.items).toEqual([
+      expect.objectContaining({ kind: 'ticket', ref: 'ticket:M-103', state: 'needs_help' }),
+    ]);
+    expect(lax.find((f) => f.check === 'ops_health')!.items.map((x) => x.state)).toEqual([
+      'no_team_runner_online',
+    ]);
     // 普通成员：没有管理员那项；没授权的项目里的单（连他自己发起的 M-105）也看不到
     expect(
       await withWorkspaceTx(db, { userId: memberId, workspaceId: A.workspaceId }, (tx) =>
-        attentionOf(tx, memberId, { checks: all, staleHours: 24 }),
+        attentionOf(tx, memberId, ask),
       ),
     ).toEqual([]);
 
