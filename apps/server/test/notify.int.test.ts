@@ -274,6 +274,7 @@ describe('通知防轰炸（P10c）', () => {
       'platform_confirm',
       'ai_routine',
       'ai_proactive',
+      'team_agent',
     ]);
     expect(v.kinds.find((k) => k.key === 'release_failed')).toMatchObject({
       locked: true,

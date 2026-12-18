@@ -2,7 +2,8 @@
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { projects, users } from '../src/db/schema/index.ts';
+import { aiAgentProfiles, projects, users } from '../src/db/schema/index.ts';
+import { and, eq } from 'drizzle-orm';
 import { createWorkspace, insertRow } from '../src/db/write.ts';
 import crypto from 'node:crypto';
 import type { AccountSettings } from '../src/service/account-service.ts';
@@ -31,13 +32,29 @@ export interface Space {
   flowId: string;
 }
 
-export async function seedSpace(db: Db, slug: string): Promise<Space> {
+export async function seedSpace(db: Db, slug: string, o?: { triage?: boolean }): Promise<Space> {
   const [user] = await db.orm
     .insert(users)
     .values({ email: `${slug}@test.local`, displayName: slug })
     .returning();
   const { workspaceId, projectId } = await db.orm.transaction(async (tx) => {
     const ctx = await createWorkspace(tx, user!.id, { kind: 'organization', slug, name: slug });
+    if (!o?.triage) {
+      // 非分诊测试不跑团队同事 AI 进程：关掉自动分诊，避免新单排 waiting_triage 挡住测试（生产 createWorkspace 默认开着）
+      const [team] = await tx
+        .select({ id: aiAgentProfiles.id, settings: aiAgentProfiles.settings })
+        .from(aiAgentProfiles)
+        .where(
+          and(eq(aiAgentProfiles.workspaceId, ctx.workspaceId), eq(aiAgentProfiles.kind, 'team')),
+        );
+      if (team) {
+        const cur = (team.settings as Record<string, unknown> | null) ?? {};
+        await tx
+          .update(aiAgentProfiles)
+          .set({ settings: { ...cur, enabled: false } })
+          .where(eq(aiAgentProfiles.id, team.id));
+      }
+    }
     const p = await insertRow(tx, ctx, projects, { name: `${slug} project`, slug: 'main' });
     return { workspaceId: ctx.workspaceId, projectId: p.id };
   });
