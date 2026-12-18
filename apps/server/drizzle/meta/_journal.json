@@ -694,6 +694,13 @@
       "when": 1797609952064,
       "tag": "0098_damp_hellcat",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797616622580,
+      "tag": "0099_mean_riptide",
+      "breakpoints": true
     }
   ]
 }

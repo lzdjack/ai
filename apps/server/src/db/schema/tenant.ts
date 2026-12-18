@@ -5,6 +5,7 @@
 //   FK workspace_id → workspaces, composite FK (workspace_id, project_id) → projects,
 // and register the table in TENANT_TABLES, from which the RLS policies, FORCE RLS, grants and
 // audit probes are generated (security.ts). Tables not made here must be listed in GLOBAL_TABLES.
+import { PROJECT_NO_OWNER_POLICIES } from '@cloudcraft/core-protocol';
 import { sql, type BuildExtraConfigColumns } from 'drizzle-orm';
 import {
   boolean,
@@ -261,6 +262,10 @@ export const projects = workspaceTable(
     evidenceKeepDays: integer().notNull().default(90),
     evidenceKeepFrom: text().notNull().default('ticket_end'),
     evidencePurgeHour: integer().notNull().default(3),
+    /** 没负责人的单怎么处理（06 §16.18.2、§16.18.9）：wait 排队等认领，fallback 先交给兜底人 */
+    noOwnerPolicy: text().notNull().default('wait'),
+    /** no_owner_policy = 'fallback' 时必填，必须是项目成员 */
+    fallbackOwnerUserId: uuid().references(() => users.id),
   },
   (t) => [
     enumCheck('projects_evidence_keep_from_check', 'evidence_keep_from', [
@@ -269,6 +274,11 @@ export const projects = workspaceTable(
     ]),
     check('projects_evidence_keep_days_check', sql`evidence_keep_days between 1 and 3650`),
     check('projects_evidence_purge_hour_check', sql`evidence_purge_hour between 0 and 23`),
+    enumCheck('projects_no_owner_policy_check', 'no_owner_policy', PROJECT_NO_OWNER_POLICIES),
+    check(
+      'projects_fallback_owner_check',
+      sql`no_owner_policy <> 'fallback' or fallback_owner_user_id is not null`,
+    ),
     uniqueIndex('projects_slug_key')
       .on(t.workspaceId, t.slug)
       .where(sql`deleted_at is null`),

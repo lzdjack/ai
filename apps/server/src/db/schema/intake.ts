@@ -185,6 +185,7 @@ export const identityIssues = projectTable(
     enumCheck('identity_issues_resolution_check', 'resolution', [
       'identity',
       'temp_override',
+      'triage',
       'cancelled',
     ]),
   ],
