@@ -7085,5 +7085,9 @@
   "ly.project_here": "Current project",
   "ly.ticket_here": "Current ticket",
   "ly.item_here": "This row’s ticket number",
-  "ly.remove_item": "Remove"
+  "ly.remove_item": "Remove",
+  "ly.phone_help": "To arrange parts yourself, open the desktop app",
+  "ly.phone_ask": "Tell AI what to include",
+  "ly.phone_edit": "Edit on desktop",
+  "ly.phone_tip": "Open this conversation on your computer"
 }

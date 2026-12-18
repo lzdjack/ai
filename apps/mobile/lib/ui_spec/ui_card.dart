@@ -15,14 +15,7 @@ typedef UiAction = ({String block, int? item, String label});
 
 /// 只画一张结果卡里面的各块，不带外层卡片和标题头（给「动态」收件箱复用，AC7d）
 class UiCardBlocks extends StatelessWidget {
-  const UiCardBlocks({
-    super.key,
-    required this.spec,
-    this.onRef,
-    this.onLink,
-    this.onAction,
-    this.busy = false,
-  });
+  const UiCardBlocks({super.key, required this.spec, this.onRef, this.onLink, this.onAction, this.busy = false});
   final UiSpec spec;
   final void Function(String ref)? onRef;
   final void Function(String href)? onLink;
@@ -32,17 +25,10 @@ class UiCardBlocks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final root = spec.elements[spec.root];
-    final host = UiCard(
-      spec: spec,
-      title: '',
-      onRef: onRef,
-      onLink: onLink,
-      onAction: onAction,
-      busy: busy,
-    );
+    final host = UiCard(spec: spec, title: '', onRef: onRef, onLink: onLink, onAction: onAction, busy: busy);
     final blocks = [
       for (final id in root?.children ?? const <String>[])
-        if (spec.elements[id] case final el?) _Block(id: id, el: el, card: host),
+        if (spec.elements[id] case final el?) UiPart(id: id, el: el, card: host),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -89,7 +75,7 @@ class UiCard extends StatelessWidget {
     final own = root?.props['title'];
     final blocks = [
       for (final id in root?.children ?? const <String>[])
-        if (spec.elements[id] case final el?) _Block(id: id, el: el, card: this),
+        if (spec.elements[id] case final el?) UiPart(id: id, el: el, card: this),
     ];
     return CcGlass(
       radius: 18,
@@ -144,8 +130,8 @@ List<Map<String, Object?>> _items(Object? v) => [
 
 String _str(Object? v) => v is String ? v : (v is num ? (v == v.roundToDouble() ? '${v.toInt()}' : '$v') : '');
 
-class _Block extends StatelessWidget {
-  const _Block({required this.id, required this.el, required this.card});
+class UiPart extends StatelessWidget {
+  const UiPart({super.key, required this.id, required this.el, required this.card});
   final String id;
   final UiElement el;
   final UiCard card;
