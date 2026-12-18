@@ -2,7 +2,7 @@
 import { extKey, type LayoutCatalog } from '@cloudcraft/core-protocol';
 import { Value } from 'typebox/value';
 import type { Tx } from '../db/client.ts';
-import { inRead, type LookupData } from './assistant-tools.ts';
+import type { LookupData } from './assistant-tools.ts';
 import { targetsOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { permissionsOf } from './iam-service.ts';
@@ -72,6 +72,8 @@ export async function pluginData(
   name: string,
   args: Row,
 ): Promise<LookupData> {
+  // 代看只能查内置数据，不能动用另一人的个人凭据或配额。
+  if (c.intersectWith) throw new ApiFailure(403, 'auth.forbidden');
   const tool = (await allowed(tx, c)).find((x) => x.id === name);
   if (
     !tool ||
@@ -82,24 +84,15 @@ export async function pluginData(
   )
     throw new ApiFailure(422, 'layout.check_failed');
   const output = tool.c.layout_output!;
-  const other = c.intersectWith ? { ...c, userId: c.intersectWith } : null;
-  // 聚合值或缺少逐行引用时无法证明交集。只留下按本人凭据也能读到的行。
-  if (other && !output.ref) throw new ApiFailure(403, 'auth.forbidden');
-  const common = other
-    ? await inRead(
-        other,
-        async (sub) => (await allowed(sub, other)).find((x) => x.id === name)?.projects,
-      )
-    : undefined;
-  const projects = tool.projects.filter((p) => !other || common?.some((q) => q.id === p.id));
+  const projects = tool.projects;
   if (!projects.length) throw new ApiFailure(403, 'auth.forbidden');
   const deadline = performance.now() + (c.timeoutMs ?? 3000);
-  const run = async (userId: string, project_id: string) => {
+  const run = async (project_id: string) => {
     const timeoutMs = Math.floor(deadline - performance.now());
     if (timeoutMs <= 0) throw new Error('timeout');
     const out = await c.vault.pluginCall({
       ws: c.ws,
-      userId,
+      userId: c.userId,
       target: { moduleId: tool.m.moduleId, tool: tool.c.name },
       request: { project_id, arguments: args },
       direct: true,
@@ -116,18 +109,13 @@ export async function pluginData(
   let total = 0;
   const items: Row[] = [];
   for (const p of projects) {
-    const data = await run(c.userId, p.id);
+    const data = await run(p.id);
     if (output.shape === 'count') {
       if (typeof data.count !== 'number' || !Number.isSafeInteger(data.count) || data.count < 0)
         throw new Error('count');
       total += data.count;
     } else {
-      const list = rows(data);
-      if (other) {
-        const own = await inRead(other, async () => rows(await run(other.userId, p.id)));
-        const refs = new Set(list.map((x) => x.ref));
-        items.push(...own.filter((x) => refs.has(x.ref)));
-      } else items.push(...list);
+      items.push(...rows(data));
     }
   }
   return output.shape === 'count' ? { total } : { tickets: items };

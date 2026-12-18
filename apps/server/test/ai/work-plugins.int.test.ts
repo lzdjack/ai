@@ -23,6 +23,7 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
+import { layoutPreview } from '../../src/service/layout-service.ts';
 import { toolName } from '../../src/service/assistant-plugins.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../../src/service/plugin-event-service.ts';
@@ -353,6 +354,28 @@ it('插件绑定按本人的项目现查，区块另查插件权限，停用只�
   };
   expect((await view(A.userId)).s.props.items[0].value).toBe(2);
   expect((await view(other)).s.props.items[0].value).toBe(1);
+  let invoked = 0;
+  const preview = await layoutPreview(
+    {
+      db,
+      plugins,
+      ws: A.workspaceId,
+      userId: A.userId,
+      evidenceDir: os.tmpdir(),
+      vault: {
+        ...vault,
+        pluginCall: (req) => {
+          invoked++;
+          return vault.pluginCall(req);
+        },
+      },
+    },
+    'board',
+    { spec, as_user: other },
+  );
+  expect(invoked).toBe(0);
+  expect(preview.spec!.elements.a!.props.state).toBe('failed');
+  expect(preview.spec!.elements.b!.props.state).toBe('ok');
   await state('disabled');
   expect(await catalog()).not.toContainEqual(expect.objectContaining({ name: q }));
   const disabled = await view(A.userId);

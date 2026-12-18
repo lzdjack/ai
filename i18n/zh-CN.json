@@ -74,6 +74,7 @@
   "ly.saved": "团队搭的 · 第 {n} 版 · {who} {date} 保存",
   "ly.refresh": "刷新",
   "ly.resolved": "按你能看的工单现查 · {time}",
+  "ly.plugin_preview": "按别人看时插件卡不出数",
   "ly.failed": "这张卡的数没查出来",
   "ly.retry": "重试",
   "ly.empty": "没有符合条件的单",

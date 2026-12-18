@@ -7126,5 +7126,6 @@
   "ly.draft_confirm": "Save version {n} to “{slot}”. Team members will see it there. You can revert in version history.",
   "ly.draft_stale": "Someone saved a newer version. Check the editor first.",
   "ly.draft_done": "Saved as version {n}",
-  "ly.draft_build": "Draft a team layout"
+  "ly.draft_build": "Draft a team layout",
+  "ly.plugin_preview": "Plugin cards are unavailable when previewing as someone else."
 }

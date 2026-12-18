@@ -210,6 +210,20 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
     if (x.type !== 'card') return null;
     const content = view?.spec?.elements[id];
     const state = content?.props.state;
+    const pluginBlocked =
+      as &&
+      state === 'failed' &&
+      children.some((key) => {
+        const props = e[key]!.props;
+        const binds =
+          e[key]!.type === 'stats'
+            ? (props.items as { bind: { query: string } }[]).map((item) => item.bind)
+            : [props.bind as { query: string } | undefined];
+        return binds.some(
+          (bind) =>
+            bind && catalog?.queries.some((q) => q.name === bind.query && q.source !== 'core'),
+        );
+      });
     return box(
       id,
       <div className="cc-card cc-uis" style={{ width: '100%', height: '100%' }}>
@@ -221,7 +235,9 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
         )}
         {state === 'failed' || state === 'empty' ? (
           <div className={state === 'failed' ? 'cc-uis-fail' : 'cc-uis-empty'}>
-            {state === 'failed' ? t('ly.failed') : String(x.props.empty || t('ly.empty'))}
+            {state === 'failed'
+              ? t(pluginBlocked ? 'ly.plugin_preview' : 'ly.failed')
+              : String(x.props.empty || t('ly.empty'))}
             {children.map((k) => (
               <button
                 key={k}
