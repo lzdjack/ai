@@ -1037,7 +1037,13 @@ export function settingsCalls(ws: string): SettingsCalls {
 }
 
 import type { LayoutCalls } from '@cloudcraft/workbench-ui';
-import type { LayoutView, LayoutVersions, LayoutSource } from '@cloudcraft/core-protocol';
+import type {
+  LayoutView,
+  LayoutVersions,
+  LayoutSource,
+  LayoutCatalog,
+  LayoutDraft,
+} from '@cloudcraft/core-protocol';
 export function layoutCalls(ws: string): LayoutCalls {
   const base = '/v1/workspaces/' + ws + '/layouts/';
   const { operationLogs, restorePreview, restoreOperation } = onboardingCalls(ws);
@@ -1045,6 +1051,10 @@ export function layoutCalls(ws: string): LayoutCalls {
     operationLogs,
     restorePreview,
     restoreOperation,
+    members: orgCalls(ws).members,
+    catalog: (s) => call<LayoutCatalog>('GET', base + 'catalog?slot=' + s),
+    draft: (id) => call<LayoutDraft>('GET', base + 'drafts/' + encodeURIComponent(id)),
+    save: (s, body) => call<{ version_no: number }>('PUT', base + s, body),
     view: (s, ticket) =>
       call<LayoutView>(
         'GET',

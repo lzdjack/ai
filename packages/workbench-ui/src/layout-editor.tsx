@@ -1,0 +1,513 @@
+import {
+  checkLayout,
+  LAYOUT_CHILDREN,
+  type LayoutCatalog,
+  type UiSpec,
+  type LayoutView,
+  type Member,
+} from '@cloudcraft/core-protocol';
+import { ScrollArea, Seg, useT, LayersIcon, PlusIcon, HistoryIcon } from '@cloudcraft/ui-kit';
+import { UiLayout } from '@cloudcraft/ui-spec-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { dayTime } from './intake-parts.tsx';
+import { errText } from './onboarding-parts.tsx';
+import { ancestor, dropPart, insertPart, nameOf, parent } from './layout-editor-parts.ts';
+import { Properties } from './layout-editor-props.tsx';
+import type { SlotProps } from './layout-slot.tsx';
+
+export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?: string }) {
+  const c = host.calls,
+    t = useT();
+  const [catalog, setCatalog] = useState<LayoutCatalog>();
+  const [members, setMembers] = useState<Member[]>([]);
+  const [as, who] = useState('');
+  const [device, deviceTo] = useState('desktop');
+  const [spec, set] = useState<UiSpec>({
+    root: 'p',
+    elements: { p: { type: 'page', props: {}, children: [] } },
+  });
+  const [base, version] = useState<number | null>(null);
+  const [conflict, stale] = useState<LayoutView['layout']>();
+  const [comparison, compare] = useState<LayoutView>();
+  const [selected, pick] = useState('p');
+  const [view, show] = useState<LayoutView>();
+  const [tab, switchTo] = useState('');
+  const [dirty, mark] = useState(false);
+  const [busy, saving] = useState(false);
+  const [error, fail] = useState('');
+  const [editing, fix] = useState(true);
+  useEffect(() => {
+    let live = true;
+    void c
+      .members()
+      .then((m) => live && setMembers(m.filter((x) => x.status === 'active')))
+      .catch((e) => live && fail(errText(e)));
+    void Promise.all([c.catalog(slot), draft ? c.draft(draft) : c.source(slot)])
+      .then(([cat, r]) => {
+        if (!live) return;
+        const loaded = 'layout' in r ? r.layout : r;
+        if (loaded) {
+          if ('slot' in loaded && loaded.slot !== slot)
+            throw new Error(t('error.layout.draft_not_found'));
+          set(loaded.spec);
+          pick(
+            Object.keys(loaded.spec.elements).find(
+              (k) => loaded.spec.elements[k]?.type === 'stats',
+            ) ?? loaded.spec.root,
+          );
+          version('version_no' in loaded ? loaded.version_no : loaded.base_version_no);
+        }
+        setCatalog(cat);
+      })
+      .catch((e) => live && fail(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [slot, draft, c, t]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  useEffect(() => {
+    if (!catalog) return;
+    let live = true;
+    show(undefined);
+    if (!checkLayout(spec, { slot, catalog }).ok) return;
+    const timer = setTimeout(() => {
+      void c
+        .preview(slot, { spec, as_user: as || undefined, ticket })
+        .then((v) => live && show(v))
+        .catch((e) => live && fail(errText(e)));
+    }, 220);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [spec, catalog, as, c, slot, ticket]);
+  const e = spec.elements;
+  const root = e[spec.root]!;
+  const tabs = e[root.children?.[0] ?? ''];
+  const keys = tabs?.type === 'tabs' ? (tabs.children ?? []) : [];
+  const here = keys.includes(tab) ? tab : (keys[0] ?? spec.root);
+  function select(id: string) {
+    pick(id);
+    fix(true);
+    const tab = ancestor(spec, id, 'tab');
+    if (tab) switchTo(tab);
+  }
+  function edit(fn: (s: UiSpec) => string) {
+    const s = structuredClone(spec);
+    const id = fn(s);
+    const clean = JSON.parse(JSON.stringify(s)) as UiSpec;
+    set(clean);
+    mark(true);
+    fail('');
+    pick(id);
+    fix(checkLayout(clean, { slot, catalog: catalog! }).ok);
+    const tab = ancestor(clean, id, 'tab');
+    if (tab) switchTo(tab);
+  }
+  const leave = () => !dirty || window.confirm(t('ly.leave'));
+  const back = () => host.open(slot === 'board' ? { slot, page: 'board' } : null);
+  async function save(base_version_no: number | null) {
+    saving(true);
+    fail('');
+    try {
+      await c.save(slot, { spec, base_version_no, draft_id: draft });
+      mark(false);
+      back();
+    } catch (e) {
+      const err = e as { code?: string; data?: LayoutView['layout'] };
+      if (err.code === 'layout.stale' && err.data) stale(err.data);
+      else fail(errText(e));
+    } finally {
+      saving(false);
+    }
+  }
+  if (!catalog)
+    return (
+      <main className="glass panel grow ly-body">
+        <button className="cc-uis-link" onClick={back}>
+          {t('ly.back')}
+        </button>
+        {error || <UiLayout view={null} />}
+      </main>
+    );
+  const check = checkLayout(spec, { slot, catalog });
+  const problems = check.ok ? [] : check.problems;
+  function add(type: string, target = selected) {
+    if (!catalog?.parts.includes(type)) return;
+    edit((s) => insertPart(s, type, target === spec.root ? here : target, t));
+  }
+  const box = (id: string, children: ReactNode) => {
+    const bad = problems.some((x) => x.element === id || ancestor(spec, x.element, 'card') === id);
+    return (
+      <div
+        key={id}
+        role="button"
+        tabIndex={0}
+        className={bad ? 'cc-uis-bad' : selected === id ? 'cc-uis-pick' : ''}
+        onClick={(ev) => {
+          ev.stopPropagation();
+          select(id);
+        }}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter') {
+            ev.stopPropagation();
+            select(id);
+          }
+        }}
+        draggable
+        onDragStart={(ev) => {
+          ev.stopPropagation();
+          ev.dataTransfer.setData('text/plain', id);
+        }}
+        onDragOver={(ev) => ev.preventDefault()}
+        onDrop={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const key = ev.dataTransfer.getData('text/plain');
+          if (!Object.hasOwn(e, key)) {
+            add(key, id);
+            return;
+          }
+          const owner = parent(spec, key);
+          if (owner && owner === parent(spec, id) && id !== key)
+            edit((s) => {
+              const a = s.elements[owner]!.children!;
+              const i = a.indexOf(id);
+              a.splice(a.indexOf(key), 1);
+              a.splice(i, 0, key);
+              return key;
+            });
+        }}
+      >
+        {children}
+      </div>
+    );
+  };
+  function draw(id: string): ReactNode {
+    const x = e[id]!;
+    const children = x.children ?? [];
+    if (x.type === 'cols' || x.type === 'group')
+      return box(
+        id,
+        <div
+          className={x.type === 'cols' && device !== 'mobile' ? 'cc-uis-cols' : 'cc-uis-group'}
+          style={{
+            gridTemplateColumns: 'repeat(' + Math.max(1, children.length) + ',minmax(0,1fr))',
+          }}
+        >
+          {x.type === 'group' && !!x.props.title && <b>{String(x.props.title)}</b>}
+          {children.map(draw)}
+        </div>,
+      );
+    if (x.type !== 'card') return null;
+    const content = view?.spec?.elements[id];
+    const state = content?.props.state;
+    return box(
+      id,
+      <div className="cc-card cc-uis" style={{ width: '100%', height: '100%' }}>
+        {!!x.props.title && <b>{String(x.props.title)}</b>}
+        {children.map((k) => {
+          const part = e[k]!;
+          if (!content || state !== 'ok')
+            return box(
+              k,
+              <div className="cc-uis-empty">
+                {state === 'empty'
+                  ? String(x.props.empty || t('ly.empty'))
+                  : state === 'failed'
+                    ? t('ly.failed')
+                    : t('ly.part.' + part.type)}
+              </div>,
+            );
+          const card = { ...content, props: {}, children: [k] };
+          return box(
+            k,
+            <UiLayout
+              view={{ spec: { root: id, elements: { [id]: card, [k]: view!.spec!.elements[k]! } } }}
+              onLink={() => {}}
+              onAction={() => select(k)}
+            />,
+          );
+        })}
+        {!children.length && <div className="cc-uis-drop">{t('ly.drop')}</div>}
+      </div>,
+    );
+  }
+  const target = e[selected] ?? root;
+  const before = parent(spec, selected);
+  return (
+    <>
+      <aside className="glass panel col ly-parts">
+        <ScrollArea className="grow">
+          <div className="col g10 ly-stack">
+            <div className="row">
+              <b className="grow f18">{t('ly.parts')}</b>
+              <span className="t3 f12">{t('ly.drag')}</span>
+            </div>
+            {['structure', 'content'].map((group) => (
+              <div key={group} className="col g8">
+                <b className="f12 t3">{t('ly.' + group)}</b>
+                {(group === 'structure' ? ['cols', 'tabs', 'group', 'card'] : LAYOUT_CHILDREN.card!)
+                  .filter((k) => catalog.parts.includes(k))
+                  .map((k) => (
+                    <button
+                      key={k}
+                      className="cc-uis-part"
+                      draggable
+                      onDragStart={(ev) => ev.dataTransfer.setData('text/plain', k)}
+                      onClick={() => add(k)}
+                    >
+                      <LayersIcon width={14} height={14} />
+                      {t('ly.part.' + k)}
+                      <span className="grow" />⋮
+                    </button>
+                  ))}
+              </div>
+            ))}
+            <b className="f12 t3">{t('ly.data')}</b>
+            {catalog.queries.map((q) => (
+              <div key={q.name} className="col g4">
+                <b>{nameOf(t, q)}</b>
+                <span className="f12 t3">
+                  {q.source === 'core' ? t('ly.core') : q.source} · {t('ly.readonly')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </ScrollArea>
+      </aside>
+      <main className="glass panel col grow wb-main">
+        <div className="ly-head row g8">
+          <button
+            onClick={() => {
+              if (leave()) back();
+            }}
+          >
+            ‹ {t('ly.' + slot)}
+          </button>
+          <b className="f18">{t('ly.edit')}</b>
+          <span className="grow f12" style={{ color: 'var(--ink-orange)' }}>
+            {t('ly.draft')}
+          </span>
+          <button
+            className="cc-btn cc-btn-sm cc-btn-sec"
+            onClick={() => {
+              if (leave()) host.open({ page: 'history', slot, ticket });
+            }}
+          >
+            <HistoryIcon width={14} height={14} />
+            {t('ly.history')}
+          </button>
+          <button
+            className="cc-btn cc-btn-sm cc-btn-sec"
+            onClick={() => {
+              if (leave()) host.ask(t('ly.' + slot));
+            }}
+          >
+            {t('ly.change')}
+          </button>
+          <button
+            className="cc-btn cc-btn-sm cc-btn-pri"
+            disabled={busy || !check.ok}
+            onClick={() => void save(base)}
+          >
+            {t('ly.save')}
+          </button>
+        </div>
+        {conflict && (
+          <div className="ly-body row g6" style={{ background: 'var(--fill)' }}>
+            <span className="grow" style={{ color: 'var(--ink-orange)' }}>
+              {t('ly.conflict', {
+                n: conflict.version_no,
+                who: conflict.saved_by,
+                date: dayTime(conflict.saved_at),
+              })}
+            </span>
+            <button
+              className="cc-btn cc-btn-xs cc-btn-sec"
+              onClick={() =>
+                comparison
+                  ? compare(undefined)
+                  : void c
+                      .source(slot, conflict.version_no)
+                      .then((r) => c.preview(slot, { spec: r.layout!.spec, ticket }))
+                      .then(compare)
+                      .catch((e) => fail(errText(e)))
+              }
+            >
+              {comparison ? t('ly.back') : t('ly.see', { n: conflict.version_no })}
+            </button>
+            <button
+              disabled={!check.ok || busy}
+              className="cc-btn cc-btn-xs cc-btn-sec"
+              onClick={() => void save(conflict.version_no)}
+            >
+              {t('ly.overwrite', { n: conflict.version_no + 1 })}
+            </button>
+          </div>
+        )}
+        <ScrollArea className="grow">
+          <div className="ly-body col g14">
+            {error && <div className="cc-uis-fail">{error}</div>}
+            {comparison ? (
+              <UiLayout view={comparison} />
+            ) : (
+              <>
+                <div className="row g8 ly-wrap">
+                  {keys.length > 0 && (
+                    <Seg
+                      size="xs"
+                      value={here}
+                      onChange={select}
+                      items={keys.map((key) => ({ key, label: String(e[key]!.props.label ?? '') }))}
+                    />
+                  )}
+                  <button className="cc-uis-link" onClick={() => add('tabs')}>
+                    + {t('ly.add_tab')}
+                  </button>
+                  <span className="grow" />
+                  <label className="row g6">
+                    {t('ly.as')}
+                    <select
+                      className="cc-select cc-select-sm"
+                      value={as}
+                      onChange={(ev) => who(ev.target.value)}
+                    >
+                      <option value="">{t('ly.self')}</option>
+                      {members.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Seg
+                    size="xs"
+                    value={device}
+                    items={['desktop', 'mobile'].map((key) => ({ key, label: t('ly.' + key) }))}
+                    onChange={deviceTo}
+                  />
+                </div>
+                <div
+                  className="cc-uis-page"
+                  style={{
+                    width: '100%',
+                    maxWidth: device === 'mobile' ? 390 : undefined,
+                    margin: '0 auto',
+                  }}
+                >
+                  {e[here]?.children?.map(draw)}
+                  <button
+                    className="cc-uis-drop"
+                    onClick={() => add('card', here)}
+                    onDragOver={(ev) => ev.preventDefault()}
+                    onDrop={(ev) => {
+                      ev.preventDefault();
+                      add(ev.dataTransfer.getData('text/plain'), here);
+                    }}
+                  >
+                    <PlusIcon width={15} height={15} />
+                    {t('ly.drop')}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </ScrollArea>
+        <div className="row ly-head g8 f12">
+          <button
+            style={{ color: check.ok ? 'var(--ink-green)' : 'var(--ink-red)' }}
+            onClick={() => fix(false)}
+          >
+            {check.ok ? t('ly.passed') : t('ly.blocked', { n: problems.length })}
+          </button>
+          <span className="grow t3">
+            {t('ly.size', {
+              n: Object.keys(e).length,
+              size: (new TextEncoder().encode(JSON.stringify(spec)).length / 1024).toFixed(1),
+            })}
+          </span>
+          {as &&
+            t('ly.shared', { name: members.find((x) => x.user_id === as)?.display_name ?? '' })}
+        </div>
+      </main>
+      <aside className="glass panel col ly-props">
+        <ScrollArea className="grow">
+          <div className="col g10 ly-stack">
+            {!check.ok && !editing ? (
+              <div className="cc-card col g10 ly-stack">
+                <b>{t('ly.problems')}</b>
+                {problems.map((x, i) => (
+                  <div key={i} className="col g6">
+                    <div className="row">
+                      <b className="grow">{t('ly.part.' + (e[x.element]?.type ?? 'page'))}</b>
+                      <button
+                        className="cc-uis-link"
+                        onClick={() => select(e[x.element] ? x.element : spec.root)}
+                      >
+                        {t('ly.fix')}
+                      </button>
+                    </div>
+                    {t(x.code.replace('layout.', 'ly.problem.'), x.params)}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="cc-card col g8 ly-stack">
+                  <div className="row g6">
+                    {before && (
+                      <button onClick={() => select(before)}>
+                        ‹ {t('ly.part.' + e[before]!.type)}
+                      </button>
+                    )}
+                    <b>{t('ly.part.' + target.type)}</b>
+                  </div>
+                  <Properties
+                    key={selected}
+                    el={target}
+                    side={slot === 'ticket_side'}
+                    catalog={catalog}
+                    change={(props) =>
+                      edit((s) => {
+                        s.elements[selected]!.props = props;
+                        return selected;
+                      })
+                    }
+                  />
+                </div>
+                {['why', 'action_hint'].map((k, i) => (
+                  <div className="cc-card col g8 ly-stack" key={k}>
+                    <b className="f13">{t('ly.' + k)}</b>
+                    <span className="f13 t2">{t(i ? 'ly.action_note' : 'ly.why_note')}</span>
+                  </div>
+                ))}
+                {before && (
+                  <button
+                    style={{ color: 'var(--ink-red)' }}
+                    onClick={() =>
+                      edit((s) => {
+                        dropPart(s, selected);
+                        return before;
+                      })
+                    }
+                  >
+                    × {t('ly.remove')}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </ScrollArea>
+      </aside>
+    </>
+  );
+}

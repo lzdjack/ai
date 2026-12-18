@@ -60,6 +60,7 @@ import {
   LayoutBoard,
   LayoutSlot,
   LayoutHistory,
+  LayoutEditor,
   useLayouts,
   useLayoutView,
   BoardRow,
@@ -879,6 +880,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     releaseBadge: releaseWaiting || undefined,
     active: slots.page ? null : dock,
     onDock: (d: DockKind) => {
+      if (page?.page === 'edit' && !window.confirm(t('ly.leave'))) return;
       layoutHost.open(null);
       setAiText(undefined);
       setWorkflowOf(null);
@@ -1008,6 +1010,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     );
   }
 
+  if (page?.page === 'edit')
+    return (
+      <Shell {...shell}>
+        <LayoutEditor host={layoutHost} {...page} />
+      </Shell>
+    );
   if (page?.page === 'history')
     return (
       <Shell {...shell}>

@@ -1,6 +1,10 @@
 import type {
   AiRef,
   LayoutView,
+  LayoutCatalog,
+  LayoutDraft,
+  LayoutSave,
+  Member,
   LayoutPreview,
   LayoutVersions,
   LayoutSource,
@@ -15,6 +19,10 @@ import type { OpLogCalls } from './oplog.tsx';
 import { errText } from './onboarding-parts.tsx';
 
 export interface LayoutCalls extends OpLogCalls {
+  members(): Promise<Member[]>;
+  catalog(slot: string): Promise<LayoutCatalog>;
+  draft(id: string): Promise<LayoutDraft>;
+  save(slot: string, body: LayoutSave): Promise<{ version_no: number }>;
   view(slot: string, ticket?: string): Promise<LayoutView>;
   source(slot: string, n?: number): Promise<LayoutSource>;
   preview(slot: string, p: LayoutPreview): Promise<LayoutView>;

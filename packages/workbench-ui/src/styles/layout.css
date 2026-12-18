@@ -13,3 +13,26 @@
   padding: 8px 6px;
   text-align: left;
 }
+.ly-parts {
+  width: 232px;
+  flex: none;
+}
+.ly-props {
+  width: 320px;
+  flex: none;
+}
+.ly-field {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+.ly-field input,
+.ly-field select {
+  width: 100%;
+  min-width: 0;
+}
+.ly-wrap {
+  flex-wrap: wrap;
+}

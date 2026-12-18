@@ -57,3 +57,4 @@ export * from './local-folders.tsx';
 export * from './layout-slot.tsx';
 export * from './layout-history.tsx';
 export * from './layout-board.tsx';
+export * from './layout-editor.tsx';

@@ -160,3 +160,12 @@ export const LayoutPreview = Type.Object({
 export type LayoutPreview = Static<typeof LayoutPreview>;
 export const LayoutDraft = Type.Object({ slot, spec: UiSpec, note, base_version_no: Nullable(no) });
 export type LayoutDraft = Static<typeof LayoutDraft>;
+export {
+  checkLayout,
+  LAYOUT_CHILDREN,
+  UI_TONES,
+  type LayoutProps,
+  type LayoutBinding,
+  type UiAction,
+  type LayoutProblem,
+} from '@cloudcraft/ui-spec';
