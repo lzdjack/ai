@@ -21,6 +21,7 @@ import 'ai_colleague_parts.dart';
 import 'ai_task_page.dart';
 import 'ai_task_parts.dart' show aiTaskDot, aiTaskNeedsYou, aiTaskSub;
 import 'ai_computer_parts.dart' show AicComputerChip;
+import 'ai_feed_page.dart' show AiFeedEntry;
 import 'ai_memory_page.dart' show AiMemoryEntry;
 import 'ai_routine_page.dart';
 import 'review_dock.dart' show showFailure;
@@ -96,6 +97,7 @@ class AiColleagueTab extends ConsumerWidget {
     final main = all.where((s) => s.kind == AiSessionSummaryKind.main).firstOrNull;
     final tickets = ref.watch(ticketsProvider).value ?? const <TicketSummary>[];
     final waiting = _decisions(all, tickets);
+    final feedUnread = ref.watch(aiFeedProvider(Filter.all)).value?.unreadCount ?? 0;
     final v = main == null ? null : ref.watch(aiSessionProvider(main.id));
     // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet and no 定时, whose result cards land in the feed
     // (ai-colleague.tsx `first`)
@@ -132,11 +134,30 @@ class AiColleagueTab extends ConsumerWidget {
               ),
               Semantics(
                 label: l.mAicListTitle,
-                child: CcNavButton(
-                  icon: CupertinoIcons.chat_bubble_2,
-                  onTap: () =>
-                      Navigator.of(context)
-                          .push(CupertinoPageRoute<void>(builder: (_) => AiTopicsPage(onUnbuilt: onUnbuilt))),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    CcNavButton(
+                      icon: CupertinoIcons.chat_bubble_2,
+                      onTap: () => Navigator.of(
+                        context,
+                      ).push(CupertinoPageRoute<void>(builder: (_) => AiTopicsPage(onUnbuilt: onUnbuilt))),
+                    ),
+                    if (feedUnread > 0)
+                      Positioned(
+                        right: 2,
+                        top: 2,
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: c.btnPriBg,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.glass2, width: 1.5),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -465,6 +486,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                     ],
                   ),
                 ),
+                if (q.isEmpty) AiFeedEntry(onUnbuilt: widget.onUnbuilt),
                 // no topics yet but tasks: the tasks' group alone
                 if (topics.isNotEmpty || tasks.isEmpty)
                   Padding(

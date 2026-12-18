@@ -101,6 +101,16 @@ drop trigger if exists cc_append_only on ai_environments;
 drop trigger if exists cc_visible_to_creator on ai_environments;
 drop trigger if exists cc_audit_probe on ai_environments;
 
+-- ai_feed_items (workspace)
+alter table ai_feed_items enable row level security;
+alter table ai_feed_items force row level security;
+drop policy if exists cc_tenant on ai_feed_items;
+create policy cc_tenant on ai_feed_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_feed_items;
+drop trigger if exists cc_append_only on ai_feed_items;
+drop trigger if exists cc_visible_to_creator on ai_feed_items;
+drop trigger if exists cc_audit_probe on ai_feed_items;
+
 -- ai_inbox (workspace)
 alter table ai_inbox enable row level security;
 alter table ai_inbox force row level security;
@@ -122,6 +132,16 @@ drop trigger if exists cc_append_only on ai_outlet_claims;
 revoke insert, update, delete, truncate on ai_outlet_claims from cc_app;
 drop trigger if exists cc_visible_to_creator on ai_outlet_claims;
 drop trigger if exists cc_audit_probe on ai_outlet_claims;
+
+-- ai_proactive_configs (workspace)
+alter table ai_proactive_configs enable row level security;
+alter table ai_proactive_configs force row level security;
+drop policy if exists cc_tenant on ai_proactive_configs;
+create policy cc_tenant on ai_proactive_configs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_proactive_configs;
+drop trigger if exists cc_append_only on ai_proactive_configs;
+drop trigger if exists cc_visible_to_creator on ai_proactive_configs;
+drop trigger if exists cc_audit_probe on ai_proactive_configs;
 
 -- ai_record_conversations (workspace)
 alter table ai_record_conversations enable row level security;

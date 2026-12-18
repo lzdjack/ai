@@ -275,6 +275,7 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
       await fn(ref.read(apiProvider).ai, ref.read(authProvider).workspaceId!);
       ref.invalidate(aiRoutinesProvider);
       ref.invalidate(aiRoutineProvider(widget.id));
+      ref.invalidate(aiFeedProvider);
       if (pop && mounted) Navigator.of(context).pop();
     } on Object catch (e) {
       if (mounted) await showFailure(context, ApiFailure.from(e));
@@ -349,7 +350,10 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
             .read(apiProvider)
             .ai
             .postWorkspacesAiRoutinesByIdSeen(ws: ws, id: r.id)
-            .then((_) => ref.invalidate(aiRoutinesProvider), onError: (_) {}),
+            .then((_) {
+              ref.invalidate(aiRoutinesProvider);
+              ref.invalidate(aiFeedProvider);
+            }, onError: (_) {}),
       );
     }
     final runs = detail == null ? const <_Run>[] : _runsOf(detail.runs, items);

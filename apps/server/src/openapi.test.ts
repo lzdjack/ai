@@ -141,6 +141,13 @@ const MOBILE = [
   'PATCH /v1/workspaces/{ws}/ai/routines/{id}',
   'DELETE /v1/workspaces/{ws}/ai/routines/{id}',
   'POST /v1/workspaces/{ws}/ai/routines/{id}/seen',
+  'GET /v1/workspaces/{ws}/ai/feed',
+  'POST /v1/workspaces/{ws}/ai/feed/read-all',
+  'POST /v1/workspaces/{ws}/ai/feed/{id}/read',
+  'POST /v1/workspaces/{ws}/ai/feed/{id}/dismiss',
+  'GET /v1/workspaces/{ws}/ai/proactive',
+  'PATCH /v1/workspaces/{ws}/ai/proactive',
+  'POST /v1/workspaces/{ws}/ai/proactive/run',
   'POST /v1/workspaces/{ws}/ai/approvals/{id}/send-to-pc',
   // 组织 · 数据加密（M3r）：只能看；装插件时填的密钥在手机上加密
   'GET /v1/workspaces/{ws}/encryption',

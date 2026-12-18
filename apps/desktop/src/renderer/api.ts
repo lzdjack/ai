@@ -124,6 +124,10 @@ import type {
   AiApprovalOutcome,
   AiConstraint,
   AiConstraintList,
+  AiFeedItem,
+  AiFeedList,
+  AiFeedQuery,
+  AiProactiveConfig,
   AiReceipt,
   AiRoutine,
   AiRoutineDetail,
@@ -138,6 +142,8 @@ import type {
   ComputerDeviceCode,
   ComputerList,
   ComputerView,
+  RunAiProactiveResponse,
+  UpdateAiProactiveConfigRequest,
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
@@ -937,6 +943,18 @@ export function aiCalls(ws: string): AiCalls {
     editMemory: (id, body) => call<AiMemory>('PATCH', `${a}/memories/${id}`, body),
     confirmMemory: (id) => call<AiMemory>('POST', `${a}/memories/${id}/confirm`),
     deleteMemory: (id) => call<unknown>('DELETE', `${a}/memories/${id}`),
+    feed: (q?: AiFeedQuery) =>
+      call<AiFeedList>(
+        'GET',
+        `${a}/feed${q?.filter ? `?filter=${encodeURIComponent(q.filter)}` : ''}`,
+      ),
+    readFeedItem: (id) => call<AiFeedItem>('POST', `${a}/feed/${id}/read`),
+    readAllFeed: () => call<unknown>('POST', `${a}/feed/read-all`),
+    dismissFeedItem: (id) => call<AiFeedItem>('POST', `${a}/feed/${id}/dismiss`),
+    proactive: () => call<AiProactiveConfig>('GET', `${a}/proactive`),
+    updateProactive: (body: UpdateAiProactiveConfigRequest) =>
+      call<AiProactiveConfig>('PATCH', `${a}/proactive`, body),
+    runProactiveNow: () => call<RunAiProactiveResponse>('POST', `${a}/proactive/run`),
   };
 }
 

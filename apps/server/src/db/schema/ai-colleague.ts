@@ -43,6 +43,10 @@ import {
   AI_EFFECT_CLASSES,
   AI_ENV_HOLDER_KINDS,
   AI_ENV_KINDS,
+  AI_FEED_KINDS,
+  AI_FEED_TONES,
+  AI_PROACTIVE_INTERVALS,
+  AI_PROACTIVE_PAUSE_REASONS,
   COMPUTER_ISOLATIONS,
   COMPUTER_PROVIDERS,
   COMPUTER_STATES,
@@ -953,4 +957,78 @@ export const tenantShards = workspaceTable(
   { dbDsnRef: text().notNull() },
   (t) => [unique('tenant_shards_workspace_key').on(t.workspaceId)],
   { audit: false },
+);
+
+// ---------- 「动态」收件箱与主动检查（AC7d，06 §16.2 D13） ----------
+
+/** 主动检查配置（按个人隔离，默认关闭）：查什么、多久一次、自动暂停计数与上次检查摘要 */
+export const aiProactiveConfigs = workspaceTable(
+  'ai_proactive_configs',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    enabled: boolean().notNull().default(false),
+    checks: text()
+      .array()
+      .notNull()
+      .default(sql`'{stale_reviews,stuck_tasks,pending_releases}'::text[]`),
+    intervalKind: text().notNull().default('2h'),
+    dailyTime: text().notNull().default('10:00'),
+    staleHours: integer().notNull().default(24),
+    pauseReason: text(),
+    unseenCount: integer().notNull().default(0),
+    nextCheckAt: ts(),
+    lastCheckedAt: ts(),
+    lastSummary: jsonb(),
+    manualCheckedAt: ts(),
+  },
+  (t) => [
+    uniqueIndex('ai_proactive_configs_user_key')
+      .on(t.workspaceId, t.userId)
+      .where(sql`deleted_at is null`),
+    enumCheck('ai_proactive_configs_interval_check', 'interval_kind', AI_PROACTIVE_INTERVALS),
+    enumCheck('ai_proactive_configs_pause_check', 'pause_reason', AI_PROACTIVE_PAUSE_REASONS),
+    check('ai_proactive_configs_stale_hours_check', sql`stale_hours in (4, 12, 24, 48)`),
+  ],
+  { audit: false, ownerColumn: 'user_id' },
+);
+
+/** 「动态」收件箱条目（按个人隔离）：主动检查发现 + 定时结果，不进主对话上下文 */
+export const aiFeedItems = workspaceTable(
+  'ai_feed_items',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    kind: text().notNull(),
+    sourceKey: text().notNull(),
+    scheduleId: uuid(),
+    scheduleFireId: uuid(),
+    title: text().notNull(),
+    summary: text().notNull().default(''),
+    tone: text().notNull().default('normal'),
+    /** §16.19 card 场合的界面 JSON */
+    card: jsonb(),
+    /** 定时出卡时照哪份 Skill 出的（{ name, version }） */
+    skill: jsonb(),
+    /** 主动检查命中对象指纹，用于 24h 去重与暂时忽略 */
+    findingDigest: text(),
+    readAt: ts(),
+    dismissedUntil: ts(),
+  },
+  (t) => [
+    enumCheck('ai_feed_items_kind_check', 'kind', AI_FEED_KINDS),
+    enumCheck('ai_feed_items_tone_check', 'tone', AI_FEED_TONES),
+    sameWs('ai_feed_items_schedule_fk', t.workspaceId, t.scheduleId, schedules),
+    sameWs('ai_feed_items_fire_fk', t.workspaceId, t.scheduleFireId, scheduleFires),
+    uniqueIndex('ai_feed_items_fire_key')
+      .on(t.workspaceId, t.scheduleFireId)
+      .where(sql`schedule_fire_id is not null and deleted_at is null`),
+    index('ai_feed_items_user_created_idx').on(t.workspaceId, t.userId, t.createdAt),
+    index('ai_feed_items_digest_idx')
+      .on(t.workspaceId, t.userId, t.sourceKey, t.findingDigest)
+      .where(sql`finding_digest is not null and deleted_at is null`),
+  ],
+  { audit: false, ownerColumn: 'user_id' },
 );

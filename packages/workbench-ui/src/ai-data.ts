@@ -8,7 +8,11 @@ import type {
   AiGuardView,
   AiConstraint,
   AiConstraintList,
+  AiFeedItem,
+  AiFeedList,
+  AiFeedQuery,
   AiItem,
+  AiProactiveConfig,
   AiReceipt,
   AiRef,
   AiRoutine,
@@ -17,7 +21,9 @@ import type {
   AiMemory,
   AiMemoryList,
   CreateAiMemoryRequest,
+  RunAiProactiveResponse,
   UpdateAiMemoryRequest,
+  UpdateAiProactiveConfigRequest,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -76,6 +82,14 @@ export interface AiCalls {
   editMemory(id: string, body: UpdateAiMemoryRequest): Promise<AiMemory>;
   confirmMemory(id: string): Promise<AiMemory>;
   deleteMemory(id: string): Promise<unknown>;
+  /** 「动态」收件箱与主动检查（AC7d） */
+  feed(q?: AiFeedQuery): Promise<AiFeedList>;
+  readFeedItem(id: string): Promise<AiFeedItem>;
+  readAllFeed(): Promise<unknown>;
+  dismissFeedItem(id: string): Promise<AiFeedItem>;
+  proactive(): Promise<AiProactiveConfig>;
+  updateProactive(body: UpdateAiProactiveConfigRequest): Promise<AiProactiveConfig>;
+  runProactiveNow(): Promise<RunAiProactiveResponse>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

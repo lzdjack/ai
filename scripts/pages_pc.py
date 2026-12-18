@@ -25,32 +25,39 @@ def ai_dot(c):
 
 
 def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange"), topic2=("点击分组后界面卡住", "TK-20871 · 工作项话题"), tasks=None):
-    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题；tasks = 换掉任务分组的四行 [(标题, 副标题, 点的颜色)]。"""
+    """AI 同事页左栏：主对话 / 动态 / 话题 / 任务 / 定时 / 记忆与规则。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题；tasks = 换掉任务分组的四行 [(标题, 副标题, 点的颜色)]。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
 
-    def lrow(title, sub, lead, on=False):
+    def lrow(title, sub, lead, on=False, badge=""):
         st = blue_on if on else ''
         sc = 'color:rgba(255,255,255,.82)' if on else ''
-        return f'<div class="row g10" style="padding:9px 10px;border-radius:12px;{st}">{lead}<div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{title}</span><span class="f11 t3 ell" style="{sc}">{sub}</span></div></div>'
+        bd = (f'<span style="min-width:18px;height:18px;padding:0 5px;border-radius:9px;'
+              f'background:{"rgba(255,255,255,.24)" if on else "var(--btn-pri-bg)"};color:#fff;'
+              f'font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none">{badge}</span>') if badge else ''
+        return f'<div class="row g10" style="padding:6px 10px;border-radius:11px;{st}">{lead}<div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{title}</span><span class="f11 t3 ell" style="{sc}">{sub}</span></div>{bd}</div>'
 
-    return "".join(['<section class="glass pn" style="width:270px;flex:none;padding:16px 10px 10px">',
+    gh = lambda t: f'<div class="g10h" style="padding:9px 10px 4px">{t}</div>'
+    ic = lambda name, on=False: f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:{"rgba(255,255,255,.22)" if on else "var(--fill)"};color:{"#fff" if on else "var(--text-2)"}">{I(name,14)}</span>'
+
+    return "".join(['<section class="glass pn" style="width:270px;flex:none;padding:14px 10px 10px">',
             f'<div class="row" style="padding:0 8px 8px"><span class="f18 w7 grow">AI 同事</span><span class="btn2 sm a-sec" style="background:var(--fill)">{I("plus",14,2.2)}新话题</span></div>',
             f'<div class="row g8" style="margin:0 6px 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",14)}<span class="f12">搜索话题和任务</span></div>',
             lrow("主对话", "今天 14:32 · 等你确认 1 张卡", f'<span class="orb" style="width:28px;height:28px">{I("spark",13,style="color:#fff")}</span>', sel == "主对话"),
-            '<div class="g10h">话题</div>',
-            lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "下周发布节奏"),
-            lrow(topic2[0], topic2[1], f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == topic2[0]),
-            f'<div class="g10h">任务<span>4</span></div>',
+            lrow("动态", "3 条未读 · 10 分钟前检查", ic("bell", sel == "动态"), sel == "动态", badge="3"),
+            gh("话题"),
+            lrow("下周发布节奏", "昨天 · 3 条", ic("msg", sel == "下周发布节奏"), sel == "下周发布节奏"),
+            lrow(topic2[0], topic2[1], ic("msg", sel == topic2[0]), sel == topic2[0]),
+            gh("任务<span>4</span>"),
             *[lrow(t, s, f'<span style="width:28px;display:flex;justify-content:center">{ai_dot(c)}</span>', sel == t) for t, s, c in (tasks or [
                 ("复测 TK-20855", "浏览器复测中 · 4 分钟", "teal"),
                 ("R-112 审批单加导出", r112[0], r112[1]),
                 ("修 TK-20833", "可能卡住 · 12 分钟没动静", "orange"),
                 ("TK-20871 第 2 轮", "交付了 · 等你审核", "blue")])],
-            '<div class="g10h">定时</div>',
-            lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每天 09:00 早报"),
-            lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每周五 发布回顾"),
-            '<div style="margin:8px 6px 6px;height:1px;background:var(--hair)"></div>',
-            lrow("记忆与规则", "记住的要求 3 · 待你确认 1", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("book",14)}</span>', sel == "记忆与规则"),
+            gh("定时"),
+            lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", ic("clock", sel == "每天 09:00 早报"), sel == "每天 09:00 早报"),
+            lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", ic("clock", sel == "每周五 发布回顾"), sel == "每周五 发布回顾"),
+            '<div style="margin:7px 6px 5px;height:1px;background:var(--hair)"></div>',
+            lrow("记忆与规则", "记住的要求 3 · 待你确认 1", ic("book", sel == "记忆与规则"), sel == "记忆与规则"),
             '</section>'])
 
 
@@ -4260,6 +4267,100 @@ def p_aimemory():
         f'<div class="card" style="padding:12px 14px"><div class="mini">谁看得到</div><div class="f13 t2" style="line-height:1.6">记住的要求和记忆只有你自己看得到、改得了，管理员也看不到。团队知识空间里都看得到，管理员才能批准和删除。</div></div>')
     return ai_left("记忆与规则") + main + right
 
+
+def p_aifeed():
+    """AI 同事 · 动态（AC7d）：收件箱汇总主动检查发现和定时结果；右栏为主动检查配置（默认关）与免打扰联动。"""
+    udot = '<span style="width:7px;height:7px;border-radius:50%;background:var(--blue);flex:none"></span>'
+
+    def fcard(kind_tag, kind_tone, title, when, body, foot_l, foot_r, unread=True):
+        bd = 'border-color:color-mix(in srgb,var(--blue) 36%,var(--stroke))' if unread else ''
+        return (f'<div class="card cc-uis" style="width:auto;gap:0;padding:14px 16px;{bd}">'
+                f'<div class="row g8" style="margin-bottom:10px">'
+                f'{udot if unread else ""}'
+                f'<span class="tag tg-{kind_tone}" style="height:20px">{kind_tag}</span>'
+                f'<span class="f14 w7 grow ell">{title}</span>'
+                f'<span class="f12 t3" style="flex:none">{when}</span></div>'
+                f'<div class="col g8">{body}</div>'
+                f'<div class="row g8" style="margin-top:11px;padding-top:9px;border-top:1px solid var(--hair)">'
+                f'<span class="f12 t3 grow ell">{foot_l}</span>{foot_r}</div></div>')
+
+    c1 = fcard(
+        "主动检查", "b", "超时待审核 · 2 张工单超过 24 小时未审", "10 分钟前",
+        u_stats((2, "超过 24 小时未审", "orange"), (1, "P1 优先", "red"))
+        + u_text("你有 2 张工单交付后已等超过 24 小时，建议优先审核。")
+        + u_list([
+            ("TK-20871 点击分组后界面卡住", "P1 · 第 2 轮交付 · 已等 26 小时", "orange"),
+            ("TK-20855 进度条切换周期不刷新", "P2 · 第 1 轮交付 · 已等 25 小时"),
+        ], btn="去审核"),
+        "按你的权限实查 · 不消耗 AI 额度",
+        '<button class="cc-btn cc-btn-xs cc-btn-sec">暂时忽略（24 小时）</button><button class="cc-btn cc-btn-xs cc-btn-sec">标为已读</button>',
+        unread=True,
+    )
+    c2 = fcard(
+        "主动检查", "b", "修复卡住或需要协助 · 2 项等你处理", "2 小时前",
+        u_text("1 个任务停在「在问你」超过 2 小时，1 张工单停在「需要协助」。", "orange")
+        + u_list([
+            ("R-112 审批单加导出", "在问你 · 导出要不要带附件？ · 2 小时前", "orange"),
+            ("TK-20833 导出按钮点了没反应", "需要协助 · 两轮未过检查"),
+        ], btn="去处理"),
+        "同问题 24 小时内不重复提醒",
+        '<button class="cc-btn cc-btn-xs cc-btn-sec">暂时忽略（24 小时）</button><button class="cc-btn cc-btn-xs cc-btn-sec">标为已读</button>',
+        unread=True,
+    )
+    c3 = fcard(
+        "定时", "n", "每天 09:00 早报", "今天 09:00",
+        u_stats((3, "新进的单"), (1, "等你审核", "blue"), (2, "昨晚修好", "green"))
+        + u_text("TK-20871 第 2 轮已交付等你审核；审批中心昨晚发了测试，复测还没人做。"),
+        "照 Skill「早报」出 · 标已读后同步清零定时未看次数",
+        '<span class="f12 lnk w6 row g4">去定时详情 ' + I("chevr", 12) + '</span>',
+        unread=True,
+    )
+
+    main = (f'<main class="glass pn grow" style="min-width:0">'
+            f'<div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">'
+            f'<span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("bell",16)}</span>'
+            f'<div class="col grow" style="gap:1px;min-width:0"><span class="f16 w7">动态</span>'
+            f'<span class="f12 t3 ell">主动检查的发现和定时结果都在这里 · 不进主对话上下文</span></div>'
+            f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I("check",13,2.4)}全部标为已读</button></div>'
+            f'<div class="row g10" style="padding:10px 40px 2px">'
+            f'<div class="cc-seg cc-seg-sm"><span class="on">全部</span><span>未读 3</span><span>主动检查</span><span>定时</span></div>'
+            f'<span class="grow"></span><span class="f12 t3">最近 30 天 · 一切正常不打扰</span></div>'
+            f'<div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)">'
+            f'{c1}{c2}{c3}</div></main>')
+
+    def chk_row(title, sub, on=True, badge=""):
+        box = (f'<span class="cc-checkbox{" is-checked" if on else ""}" style="flex:none;margin-top:2px;display:inline-flex;align-items:center;justify-content:center;color:#fff">'
+               f'{I("check",10,3) if on else ""}</span>')
+        bd = f'<span class="tag tg-n" style="height:17px;font-size:10.5px;padding:0 5px">{badge}</span>' if badge else ''
+        return (f'<div class="row g8" style="align-items:flex-start;padding:6px 0;border-top:1px solid var(--hair)">'
+                f'{box}<div class="col grow" style="gap:1px;min-width:0">'
+                f'<span class="row g6"><span class="f13 w6 ell">{title}</span>{bd}</span>'
+                f'<span class="f11 t3" style="line-height:1.4">{sub}</span></div></div>')
+
+    sel_box = lambda v: (f'<span class="cc-select cc-select-xs" style="width:112px;flex:none">'
+                         f'<span class="cc-sel-val">{v}</span><span class="cc-sel-sp"></span>'
+                         f'<span class="cc-sel-caret">{I("chevd",12)}</span></span>')
+
+    right = aside(
+        f'<div class="card" style="padding:12px 14px">'
+        f'<div class="row g8"><span class="f14 w7">主动检查</span><span class="tag tg-n" style="height:18px;font-size:10.5px">默认关</span><span class="grow"></span><span class="cc-switch on" style="flex:none"></span></div>'
+        f'<div class="f12 t3" style="margin:5px 0 8px;line-height:1.5">按你的权限只读核对，不改数据；一切正常时不发动态、不推送。</div>'
+        f'<div class="mini" style="margin-bottom:2px">检查哪几项</div>'
+        f'{chk_row("超时待审核", "你可见且待审核超阈值的工单", True)}'
+        f'{chk_row("修复卡住或需要协助", "你的单需要协助，或任务等你答 / 超 2h 无进展", True)}'
+        f'{chk_row("发布待复测或停滞", "与你相关的发布超阈值未复测、待审批或失败", True)}'
+        f'{chk_row("采集与执行器异常", "来源采集连续失败，或排队中且执行器全离线", True, "管理员")}'
+        f'<div class="row g8" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair)"><span class="f12 t2 grow">多久查一次</span>{sel_box("每 2 小时")}</div>'
+        f'<div class="row g8" style="margin-top:6px"><span class="f12 t2 grow">超时判定</span>{sel_box("24 小时")}</div>'
+        f'<button class="cc-btn cc-btn-sm cc-btn-sec" style="width:100%;margin-top:10px;justify-content:center">{I("refresh",13)}立即检查一次</button>'
+        f'<div class="f11 t3" style="margin-top:6px;text-align:center">上次检查：10 分钟前 · 发现 1 项</div></div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">免打扰与自动暂停</div>'
+        f'<div class="kv2"><span class="t2">免打扰时段</span><span class="f13 w6" style="color:var(--ink-blue)">22:00 – 08:00</span></div>'
+        f'<div class="f12 t2" style="margin-top:6px;line-height:1.55">免打扰时段内发现照常进「动态」，不弹桌面和手机推送；08:00 结束时汇总推送一条。</div>'
+        f'<div class="f12 t3" style="margin-top:7px;padding-top:7px;border-top:1px solid var(--hair);line-height:1.5">连续 5 条未查看自动暂停；你离开空间后自动停用。</div>'
+        f'<div class="row" style="margin-top:8px"><span class="f12 lnk w6 row g4">去通知设置调整免打扰 {I("chevr",12)}</span></div></div>')
+    return ai_left("动态") + main + right
+
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
     "ai-view": ("AI 同事 · 看画面 · 你在操作", "ai", p_aiview()),
@@ -4276,6 +4377,7 @@ PAGES = {
     "ai-routine-new": ("AI 同事 · 建定时的确认卡", "ai", p_airoutine_new()),
     "ai-uis": ("AI 同事 · 结果卡的零件", "ai", p_aiuis()),
     "ai-memory": ("AI 同事 · 记忆与规则", "ai", p_aimemory()),
+    "ai-feed": ("AI 同事 · 动态", "ai", p_aifeed()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),

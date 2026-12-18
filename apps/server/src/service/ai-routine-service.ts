@@ -39,6 +39,7 @@ import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { textOf } from '../ai/refs.ts';
 import { newSession, type Who } from './ai-colleague-service.ts';
+import { markRoutineFeedReadTx, recordRoutineFeedTx } from './ai-feed-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -428,13 +429,14 @@ export async function deleteRoutine(db: Db, who: Who, id: string): Promise<void>
   });
 }
 
-/** 本人打开定时看过了：没看的次数清零 */
+/** 本人打开定时看过了：没看的次数清零，并同步标该定时的动态为已读 */
 export async function seenRoutine(db: Db, who: Who, id: string): Promise<void> {
   await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     await tx
       .update(schedules)
       .set({ unseenRuns: 0 })
       .where(and(eq(schedules.id, id), mine(who), sql`${schedules.unseenRuns} > 0`));
+    await markRoutineFeedReadTx(tx, who, id);
   });
 }
 
@@ -796,7 +798,8 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
       tr('notify.routine.failed', { title: r.title }),
       tr(`ai.routine.reason.${reason && REASONS[reason] ? reason : 'other'}`),
     );
-  if (r.status === 'active' && r.unseenRuns >= s.unseenPause) {
+  const paused = r.status === 'active' && r.unseenRuns >= s.unseenPause;
+  if (paused) {
     await tx
       .update(schedules)
       .set({ status: 'paused', pauseReason: 'unseen', nextAt: null, updatedAt: sql`now()` })
@@ -807,6 +810,15 @@ async function watch(tx: Tx, ctx: ActorCtx, lease: Lease, p: Payload, s: Routine
       tr('notify.routine.paused_body', { count: r.unseenRuns }),
     );
   }
+  await recordRoutineFeedTx(tx, who, {
+    scheduleId: r.id,
+    fireId: f.id,
+    title: r.title,
+    outcome,
+    reason,
+    result: (f.result as AiRoutineResult | null) ?? text ?? null,
+    ...(paused ? { pausedCount: r.unseenRuns } : {}),
+  });
 }
 
 /** AI 同事在这个会话里最后说的那句（跑完了就是这次的回答） */

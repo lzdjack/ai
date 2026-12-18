@@ -36,6 +36,16 @@ export interface UiCardProps {
 
 const tone = (t?: UiTone) => (t && t !== 'default' ? ` is-${t}` : '');
 
+export function UiCardBlocks(p: Omit<UiCardProps, 'title' | 'note'>) {
+  return (
+    <>
+      {blocksOf(p.spec).map(({ id, el }) => (
+        <Block key={id} id={id} el={el} p={{ ...p, title: '' }} />
+      ))}
+    </>
+  );
+}
+
 export function UiCard(p: UiCardProps) {
   const root = p.spec.elements[p.spec.root];
   const title = (root?.props as { title?: string } | undefined)?.title ?? p.title;

@@ -673,6 +673,13 @@
       "when": 1797590847078,
       "tag": "0095_simple_nighthawk",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797599254949,
+      "tag": "0096_steep_piledriver",
+      "breakpoints": true
     }
   ]
 }

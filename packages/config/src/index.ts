@@ -235,6 +235,8 @@ export const ConfigSchema = Type.Object({
   CC_DOMAIN_RECHECK_HOURS: Type.Integer({ minimum: 1, maximum: 24 * 30, default: 24 }),
   // AI 同事的定时（06 §16.2 D13，AC7a）：连续几次跑完都没人打开看就自动暂停
   CC_AI_ROUTINE_UNSEEN_PAUSE: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),
+  // AI 同事的主动检查（06 §16.2 D13，AC7d）：连续几条主动检查动态未查看就自动暂停
+  CC_AI_PROACTIVE_UNSEEN_PAUSE: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
