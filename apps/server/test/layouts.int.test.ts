@@ -60,7 +60,7 @@ async function call(
       '/v1/workspaces/' +
       A.workspaceId +
       '/' +
-      (path.startsWith('operation-logs') ? '' : 'layouts/') +
+      (path.startsWith('operation-logs') || path.startsWith('ai/') ? '' : 'layouts/') +
       path,
     headers: {
       authorization: 'Bearer ' + signAccessToken(settings, user),
@@ -105,6 +105,36 @@ function expectView(v: LayoutView, n: number) {
   expect(v.spec?.elements.l?.props.items).toHaveLength(n);
   expect(JSON.stringify(v)).not.toContain('find_tickets');
   if (n === 1) expect(JSON.stringify(v)).not.toContain('机密');
+}
+import { ensureMain, listAiSessions } from '../src/service/ai-colleague-service.ts';
+async function click(userId: string, ref: object) {
+  const who = { userId, workspaceId: A.workspaceId };
+  await ensureMain(db, who);
+  const session = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
+  const id = crypto.randomUUID();
+  const result = await call(
+    'POST',
+    'ai/commands',
+    {
+      type: 'send',
+      mode: 'auto',
+      session_id: session.id,
+      text: '点按钮',
+      refs: [{ kind: 'card_action', ...ref }],
+      client_msg_id: id,
+    },
+    userId,
+  );
+  const rows = await su.query('select payload from ai_inbox where client_msg_id=$1', [id]);
+  return { ...result, inputs: rows.rows.map((r) => r.payload) };
+}
+async function draftFor(user: string) {
+  return (
+    await su.query(
+      "insert into ui_layout_drafts(workspace_id,user_id,slot,spec) values ($1,$2,'board',$3) returning id",
+      [A.workspaceId, user, spec],
+    )
+  ).rows[0].id as string;
 }
 describe('可搭界面', () => {
   it('写、读源和预览都查权限，管理员能存，源里没有数', async () => {
@@ -187,6 +217,45 @@ describe('可搭界面', () => {
       { version_no: 2 },
       { version_no: 1 },
     ]);
+  });
+  it('按点击者重新核对条目和当前版本', async () => {
+    const layout = { slot: 'board', version_no: 3, element: 'l', item_ref: 'ticket:M-2' };
+    expect(await click(member, { layout })).toMatchObject({ status: 409, inputs: [] });
+    expect(await click(A.userId, { layout: { ...layout, version_no: 2 } })).toMatchObject({
+      status: 409,
+      inputs: [],
+    });
+    expect(await click(A.userId, { layout })).toMatchObject({
+      status: 200,
+      inputs: [{ refs: [{ tool: 'read_ticket', args: { ticket: 'M-2' } }] }],
+    });
+  });
+  it('别人的草稿在点击者的权限下不存在', async () => {
+    expect(await click(A.userId, { draft_id: await draftFor(member) })).toMatchObject({
+      status: 404,
+      body: { code: 'layout.draft_not_found' },
+      inputs: [],
+    });
+  });
+  it('本人没权限点击保存不会登记新的 AI 输入', async () => {
+    expect(await click(member, { draft_id: await draftFor(member) })).toMatchObject({
+      status: 403,
+      body: { code: 'layout.forbidden' },
+      inputs: [],
+    });
+  });
+  it('拒绝多种来源，忽略伪造的工具和参数', async () => {
+    const draft_id = await draftFor(A.userId);
+    expect(await click(A.userId, { draft_id, result_id: crypto.randomUUID() })).toMatchObject({
+      status: 422,
+      inputs: [],
+    });
+    expect(
+      await click(A.userId, { draft_id, tool: 'tell_bot', args: { ticket: 'M-1' } }),
+    ).toMatchObject({
+      status: 200,
+      inputs: [{ refs: [{ tool: 'save_layout', args: { draft_id } }] }],
+    });
   });
   it('一个查询失败、新零件都不影响别的卡', async () => {
     const broken = structuredClone(spec);

@@ -15926,6 +15926,10 @@
           "layout": {
             "$ref": "#/components/schemas/LayoutAction"
           },
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "block": {
             "type": "string",
             "minLength": 1,

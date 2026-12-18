@@ -1,4 +1,5 @@
 // /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执、答复确认卡、记住的要求。实时的会话事件、逐字输出走 /v1/ws。
+import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
   AiTaskDetail,
   ConfirmAcceptanceRequest,
@@ -101,6 +102,7 @@ export function aiRoutes(
   a: AccountSettings,
   waker: AiWaker,
   routines: RoutineSettings = DEFAULT_ROUTINE_SETTINGS,
+  layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ) {
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -185,7 +187,7 @@ export function aiRoutes(
   app.post(
     `${B}/commands`,
     { schema: { params: Ws, body: AiCommand, response: { 200: AiReceipt } } },
-    async (req) => aiCommand(db, who(req), req.body as AiCommand, waker),
+    async (req) => aiCommand(db, who(req), req.body as AiCommand, waker, layouts),
   );
   app.get(
     `${B}/inbox/:client_msg_id`,

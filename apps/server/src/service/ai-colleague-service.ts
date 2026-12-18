@@ -1,5 +1,6 @@
 // AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
+import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
   SEND_TO_PC,
   type AiAboutKind,
@@ -455,6 +456,7 @@ export async function aiCommand(
   who: Who,
   cmd: AiCommand,
   waker: AiWaker,
+  layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiReceipt> {
   const id = cmd.client_msg_id;
   if (cmd.type === 'stop_all') return stopAll(db, who, cmd.client_msg_id, waker);
@@ -476,7 +478,15 @@ export async function aiCommand(
     /** 问的那句话连同核对过的引用 */
     const asked = async (c: { text: string; refs?: AiRef[] }) => ({
       text: c.text,
-      ...(c.refs ? { refs: await resolveRefs(r.orm, c.refs) } : {}),
+      ...(c.refs
+        ? {
+            refs: await resolveRefs(
+              r.orm,
+              c.refs,
+              layouts ? { ...layouts, userId: who.userId, ws: who.workspaceId } : undefined,
+            ),
+          }
+        : {}),
     });
     switch (cmd.type) {
       case 'send': {

@@ -203,7 +203,7 @@ export function buildApp(o: {
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
 
-  aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines);
+  aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines, layoutDeps);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {

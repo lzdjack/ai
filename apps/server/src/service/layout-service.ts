@@ -195,3 +195,57 @@ export function remove(c: C, slot: string) {
     await repo.remove(tx, ctx, current);
   });
 }
+
+// 卡片只提交位置。工具、参数及列表项全部由服务端在点击者的快照中重建。
+import { bindArgs, type UiAction } from '@cloudcraft/ui-spec';
+import type { AiRef } from '@cloudcraft/core-protocol';
+import { tr } from './i18n.ts';
+export function layoutAction(c: C, r: AiRef): Promise<AiRef> {
+  return inRead(c, async (tx): Promise<AiRef> => {
+    if (r.draft_id) {
+      const d = await draftOf(tx, c, r.draft_id);
+      await manage(tx, c, d.slot);
+      return {
+        kind: 'card_action',
+        draft_id: d.id,
+        tool: 'save_layout',
+        args: { draft_id: d.id },
+        title: tr('ly.save'),
+      };
+    }
+    const a = r.layout!;
+    if (a.slot === 'ticket_side' && !a.ticket) throw new ApiFailure(404, 'ticket.not_found');
+    const stale = () => new ApiFailure(409, 'layout.stale');
+    const current = await repo.version(tx, a.slot);
+    if (!current || current.v.versionNo !== a.version_no) throw stale();
+    const el = current.v.spec.elements[a.element];
+    if (!el || !['button', 'list'].includes(el.type)) throw stale();
+    const button = (el.type === 'button' ? el.props : el.props.button) as UiAction | undefined;
+    if (!button || !catalog().tools.includes(button.tool)) throw stale();
+    const card = Object.values(current.v.spec.elements).find(
+      (e) => e.type === 'card' && e.children?.includes(a.element),
+    );
+    if (!card) throw stale();
+    const v = await view(tx, c, a.slot, a.ticket, {
+      spec: {
+        root: 'card',
+        elements: { card: { type: 'card', props: {}, children: ['target'] }, target: el },
+      },
+    });
+    if (!v.spec || v.spec.elements.card!.props.state !== 'ok') throw stale();
+    let item: Record<string, unknown> = {};
+    if (el.type === 'list') {
+      const rows = v.spec.elements.target!.props.items as Record<string, unknown>[];
+      const row = rows.find((x) => x.ref === a.item_ref);
+      if (!a.item_ref || !row) throw stale();
+      item = row;
+    } else if (a.item_ref !== undefined) throw stale();
+    return {
+      kind: 'card_action',
+      layout: a,
+      title: button.label,
+      tool: button.tool,
+      args: bindArgs(button.args, item),
+    };
+  });
+}

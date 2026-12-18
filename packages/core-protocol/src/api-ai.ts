@@ -115,6 +115,7 @@ export const AiRef = Type.Object({
    */
   result_id: Type.Optional(uuid),
   layout: Type.Optional(LayoutAction),
+  draft_id: Type.Optional(uuid),
   block: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
   item: Type.Optional(Type.Integer({ minimum: 0, maximum: 7 })),
   tool: Type.Optional(Type.String({ maxLength: 80 })),
