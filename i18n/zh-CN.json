@@ -5239,7 +5239,7 @@
   "m.org.off.n": "{n} 项待交接",
   "m.org.off.moves": "以上 {n} 项将一并移交（历史署名保留）。",
   "m.org.off.to": "选定接替负责人",
-  "m.sk.sub": "编码和验证规则",
+  "m.sk.sub": "编码、验证和出卡规则",
   "m.sk.all": "全部",
   "m.sk.saved": "{hm} 保存",
   "m.sk.using": "{projects} 在用",
