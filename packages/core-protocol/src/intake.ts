@@ -262,6 +262,7 @@ export const IdentityIssueRow = Type.Object({
   resolution: Type.Union([
     Type.Literal('identity'),
     Type.Literal('temp_override'),
+    Type.Literal('triage'),
     Type.Literal('cancelled'),
     Type.Null(),
   ]),
