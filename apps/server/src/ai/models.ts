@@ -6,6 +6,7 @@ import type { Db } from '../db/client.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { ModelProxyError, type ModelProxy } from '../service/model-proxy.ts';
 import { sessionStep } from '../service/ai-node-service.ts';
+import { DEFAULT_TRIAGE_SETTINGS, triageSessionStep } from '../service/triage-service.ts';
 import { withAiSessionTx, type AiLeaseSettings, type AiSessionLease } from './sessions.ts';
 import { NO_MODEL, STEP_REQUESTS } from './turn-end.ts';
 
@@ -13,16 +14,24 @@ export function sessionStreams(
   db: Db,
   lease: AiSessionLease,
   proxy: ModelProxy,
-  settings: AiLeaseSettings,
+  settings: AiLeaseSettings & { triageMaxModelCalls?: number },
 ): ProviderStreams {
+  const triageMaxCalls = settings.triageMaxModelCalls ?? DEFAULT_TRIAGE_SETTINGS.maxModelCalls;
   return proxiedStreams(async () => {
-    // 做工作流 AI 节点的任务用这一轮按规则选出的模型和思考深浅（M2f-2）；网关的凭据不变。这一步请求模型的次数
-    // 到了上限就不再请求，这一步停下交给人（排上的停止和这次的请求失败一起提交）
+    // 做工作流 AI 节点的任务用这一轮按规则选出的模型和思考深浅（M2f-2），团队同事分诊用团队同事配置的模型与
+    // 请求上限（AC9b）；网关的凭据不变。这一步请求模型的次数到了上限就不再请求，停下交给人或按超限结束。
     const [gateway, step] = await withAiSessionTx(
       db,
       lease,
-      (tx) =>
-        Promise.all([gatewayOf(tx), sessionStep(tx, lease.workspaceId, lease.durableSessionId)]),
+      async (tx) => {
+        const [gw, nodeStep] = await Promise.all([
+          gatewayOf(tx),
+          sessionStep(tx, lease.workspaceId, lease.durableSessionId),
+        ]);
+        const activeStep =
+          nodeStep ?? (await triageSessionStep(tx, lease.durableSessionId, triageMaxCalls));
+        return [gw, activeStep] as const;
+      },
       settings,
     );
     if (step?.over) throw new Error(STEP_REQUESTS);

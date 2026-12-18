@@ -6,11 +6,13 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   slots: number;
   /** 没收到通知时，多久看一次有没有活；通知丢了最多晚这么久 */
   pollMs: number;
-  /** 单回合时长，不算等人确认的时间；任务会话另有一个 */
+  /** 单回合时长，不算等人确认的时间；任务会话、团队同事分诊回合各另有一个 */
   turnMs: number;
   taskTurnMs: number;
-  /** 单回合最多几步（一步 = 模型要求调用一批工具） */
+  triageTurnMs: number;
+  /** 单回合最多几步（一步 = 模型要求调用一批工具）；团队同事分诊回合另有一个 */
   maxTurns: number;
+  triageMaxModelCalls: number;
   /** 同一个调用（工具和参数都一样）连续失败几次就停 */
   sameCallFailures: number;
   modelCallMs: number;
@@ -47,7 +49,9 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   pollMs: 1_000,
   turnMs: 30 * MINUTE,
   taskTurnMs: 360 * MINUTE,
+  triageTurnMs: 2 * MINUTE,
   maxTurns: 200,
+  triageMaxModelCalls: 12,
   sameCallFailures: 3,
   modelCallMs: 5 * MINUTE,
   toolCallMs: 10 * MINUTE,

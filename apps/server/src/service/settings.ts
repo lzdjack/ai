@@ -27,6 +27,7 @@ import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { kernelConnectors } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
+import type { TriageSettings } from './triage-service.ts';
 
 /** The mail server codes go out through (CC_SMTP_*). */
 export const smtpOptions = (c: Config): SmtpOptions => ({
@@ -186,7 +187,9 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   stopAnswerMs: c.CC_AI_STOP_ANSWER_MS,
   turnMs: c.CC_AI_TURN_MINUTES * 60_000,
   taskTurnMs: c.CC_AI_TASK_TURN_MINUTES * 60_000,
+  triageTurnMs: c.CC_TRIAGE_TURN_TIMEOUT_SEC * 1000,
   maxTurns: c.CC_AI_TURN_STEPS,
+  triageMaxModelCalls: c.CC_TRIAGE_MAX_MODEL_CALLS,
   sameCallFailures: c.CC_AI_SAME_CALL_FAILURES,
   modelCallMs: c.CC_AI_MODEL_TIMEOUT_SECONDS * 1000,
   toolCallMs: c.CC_AI_TOOL_TIMEOUT_SECONDS * 1000,
@@ -200,6 +203,15 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   maxOutputTokens: c.CC_AI_MAX_OUTPUT,
   keepRecentTokens: c.CC_AI_KEEP_RECENT_TOKENS,
   compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
+});
+
+/** 团队同事收单分诊的系统上限（06 §16.18.13）。 */
+export const triageSettings = (c: Config): TriageSettings => ({
+  turnTimeoutSec: c.CC_TRIAGE_TURN_TIMEOUT_SEC,
+  maxModelCalls: c.CC_TRIAGE_MAX_MODEL_CALLS,
+  maxResubmit: c.CC_TRIAGE_MAX_RESUBMIT,
+  failureStreak: c.CC_TRIAGE_FAILURE_STREAK,
+  notifyIntervalMin: c.CC_TRIAGE_NOTIFY_INTERVAL_MIN,
 });
 
 /** 服务端电脑由谁提供：docker（单机）、k8s（客户的 K8s）；none 时只有成员自己的电脑 */
