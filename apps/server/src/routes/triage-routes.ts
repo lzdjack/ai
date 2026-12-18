@@ -1,6 +1,7 @@
-// /v1 工单分诊查看、重新分诊与采纳 / 改 / 撤销路由（docs/06 §16.18.6、§16.18.7）。
+// /v1 工单分诊查看、重新分诊、采纳 / 改 / 撤销与补充信息请求路由（docs/06 §16.18.6～.8）。
 // 采纳只认服务端 triage_results.suggestions，绝不读取请求体里的值（06 §16.18.15 第 1 条）。
 import {
+  AnswerInfoRequestRequest,
   ChangeTriageFieldRequest,
   RetriageRequest,
   TRIAGE_FIELD_KEYS,
@@ -13,6 +14,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import type { SourceSettings } from '../service/source-service.ts';
 import * as triage from '../service/triage-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -23,10 +25,17 @@ const FieldParams = Type.Object({
   resultId: uuid,
   key: Type.Enum(TRIAGE_FIELD_KEYS),
 });
+const InfoReqParams = Type.Object({ ws: uuid, id: uuid, reqId: uuid });
 type TP = Static<typeof TicketParams>;
 type FP = Static<typeof FieldParams>;
+type IP = Static<typeof InfoReqParams>;
 
-export function triageRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
+export function triageRoutes(
+  app: FastifyInstance,
+  db: Db,
+  a: AccountSettings,
+  sources: SourceSettings,
+) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -35,8 +44,10 @@ export function triageRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
   };
   const tp = (req: FastifyRequest) => req.params as TP;
   const fp = (req: FastifyRequest) => req.params as FP;
+  const ip = (req: FastifyRequest) => req.params as IP;
 
   const B = '/v1/workspaces/:ws/tickets/:id/triage';
+  const IR = '/v1/workspaces/:ws/tickets/:id/info-requests/:reqId';
 
   app.get(
     B,
@@ -111,5 +122,54 @@ export function triageRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
         fp(req).resultId,
         fp(req).key as TriageFieldKey,
       ),
+  );
+
+  // 补充信息请求：确认发送 / 失败重发 / 提单人提交表单 / 提单人跳过（AC9c，06 §16.18.8）
+  app.post(
+    `${IR}/confirm`,
+    { schema: { params: InfoReqParams, response: { 200: TicketTriageView } } },
+    async (req) =>
+      triage.confirmTicketInfoRequest(
+        db,
+        sources,
+        user(req),
+        ip(req).ws,
+        ip(req).id,
+        ip(req).reqId,
+      ),
+  );
+
+  app.post(
+    `${IR}/resend`,
+    { schema: { params: InfoReqParams, response: { 200: TicketTriageView } } },
+    async (req) =>
+      triage.resendTicketInfoRequest(db, sources, user(req), ip(req).ws, ip(req).id, ip(req).reqId),
+  );
+
+  app.post(
+    `${IR}/answer`,
+    {
+      schema: {
+        params: InfoReqParams,
+        body: AnswerInfoRequestRequest,
+        response: { 200: TicketTriageView },
+      },
+    },
+    async (req) =>
+      triage.answerTicketInfoRequest(
+        db,
+        user(req),
+        ip(req).ws,
+        ip(req).id,
+        ip(req).reqId,
+        req.body as AnswerInfoRequestRequest,
+      ),
+  );
+
+  app.post(
+    `${IR}/skip`,
+    { schema: { params: InfoReqParams, response: { 200: TicketTriageView } } },
+    async (req) =>
+      triage.skipTicketInfoRequest(db, user(req), ip(req).ws, ip(req).id, ip(req).reqId),
   );
 }

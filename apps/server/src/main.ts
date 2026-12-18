@@ -191,7 +191,12 @@ if (role === 'ai-worker' || role === 'all') {
     ...routineTools(workDeps, () => aiTools.filter((t) => !t.triageOnly).map((t) => t.name)),
     ...memoryTools(workDeps),
     ...computer.tools,
-    ...triageTools({ db, triage: triageSettings(c), leaseSettings: settings }),
+    ...triageTools({
+      db,
+      triage: triageSettings(c),
+      leaseSettings: settings,
+      connectors: sources?.connectors,
+    }),
   ];
   const worker = await startAiWorker({
     db,

@@ -18,6 +18,7 @@ import { runDeliveryNodes } from './service/delivery-service.ts';
 import { ensureDomainRechecks, runDomainRechecks } from './service/domain-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
+import { runInfoRequests } from './service/info-request-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
 import { startAiNodes } from './service/ai-node-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
@@ -237,9 +238,11 @@ export function startSysLoop(
   const triageWaker = aiWaker(db);
   const triageCfg = o.triage ?? DEFAULT_TRIAGE_SETTINGS;
   const triage = setInterval(() => {
-    triaging = triaging.then(() =>
-      runTriage(db, triageCfg, owner, triageWaker).catch((e: unknown) => o.onError?.(e)),
-    );
+    triaging = triaging.then(async () => {
+      await runTriage(db, triageCfg, owner, triageWaker).catch((e: unknown) => o.onError?.(e));
+      if (o.sources)
+        await runInfoRequests(db, o.sources, owner).catch((e: unknown) => o.onError?.(e));
+    });
   }, o.triageIntervalMs ?? 2_000);
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing

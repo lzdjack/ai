@@ -60,6 +60,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { handleSourceCommentsReplyTx } from './info-request-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
@@ -889,6 +890,7 @@ async function intakeOne(
       title: item.title.slice(0, 120),
       body: item.snapshot.body,
     } as never);
+    await handleSourceCommentsReplyTx(tx, ctx, t, item.snapshot);
     await publishTicket(tx, ctx, t);
     return {
       ...base,
@@ -907,6 +909,7 @@ async function intakeOne(
       sourceSnapshot: item.snapshot,
       snapshotHash: snapshotHash(item),
     } as never);
+    await handleSourceCommentsReplyTx(tx, ctx, t, item.snapshot);
     await publishTicket(tx, ctx, t);
     return {
       ...base,

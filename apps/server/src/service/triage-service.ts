@@ -7,6 +7,7 @@ import {
   TRIAGE_NOTE_MAX,
   grants,
   type AiSessionView,
+  type AnswerInfoRequestRequest,
   type ChangeTriageFieldRequest,
   type InfoRequestKey,
   type IntakeSnapshot,
@@ -41,7 +42,6 @@ import {
   aiSessionViews,
   aiSessions,
   identityIssues,
-  infoRequests,
   outbox,
   projects,
   releaseTasks,
@@ -80,9 +80,18 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import {
+  answerInfoRequestTx,
+  confirmInfoRequestTx,
+  loadTicketInfoRequestViewsTx,
+  maybeCreateInfoRequestTx,
+  resendInfoRequestTx,
+  skipInfoRequestTx,
+} from './info-request-service.ts';
 import { notify } from './notify-service.ts';
+import type { ConnectorRegistry } from './plugins.ts';
 import { resolveTriageSkill } from './skill-service.ts';
-import { projectRepoSpecs } from './source-service.ts';
+import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { fence } from './ticket-material.ts';
 import { canSeeProject, ownerOf } from './ticket-owner.ts';
 import {
@@ -605,6 +614,7 @@ export async function completeTriageSubmissionTx(
   },
   settings: TeamAgentSettings,
   turnId?: number | null,
+  connectors?: ConnectorRegistry,
 ): Promise<boolean> {
   const [row] = await tx
     .select()
@@ -666,6 +676,32 @@ export async function completeTriageSubmissionTx(
       actorUserId: null,
       settings,
     });
+  }
+
+  // 缺失信息请求（AC9c，06 §16.18.8）：仅按系统固定模板生成，绝不混入单子或模型正文
+  if (checked.missingKeys.length > 0 && settings.ask.mode !== 'off') {
+    const [freshTicket] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, row.ticketId), isNull(tickets.deletedAt)));
+    if (freshTicket && freshTicket.status !== 'done') {
+      const createdReq = await maybeCreateInfoRequestTx(tx, ctx, {
+        ticket: freshTicket,
+        triageResultId: row.id,
+        missingKeys: checked.missingKeys,
+        settings,
+        connectors,
+      });
+      if (createdReq) {
+        const cardCopy = structuredClone(checked.card);
+        for (const el of Object.values(cardCopy.elements)) {
+          if (el.type === 'missing') {
+            el.props.request_id = createdReq.id;
+          }
+        }
+        await updateRow(tx, ctx, triageResults, row.id, { card: cardCopy as never });
+      }
+    }
   }
 
   // 不论有没有自动指定负责人，分诊完成立刻放行 waiting_triage 第 1 轮（06 §16.18.1、§16.18.9）
@@ -1241,6 +1277,8 @@ async function buildTicketTriageViewTx(
     finished_at: r.finishedAt?.toISOString() ?? null,
   }));
 
+  const allInfoRequests = await loadTicketInfoRequestViewsTx(tx, userId, ticket, settings);
+
   const top = allRuns[0];
   let latest: TriageResultView | null = null;
   let queue: TicketTriageView['queue'] = null;
@@ -1349,12 +1387,6 @@ async function buildTicketTriageViewTx(
       cardView = cloned;
     }
 
-    const reqRows = await tx
-      .select()
-      .from(infoRequests)
-      .where(and(eq(infoRequests.triageResultId, r.id), isNull(infoRequests.deletedAt)))
-      .orderBy(asc(infoRequests.createdAt));
-
     latest = {
       id: r.id,
       ticket_id: r.ticketId,
@@ -1367,17 +1399,7 @@ async function buildTicketTriageViewTx(
       card: cardView,
       suggestions,
       missing_keys: (r.missingKeys ?? []) as InfoRequestKey[],
-      info_requests: reqRows.map((x) => ({
-        id: x.id,
-        keys: x.keys as InfoRequestKey[],
-        channel: x.channel as 'source_comment' | 'in_app',
-        status: x.status as TicketTriageView['latest'] extends null
-          ? never
-          : NonNullable<TicketTriageView['latest']>['info_requests'][number]['status'],
-        sent_at: x.sentAt?.toISOString() ?? null,
-        answered_at: x.answeredAt?.toISOString() ?? null,
-        created_at: x.createdAt.toISOString(),
-      })),
+      info_requests: allInfoRequests.filter((x) => x.triage_result_id === r.id),
       skill:
         r.skillId && r.skillVersion
           ? { id: r.skillId, name: top.skillName ?? '', version: r.skillVersion }
@@ -1393,6 +1415,7 @@ async function buildTicketTriageViewTx(
   return {
     latest,
     history,
+    info_requests: allInfoRequests,
     queue,
     can_assign: canAssign,
     can_triage: canTriage,
@@ -1597,6 +1620,71 @@ export function undoTriageField(
         previousOverride: (last.value as string | string[] | null) ?? null,
       },
     );
+    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+  });
+}
+
+/** 确认发出待确认的补充信息请求（core:tickets:assign，06 §16.18.8） */
+export function confirmTicketInfoRequest(
+  db: Db,
+  sources: SourceSettings,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  reqId: string,
+): Promise<TicketTriageView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const ticket = await loadVisibleTicket(tx, ticketId);
+    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
+    await confirmInfoRequestTx(tx, ctx, sources, userId, ticket, reqId);
+    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+  });
+}
+
+/** 失败的补充信息请求重新发送（core:tickets:assign，06 §16.18.8） */
+export function resendTicketInfoRequest(
+  db: Db,
+  sources: SourceSettings,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  reqId: string,
+): Promise<TicketTriageView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const ticket = await loadVisibleTicket(tx, ticketId);
+    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
+    await resendInfoRequestTx(tx, ctx, sources, ticket, reqId);
+    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+  });
+}
+
+/** 提单人提交站内补充信息表单（仅 tickets.created_by 本人，06 §16.18.8） */
+export function answerTicketInfoRequest(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  reqId: string,
+  req: AnswerInfoRequestRequest,
+): Promise<TicketTriageView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const ticket = await loadVisibleTicket(tx, ticketId);
+    await answerInfoRequestTx(tx, ctx, userId, ticket, reqId, req);
+    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+  });
+}
+
+/** 提单人跳过站内补充信息表单（仅 tickets.created_by 本人，06 §16.18.8） */
+export function skipTicketInfoRequest(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  reqId: string,
+): Promise<TicketTriageView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const ticket = await loadVisibleTicket(tx, ticketId);
+    await skipInfoRequestTx(tx, ctx, userId, ticket, reqId);
     return buildTicketTriageViewTx(tx, userId, ws, ticketId);
   });
 }

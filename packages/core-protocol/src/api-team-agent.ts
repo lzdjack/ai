@@ -4,6 +4,7 @@ import { plain, UiSpec } from '@cloudcraft/ui-spec';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { Nullable } from './schema-kit.ts';
+import { COMMENT_ERRORS } from './slots.ts';
 
 const closed = { additionalProperties: false } as const;
 const Uuid = Type.String({ format: 'uuid' });
@@ -701,13 +702,36 @@ export const TriageSuggestionView = Type.Object({
 });
 export type TriageSuggestionView = Static<typeof TriageSuggestionView>;
 
+export const INFO_REQUEST_ANSWER_MAX = 500;
+
+export const AnswerInfoRequestRequest = Type.Object(
+  {
+    answers: Type.Record(
+      Type.String({ minLength: 1, maxLength: 40 }),
+      Type.Union([Type.String({ maxLength: INFO_REQUEST_ANSWER_MAX }), Type.Boolean()]),
+    ),
+  },
+  closed,
+);
+export type AnswerInfoRequestRequest = Static<typeof AnswerInfoRequestRequest>;
+
 export const TriageInfoRequestSummary = Type.Object({
   id: Uuid,
+  triage_result_id: Uuid,
   keys: Type.Array(Type.Enum(INFO_REQUEST_KEYS)),
   channel: Type.Enum(INFO_REQUEST_CHANNELS),
   status: Type.Enum(INFO_REQUEST_STATUSES),
+  body: Type.String(),
+  external_comment_id: Nullable(Type.String()),
+  error_code: Nullable(Type.Enum(COMMENT_ERRORS)),
+  confirmed_by: Nullable(Uuid),
+  confirmed_by_name: Nullable(Type.String()),
   sent_at: Nullable(Type.String()),
   answered_at: Nullable(Type.String()),
+  answer: Nullable(Type.Record(Type.String(), Type.String())),
+  reply_author: Nullable(Type.String()),
+  form: Nullable(UiSpec),
+  can_answer: Type.Boolean(),
   created_at: Type.String(),
 });
 export type TriageInfoRequestSummary = Static<typeof TriageInfoRequestSummary>;
@@ -762,6 +786,7 @@ export type TriageQueueInfo = Static<typeof TriageQueueInfo>;
 export const TicketTriageView = Type.Object({
   latest: Nullable(TriageResultView),
   history: Type.Array(TriageHistoryItem),
+  info_requests: Type.Array(TriageInfoRequestSummary),
   queue: Nullable(TriageQueueInfo),
   can_assign: Type.Boolean(),
   can_triage: Type.Boolean(),

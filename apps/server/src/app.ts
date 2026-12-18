@@ -194,7 +194,7 @@ export function buildApp(o: {
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
-  triageRoutes(app, o.db, o.accounts);
+  triageRoutes(app, o.db, o.accounts, o.sources);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);

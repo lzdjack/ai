@@ -12856,6 +12856,252 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/answer": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdAnswer",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerInfoRequestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/confirm": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdConfirm",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/resend": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdResend",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/skip": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdSkip",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/tickets/{id}/platform-confirm": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdPlatformConfirm",
@@ -17719,6 +17965,29 @@
             "type": "integer"
           }
         }
+      },
+      "AnswerInfoRequestRequest": {
+        "type": "object",
+        "required": [
+          "answers"
+        ],
+        "properties": {
+          "answers": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "ApiError": {
         "type": "object",
@@ -29124,6 +29393,7 @@
         "required": [
           "latest",
           "history",
+          "info_requests",
           "queue",
           "can_assign",
           "can_triage",
@@ -29143,6 +29413,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TriageHistoryItem"
+            }
+          },
+          "info_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageInfoRequestSummary"
             }
           },
           "queue": {
@@ -29338,15 +29614,29 @@
         "type": "object",
         "required": [
           "id",
+          "triage_result_id",
           "keys",
           "channel",
           "status",
+          "body",
+          "external_comment_id",
+          "error_code",
+          "confirmed_by",
+          "confirmed_by_name",
           "sent_at",
           "answered_at",
+          "answer",
+          "reply_author",
+          "form",
+          "can_answer",
           "created_at"
         ],
         "properties": {
           "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "triage_result_id": {
             "type": "string",
             "format": "uuid"
           },
@@ -29383,6 +29673,32 @@
             ],
             "type": "string"
           },
+          "body": {
+            "type": "string"
+          },
+          "external_comment_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "error_code": {
+            "enum": [
+              "not_found",
+              "forbidden",
+              "rate_limited",
+              "unavailable"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "confirmed_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "confirmed_by_name": {
+            "type": "string",
+            "nullable": true
+          },
           "sent_at": {
             "type": "string",
             "nullable": true
@@ -29390,6 +29706,28 @@
           "answered_at": {
             "type": "string",
             "nullable": true
+          },
+          "answer": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "reply_author": {
+            "type": "string",
+            "nullable": true
+          },
+          "form": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UiSpec"
+              }
+            ],
+            "nullable": true
+          },
+          "can_answer": {
+            "type": "boolean"
           },
           "created_at": {
             "type": "string"

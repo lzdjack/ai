@@ -24,6 +24,7 @@ import {
   listProjectsBriefRepo,
   suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
 import { fence } from '../service/ticket-material.ts';
 import { ticketNo } from '../service/ticket-service.ts';
 import {
@@ -55,6 +56,7 @@ export interface TriageToolDeps {
   db: Db;
   triage?: TriageSettings;
   leaseSettings?: AiLeaseSettings;
+  connectors?: ConnectorRegistry;
 }
 
 const ACCEPTED_PREFIX = 'Triage accepted.';
@@ -366,7 +368,15 @@ const submitTriageTool = (d: TriageToolDeps) => {
           };
         }
 
-        await completeTriageSubmissionTx(tx, ctx, running.id, checked, settings, call.turn ?? null);
+        await completeTriageSubmissionTx(
+          tx,
+          ctx,
+          running.id,
+          checked,
+          settings,
+          call.turn ?? null,
+          d.connectors,
+        );
         return { text: `${ACCEPTED_PREFIX} Finish with one short sentence.` };
       }),
   });
