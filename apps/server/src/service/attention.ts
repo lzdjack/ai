@@ -22,10 +22,14 @@ import {
 import { permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
-/** 名下任务多久没动静算卡住 */
-const STUCK_TASK_HOURS = 2;
-/** 连续几次采集失败算异常 */
-const FAILED_COLLECTS = 3;
+/** 部署配置（`CC_AI_ATTENTION_*`）：名下任务几小时没动静算卡住；来源连续几次采集失败算异常 */
+export interface AttentionSettings {
+  idleHours: number;
+  failedCollects: number;
+}
+
+export const DEFAULT_ATTENTION_SETTINGS: AttentionSettings = { idleHours: 2, failedCollects: 3 };
+
 /** 每项最多列几条给模型 */
 const ROWS = 20;
 const HOUR_MS = 3_600_000;
@@ -43,6 +47,7 @@ export interface Attention {
 export interface AttentionAsk {
   checks: readonly AiProactiveCheck[];
   staleHours: number;
+  settings: AttentionSettings;
   now?: Date;
 }
 
@@ -72,10 +77,10 @@ export async function attentionOf(tx: Tx, userId: string, a: AttentionAsk): Prom
       check === 'stale_reviews'
         ? await staleReviews(tx, userId, a.staleHours, now)
         : check === 'stuck_tasks'
-          ? await stuckTasks(tx, userId, now)
+          ? await stuckTasks(tx, userId, a.settings.idleHours, now)
           : check === 'pending_releases'
             ? await pendingReleases(tx, userId, a.staleHours, now)
-            : await opsHealth(tx, userId);
+            : await opsHealth(tx, userId, a.settings.failedCollects);
     if (hit) out.push(hit);
   }
   return out;
@@ -143,7 +148,12 @@ async function staleReviews(
 }
 
 /** 修复卡住或要协助：本人发起或修的单停在 needs_help；名下活跃任务在等本人回答，或很久没动静 */
-async function stuckTasks(tx: Tx, userId: string, now: Date): Promise<Attention | null> {
+async function stuckTasks(
+  tx: Tx,
+  userId: string,
+  idleHours: number,
+  now: Date,
+): Promise<Attention | null> {
   const help = await tx
     .select({
       id: tickets.id,
@@ -194,7 +204,7 @@ async function stuckTasks(tx: Tx, userId: string, now: Date): Promise<Attention 
         isNull(aiSessions.deletedAt),
       ),
     );
-  const idleCutoff = now.getTime() - STUCK_TASK_HOURS * HOUR_MS;
+  const idleCutoff = now.getTime() - idleHours * HOUR_MS;
   const keys: string[] = [];
   const items: Record<string, unknown>[] = [];
   const covered = new Set<string>();
@@ -231,7 +241,7 @@ async function stuckTasks(tx: Tx, userId: string, now: Date): Promise<Attention 
     check: 'stuck_tasks',
     digest: sha(keys),
     total: items.length,
-    counts: { waits_for_this_person: asking, idle_after_hours: STUCK_TASK_HOURS },
+    counts: { waits_for_this_person: asking, idle_after_hours: idleHours },
     items: items.slice(0, ROWS),
   };
 }
@@ -337,7 +347,11 @@ async function pendingReleases(
 }
 
 /** 采集与执行器异常（只给管空间或连接器的人）：连接器连续几次采集失败；有单排队而在线的团队执行器一台没有 */
-async function opsHealth(tx: Tx, userId: string): Promise<Attention | null> {
+async function opsHealth(
+  tx: Tx,
+  userId: string,
+  failedCollects: number,
+): Promise<Attention | null> {
   if (!(await canOpsHealth(tx, userId))) return null;
   const enabled = await tx
     .select({ id: connectors.id, name: connectors.name })
@@ -356,8 +370,8 @@ async function opsHealth(tx: Tx, userId: string): Promise<Attention | null> {
         ),
       )
       .orderBy(desc(collectRuns.startedAt))
-      .limit(FAILED_COLLECTS);
-    if (runs.length === FAILED_COLLECTS && runs.every((r) => r.ok === false))
+      .limit(failedCollects);
+    if (runs.length === failedCollects && runs.every((r) => r.ok === false))
       failing.push({ id: c.id, name: c.name, error: runs[0]?.error ?? null });
   }
   const [q] = await tx
@@ -386,7 +400,7 @@ async function opsHealth(tx: Tx, userId: string): Promise<Attention | null> {
     kind: 'connector',
     name: c.name,
     state: 'collect_failing',
-    failed_in_a_row: FAILED_COLLECTS,
+    failed_in_a_row: failedCollects,
     last_error: c.error,
   }));
   if (noRunner)

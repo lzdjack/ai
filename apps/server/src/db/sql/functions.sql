@@ -1363,9 +1363,11 @@ begin
 end $$;
 
 -- 团队执行器上的电脑（AC8c）：按每台团队执行器自己的容量和空位挑（首次开挑在线、空位最多且修单最闲的那台，
--- 记进 runner_id 之后一直固定在那台；那台离线就等、不换机器重建）。内存过 80% 时暂不开新电脑，修单槽位优先。
+-- 记进 runner_id 之后一直固定在那台；那台离线就等、不换机器重建）。内存用到 p_memory_max（CC_COMPUTER_RUNNER_MEMORY_MAX_PERCENT）
+-- 时暂不开新电脑，修单槽位优先。
 drop function if exists sys_runner_computer_take_slot(text);
-create or replace function sys_runner_computer_take_slot(p_kind text)
+drop function if exists sys_runner_computer_take_slot(text, double precision);
+create or replace function sys_runner_computer_take_slot(p_kind text, p_memory_max double precision)
 returns table (
   workspace_id uuid, env_id uuid, env_key text, owner_user_id uuid,
   isolation_level text, runner_id uuid, provider_ref text, had_ref boolean
@@ -1408,7 +1410,7 @@ begin
       and r.scope = 'team'
       and 'computer' = any(r.runner_roles)
       and r.host->'computers'->>'isolation' is not null
-      and coalesce((r.host->>'memory_used')::double precision, 0) < 0.80
+      and coalesce((r.host->>'memory_used')::double precision, 0) < p_memory_max
       and (q.runner_id is null or q.runner_id = r.id)
     order by free_slots desc, running_steps asc, r.priority desc, r.id asc
     limit 1
@@ -1633,8 +1635,8 @@ grant execute on function app_enter_computer(uuid, text) to cc_app;
 grant execute on function sys_computer_call_ok(uuid, uuid, uuid, bigint, text) to cc_app;
 revoke all on function sys_computer_take_slot(text, int) from public;
 grant execute on function sys_computer_take_slot(text, int) to cc_app;
-revoke all on function sys_runner_computer_take_slot(text) from public;
-grant execute on function sys_runner_computer_take_slot(text) to cc_app;
+revoke all on function sys_runner_computer_take_slot(text, double precision) from public;
+grant execute on function sys_runner_computer_take_slot(text, double precision) to cc_app;
 revoke all on function sys_computers_idle(text, int) from public;
 grant execute on function sys_computers_idle(text, int) to cc_app;
 revoke all on function sys_computers_lost(int) from public;

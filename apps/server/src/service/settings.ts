@@ -18,6 +18,7 @@ import type { K8sProviderSettings } from './k8s-provider.ts';
 import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
 import type { OpsSettings } from './ops-service.ts';
+import type { RoutineSettings } from './ai-routine-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
 import type { ApnsKey, PushSettings } from './push-channels.ts';
@@ -110,6 +111,15 @@ export function appSandboxHosts(c: Config): string[] {
   ]);
   return [...new Set([...(c.CC_PUBLIC_URL ? [new URL(c.CC_PUBLIC_URL).origin] : []), ...local])];
 }
+
+/** AI 同事的定时和主动检查（06 §16.2 D13）。 */
+export const routineSettings = (c: Config): RoutineSettings => ({
+  unseenPause: c.CC_AI_ROUTINE_UNSEEN_PAUSE,
+  attention: {
+    idleHours: c.CC_AI_ATTENTION_IDLE_HOURS,
+    failedCollects: c.CC_AI_ATTENTION_FAILED_COLLECTS,
+  },
+});
 
 /** The second look at deliveries (06 §5.7 item 6). */
 export const secondReviewSettings = (c: Config): SecondReviewSettings => ({
@@ -251,6 +261,7 @@ export function computerSettings(c: Config): {
         verify: c.CC_COMPUTER_KEEP_DAYS_VERIFY,
       },
       noticeDays: c.CC_COMPUTER_EXPIRY_NOTICE_DAYS,
+      runnerMemoryMax: c.CC_COMPUTER_RUNNER_MEMORY_MAX_PERCENT / 100,
     },
     tools: {
       offlineWaitMs: c.CC_COMPUTER_OFFLINE_WAIT_SECONDS * 1000,

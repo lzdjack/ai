@@ -556,6 +556,8 @@ export const AiProactiveConfig = Type.Object({
   pause_reason: Nullable(Type.Enum([...AI_PROACTIVE_PAUSE_REASONS])),
   unseen_count: Type.Integer(),
   unseen_pause_limit: Type.Integer(),
+  /** 名下任务几小时没动静算卡住（部署配置） */
+  stuck_idle_hours: Type.Integer(),
   next_check_at: Nullable(Type.String({ format: 'date-time' })),
   last_checked_at: Nullable(Type.String({ format: 'date-time' })),
   last_summary: Nullable(AiProactiveLastSummary),

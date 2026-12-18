@@ -4,6 +4,7 @@ import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
+import type { AttentionSettings } from '../service/attention.ts';
 import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
@@ -13,6 +14,8 @@ export interface WorkToolDeps {
   vault: Vault;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
+  /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
+  attention?: AttentionSettings;
   /**
    * 任务交出改动前把本机代码目录的任务推回目录（AC6-7f，`computerLink`）；回被拒的原因。没有就不推（没有成员
    * 电脑的部署）
@@ -39,6 +42,7 @@ export const ctxOf = (d: WorkToolDeps, call: AiToolWho): LookupCtx => {
     userId,
     ws,
     evidenceDir: d.evidenceDir,
+    ...(d.attention ? { attention: d.attention } : {}),
   };
 };
 

@@ -32,6 +32,7 @@ import {
   accountSettings,
   aiWorkerSettings,
   computerSettings,
+  routineSettings,
   appSandboxHosts,
   appSandboxSettings,
   opsSettings,
@@ -100,7 +101,7 @@ if (role === 'app' || role === 'all') {
       c.CC_DESKTOP_WEB_DIR ?? fileURLToPath(new URL('../../desktop/dist', import.meta.url)),
     desktopUpdatesDir: c.CC_DESKTOP_UPDATES_DIR ?? path.join(c.CC_DATA_DIR, 'desktop-updates'),
     runnerBundleDir: c.CC_RUNNER_BUNDLE_DIR ?? path.join(c.CC_DATA_DIR, 'runner-bundles'),
-    routines: { unseenPause: c.CC_AI_ROUTINE_UNSEEN_PAUSE },
+    routines: routineSettings(c),
     mobileHostFile: fileURLToPath(
       new URL('../../../packages/workbench-ui/dist/app-host-mobile.html', import.meta.url),
     ),
@@ -131,7 +132,7 @@ if (role === 'sys' || role === 'all')
       dnsServers: accountSettings(c).dnsServers,
       everyHours: c.CC_DOMAIN_RECHECK_HOURS,
     },
-    routines: { unseenPause: c.CC_AI_ROUTINE_UNSEEN_PAUSE },
+    routines: routineSettings(c),
     onError: (e) => console.error('cc-sys', e),
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
@@ -177,6 +178,7 @@ if (role === 'ai-worker' || role === 'all') {
     vault,
     plugins: pluginSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+    attention: routineSettings(c).attention,
     handIn: computer.handIn,
   };
   // 结果卡上的按钮能调的工具：就是 AI 同事这些（§16.19「按钮」）

@@ -6855,7 +6855,7 @@
   "aic.proactive.check.stale_reviews": "超时待审核",
   "aic.proactive.check.stale_reviews_sub": "你可见且待审核超阈值的工单",
   "aic.proactive.check.stuck_tasks": "修复卡住或需要协助",
-  "aic.proactive.check.stuck_tasks_sub": "你的单需要协助，或任务等你答 / 超 2h 无进展",
+  "aic.proactive.check.stuck_tasks_sub": "你的单需要协助，或任务等你答 / 超 {hours}h 无进展",
   "aic.proactive.check.pending_releases": "发布待复测或停滞",
   "aic.proactive.check.pending_releases_sub": "与你相关的发布超阈值未复测、待审批或失败",
   "aic.proactive.check.ops_health": "采集与执行器异常",

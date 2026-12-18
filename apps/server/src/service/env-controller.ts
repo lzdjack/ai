@@ -33,6 +33,8 @@ export interface EnvControllerSettings {
   lostMs: number;
   /** 多久看一遍该休眠、该回收的 */
   sweepMs: number;
+  /** 团队执行器那台机器内存用到这个比例就不再开新电脑，留给修单（AC8c） */
+  runnerMemoryMax: number;
 }
 
 export const ENV_CONTROLLER_DEFAULTS: Omit<EnvControllerSettings, 'gatewayUrl' | 'egressAddress'> =
@@ -49,6 +51,7 @@ export const ENV_CONTROLLER_DEFAULTS: Omit<EnvControllerSettings, 'gatewayUrl' |
     noticeDays: 7,
     lostMs: 120_000,
     sweepMs: 30_000,
+    runnerMemoryMax: 0.8,
   };
 
 const KINDS: ServerComputerKind[] = ['verify', 'task', 'personal', 'scratch'];
@@ -283,9 +286,10 @@ export function startEnvController(o: {
     if (runners)
       for (const kind of RUNNER_KINDS)
         for (;;) {
-          const [w] = await q<RunnerWaiting>('select * from sys_runner_computer_take_slot($1)', [
-            kind,
-          ]);
+          const [w] = await q<RunnerWaiting>(
+            'select * from sys_runner_computer_take_slot($1, $2)',
+            [kind, s.runnerMemoryMax],
+          );
           if (!w) break;
           await startRunner(w, kind);
         }

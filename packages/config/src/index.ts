@@ -176,6 +176,8 @@ export const ConfigSchema = Type.Object({
   CC_COMPUTER_IDLE_MINUTES_PERSONAL: Type.Integer({ minimum: 1, default: 10 }),
   CC_COMPUTER_IDLE_MINUTES_TASK: Type.Integer({ minimum: 1, default: 10 }),
   CC_COMPUTER_IDLE_MINUTES_SCRATCH: Type.Integer({ minimum: 1, default: 5 }),
+  // 团队执行器上的电脑（AC8c）：那台机器内存用到百分之几就不再开新电脑，留给修单
+  CC_COMPUTER_RUNNER_MEMORY_MAX_PERCENT: Type.Integer({ minimum: 50, maximum: 99, default: 80 }),
   // 多久回收（D5）：个人电脑多久没用（提前几天通知）、任务结束后几天、草稿沙箱多久没用、验证环境漏删的兜底
   CC_COMPUTER_KEEP_DAYS_PERSONAL: Type.Integer({ minimum: 1, default: 90 }),
   CC_COMPUTER_EXPIRY_NOTICE_DAYS: Type.Integer({ minimum: 0, default: 7 }),
@@ -235,6 +237,10 @@ export const ConfigSchema = Type.Object({
   CC_DOMAIN_RECHECK_HOURS: Type.Integer({ minimum: 1, maximum: 24 * 30, default: 24 }),
   // AI 同事的定时和主动检查（06 §16.2 D13，AC7a/AC7d）：连续几次跑完都没人打开看就自动暂停
   CC_AI_ROUTINE_UNSEEN_PAUSE: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),
+  // 要本人关注的事（主动检查和 AI 同事的 find_attention，06 §16.2 D13）：名下任务几小时没动静算卡住；
+  // 来源连续几次采集失败算异常
+  CC_AI_ATTENTION_IDLE_HOURS: Type.Integer({ minimum: 1, maximum: 72, default: 2 }),
+  CC_AI_ATTENTION_FAILED_COLLECTS: Type.Integer({ minimum: 1, maximum: 20, default: 3 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
