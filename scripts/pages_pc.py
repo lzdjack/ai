@@ -4381,39 +4381,35 @@ def u_tabs(items, on=0):
 
 
 def u_sec(title, *blocks, note="", pick=False):
-    """区块：排版里的一张卡。pick：编辑页里选中的那一块。"""
+    """卡片：排版里的一张卡；没标题的卡（比如一排数字格）不画头部。pick：编辑页里选中的那一张。"""
     nt = f'<span class="cc-uis-note">{note}</span>' if note else ""
-    return f'<div class="cc-card cc-uis is-fill{" cc-uis-pick" if pick else ""}"><div class="cc-uis-hd"><span class="cc-uis-title">{title}</span>{nt}</div>{"".join(blocks)}</div>'
+    hd = f'<div class="cc-uis-hd"><span class="cc-uis-title">{title}</span>{nt}</div>' if title else ""
+    return f'<div class="cc-card cc-uis is-fill{" cc-uis-pick" if pick else ""}">{hd}{"".join(blocks)}</div>'
 
 
 BOARD_TABS = ["本周", "发布", "我负责的模块"]
 
 
-def _sec_intake(pick=False, viewer="林某"):
-    n = (12, 3, 2) if viewer == "林某" else (7, 2, 1)
+def _sec_stats(pick=False, viewer="林某"):
+    n = (12, 3, 2, 8) if viewer == "林某" else (7, 2, 1, 5)
+    return u_sec("", u_stats((n[0], "本周进的单"), (n[1], "没认领", "orange"), (n[2], "需要协助", "red"), (n[3], "修好", "green")), pick=pick)
+
+
+def _sec_unclaimed(viewer="林某"):
     rows = [("TK-20869 分组切换后列表空白", "审批中心 · 2 小时前"), ("TK-20873 导出文件名乱码", "考勤 · 5 小时前"), ("TK-20874 目标进度不更新", "绩效 · 昨天")]
     if viewer != "林某":
         rows = rows[:2]
-    return u_sec("收单", u_stats((n[0], "本周进的单"), (n[1], "没认领", "orange"), (n[2], "需要协助", "red")),
-                 u_list(rows, title="没认领的", btn="认领"), pick=pick)
+    return u_sec("没认领的单", u_list(rows, btn="认领"))
 
 
 def _sec_module():
     return u_sec("按模块", u_table(["模块", "本周进的", "修好", "打回"], [["审批中心", 4, 3, 1], ["考勤", 5, 2, 0], ["绩效", 3, 1, 0]]), u_link("看全部模块"))
 
 
-def _sec_release():
-    return u_sec("这周的发布", u_steps(("发测试", "done"), ("复测", "done"), ("合回主分支", "current"), ("发正式", "todo")),
-                 u_text("审批中心 2.18.0 等合回主分支，复测的 3 张都过了。"), u_btn("去发布"))
-
-
-def board_body(pick=False, drop=False, release=True, viewer="林某"):
-    right = [_sec_module()]
-    if drop:
-        right.append(f'<div class="cc-uis-drop">{I("plus",13,2.4)}放到这里</div>')
-    if release:
-        right.append(_sec_release())
-    return u_cols(u_group("收单", _sec_intake(pick, viewer)), u_group("修复与发布", *right))
+def board_body(pick=False, drop=False, viewer="林某"):
+    """「本周」标签页：上面一排数字，下面左右两张一样高的卡；「这周的发布」放在「发布」标签页。"""
+    tail = f'<div class="cc-uis-drop">{I("plus",13,2.4)}放到这里</div>' if drop else ""
+    return f'<div class="cc-uis-page">{_sec_stats(pick, viewer)}{u_cols(_sec_unclaimed(viewer), _sec_module())}{tail}</div>'
 
 
 def tl_with_board(on=True):
@@ -4464,7 +4460,7 @@ def p_lyedit():
     q = lambda n, s: f'<div class="row g8" style="padding:5px 2px"><span class="ic-box" style="width:22px;height:22px;border-radius:6px;background:var(--fill);color:var(--text-2)">{I("search",11)}</span><div class="col grow" style="gap:0;min-width:0"><span class="f12 w6 ell">{n}</span><span class="f11 t3 ell">{s}</span></div></div>'
     left = (f'<section class="glass pn" style="width:232px;flex:none;padding:14px 12px;gap:7px">'
             f'<div class="row" style="padding:0 2px"><span class="f16 w7 grow">零件</span><span class="f12 t3">拖到中间</span></div>'
-            f'{gh("排版")}{_part("layers","分栏")}{_part("folder","标签页")}{_part("list","分组")}{_part("file","区块")}'
+            f'{gh("排版")}{_part("layers","分栏")}{_part("folder","标签页")}{_part("list","分组")}{_part("file","卡片")}'
             f'{gh("内容")}{_part("zap","数字格")}{_part("msg","一段话")}{_part("list","列表")}{_part("file","表格")}{_part("check","进度")}{_part("link","链接")}{_part("play","按钮")}'
             f'{gh("能绑的数据")}{q("查工单","内置 · 只读")}{q("查发布记录","内置 · 只读")}{q("查 Jira 问题","Jira 插件 · 只读")}'
             f'</section>')
@@ -4478,7 +4474,7 @@ def p_lyedit():
             f'<div class="col g14 grow" style="padding:16px 22px;min-height:0;overflow:hidden;background:color-mix(in srgb,var(--fill) 40%,transparent);{_FADE_B}">'
             f'<div class="row g10">{u_tabs(BOARD_TABS)}<span class="f12 lnk row g4">{I("plus",12,2.4)}加一个标签</span><span class="grow"></span><span class="f12 t3" style="white-space:nowrap">按谁看</span>{_dsel("王芳 · 测试", w=136)}<span class="cc-seg cc-seg-sm"><span class="on">电脑</span><span>手机</span></span></div>'
             f'{board_body(pick=True, drop=True, viewer="王芳")}</div>'
-            f'<div class="row g8 f12" style="padding:10px 18px;border-top:1px solid var(--hair)"><span class="row g6" style="color:var(--ink-green)">{CK()}检查通过，能保存</span><span class="t3">· 5 块 · 1.4 KB</span><span class="grow"></span><span class="t3">王芳看不到绩效的单，所以她这里少一条</span></div>'
+            f'<div class="row g8 f12" style="padding:10px 18px;border-top:1px solid var(--hair)"><span class="row g6" style="color:var(--ink-green)">{CK()}检查通过，能保存</span><span class="t3">· 3 个标签页 · 7 张卡 · 1.4 KB</span><span class="grow"></span><span class="t3">王芳看不到绩效的单，这里少一条</span></div>'
             f'</main>')
     cell = lambda n, name, src, extra="", open_=False: (
         f'<div class="col g8" style="padding:10px 12px;border-radius:12px;background:var(--fill)">'
@@ -4488,8 +4484,8 @@ def p_lyedit():
               f'{_dfld("条件", cond, 52)}{_dfld("显示", _dsel("条数"), 52)}'
               f'{_dfld("颜色", "<span class=\"cc-seg cc-seg-xs\"><span>默认</span><span>蓝</span><span>绿</span><span class=\"on\">橙</span><span>红</span></span>", 52)}')
     right = aside(
-        f'<div class="card" style="padding:12px 14px"><div class="row g8" style="margin-bottom:8px"><span class="mini" style="margin:0" >数字格</span><span class="f12 t3 grow">在「收单」区块里</span><span class="f12 t3">3 / 4 格</span></div>'
-        f'<div class="col g8">{cell(1, "本周进的单", "查工单")}{cell(2, "没认领", "查工单", opened, True)}{cell(3, "需要协助", "查工单")}</div>'
+        f'<div class="card" style="padding:12px 14px"><div class="row g8" style="margin-bottom:8px"><span class="mini" style="margin:0" >数字格</span><span class="f12 t3 grow">在「本周」最上面</span><span class="f12 t3">4 格</span></div>'
+        f'<div class="col g8">{cell(1, "本周进的单", "查工单")}{cell(2, "没认领", "查工单", opened, True)}{cell(3, "需要协助", "查工单")}{cell(4, "修好", "查工单")}</div>'
         f'<div class="row g6 f12 lnk" style="margin-top:10px">{I("plus",12,2.4)}加一格</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">谁看都一样吗</div><div class="f12 t2" style="line-height:1.65">不一样。数按看的人能看到的工单现查，看不到的不算进来；界面里不存数。</div></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">按钮能做什么</div><div class="f12 t2" style="line-height:1.65">只能用已有的功能，比如「认领」。点的人按自己的权限做，要动东西的先出确认卡。</div></div>',
@@ -4499,7 +4495,7 @@ def p_lyedit():
 
 def p_lyhistory():
     """搭界面 · 历史版本（AC10）：从编辑页或团队看板右上角进来。每次保存一版，谁改的、改了什么；选一版看当时的样子，退回也存成新的一版；删掉的区块能恢复。"""
-    vers = [("第 4 版", "现在用的", "林某 · 12-17 15:02", "加了「这周的发布」 · AI 同事起草", False),
+    vers = [("第 4 版", "现在用的", "林某 · 12-17 15:02", "加了「发布」标签页 · AI 同事起草", False),
             ("第 3 版", "", "王芳 · 12-12 10:20", "没认领的单加了「认领」按钮", True),
             ("第 2 版", "", "林某 · 12-10 18:40", "加了「按模块」表格", False),
             ("第 1 版", "", "林某 · 12-08 09:15", "第一次搭 · AI 同事起草", False)]
@@ -4513,13 +4509,13 @@ def p_lyhistory():
             f'<div class="col g12 grow" style="padding:16px 22px;min-height:0;overflow:hidden;{_FADE_B}">'
             f'<div class="row g10"><span class="sec grow">第 3 版当时的样子</span><span class="f12 t3">按你现在能看的出数</span></div>'
             f'<div class="col g14" style="padding:16px;border-radius:16px;background:color-mix(in srgb,var(--fill) 50%,transparent);border:1px solid var(--hair)">'
-            f'<div class="row g10">{u_tabs(BOARD_TABS)}</div>{board_body(release=False)}</div></div>'
+            f'<div class="row g10">{u_tabs(["本周", "我负责的模块"])}</div>{board_body()}</div></div>'
             f'</main>')
     right = aside(
         f'<div class="card" style="padding:12px 12px"><div class="mini" style="padding:0 2px">版本</div><div class="col g4">{vl}</div></div>',
         f'<div class="card" style="padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)"><div class="mini">第 3 版和现在比</div>'
-        f'<div class="row g8 f13" style="padding:4px 0"><span class="tag tg-r" style="height:19px">少了</span><span class="grow">「这周的发布」一块</span></div>'
-        f'<div class="row g8 f13" style="padding:4px 0 8px"><span class="tag tg-n" style="height:19px">一样</span><span class="grow t2">收单、按模块</span></div>'
+        f'<div class="row g8 f13" style="padding:4px 0"><span class="tag tg-r" style="height:19px">少了</span><span class="grow">「发布」标签页</span></div>'
+        f'<div class="row g8 f13" style="padding:4px 0 8px"><span class="tag tg-n" style="height:19px">一样</span><span class="grow t2">本周、我负责的模块</span></div>'
         f'<div class="f12 t2" style="line-height:1.6;padding-top:8px;border-top:1px solid var(--hair)">退回会存成第 5 版，所有人打开团队看板就是这个样子；第 4 版留着，随时能换回来。</div>'
         f'<button class="abtn a-pri" style="width:100%;justify-content:center;height:36px;margin-top:10px">{I("undo",14)}退回到第 3 版</button></div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">删掉的区块</div>'

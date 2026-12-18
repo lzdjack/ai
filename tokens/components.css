@@ -607,13 +607,15 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
 .cc-uis-old{font-size:var(--fs-sm);color:var(--text-3)}
 .cc-uis .is-blue{color:var(--ink-blue)}.cc-uis .is-green{color:var(--ink-green)}.cc-uis .is-orange{color:var(--ink-orange)}.cc-uis .is-red{color:var(--ink-red)}
 
-/* 12.1 layout 场合（AC10 可搭界面，06 §16.19）：分栏、标签页、分组、区块；预留区块的空态；编辑页里选中和放置 */
+/* 12.1 layout 场合（AC10 可搭界面，06 §16.19）：分栏、标签页、分组、卡片；预留区块的空态；编辑页里选中和放置 */
 .cc-uis-page{display:flex;flex-direction:column;gap:14px;min-width:0}
 .cc-uis-tabs{align-self:flex-start}
 .cc-uis-cols{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:14px;align-items:start;min-width:0}
 .cc-uis-group{display:flex;flex-direction:column;gap:10px;min-width:0}
 .cc-uis-group-t{display:flex;align-items:center;gap:6px;font-size:var(--fs-sm);font-weight:700;color:var(--text-3)}
 .cc-uis.is-fill{width:auto}
+.cc-uis.is-fill .cc-uis-list{background:none;padding:0}  /* 排版里的卡已经是一层底，列表不再套灰底 */
+.cc-uis-page>.cc-uis-cols>.cc-uis{align-self:stretch}
 .cc-slot{
   display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--r-lg);
   border:1.5px dashed var(--border-ctl);background:color-mix(in srgb,var(--fill) 50%,transparent);
