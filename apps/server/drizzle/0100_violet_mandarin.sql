@@ -53,6 +53,7 @@ CREATE TABLE "ui_layouts" (
 	CONSTRAINT "ui_layouts_slot_check" CHECK (slot in ('board', 'ticket_side', 'ai_side'))
 );
 --> statement-breakpoint
+ALTER TABLE "skills" DROP CONSTRAINT "skills_kind_check";--> statement-breakpoint
 ALTER TABLE "ui_layout_drafts" ADD CONSTRAINT "ui_layout_drafts_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ui_layout_drafts" ADD CONSTRAINT "ui_layout_drafts_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ui_layout_versions" ADD CONSTRAINT "ui_layout_versions_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -60,4 +61,5 @@ ALTER TABLE "ui_layout_versions" ADD CONSTRAINT "ui_layout_versions_created_by_u
 ALTER TABLE "ui_layout_versions" ADD CONSTRAINT "ui_layout_versions_layout_fk" FOREIGN KEY ("workspace_id","layout_id") REFERENCES "public"."ui_layouts"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ui_layouts" ADD CONSTRAINT "ui_layouts_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ui_layouts" ADD CONSTRAINT "ui_layouts_deleted_by_users_id_fk" FOREIGN KEY ("deleted_by") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "ui_layouts_slot_key" ON "ui_layouts" USING btree ("workspace_id","slot") WHERE deleted_at is null;
+CREATE UNIQUE INDEX "ui_layouts_slot_key" ON "ui_layouts" USING btree ("workspace_id","slot") WHERE deleted_at is null;--> statement-breakpoint
+ALTER TABLE "skills" ADD CONSTRAINT "skills_kind_check" CHECK (kind in ('coding', 'verify', 'card', 'layout'));

@@ -28,6 +28,7 @@ import {
   cancelTicket,
   dropWaitingDelivery,
   releaseFacts,
+  startWaitingOwnerRound,
   ticketSummary,
 } from './ticket-service.ts';
 
@@ -200,7 +201,8 @@ export function decideSourceRecall(
         sourceRecallKeptAt: new Date(),
         sourceRecallKeptBy: userId,
       } as never);
-      await publishTicket(tx, ctx, next);
+      const started = await startWaitingOwnerRound(tx, ctx, t.id);
+      if (!started) await publishTicket(tx, ctx, next);
       return;
     }
     if ((await releaseFacts(tx, t.id)).releasing)

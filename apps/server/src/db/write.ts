@@ -8,8 +8,19 @@ import type { PgColumn, PgInsertValue, PgTable, PgUpdateSetSource } from 'drizzl
 import type { ActorCtx, Tx } from './client.ts';
 import { events, type ActionKind, type RevertMode } from './events.ts';
 import { updateRevertMode } from './revert-policy.ts';
-import { BUILTIN_ROLES } from '@cloudcraft/core-protocol';
-import { roleBindings, roles, workspaceMembers, workspaces } from './schema/index.ts';
+import {
+  BUILTIN_ROLES,
+  DEFAULT_TRIAGE_LABEL_KEYS,
+  defaultTeamAgentSettings,
+} from '@cloudcraft/core-protocol';
+import { tr } from '../service/i18n.ts';
+import {
+  aiAgentProfiles,
+  roleBindings,
+  roles,
+  workspaceMembers,
+  workspaces,
+} from './schema/index.ts';
 
 export type TenantTable = PgTable & {
   id: PgColumn;
@@ -311,5 +322,16 @@ export async function createWorkspace(
     if (r.is_owner) owner = row.id;
   }
   await insertRow(tx, ctx, roleBindings, { userId, roleId: owner, scopeType: 'workspace' });
+  // 每个工作空间一个团队同事（06 §16.18.2）
+  await tx
+    .insert(aiAgentProfiles)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: 'team',
+      displayName: '',
+      settings: defaultTeamAgentSettings(DEFAULT_TRIAGE_LABEL_KEYS.map((k) => tr(k))),
+      status: 'active',
+    })
+    .onConflictDoNothing();
   return ctx;
 }

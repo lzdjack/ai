@@ -22,8 +22,10 @@ import {
   DATA_PERMISSIONS,
   ENV_CREDENTIAL_TYPES,
   ENV_LOGIN_STATES,
+  ROUND_QUEUE_REASONS,
   ROUND_STATUSES,
   type SecondReview,
+  TICKET_KINDS,
   TICKET_STATUSES,
   type SupplementStatus,
 } from '@cloudcraft/core-protocol';
@@ -134,6 +136,11 @@ export const tickets = projectTable(
      * Reserved for phase 2 (06 §14.6 items 1-2, M4): what kind of work it is, the change set slice it
      * was derived from, and context such as origin_ticket_id. M1 tickets are bugs with no parent.
      */
+    /** 空间配置里的分诊标签（06 §16.18.2、§16.18.3） */
+    labels: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     kind: text().notNull().default('bug'),
     contextMeta: jsonb().notNull().default({}),
     parentRefType: varchar({ length: 32 }),
@@ -150,6 +157,7 @@ export const tickets = projectTable(
       .on(t.workspaceId, t.parentRefType, t.parentRefId)
       .where(sql`parent_ref_id is not null`),
     enumCheck('tickets_source_check', 'source_type', ['connector', 'manual', 'system']),
+    enumCheck('tickets_kind_check', 'kind', TICKET_KINDS),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
     enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
   ],
@@ -173,7 +181,12 @@ export const ticketAssignees = projectTable(
       foreignColumns: [tickets.workspaceId, tickets.id],
     }),
     unique('ticket_assignees_key').on(t.ticketId, t.userId),
-    enumCheck('ticket_assignees_source_check', 'source', ['auto', 'manual', 'temp_override']),
+    enumCheck('ticket_assignees_source_check', 'source', [
+      'auto',
+      'manual',
+      'temp_override',
+      'triage',
+    ]),
   ],
 );
 
@@ -238,6 +251,7 @@ export const rounds = projectTable(
       .where(sql`status in ('queued', 'fixing', 'needs_help') and deleted_at is null`),
     index('rounds_flow_idx').on(t.flowInstanceId),
     enumCheck('rounds_status_check', 'status', ROUND_STATUSES),
+    enumCheck('rounds_queue_reason_check', 'queue_reason', ROUND_QUEUE_REASONS),
     enumCheck('rounds_cause_check', 'cause', [
       'new',
       'code_rejected',

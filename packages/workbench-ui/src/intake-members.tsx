@@ -203,7 +203,7 @@ export function IntakeMembers(p: {
   const way = (issue: IdentityIssueRow, w: FixerWay, label: string, cls: string) => {
     const perm = {
       bind: 'core:members:manage',
-      temp: 'core:tickets:create',
+      temp: 'core:tickets:assign',
       cancel: 'core:tickets:cancel',
     }[w];
     return (

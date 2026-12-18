@@ -18,8 +18,17 @@ export const TICKET_STATUSES = [
   'done',
 ] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
+export const TICKET_KINDS = ['bug', 'requirement'] as const;
+export type TicketKind = (typeof TICKET_KINDS)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
+export const ROUND_QUEUE_REASONS = [
+  'waiting_onboard',
+  'waiting_runner',
+  'waiting_triage',
+  'waiting_owner',
+] as const;
+export type RoundQueueReason = (typeof ROUND_QUEUE_REASONS)[number];
 /** who works on a round: the Bot, or a person who took it over (06 §3.1 我来接手) */
 export const RoundExecutor = Type.Union([Type.Literal('bot'), Type.Literal('human')]);
 export type RoundExecutor = Static<typeof RoundExecutor>;
@@ -449,6 +458,7 @@ export const TicketRound = Type.Object({
   /** new, code_rejected … (06 §2.5 rounds.cause) */
   cause: Type.String(),
   status: Type.Enum(ROUND_STATUSES),
+  queue_reason: Type.Optional(Nullable(Type.Enum(ROUND_QUEUE_REASONS))),
   reason: Nullable(Type.String()),
   executor: RoundExecutor,
   /** 「我来接手」: who took this round over, when, on which branch */

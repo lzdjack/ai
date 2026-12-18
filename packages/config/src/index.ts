@@ -244,6 +244,13 @@ export const ConfigSchema = Type.Object({
   CC_LAYOUT_DRAFT_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   CC_AI_ATTENTION_IDLE_HOURS: Type.Integer({ minimum: 1, maximum: 72, default: 2 }),
   CC_AI_ATTENTION_FAILED_COLLECTS: Type.Integer({ minimum: 1, maximum: 20, default: 3 }),
+  // 团队同事收单分诊（06 §16.18.3）：单回合超时秒数、最多请求模型次数、校验没过最多重交次数、
+  // 连续失败几次通知管理员、失败通知最少隔几分钟
+  CC_TRIAGE_TURN_TIMEOUT_SEC: Type.Integer({ minimum: 10, maximum: 600, default: 120 }),
+  CC_TRIAGE_MAX_MODEL_CALLS: Type.Integer({ minimum: 1, maximum: 50, default: 12 }),
+  CC_TRIAGE_MAX_RESUBMIT: Type.Integer({ minimum: 0, maximum: 10, default: 2 }),
+  CC_TRIAGE_FAILURE_STREAK: Type.Integer({ minimum: 1, maximum: 50, default: 3 }),
+  CC_TRIAGE_NOTIFY_INTERVAL_MIN: Type.Integer({ minimum: 1, maximum: 1440, default: 60 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist

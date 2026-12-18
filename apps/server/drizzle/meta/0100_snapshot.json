@@ -1,6 +1,6 @@
 {
-  "id": "323c777b-cf5a-44a8-b11c-b02f5c49790b",
-  "prevId": "b004cce4-671e-45f2-98db-c4fbced1db95",
+  "id": "a4541538-c1c6-46fa-b6e6-d5ea6888027b",
+  "prevId": "95e86ce2-dedf-4f49-a7e4-163d827d17dd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -163,6 +163,19 @@
           "notNull": true,
           "default": 3
         },
+        "no_owner_policy": {
+          "name": "no_owner_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'wait'"
+        },
+        "fallback_owner_user_id": {
+          "name": "fallback_owner_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "rev": {
           "name": "rev",
           "type": "integer",
@@ -233,6 +246,15 @@
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "projects_fallback_owner_user_id_users_id_fk": {
+          "name": "projects_fallback_owner_user_id_users_id_fk",
+          "tableFrom": "projects",
+          "tableTo": "users",
+          "columnsFrom": ["fallback_owner_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -256,6 +278,14 @@
         "projects_evidence_purge_hour_check": {
           "name": "projects_evidence_purge_hour_check",
           "value": "evidence_purge_hour between 0 and 23"
+        },
+        "projects_no_owner_policy_check": {
+          "name": "projects_no_owner_policy_check",
+          "value": "no_owner_policy in ('wait', 'fallback')"
+        },
+        "projects_fallback_owner_check": {
+          "name": "projects_fallback_owner_check",
+          "value": "no_owner_policy <> 'fallback' or fallback_owner_user_id is not null"
         },
         "projects_status_check": {
           "name": "projects_status_check",
@@ -8983,6 +9013,10 @@
           "name": "rounds_status_check",
           "value": "status in ('queued', 'fixing', 'needs_help', 'delivered', 'stopped')"
         },
+        "rounds_queue_reason_check": {
+          "name": "rounds_queue_reason_check",
+          "value": "queue_reason in ('waiting_onboard', 'waiting_runner', 'waiting_triage', 'waiting_owner')"
+        },
         "rounds_cause_check": {
           "name": "rounds_cause_check",
           "value": "cause in ('new', 'code_rejected', 'test_rejected', 'mr_rejected', 'main_conflict', 'manual_restart', 'contract_updated')"
@@ -9128,7 +9162,7 @@
       "checkConstraints": {
         "ticket_assignees_source_check": {
           "name": "ticket_assignees_source_check",
-          "value": "source in ('auto', 'manual', 'temp_override')"
+          "value": "source in ('auto', 'manual', 'temp_override', 'triage')"
         }
       },
       "isRLSEnabled": false
@@ -9313,6 +9347,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "labels": {
+          "name": "labels",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "kind": {
           "name": "kind",
@@ -9505,6 +9546,10 @@
         "tickets_source_check": {
           "name": "tickets_source_check",
           "value": "source_type in ('connector', 'manual', 'system')"
+        },
+        "tickets_kind_check": {
+          "name": "tickets_kind_check",
+          "value": "kind in ('bug', 'requirement')"
         },
         "tickets_status_check": {
           "name": "tickets_status_check",
@@ -12180,7 +12225,7 @@
         },
         "identity_issues_resolution_check": {
           "name": "identity_issues_resolution_check",
-          "value": "resolution in ('identity', 'temp_override', 'cancelled')"
+          "value": "resolution in ('identity', 'temp_override', 'triage', 'cancelled')"
         }
       },
       "isRLSEnabled": false
@@ -19468,6 +19513,936 @@
         "user_changes_kind_check": {
           "name": "user_changes_kind_check",
           "value": "kind in ('session_created', 'session_deleted', 'inbox_item', 'card_count', 'task_updated', 'routine_updated', 'feed_updated')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.info_requests": {
+      "name": "info_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "triage_result_id": {
+          "name": "triage_result_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "keys": {
+          "name": "keys",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel": {
+          "name": "channel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "external_comment_id": {
+          "name": "external_comment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answer": {
+          "name": "answer",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "info_requests_ticket_idx": {
+          "name": "info_requests_ticket_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "info_requests_ws_created_idx": {
+          "name": "info_requests_ws_created_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "info_requests_workspace_id_workspaces_id_fk": {
+          "name": "info_requests_workspace_id_workspaces_id_fk",
+          "tableFrom": "info_requests",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "info_requests_confirmed_by_users_id_fk": {
+          "name": "info_requests_confirmed_by_users_id_fk",
+          "tableFrom": "info_requests",
+          "tableTo": "users",
+          "columnsFrom": ["confirmed_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "info_requests_ticket_fk": {
+          "name": "info_requests_ticket_fk",
+          "tableFrom": "info_requests",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "info_requests_result_fk": {
+          "name": "info_requests_result_fk",
+          "tableFrom": "info_requests",
+          "tableTo": "triage_results",
+          "columnsFrom": ["workspace_id", "triage_result_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "info_requests_ws_id_key": {
+          "name": "info_requests_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "info_requests_channel_check": {
+          "name": "info_requests_channel_check",
+          "value": "channel in ('source_comment', 'in_app')"
+        },
+        "info_requests_status_check": {
+          "name": "info_requests_status_check",
+          "value": "status in ('pending_confirm', 'sent', 'failed', 'answered', 'unsupported', 'cancelled')"
+        },
+        "info_requests_keys_check": {
+          "name": "info_requests_keys_check",
+          "value": "cardinality(keys) >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.triage_decisions": {
+      "name": "triage_decisions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "triage_result_id": {
+          "name": "triage_result_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous": {
+          "name": "previous",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "by_user": {
+          "name": "by_user",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "triage_decisions_result_idx": {
+          "name": "triage_decisions_result_idx",
+          "columns": [
+            {
+              "expression": "triage_result_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "triage_decisions_ticket_key_idx": {
+          "name": "triage_decisions_ticket_key_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "triage_decisions_workspace_id_workspaces_id_fk": {
+          "name": "triage_decisions_workspace_id_workspaces_id_fk",
+          "tableFrom": "triage_decisions",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_decisions_by_user_users_id_fk": {
+          "name": "triage_decisions_by_user_users_id_fk",
+          "tableFrom": "triage_decisions",
+          "tableTo": "users",
+          "columnsFrom": ["by_user"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_decisions_result_fk": {
+          "name": "triage_decisions_result_fk",
+          "tableFrom": "triage_decisions",
+          "tableTo": "triage_results",
+          "columnsFrom": ["workspace_id", "triage_result_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_decisions_ticket_fk": {
+          "name": "triage_decisions_ticket_fk",
+          "tableFrom": "triage_decisions",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "triage_decisions_ws_id_key": {
+          "name": "triage_decisions_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "triage_decisions_key_check": {
+          "name": "triage_decisions_key_check",
+          "value": "key in ('project', 'kind', 'severity', 'assignee', 'labels')"
+        },
+        "triage_decisions_action_check": {
+          "name": "triage_decisions_action_check",
+          "value": "action in ('applied_auto', 'adopted', 'changed', 'undone')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.triage_results": {
+      "name": "triage_results",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_no": {
+          "name": "run_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trigger": {
+          "name": "trigger",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "turn_id": {
+          "name": "turn_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "card": {
+          "name": "card",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suggestions": {
+          "name": "suggestions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "missing_keys": {
+          "name": "missing_keys",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "skill_id": {
+          "name": "skill_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skill_version": {
+          "name": "skill_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error_code": {
+          "name": "error_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error_detail": {
+          "name": "error_detail",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "usage": {
+          "name": "usage",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "triage_results_active_key": {
+          "name": "triage_results_active_key",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "status in ('queued', 'running') and deleted_at is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "triage_results_ws_started_idx": {
+          "name": "triage_results_ws_started_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "triage_results_ws_created_idx": {
+          "name": "triage_results_ws_created_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "triage_results_workspace_id_workspaces_id_fk": {
+          "name": "triage_results_workspace_id_workspaces_id_fk",
+          "tableFrom": "triage_results",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_results_requested_by_users_id_fk": {
+          "name": "triage_results_requested_by_users_id_fk",
+          "tableFrom": "triage_results",
+          "tableTo": "users",
+          "columnsFrom": ["requested_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_results_ticket_fk": {
+          "name": "triage_results_ticket_fk",
+          "tableFrom": "triage_results",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_results_session_fk": {
+          "name": "triage_results_session_fk",
+          "tableFrom": "triage_results",
+          "tableTo": "ai_sessions",
+          "columnsFrom": ["workspace_id", "session_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_results_skill_fk": {
+          "name": "triage_results_skill_fk",
+          "tableFrom": "triage_results",
+          "tableTo": "skills",
+          "columnsFrom": ["workspace_id", "skill_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "triage_results_ws_id_key": {
+          "name": "triage_results_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        },
+        "triage_results_ticket_run_key": {
+          "name": "triage_results_ticket_run_key",
+          "nullsNotDistinct": false,
+          "columns": ["ticket_id", "run_no"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "triage_results_trigger_check": {
+          "name": "triage_results_trigger_check",
+          "value": "trigger in ('created', 'retriage', 'reply')"
+        },
+        "triage_results_status_check": {
+          "name": "triage_results_status_check",
+          "value": "status in ('queued', 'running', 'done', 'failed', 'skipped')"
+        },
+        "triage_results_error_check": {
+          "name": "triage_results_error_check",
+          "value": "error_code in ('model_unavailable', 'timeout', 'invalid_output', 'over_limit', 'internal')"
+        },
+        "triage_results_run_no_check": {
+          "name": "triage_results_run_no_check",
+          "value": "run_no >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.triage_rules": {
+      "name": "triage_rules",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "proposed_by": {
+          "name": "proposed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_ticket_id": {
+          "name": "from_ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reject_reason": {
+          "name": "reject_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "used_count": {
+          "name": "used_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "triage_rules_ws_status_idx": {
+          "name": "triage_rules_ws_status_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "triage_rules_proposer_pending_idx": {
+          "name": "triage_rules_proposer_pending_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "proposed_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "status = 'pending' and deleted_at is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "triage_rules_workspace_id_workspaces_id_fk": {
+          "name": "triage_rules_workspace_id_workspaces_id_fk",
+          "tableFrom": "triage_rules",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_rules_proposed_by_users_id_fk": {
+          "name": "triage_rules_proposed_by_users_id_fk",
+          "tableFrom": "triage_rules",
+          "tableTo": "users",
+          "columnsFrom": ["proposed_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_rules_decided_by_users_id_fk": {
+          "name": "triage_rules_decided_by_users_id_fk",
+          "tableFrom": "triage_rules",
+          "tableTo": "users",
+          "columnsFrom": ["decided_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "triage_rules_ticket_fk": {
+          "name": "triage_rules_ticket_fk",
+          "tableFrom": "triage_rules",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "from_ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "triage_rules_ws_id_key": {
+          "name": "triage_rules_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "triage_rules_status_check": {
+          "name": "triage_rules_status_check",
+          "value": "status in ('pending', 'active', 'rejected', 'disabled')"
+        },
+        "triage_rules_used_count_check": {
+          "name": "triage_rules_used_count_check",
+          "value": "used_count >= 0"
         }
       },
       "isRLSEnabled": false

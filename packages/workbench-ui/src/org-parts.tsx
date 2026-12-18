@@ -58,6 +58,8 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
     perms: [
       'core:tickets:view',
       'core:tickets:create',
+      'core:tickets:assign',
+      'core:tickets:triage',
       'core:tickets:review',
       'core:tickets:cancel',
       'core:tickets:complete',
@@ -73,6 +75,8 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
         ![
           'core:tickets:view',
           'core:tickets:create',
+          'core:tickets:assign',
+          'core:tickets:triage',
           'core:tickets:review',
           'core:tickets:cancel',
           'core:tickets:complete',

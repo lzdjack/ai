@@ -9892,6 +9892,114 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/projects/{id}/no-owner-policy": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdNoOwnerPolicy",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectNoOwnerPolicyView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesProjectsByIdNoOwnerPolicy",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveProjectNoOwnerPolicyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectNoOwnerPolicyView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects/{id}/release-config": {
       "get": {
         "operationId": "getWorkspacesProjectsByIdReleaseConfig",
@@ -12100,6 +12208,519 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent": {
+      "get": {
+        "operationId": "getWorkspacesTeamAgent",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamAgentView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchWorkspacesTeamAgent",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTeamAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamAgentView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/rules": {
+      "get": {
+        "operationId": "getWorkspacesTeamAgentRules",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "active",
+                "rejected",
+                "disabled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesTeamAgentRules",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTriageRuleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/rules/{id}": {
+      "patch": {
+        "operationId": "patchWorkspacesTeamAgentRulesById",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTriageRuleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesTeamAgentRulesById",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/rules/{id}/approve": {
+      "post": {
+        "operationId": "postWorkspacesTeamAgentRulesByIdApprove",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/rules/{id}/disable": {
+      "post": {
+        "operationId": "postWorkspacesTeamAgentRulesByIdDisable",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/rules/{id}/reject": {
+      "post": {
+        "operationId": "postWorkspacesTeamAgentRulesByIdReject",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectTriageRuleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageRuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/team-agent/stats": {
+      "get": {
+        "operationId": "getWorkspacesTeamAgentStats",
+        "tags": [
+          "team-agent"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamAgentStats"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -18850,6 +19471,25 @@
           }
         }
       },
+      "CreateTriageRuleRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "from_ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateWorkspaceRequest": {
         "type": "object",
         "required": [
@@ -20375,6 +21015,7 @@
             "enum": [
               "identity",
               "temp_override",
+              "triage",
               "cancelled"
             ],
             "nullable": true
@@ -23601,6 +24242,41 @@
           }
         }
       },
+      "ProjectNoOwnerPolicyView": {
+        "type": "object",
+        "required": [
+          "rev",
+          "policy",
+          "fallback_owner_user_id",
+          "fallback_owner_name",
+          "can_manage"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "policy": {
+            "enum": [
+              "wait",
+              "fallback"
+            ],
+            "type": "string"
+          },
+          "fallback_owner_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "fallback_owner_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "can_manage": {
+            "type": "boolean"
+          }
+        }
+      },
       "ProjectRow": {
         "type": "object",
         "required": [
@@ -23917,6 +24593,17 @@
             "nullable": true
           }
         }
+      },
+      "RejectTriageRuleRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "ReleaseConfigRequest": {
         "type": "object",
@@ -26337,6 +27024,31 @@
           }
         }
       },
+      "SaveProjectNoOwnerPolicyRequest": {
+        "type": "object",
+        "required": [
+          "policy"
+        ],
+        "properties": {
+          "policy": {
+            "enum": [
+              "wait",
+              "fallback"
+            ],
+            "type": "string"
+          },
+          "fallback_owner_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "SaveRunnerConnectRequest": {
         "type": "object",
         "required": [
@@ -27921,6 +28633,376 @@
           }
         }
       },
+      "TeamAgentApply": {
+        "type": "object",
+        "required": [
+          "labels",
+          "kind",
+          "severity",
+          "project",
+          "assignee"
+        ],
+        "properties": {
+          "labels": {
+            "enum": [
+              "auto",
+              "suggest"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "auto",
+              "suggest"
+            ],
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "auto",
+              "suggest"
+            ],
+            "type": "string"
+          },
+          "project": {
+            "enum": [
+              "auto",
+              "suggest"
+            ],
+            "type": "string"
+          },
+          "assignee": {
+            "enum": [
+              "auto",
+              "suggest"
+            ],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentAsk": {
+        "type": "object",
+        "required": [
+          "mode",
+          "max_per_ticket",
+          "keys"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "auto",
+              "confirm",
+              "off"
+            ],
+            "type": "string"
+          },
+          "max_per_ticket": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "keys": {
+            "$ref": "#/components/schemas/TeamAgentAskKeys"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentAskKeySetting": {
+        "type": "object",
+        "required": [
+          "on",
+          "wording"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "wording": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentAskKeys": {
+        "type": "object",
+        "required": [
+          "repro_steps",
+          "account",
+          "environment",
+          "expected",
+          "frequency",
+          "screenshot",
+          "error_text"
+        ],
+        "properties": {
+          "repro_steps": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "account": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "screenshot": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          },
+          "error_text": {
+            "$ref": "#/components/schemas/TeamAgentAskKeySetting"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentRecentItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "ticket_no",
+          "ticket_title",
+          "status",
+          "error_code",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "error_code": {
+            "enum": [
+              "model_unavailable",
+              "timeout",
+              "invalid_output",
+              "over_limit",
+              "internal"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamAgentSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "name",
+          "avatar",
+          "apply",
+          "wait_before_fix_min",
+          "hourly_limit",
+          "model",
+          "skill",
+          "labels",
+          "ask"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "nullable": true
+          },
+          "avatar": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "nullable": true
+          },
+          "apply": {
+            "$ref": "#/components/schemas/TeamAgentApply"
+          },
+          "wait_before_fix_min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "hourly_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "nullable": true
+          },
+          "skill": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamAgentSkillRef"
+              }
+            ],
+            "nullable": true
+          },
+          "labels": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 12
+            }
+          },
+          "ask": {
+            "$ref": "#/components/schemas/TeamAgentAsk"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentSkillRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamAgentStats": {
+        "type": "object",
+        "required": [
+          "days",
+          "triaged",
+          "adopted",
+          "changed",
+          "auto_applied",
+          "asked",
+          "answered",
+          "failed",
+          "rules_pending",
+          "rules_active",
+          "recent"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "triaged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "adopted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "auto_applied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "answered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rules_pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rules_active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamAgentRecentItem"
+            }
+          }
+        }
+      },
+      "TeamAgentView": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev",
+          "can_manage",
+          "can_triage",
+          "settings",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "can_triage": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/TeamAgentSettings"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "TestRecordView": {
         "type": "object",
         "required": [
@@ -28220,6 +29302,16 @@
               "stopped"
             ],
             "type": "string"
+          },
+          "queue_reason": {
+            "enum": [
+              "waiting_onboard",
+              "waiting_runner",
+              "waiting_triage",
+              "waiting_owner"
+            ],
+            "type": "string",
+            "nullable": true
           },
           "reason": {
             "type": "string",
@@ -28589,6 +29681,135 @@
           },
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "TriageRuleList": {
+        "type": "object",
+        "required": [
+          "items",
+          "active_count",
+          "active_limit",
+          "my_pending_count",
+          "pending_limit",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageRuleRow"
+            }
+          },
+          "active_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "my_pending_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending_limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TriageRuleRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "status",
+          "proposed_by",
+          "proposed_by_name",
+          "from_ticket_id",
+          "from_ticket_no",
+          "decided_by",
+          "decided_by_name",
+          "decided_at",
+          "reject_reason",
+          "used_count",
+          "created_at",
+          "updated_at",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "rejected",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "proposed_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proposed_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "from_ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "from_ticket_no": {
+            "type": "string",
+            "nullable": true
+          },
+          "decided_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "decided_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "decided_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "reject_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "used_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -29162,6 +30383,244 @@
           },
           "rev": {
             "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateTeamAgentRequest": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40,
+            "nullable": true
+          },
+          "avatar": {
+            "type": "string",
+            "maxLength": 500,
+            "nullable": true
+          },
+          "apply": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "enum": [
+                  "auto",
+                  "suggest"
+                ],
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "auto",
+                  "suggest"
+                ],
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "auto",
+                  "suggest"
+                ],
+                "type": "string"
+              },
+              "project": {
+                "enum": [
+                  "auto",
+                  "suggest"
+                ],
+                "type": "string"
+              },
+              "assignee": {
+                "enum": [
+                  "auto",
+                  "suggest"
+                ],
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "wait_before_fix_min": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "hourly_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "nullable": true
+          },
+          "skill": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TeamAgentSkillRef"
+              }
+            ],
+            "nullable": true
+          },
+          "labels": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 12
+            }
+          },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "enum": [
+                  "auto",
+                  "confirm",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "max_per_ticket": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "keys": {
+                "type": "object",
+                "properties": {
+                  "repro_steps": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "account": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "environment": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "frequency": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "screenshot": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "error_text": {
+                    "type": "object",
+                    "properties": {
+                      "on": {
+                        "type": "boolean"
+                      },
+                      "wording": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "nullable": true
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateTriageRuleRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false

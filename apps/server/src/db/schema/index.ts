@@ -12,5 +12,6 @@ export * from './workflow.ts';
 export * from './skills.ts';
 export * from './ai.ts';
 export * from './ai-colleague.ts';
+export * from './triage.ts';
 export * from './modules.ts';
 export * from './layouts.ts';

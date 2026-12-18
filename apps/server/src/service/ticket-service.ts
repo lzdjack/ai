@@ -37,6 +37,7 @@ import {
   type RatchetTest,
   type RiskRules,
   type RoundExecutor,
+  type RoundQueueReason,
   type TicketDetail,
   type RoundTaskView,
   workflowChain,
@@ -116,6 +117,7 @@ import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
 import { acceptanceOfItem, latestVerdict, needsAcceptanceConfirm, roundTask } from './ai-result.ts';
+import { activeFallbackOwner, ownerOf } from './ticket-owner.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -463,8 +465,11 @@ export interface CollectedTicket {
 }
 
 /**
- * A collected report becomes a ticket with round 1 (06 §4.3–§4.5). The project not ready yet (no
- * repository): round 1 waits as queued(waiting_onboard) and starts once it is (startWaitingRounds).
+ * A collected report becomes a ticket with round 1 (06 §4.3–§4.5, §16.18.9):
+ * - project not ready yet (no repo): round 1 queues as `waiting_onboard` (highest priority)
+ * - no owner (no matched assignee and project no_owner_policy != 'fallback' with active fallback):
+ *   round 1 queues as `waiting_owner` until assigned / fallback configured
+ * - otherwise: round 1 starts immediately.
  * Fixers get 「接到新单」.
  */
 export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedTicket) {
@@ -472,6 +477,12 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
   if (!project || project.deletedAt) throw new ApiFailure(404, 'project.not_found');
   const repoSpecs = await projectRepoSpecs(tx, project.id);
   const waiting = repoSpecs.length === 0;
+  const hasOwner = c.assignees.length > 0 || (await activeFallbackOwner(tx, project)) !== null;
+  const queueReason: RoundQueueReason | null = waiting
+    ? 'waiting_onboard'
+    : !hasOwner
+      ? 'waiting_owner'
+      : null;
   const seq = await nextTicketNo(tx, ctx.workspaceId);
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
@@ -490,7 +501,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
     title: c.item.title.slice(0, 120),
     body: c.item.snapshot.body,
     priority: c.priority,
-    status: waiting ? 'pending' : 'fixing',
+    status: queueReason ? 'pending' : 'fixing',
     currentRound: 1,
     createdBy: c.reporterId,
   });
@@ -502,14 +513,14 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
       source: 'auto',
     });
   let flowId: string | null = null;
-  if (waiting)
+  if (queueReason)
     await insertRow(tx, ctx, rounds, {
       projectId: project.id,
       ticketId: ticket.id,
       roundNo: 1,
       cause: 'new',
       status: 'queued',
-      queueReason: 'waiting_onboard',
+      queueReason,
     });
   else flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
   for (const userId of c.assignees) await notifyNewTicket(tx, ctx, ticket, userId);
@@ -581,6 +592,12 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
   for (const w of waiting) {
     const repoSpecs = await projectRepoSpecs(tx, w.project.id);
     if (!repoSpecs.length) continue;
+    // 开工就绪后按负责人规则判断：没负责人且没配兜底人时转成 waiting_owner（06 §16.18.9）
+    const owner = await ownerOf(tx, w.ticket);
+    if (!owner) {
+      await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_owner' } as never);
+      continue;
+    }
     const ticket = await updateRow(tx, ctx, tickets, w.ticket.id, { status: 'fixing' } as never);
     await startRound(tx, ctx, {
       ticket,
@@ -599,6 +616,87 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
       row: ticketSummary(ticket),
     });
     started += 1;
+  }
+  return started;
+}
+
+/**
+ * 放行单张工单在 waiting_owner 排队的第 1 轮（06 §16.18.9）：有人认领、采纳负责人、补上修复人、
+ * 关联身份，或项目改成兜底策略时调用；若已具备仓库和负责人则马上开修。
+ */
+export async function startWaitingOwnerRound(
+  tx: Tx,
+  ctx: ActorCtx,
+  ticketId: string,
+): Promise<string | null> {
+  const [w] = await tx
+    .select({ round: rounds, ticket: tickets, project: projects })
+    .from(rounds)
+    .innerJoin(tickets, eq(tickets.id, rounds.ticketId))
+    .innerJoin(projects, eq(projects.id, rounds.projectId))
+    .where(
+      and(
+        eq(rounds.ticketId, ticketId),
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_owner'),
+        isNull(rounds.deletedAt),
+        isNull(tickets.deletedAt),
+        isNull(projects.deletedAt),
+        sql`${tickets.status} <> 'done'`,
+        sql`(${tickets.sourceRecalledAt} is null or ${tickets.sourceRecallKeptAt} is not null)`,
+      ),
+    )
+    .orderBy(asc(rounds.roundNo))
+    .limit(1);
+  if (!w) return null;
+  const repoSpecs = await projectRepoSpecs(tx, w.project.id);
+  if (!repoSpecs.length) {
+    await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_onboard' } as never);
+    return null;
+  }
+  const owner = await ownerOf(tx, w.ticket);
+  if (!owner) return null;
+  const ticket = await updateRow(tx, ctx, tickets, w.ticket.id, { status: 'fixing' } as never);
+  const flowId = await startRound(tx, ctx, {
+    ticket,
+    project: w.project,
+    repoSpecs,
+    roundNo: w.round.roundNo,
+    cause: 'new',
+    queuedRoundId: w.round.id,
+  });
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: ticket.id,
+    op: 'upsert',
+    rev: ticket.rev,
+    projectId: ticket.projectId,
+    row: ticketSummary(ticket),
+  });
+  return flowId;
+}
+
+/** 项目改成兜底负责人时，放行该项目下所有已在 waiting_owner 排队的工单（06 §16.18.9） */
+export async function startWaitingOwnerRoundsForProject(
+  tx: Tx,
+  ctx: ActorCtx,
+  projectId: string,
+): Promise<number> {
+  const waiting = await tx
+    .select({ ticketId: rounds.ticketId })
+    .from(rounds)
+    .where(
+      and(
+        eq(rounds.projectId, projectId),
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_owner'),
+        isNull(rounds.deletedAt),
+      ),
+    )
+    .orderBy(asc(rounds.createdAt));
+  let started = 0;
+  for (const w of waiting) {
+    if (await startWaitingOwnerRound(tx, ctx, w.ticketId)) started += 1;
   }
   return started;
 }
@@ -1170,6 +1268,7 @@ export function ticketDetail(
             started_at: r.createdAt.toISOString(),
             cause: r.cause,
             status: r.status as TicketDetail['rounds'][number]['status'],
+            queue_reason: (r.queueReason as RoundQueueReason | null) ?? null,
             reason: r.helpReason,
             executor: executorOf(r),
             takeover: r.takenOverBy

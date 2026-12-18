@@ -19,7 +19,9 @@ import {
   SaveRunnerConnectRequest,
   CreateThisComputerRequest,
   EvidenceRetentionPreviewQuery,
+  ProjectNoOwnerPolicyView,
   SaveEvidenceRetentionRequest,
+  SaveProjectNoOwnerPolicyRequest,
   EngineScoreQuery,
   SaveEngineRouteRequest,
   RenameRunnerRequest,
@@ -46,6 +48,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as retention from '../service/evidence-retention-service.ts';
+import * as ownerPolicy from '../service/project-owner-policy-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { checkPersonalAccount, removePersonalAccount } from '../service/personal-accounts.ts';
 import * as admin from '../service/runner-admin-service.ts';
@@ -334,5 +337,31 @@ export function settingsRoutes(
       p(req).id,
       req.body as Static<typeof SaveEvidenceRetentionRequest>,
     ),
+  );
+
+  // ---------- 项目 → 没负责人的单（06 §16.18.3、§16.18.9） ----------
+  const NO = '/v1/workspaces/:ws/projects/:id/no-owner-policy';
+  app.get(
+    NO,
+    { schema: { params: Item, response: { 200: ProjectNoOwnerPolicyView } } },
+    async (req) => ownerPolicy.getProjectNoOwnerPolicy(db, user(req), p(req).ws, p(req).id),
+  );
+  app.put(
+    NO,
+    {
+      schema: {
+        params: Item,
+        body: SaveProjectNoOwnerPolicyRequest,
+        response: { 200: ProjectNoOwnerPolicyView },
+      },
+    },
+    async (req) =>
+      ownerPolicy.saveProjectNoOwnerPolicy(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SaveProjectNoOwnerPolicyRequest,
+      ),
   );
 }
