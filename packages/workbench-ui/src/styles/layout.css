@@ -1,0 +1,15 @@
+.ly-head {
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.ly-body {
+  padding: 16px 22px;
+}
+.ly-stack {
+  margin: 4px;
+  padding: 14px;
+}
+.ly-item {
+  padding: 8px 6px;
+  text-align: left;
+}

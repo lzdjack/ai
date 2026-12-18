@@ -297,7 +297,10 @@ function itemOf(
     action: ev.actionKind,
     entity_type: ev.entityType,
     entity_id: ev.entityId,
-    entity_display: ev.entityDisplay,
+    entity_display:
+      ev.entityType === 'ui_layouts'
+        ? String(((ev.beforeSnapshot ?? ev.afterSnapshot) as Row | null)?.slot ?? '')
+        : ev.entityDisplay,
     project_id: ev.projectId,
     actor: ev.actorUserId && actor ? { id: ev.actorUserId, name: actor } : null,
     client_source: ev.clientSource,

@@ -439,6 +439,7 @@ export interface AiConversationProps {
   /** 只在主对话：定时的结果（结果放主对话的），按时间插在对话里 */
   results?: AiRoutineResultItem[];
   /** 结果卡上点了什么 */
+  initialText?: string;
   cardHandlers?: AiCardHandlers;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
@@ -448,7 +449,7 @@ export function AiConversation(p: AiConversationProps) {
   const t = useT();
   const m = p.model;
   const d = m.detail;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(p.initialText ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
@@ -1093,6 +1094,8 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
 // ---------- 整页 ----------
 
 export function AiColleaguePage(p: {
+  team?: ReactNode;
+  initialText?: string;
   calls: AiCalls;
   live: AiLive;
   me: string;
@@ -1230,6 +1233,7 @@ export function AiColleaguePage(p: {
   const counted = !!g && Object.values(g.today).some((n) => n > 0);
 
   const first =
+    !p.initialText &&
     !!list.items &&
     list.items.length === 1 &&
     !rt.items.length &&
@@ -1384,6 +1388,7 @@ export function AiColleaguePage(p: {
           }}
           settled={g?.settled}
           results={head.kind === 'main' ? results : undefined}
+          initialText={head.kind === 'main' ? p.initialText : undefined}
           cardHandlers={cards()}
           result={
             head.kind === 'task' && task?.result ? (
@@ -1398,6 +1403,7 @@ export function AiColleaguePage(p: {
       )}
       {first || routine || onMemory || onFeed ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
+          {head.kind === 'main' ? p.team : null}
           {head.kind === 'task' ? (
             task ? (
               <TaskRail
