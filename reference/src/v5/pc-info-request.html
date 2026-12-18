@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>工单 · 补充信息请求</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>.root{height:900px;padding:22px 28px;box-sizing:border-box}
+.sg{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px;flex:none}.el em{font-style:normal;font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep{flex:1;min-height:0;border-radius:22px;overflow:hidden;display:flex;flex-direction:column}
+.hd2{padding:16px 22px 12px;border-bottom:1px solid var(--hair)}
+.flow{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;padding:16px 22px}
+.cmt{padding:12px 14px;border-radius:14px;background:var(--well);border:1px solid var(--hair);font-size:13px;line-height:1.7;color:var(--text)}</style>
+</head><body><div class="root">
+<div class="sg">
+<div class="et"><div class="el"><span class="no">1</span><b>提单人是成员 · 在云匠里填</b><em>通知他本人；填的东西记在单上，填完自动重新分诊</em></div><section class="glass ep" style="padding:0;justify-content:flex-start;gap:0"><div class="hd2"><div class="row g12"><span class="appic" style="width:36px;height:36px;background:linear-gradient(160deg,#9AA3B2,#5E6778)"><i data-i="edit" data-s="16" data-w="2.2"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f16 w7 ell">导出的考勤表少了一列</span><span class="f12 t3" style="margin-top:2px">M-206 · P2 · 考勤 · 王某 手动新建 · 你是提单人</span></div><span class="pill p-orange" style="flex:none">等你补充</span></div></div>
+<div class="flow">
+  <div class="card flat" style="padding:12px 16px;margin-left:40px"><div class="row g8"><span class="f13 w7 grow">王某 · 问题描述</span><span class="f12 t3">今天 14:56</span></div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.6">月度报表导出以后少了一列。</div></div>
+  <div class="row g10" style="align-items:flex-start"><span class="cc-avatar-team"><i data-i="users" data-s="15" data-w="2.2"></i></span><div class="cc-card cc-uis" style="width:100%;"><div class="cc-uis-hd"><span class="cc-uis-ic is-team"><i data-i="users" data-s="13" data-w="2.2"></i></span><span class="cc-uis-title">团队同事 · 想请你补充 2 项</span><span class="cc-uis-note">15:00 · 发给你</span></div><div class="cc-uis-text">为了尽快修好，还需要你补充下面两项。填完团队同事会再看一遍这张单。</div><div class="cc-uis-form">
+  <div class="cc-uis-q1"><span class="cc-uis-ql">1. 能说一下从哪个页面开始、点了什么、看到了什么吗？</span>
+    <div class="cc-textarea" style="height:68px;font-size:13px;color:var(--text)">考勤 → 月度报表 → 选 11 月 → 导出，打开 Excel 少了「加班时长」这一列</div></div>
+  <div class="cc-uis-q1"><span class="cc-uis-ql">2. 用的是哪个账号或角色？</span><span class="cc-uis-qh">测试环境登记过的账号里选一个，没有就写上</span>
+    <span class="cc-select cc-select-sm" style="width:260px"><span class="cc-sel-val">考勤管理员（kq_admin01）</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></span></div>
+</div><div class="row g8"><button class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="send" data-s="13" data-w="2.2"></i>提交</button><button class="cc-btn cc-btn-sm cc-btn-ghost">不知道，先跳过</button><span class="grow"></span><span class="f12 t3">提交的内容会记在这张单上</span></div></div></div>
+</div>
+<div class="cmpwrap"><div class="cmp">
+  <span class="aitag"><span class="aid"><i data-i="spark" data-s="13"></i></span><span class="f13 w7">本单 AI</span><span class="f12 t3 mono">M-206</span></span>
+  <span class="f14 t3 grow ell">问这张单，或让 Bot 再做点什么…</span><i data-i="paperclip" data-s="17" style="color:var(--text-3)"></i><span class="snd"><i data-i="arrowup" data-s="17" data-w="2.4"></i></span></div></div></section></div>
+<div class="et"><div class="el"><span class="no">2</span><b>提单人在原平台 · 留言到原单</b><em>原平台能回评论时；回复了下一次采集看到，自动重新分诊</em></div><section class="glass ep" style="padding:0;justify-content:flex-start;gap:0"><div class="hd2"><div class="row g12"><span class="appic ic-jira" style="width:36px;height:36px;font-size:10px">JIRA</span>
+  <div class="col grow" style="min-width:0"><span class="f16 w7 ell">目标对齐后父目标不更新</span><span class="f12 t3" style="margin-top:2px">OKR-3320 · P1 · OKR · 修复人 周某 · 提单人 王某</span></div><span class="pill p-teal" style="flex:none">修复中</span></div></div>
+<div class="flow">
+  <div class="row g10" style="align-items:flex-start"><span class="cc-avatar-team"><i data-i="users" data-s="15" data-w="2.2"></i></span><div class="cc-card cc-uis" style="width:100%;"><div class="cc-uis-hd"><span class="cc-uis-ic is-team"><i data-i="users" data-s="13" data-w="2.2"></i></span><span class="cc-uis-title">团队同事 · 问提单人</span><span class="cc-uis-note">15:00 留言 · 15:24 有回复</span></div><div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f12 t2 grow">留在原单 OKR-3320 的评论里，用的是收单连接器的账号</span><span class="f12 lnk">打开原单 ↗</span></div><div class="cmt">你好，为了尽快修好这个问题，还需要你补充 2 项：<br>1. 用的是哪个账号或角色？<br>2. 在哪个环境（测试 / 正式）、哪个版本出现的？<br>直接回复这条评论就行。<br><span class="t3">—— 云匠 · 团队同事</span></div><div class="row g8" style="padding:9px 12px;border-radius:12px;background:color-mix(in srgb,var(--green) 10%,transparent)"><i data-i="msg" data-s="13" style="color:var(--ink-green)"></i><span class="f12 t2 grow">王某 15:24 回复了 · 团队同事已重新分诊</span><span class="f12 lnk">看新的分诊 ›</span></div><div class="cc-uis-foot"><i data-i="shield" data-s="12"></i><span class="grow">问法是固定的，只换问哪几项；在「设置 → 全局 AI → 团队同事」里改问法</span></div></div></div>
+  <div class="row g10" style="align-items:flex-start"><span class="botav"><i data-i="bot" data-s="16"></i></span><div class="card row grow g12" style="padding:10px 14px;min-width:0"><span class="f13 w7">第 1 轮</span><span class="f12 t2 grow ell">周某的 AI 同事在修 · 复现中</span><span class="pill p-teal" style="height:22px">修复中</span></div></div>
+</div>
+<div class="cmpwrap"><div class="cmp">
+  <span class="aitag"><span class="aid"><i data-i="spark" data-s="13"></i></span><span class="f13 w7">本单 AI</span><span class="f12 t3 mono">OKR-3320</span></span>
+  <span class="f14 t3 grow ell">问这张单，或让 Bot 再做点什么…</span><i data-i="paperclip" data-s="17" style="color:var(--text-3)"></i><span class="snd"><i data-i="arrowup" data-s="17" data-w="2.4"></i></span></div></div></section></div>
+</div>
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>
