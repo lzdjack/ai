@@ -27,7 +27,7 @@ export function LayoutConfirm(p: {
           </button>
           <button
             type="button"
-            className={'cc-btn ' + (p.danger ? 'cc-btn-danger' : 'cc-btn-pri')}
+            className={'cc-btn ' + (p.danger ? 'cc-btn-danger-solid' : 'cc-btn-pri')}
             onClick={() => {
               p.onClose();
               p.onOk();

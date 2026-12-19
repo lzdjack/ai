@@ -254,6 +254,7 @@ export function Properties({
     }
     const set = usable.filter(([k]) => args[k] !== undefined);
     const unset = usable.filter(([k]) => args[k] === undefined);
+    if (!usable.length) return null;
     return (
       <div className="ly-field">
         <span>{t('ly.filter')}</span>

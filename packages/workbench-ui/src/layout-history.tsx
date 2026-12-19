@@ -190,7 +190,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                       <b className="f14">{t('ly.version', { n: x.version_no })}</b>
                       {x.is_current && <span className="cc-tag cc-tag-g">{t('ly.current')}</span>}
                       <span className="grow" />
-                      <span className="t3 f12">
+                      <span className="t3 f12 ly-ellipsis">
                         {x.created_by} · {dayTime(x.created_at)}
                       </span>
                     </span>
