@@ -17,6 +17,11 @@ import type { ActorCtx } from '../db/client.ts';
 import { recordEvent } from '../db/write.ts';
 import { UI_SPEC_VERSION, type UiSpec } from '@cloudcraft/ui-spec';
 
+/** Projects of the workspace, for the editor's 项目 filter (RLS keeps it to this workspace). */
+export async function projectNames(tx: Tx) {
+  const rows = await tx.select({ name: projects.name }).from(projects).orderBy(projects.name);
+  return rows.map((r) => r.name);
+}
 export async function lockSlot(tx: Tx, ws: string, slot: string) {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtext('ui_layouts'),hashtext(${ws + ':' + slot}))`,

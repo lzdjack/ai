@@ -156,14 +156,33 @@ describe('可搭界面', () => {
     });
     expect(await call('PUT', 'board', put)).toEqual({ status: 200, body: { version_no: 1 } });
     expect((await call('GET', 'board/source')).body.layout.spec).toEqual(spec);
-    expect(
-      (await call('GET', 'catalog?slot=board')).body.queries[0].parameters.properties,
-    ).toHaveProperty('mine');
+    const catalog = (await call('GET', 'catalog?slot=board')).body;
+    expect(catalog.queries[0].parameters.properties).toHaveProperty('created_within_days');
+    expect(catalog.projects).toContain('layouts project');
   });
   it('同一份界面按本人现查，按他人预览记安全审计并取双方交集', async () => {
     expectView((await call('GET', 'board/view')).body, 2);
     expectView((await call('GET', 'board/view', undefined, member)).body, 1);
     expectView((await call('POST', 'board/preview', { spec, as_user: member })).body, 1);
+    const recent = structuredClone(spec);
+    recent.elements.l!.props.bind = { query: 'find_tickets', args: { created_within_days: 7 } };
+    const count = async () =>
+      (
+        (await call('POST', 'board/preview', { spec: recent })).body.spec.elements.l.props
+          .items as unknown[]
+      ).length;
+    expect(await count()).toBe(2);
+    await su.query(
+      "update tickets set created_at = now() - interval '30 days' where workspace_id=$1 and seq_no=2",
+      [A.workspaceId],
+    );
+    try {
+      expect(await count()).toBe(1);
+    } finally {
+      await su.query('update tickets set created_at = now() where workspace_id=$1 and seq_no=2', [
+        A.workspaceId,
+      ]);
+    }
     await su.query(
       "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:layouts:manage')",
       [A.workspaceId, member],

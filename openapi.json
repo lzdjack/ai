@@ -21307,7 +21307,8 @@
         "required": [
           "parts",
           "queries",
-          "tools"
+          "tools",
+          "projects"
         ],
         "properties": {
           "parts": {
@@ -21374,6 +21375,12 @@
             }
           },
           "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "projects": {
             "type": "array",
             "items": {
               "type": "string"

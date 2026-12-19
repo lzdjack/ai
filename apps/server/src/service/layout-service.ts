@@ -40,6 +40,7 @@ async function catalog(tx: Tx, c: C): Promise<LayoutCatalog> {
     ],
     tools: [...LAYOUT_BUTTON_TOOLS],
     parts: Object.keys(LAYOUT_PARTS),
+    projects: await repo.projectNames(tx),
   };
 }
 export function layoutCatalog(c: C, slot: string) {

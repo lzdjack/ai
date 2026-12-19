@@ -202,6 +202,9 @@ async function ticketFilters(
     a.updated_within_days
       ? gte(tickets.updatedAt, new Date(Date.now() - a.updated_within_days * 86_400_000))
       : undefined,
+    a.created_within_days
+      ? gte(tickets.createdAt, new Date(Date.now() - a.created_within_days * 86_400_000))
+      : undefined,
     a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
     a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
   );

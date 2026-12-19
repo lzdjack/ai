@@ -38,6 +38,13 @@ export const FindTickets = Type.Object({
   ),
   project: Type.Optional(Type.String({ maxLength: 120, description: 'project name' })),
   updated_within_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
+  created_within_days: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      maximum: 3650,
+      description: 'only tickets that came in during the last N days',
+    }),
+  ),
   created_since: Type.Optional(
     Type.String({
       format: 'date-time',
@@ -120,6 +127,8 @@ export const LayoutCatalog = Type.Object({
     }),
   ),
   tools: Type.Array(Type.String()),
+  /** project names this person can filter by (editor offers them instead of free text) */
+  projects: Type.Array(Type.String()),
 });
 export type LayoutCatalog = Static<typeof LayoutCatalog>;
 export const LayoutView = Type.Object({
