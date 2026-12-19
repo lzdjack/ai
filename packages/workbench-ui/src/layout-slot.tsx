@@ -13,7 +13,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { LayersIcon, RefreshIcon, HistoryIcon, PencilIcon, useT } from '@cloudcraft/ui-kit';
 import { UiLayout } from '@cloudcraft/ui-spec-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AiCalls } from './ai-data.ts';
 import type { OpLogCalls } from './oplog.tsx';
 import { errText } from './onboarding-parts.tsx';
@@ -42,13 +42,20 @@ export type LayoutPage = {
 };
 export interface LayoutHost {
   calls: LayoutCalls;
+  /** the signed-in user, left out of 「按谁看」 since 「自己」 already means them */
+  me: string;
   open(page: LayoutPage | null): void;
   ask(name: string): void;
   press(label: string, ref: AiRef): Promise<void>;
   onRef(ref: string): void;
   onLink(href: string): void;
+  /** Leave the page; asks first when the editor has unsaved changes. */
+  leave(go: () => void): void;
+  /** The editor registers how it asks before leaving; null when nothing would be lost. */
+  guard(ask: ((go: () => void) => void) | null): void;
 }
 export function useLayouts(p: {
+  me: string;
   calls: LayoutCalls;
   ai: AiCalls;
   tickets: TicketSummary[];
@@ -59,6 +66,7 @@ export function useLayouts(p: {
   const t = useT();
   const [page, open] = useState<LayoutPage | null>(null);
   const [error, setError] = useState('');
+  const asking = useRef<((go: () => void) => void) | null>(null);
   const main = async () => {
     const session = (await p.ai.sessions()).items.find((x) => x.kind === 'main');
     if (!session) throw new Error(t('ly.offline'));
@@ -66,7 +74,12 @@ export function useLayouts(p: {
   };
   const host: LayoutHost = {
     calls: p.calls,
+    me: p.me,
     open,
+    leave: (go) => (asking.current ? asking.current(go) : go()),
+    guard: (ask) => {
+      asking.current = ask;
+    },
     ask: (name) =>
       void main()
         .then((id) => {
@@ -139,13 +152,16 @@ export function LayoutTools({ host, slot, ticket, state }: { state: ViewState } 
   const send = (page: LayoutPage['page']) => host.open({ slot, page, ticket });
   return (
     <div className="row g6">
-      <button
-        className="cc-btn cc-btn-xs cc-btn-sec"
-        title={t('ly.refresh')}
-        onClick={state.reload}
-      >
-        <RefreshIcon width={14} height={14} />
-      </button>
+      {slot !== 'board' && (
+        <button
+          className="cc-btn cc-btn-xs cc-btn-sec"
+          title={t('ly.refresh')}
+          aria-label={t('ly.refresh')}
+          onClick={state.reload}
+        >
+          <RefreshIcon width={14} height={14} />
+        </button>
+      )}
       {state.view?.can_edit && (
         <>
           <button

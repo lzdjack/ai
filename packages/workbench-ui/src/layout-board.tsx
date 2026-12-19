@@ -1,15 +1,26 @@
-import { LayersIcon, ScrollArea, useT } from '@cloudcraft/ui-kit';
-import { dayTime, hm } from './intake-parts.tsx';
+import { LayersIcon, ScrollArea, useT, type Translate } from '@cloudcraft/ui-kit';
+import { hm } from './intake-parts.tsx';
 import { LayoutContent, LayoutTools, type LayoutHost, type ViewState } from './layout-slot.tsx';
 
-export function BoardRow(p: { state: ViewState; active: boolean; host: LayoutHost }) {
+/** 「12 月 17 日」 in local time, as the board header says when it was saved. */
+export const monthDay = (iso: string, t: Translate) => {
+  const d = new Date(iso);
+  return t('ly.md', { m: d.getMonth() + 1, d: d.getDate() });
+};
+export function BoardRow(p: {
+  state: ViewState;
+  active: boolean;
+  host: LayoutHost;
+  /** tickets in the list that need help, shown after 「团队自己搭的」 */
+  help?: number;
+}) {
   const t = useT();
   const v = p.state.view;
   if (!v?.layout && !v?.can_edit && !p.state.error) return null;
   return (
     <button
-      className={'wb-row row' + (p.active ? ' is-on' : '')}
-      style={{ width: '100%' }}
+      type="button"
+      className={'wb-row row ly-board-row' + (p.active ? ' is-on' : '')}
       onClick={() => p.host.open({ page: 'board', slot: 'board' })}
     >
       <span className="cc-uis-ic cc-btn-pri ly-board-icon">
@@ -18,7 +29,12 @@ export function BoardRow(p: { state: ViewState; active: boolean; host: LayoutHos
       <span className="col g4">
         <b className="wb-row-title">{t('ly.board')}</b>
         <span className="wb-row-note">
-          {p.state.error || t(v?.layout ? 'ly.team' : 'ly.empty_slot')}
+          {p.state.error ||
+            (v?.layout
+              ? [t('ly.team'), p.help ? t('ly.help_n', { n: p.help }) : '']
+                  .filter(Boolean)
+                  .join(' · ')
+              : t('ly.empty_slot'))}
         </span>
       </span>
     </button>
@@ -38,7 +54,7 @@ export function LayoutBoard({ host, state }: { host: LayoutHost; state: ViewStat
           <b className="f18">{t('ly.board')}</b>
           {l && (
             <span className="t3 f12">
-              {t('ly.saved', { n: l.version_no, who: l.saved_by, date: dayTime(l.saved_at) })}
+              {t('ly.saved', { n: l.version_no, who: l.saved_by, date: monthDay(l.saved_at, t) })}
             </span>
           )}
         </div>
@@ -51,7 +67,16 @@ export function LayoutBoard({ host, state }: { host: LayoutHost; state: ViewStat
             host={host}
             state={state}
             toolbar={
-              v && <span className="f12 t3">{t('ly.resolved', { time: hm(v.resolved_at) })}</span>
+              v && (
+                <button
+                  type="button"
+                  className="cc-uis-link f12 t3"
+                  title={t('ly.refresh')}
+                  onClick={state.reload}
+                >
+                  {t('ly.resolved', { time: hm(v.resolved_at) })} · {t('ly.refresh')}
+                </button>
+              )
             }
           />
         </div>

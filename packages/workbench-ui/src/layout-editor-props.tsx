@@ -6,7 +6,8 @@ import {
   type LayoutCatalog,
   type LayoutProps,
 } from '@cloudcraft/core-protocol';
-import { Seg, useT } from '@cloudcraft/ui-kit';
+import { CloseIcon, Seg, useT } from '@cloudcraft/ui-kit';
+import { useState } from 'react';
 
 import { nameOf } from './layout-editor-parts.ts';
 
@@ -34,7 +35,8 @@ export function Properties({
   change: (p: UiElement['props']) => void;
 }) {
   const t = useT();
-
+  /** the condition being added or changed: '' while picking which one, null when closed */
+  const [adding, setAdding] = useState<string | null>(null);
   const p = el.props;
   const update = (patch: UiElement['props']) => change({ ...p, ...patch });
   const queries = catalog.queries.filter((q) =>
@@ -163,9 +165,144 @@ export function Properties({
       );
     });
   }
+  /**
+   * Filters of a bound query as chips 「状态 是 等审核 ×」 plus 「+ 条件」 (design PC-可搭界面-编辑页).
+   * Absolute dates are left out: a board is read again every time, so 「最近 N 天」 is what stays right.
+   */
+  function filters(
+    args: Record<string, unknown>,
+    schema: Record<string, Schema>,
+    required: string[],
+    apply: (x: Record<string, unknown>) => void,
+  ) {
+    const usable = Object.entries(schema).filter(([, s]) => s.format !== 'date-time');
+    const labelOf = (k: string, s: Schema) => {
+      const key = 'ly.condition.' + k;
+      return t(key) === key ? (s.title ?? k) : t(key);
+    };
+    const optsOf = (s: Schema) =>
+      s.enum ?? s.anyOf?.map((o) => o.const) ?? s.items?.anyOf?.map((o) => o.const);
+    const context = (k: string) =>
+      side && k === 'project' ? '$ticket.project' : side && k === 'ticket' ? '$ticket.ref' : null;
+    const valueText = (k: string, s: Schema, v: unknown) => {
+      const x = Array.isArray(v) ? v[0] : v;
+      if (x === context(k)) return t(k === 'project' ? 'ly.project_here' : 'ly.ticket_here');
+      if (k.endsWith('within_days')) return t('ly.days', { n: Number(x) });
+      if (optsOf(s)) {
+        const token =
+          (k === 'status' ? 'ly.status.' : k === 'group_by' ? 'ly.field.' : 'ly.value.') + x;
+        return t(token) === token ? String(x) : t(token);
+      }
+      return String(x);
+    };
+    const put = (k: string, s: Schema, v: unknown) => {
+      const a = { ...args };
+      if (v === '' || v === undefined) delete a[k];
+      else a[k] = s.type === 'array' && !Array.isArray(v) ? [v] : v;
+      apply(a);
+    };
+    function control(k: string, s: Schema) {
+      const v = Array.isArray(args[k]) ? (args[k] as unknown[])[0] : args[k];
+      const label = labelOf(k, s);
+      const done = (x: unknown) => {
+        put(k, s, x);
+        setAdding(null);
+      };
+      const ctx = context(k);
+      if (s.type === 'boolean') {
+        return select(
+          label,
+          v === true ? 'yes' : '',
+          ['', 'yes'],
+          (x) => done(x ? true : ''),
+          () => t('ly.yes'),
+        );
+      }
+      if (k.endsWith('within_days'))
+        return select(
+          label,
+          v,
+          [...(required.includes(k) ? [] : ['']), '1', '7', '30', '90'],
+          (x) => done(x ? Number(x) : ''),
+          (x) => t('ly.days', { n: Number(x) }),
+        );
+      const opts =
+        k === 'project'
+          ? [...(ctx ? [ctx] : []), ...catalog.projects]
+          : k === 'ticket' && ctx
+            ? [ctx]
+            : optsOf(s);
+      if (opts)
+        return select(label, v, [...(required.includes(k) ? [] : ['']), ...opts], done, (x) =>
+          valueText(k, s, x),
+        );
+      return (
+        <div className="row g6">
+          <div className="grow">
+            {input(
+              label,
+              v,
+              (x) => put(k, s, x && s.type === 'integer' ? Number(x) : x),
+              s.type === 'integer' ? 'number' : 'text',
+            )}
+          </div>
+          <button className="cc-uis-link f12" onClick={() => setAdding(null)}>
+            {t('ly.done')}
+          </button>
+        </div>
+      );
+    }
+    const set = usable.filter(([k]) => args[k] !== undefined);
+    const unset = usable.filter(([k]) => args[k] === undefined);
+    return (
+      <div className="ly-field">
+        <span>{t('ly.filter')}</span>
+        <div className="col g6">
+          <div className="row g6 ly-wrap">
+            {set.map(([k, s]) => (
+              <span key={k} className={'cc-chip ly-cond' + (adding === k ? ' is-selected' : '')}>
+                <button className="ly-cond-text" onClick={() => setAdding(adding === k ? null : k)}>
+                  {s.type === 'boolean'
+                    ? labelOf(k, s)
+                    : t('ly.cond_is', { label: labelOf(k, s), value: valueText(k, s, args[k]) })}
+                </button>
+                {!required.includes(k) && (
+                  <button
+                    className="ly-cond-x"
+                    aria-label={t('ly.remove_item')}
+                    onClick={() => {
+                      put(k, s, undefined);
+                      setAdding(null);
+                    }}
+                  >
+                    <CloseIcon width={10} height={10} />
+                  </button>
+                )}
+              </span>
+            ))}
+            {unset.length > 0 && adding === null && (
+              <button className="cc-uis-link f12" onClick={() => setAdding('')}>
+                + {t('ly.filter')}
+              </button>
+            )}
+          </div>
+          {adding === '' &&
+            select(
+              t('ly.filter_pick'),
+              '',
+              ['', ...unset.map(([k]) => k)],
+              (k) => setAdding(k || null),
+              (k) => labelOf(k, schema[k]!),
+            )}
+          {adding && schema[adding] && control(adding, schema[adding]!)}
+        </div>
+      </div>
+    );
+  }
   function binding(b: LayoutBinding, apply: (b: LayoutBinding) => void) {
     const q = queries.find((x) => x.name === b.query);
     const schema = (q?.parameters.properties ?? {}) as Record<string, Schema>;
+    const required = (q?.parameters.required ?? []) as string[];
     return (
       <>
         {select(
@@ -183,14 +320,7 @@ export function Properties({
               queries.find((x) => x.name === k)!,
             ),
         )}
-        <details>
-          <summary>
-            {t('ly.filter')} · {Object.keys(b.args).length}
-          </summary>
-          <div className="col g8">
-            {conditions(b.args, schema, (args) => apply({ ...b, args }))}
-          </div>
-        </details>
+        {filters(b.args, schema, required, (args) => apply({ ...b, args }))}
       </>
     );
   }
@@ -261,8 +391,8 @@ export function Properties({
               <div className="col g8 ly-stack cc-card" key={i}>
                 <button className="ly-item row g6" onClick={() => set(i)}>
                   <span className="t3">{t('ly.cell', { n: i + 1 })}</span>
-                  <b className="grow">{item.label}</b>
-                  <span className="t3">{query && nameOf(t, query)} ›</span>
+                  <b className="grow ly-ellipsis">{item.label}</b>
+                  <span className="t3 ly-nowrap">{query && nameOf(t, query)} ›</span>
                 </button>
                 {index === i && (
                   <>
@@ -390,7 +520,7 @@ export function Properties({
                   {[0, 1].map((i) => (
                     <div key={i}>
                       {select(
-                        t('ly.' + k),
+                        i ? '' : t('ly.' + k),
                         l[k][i],
                         k === 'title_fields' && !i ? keys : ['', ...keys],
                         (v) => {

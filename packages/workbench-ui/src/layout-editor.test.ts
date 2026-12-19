@@ -5,7 +5,7 @@ import {
   LAYOUT_BUTTON_TOOLS,
   type UiSpec,
 } from '@cloudcraft/core-protocol';
-import { dropPart, insertPart } from './layout-editor-parts.ts';
+import { compareTabs, dropPart, insertPart } from './layout-editor-parts.ts';
 it('从空看板加分栏、列表、按钮和标签，删掉多出来的一列后能保存', () => {
   const s: UiSpec = { root: 'p', elements: { p: { type: 'page', props: {}, children: [] } } };
   const add = (type: string, id: string) => insertPart(s, type, id, (k) => k.slice(3, 9));
@@ -36,4 +36,47 @@ it('从空看板加分栏、列表、按钮和标签，删掉多出来的一列�
   dropPart(s, list);
   expect(s.elements[stats]).toBeDefined();
   expect(check().ok).toBe(true);
+});
+
+it('历史版本按标签页名比较，零件 id 不同但内容一样算一样', () => {
+  const tabs = (labels: [string, string][], prefix: string): UiSpec => {
+    const elements: UiSpec['elements'] = {
+      p: { type: 'page', props: {}, children: ['t'] },
+      t: { type: 'tabs', props: {}, children: labels.map((_, i) => prefix + i) },
+    };
+    labels.forEach(([label, text], i) => {
+      elements[prefix + i] = { type: 'tab', props: { label }, children: [prefix + 'x' + i] };
+      elements[prefix + 'x' + i] = { type: 'text', props: { text } };
+    });
+    return { root: 'p', elements };
+  };
+  const old = tabs(
+    [
+      ['本周', 'a'],
+      ['发布', 'b'],
+      ['旧页', 'c'],
+    ],
+    'o',
+  );
+  const now = tabs(
+    [
+      ['本周', 'a'],
+      ['发布', 'B'],
+      ['我的单', 'd'],
+    ],
+    'n',
+  );
+  expect(compareTabs(old, now)).toEqual({
+    missing: ['我的单'],
+    added: ['旧页'],
+    changed: ['发布'],
+    same: ['本周'],
+  });
+  const plain: UiSpec = { root: 'p', elements: { p: { type: 'page', props: {}, children: [] } } };
+  expect(compareTabs(plain, structuredClone(plain))).toEqual({
+    missing: [],
+    added: [],
+    changed: [],
+    same: [''],
+  });
 });

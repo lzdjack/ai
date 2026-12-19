@@ -1,12 +1,40 @@
 import type { LayoutVersion, LayoutView, OpLogItem, UiSpec } from '@cloudcraft/core-protocol';
-import { HistoryIcon, ScrollArea, useT } from '@cloudcraft/ui-kit';
+import { HistoryIcon, PencilIcon, ScrollArea, UndoIcon, useT } from '@cloudcraft/ui-kit';
 import { UiLayout } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { dayTime } from './intake-parts.tsx';
 import type { SlotProps } from './layout-slot.tsx';
-const count = (spec?: UiSpec) =>
-  Object.values(spec?.elements ?? {}).filter((x) => x.type === 'card').length;
+import { compareTabs } from './layout-editor-parts.ts';
+import { LayoutConfirm } from './layout-confirm.tsx';
+
+/** 「第 N 版和现在比」: one line per kind of change, tab names after a tag (design PC-可搭界面-历史版本). */
+function Compare({ old, now }: { old: UiSpec; now: UiSpec }) {
+  const t = useT();
+  const d = compareTabs(old, now);
+  if (!d.missing.length && !d.added.length && !d.changed.length) return <div>{t('ly.same')}</div>;
+  if (d.same[0] === '' || d.changed[0] === '') return <div>{t('ly.changed_content')}</div>;
+  const names = (xs: string[]) => xs.map((name) => t('ly.quote', { name })).join(t('ly.sep'));
+  return (
+    <div className="col g8">
+      {(
+        [
+          ['missing', 'cc-tag-r', names(d.missing) + t('ly.tab_word')],
+          ['added', 'cc-tag-g', names(d.added) + t('ly.tab_word')],
+          ['changed', 'cc-tag-o', names(d.changed) + t('ly.tab_word')],
+          ['same', 'cc-tag-n', d.same.join(t('ly.sep'))],
+        ] as const
+      )
+        .filter(([k]) => d[k].length)
+        .map(([k, tone, text]) => (
+          <div key={k} className="row g10">
+            <span className={'cc-tag ' + tone}>{t('ly.diff.' + k)}</span>
+            <span>{text}</span>
+          </div>
+        ))}
+    </div>
+  );
+}
 
 export function LayoutHistory({ slot, ticket, host }: SlotProps) {
   const t = useT(),
@@ -21,6 +49,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
   const [view, show] = useState<LayoutView | null>(null);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleting, askDelete] = useState(false);
   const current = items[0]?.version_no;
   const go = (page: 'board' | 'edit') =>
     host.open(page === 'board' && slot !== 'board' ? null : { slot, page, ticket });
@@ -66,7 +95,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
     return () => {
       live = false;
     };
-  }, [slot, c, selected, ticket, rev]);
+  }, [slot, c, selected, ticket]);
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     fail('');
@@ -89,12 +118,17 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
             <b className="f18">
               {t('ly.' + slot)} · {t('ly.history')}
             </b>
-            <span className="t3 f12">{t('ly.history_hint')}</span>
+            <span className="t3 f12">
+              {[current ? t('ly.versions_n', { n: current }) : '', t('ly.history_hint')]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
           </div>
           <button className="cc-btn cc-btn-sm cc-btn-sec" onClick={() => go('board')}>
             {t('ly.back')}
           </button>
           <button className="cc-btn cc-btn-sm cc-btn-sec" onClick={() => go('edit')}>
+            <PencilIcon width={14} height={14} />
             {t('ly.back_edit')}
           </button>
         </div>
@@ -110,7 +144,11 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                 <div className="cc-card ly-body">
                   <UiLayout
                     view={view}
-                    onRetry={() => refresh((x) => x + 1)}
+                    onRetry={() => {
+                      const n = selected;
+                      select(0);
+                      setTimeout(() => select(n));
+                    }}
                     onRef={host.onRef}
                     onLink={host.onLink}
                     onAction={() => {}}
@@ -118,7 +156,16 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                   />
                 </div>
               </>
-            ) : null}
+            ) : (
+              !error &&
+              (current ? (
+                <UiLayout view={null} />
+              ) : (
+                <div className="cc-uis-empty">
+                  {t(removed.length ? 'ly.history_gone' : 'ly.history_none')}
+                </div>
+              ))
+            )}
           </div>
         </ScrollArea>
       </main>
@@ -132,26 +179,22 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                   <button
                     key={x.version_no}
                     className={
-                      'wb-row col g6 ly-item' + (x.version_no === selected ? ' is-on' : '')
+                      'col g4 ly-item ly-ver' + (x.version_no === selected ? ' is-on' : '')
                     }
                     onClick={() => {
                       fail('');
                       select(x.version_no);
                     }}
                   >
-                    <span className="row g6">
-                      <b className="wb-row-title f14">{t('ly.version', { n: x.version_no })}</b>
-                      {x.is_current && (
-                        <span className="wb-row-note f12" style={{ color: 'var(--ink-green)' }}>
-                          {t('ly.current')}
-                        </span>
-                      )}
+                    <span className="row g6 ly-nowrap">
+                      <b className="f14">{t('ly.version', { n: x.version_no })}</b>
+                      {x.is_current && <span className="cc-tag cc-tag-g">{t('ly.current')}</span>}
                       <span className="grow" />
-                      <span className="wb-row-time t3 f12">
+                      <span className="t3 f12">
                         {x.created_by} · {dayTime(x.created_at)}
                       </span>
                     </span>
-                    <span className="wb-row-note t2 f13">
+                    <span className="t2 f13">
                       {[
                         x.reverted_from ? t('ly.reverted', { n: x.reverted_from }) : x.note,
                         x.origin === 'ai_draft' ? t('ly.ai_draft') : '',
@@ -180,21 +223,22 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               </div>
             )}
             {current && current !== selected && source && now ? (
-              <div className="cc-card col g10 ly-stack">
-                <b>{t('ly.compare', { n: selected })}</b>
-                <div>
-                  {JSON.stringify(source) === JSON.stringify(now)
-                    ? t('ly.same')
-                    : count(source) === count(now)
-                      ? t('ly.changed_content')
-                      : t('ly.changed', { from: count(now), to: count(source) })}
-                </div>
-                <span className="t2 f13">{t('ly.revert_hint', { n: current + 1 })}</span>
+              <div className="cc-card col g10 ly-stack ly-compare">
+                <b className="t2 f13">{t('ly.compare', { n: selected })}</b>
+                <Compare old={source} now={now} />
+                <span className="t2 f13 ly-rule">
+                  {t('ly.revert_hint_named', {
+                    n: current + 1,
+                    name: t('ly.' + slot),
+                    old: current,
+                  })}
+                </span>
                 <button
                   className="cc-btn cc-btn-pri"
                   disabled={busy}
                   onClick={() => void run(() => c.revert(slot, selected, current))}
                 >
+                  <UndoIcon width={15} height={15} />
                   {t('ly.revert', { n: selected })}
                 </button>
               </div>
@@ -234,10 +278,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               <button
                 className="cc-btn cc-btn-red cc-btn-sm"
                 disabled={busy}
-                onClick={() => {
-                  if (window.confirm(t('ly.delete_confirm', { name: t('ly.' + slot) })))
-                    void run(() => c.remove(slot));
-                }}
+                onClick={() => askDelete(true)}
               >
                 {t('ly.delete')}
               </button>
@@ -245,6 +286,16 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
           </div>
         </ScrollArea>
       </aside>
+      {deleting && (
+        <LayoutConfirm
+          danger
+          title={t('ly.delete_title', { name: t('ly.' + slot) })}
+          text={t('ly.delete_confirm', { name: t('ly.' + slot) })}
+          ok={t('ly.delete')}
+          onOk={() => void run(() => c.remove(slot))}
+          onClose={() => askDelete(false)}
+        />
+      )}
     </>
   );
 }

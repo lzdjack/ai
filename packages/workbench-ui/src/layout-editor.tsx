@@ -21,13 +21,15 @@ import {
   PlayIcon,
   PlusIcon,
   HistoryIcon,
+  WarnIcon,
 } from '@cloudcraft/ui-kit';
 import { UiLayout, UiCardBlocks } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { dayTime } from './intake-parts.tsx';
+import { ago } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { ancestor, dropPart, insertPart, nameOf, parent } from './layout-editor-parts.ts';
 import { Properties } from './layout-editor-props.tsx';
+import { LayoutConfirm } from './layout-confirm.tsx';
 import type { SlotProps } from './layout-slot.tsx';
 
 const partIcons: Record<string, typeof LayersIcon> = {
@@ -86,11 +88,14 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   const [busy, saving] = useState(false);
   const [error, fail] = useState('');
   const [editing, fix] = useState(true);
+  const [leaving, askLeave] = useState<(() => void) | null>(null);
   useEffect(() => {
     let live = true;
     void c
       .members()
-      .then((m) => live && setMembers(m.filter((x) => x.status === 'active')))
+      .then(
+        (m) => live && setMembers(m.filter((x) => x.status === 'active' && x.user_id !== host.me)),
+      )
       .catch((e) => live && fail(errText(e)));
     void Promise.all([c.catalog(slot), draft ? c.draft(draft) : c.source(slot)])
       .then(([cat, r]) => {
@@ -113,7 +118,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
     return () => {
       live = false;
     };
-  }, [slot, draft, c, t]);
+  }, [slot, draft, c, t, host.me]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -162,7 +167,11 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
     const tab = ancestor(clean, id, 'tab');
     if (tab) switchTo(tab);
   }
-  const leave = () => !dirty || window.confirm(t('ly.leave'));
+  const leave = (go: () => void) => (dirty ? askLeave(() => go) : go());
+  useEffect(() => {
+    host.guard(dirty ? (go) => askLeave(() => go) : null);
+    return () => host.guard(null);
+  }, [dirty, host]);
   const back = () => host.open(slot === 'board' ? { slot, page: 'board' } : null);
   async function save(base_version_no: number | null) {
     saving(true);
@@ -284,22 +293,27 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </div>
         )}
         {state === 'failed' || state === 'empty' ? (
-          <div className={state === 'failed' ? 'cc-uis-fail' : 'cc-uis-empty'}>
-            {state === 'failed'
-              ? t(pluginBlocked ? 'ly.plugin_preview' : 'ly.failed')
-              : String(x.props.empty || t('ly.empty'))}
-            {children.map((k) => (
-              <button
-                key={k}
-                className="cc-uis-link"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  select(k);
-                }}
-              >
-                {t('ly.part.' + e[k]!.type)}
-              </button>
-            ))}
+          <div className={'col g6 ' + (state === 'failed' ? 'cc-uis-fail' : 'cc-uis-empty')}>
+            <span className="row g6">
+              {state === 'failed' && <WarnIcon width={14} height={14} />}
+              {state === 'failed'
+                ? t(pluginBlocked ? 'ly.plugin_preview' : 'ly.failed')
+                : String(x.props.empty || t('ly.empty'))}
+            </span>
+            <span className="row g8 ly-wrap">
+              {children.map((k) => (
+                <button
+                  key={k}
+                  className="cc-uis-link f12"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    select(k);
+                  }}
+                >
+                  {t('ly.part.' + e[k]!.type)} ›
+                </button>
+              ))}
+            </span>
           </div>
         ) : (
           children.map((k) => {
@@ -376,32 +390,23 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
       </aside>
       <main className="glass panel col grow wb-main">
         <div className="ly-head row g8">
-          <button
-            className="cc-uis-link"
-            onClick={() => {
-              if (leave()) back();
-            }}
-          >
+          <button className="cc-uis-link" onClick={() => leave(back)}>
             ‹ {t('ly.' + slot)}
           </button>
           <b className="f18">{t('ly.edit')}</b>
-          <span className="grow f12" style={{ color: 'var(--ink-orange)' }}>
-            {t('ly.draft')}
+          <span className="grow">
+            <span className="cc-tag cc-tag-o">{t('ly.draft')}</span>
           </span>
           <button
             className="cc-btn cc-btn-sm cc-btn-sec"
-            onClick={() => {
-              if (leave()) host.open({ page: 'history', slot, ticket });
-            }}
+            onClick={() => leave(() => host.open({ page: 'history', slot, ticket }))}
           >
             <HistoryIcon width={14} height={14} />
             {t('ly.history')}
           </button>
           <button
             className="cc-btn cc-btn-sm cc-btn-sec"
-            onClick={() => {
-              if (leave()) host.ask(t('ly.' + slot));
-            }}
+            onClick={() => leave(() => host.ask(t('ly.' + slot)))}
           >
             {t('ly.change')}
           </button>
@@ -414,13 +419,14 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </button>
         </div>
         {conflict && (
-          <div className="ly-body row g6" style={{ background: 'var(--fill)' }}>
-            <span className="grow" style={{ color: 'var(--ink-orange)' }}>
+          <div className="row g8 ly-warn" role="alert">
+            <WarnIcon width={16} height={16} />
+            <span className="grow">
               {t('ly.conflict', {
                 n: conflict.version_no,
                 base: base ?? 0,
                 who: conflict.saved_by,
-                date: dayTime(conflict.saved_at),
+                date: ago(t, conflict.saved_at),
               })}
             </span>
             <button
@@ -618,6 +624,18 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
           </div>
         </ScrollArea>
       </aside>
+      {leaving && (
+        <LayoutConfirm
+          title={t('ly.leave')}
+          text={t('ly.leave_note')}
+          ok={t('ly.leave_ok')}
+          onOk={() => {
+            mark(false);
+            leaving();
+          }}
+          onClose={() => askLeave(null)}
+        />
+      )}
     </>
   );
 }

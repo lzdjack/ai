@@ -837,6 +837,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [aiText, setAiText] = useState<string>();
   const [aiKey, setAiKey] = useState(0);
   const { page, host: layoutHost } = useLayouts({
+    me: me.id,
     calls: lyCalls,
     ai: aiApi,
     tickets: items,
@@ -880,12 +881,13 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     releaseBadge: releaseWaiting || undefined,
     active: slots.page ? null : dock,
     onDock: (d: DockKind) => {
-      if (page?.page === 'edit' && !window.confirm(t('ly.leave'))) return;
-      layoutHost.open(null);
-      setAiText(undefined);
-      setWorkflowOf(null);
-      slots.closePage();
-      setDock(d);
+      layoutHost.leave(() => {
+        layoutHost.open(null);
+        setAiText(undefined);
+        setWorkflowOf(null);
+        slots.closePage();
+        setDock(d);
+      });
     },
   };
 
@@ -1122,7 +1124,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         scope={scope}
         onScope={setScope}
         selected={page ? '' : (selected ?? '')}
-        board={<BoardRow host={layoutHost} active={!!page} state={board} />}
+        board={
+          <BoardRow
+            host={layoutHost}
+            active={!!page}
+            state={board}
+            help={items.filter((x) => x.status === 'needs_help').length}
+          />
+        }
         onSelect={(id) => {
           layoutHost.open(null);
           setDock('chat');

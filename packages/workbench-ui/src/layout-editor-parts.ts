@@ -94,3 +94,30 @@ export function insertPart(
   siblings.splice(i < 0 ? siblings.length : i + 1, 0, key);
   return key;
 }
+/** A part tree without its random keys, so two versions compare by what they show. */
+function shape(s: UiSpec, id: string): unknown {
+  const x = s.elements[id];
+  return (
+    x && { type: x.type, props: x.props, children: (x.children ?? []).map((k) => shape(s, k)) }
+  );
+}
+function tabsOf(s: UiSpec) {
+  const first = s.elements[s.elements[s.root]?.children?.[0] ?? ''];
+  if (first?.type !== 'tabs') return new Map([['', JSON.stringify(shape(s, s.root))]]);
+  return new Map(
+    (first.children ?? []).map((k) => [
+      String(s.elements[k]?.props.label ?? ''),
+      JSON.stringify(shape(s, k)),
+    ]),
+  );
+}
+export type TabDiff = { missing: string[]; added: string[]; changed: string[]; same: string[] };
+/** How an old version differs from the current one, tab by tab (01 历史版本「第 N 版和现在比」). */
+export function compareTabs(old: UiSpec, now: UiSpec): TabDiff {
+  const a = tabsOf(old),
+    b = tabsOf(now);
+  const d: TabDiff = { missing: [], added: [], changed: [], same: [] };
+  for (const [k, v] of b) (a.has(k) ? (a.get(k) === v ? d.same : d.changed) : d.missing).push(k);
+  for (const k of a.keys()) if (!b.has(k)) d.added.push(k);
+  return d;
+}
