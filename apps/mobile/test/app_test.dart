@@ -29,6 +29,8 @@ Map<String, Object?> _ticket(
   'status': status,
   'close_reason': null,
   'priority': 'p2',
+  'kind': 'bug',
+  'labels': <Object>[],
   'current_round': 1,
   'executor': 'bot',
   'reporter_name': '王敏',

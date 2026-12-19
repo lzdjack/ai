@@ -12750,6 +12750,28 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bug",
+                "requirement"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
           }
         ],
         "responses": {
@@ -13388,6 +13410,252 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StartedTestRelease"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/answer": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdAnswer",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerInfoRequestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/confirm": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdConfirm",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/resend": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdResend",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/info-requests/{reqId}/skip": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdInfoRequestsByReqIdSkip",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reqId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
                 }
               }
             }
@@ -14211,6 +14479,348 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/triage": {
+      "get": {
+        "operationId": "getWorkspacesTicketsByIdTriage",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/triage/retriage": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdTriageRetriage",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetriageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/triage/{resultId}/fields/{key}/adopt": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdTriageByResultIdFieldsByKeyAdopt",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "resultId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "project",
+                "kind",
+                "severity",
+                "assignee",
+                "labels"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/triage/{resultId}/fields/{key}/change": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdTriageByResultIdFieldsByKeyChange",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "resultId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "project",
+                "kind",
+                "severity",
+                "assignee",
+                "labels"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeTriageFieldRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/triage/{resultId}/fields/{key}/undo": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdTriageByResultIdFieldsByKeyUndo",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "resultId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "project",
+                "kind",
+                "severity",
+                "assignee",
+                "labels"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTriageView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -17937,6 +18547,29 @@
           }
         }
       },
+      "AnswerInfoRequestRequest": {
+        "type": "object",
+        "required": [
+          "answers"
+        ],
+        "properties": {
+          "answers": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "ApiError": {
         "type": "object",
         "required": [
@@ -18540,6 +19173,33 @@
             "maxLength": 200
           }
         }
+      },
+      "ChangeTriageFieldRequest": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "CheckRunnerConnectRequest": {
         "type": "object",
@@ -19344,7 +20004,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -24415,7 +25076,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -25541,6 +26203,17 @@
             "pattern": "^[a-z][a-z0-9_]{0,39}$"
           }
         }
+      },
+      "RetriageRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "RetryDeliveryRequest": {
         "type": "object",
@@ -27145,7 +27818,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -27893,7 +28567,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -28009,7 +28684,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -28101,7 +28777,8 @@
               "coding",
               "verify",
               "card",
-              "layout"
+              "layout",
+              "triage"
             ],
             "type": "string"
           },
@@ -29039,6 +29716,7 @@
           "can_manage",
           "can_triage",
           "settings",
+          "resolved_skill",
           "updated_at"
         ],
         "properties": {
@@ -29058,6 +29736,14 @@
           },
           "settings": {
             "$ref": "#/components/schemas/TeamAgentSettings"
+          },
+          "resolved_skill": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageSkillSummary"
+              }
+            ],
+            "nullable": true
           },
           "updated_at": {
             "type": "string"
@@ -29129,6 +29815,8 @@
           "title",
           "body",
           "priority",
+          "kind",
+          "labels",
           "status",
           "close_reason",
           "project_id",
@@ -29163,6 +29851,19 @@
           },
           "priority": {
             "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "status": {
             "enum": [
@@ -29634,6 +30335,8 @@
           "status",
           "close_reason",
           "priority",
+          "kind",
+          "labels",
           "current_round",
           "executor",
           "reporter_name",
@@ -29675,6 +30378,19 @@
           },
           "priority": {
             "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "current_round": {
             "type": "integer"
@@ -29721,8 +30437,120 @@
           "prod_rolled_back": {
             "type": "boolean"
           },
+          "triage_suggested_assignee": {
+            "type": "string",
+            "nullable": true
+          },
+          "waiting_reporter": {
+            "type": "boolean"
+          },
+          "waiting_reporter_me": {
+            "type": "boolean"
+          },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "TicketTriageView": {
+        "type": "object",
+        "required": [
+          "latest",
+          "history",
+          "info_requests",
+          "queue",
+          "assignee_candidates",
+          "labels_catalog",
+          "can_assign",
+          "can_triage",
+          "can_change_project",
+          "team_agent"
+        ],
+        "properties": {
+          "latest": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageResultView"
+              }
+            ],
+            "nullable": true
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageHistoryItem"
+            }
+          },
+          "info_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageInfoRequestSummary"
+            }
+          },
+          "queue": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageQueueInfo"
+              }
+            ],
+            "nullable": true
+          },
+          "assignee_candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageAssigneeCandidate"
+            }
+          },
+          "labels_catalog": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "can_assign": {
+            "type": "boolean"
+          },
+          "can_triage": {
+            "type": "boolean"
+          },
+          "can_change_project": {
+            "type": "boolean"
+          },
+          "team_agent": {
+            "type": "object",
+            "required": [
+              "name",
+              "avatar",
+              "enabled",
+              "wait_before_fix_min",
+              "hourly_limit",
+              "hourly_remaining"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "nullable": true
+              },
+              "avatar": {
+                "type": "string",
+                "nullable": true
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "wait_before_fix_min": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hourly_limit": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "hourly_remaining": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           }
         }
       },
@@ -29742,6 +30570,428 @@
           },
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "TriageAssigneeCandidate": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "reason_code",
+          "open_tickets"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "source_identity",
+              "similar_ticket",
+              "project_lead"
+            ]
+          },
+          "open_tickets": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TriageDecisionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "action",
+          "value",
+          "previous",
+          "by_user",
+          "by_user_name",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "enum": [
+              "project",
+              "kind",
+              "severity",
+              "assignee",
+              "labels"
+            ],
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "applied_auto",
+              "adopted",
+              "changed",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "value": {},
+          "previous": {},
+          "by_user": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "by_user_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "TriageHistoryItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "run_no",
+          "trigger",
+          "status",
+          "error_code",
+          "queued_at",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "trigger": {
+            "enum": [
+              "created",
+              "retriage",
+              "reply"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "error_code": {
+            "enum": [
+              "model_unavailable",
+              "timeout",
+              "invalid_output",
+              "over_limit",
+              "internal"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "queued_at": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "TriageInfoRequestSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "triage_result_id",
+          "keys",
+          "channel",
+          "status",
+          "body",
+          "external_comment_id",
+          "error_code",
+          "confirmed_by",
+          "confirmed_by_name",
+          "sent_at",
+          "answered_at",
+          "answer",
+          "reply_author",
+          "form",
+          "can_answer",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "triage_result_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "repro_steps",
+                "account",
+                "environment",
+                "expected",
+                "frequency",
+                "screenshot",
+                "error_text"
+              ],
+              "type": "string"
+            }
+          },
+          "channel": {
+            "enum": [
+              "source_comment",
+              "in_app"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending_confirm",
+              "sent",
+              "failed",
+              "answered",
+              "unsupported",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "external_comment_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "error_code": {
+            "enum": [
+              "not_found",
+              "forbidden",
+              "rate_limited",
+              "unavailable"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "confirmed_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "confirmed_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "sent_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "answered_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "answer": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "reply_author": {
+            "type": "string",
+            "nullable": true
+          },
+          "form": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UiSpec"
+              }
+            ],
+            "nullable": true
+          },
+          "can_answer": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "TriageQueueInfo": {
+        "type": "object",
+        "required": [
+          "position",
+          "estimated_at"
+        ],
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "estimated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "TriageResultView": {
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "run_no",
+          "trigger",
+          "status",
+          "requested_by",
+          "requested_by_name",
+          "note",
+          "card",
+          "suggestions",
+          "missing_keys",
+          "info_requests",
+          "skill",
+          "model",
+          "error_code",
+          "queued_at",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "trigger": {
+            "enum": [
+              "created",
+              "retriage",
+              "reply"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "requested_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "card": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UiSpec"
+              }
+            ],
+            "nullable": true
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageSuggestionView"
+            }
+          },
+          "missing_keys": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "repro_steps",
+                "account",
+                "environment",
+                "expected",
+                "frequency",
+                "screenshot",
+                "error_text"
+              ],
+              "type": "string"
+            }
+          },
+          "info_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriageInfoRequestSummary"
+            }
+          },
+          "skill": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageSkillSummary"
+              }
+            ],
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "error_code": {
+            "enum": [
+              "model_unavailable",
+              "timeout",
+              "invalid_output",
+              "over_limit",
+              "internal"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "queued_at": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -29871,6 +31121,150 @@
           "rev": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "TriageSkillSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "TriageSuggestionView": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "display_value",
+          "current_value",
+          "current_display",
+          "reason",
+          "quote",
+          "confidence",
+          "rule_id",
+          "rule_text",
+          "same_as_current",
+          "decision"
+        ],
+        "properties": {
+          "key": {
+            "enum": [
+              "project",
+              "kind",
+              "severity",
+              "assignee",
+              "labels"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12
+                }
+              }
+            ]
+          },
+          "display_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "current_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "nullable": true
+          },
+          "current_display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "nullable": true
+          },
+          "reason": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string",
+            "nullable": true
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "rule_text": {
+            "type": "string",
+            "nullable": true
+          },
+          "same_as_current": {
+            "type": "boolean"
+          },
+          "decision": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageDecisionView"
+              }
+            ],
+            "nullable": true
           }
         }
       },

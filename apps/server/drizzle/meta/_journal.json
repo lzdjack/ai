@@ -715,6 +715,13 @@
       "when": 1797619640548,
       "tag": "0101_clumsy_puppet_master",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797692456120,
+      "tag": "0102_pale_chat",
+      "breakpoints": true
     }
   ]
 }

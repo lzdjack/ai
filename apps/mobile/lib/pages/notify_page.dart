@@ -26,6 +26,8 @@ String kindName(L l, NotifyKindSetting k) => k.source == NotifyKindSettingSource
         'test_result' => l.notifyKindTestResultName,
         'release_failed' => l.notifyKindReleaseFailedName,
         'platform_confirm' => l.notifyKindPlatformConfirmName,
+        'team_agent' => l.notifyKindTeamAgentName,
+        'info_request' => l.notifyKindInfoRequestName,
         _ => k.key,
       };
 
@@ -39,6 +41,8 @@ String kindHint(L l, NotifyKindSetting k, NotifySettingsView s) => k.source == N
         'test_result' => l.notifyKindTestResultHint,
         'release_failed' => l.notifyKindReleaseFailedHint,
         'platform_confirm' => l.notifyKindPlatformConfirmHint('${s.digestHour.toString().padLeft(2, '0')}:00'),
+        'team_agent' => l.notifyKindTeamAgentHint,
+        'info_request' => l.notifyKindInfoRequestHint,
         _ => '',
       };
 

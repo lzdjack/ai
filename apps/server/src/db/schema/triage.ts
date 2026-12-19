@@ -43,6 +43,10 @@ export interface StoredTriageSuggestion {
   quote?: string;
   confidence: TriageConfidence;
   rule_id?: string;
+  /** 分诊那一刻工单上的原值（机读值，用于 adopt / change 写前比对冲突） */
+  previous?: string | string[] | null;
+  /** 和分诊时的现值相同，卡上记为「不用改」、不出采纳按钮 */
+  same_as_current?: boolean;
 }
 
 /** 一次分诊一行（06 §16.18.1、§16.18.2）；同一张单同一时间只跑一个 queued / running */

@@ -29,6 +29,7 @@ import {
 } from './settings-ai-egress.tsx';
 import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
+import { TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -48,11 +49,15 @@ export function SettingsAi(p: {
   /** 打开就显示被拦记录（AI 同事话题右栏「看被拦记录 ›」） */
   blocked?: boolean;
   onBlockedClosed?: () => void;
+  /** 团队同事卡片里的「去 Skills ›」与右栏「最近分诊的」点开工单 */
+  onOpenSkills?: () => void;
+  onOpenTicket?: (ticketId: string) => void;
 }) {
   const t = useT();
   const { platform } = p;
   const guard = useAiGuard(platform);
   const egress = useAiEgress(platform);
+  const teamAgent = useTeamAgent(platform);
   const [egressLog, setEgressLog] = useState(false);
   const [blocked, setBlocked] = useState(!!p.blocked);
   useEffect(() => setBlocked(!!p.blocked), [p.blocked]);
@@ -347,12 +352,14 @@ export function SettingsAi(p: {
             {guard.error ? <div className="ob-err">{guard.error}</div> : null}
             <AiGuardCards g={guard} />
             <AiEgressCards g={egress} />
+            <TeamAgentCards ta={teamAgent} onOpenSkills={p.onOpenSkills} />
           </div>
         </ScrollArea>
       </main>
       <aside className="glass panel col wb-rail" style={{ padding: 0 }}>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g12" style={{ padding: '16px 14px' }}>
+            <TeamAgentRail ta={teamAgent} onOpenTicket={p.onOpenTicket} />
             <AiGuardRail g={guard} onBlocked={() => setBlocked(true)} />
             <AiEgressRail g={egress} onLog={() => setEgressLog(true)} />
             <Card style={{ padding: '12px 14px 4px' }}>

@@ -77,6 +77,21 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     mobile: true,
     events: ['proactive_finding', 'proactive_failed', 'proactive_paused'],
   },
+  /** 团队同事（AC9b，06 §16.18.10）：分诊连续失败、有新的分诊规则待管理员批准 */
+  {
+    key: 'team_agent',
+    desktop: true,
+    mobile: false,
+    events: ['triage_failing', 'triage_rule_pending'],
+  },
+  /** 补充信息请求（AC9c，06 §16.18.8）：团队同事请提单人补充复现步骤、账号、环境等缺失信息 */
+  {
+    key: 'info_request',
+    actionable: true,
+    desktop: true,
+    mobile: true,
+    events: ['info_requested'],
+  },
 ];
 
 /**

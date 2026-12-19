@@ -110,8 +110,140 @@ export const CARD_PARTS = {
   button: Action,
 } as const;
 
-export type UiPart = keyof typeof CARD_PARTS;
-export type UiProps<T extends UiPart> = Static<(typeof CARD_PARTS)[T]>;
+/** 分诊建议的字段键（06 §16.18.6） */
+export const UI_FIELD_KEYS = ['project', 'kind', 'severity', 'assignee', 'labels'] as const;
+export type UiFieldKey = (typeof UI_FIELD_KEYS)[number];
+const FieldKey = Type.Union([
+  Type.Literal('project'),
+  Type.Literal('kind'),
+  Type.Literal('severity'),
+  Type.Literal('assignee'),
+  Type.Literal('labels'),
+]);
+
+/** 分诊建议的把握度（06 §16.18.6） */
+export const UI_CONFIDENCES = ['high', 'medium', 'low'] as const;
+export type UiConfidence = (typeof UI_CONFIDENCES)[number];
+const Confidence = Type.Union([Type.Literal('high'), Type.Literal('medium'), Type.Literal('low')]);
+
+/** 补充信息缺失项的 7 个键（06 §16.18.6、§16.18.8） */
+export const UI_MISSING_KEYS = [
+  'repro_steps',
+  'account',
+  'environment',
+  'expected',
+  'frequency',
+  'screenshot',
+  'error_text',
+] as const;
+export type UiMissingKey = (typeof UI_MISSING_KEYS)[number];
+const MissingKey = Type.Union([
+  Type.Literal('repro_steps'),
+  Type.Literal('account'),
+  Type.Literal('environment'),
+  Type.Literal('expected'),
+  Type.Literal('frequency'),
+  Type.Literal('screenshot'),
+  Type.Literal('error_text'),
+]);
+
+/** suggestion 场合的零件（AC9b，06 §16.18.6、§16.19）：card 全部 + field、missing；不做 diff；field 无 AI 按钮 */
+export const SUGGESTION_PARTS = {
+  suggestion: CARD_PARTS.card,
+  stats: CARD_PARTS.stats,
+  text: CARD_PARTS.text,
+  list: CARD_PARTS.list,
+  table: CARD_PARTS.table,
+  progress: CARD_PARTS.progress,
+  link: CARD_PARTS.link,
+  button: CARD_PARTS.button,
+  field: props({
+    key: FieldKey,
+    label: Label(20),
+    current: Type.Union([
+      Type.String({ maxLength: 120 }),
+      Type.Array(Type.String({ maxLength: 40 }), { maxItems: 20 }),
+      Type.Null(),
+    ]),
+    value: Type.Union([
+      Type.String({ maxLength: 120 }),
+      Type.Array(Type.String({ maxLength: 40 }), { maxItems: 10 }),
+    ]),
+    reason: Type.String({ minLength: 1, maxLength: 120 }),
+    quote: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    confidence: Confidence,
+    rule_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    ...Source,
+    ...SourceTool,
+  }),
+  missing: props({
+    keys: Type.Array(MissingKey, { minItems: 1, maxItems: 7 }),
+    request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  }),
+} as const;
+
+export const FORM_FIELD_NAME_PATTERN = '^[a-z][a-z0-9_]{0,39}$';
+const FormFieldName = Type.String({ pattern: FORM_FIELD_NAME_PATTERN });
+
+/** form 场合的零件（AC9c，06 §16.18.8、§16.19）：card 全部 + input、select、checkbox；表单字段合计 ≤6 */
+export const FORM_PARTS = {
+  form: props({
+    title: Type.Optional(Label(40)),
+    submit_label: Type.Optional(Label(20)),
+    skip_label: Type.Optional(Label(20)),
+  }),
+  stats: CARD_PARTS.stats,
+  text: CARD_PARTS.text,
+  list: CARD_PARTS.list,
+  table: CARD_PARTS.table,
+  progress: CARD_PARTS.progress,
+  link: CARD_PARTS.link,
+  button: CARD_PARTS.button,
+  input: props({
+    name: FormFieldName,
+    label: Label(60),
+    placeholder: Type.Optional(Type.String({ maxLength: 100 })),
+    multiline: Type.Optional(Type.Boolean()),
+    max_length: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+    required: Type.Optional(Type.Boolean()),
+    default: Type.Optional(Type.String({ maxLength: 500 })),
+  }),
+  select: props({
+    name: FormFieldName,
+    label: Label(60),
+    options: Type.Array(
+      Type.Object(
+        {
+          value: Type.String({ minLength: 1, maxLength: 120 }),
+          label: Label(60),
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 30 },
+    ),
+    allow_other: Type.Optional(Type.Boolean()),
+    other_placeholder: Type.Optional(Type.String({ maxLength: 60 })),
+    required: Type.Optional(Type.Boolean()),
+    default: Type.Optional(Type.String({ maxLength: 120 })),
+  }),
+  checkbox: props({
+    name: FormFieldName,
+    label: Label(60),
+    default: Type.Optional(Type.Boolean()),
+  }),
+} as const;
+
+export const FORM_FIELD_TYPES = ['input', 'select', 'checkbox'] as const;
+
+export type UiPart =
+  keyof typeof CARD_PARTS | keyof typeof SUGGESTION_PARTS | keyof typeof FORM_PARTS;
+export type UiProps<T extends UiPart> = T extends keyof typeof CARD_PARTS
+  ? Static<(typeof CARD_PARTS)[T]>
+  : T extends keyof typeof SUGGESTION_PARTS
+    ? Static<(typeof SUGGESTION_PARTS)[T]>
+    : T extends keyof typeof FORM_PARTS
+      ? Static<(typeof FORM_PARTS)[T]>
+      : never;
 
 const Binding = props({ query: Label(120), args: Type.Record(Type.String(), Type.Unknown()) });
 export type LayoutBinding = Static<typeof Binding>;
@@ -161,24 +293,67 @@ export const LAYOUT_LIMITS = {
   cols: 3,
 } as const;
 
-export const UI_OCCASIONS = ['card', 'layout'] as const;
+/** 场合：card（AC7b）、suggestion（AC9b）、form（AC9c）、layout（AC10） */
+export const UI_OCCASIONS = ['card', 'suggestion', 'form', 'layout'] as const;
 export type UiOccasion = (typeof UI_OCCASIONS)[number];
 
 export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = {
   card: CARD_PARTS,
+  suggestion: SUGGESTION_PARTS,
+  form: FORM_PARTS,
   layout: LAYOUT_PARTS,
 };
 
+/** 按卡片校验的场合；layout 有自己的校验（layout.ts、LAYOUT_LIMITS） */
+export type UiCardOccasion = Exclude<UiOccasion, 'layout'>;
+
+export interface OccasionLimits {
+  minBlocks: number;
+  maxBlocks: number;
+  perKind: Partial<Record<UiPart, number>>;
+  sameKind: number;
+  maxListItems?: number;
+  /** form 场合：input / select / checkbox 合计最多几个 */
+  maxFormFields?: number;
+  maxBytes: number;
+}
+
 /** 组合限制（§16.19「组合限制」），校验时查 */
-export const CARD_LIMITS = {
+export const CARD_LIMITS: OccasionLimits = {
   minBlocks: 1,
   maxBlocks: 6,
   /** 同类零件最多几个；没写的按 `sameKind` */
-  perKind: { stats: 1 } as Partial<Record<UiPart, number>>,
+  perKind: { stats: 1 },
   sameKind: 2,
   /** 整张卡的 JSON 不超过这么多字节 */
   maxBytes: 4096,
-} as const;
+};
+
+/** suggestion 场合组合限制（06 §16.18.6）：text 1 段、field ≤5、相似单 list ≤1 且 ≤3 条、missing ≤1、整张 ≤6 KB */
+export const SUGGESTION_LIMITS: OccasionLimits = {
+  minBlocks: 1,
+  maxBlocks: 8,
+  perKind: { text: 1, field: 5, list: 1, missing: 1, stats: 1 },
+  sameKind: 2,
+  maxListItems: 3,
+  maxBytes: 6144,
+};
+
+/** form 场合组合限制（06 §16.19）：表单字段（input/select/checkbox）合计 ≤6，整张 ≤6 KB */
+export const FORM_LIMITS: OccasionLimits = {
+  minBlocks: 1,
+  maxBlocks: 8,
+  perKind: { stats: 1, text: 2, input: 6, select: 6, checkbox: 6 },
+  sameKind: 2,
+  maxFormFields: 6,
+  maxBytes: 6144,
+};
+
+export const OCCASION_LIMITS: Record<UiCardOccasion, OccasionLimits> = {
+  card: CARD_LIMITS,
+  suggestion: SUGGESTION_LIMITS,
+  form: FORM_LIMITS,
+};
 
 export const UiElement = Type.Object(
   {

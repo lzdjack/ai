@@ -34,6 +34,7 @@ import {
   StepLog,
   TicketDetail,
   TicketList,
+  TicketListQuery,
   CLIENT_HEADER,
   Ok,
 } from '@cloudcraft/core-protocol';
@@ -389,8 +390,14 @@ export function sourceRoutes(
   );
   app.get(
     '/v1/workspaces/:ws/tickets',
-    { schema: { params: Ws, response: { 200: TicketList } } },
-    async (req) => tk.listTickets(db, user(req), p<Static<typeof Ws>>(req).ws),
+    { schema: { params: Ws, querystring: TicketListQuery, response: { 200: TicketList } } },
+    async (req) =>
+      tk.listTickets(
+        db,
+        user(req),
+        p<Static<typeof Ws>>(req).ws,
+        req.query as Static<typeof TicketListQuery>,
+      ),
   );
   app.get(
     '/v1/workspaces/:ws/tickets/:id',

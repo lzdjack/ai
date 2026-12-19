@@ -292,8 +292,8 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   await outsideWorld(su);
-  A = await seedSpace(db, 'ac9a-a');
-  B = await seedSpace(db, 'ac9a-b');
+  A = await seedSpace(db, 'ac9a-a', { triage: true });
+  B = await seedSpace(db, 'ac9a-b', { triage: true });
 
   // 第二个项目，用来验证「项目成员」校验与最近分诊的可见性过滤
   hiddenProjectId = await withWorkspaceTx(
@@ -582,6 +582,10 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(listed.items).toHaveLength(30);
 
     // 6. 统计接口：写入若干分诊结果、决策与追问，确认计数和最近分诊的项目可见性过滤
+    // 先暂时关掉自动分诊，免得建单自动写入 run_no=1 影响下面手工构造的统计样本
+    expect((await call('PATCH', `${wsA()}/team-agent`, adminId, { enabled: false })).status).toBe(
+      200,
+    );
     const tVisible = (
       await call('POST', `${wsA()}/projects/${A.projectId}/tickets`, A.userId, {
         title: 'Visible ticket',
@@ -667,6 +671,10 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       .body as unknown as TeamAgentStats;
     expect(statsMember.recent.map((x) => x.ticket_id)).toContain(tVisible);
     expect(statsMember.recent.map((x) => x.ticket_id)).not.toContain(tHidden);
+    // 恢复开启，供后续用例使用
+    expect((await call('PATCH', `${wsA()}/team-agent`, adminId, { enabled: true })).status).toBe(
+      200,
+    );
   });
 
   it('多租户隔离：另一个空间读不到本空间的规则、设置和分诊结果', async () => {
@@ -701,6 +709,10 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
   });
 
   it('没负责人的收单单排 waiting_owner（不兜底创建人）、指定后以他开修、项目设兜底后放行并以兜底人开修', async () => {
+    // 本用例测无负责人排队 waiting_owner，不等待分诊回合（wait_before_fix_min = 0）
+    expect(
+      (await call('PATCH', `${wsA()}/team-agent`, adminId, { wait_before_fix_min: 0 })).status,
+    ).toBe(200);
     const policyUrl = `${wsA()}/projects/${A.projectId}/no-owner-policy`;
     const initialPolicy = (await call('GET', policyUrl, A.userId))
       .body as unknown as ProjectNoOwnerPolicyView;

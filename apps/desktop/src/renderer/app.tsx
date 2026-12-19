@@ -13,9 +13,12 @@ import type {
   NotificationItem,
   PluginInfo,
   PluginTheme,
+  ProjectRow,
   ReleaseList,
   TicketDetail,
+  TicketKind,
   TicketSummary,
+  TicketTriageView,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import { SEND_TO_PC, aiSessionLink, ticketLink } from '@cloudcraft/core-protocol';
@@ -65,6 +68,7 @@ import {
   useLayoutView,
   BoardRow,
   TicketRail,
+  TicketTriageSection,
   TicketView,
   WorkflowEditor,
   groupTickets,
@@ -103,6 +107,7 @@ import {
   skillCalls,
   settingsCalls,
   ticketCalls,
+  triageCalls,
 } from './api.ts';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
@@ -304,12 +309,19 @@ export function App(p: AppProps) {
 function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
+  const triageApi = useMemo(() => triageCalls(ws), [ws]);
   const aiApi = useMemo(() => aiCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
+  const [kindFilter, setKindFilter] = useState<TicketKind | ''>('');
+  const [labelFilter, setLabelFilter] = useState('');
+  const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
+  const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
+  const [allMembers, setAllMembers] = useState<{ id: string; name: string }[]>([]);
   const [images, setImages] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
@@ -468,11 +480,24 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   // an answer for a ticket that is no longer open is dropped
   const openId = useRef(selected);
   openId.current = selected;
-  const loadList = useCallback(() => calls.list().then(setItems), [calls]);
+  const loadList = useCallback(
+    () =>
+      calls
+        .list({
+          ...(kindFilter ? { kind: kindFilter } : {}),
+          ...(labelFilter ? { label: labelFilter } : {}),
+        })
+        .then(setItems),
+    [calls, kindFilter, labelFilter],
+  );
   const loadDetail = useCallback(
     (id: string) =>
-      calls.detail(id).then((d) => (d.id === openId.current ? setDetail(d) : undefined)),
-    [calls],
+      Promise.all([calls.detail(id), triageApi.get(id).catch(() => null)]).then(([d, tv]) => {
+        if (d.id !== openId.current) return;
+        setDetail(d);
+        setTriageView(tv);
+      }),
+    [calls, triageApi],
   );
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
   useEffect(() => live.follow(loadList, aboutTickets), [live, loadList]);
@@ -480,7 +505,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const loadReleases = useCallback(() => delivery.releases().then(setReleases), [delivery]);
   useEffect(() => live.follow(loadReleases, aboutTickets), [live, loadReleases]);
   useEffect(() => {
-    if (!selected) return setDetail(null);
+    if (!selected) {
+      setDetail(null);
+      setTriageView(null);
+      return;
+    }
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
   const complete = async (confirmed: boolean) => {
@@ -575,7 +604,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     if (dock !== 'chat' && dock !== 'ai') return;
     setup.connectors().then(setConnectors, () => {});
     setup.plugins().then(setPlugins, () => {});
-  }, [setup, dock]);
+    platform.teamAgent().then(
+      (v) => setAvailableLabels(v.settings.labels),
+      () => {},
+    );
+    delivery.members().then(setAllMembers, () => {});
+  }, [setup, platform, delivery, dock]);
   useEffect(() => {
     const read = () => intake.sources().then(setSources, () => {});
     read();
@@ -628,6 +662,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       for (const x of ps)
         e[x.id] = (await setup.environments(x.id)).find((v) => v.env_tier === 'test_gate') ?? null;
       setEnvs(e);
+      setAllProjects(ps);
       setProjects(
         ps.map((x) => ({
           id: x.id,
@@ -758,6 +793,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         ai: topic.model,
         release: releases ? ticketReleaseNote(releases, detail.id, t) : null,
         rolledBack: !!items.find((x) => x.id === detail.id)?.prod_rolled_back,
+        triage: triageView,
       })
     : null;
   const waiting = items.filter(
@@ -821,6 +857,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setDock('ai');
     } else if (slots.openNotice(n)) {
       return;
+    } else if (n.ref_type === 'team_agent' || n.ref_type === 'triage_rule') {
+      slots.closePage();
+      setSettingsSection('ai');
+      setDock('settings');
     } else if (n.ref_type === 'connector') {
       slots.closePage();
       setSettingsSection('connectors');
@@ -941,6 +981,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onChanged={changed}
             blocked={aiBlocked}
             onBlockedClosed={() => setAiBlocked(false)}
+            onOpenSkills={() => setDock('skills')}
+            onOpenTicket={(id) => openTicket(id, 'chat')}
           />
         ) : settingsSection === 'executors' ? (
           <SettingsExecutors
@@ -1138,6 +1180,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           setSelected(id);
         }}
         onNew={() => setDialog('new')}
+        kindFilter={kindFilter}
+        onKindFilter={setKindFilter}
+        labelFilter={labelFilter}
+        onLabelFilter={setLabelFilter}
+        availableLabels={availableLabels}
       />
       {page?.page === 'board' ? (
         <LayoutBoard host={layoutHost} state={board} />
@@ -1174,6 +1221,37 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             badges={slots.ticket?.badges}
             moreTabs={slots.ticket?.moreTabs}
             tools={slots.ticket?.tools}
+            triage={
+              detail && triageView ? (
+                <TicketTriageSection
+                  ticketId={detail.id}
+                  ticketNo={detail.source?.external_key ?? detail.no}
+                  ticketStatus={detail.status}
+                  sourceUrl={detail.source?.url ?? null}
+                  round1QueueReason={
+                    detail.rounds[0]?.status === 'queued'
+                      ? (detail.rounds[0].queue_reason ?? null)
+                      : null
+                  }
+                  view={triageView}
+                  calls={triageApi}
+                  projects={allProjects}
+                  members={allMembers}
+                  onUpdated={(next) => {
+                    setTriageView(next);
+                    void loadDetail(detail.id);
+                    void loadList();
+                  }}
+                  onOpenTicketRef={(ref) => {
+                    const key = ref.startsWith('ticket:') ? ref.slice('ticket:'.length) : ref;
+                    const found = items.find(
+                      (x) => x.no === key || x.source?.external_key === key || x.id === key,
+                    );
+                    if (found) openTicket(found.id, 'chat');
+                  }}
+                />
+              ) : null
+            }
             timeline={slots.ticket?.timeline}
           />
           {onRelease ? (

@@ -26,8 +26,13 @@ export function serverTeamAgentDefaults(): TeamAgentSettings {
   return defaultTeamAgentSettings(DEFAULT_TRIAGE_LABEL_KEYS.map((k) => tr(k)));
 }
 
-/** 取得本空间的团队同事行；没有时按默认设置建出（幂等） */
+/** 取得本空间的团队同事行；没有时按默认设置建出（幂等；已存在时不执行写入） */
 export async function ensureTeamAgentRow(tx: Tx, workspaceId: string) {
+  const [existing] = await tx
+    .select()
+    .from(aiAgentProfiles)
+    .where(and(eq(aiAgentProfiles.kind, 'team'), isNull(aiAgentProfiles.deletedAt)));
+  if (existing) return existing;
   await tx
     .insert(aiAgentProfiles)
     .values({

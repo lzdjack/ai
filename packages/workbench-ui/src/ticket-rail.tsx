@@ -82,6 +82,14 @@ export function TicketRail({
                   </span>
                 </div>
               ) : null}
+              {rail.who.suggested ? (
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.triage_suggested')}</span>
+                  <span className="f12 w6" style={{ color: 'var(--ink-blue)' }}>
+                    {rail.who.suggested}
+                  </span>
+                </div>
+              ) : null}
             </Card>
           ) : null}
           <Card style={{ padding: '12px 14px' }}>
@@ -288,6 +296,14 @@ export function TicketRail({
               <div className="wb-mini">{t('wb.rail.after_confirm')}</div>
               <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
                 {t('wb.rail.after_confirm.body', { platform: rail.afterConfirm })}
+              </div>
+            </Card>
+          ) : null}
+          {rail.triageTip ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.triage_tip')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.65 }}>
+                {t('wb.rail.triage_tip.body')}
               </div>
             </Card>
           ) : null}

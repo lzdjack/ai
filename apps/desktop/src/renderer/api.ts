@@ -49,6 +49,14 @@ import type {
   RecommendedModuleList,
   ProjectSkillList,
   ProjectRow,
+  ProjectNoOwnerPolicyView,
+  SaveProjectNoOwnerPolicyRequest,
+  TeamAgentStats,
+  TeamAgentView,
+  TicketListQuery,
+  TicketTriageView,
+  TriageRuleList,
+  TriageRuleRow,
   OtpRequest,
   ReleaseConfigRequest,
   ReleaseSettingsView,
@@ -158,6 +166,7 @@ import type {
   PluginCalls,
   SettingsCalls,
   SkillCalls,
+  TriageCalls,
 } from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
 import {
@@ -681,6 +690,15 @@ export function platformCalls(ws: string): PlatformCalls {
       ),
     projects: () => call<Page<ProjectRow>>('GET', `${w}/projects`).then((r) => r.items),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
+    teamAgent: () => call<TeamAgentView>('GET', `${w}/team-agent`),
+    saveTeamAgent: (body) => call<TeamAgentView>('PATCH', `${w}/team-agent`, body),
+    teamAgentStats: (days = 7) => call<TeamAgentStats>('GET', `${w}/team-agent/stats?days=${days}`),
+    triageRules: () => call<TriageRuleList>('GET', `${w}/team-agent/rules`),
+    createTriageRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
+    approveTriageRule: (id) => call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/approve`),
+    rejectTriageRule: (id, body) =>
+      call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/reject`, body),
+    disableTriageRule: (id) => call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/disable`),
   };
 }
 
@@ -837,7 +855,15 @@ export function ticketCalls(ws: string) {
     return p;
   };
   return {
-    list: () => call<Page<TicketSummary>>('GET', `${w}/tickets`).then((r) => r.items),
+    list: (q?: TicketListQuery) => {
+      const p = new URLSearchParams();
+      if (q?.kind) p.set('kind', q.kind);
+      if (q?.label) p.set('label', q.label);
+      const qs = p.toString();
+      return call<Page<TicketSummary>>('GET', `${w}/tickets${qs ? `?${qs}` : ''}`).then(
+        (r) => r.items,
+      );
+    },
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
     review: (id: string, body: ReviewRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
@@ -1033,6 +1059,49 @@ export function settingsCalls(ws: string): SettingsCalls {
     activateWorkflowVersion: (id, vid, rev) =>
       call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
     projectSkills: (id) => call<ProjectSkillList>('GET', `${w}/projects/${id}/skills`),
+    noOwnerPolicy: (id) =>
+      call<ProjectNoOwnerPolicyView>('GET', `${w}/projects/${id}/no-owner-policy`),
+    saveNoOwnerPolicy: (id, body: SaveProjectNoOwnerPolicyRequest) =>
+      call<ProjectNoOwnerPolicyView>('PUT', `${w}/projects/${id}/no-owner-policy`, body),
+  };
+}
+
+/** 工单分诊、采纳 / 改 / 撤销、补充信息请求与提分诊规则（AC9d） */
+export function triageCalls(ws: string): TriageCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    get: (ticketId) => call<TicketTriageView>('GET', `${w}/tickets/${ticketId}/triage`),
+    retriage: (ticketId, body) =>
+      call<TicketTriageView>('POST', `${w}/tickets/${ticketId}/triage/retriage`, body),
+    adopt: (ticketId, resultId, key) =>
+      call<TicketTriageView>(
+        'POST',
+        `${w}/tickets/${ticketId}/triage/${resultId}/fields/${key}/adopt`,
+      ),
+    change: (ticketId, resultId, key, body) =>
+      call<TicketTriageView>(
+        'POST',
+        `${w}/tickets/${ticketId}/triage/${resultId}/fields/${key}/change`,
+        body,
+      ),
+    undo: (ticketId, resultId, key) =>
+      call<TicketTriageView>(
+        'POST',
+        `${w}/tickets/${ticketId}/triage/${resultId}/fields/${key}/undo`,
+      ),
+    confirmInfoRequest: (ticketId, reqId) =>
+      call<TicketTriageView>('POST', `${w}/tickets/${ticketId}/info-requests/${reqId}/confirm`),
+    resendInfoRequest: (ticketId, reqId) =>
+      call<TicketTriageView>('POST', `${w}/tickets/${ticketId}/info-requests/${reqId}/resend`),
+    answerInfoRequest: (ticketId, reqId, body) =>
+      call<TicketTriageView>(
+        'POST',
+        `${w}/tickets/${ticketId}/info-requests/${reqId}/answer`,
+        body,
+      ),
+    skipInfoRequest: (ticketId, reqId) =>
+      call<TicketTriageView>('POST', `${w}/tickets/${ticketId}/info-requests/${reqId}/skip`),
+    proposeRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
   };
 }
 

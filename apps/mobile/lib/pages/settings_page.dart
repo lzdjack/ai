@@ -11,6 +11,7 @@ import '../core/push.dart';
 import '../core/session.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
+import '../core/triage.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
@@ -19,6 +20,7 @@ import 'egress_page.dart';
 import 'market_page.dart';
 import 'notify_page.dart';
 import 'org_page.dart';
+import 'team_agent_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, required this.onUnbuilt});
@@ -39,6 +41,7 @@ class SettingsPage extends ConsumerWidget {
     final notify = ref.watch(notifySettingsProvider).value;
     final runners = ref.watch(runnersProvider).value;
     final online = runners?.where((r) => r.online).length;
+    final pendingRules = ref.watch(teamAgentStatsProvider).value?.rulesPending ?? 0;
     void go(Widget page) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
     return CcPushedPage(
       child: Column(
@@ -89,6 +92,13 @@ class SettingsPage extends ConsumerWidget {
                 CcGroup(
                   rows: [
                     CcIconRow(icon: CupertinoIcons.sparkles, color: c.purple, label: l.setNavAi, onTap: onUnbuilt),
+                    CcIconRow(
+                      icon: CupertinoIcons.person_2_fill,
+                      color: c.teal,
+                      label: l.teamAgentDefaultName,
+                      badge: pendingRules > 0 ? pendingRules : null,
+                      onTap: () => go(const TeamAgentPage()),
+                    ),
                     CcIconRow(
                       icon: CupertinoIcons.globe,
                       color: c.blue,

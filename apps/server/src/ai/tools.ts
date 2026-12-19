@@ -96,6 +96,8 @@ export interface AiTool {
   needsCalls?: boolean;
   /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
   routineOnly?: boolean;
+  /** 只在团队同事分诊回合里用（06 §16.18.5）：别的会话里拦下 */
+  triageOnly?: boolean;
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
@@ -163,6 +165,9 @@ const OUT_OF_ROUTINE =
   'Not executed: this routine may use only the tools the person allowed when it was set up. Do the job with those, or say what is missing.';
 const ROUTINE_ONLY =
   'Not executed: this tool is for scheduled runs only. Answer here in plain text.';
+const TRIAGE_OUT_OF_SCOPE =
+  'Not executed: triage sessions may only use the five intake-triage tools.';
+const TRIAGE_ONLY = 'Not executed: this tool is for team intake triage only.';
 const REFUSED = {
   already_claimed: MAYBE_RUN,
   approval_invalid: 'Not executed: the confirmation does not cover this action.',
@@ -287,9 +292,11 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               d.settings,
             );
         }
-        // 定时的回合里结果带上调用编号：交卡时每个数字、每一条写明出自哪一次（§16.19 校验第 2 条）
+        // 定时和分诊回合里结果带上调用编号：交卡和交分诊结果时每条建议写明出自哪一次（§16.19 校验第 2 条）
         return say(
-          kind === 'routine_run' ? `${r.text}\n[call id: ${api.callId}]` : r.text,
+          kind === 'routine_run' || kind === 'triage'
+            ? `${r.text}\n[call id: ${api.callId}]`
+            : r.text,
           false,
           r.cards,
         );
@@ -405,6 +412,12 @@ async function rule(
     workspaceId: d.lease.workspaceId,
   };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  // 团队同事分诊回合只用五个分诊工具，无个人主人、不走确认卡（06 §16.18.5、§16.18.13）
+  if (session.kind === 'triage') {
+    if (!tool.triageOnly) return { block: TRIAGE_OUT_OF_SCOPE };
+    return null;
+  }
+  if (tool.triageOnly) return { block: TRIAGE_ONLY };
   // 定时的会话只用建的时候冻结的那几样（D13）；交卡的工具只在定时里有
   if (session.kind === 'routine_run') {
     const scope = await inTx((tx) => routineScope(tx, session.id));

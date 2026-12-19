@@ -33,6 +33,8 @@ import {
   type ReviewRequest,
   type TaskDelivery,
   type TicketAttachment,
+  type TicketKind,
+  type TicketListQuery,
   type RiskLevel,
   type RatchetTest,
   type RiskRules,
@@ -118,6 +120,17 @@ import { attachmentsFor } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
 import { acceptanceOfItem, latestVerdict, needsAcceptanceConfirm, roundTask } from './ai-result.ts';
 import { activeFallbackOwner, ownerOf } from './ticket-owner.ts';
+import {
+  enqueueTriageTx,
+  loadTeamAgentSettings,
+  queueTriageWaitTimeoutTx,
+} from '../repo/triage-repo.ts';
+import {
+  infoRequests,
+  triageDecisions,
+  triageResults,
+  type StoredTriageSuggestion,
+} from '../db/schema/index.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -146,6 +159,8 @@ export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   status: t.status,
   close_reason: t.closeReason,
   priority: t.priority,
+  kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+  labels: [...(t.labels ?? [])],
   current_round: t.currentRound,
 });
 /** Who works on a round: what a person took over is theirs. */
@@ -416,6 +431,8 @@ export function createTicket(
     if (!project) throw new ApiFailure(404, 'project.not_found');
     const repoSpecs = await projectRepoSpecs(tx, projectId);
     if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+    const { settings: team } = await loadTeamAgentSettings(tx, ws);
+    const waitTriage = team.enabled && team.wait_before_fix_min > 0;
     const seq = await nextTicketNo(tx, ws);
     const ticket = await insertRow(tx, ctx, tickets, {
       projectId,
@@ -424,18 +441,37 @@ export function createTicket(
       body: req.body,
       priority: req.priority ?? 'P2',
       reproSteps: req.repro_steps ?? [],
-      status: 'fixing',
+      status: waitTriage ? 'pending' : 'fixing',
       currentRound: 1,
       createdBy: userId,
     });
     await insertRow(tx, ctx, ticketAssignees, { projectId, ticketId: ticket.id, userId });
-    const flowId = await startRound(tx, ctx, {
-      ticket,
-      project,
-      repoSpecs,
-      roundNo: 1,
-      cause: 'new',
-    });
+    let flowId: string | null = null;
+    if (waitTriage) {
+      await insertRow(tx, ctx, rounds, {
+        projectId,
+        ticketId: ticket.id,
+        roundNo: 1,
+        cause: 'new',
+        status: 'queued',
+        queueReason: 'waiting_triage',
+      });
+      await queueTriageWaitTimeoutTx(
+        tx,
+        ctx,
+        ticket.id,
+        new Date(Date.now() + team.wait_before_fix_min * 60_000),
+      );
+    } else {
+      flowId = await startRound(tx, ctx, {
+        ticket,
+        project,
+        repoSpecs,
+        roundNo: 1,
+        cause: 'new',
+      });
+    }
+    if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: ticket.id,
@@ -477,12 +513,16 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
   if (!project || project.deletedAt) throw new ApiFailure(404, 'project.not_found');
   const repoSpecs = await projectRepoSpecs(tx, project.id);
   const waiting = repoSpecs.length === 0;
+  const { settings: team } = await loadTeamAgentSettings(tx, ctx.workspaceId);
+  const waitTriage = team.enabled && team.wait_before_fix_min > 0;
   const hasOwner = c.assignees.length > 0 || (await activeFallbackOwner(tx, project)) !== null;
   const queueReason: RoundQueueReason | null = waiting
     ? 'waiting_onboard'
-    : !hasOwner
-      ? 'waiting_owner'
-      : null;
+    : waitTriage
+      ? 'waiting_triage'
+      : !hasOwner
+        ? 'waiting_owner'
+        : null;
   const seq = await nextTicketNo(tx, ctx.workspaceId);
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
@@ -513,7 +553,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
       source: 'auto',
     });
   let flowId: string | null = null;
-  if (queueReason)
+  if (queueReason) {
     await insertRow(tx, ctx, rounds, {
       projectId: project.id,
       ticketId: ticket.id,
@@ -522,7 +562,18 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
       status: 'queued',
       queueReason,
     });
-  else flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
+    if (queueReason === 'waiting_triage') {
+      await queueTriageWaitTimeoutTx(
+        tx,
+        ctx,
+        ticket.id,
+        new Date(Date.now() + team.wait_before_fix_min * 60_000),
+      );
+    }
+  } else {
+    flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
+  }
+  if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
   for (const userId of c.assignees) await notifyNewTicket(tx, ctx, ticket, userId);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -588,10 +639,33 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
       ),
     )
     .orderBy(asc(rounds.createdAt));
+  const { settings: team } = await loadTeamAgentSettings(tx, ctx.workspaceId);
   let started = 0;
   for (const w of waiting) {
     const repoSpecs = await projectRepoSpecs(tx, w.project.id);
     if (!repoSpecs.length) continue;
+    // 开工就绪时若分诊还在排队/运行且未满等待时间，转成 waiting_triage（06 §16.18.9）
+    if (team.enabled && team.wait_before_fix_min > 0) {
+      const deadline = new Date(w.round.createdAt.getTime() + team.wait_before_fix_min * 60_000);
+      if (deadline.getTime() > Date.now()) {
+        const [activeTriage] = await tx
+          .select({ id: triageResults.id })
+          .from(triageResults)
+          .where(
+            and(
+              eq(triageResults.ticketId, w.ticket.id),
+              inArray(triageResults.status, ['queued', 'running']),
+              isNull(triageResults.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (activeTriage) {
+          await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_triage' } as never);
+          await queueTriageWaitTimeoutTx(tx, ctx, w.ticket.id, deadline);
+          continue;
+        }
+      }
+    }
     // 开工就绪后按负责人规则判断：没负责人且没配兜底人时转成 waiting_owner（06 §16.18.9）
     const owner = await ownerOf(tx, w.ticket);
     if (!owner) {
@@ -618,6 +692,110 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
     started += 1;
   }
   return started;
+}
+
+/**
+ * 放行单张工单在 waiting_triage 排队的第 1 轮（06 §16.18.1、§16.18.9）：
+ * 分诊完成 / 失败 / 跳过 / 等满 wait_before_fix_min 分钟 / 团队同事关闭时调用。
+ * 放行后按负责人规则走：没仓库 → waiting_onboard；没负责人 → waiting_owner；有负责人 → 马上开修。
+ */
+export async function releaseWaitingTriageRound(
+  tx: Tx,
+  ctx: ActorCtx,
+  ticketId: string,
+): Promise<string | null> {
+  const [w] = await tx
+    .select({ round: rounds, ticket: tickets, project: projects })
+    .from(rounds)
+    .innerJoin(tickets, eq(tickets.id, rounds.ticketId))
+    .innerJoin(projects, eq(projects.id, rounds.projectId))
+    .where(
+      and(
+        eq(rounds.ticketId, ticketId),
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_triage'),
+        isNull(rounds.deletedAt),
+        isNull(tickets.deletedAt),
+        isNull(projects.deletedAt),
+        sql`${tickets.status} <> 'done'`,
+        sql`(${tickets.sourceRecalledAt} is null or ${tickets.sourceRecallKeptAt} is not null)`,
+      ),
+    )
+    .orderBy(asc(rounds.roundNo))
+    .limit(1);
+  if (!w) return null;
+  const repoSpecs = await projectRepoSpecs(tx, w.project.id);
+  if (!repoSpecs.length) {
+    await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_onboard' } as never);
+    return null;
+  }
+  const owner = await ownerOf(tx, w.ticket);
+  if (!owner) {
+    await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_owner' } as never);
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: w.ticket.id,
+      op: 'upsert',
+      rev: w.ticket.rev,
+      projectId: w.ticket.projectId,
+      row: ticketSummary(w.ticket),
+    });
+    return null;
+  }
+  const ticket = await updateRow(tx, ctx, tickets, w.ticket.id, { status: 'fixing' } as never);
+  const flowId = await startRound(tx, ctx, {
+    ticket,
+    project: w.project,
+    repoSpecs,
+    roundNo: w.round.roundNo,
+    cause: 'new',
+    queuedRoundId: w.round.id,
+  });
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: ticket.id,
+    op: 'upsert',
+    rev: ticket.rev,
+    projectId: ticket.projectId,
+    row: ticketSummary(ticket),
+  });
+  return flowId;
+}
+
+/** 关闭团队同事或调小 wait_before_fix_min 时，放行已到点（或全部）waiting_triage 第 1 轮 */
+export async function releaseWaitingTriageRoundsForWorkspace(
+  tx: Tx,
+  ctx: ActorCtx,
+  maxWaitMin?: number,
+): Promise<number> {
+  const waiting = await tx
+    .select({ ticketId: rounds.ticketId, createdAt: rounds.createdAt })
+    .from(rounds)
+    .where(
+      and(
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_triage'),
+        isNull(rounds.deletedAt),
+      ),
+    )
+    .orderBy(asc(rounds.createdAt));
+  let released = 0;
+  const now = Date.now();
+  for (const w of waiting) {
+    if (maxWaitMin === undefined || maxWaitMin <= 0) {
+      await releaseWaitingTriageRound(tx, ctx, w.ticketId);
+      released += 1;
+      continue;
+    }
+    const deadline = new Date(w.createdAt.getTime() + maxWaitMin * 60_000);
+    if (deadline.getTime() <= now) {
+      await releaseWaitingTriageRound(tx, ctx, w.ticketId);
+      released += 1;
+    } else {
+      await queueTriageWaitTimeoutTx(tx, ctx, w.ticketId, deadline);
+    }
+  }
+  return released;
 }
 
 /**
@@ -976,12 +1154,15 @@ export function listEnvironments(db: Db, userId: string, ws: string, projectId: 
   });
 }
 
-export function listTickets(db: Db, userId: string, ws: string) {
+export function listTickets(db: Db, userId: string, ws: string, query?: TicketListQuery) {
   return inWorkspace(
     db,
     userId,
     ws,
     async (tx) => {
+      const filters = [isNull(tickets.deletedAt)];
+      if (query?.kind) filters.push(eq(tickets.kind, query.kind));
+      if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
       const rows = await tx
         .select({
           t: tickets,
@@ -1000,7 +1181,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           rounds,
           and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
         )
-        .where(isNull(tickets.deletedAt))
+        .where(and(...filters))
         .orderBy(desc(tickets.updatedAt))
         .limit(200);
       const mine = new Set(
@@ -1008,7 +1189,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           await tx
             .select({ id: ticketAssignees.ticketId })
             .from(ticketAssignees)
-            .where(eq(ticketAssignees.userId, userId))
+            .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
         ).map((x) => x.id),
       );
       const waiting = await waitingOnMe(tx, userId, mine);
@@ -1022,6 +1203,112 @@ export function listTickets(db: Db, userId: string, ws: string) {
         tx,
         rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : [])),
       );
+      // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
+      const ids = rows.map((r) => r.t.id);
+      const waitingReporter = new Set<string>();
+      const waitingReporterMe = new Set<string>();
+      const suggestedAssignee = new Map<string, string>();
+      if (ids.length) {
+        const sentReqs = await tx
+          .select({
+            ticketId: infoRequests.ticketId,
+            channel: infoRequests.channel,
+            createdBy: tickets.createdBy,
+          })
+          .from(infoRequests)
+          .innerJoin(tickets, eq(tickets.id, infoRequests.ticketId))
+          .where(
+            and(
+              inArray(infoRequests.ticketId, ids),
+              eq(infoRequests.status, 'sent'),
+              isNull(infoRequests.deletedAt),
+            ),
+          );
+        for (const req of sentReqs) {
+          waitingReporter.add(req.ticketId);
+          if (req.channel === 'in_app' && req.createdBy === userId) {
+            waitingReporterMe.add(req.ticketId);
+          }
+        }
+
+        const assignedSet = new Set(
+          (
+            await tx
+              .selectDistinct({ ticketId: ticketAssignees.ticketId })
+              .from(ticketAssignees)
+              .where(and(inArray(ticketAssignees.ticketId, ids), isNull(ticketAssignees.deletedAt)))
+          ).map((a) => a.ticketId),
+        );
+        const unassignedIds = ids.filter((id) => !assignedSet.has(id));
+        if (unassignedIds.length) {
+          const runs = await tx
+            .select({
+              id: triageResults.id,
+              ticketId: triageResults.ticketId,
+              runNo: triageResults.runNo,
+              suggestions: triageResults.suggestions,
+            })
+            .from(triageResults)
+            .where(
+              and(
+                inArray(triageResults.ticketId, unassignedIds),
+                eq(triageResults.status, 'done'),
+                isNull(triageResults.deletedAt),
+              ),
+            )
+            .orderBy(desc(triageResults.runNo));
+          const latestByTicket = new Map<string, (typeof runs)[number]>();
+          for (const run of runs) {
+            if (!latestByTicket.has(run.ticketId)) latestByTicket.set(run.ticketId, run);
+          }
+          const latestRunIds = [...latestByTicket.values()].map((r) => r.id);
+          const decidedAssigneeRuns = new Set<string>();
+          if (latestRunIds.length) {
+            const decRows = await tx
+              .select({
+                resultId: triageDecisions.triageResultId,
+                action: triageDecisions.action,
+              })
+              .from(triageDecisions)
+              .where(
+                and(
+                  inArray(triageDecisions.triageResultId, latestRunIds),
+                  eq(triageDecisions.key, 'assignee'),
+                  isNull(triageDecisions.deletedAt),
+                ),
+              )
+              .orderBy(desc(triageDecisions.createdAt));
+            const seenRun = new Set<string>();
+            for (const d of decRows) {
+              if (seenRun.has(d.resultId)) continue;
+              seenRun.add(d.resultId);
+              if (d.action !== 'undone') decidedAssigneeRuns.add(d.resultId);
+            }
+          }
+          const candidateUserIds = new Set<string>();
+          const ticketToUserId = new Map<string, string>();
+          for (const [tid, run] of latestByTicket) {
+            if (decidedAssigneeRuns.has(run.id)) continue;
+            const suggs = (run.suggestions ?? []) as StoredTriageSuggestion[];
+            const a = suggs.find((s) => s.key === 'assignee' && typeof s.value === 'string');
+            if (a && typeof a.value === 'string') {
+              ticketToUserId.set(tid, a.value);
+              candidateUserIds.add(a.value);
+            }
+          }
+          if (candidateUserIds.size) {
+            const uRows = await tx
+              .select({ id: users.id, name: users.displayName })
+              .from(users)
+              .where(inArray(users.id, [...candidateUserIds]));
+            const uMap = new Map(uRows.map((u) => [u.id, u.name]));
+            for (const [tid, uid] of ticketToUserId) {
+              const name = uMap.get(uid);
+              if (name) suggestedAssignee.set(tid, name);
+            }
+          }
+        }
+      }
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
@@ -1038,6 +1325,9 @@ export function listTickets(db: Db, userId: string, ws: string) {
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
           prod_rolled_back: rolledBack.has(r.t.id),
+          triage_suggested_assignee: suggestedAssignee.get(r.t.id) ?? null,
+          waiting_reporter: waitingReporter.has(r.t.id),
+          waiting_reporter_me: waitingReporterMe.has(r.t.id),
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -1238,6 +1528,8 @@ export function ticketDetail(
         body: t.body,
         restart,
         priority: t.priority,
+        kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+        labels: [...(t.labels ?? [])],
         status: t.status as TicketDetail['status'],
         close_reason: t.closeReason,
         project_id: t.projectId,

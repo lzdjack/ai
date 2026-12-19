@@ -8,6 +8,7 @@ import type {
   EnvironmentRow,
   EvidenceRetentionView,
   PluginInfo,
+  ProjectNoOwnerPolicyView,
   ProjectRow,
   ReleaseSettingsView,
   RepoRow,
@@ -37,6 +38,7 @@ import {
 } from './release-config.tsx';
 import { CodeSourceDrawer } from './code-source.tsx';
 import { EvidenceRetentionDrawer } from './evidence-retention.tsx';
+import { ProjectNoOwnerDrawer } from './project-no-owner.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
 import { UndoBar, useOpLog } from './oplog.tsx';
 
@@ -98,6 +100,8 @@ export function SettingsProjects(p: {
   const [codeDrawer, setCodeDrawer] = useState(false);
   const [keep, setKeep] = useState<EvidenceRetentionView | null>(null);
   const [keepDrawer, setKeepDrawer] = useState(false);
+  const [noOwner, setNoOwner] = useState<ProjectNoOwnerPolicyView | null>(null);
+  const [noOwnerDrawer, setNoOwnerDrawer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** bumped after a restore from 操作记录 */
   const [reloads, setReloads] = useState(0);
@@ -138,10 +142,12 @@ export function SettingsProjects(p: {
     setRelease(null);
     setFlow(null);
     setKeep(null);
+    setNoOwner(null);
     if (!selected) return;
     calls.envAccounts(selected).then(setAccounts, () => setAccounts([]));
     calls.workflow(selected).then(setFlow, () => setFlow(null));
     calls.evidenceRetention(selected).then(setKeep, () => setKeep(null));
+    calls.noOwnerPolicy(selected).then(setNoOwner, () => setNoOwner(null));
     loadRelease(selected).catch((e: Error) => setError(e.message));
   }, [calls, selected, loadRelease, reloads]);
 
@@ -538,6 +544,29 @@ export function SettingsProjects(p: {
                     : null
                 }
               />
+              <Row
+                st="ok"
+                title={t('set.no_owner.title')}
+                tag={t('set.optional')}
+                who={t('set.who.pm')}
+                detail={
+                  !noOwner
+                    ? ''
+                    : noOwner.policy === 'fallback' && noOwner.fallback_owner_name
+                      ? t('set.no_owner.detail_fallback', { name: noOwner.fallback_owner_name })
+                      : t('set.no_owner.detail_wait')
+                }
+                right={
+                  noOwner
+                    ? done(
+                        noOwner.policy === 'fallback' && noOwner.fallback_owner_name
+                          ? t('set.no_owner.right_fallback', { name: noOwner.fallback_owner_name })
+                          : t('set.no_owner.right_wait'),
+                        () => setNoOwnerDrawer(true),
+                      )
+                    : null
+                }
+              />
             </Group>
           </div>
         </ScrollArea>
@@ -585,6 +614,20 @@ export function SettingsProjects(p: {
           onSaved={(v) => {
             setKeep(v);
             setKeepDrawer(false);
+          }}
+        />
+      ) : null}
+      {noOwnerDrawer && noOwner ? (
+        <ProjectNoOwnerDrawer
+          calls={calls}
+          projectId={project.id}
+          projectName={project.name}
+          value={noOwner}
+          members={members}
+          onClose={() => setNoOwnerDrawer(false)}
+          onSaved={(v) => {
+            setNoOwner(v);
+            setNoOwnerDrawer(false);
           }}
         />
       ) : null}

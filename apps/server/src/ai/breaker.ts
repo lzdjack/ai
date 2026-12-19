@@ -121,7 +121,12 @@ export function turnClock(
       const at = entry?.model?.[0]?.timestamp ?? Date.now();
       turns.set(conversation.id, (t = { first, startedAt: at, waitedMs: 0 }));
     }
-    const limit = session.kind === 'task' ? s.taskTurnMs : s.turnMs;
+    const limit =
+      session.kind === 'triage'
+        ? s.triageTurnMs
+        : session.kind === 'task'
+          ? s.taskTurnMs
+          : s.turnMs;
     const { startedAt } = t;
     const over = () => Date.now() - startedAt - t.waitedMs > limit;
     if (!over()) return false;

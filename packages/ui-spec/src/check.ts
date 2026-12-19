@@ -1,13 +1,22 @@
 // 通用校验（docs/06 §16.19「校验」）：按清单查，不是一个 Skill 一段代码。错误写给模型看（英文），它在同一回合里
 // 照着改了重交；引用了主人看不到的东西不报错，由调用方查完可见性后用 dropRefs 去掉那几条。
 import { Value } from 'typebox/value';
-import { CARD_LIMITS, UI_PARTS, UiSpec, type UiElement, type UiOccasion } from './spec.ts';
+import {
+  FORM_FIELD_TYPES,
+  OCCASION_LIMITS,
+  UI_PARTS,
+  UiSpec,
+  type OccasionLimits,
+  type UiElement,
+  type UiCardOccasion,
+  type UiPart,
+} from './spec.ts';
 
 /** 本回合的工具调用：模型看到的调用编号 → 哪个工具、成没成、返回的文字 */
 export type UiCalls = ReadonlyMap<string, { tool: string; ok: boolean; text: string }>;
 
 export interface UiCheckInput {
-  occasion: UiOccasion;
+  occasion: UiCardOccasion;
   calls: UiCalls;
   /** 按钮能调的工具名 */
   tools: ReadonlySet<string>;
@@ -31,21 +40,25 @@ export function checkSpec(raw: unknown, input: UiCheckInput): UiCheckResult {
   // 先清理文字、去掉模型自己填的出处，再按清单查
   const spec = clean(structuredClone(raw)) as UiSpec;
   const parts = UI_PARTS[input.occasion];
+  const limits = OCCASION_LIMITS[input.occasion];
   const root = spec.elements[spec.root];
   if (!root || root.type !== input.occasion) {
     fail(`root must be an element of type "${input.occasion}"`);
     return { ok: false, errors };
   }
   const blocks = root.children ?? [];
-  if (blocks.length < CARD_LIMITS.minBlocks || blocks.length > CARD_LIMITS.maxBlocks)
+  if (blocks.length < limits.minBlocks || blocks.length > limits.maxBlocks)
     fail(
-      `the ${input.occasion} needs ${CARD_LIMITS.minBlocks} to ${CARD_LIMITS.maxBlocks} blocks, got ${blocks.length}`,
+      `the ${input.occasion} needs ${limits.minBlocks} to ${limits.maxBlocks} blocks, got ${blocks.length}`,
     );
   const used = new Set([spec.root, ...blocks]);
   for (const id of Object.keys(spec.elements))
     if (!used.has(id))
       fail(`element "${id}" is not a child of the root; remove it or list it in children`);
   const count = new Map<string, number>();
+  const fieldKeys = new Set<string>();
+  const formFieldNames = new Set<string>();
+  let formFieldCount = 0;
   blocks.forEach((id, i) => {
     const el = spec.elements[id];
     if (!el) return fail(`children lists "${id}", which is not in elements`);
@@ -64,17 +77,20 @@ export function checkSpec(raw: unknown, input: UiCheckInput): UiCheckResult {
       return;
     }
     count.set(el.type, (count.get(el.type) ?? 0) + 1);
+    if ((FORM_FIELD_TYPES as readonly string[]).includes(el.type)) formFieldCount += 1;
     if (el.type === 'link' && i !== blocks.length - 1) fail(`${at}: a link goes last`);
-    checkBlock(el, at, input, fail);
+    checkBlock(el, at, input, limits, fieldKeys, formFieldNames, fail);
   });
   for (const [type, n] of count) {
-    const max =
-      CARD_LIMITS.perKind[type as keyof typeof CARD_LIMITS.perKind] ?? CARD_LIMITS.sameKind;
+    const max = limits.perKind[type as UiPart] ?? limits.sameKind;
     if (n > max) fail(`at most ${max} ${type} block${max > 1 ? 's' : ''}, got ${n}`);
   }
+  if (limits.maxFormFields !== undefined && formFieldCount > limits.maxFormFields) {
+    fail(`at most ${limits.maxFormFields} form fields, got ${formFieldCount}`);
+  }
   const bytes = new TextEncoder().encode(JSON.stringify(spec)).length;
-  if (bytes > CARD_LIMITS.maxBytes)
-    fail(`the card is ${bytes} bytes; keep it under ${CARD_LIMITS.maxBytes}`);
+  if (bytes > limits.maxBytes)
+    fail(`the ${input.occasion} is ${bytes} bytes; keep it under ${limits.maxBytes}`);
   if (errors.length) return { ok: false, errors };
   return { ok: true, spec, refs: refsOf(spec) };
 }
@@ -82,7 +98,15 @@ export function checkSpec(raw: unknown, input: UiCheckInput): UiCheckResult {
 type Fail = (e: string) => unknown;
 type Sourced = { source: string; source_tool?: string };
 
-function checkBlock(el: UiElement, at: string, input: UiCheckInput, fail: Fail) {
+function checkBlock(
+  el: UiElement,
+  at: string,
+  input: UiCheckInput,
+  limits: OccasionLimits,
+  fieldKeys: Set<string>,
+  formFieldNames: Set<string>,
+  fail: Fail,
+) {
   const p = el.props as Record<string, unknown>;
   const source = (x: Sourced, where: string, value?: number) => {
     const c = input.calls.get(x.source);
@@ -110,10 +134,46 @@ function checkBlock(el: UiElement, at: string, input: UiCheckInput, fail: Fail) 
         source(x, `${at}.props.items.${i}`, x.value),
       );
       break;
-    case 'list':
-      (p.items as Sourced[]).forEach((x, i) => source(x, `${at}.props.items.${i}`));
+    case 'list': {
+      const items = p.items as Sourced[];
+      if (limits.maxListItems !== undefined && items.length > limits.maxListItems)
+        fail(`${at}.props.items: at most ${limits.maxListItems} items`);
+      items.forEach((x, i) => source(x, `${at}.props.items.${i}`));
       action(p.button as { tool: string } | undefined, `${at}.props.button`);
       break;
+    }
+    case 'field': {
+      const key = p.key as string;
+      if (fieldKeys.has(key)) fail(`${at}.props.key: duplicate field "${key}"`);
+      fieldKeys.add(key);
+      source(p as unknown as Sourced, `${at}.props`);
+      break;
+    }
+    case 'missing': {
+      const keys = p.keys as string[];
+      if (new Set(keys).size !== keys.length) fail(`${at}.props.keys: duplicate missing key`);
+      break;
+    }
+    case 'input':
+    case 'checkbox': {
+      const name = p.name as string;
+      if (formFieldNames.has(name)) fail(`${at}.props.name: duplicate form field "${name}"`);
+      formFieldNames.add(name);
+      break;
+    }
+    case 'select': {
+      const name = p.name as string;
+      if (formFieldNames.has(name)) fail(`${at}.props.name: duplicate form field "${name}"`);
+      formFieldNames.add(name);
+      const opts = p.options as { value: string; label: string }[];
+      const seenVal = new Set<string>();
+      opts.forEach((o, i) => {
+        if (seenVal.has(o.value))
+          fail(`${at}.props.options.${i}.value: duplicate option "${o.value}"`);
+        seenVal.add(o.value);
+      });
+      break;
+    }
     case 'table': {
       const cols = (p.columns as string[]).length;
       (p.rows as unknown[][]).forEach((r, i) => {
@@ -171,9 +231,11 @@ export function plain(s: string): string {
     .trim();
 }
 
+const RAW_ID_KEYS = new Set(['href', 'source', 'rule_id', 'request_id', 'key', 'name']);
+
 function clean(x: unknown, key?: string): unknown {
   if (typeof x === 'string')
-    return key === 'href' || key === 'source' ? x.replace(CONTROL, '').trim() : plain(x);
+    return key && RAW_ID_KEYS.has(key) ? x.replace(CONTROL, '').trim() : plain(x);
   if (Array.isArray(x)) return x.map((v) => clean(v));
   if (x && typeof x === 'object')
     return Object.fromEntries(

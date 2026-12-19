@@ -16,11 +16,13 @@ import type {
   EvidenceRetentionPreviewQuery,
   EvidenceRetentionView,
   PluginInfo,
+  ProjectNoOwnerPolicyView,
   ProjectSkillList,
   ReleaseConfigRequest,
   ReleaseSettingsView,
   RemoteBranch,
   SaveEvidenceRetentionRequest,
+  SaveProjectNoOwnerPolicyRequest,
   WorkflowGraph,
   WorkflowPreset,
   WorkflowTemplateView,
@@ -81,6 +83,12 @@ export interface SettingsCalls extends OnboardingCalls {
   codeServices(): Promise<CodeService[]>;
   setCodeSource(repoId: string, body: SetCodeSourceRequest): Promise<RepoRow>;
   checkCodeSource(repoId: string): Promise<CodeSourceCheck>;
+  /** 没负责人的单（AC9d，06 §16.18.3、§16.18.9） */
+  noOwnerPolicy(projectId: string): Promise<ProjectNoOwnerPolicyView>;
+  saveNoOwnerPolicy(
+    projectId: string,
+    body: SaveProjectNoOwnerPolicyRequest,
+  ): Promise<ProjectNoOwnerPolicyView>;
 }
 
 type Item = ReleaseSettingsView['items'][number];

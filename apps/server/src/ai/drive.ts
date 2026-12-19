@@ -34,7 +34,7 @@ import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
 import type { AiReviewer } from './guard.ts';
-import { backgroundHook, INSTRUCTIONS } from './context.ts';
+import { backgroundHook, INSTRUCTIONS, TRIAGE_INSTRUCTIONS } from './context.ts';
 import {
   inboxByClientId,
   markWithdrawn,
@@ -151,6 +151,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   };
 
   async function run(): Promise<void> {
+    await loadSessions();
+    const isTriage = [...sessions.values()].some((x) => x.kind === 'triage');
     const { background, layoutSkill } = backgroundHook(
       s,
       inTx,
@@ -168,12 +170,16 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       reviewer: d.reviewer,
       session: sessionOf,
     };
-    const tools = [...coreTools(inTx), ...d.tools];
+    const tools = isTriage
+      ? d.tools.filter((t) => t.triageOnly)
+      : [...coreTools(inTx), ...d.tools.filter((t) => !t.triageOnly)];
     const registry = createRegistry();
     registry.install(
       defineExtension({
         name: 'cloudcraft',
-        sections: [section('role', () => INSTRUCTIONS, { tag: false })],
+        sections: [
+          section('role', () => (isTriage ? TRIAGE_INSTRUCTIONS : INSTRUCTIONS), { tag: false }),
+        ],
         tools: tools.map((t) => toolRegistration(t, toolDeps)),
         hooks: [
           toolGate(tools, toolDeps),
@@ -240,10 +246,10 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         const conversation =
           conversationId === root.id ? root : await harness.conversation(conversationId, ctx);
         if (!conversation) throw new Error(`conversation ${conversationId} is missing`);
-        const agent = await conversation.agent(ctx);
-        if (agent.maxTurns !== s.maxTurns)
-          await conversation.configure({ maxTurns: s.maxTurns }, ctx);
         const session = await sessionOf(conversationId);
+        const maxTurns = session.kind === 'triage' ? s.triageMaxModelCalls : s.maxTurns;
+        const agent = await conversation.agent(ctx);
+        if (agent.maxTurns !== maxTurns) await conversation.configure({ maxTurns }, ctx);
         const view = new SessionView({
           harness,
           lease,

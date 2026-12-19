@@ -327,12 +327,18 @@ export async function createAiTopic(
   return summary(row, live.view);
 }
 
-/** 以本人身份读会话行：别人的会话、已删的都当不存在 */
-async function sessionRow(r: Reader, sessionId: string): Promise<SessionRow> {
+/** 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的都当不存在 */
+async function sessionRow(r: Reader, userId: string, sessionId: string): Promise<SessionRow> {
   const [row] = await r.orm
     .select()
     .from(aiSessions)
-    .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
+    .where(
+      and(
+        eq(aiSessions.id, sessionId),
+        eq(aiSessions.ownerUserId, userId),
+        isNull(aiSessions.deletedAt),
+      ),
+    );
   if (!row) throw new NotFoundError();
   return row;
 }
@@ -399,7 +405,7 @@ export async function readAiSession(
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiSessionDetail> {
   const detail = await asReader(db, who, async (r) => {
-    const row = await sessionRow(r, sessionId);
+    const row = await sessionRow(r, who.userId, sessionId);
     const t = await transcript(r, {
       workspaceId: who.workspaceId,
       durableSessionId: row.durableSessionId,
@@ -478,7 +484,7 @@ export async function aiCommand(
   if (cmd.type === 'stop_all') return stopAll(db, who, cmd.client_msg_id, waker);
 
   const prepared = await asReader(db, who, async (r) => {
-    const row = await sessionRow(r, cmd.session_id);
+    const row = await sessionRow(r, who.userId, cmd.session_id);
     const [known] = await r.orm
       .select({ id: aiInbox.id })
       .from(aiInbox)
@@ -757,7 +763,7 @@ export async function aiReceipt(
   clientMsgId: string,
 ): Promise<AiReceipt> {
   return asReader(db, who, async (r) => {
-    await sessionRow(r, sessionId);
+    await sessionRow(r, who.userId, sessionId);
     const [x] = await r.orm
       .select({ status: aiInbox.status, reason: aiInbox.rejectReason })
       .from(aiInbox)
@@ -795,7 +801,7 @@ export async function listAiConstraints(
   sessionId?: string,
 ): Promise<AiConstraintList> {
   return asReader(db, who, async (r) => {
-    if (sessionId) await sessionRow(r, sessionId);
+    if (sessionId) await sessionRow(r, who.userId, sessionId);
     const rows = await r.orm
       .select({ c: constraints, title: aiSessions.title })
       .from(constraints)
@@ -832,7 +838,7 @@ export async function createAiConstraint(
   body: CreateAiConstraintRequest,
 ): Promise<AiConstraint> {
   const said = await asReader(db, who, async (r) => {
-    const row = await sessionRow(r, body.session_id);
+    const row = await sessionRow(r, who.userId, body.session_id);
     if (row.ownerUserId !== who.userId) throw new NotFoundError();
     const u = await userEntry(r, who, row, body.entry_id);
     return u?.said.text;

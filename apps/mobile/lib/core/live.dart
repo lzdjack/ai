@@ -22,6 +22,7 @@ import 'local_store.dart';
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart';
+import 'triage.dart';
 
 final liveProvider = Provider<void>((ref) {
   final ws = ref.watch(authProvider.select((a) => a.status == AuthStatus.signedIn ? a.workspaceId : null));
@@ -153,6 +154,7 @@ class _Link {
         if (c['entity'] == 'ticket' && c['op'] == 'tombstone') await _kept.remove(ws, 'ticket/$id');
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
+        ref.invalidate(ticketTriageProvider(id));
       case 'encryption':
         // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
         ref.invalidate(encryptionProvider);
@@ -171,6 +173,7 @@ class _Link {
   void _readAll() {
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
+    ref.invalidate(ticketTriageProvider);
   }
 
   Future<void> _reloadMe() async {

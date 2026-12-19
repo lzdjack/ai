@@ -79,7 +79,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
     final detail = ref.watch(aiTaskProvider(widget.id)).value;
     final task = detail?.task ?? s?.task;
     final r = detail?.result;
-    final bug = detail?.brief?.workItem?.kind == Kind3.bug;
+    final bug = detail?.brief?.workItem?.kind == Kind2.bug;
     final pad = MediaQuery.paddingOf(context).bottom;
     final dock = r != null && r.stage == AiTaskResultStage.review;
     final pc = detail?.computer;

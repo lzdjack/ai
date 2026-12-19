@@ -114,4 +114,49 @@ describe('模拟 Jira', () => {
     const r = await req('GET', '/rest/api/2/myself');
     expect(r).toEqual({ status: 401, body: { errorMessages: ['401 Unauthorized'], errors: {} } });
   });
+
+  it('评论接口支持发评论、读取与控制台模拟提单人回复', async () => {
+    const issue = (
+      await req('POST', '/__sim/jira/issues', {
+        project: 'DEMO',
+        summary: '缺复现步骤',
+        reporter: 'wang.mou',
+        status: 'AI修复',
+      })
+    ).body as { id: string; key: string };
+
+    expect(
+      (await req('POST', `/rest/api/2/issue/${issue.id}/comment`, { body: 'hi' }, {})).status,
+    ).toBe(401);
+    expect(
+      (await req('POST', `/rest/api/2/issue/${issue.id}/comment`, { body: '   ' })).status,
+    ).toBe(400);
+    expect((await req('POST', '/rest/api/2/issue/NO-999/comment', { body: 'hi' })).status).toBe(
+      404,
+    );
+
+    const posted = await req('POST', `/rest/api/2/issue/${issue.id}/comment`, {
+      body: '1. 请提供复现步骤',
+    });
+    expect(posted.status).toBe(201);
+    expect(posted.body.author.key).toBe('bot-jira');
+    expect(posted.body.body).toBe('1. 请提供复现步骤');
+
+    const reply = await req('POST', `/__sim/jira/issues/${issue.key}/comments`, {
+      body: '点保存按钮就会白屏',
+    });
+    expect(reply.status).toBe(201);
+    expect(reply.body.author.key).toBe('wang.mou');
+
+    const listed = await req('GET', `/rest/api/2/issue/${issue.id}/comment`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.total).toBe(2);
+    expect(listed.body.comments.map((c: { body: string }) => c.body)).toEqual([
+      '1. 请提供复现步骤',
+      '点保存按钮就会白屏',
+    ]);
+
+    const got = await req('GET', `/rest/api/2/issue/${issue.id}`);
+    expect(got.body.fields.comment.total).toBe(2);
+  });
 });

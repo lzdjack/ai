@@ -37,7 +37,7 @@ import {
   type WorkflowIssue,
   type WorkflowNode,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
 import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
@@ -64,6 +64,8 @@ type Version = typeof skillVersions.$inferSelect;
 export const MORNING_BRIEFING = 'morning-briefing';
 /** 内置的主动检查 Skill：主动检查那条定时有新发现时照它出卡 */
 export const PROACTIVE_CHECK = 'proactive-check';
+/** 内置的收单分诊 Skill：团队同事 settings.skill 为 null 时跟随它的最新版（06 §16.18.5） */
+export const INTAKE_TRIAGE = 'intake-triage';
 
 const BUILTINS: {
   key: string;
@@ -131,6 +133,15 @@ const BUILTINS: {
     defaultOn: false,
     version: 1,
   },
+  // 收单分诊（AC9b，06 §16.18.5）：团队同事收单分诊用；triage 种类不进修单轮次
+  {
+    key: INTAKE_TRIAGE,
+    text: 'intake_triage',
+    kind: 'triage',
+    loadMode: 'on_demand',
+    defaultOn: false,
+    version: 1,
+  },
 ];
 
 async function officialSkills(tx: Tx) {
@@ -182,6 +193,62 @@ export async function ensureBuiltinSkills(tx: Tx, ctx: ActorCtx): Promise<void> 
   }
 }
 
+/**
+ * 团队同事分诊用的 Skill（06 §16.18.5）：settings.skill 为 null 时跟随内置「收单分诊」最新版；
+ * 指定了 { id, version } 时读取该版本（必须是 active 的 triage 种类），找不到时退回内置最新版。
+ */
+export async function resolveTriageSkill(
+  tx: Tx,
+  ctx: ActorCtx,
+  ref: { id: string; version: number } | null,
+): Promise<{ id: string; name: string; version: number; body: string }> {
+  await ensureBuiltinSkills(tx, ctx);
+  if (ref && UUID.test(ref.id)) {
+    const [picked] = await tx
+      .select({
+        id: skills.id,
+        name: skills.name,
+        version: skillVersions.versionNo,
+        body: skillVersions.body,
+      })
+      .from(skills)
+      .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
+      .where(
+        and(
+          eq(skills.id, ref.id),
+          eq(skills.kind, 'triage'),
+          eq(skills.status, 'active'),
+          isNull(skills.deletedAt),
+          isNull(skills.projectId),
+          eq(skillVersions.versionNo, ref.version),
+        ),
+      )
+      .limit(1);
+    if (picked) return picked;
+  }
+  const [builtin] = await tx
+    .select({
+      id: skills.id,
+      name: skills.name,
+      version: skillVersions.versionNo,
+      body: skillVersions.body,
+    })
+    .from(skills)
+    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
+    .where(
+      and(
+        eq(skills.skillKey, INTAKE_TRIAGE),
+        eq(skills.kind, 'triage'),
+        eq(skills.provenance, 'official'),
+        isNull(skills.deletedAt),
+        isNull(skills.projectId),
+      ),
+    )
+    .orderBy(desc(skillVersions.versionNo))
+    .limit(1);
+  return builtin!;
+}
+
 // ---------- what applies in a project ----------
 
 /** A Skill usable in a project, with the version a new round there uses. */
@@ -202,9 +269,8 @@ async function skillPool(tx: Tx, ctx: ActorCtx, projectId: string): Promise<Pool
     .where(
       and(
         isNull(skills.deletedAt),
-        // 做卡的 Skill 只给定时这类引用它的地方用，不进修单轮次
-        ne(skills.kind, 'card'),
-        ne(skills.kind, 'layout'),
+        // 做卡、搭界面和分诊的 Skill 只给定时、团队同事这类引用它的地方用，不进修单轮次
+        notInArray(skills.kind, ['card', 'layout', 'triage']),
         or(isNull(skills.projectId), eq(skills.projectId, projectId)),
       ),
     )
@@ -966,13 +1032,16 @@ export function rolloutSkill(
         tx,
         req.projects.filter((p) => p.enabled).map((p) => p.project_id),
       );
-    // 出卡的 Skill 不按项目启用：建定时的时候点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」）。
+    // 出卡、分诊的 Skill 不按项目启用：建定时或配团队同事时点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」、06 §16.18.5）。
     // 对它 rollout 就是发布：有草稿发成下一版，复制来还没发布的按现有的版本发
-    const card = s.kind === 'card' || s.kind === 'layout';
-    if (card && req.projects.some((p) => p.enabled))
-      throw new ApiFailure(409, 'skill.card_no_project');
-    if (card) await mustManage(tx, userId);
-    let any = card;
+    const standalone = s.kind === 'card' || s.kind === 'layout' || s.kind === 'triage';
+    if (standalone && req.projects.some((p) => p.enabled))
+      throw new ApiFailure(
+        409,
+        s.kind === 'triage' ? 'skill.triage_no_project' : 'skill.card_no_project',
+      );
+    if (standalone) await mustManage(tx, userId);
+    let any = standalone;
     for (const p of req.projects) {
       await project(tx, p.project_id);
       await mustManage(tx, userId, p.project_id);
@@ -1011,6 +1080,7 @@ export function setProjectSkill(
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
     if (req.enabled && (s.kind === 'card' || s.kind === 'layout'))
       throw new ApiFailure(409, 'skill.card_no_project');
+    if (req.enabled && s.kind === 'triage') throw new ApiFailure(409, 'skill.triage_no_project');
     if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
       // only when it starts applying here; pinning another version of one already on does not
       const [on] = await tx

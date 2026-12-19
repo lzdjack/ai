@@ -71,7 +71,13 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
         const [row] = await r.orm
           .select()
           .from(aiSessions)
-          .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
+          .where(
+            and(
+              eq(aiSessions.id, sessionId),
+              eq(aiSessions.ownerUserId, c.userId),
+              isNull(aiSessions.deletedAt),
+            ),
+          );
         if (!row) return null;
         if (row.conversationId !== w.conversationId) return { switched: row.conversationId };
         const t = await transcript(r, {
@@ -229,7 +235,13 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
                 conversationId: aiSessions.conversationId,
               })
               .from(aiSessions)
-              .where(and(inArray(aiSessions.id, ids), isNull(aiSessions.deletedAt))),
+              .where(
+                and(
+                  inArray(aiSessions.id, ids),
+                  eq(aiSessions.ownerUserId, c.userId),
+                  isNull(aiSessions.deletedAt),
+                ),
+              ),
           )
         : [];
       const mine = new Map(rows.map((x) => [x.id, x]));

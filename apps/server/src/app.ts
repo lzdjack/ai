@@ -28,6 +28,7 @@ import { aiRoutes } from './routes/ai-routes.ts';
 import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { teamAgentRoutes } from './routes/team-agent-routes.ts';
+import { triageRoutes } from './routes/triage-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { layoutRoutes } from './routes/layout-routes.ts';
 import { localVault } from './service/vault.ts';
@@ -204,6 +205,7 @@ export function buildApp(o: {
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
+  triageRoutes(app, o.db, o.accounts, o.sources);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines, layoutDeps);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);

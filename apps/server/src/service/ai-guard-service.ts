@@ -374,7 +374,13 @@ export async function aiSessionGuard(
     const [own] = await tx
       .select({ id: aiSessions.id })
       .from(aiSessions)
-      .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
+      .where(
+        and(
+          eq(aiSessions.id, sessionId),
+          eq(aiSessions.ownerUserId, userId),
+          isNull(aiSessions.deletedAt),
+        ),
+      );
     if (!own) throw new NotFoundError();
     const a = aiApprovals;
     const [cards] = await tx

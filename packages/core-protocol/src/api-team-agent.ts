@@ -1,9 +1,10 @@
 // 团队同事与收单分诊契约（docs/06 §16.18.2～.4、§16.18.9、§16.18.11）：
 // 团队同事设置（缺字段补默认值、越界值拒收、问法清理禁链接）、统计、分诊规则、项目「没负责人的单」策略。
-import { plain } from '@cloudcraft/ui-spec';
+import { plain, UiSpec } from '@cloudcraft/ui-spec';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { Nullable } from './schema-kit.ts';
+import { COMMENT_ERRORS } from './slots.ts';
 
 const closed = { additionalProperties: false } as const;
 const Uuid = Type.String({ format: 'uuid' });
@@ -522,12 +523,21 @@ export const UpdateTeamAgentRequest = Type.Object(
 );
 export type UpdateTeamAgentRequest = Static<typeof UpdateTeamAgentRequest>;
 
+export const TriageSkillSummary = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  version: Type.Integer({ minimum: 1 }),
+});
+export type TriageSkillSummary = Static<typeof TriageSkillSummary>;
+
 export const TeamAgentView = Type.Object({
   id: Uuid,
   rev: Type.Integer({ minimum: 0 }),
   can_manage: Type.Boolean(),
   can_triage: Type.Boolean(),
   settings: TeamAgentSettings,
+  /** 当前实际跟随的分诊 Skill（settings.skill 为 null 时为内置「收单分诊」最新版） */
+  resolved_skill: Nullable(TriageSkillSummary),
   updated_at: Type.String(),
 });
 export type TeamAgentView = Static<typeof TeamAgentView>;
@@ -646,3 +656,166 @@ export const SaveProjectNoOwnerPolicyRequest = Type.Object(
   closed,
 );
 export type SaveProjectNoOwnerPolicyRequest = Static<typeof SaveProjectNoOwnerPolicyRequest>;
+
+// ---------- API 契约：工单分诊与采纳 / 改 / 撤销 / 重新分诊（06 §16.18.6、§16.18.7） ----------
+
+export const TRIAGE_NOTE_MAX = 200;
+
+export const RetriageRequest = Type.Object(
+  {
+    note: Type.Optional(Nullable(Type.String({ maxLength: TRIAGE_NOTE_MAX }))),
+  },
+  closed,
+);
+export type RetriageRequest = Static<typeof RetriageRequest>;
+
+export const TriageFieldValue = Type.Union([
+  Type.String({ minLength: 1, maxLength: 120 }),
+  Type.Array(Type.String({ minLength: 1, maxLength: TRIAGE_LABEL_LEN_MAX }), { maxItems: 3 }),
+]);
+export type TriageFieldValue = Static<typeof TriageFieldValue>;
+
+export const ChangeTriageFieldRequest = Type.Object(
+  {
+    value: TriageFieldValue,
+  },
+  closed,
+);
+export type ChangeTriageFieldRequest = Static<typeof ChangeTriageFieldRequest>;
+
+export const TriageDecisionView = Type.Object({
+  id: Uuid,
+  key: Type.Enum(TRIAGE_FIELD_KEYS),
+  action: Type.Enum(TRIAGE_DECISION_ACTIONS),
+  value: Type.Unknown(),
+  previous: Type.Unknown(),
+  by_user: Nullable(Uuid),
+  by_user_name: Nullable(Type.String()),
+  created_at: Type.String(),
+});
+export type TriageDecisionView = Static<typeof TriageDecisionView>;
+
+export const TriageSuggestionView = Type.Object({
+  key: Type.Enum(TRIAGE_FIELD_KEYS),
+  value: TriageFieldValue,
+  display_value: Type.Union([Type.String(), Type.Array(Type.String())]),
+  current_value: Type.Union([Type.String(), Type.Array(Type.String()), Type.Null()]),
+  current_display: Type.Union([Type.String(), Type.Array(Type.String()), Type.Null()]),
+  reason: Type.String(),
+  quote: Nullable(Type.String()),
+  confidence: Type.Enum(TRIAGE_CONFIDENCES),
+  rule_id: Nullable(Uuid),
+  rule_text: Nullable(Type.String()),
+  same_as_current: Type.Boolean(),
+  decision: Nullable(TriageDecisionView),
+});
+export type TriageSuggestionView = Static<typeof TriageSuggestionView>;
+
+export const INFO_REQUEST_ANSWER_MAX = 500;
+
+export const AnswerInfoRequestRequest = Type.Object(
+  {
+    answers: Type.Record(
+      Type.String({ minLength: 1, maxLength: 40 }),
+      Type.Union([Type.String({ maxLength: INFO_REQUEST_ANSWER_MAX }), Type.Boolean()]),
+    ),
+  },
+  closed,
+);
+export type AnswerInfoRequestRequest = Static<typeof AnswerInfoRequestRequest>;
+
+export const TriageInfoRequestSummary = Type.Object({
+  id: Uuid,
+  triage_result_id: Uuid,
+  keys: Type.Array(Type.Enum(INFO_REQUEST_KEYS)),
+  channel: Type.Enum(INFO_REQUEST_CHANNELS),
+  status: Type.Enum(INFO_REQUEST_STATUSES),
+  body: Type.String(),
+  external_comment_id: Nullable(Type.String()),
+  error_code: Nullable(Type.Enum(COMMENT_ERRORS)),
+  confirmed_by: Nullable(Uuid),
+  confirmed_by_name: Nullable(Type.String()),
+  sent_at: Nullable(Type.String()),
+  answered_at: Nullable(Type.String()),
+  answer: Nullable(Type.Record(Type.String(), Type.String())),
+  reply_author: Nullable(Type.String()),
+  form: Nullable(UiSpec),
+  can_answer: Type.Boolean(),
+  created_at: Type.String(),
+});
+export type TriageInfoRequestSummary = Static<typeof TriageInfoRequestSummary>;
+
+export const TriageAssigneeCandidate = Type.Object({
+  user_id: Uuid,
+  name: Type.String(),
+  reason_code: Type.Union([
+    Type.Literal('source_identity'),
+    Type.Literal('similar_ticket'),
+    Type.Literal('project_lead'),
+  ]),
+  open_tickets: Type.Integer({ minimum: 0 }),
+});
+export type TriageAssigneeCandidate = Static<typeof TriageAssigneeCandidate>;
+
+export const TriageResultView = Type.Object({
+  id: Uuid,
+  ticket_id: Uuid,
+  run_no: Type.Integer({ minimum: 1 }),
+  trigger: Type.Enum(TRIAGE_TRIGGERS),
+  status: Type.Enum(TRIAGE_STATUSES),
+  requested_by: Nullable(Uuid),
+  requested_by_name: Nullable(Type.String()),
+  note: Nullable(Type.String()),
+  card: Nullable(UiSpec),
+  suggestions: Type.Array(TriageSuggestionView),
+  missing_keys: Type.Array(Type.Enum(INFO_REQUEST_KEYS)),
+  info_requests: Type.Array(TriageInfoRequestSummary),
+  skill: Nullable(TriageSkillSummary),
+  model: Nullable(Type.String()),
+  error_code: Nullable(Type.Enum(TRIAGE_ERROR_CODES)),
+  queued_at: Type.String(),
+  started_at: Nullable(Type.String()),
+  finished_at: Nullable(Type.String()),
+});
+export type TriageResultView = Static<typeof TriageResultView>;
+
+export const TriageHistoryItem = Type.Object({
+  id: Uuid,
+  run_no: Type.Integer({ minimum: 1 }),
+  trigger: Type.Enum(TRIAGE_TRIGGERS),
+  status: Type.Enum(TRIAGE_STATUSES),
+  error_code: Nullable(Type.Enum(TRIAGE_ERROR_CODES)),
+  queued_at: Type.String(),
+  started_at: Nullable(Type.String()),
+  finished_at: Nullable(Type.String()),
+});
+export type TriageHistoryItem = Static<typeof TriageHistoryItem>;
+
+export const TriageQueueInfo = Type.Object({
+  position: Type.Integer({ minimum: 1 }),
+  estimated_at: Type.String(),
+});
+export type TriageQueueInfo = Static<typeof TriageQueueInfo>;
+
+export const TicketTriageView = Type.Object({
+  latest: Nullable(TriageResultView),
+  history: Type.Array(TriageHistoryItem),
+  info_requests: Type.Array(TriageInfoRequestSummary),
+  queue: Nullable(TriageQueueInfo),
+  /** 「改」负责人时的系统候选列表（附理由和手上未结单数，最多 5 人） */
+  assignee_candidates: Type.Array(TriageAssigneeCandidate),
+  /** 本空间可供挑选的标签池（供「改」标签使用） */
+  labels_catalog: Type.Array(Type.String()),
+  can_assign: Type.Boolean(),
+  can_triage: Type.Boolean(),
+  can_change_project: Type.Boolean(),
+  team_agent: Type.Object({
+    name: Nullable(Type.String()),
+    avatar: Nullable(Type.String()),
+    enabled: Type.Boolean(),
+    wait_before_fix_min: Type.Integer({ minimum: 0 }),
+    hourly_limit: Type.Integer({ minimum: 1 }),
+    hourly_remaining: Type.Integer({ minimum: 0 }),
+  }),
+});
+export type TicketTriageView = Static<typeof TicketTriageView>;

@@ -188,3 +188,145 @@ it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步�
     stepStates: ['done', 'now', 'todo'],
   });
 });
+
+it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详情显示标签与右栏团队同事建议', () => {
+  const list = groupTickets(
+    [
+      {
+        id: 't1',
+        no: 'M-10',
+        title: '列表金额未刷新',
+        status: 'pending',
+        close_reason: null,
+        priority: 'P1',
+        kind: 'bug',
+        labels: ['前端'],
+        current_round: 1,
+        executor: 'bot',
+        reporter_name: '王某',
+        help_reason: null,
+        question_open: false,
+        is_assignee: false,
+        waiting_on_me: null,
+        source: null,
+        missing_fixer: true,
+        platform_pending: false,
+        prod_rolled_back: false,
+        triage_suggested_assignee: '周某',
+        waiting_reporter: false,
+        waiting_reporter_me: false,
+        updated_at: '2026-12-18T10:00:00Z',
+      } as TicketSummary,
+      {
+        id: 't2',
+        no: 'M-11',
+        title: '审批转交无反应',
+        status: 'pending',
+        close_reason: null,
+        priority: 'P2',
+        kind: 'bug',
+        labels: [],
+        current_round: 1,
+        executor: 'bot',
+        reporter_name: '林某',
+        help_reason: null,
+        question_open: false,
+        is_assignee: false,
+        waiting_on_me: null,
+        source: null,
+        missing_fixer: false,
+        platform_pending: false,
+        prod_rolled_back: false,
+        triage_suggested_assignee: null,
+        waiting_reporter: true,
+        waiting_reporter_me: true,
+        updated_at: '2026-12-18T10:01:00Z',
+      } as TicketSummary,
+    ],
+    'mine',
+    t,
+  );
+  expect(list.total).toBe(2);
+  const allRows = list.groups.flatMap((g) => g.items);
+  expect(allRows.find((r) => r.id === 't1')?.note).toContain('wb.list.waiting_owner_suggested');
+  expect(allRows.find((r) => r.id === 't2')?.note).toContain('wb.list.waiting_reporter_me');
+
+  const dvm = ticketVM(
+    detail({
+      labels: ['前端', '数据刷新'],
+      status: 'pending',
+      missing_fixer: true,
+      rounds: [
+        {
+          ...detail({}).rounds[0]!,
+          status: 'queued',
+          queue_reason: 'waiting_owner',
+          delivery: null,
+        },
+      ],
+    }),
+    {
+      projectName: '报销系统',
+      env: null,
+      images: {},
+      t,
+      triage: {
+        latest: {
+          id: 'tr1',
+          ticket_id: 't1',
+          run_no: 1,
+          trigger: 'created',
+          status: 'done',
+          requested_by: null,
+          requested_by_name: null,
+          note: null,
+          card: null,
+          suggestions: [
+            {
+              key: 'assignee',
+              value: 'u2',
+              display_value: '周某',
+              current_value: null,
+              current_display: null,
+              reason: '修过相似单',
+              quote: null,
+              confidence: 'high',
+              rule_id: null,
+              rule_text: null,
+              same_as_current: false,
+              decision: null,
+            },
+          ],
+          missing_keys: [],
+          info_requests: [],
+          skill: null,
+          model: 'drill',
+          error_code: null,
+          queued_at: '2026-12-18T10:00:00Z',
+          started_at: '2026-12-18T10:00:01Z',
+          finished_at: '2026-12-18T10:00:06Z',
+        },
+        history: [],
+        info_requests: [],
+        queue: null,
+        assignee_candidates: [],
+        labels_catalog: [],
+        can_assign: true,
+        can_triage: true,
+        can_change_project: true,
+        team_agent: {
+          name: '团队同事',
+          avatar: null,
+          enabled: true,
+          wait_before_fix_min: 3,
+          hourly_limit: 60,
+          hourly_remaining: 59,
+        },
+      },
+    },
+  );
+  expect(dvm.labels).toEqual(['前端', '数据刷新']);
+  expect(dvm.state.text).toBe('triage.pill.waiting_owner_triaged');
+  expect(dvm.rail.who?.suggested).toBe('周某');
+  expect(dvm.rail.triageTip).toBe(true);
+});
