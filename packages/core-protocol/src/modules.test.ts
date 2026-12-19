@@ -108,3 +108,29 @@ describe('parseManifest', () => {
     expect(codes({ ...base, host_scopes: ['reviews:write'] })).not.toEqual([]);
   });
 });
+
+it('只允许声明了标题的只读工具输出，列表必须声明字段，区块权限必须已注册', () => {
+  const cap = {
+    name: 'records',
+    kind: 'tool',
+    title: '查记录',
+    read_only: true,
+    layout_output: { shape: 'rows', fields: { subject: '标题' }, ref: 'id' },
+  };
+  const manifest = (c: object) => ({
+    ...base,
+    permissions: [{ action: 'list', name: '查看' }],
+    contributes: {
+      capabilities: [c],
+      layout_slots: [{ name: 'dashboard', required_permission: 'list' }],
+    },
+  });
+  expect(codes(manifest(cap))).toEqual([]);
+  expect(codes(manifest({ ...cap, read_only: false, required_permission: 'list' }))).toContain(
+    '/contributes/capabilities/0/layout_output manifest.invalid',
+  );
+  expect(codes(manifest({ ...cap, layout_output: { shape: 'rows' } }))).toContain(
+    '/contributes/capabilities/0/layout_output manifest.invalid',
+  );
+  expect(codes({ ...manifest(cap), permissions: [] })).not.toEqual([]);
+});

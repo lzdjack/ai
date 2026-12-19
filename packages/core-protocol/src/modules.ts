@@ -82,6 +82,18 @@ export const PluginCapability = Type.Object({
   /** writing tools and commands must name one of this manifest's `permissions` */
   required_permission: Type.Optional(Action),
   read_only: Type.Optional(Type.Boolean()),
+  layout_output: Type.Optional(
+    Type.Object({
+      shape: Type.Enum(['count', 'rows']),
+      fields: Type.Optional(
+        Type.Record(
+          Type.String({ pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,39}$' }),
+          Type.String({ minLength: 1, maxLength: 40 }),
+        ),
+      ),
+      ref: Type.Optional(Type.String({ pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,39}$' })),
+    }),
+  ),
   /** it deletes things that cannot be brought back (MCP destructiveHint) */
   destructive: Type.Optional(Type.Boolean()),
   /** it sends a message people outside read: a comment, a chat message, a mail */
@@ -161,6 +173,14 @@ export const PluginContributes = Type.Object({
         ui: Type.Optional(Type.String({ maxLength: 120 })),
         /** false: the interface is not for phones, which say to open it on a computer */
         mobile: Type.Optional(Type.Boolean()),
+      }),
+    ),
+  ),
+  layout_slots: Type.Optional(
+    Type.Array(
+      Type.Object({
+        name: Type.String({ pattern: '^[a-z][a-z0-9_-]{0,62}$' }),
+        required_permission: Action,
       }),
     ),
   ),
@@ -287,11 +307,37 @@ export function parseManifest(
     if (!Value.Check(ConnectorType, { ...t, name: t.name ?? m.name }))
       issues.push({ path: at, code: 'manifest.connector_type' });
   });
+  const slots = new Set<string>();
+  c.layout_slots?.forEach((slot, i) => {
+    const path = '/contributes/layout_slots/' + i;
+    bound(path + '/required_permission', slot.required_permission);
+    if (slots.has(slot.name)) issues.push({ path, code: 'manifest.duplicate_name' });
+    slots.add(slot.name);
+  });
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
     if (names.has(cap.name))
       issues.push({ path: `/contributes/capabilities/${i}/name`, code: 'manifest.duplicate_name' });
     names.add(cap.name);
+    const output = cap.layout_output;
+    if (
+      output &&
+      (!cap.title ||
+        cap.kind !== 'tool' ||
+        !cap.read_only ||
+        cap.app_only ||
+        cap.destructive ||
+        cap.sends_message ||
+        cap.craft?.length ||
+        (output.shape === 'rows'
+          ? !Object.keys(output.fields ?? {}).length
+          : !!(output.ref || output.fields)))
+    ) {
+      issues.push({
+        path: '/contributes/capabilities/' + i + '/layout_output',
+        code: 'manifest.invalid',
+      });
+    }
     const path = `/contributes/capabilities/${i}/required_permission`;
     bound(path, cap.required_permission);
     const name = `/contributes/capabilities/${i}/name`;

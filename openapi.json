@@ -5658,6 +5658,546 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/layouts/catalog": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsCatalog",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/drafts/{id}": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsDraftsById",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutDraft"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}": {
+      "put": {
+        "operationId": "putWorkspacesLayoutsBySlot",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutSaved"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesLayoutsBySlot",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/preview": {
+      "post": {
+        "operationId": "postWorkspacesLayoutsBySlotPreview",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutPreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/revert": {
+      "post": {
+        "operationId": "postWorkspacesLayoutsBySlotRevert",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutRevert"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutSaved"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/source": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsBySlotSource",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutSource"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/versions": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsBySlotVersions",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,9}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutVersions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/versions/{no}": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsBySlotVersionsByNo",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "no",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutSource"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/layouts/{slot}/view": {
+      "get": {
+        "operationId": "getWorkspacesLayoutsBySlotView",
+        "tags": [
+          "layouts"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/me/accounts": {
       "get": {
         "operationId": "getWorkspacesMeAccounts",
@@ -7645,6 +8185,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
             }
           },
           {
@@ -16123,6 +16672,9 @@
               }
             }
           },
+          "layout_draft": {
+            "$ref": "#/components/schemas/LayoutDraftCard"
+          },
           "suggestion": {
             "$ref": "#/components/schemas/AiSuggestion"
           },
@@ -16602,6 +17154,13 @@
             "type": "string"
           },
           "result_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/LayoutAction"
+          },
+          "draft_id": {
             "type": "string",
             "format": "uuid"
           },
@@ -19445,6 +20004,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -21374,6 +21934,386 @@
           }
         }
       },
+      "LayoutAction": {
+        "type": "object",
+        "required": [
+          "slot",
+          "version_no",
+          "element"
+        ],
+        "properties": {
+          "slot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "element": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "item_ref": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      },
+      "LayoutCatalog": {
+        "type": "object",
+        "required": [
+          "parts",
+          "queries",
+          "tools",
+          "projects"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "page",
+                "tabs",
+                "tab",
+                "group",
+                "cols",
+                "card",
+                "stats",
+                "list",
+                "table",
+                "text",
+                "link",
+                "button"
+              ],
+              "type": "string"
+            }
+          },
+          "queries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "source",
+                "parameters",
+                "shapes",
+                "fields"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "shapes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LayoutDraft": {
+        "type": "object",
+        "required": [
+          "slot",
+          "spec",
+          "note",
+          "base_version_no"
+        ],
+        "properties": {
+          "slot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "spec": {
+            "$ref": "#/components/schemas/UiSpec"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "base_version_no": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          }
+        }
+      },
+      "LayoutDraftCard": {
+        "type": "object",
+        "required": [
+          "draft_id",
+          "slot",
+          "note",
+          "view",
+          "can_save"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/LayoutView"
+          },
+          "can_save": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LayoutPreview": {
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "properties": {
+          "spec": {},
+          "as_user": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      },
+      "LayoutRevert": {
+        "type": "object",
+        "required": [
+          "version_no",
+          "base_version_no"
+        ],
+        "properties": {
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "base_version_no": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "LayoutSave": {
+        "type": "object",
+        "required": [
+          "spec",
+          "base_version_no"
+        ],
+        "properties": {
+          "spec": {},
+          "note": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "base_version_no": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          },
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "LayoutSaved": {
+        "type": "object",
+        "required": [
+          "version_no"
+        ],
+        "properties": {
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "LayoutSource": {
+        "type": "object",
+        "required": [
+          "layout"
+        ],
+        "properties": {
+          "layout": {
+            "type": "object",
+            "required": [
+              "version_no",
+              "spec"
+            ],
+            "properties": {
+              "version_no": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "spec": {
+                "$ref": "#/components/schemas/UiSpec"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "LayoutVersion": {
+        "type": "object",
+        "required": [
+          "version_no",
+          "note",
+          "origin",
+          "reverted_from",
+          "created_by",
+          "created_at",
+          "is_current"
+        ],
+        "properties": {
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "origin": {
+            "enum": [
+              "editor",
+              "ai_draft",
+              "revert"
+            ],
+            "type": "string"
+          },
+          "reverted_from": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_current": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LayoutVersions": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayoutVersion"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LayoutView": {
+        "type": "object",
+        "required": [
+          "layout",
+          "can_edit",
+          "resolved_at",
+          "spec"
+        ],
+        "properties": {
+          "layout": {
+            "type": "object",
+            "required": [
+              "version_no",
+              "saved_by",
+              "saved_at"
+            ],
+            "properties": {
+              "version_no": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "saved_by": {
+                "type": "string"
+              },
+              "saved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "nullable": true
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "resolved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "spec": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UiSpec"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -23203,6 +24143,33 @@
           "read_only": {
             "type": "boolean"
           },
+          "layout_output": {
+            "type": "object",
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "enum": [
+                  "count",
+                  "rows"
+                ],
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,39}$"
+              }
+            }
+          },
           "destructive": {
             "type": "boolean"
           },
@@ -23493,6 +24460,27 @@
                 },
                 "mobile": {
                   "type": "boolean"
+                }
+              }
+            }
+          },
+          "layout_slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "required_permission"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                },
+                "required_permission": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
                 }
               }
             }
@@ -24088,6 +25076,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -26829,6 +27818,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -27577,6 +28567,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -27693,6 +28684,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -27785,6 +28777,7 @@
               "coding",
               "verify",
               "card",
+              "layout",
               "triage"
             ],
             "type": "string"
@@ -30293,7 +31286,7 @@
           },
           "children": {
             "type": "array",
-            "maxItems": 8,
+            "maxItems": 12,
             "items": {
               "type": "string",
               "minLength": 1,

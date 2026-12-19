@@ -5,6 +5,8 @@
 import {
   CheckBoldIcon,
   CheckIcon,
+  AlertIcon,
+  Seg,
   ChevronRightIcon,
   ClockIcon,
   CloseIcon,
@@ -21,7 +23,7 @@ import {
   type UiSpec,
   type UiTone,
 } from '@cloudcraft/ui-spec';
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 
 export interface UiFieldDecision {
   action: 'applied_auto' | 'adopted' | 'changed' | 'undone';
@@ -122,7 +124,7 @@ export function UiCardBlocks(p: Omit<UiCardProps, 'title' | 'note'>) {
             ))}
           </div>
         ) : (
-          <Block key={g.item.id} id={g.item.id} el={g.item.el} p={full} />
+          <UiPart key={g.item.id} id={g.item.id} el={g.item.el} p={full} />
         ),
       )}
     </>
@@ -156,7 +158,7 @@ export function UiCard(p: UiCardProps) {
             ))}
           </div>
         ) : (
-          <Block key={g.item.id} id={g.item.id} el={g.item.el} p={p} />
+          <UiPart key={g.item.id} id={g.item.id} el={g.item.el} p={p} />
         ),
       )}
       {p.footer ? <div className="cc-uis-foot">{p.footer}</div> : null}
@@ -305,7 +307,7 @@ function FieldRow({ el, p }: { el: UiElement; p: UiCardProps }) {
   );
 }
 
-function Block({ id, el, p }: { id: string; el: UiElement; p: UiCardProps }) {
+function UiPart({ id, el, p }: { id: string; el: UiElement; p: UiCardProps }) {
   const t = useT();
   switch (el.type) {
     case 'stats': {
@@ -688,7 +690,7 @@ export function UiFormCard(p: UiFormCardProps) {
               </div>
             );
           }
-          return <Block key={id} id={id} el={el} p={{ spec: p.spec, title }} />;
+          return <UiPart key={id} id={id} el={el} p={{ spec: p.spec, title }} />;
         })}
         {errMsg ? (
           <div className="f12" style={{ color: 'var(--ink-red)' }}>
@@ -721,6 +723,122 @@ export function UiFormCard(p: UiFormCardProps) {
         ) : null}
       </div>
       {p.footer ? <div className="cc-uis-foot">{p.footer}</div> : null}
+    </div>
+  );
+}
+
+type LayoutProps = Pick<UiCardProps, 'onAction' | 'onLink' | 'onRef' | 'busy'> & {
+  view: { spec: UiSpec | null } | null;
+  onRetry?: () => void;
+  toolbar?: ReactNode;
+  mobile?: boolean;
+};
+export function UiLayout({ view, onRetry, toolbar, mobile, ...handlers }: LayoutProps) {
+  const t = useT();
+  const [selected, select] = useState('');
+  const spec = view?.spec;
+  if (!view)
+    return (
+      <div className="cc-card cc-uis cc-uis-load">
+        {[1, 0.86, 0.72].map((n) => (
+          <div key={n} className="cc-skeleton" style={{ width: n * 100 + '%' }} />
+        ))}
+      </div>
+    );
+  if (!spec) return null;
+  const elements = spec.elements;
+  const root = elements[spec.root];
+  const tabs = elements[root?.children?.[0] ?? ''];
+  const keys = tabs?.type === 'tabs' ? (tabs.children ?? []) : [];
+  const current = keys.includes(selected) ? selected : keys[0];
+  const unknown = <div className="cc-uis-old">{t('uis.old')}</div>;
+  function draw(id: string): ReactNode {
+    const el = elements[id];
+    if (!el) return unknown;
+    const children = el.children ?? [];
+    const { title, note, empty, state } = el.props as Record<string, string>;
+    const content = () => children.map((k) => <Fragment key={k}>{draw(k)}</Fragment>);
+    switch (el.type) {
+      case 'page':
+      case 'tab':
+        return content();
+      case 'group':
+        return (
+          <div className="cc-uis-group">
+            {title && <div className="cc-uis-group-t">{title}</div>}
+            {content()}
+          </div>
+        );
+      case 'cols':
+        return (
+          <div
+            className="cc-uis-cols"
+            style={{ '--cols': mobile ? 1 : children.length } as CSSProperties}
+          >
+            {content()}
+          </div>
+        );
+      case 'card':
+        return (
+          <div className="cc-card cc-uis is-fill" style={{ width: '100%', alignSelf: 'stretch' }}>
+            {(title || note) && (
+              <div className="cc-uis-hd">
+                <span className="cc-uis-title">{title}</span>
+                <span className="cc-uis-note">{note}</span>
+              </div>
+            )}
+            {children.some(
+              (k) =>
+                !['text', 'stats', 'list', 'table', 'link', 'button'].includes(
+                  elements[k]?.type ?? '',
+                ),
+            ) ? (
+              unknown
+            ) : state === 'failed' ? (
+              <div className="cc-uis-fail">
+                <AlertIcon width={16} height={16} />
+                <span className="grow">{t('ly.failed')}</span>
+                {onRetry && (
+                  <button className="cc-btn cc-btn-xs cc-btn-sec" onClick={onRetry}>
+                    {t('ly.retry')}
+                  </button>
+                )}
+              </div>
+            ) : state === 'empty' ? (
+              <div className="cc-uis-empty">{empty || t('ly.empty')}</div>
+            ) : (
+              children.map((k) => (
+                <UiPart
+                  key={k}
+                  id={k}
+                  el={elements[k]!}
+                  p={{ spec: spec!, title: '', ...handlers }}
+                />
+              ))
+            )}
+          </div>
+        );
+      default:
+        return unknown;
+    }
+  }
+  return (
+    <div className="cc-uis-page">
+      {current || toolbar ? (
+        <div className="row g8">
+          {current && (
+            <Seg
+              size="xs"
+              value={current}
+              onChange={select}
+              items={keys.map((key) => ({ key, label: String(elements[key]?.props.label ?? '') }))}
+            />
+          )}
+          <div className="grow" />
+          {toolbar}
+        </div>
+      ) : null}
+      {draw(current ?? spec.root)}
     </div>
   );
 }

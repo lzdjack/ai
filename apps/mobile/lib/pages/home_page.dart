@@ -1,3 +1,5 @@
+import 'layout_page.dart';
+
 // 工单 (定稿图 `移动端` screen 1, 01 §5): date and the big title, bell and avatar; search; three count cards;
 // the 「我的」 tickets grouped by what waits on whom, as iOS inset groups.
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -149,6 +151,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  TeamLayout(row: true, onUnbuilt: widget.onOpen),
                   if (!tickets.hasValue && !tickets.hasError)
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
                   else if (tickets.hasError && !tickets.hasValue)

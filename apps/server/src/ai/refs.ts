@@ -1,5 +1,6 @@
 // 引用（docs/06 §16.1）：人问的时候指着一处代码、一步日志、一份 Skill 或开工向导的一步。发送时按本人身份核对它指的
 // 东西在、看得见，补上名字，随这句话存进会话记录；给模型的只有编号和该用哪个工具去读，内容由它现查。
+import type { LayoutContext } from '../service/layout-resolve.ts';
 import { AI_ASK_ENTRY, type AiRef } from '@cloudcraft/core-protocol';
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -27,7 +28,7 @@ export interface Ask {
 const missing = () => new ApiFailure(422, 'ai.ref_not_found');
 
 /** 核对引用并补上名字；指到看不见的、不存在的就整条退回，不让 AI 去猜 */
-export async function resolveRefs(tx: Orm, refs: AiRef[]): Promise<AiRef[]> {
+export async function resolveRefs(tx: Orm, refs: AiRef[], c?: LayoutContext): Promise<AiRef[]> {
   return Promise.all(
     refs.map(async (r): Promise<AiRef> => {
       switch (r.kind) {
@@ -50,7 +51,7 @@ export async function resolveRefs(tx: Orm, refs: AiRef[]): Promise<AiRef[]> {
           if (!r.setup_step) throw missing();
           return { kind: 'setup', setup_step: r.setup_step };
         case 'card_action':
-          return cardAction(tx, r);
+          return cardAction(tx, r, c);
         case 'code':
         case 'log': {
           if (!r.work_item_id || !r.round_no) throw missing();
@@ -185,7 +186,14 @@ export function askOf(e: Pick<EntryRecord, 'kind' | 'data' | 'model'>): Ask | un
  * 结果卡上的按钮（§16.19）：从存着的卡里取调什么、参数，列表里的按钮绑上那一条；定时只有主人看得见（行级规则），
  * 别人的、不存在的、那一块没有按钮的都退回。
  */
-async function cardAction(tx: Orm, r: AiRef): Promise<AiRef> {
+import { layoutAction } from '../service/layout-service.ts';
+async function cardAction(tx: Orm, r: AiRef, c?: LayoutContext): Promise<AiRef> {
+  if ([r.result_id, r.layout, r.draft_id].filter((x) => x !== undefined).length !== 1)
+    throw missing();
+  if (r.layout || r.draft_id) {
+    if (!c) throw missing();
+    return layoutAction(c, r);
+  }
   if (!r.result_id || !r.block) throw missing();
   const [f] = await tx
     .select({ result: scheduleFires.result })

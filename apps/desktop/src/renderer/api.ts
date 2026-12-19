@@ -1104,3 +1104,37 @@ export function triageCalls(ws: string): TriageCalls {
     proposeRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
   };
 }
+
+import type { LayoutCalls } from '@cloudcraft/workbench-ui';
+import type {
+  LayoutView,
+  LayoutVersions,
+  LayoutSource,
+  LayoutCatalog,
+  LayoutDraft,
+} from '@cloudcraft/core-protocol';
+export function layoutCalls(ws: string): LayoutCalls {
+  const base = '/v1/workspaces/' + ws + '/layouts/';
+  const { operationLogs, restorePreview, restoreOperation } = onboardingCalls(ws);
+  return {
+    operationLogs,
+    restorePreview,
+    restoreOperation,
+    members: orgCalls(ws).members,
+    catalog: (s) => call<LayoutCatalog>('GET', base + 'catalog?slot=' + s),
+    draft: (id) => call<LayoutDraft>('GET', base + 'drafts/' + encodeURIComponent(id)),
+    save: (s, body) => call<{ version_no: number }>('PUT', base + s, body),
+    view: (s, ticket) =>
+      call<LayoutView>(
+        'GET',
+        base + s + '/view' + (ticket ? '?ticket=' + encodeURIComponent(ticket) : ''),
+      ),
+    source: (s, n) => call<LayoutSource>('GET', base + s + (n ? '/versions/' + n : '/source')),
+    versions: (s, cursor) =>
+      call<LayoutVersions>('GET', base + s + '/versions' + (cursor ? '?cursor=' + cursor : '')),
+    preview: (s, p) => call<LayoutView>('POST', base + s + '/preview', p),
+    revert: (s, version_no, base_version_no) =>
+      call('POST', base + s + '/revert', { version_no, base_version_no }),
+    remove: (s) => call('DELETE', base + s),
+  };
+}

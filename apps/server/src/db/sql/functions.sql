@@ -1668,3 +1668,11 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function sys_flow_task(uuid) from public;
 grant execute on function sys_flow_task(uuid) to cc_app;
+
+-- AI 起草的个人界面仅保留到期日；不向清理进程返回任何草稿内容。
+create or replace function sys_purge_layout_drafts(p_days int)
+returns void language sql security definer set search_path = public, pg_temp as $$
+  delete from ui_layout_drafts where created_at < now() - make_interval(days => greatest(p_days, 1));
+$$;
+revoke all on function sys_purge_layout_drafts(int) from public;
+grant execute on function sys_purge_layout_drafts(int) to cc_app;

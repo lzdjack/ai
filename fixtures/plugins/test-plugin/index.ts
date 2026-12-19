@@ -133,7 +133,8 @@ async function onCall(call: Call, host: Host) {
   if (call.tool === 'status')
     return {
       content: text(`状态正常 ${call.ticket?.no ?? ''}`.trim()),
-      structuredContent: seen,
+      // 每次查看一个可用项目的状态，汇总后即当前可查的项目数。
+      structuredContent: {...seen,count:call.project_id?1:0},
     };
   if (call.arguments.fail === true) return { content: text('执行失败：目标拒绝'), isError: true };
   if (call.arguments.hang === true) return hang();
@@ -196,12 +197,14 @@ export default {
         { id: 'usage2', slot: 'topbar.widgets' },
         { id: 'usage3', slot: 'topbar.widgets' },
       ],
+      layout_slots:[{name:'summary',required_permission:'records:view'}],
       capabilities: [
         {
           name: 'status',
           kind: 'tool',
           read_only: true,
           title: '查看状态',
+          layout_output:{shape:'count'},
           description: '读工单或项目在这个插件里的状态',
         },
         {

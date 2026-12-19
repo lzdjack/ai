@@ -52,6 +52,7 @@ import {
   credentialEnvelopes,
   secretItems,
   skillVersions,
+  uiLayouts,
   skills,
   tickets,
   triggers,
@@ -60,6 +61,7 @@ import {
   workflowTemplates,
 } from '../db/schema/index.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
+import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
@@ -91,6 +93,7 @@ const TABLES: Record<string, TenantTable> = {
   triggers,
   workflow_templates: workflowTemplates,
   skills,
+  ui_layouts: uiLayouts,
   project_skills: projectSkills,
   release_configs: releaseConfigs,
   ai_settings: aiSettings,
@@ -99,6 +102,7 @@ const TABLES: Record<string, TenantTable> = {
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
 const MANAGE: Record<string, string> = {
+  ui_layouts: 'core:layouts:manage',
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
   module_configs: 'core:plugins:manage',
@@ -294,7 +298,10 @@ function itemOf(
     action: ev.actionKind,
     entity_type: ev.entityType,
     entity_id: ev.entityId,
-    entity_display: ev.entityDisplay,
+    entity_display:
+      ev.entityType === 'ui_layouts'
+        ? String(((ev.beforeSnapshot ?? ev.afterSnapshot) as Row | null)?.slot ?? '')
+        : ev.entityDisplay,
     project_id: ev.projectId,
     actor: ev.actorUserId && actor ? { id: ev.actorUserId, name: actor } : null,
     client_source: ev.clientSource,
@@ -341,7 +348,9 @@ export function listOperationLogs(
   q: OpLogQuery,
 ): Promise<OpLogList> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, READ);
+    const layouts = q.segment === 'deleted' && q.entity_type === 'ui_layouts';
+    if (layouts) await need(tx, userId, manageOf('ui_layouts'));
+    else await need(tx, userId, READ);
     const limit = q.limit ?? 30;
     const where = [
       ...visible(s),
@@ -350,6 +359,7 @@ export function listOperationLogs(
       sql`not (${events.actionKind} = 'update' and coalesce(cardinality(${events.changedFields}), 0) = 0
         and ${events.revertOfEventId} is null and ${events.batchOpId} is null)`,
     ];
+    if (q.entity_type) where.push(eq(events.entityType, q.entity_type));
     if (q.project_id) where.push(eq(events.projectId, q.project_id));
     if (q.client_source) where.push(eq(events.clientSource, q.client_source));
     // counted before the page and the switch narrow it: 「已收起 / 含系统记录 N 条」 is the scope's number
@@ -363,6 +373,7 @@ export function listOperationLogs(
       gt(events.createdAt, sql`now() - make_interval(days => ${s.recycleDays})`),
       sql`not exists (select 1 from operation_reverts r where r.target_event_id = ${events.id})`,
     ];
+    if (layouts) deletes.push(eq(events.entityType, 'ui_layouts'));
     if (q.segment === 'deleted') where.push(...deletes.slice(2));
     if (q.cursor) where.push(lt(events.seq, Number(q.cursor)));
     const page = await tx
@@ -379,6 +390,7 @@ export function listOperationLogs(
       page.map((x) => x.e),
     );
     for (const { e, actor } of page) {
+      if (layouts && !(await visibleLayout(tx, userId, e))) continue;
       const a = await assess(tx, e, s);
       if (q.segment === 'deleted' && a.block !== null && a.block !== 'parent_deleted') continue;
       items.push(itemOf(e, actor, a, await batchSize(tx, e), steps.get(e.id)));
@@ -391,7 +403,12 @@ export function listOperationLogs(
       .orderBy(desc(events.seq))
       .limit(200);
     let deleted = 0;
-    for (const e of candidates) if ((await assess(tx, e, s)).block === null) deleted++;
+    for (const e of candidates)
+      if (
+        (!layouts || (await visibleLayout(tx, userId, e))) &&
+        (await assess(tx, e, s)).block === null
+      )
+        deleted++;
     const more = items.length > limit;
     return {
       items: shown,
@@ -623,6 +640,41 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
   };
 }
 
+async function visibleLayout(tx: Tx, userId: string, e: Ev) {
+  const slot = (e.beforeSnapshot as Row | null)?.slot;
+  if (typeof slot !== 'string') return false;
+  if (!slot.startsWith('ext:')) return true;
+  try {
+    await pluginSlot(tx, { userId }, slot);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiFailure) return false;
+    throw error;
+  }
+}
+
+// 只有区块回收站使用搭界面权限，不能借此读取其他对象的记录。
+async function needRestore(tx: Tx, userId: string, id: string, write: boolean) {
+  const perms = await permissionsOf(tx, userId);
+  if (grants(perms, manageOf('ui_layouts'))) {
+    const [row] = await tx
+      .select()
+      .from(events)
+      .where(
+        and(
+          eq(events.id, id),
+          eq(events.eventCategory, 'workflow'),
+          eq(events.entityType, 'ui_layouts'),
+          eq(events.actionKind, 'soft_delete'),
+        ),
+      );
+    if (row) {
+      if (!(await visibleLayout(tx, userId, row))) throw new ApiFailure(403, 'auth.forbidden');
+      return;
+    }
+  }
+  await need(tx, userId, READ, ...(write ? [RESTORE] : []));
+}
 export function restorePreview(
   db: Db,
   s: OplogSettings,
@@ -631,7 +683,7 @@ export function restorePreview(
   eventId: string,
 ): Promise<RestorePreview> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, READ);
+    await needRestore(tx, userId, eventId, false);
     return preview(tx, ctx, await planOf(tx, s, eventId));
   });
 }
@@ -651,7 +703,7 @@ export function restoreOperation(
   key: string,
 ): Promise<RestoreResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, READ, RESTORE);
+    await needRestore(tx, userId, eventId, true);
     const done = await reverted(tx, eventId);
     if (done) {
       if (done.idempotencyKey !== key || done.revertedBy !== userId)

@@ -1,7 +1,7 @@
 // 按清单生成给 AI 的说明（docs/06 §16.19）：交卡的工具把它写进自己的说明里，AI 只看得到本场合的零件。
 // 每个零件的属性名和限制从 TypeBox 清单里读，这里只配一句它是干什么的。
 import type { TSchema } from 'typebox';
-import { OCCASION_LIMITS, UI_PARTS, UI_REF_KINDS, UI_TONES, type UiOccasion } from './spec.ts';
+import { OCCASION_LIMITS, UI_PARTS, UI_REF_KINDS, UI_TONES, type UiCardOccasion } from './spec.ts';
 
 const WHAT: Record<string, string> = {
   card: 'the root; its children are the blocks, top to bottom',
@@ -48,7 +48,7 @@ function shape(s: Schema): string {
   return t ?? 'any';
 }
 
-export function describeParts(occasion: UiOccasion): string {
+export function describeParts(occasion: UiCardOccasion): string {
   const parts = UI_PARTS[occasion];
   const limits = OCCASION_LIMITS[occasion];
   const lines = Object.entries(parts).map(
@@ -71,5 +71,29 @@ export function describeParts(occasion: UiOccasion): string {
     rules,
     'Every number, row, and field carries "source": the id of the tool call in this turn it came from; a stats value must appear in that call\'s result. Links are paths in this app ("/tickets") or addresses from this turn\'s tool results. A button\'s args may use "$item.ref" for the row it sits on, or "$item.id" for the part of its ref after the colon (M-12 for ticket:M-12).',
     example,
+  ].join('\n');
+}
+
+import { LAYOUT_CHILDREN, type LayoutOptions } from './layout.ts';
+import { LAYOUT_LIMITS, LAYOUT_PARTS } from './spec.ts';
+export function describeLayout(catalog: LayoutOptions['catalog']) {
+  return [
+    'JSON: {root:"page-id",elements:{id:{type,props,children?:[id]}}}. Root page contains one tabs alone or cards/groups/cols. No shared children. Put link last and at most one stats per card. Only site paths. Use $ticket.ref or $ticket.project only in ticket_side, $item.id and $item.ref only in row actions. Bind stats to count, list to rows, table to rows or groups. Never give literal counts or rows.',
+    JSON.stringify(LAYOUT_LIMITS),
+    ...Object.entries(LAYOUT_PARTS).map(
+      ([k, v]) =>
+        k + ' ' + shape(v as Schema) + ' children: ' + (LAYOUT_CHILDREN[k]?.join('|') ?? 'none'),
+    ),
+    ...catalog.queries.map(
+      (q) =>
+        q.name +
+        ' ' +
+        q.shapes.join('|') +
+        ' args ' +
+        shape(q.parameters as Schema) +
+        ' fields ' +
+        Object.keys(q.fields).join(','),
+    ),
+    'Button tools: ' + catalog.tools.join(','),
   ].join('\n');
 }

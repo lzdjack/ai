@@ -103,7 +103,8 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
         return;
       }
       const { t, live } = out;
-      if (t.hasMore) {
+      // 草稿在会话里不留数。让两端重读会话，按查看者此时的权限填预览。
+      if (t.hasMore || t.items.some((x) => x.layout_draft)) {
         send(c, { op: 'ai.resync', data: { session_id: sessionId } });
         w.last = t.headSeq;
         return;

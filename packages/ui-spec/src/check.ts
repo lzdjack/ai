@@ -8,7 +8,7 @@ import {
   UiSpec,
   type OccasionLimits,
   type UiElement,
-  type UiOccasion,
+  type UiCardOccasion,
   type UiPart,
 } from './spec.ts';
 
@@ -16,7 +16,7 @@ import {
 export type UiCalls = ReadonlyMap<string, { tool: string; ok: boolean; text: string }>;
 
 export interface UiCheckInput {
-  occasion: UiOccasion;
+  occasion: UiCardOccasion;
   calls: UiCalls;
   /** 按钮能调的工具名 */
   tools: ReadonlySet<string>;

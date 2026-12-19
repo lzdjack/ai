@@ -1,3 +1,4 @@
+import { purgeLayoutDrafts } from './repo/layout-repo.ts';
 // cc-sys background loop (docs/06 §1.2, §2.12). E1: lease_reaper on a timer; P2: the change-stream
 // relay (numbers committed changes per workspace, then NOTIFYs cc_change for the WebSocket hubs);
 // P4: round deliveries (fact check against the code platform, then the delivery card); P6: the
@@ -72,7 +73,7 @@ export function startSysLoop(
     /** how often cc-sys sends queued phone pushes */
     pushIntervalMs?: number;
     /** where evidence files are and how long failure traces stay (06 §2.10); without it none expire */
-    evidence?: { dir: string; traceDays: number };
+    evidence?: { dir: string; traceDays: number; draftDays?: number };
     /** how often cc-sys looks for external markets due for their read (each has its own day) */
     marketIntervalMs?: number;
     /** hands events to plugins (06 §12.3); without it none are delivered */
@@ -195,7 +196,10 @@ export function startSysLoop(
   const purge = evidence
     ? setInterval(() => {
         purging = purging.then(() =>
-          purgeExpiredEvidence(db, evidence.dir, evidence).catch((e: unknown) => o.onError?.(e)),
+          Promise.all([
+            purgeExpiredEvidence(db, evidence.dir, evidence),
+            purgeLayoutDrafts(db, evidence.draftDays ?? 30),
+          ]).catch((e: unknown) => o.onError?.(e)),
         );
       }, 15 * 60_000)
     : null;

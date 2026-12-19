@@ -289,7 +289,7 @@ List<Widget> _buildGroupedBlocks(UiSpec spec, UiCard card) {
       fields.add((id, el));
     } else {
       flushFields();
-      out.add(_Block(id: id, el: el, card: card));
+      out.add(UiPart(id: id, el: el, card: card));
     }
   }
   flushFields();
@@ -563,8 +563,8 @@ class _FieldRow extends StatelessWidget {
   }
 }
 
-class _Block extends StatelessWidget {
-  const _Block({required this.id, required this.el, required this.card});
+class UiPart extends StatelessWidget {
+  const UiPart({super.key, required this.id, required this.el, required this.card});
   final String id;
   final UiElement el;
   final UiCard card;

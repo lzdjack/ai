@@ -245,15 +245,67 @@ export type UiProps<T extends UiPart> = T extends keyof typeof CARD_PARTS
       ? Static<(typeof FORM_PARTS)[T]>
       : never;
 
-/** 场合：card（AC7b）、suggestion（AC9b）、form（AC9c）；layout 随 AC10 */
-export const UI_OCCASIONS = ['card', 'suggestion', 'form'] as const;
+const Binding = props({ query: Label(120), args: Type.Record(Type.String(), Type.Unknown()) });
+export type LayoutBinding = Static<typeof Binding>;
+const limit = Type.Integer({ minimum: 1, maximum: 8 });
+export const LAYOUT_PARTS = {
+  page: props({}),
+  tabs: props({}),
+  tab: props({ label: Label(8) }),
+  group: props({ title: Type.Optional(Label(20)) }),
+  cols: props({}),
+  card: props({
+    title: Type.Optional(Label(30)),
+    note: Type.Optional(Label(30)),
+    empty: Type.Optional(Label(30)),
+  }),
+  stats: props({
+    items: Type.Array(props({ label: Label(12), tone: Type.Optional(Tone), bind: Binding }), {
+      minItems: 2,
+      maxItems: 4,
+    }),
+  }),
+  list: props({
+    title: Type.Optional(Label(30)),
+    bind: Binding,
+    title_fields: Type.Array(Label(), { minItems: 1, maxItems: 2 }),
+    sub_fields: Type.Array(Label(), { maxItems: 2 }),
+    limit,
+    button: Type.Optional(Action),
+  }),
+  table: props({
+    bind: Binding,
+    columns: Type.Array(props({ label: Label(16), field: Label() }), { minItems: 1, maxItems: 4 }),
+    limit,
+  }),
+  text: CARD_PARTS.text,
+  link: CARD_PARTS.link,
+  button: Action,
+};
+export type LayoutProps<K extends keyof typeof LAYOUT_PARTS> = Static<(typeof LAYOUT_PARTS)[K]>;
+export const LAYOUT_LIMITS = {
+  maxBytes: 16384,
+  cards: 12,
+  perTab: 6,
+  bindings: 12,
+  blocks: 4,
+  tabs: 5,
+  cols: 3,
+} as const;
+
+/** 场合：card（AC7b）、suggestion（AC9b）、form（AC9c）、layout（AC10） */
+export const UI_OCCASIONS = ['card', 'suggestion', 'form', 'layout'] as const;
 export type UiOccasion = (typeof UI_OCCASIONS)[number];
 
 export const UI_PARTS: Record<UiOccasion, Record<string, TSchema>> = {
   card: CARD_PARTS,
   suggestion: SUGGESTION_PARTS,
   form: FORM_PARTS,
+  layout: LAYOUT_PARTS,
 };
+
+/** 按卡片校验的场合；layout 有自己的校验（layout.ts、LAYOUT_LIMITS） */
+export type UiCardOccasion = Exclude<UiOccasion, 'layout'>;
 
 export interface OccasionLimits {
   minBlocks: number;
@@ -297,7 +349,7 @@ export const FORM_LIMITS: OccasionLimits = {
   maxBytes: 6144,
 };
 
-export const OCCASION_LIMITS: Record<UiOccasion, OccasionLimits> = {
+export const OCCASION_LIMITS: Record<UiCardOccasion, OccasionLimits> = {
   card: CARD_LIMITS,
   suggestion: SUGGESTION_LIMITS,
   form: FORM_LIMITS,
@@ -308,7 +360,7 @@ export const UiElement = Type.Object(
     type: Type.String({ minLength: 1, maxLength: 40 }),
     props: Type.Record(Type.String(), Type.Unknown()),
     children: Type.Optional(
-      Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: 8 }),
+      Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: LAYOUT_LIMITS.cards }),
     ),
   },
   { additionalProperties: false },

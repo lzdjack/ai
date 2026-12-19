@@ -36,6 +36,11 @@ if (!drill && (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY))
   fail(
     '~/.cloudcraft-dev/.env 里的模型接入还没填（填好后先跑 pnpm llm:check；只想走通流程用 --drill）',
   );
+if (argv.includes('AC10e')) {
+  if (drill || argv.length !== 1) fail('AC10e 需单独选题，使用真实模型');
+  await (await import('./layout.ts')).evalLayout(c);
+  process.exit(0);
+}
 const all = loadBugs();
 const wanted = argv.filter((a) => /^B\d+$/.test(a));
 for (const id of wanted) if (!all.some((b) => b.id === id)) fail(`题库里没有 ${id}`);

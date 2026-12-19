@@ -57,3 +57,7 @@ export * from './local-folders.tsx';
 export * from './ticket-triage.tsx';
 export * from './settings-team-agent.tsx';
 export * from './project-no-owner.tsx';
+export * from './layout-slot.tsx';
+export * from './layout-history.tsx';
+export * from './layout-board.tsx';
+export * from './layout-editor.tsx';

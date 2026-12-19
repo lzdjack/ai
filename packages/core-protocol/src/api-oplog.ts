@@ -9,6 +9,7 @@ export const OPLOG_SEGMENTS = ['all', 'deleted'] as const;
 export const OpLogQuery = Type.Object(
   {
     /** deleted: deletes that can still be restored */
+    entity_type: Type.Optional(Type.String({ maxLength: 80 })),
     segment: Type.Optional(Type.Union([Type.Literal('all'), Type.Literal('deleted')])),
     project_id: Type.Optional(Type.String({ format: 'uuid' })),
     client_source: Type.Optional(Type.String({ maxLength: 32 })),
