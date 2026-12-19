@@ -34,8 +34,11 @@ Map<String, String> _tabs(Map spec) {
   };
 }
 
-TabDiff compareTabs(Map old, Map now) {
-  final a = _tabs(old), b = _tabs(now), d = TabDiff();
+/// [old] and [now] are generated `UiSpec` models (or plain maps); a JSON round trip turns the nested
+/// element models into maps.
+TabDiff compareTabs(Object old, Object now) {
+  Map plain(Object x) => jsonDecode(jsonEncode(x)) as Map;
+  final a = _tabs(plain(old)), b = _tabs(plain(now)), d = TabDiff();
   b.forEach((k, v) => (a.containsKey(k) ? (a[k] == v ? d.same : d.changed) : d.missing).add(k));
   for (final k in a.keys) {
     if (!b.containsKey(k)) d.added.add(k);

@@ -346,7 +346,7 @@ class _HistoryState extends ConsumerState<_History> {
     final old = await api.getWorkspacesLayoutsBySlotVersionsByNo(ws: ws, slot: widget.slot, no: n);
     final now = await api.getWorkspacesLayoutsBySlotSource(ws: ws, slot: widget.slot);
     if (!mounted || selected != n || old.layout == null || now.layout == null) return;
-    diff = compareTabs(old.layout!.spec.toJson(), now.layout!.spec.toJson());
+    diff = compareTabs(old.layout!.spec, now.layout!.spec);
   }
 
   Future<void> restore(String id) async {
