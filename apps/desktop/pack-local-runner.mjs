@@ -328,11 +328,14 @@ export function stageExecutor(
 /** name → {name, dir, deps} for every project of the workspace */
 function workspaceProjects(root) {
   const projects = new Map();
-  for (const group of ['apps', 'packages', 'plugins'])
-    for (const d of fs.readdirSync(path.join(root, group))) {
-      const file = path.join(root, group, d, 'package.json');
+  for (const group of ['apps', 'packages', 'plugins']) {
+    const dir = path.join(root, group);
+    if (!fs.existsSync(dir)) continue;
+    for (const d of fs.readdirSync(dir)) {
+      const file = path.join(dir, d, 'package.json');
       if (fs.existsSync(file)) add(path.join(group, d));
     }
+  }
   for (const d of ['sim', 'tools']) if (fs.existsSync(path.join(root, d, 'package.json'))) add(d);
   return projects;
 
