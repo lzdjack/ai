@@ -44,3 +44,4 @@ export * from './api-ai-guard.ts';
 export * from './api-ai-egress.ts';
 export * from './api-team-agent.ts';
 export * from './computer.ts';
+export * from './api-layouts.ts';

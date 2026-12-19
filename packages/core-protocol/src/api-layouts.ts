@@ -1,0 +1,182 @@
+// 可搭界面（06 §16.19）。查询参数同时供模型、编辑页和服务端校验使用。
+import { Type, type Static } from 'typebox';
+import { UiSpec, LAYOUT_PARTS } from '@cloudcraft/ui-spec';
+import { TICKET_STATUSES } from './api-tickets.ts';
+import { Nullable, Page } from './schema-kit.ts';
+export const UI_SLOTS = ['board', 'ticket_side', 'ai_side'] as const;
+export type UiSlot = (typeof UI_SLOTS)[number];
+export const LAYOUT_BUTTON_TOOLS = [
+  'find_tickets',
+  'ticket_stats',
+  'read_ticket',
+  'list_releases',
+  'tell_bot',
+  'send_back',
+] as const;
+export const FindTickets = Type.Object({
+  text: Type.Optional(
+    Type.String({
+      maxLength: 200,
+      description: 'words in the title or report, or a ticket number',
+    }),
+  ),
+  status: Type.Optional(Type.Array(Type.Union(TICKET_STATUSES.map((s) => Type.Literal(s))))),
+  mine: Type.Optional(Type.Boolean({ description: 'only tickets the person fixes' })),
+  waiting_for_me: Type.Optional(
+    Type.Union(
+      [
+        Type.Literal('review'),
+        Type.Literal('answer'),
+        Type.Literal('merge_review'),
+        Type.Literal('retest'),
+      ],
+      {
+        description:
+          'review: delivered, this person reviews it; answer: it needs help from this person; merge_review / retest: a release step waits on this person',
+      },
+    ),
+  ),
+  project: Type.Optional(Type.String({ maxLength: 120, description: 'project name' })),
+  updated_within_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
+  created_within_days: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      maximum: 3650,
+      description: 'only tickets that came in during the last N days',
+    }),
+  ),
+  created_since: Type.Optional(
+    Type.String({
+      format: 'date-time',
+      description: 'only tickets that came in at or after this time',
+    }),
+  ),
+  updated_since: Type.Optional(
+    Type.String({ format: 'date-time', description: 'only tickets changed at or after this time' }),
+  ),
+});
+export const ListReleases = Type.Object({
+  group: Type.Optional(
+    Type.Union([Type.Literal('running'), Type.Literal('waiting'), Type.Literal('done')], {
+      description: 'running: in progress; waiting: waits for this person; done: finished',
+    }),
+  ),
+  mine: Type.Optional(Type.Boolean()),
+  ticket: Type.Optional(Type.String({ maxLength: 120 })),
+});
+export const TicketStats = Type.Object({
+  ...FindTickets.properties,
+  group_by: Type.Enum(['project', 'status', 'priority']),
+  within_days: Type.Integer({ minimum: 1, maximum: 90 }),
+});
+const fields = (names: string) =>
+  Object.fromEntries(names.split(' ').map((k) => [k, 'ly.field.' + k]));
+export const LAYOUT_QUERIES = [
+  {
+    name: 'find_tickets',
+    source: 'core',
+    parameters: FindTickets,
+    shapes: ['count', 'rows'],
+    fields: fields('no title status project round priority needs_help updated_at'),
+  },
+  {
+    name: 'ticket_stats',
+    source: 'core',
+    parameters: TicketStats,
+    shapes: ['groups'],
+    fields: fields('key label created done sent_back'),
+  },
+  {
+    name: 'list_releases',
+    source: 'core',
+    parameters: ListReleases,
+    shapes: ['count', 'rows'],
+    fields: fields('title stage env updated_at'),
+  },
+];
+const slot = Type.String({ minLength: 1 }),
+  no = Type.Integer({ minimum: 1 }),
+  ticket = Type.Optional(Type.String({ maxLength: 120 })),
+  uuid = Type.String({ format: 'uuid' }),
+  note = Type.String({ maxLength: 80 }),
+  at = Type.String({ format: 'date-time' });
+export const LayoutAction = Type.Object({
+  slot,
+  version_no: no,
+  element: Type.String({ maxLength: 40 }),
+  item_ref: Type.Optional(Type.String()),
+  ticket,
+});
+export type LayoutAction = Static<typeof LayoutAction>;
+export const LayoutViewQuery = Type.Object({ ticket });
+export const LayoutCatalogQuery = Type.Object({ slot });
+export const LayoutVersionsQuery = Type.Object({
+  cursor: Type.Optional(Type.String({ pattern: '^[0-9]{1,9}$' })),
+});
+export const LayoutCatalog = Type.Object({
+  parts: Type.Array(Type.Enum(Object.keys(LAYOUT_PARTS))),
+  queries: Type.Array(
+    Type.Object({
+      name: Type.String(),
+      source: Type.String(),
+      title: Type.Optional(Type.String()),
+      ref: Type.Optional(Type.String()),
+      parameters: Type.Record(Type.String(), Type.Unknown()),
+      shapes: Type.Array(Type.String()),
+      fields: Type.Record(Type.String(), Type.String()),
+    }),
+  ),
+  tools: Type.Array(Type.String()),
+  /** project names this person can filter by (editor offers them instead of free text) */
+  projects: Type.Array(Type.String()),
+});
+export type LayoutCatalog = Static<typeof LayoutCatalog>;
+export const LayoutView = Type.Object({
+  layout: Nullable(Type.Object({ version_no: no, saved_by: Type.String(), saved_at: at })),
+  can_edit: Type.Boolean(),
+  resolved_at: at,
+  spec: Nullable(UiSpec),
+});
+export type LayoutView = Static<typeof LayoutView>;
+export const LayoutSource = Type.Object({
+  layout: Nullable(Type.Object({ version_no: no, spec: UiSpec })),
+});
+export type LayoutSource = Static<typeof LayoutSource>;
+export const LayoutSave = Type.Object({
+  spec: Type.Unknown(),
+  note: Type.Optional(note),
+  base_version_no: Nullable(no),
+  draft_id: Type.Optional(uuid),
+});
+export type LayoutSave = Static<typeof LayoutSave>;
+export const LayoutSaved = Type.Object({ version_no: no });
+export const LayoutVersion = Type.Object({
+  version_no: no,
+  note,
+  origin: Type.Enum(['editor', 'ai_draft', 'revert']),
+  reverted_from: Nullable(no),
+  created_by: Type.String(),
+  created_at: at,
+  is_current: Type.Boolean(),
+});
+export type LayoutVersion = Static<typeof LayoutVersion>;
+export const LayoutVersions = Page(LayoutVersion);
+export type LayoutVersions = Static<typeof LayoutVersions>;
+export const LayoutRevert = Type.Object({ version_no: no, base_version_no: no });
+export const LayoutPreview = Type.Object({
+  spec: Type.Unknown(),
+  as_user: Type.Optional(uuid),
+  ticket,
+});
+export type LayoutPreview = Static<typeof LayoutPreview>;
+export const LayoutDraft = Type.Object({ slot, spec: UiSpec, note, base_version_no: Nullable(no) });
+export type LayoutDraft = Static<typeof LayoutDraft>;
+export {
+  checkLayout,
+  LAYOUT_CHILDREN,
+  UI_TONES,
+  type LayoutProps,
+  type LayoutBinding,
+  type UiAction,
+  type LayoutProblem,
+} from '@cloudcraft/ui-spec';

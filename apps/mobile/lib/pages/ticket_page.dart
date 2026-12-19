@@ -1,3 +1,5 @@
+import 'layout_page.dart';
+
 // One ticket (定稿图 `移动端` screen 2, `移动端-审核与排队` screens 1–2, `移动端-代码与审核` screen 3,
 // `移动端-证据报错发布` screens 1–3): its header, the tabs (对话, 证据, 日志 and 发布 here, 改动 opens the change page),
 // and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead; 发布 has what the caller may do with the
@@ -210,6 +212,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                             if (_tab == 4)
                               ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
+                              TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
                               for (final x in flow)
                                 switch (x) {
                                   FlowDivider() => _Divider(x.text),

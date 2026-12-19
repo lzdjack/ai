@@ -57,6 +57,13 @@ import {
   platformOf,
   type PasswordCalls,
   TicketList,
+  LayoutBoard,
+  LayoutSlot,
+  LayoutHistory,
+  LayoutEditor,
+  useLayouts,
+  useLayoutView,
+  BoardRow,
   TicketRail,
   TicketView,
   WorkflowEditor,
@@ -82,6 +89,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   aiCalls,
+  layoutCalls,
   api,
   call,
   deliveryCalls,
@@ -825,6 +833,33 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setTab(at);
     setDock('chat');
   };
+  const lyCalls = useMemo(() => layoutCalls(ws), [ws]);
+  const [aiText, setAiText] = useState<string>();
+  const [aiKey, setAiKey] = useState(0);
+  const { page, host: layoutHost } = useLayouts({
+    me: me.id,
+    calls: lyCalls,
+    ai: aiApi,
+    tickets: items,
+    goAi: (id, text) => {
+      setAiText(text);
+      setAiKey((k) => k + 1);
+      setAiOpen(id);
+      setDock('ai');
+    },
+    goTicket: (id) => openTicket(id, 'chat'),
+    goLink: (href) => {
+      if (href.startsWith('/tickets')) setDock('chat');
+      else if (href.startsWith('/releases')) setDock('release');
+      else if (href.startsWith('/settings')) setDock('settings');
+    },
+  });
+  const board = useLayoutView(
+    lyCalls,
+    'board',
+    undefined,
+    (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
+  );
   const shell = {
     me,
     sealed,
@@ -846,9 +881,13 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     releaseBadge: releaseWaiting || undefined,
     active: slots.page ? null : dock,
     onDock: (d: DockKind) => {
-      setWorkflowOf(null);
-      slots.closePage();
-      setDock(d);
+      layoutHost.leave(() => {
+        layoutHost.open(null);
+        setAiText(undefined);
+        setWorkflowOf(null);
+        slots.closePage();
+        setDock(d);
+      });
     },
   };
 
@@ -973,11 +1012,26 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     );
   }
 
-  if (dock === 'ai')
+  if (page?.page === 'edit')
+    return (
+      <Shell {...shell}>
+        <LayoutEditor host={layoutHost} {...page} />
+      </Shell>
+    );
+  if (page?.page === 'history')
+    return (
+      <Shell {...shell}>
+        <LayoutHistory host={layoutHost} {...page} />
+      </Shell>
+    );
+  if (dock === 'ai' && !page)
     return (
       <Shell {...shell}>
         <AiColleaguePage
-          key={ws}
+          key={ws + aiKey}
+          initialText={aiText}
+          onDraft={(slot, draft) => layoutHost.open({ page: 'edit', slot, draft })}
+          team={<LayoutSlot host={layoutHost} slot="ai_side" />}
           calls={aiApi}
           thisComputer={thisComputer}
           live={live}
@@ -1069,11 +1123,25 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         total={total}
         scope={scope}
         onScope={setScope}
-        selected={selected ?? ''}
-        onSelect={setSelected}
+        selected={page ? '' : (selected ?? '')}
+        board={
+          <BoardRow
+            host={layoutHost}
+            active={!!page}
+            state={board}
+            help={items.filter((x) => x.status === 'needs_help').length}
+          />
+        }
+        onSelect={(id) => {
+          layoutHost.open(null);
+          setDock('chat');
+          setSelected(id);
+        }}
         onNew={() => setDialog('new')}
       />
-      {vm ? (
+      {page?.page === 'board' ? (
+        <LayoutBoard host={layoutHost} state={board} />
+      ) : vm ? (
         <>
           <TicketView
             ticket={
@@ -1113,7 +1181,19 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           ) : reviewTabs.panel ? null : (
             <TicketRail
               rail={vm.rail}
-              cards={slots.ticket?.rail}
+              cards={
+                <>
+                  {slots.ticket?.rail}
+                  {detail && (
+                    <LayoutSlot
+                      key={detail.id}
+                      slot="ticket_side"
+                      ticket={detail.no}
+                      host={layoutHost}
+                    />
+                  )}
+                </>
+              }
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}

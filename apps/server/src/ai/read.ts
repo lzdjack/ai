@@ -1,3 +1,5 @@
+import { tr as label } from '../service/i18n.ts';
+import type { LayoutDraftCard } from '@cloudcraft/core-protocol';
 // 以用户身份读 AI 会话的记录（docs/06 §16.9）：接口和实时推送用。走 pi-durable 的同一个存储适配包，只是事务是
 // 只读的、以这个用户的身份进空间，所以别人的会话在这里根本读不到（RLS 按写入单位的主人判断）。
 //
@@ -234,6 +236,7 @@ const pick = <K extends keyof ToolCards>(c: ToolCards | undefined, keys: K[]) =>
   >;
 
 export interface ToolCards {
+  layout_draft?: LayoutDraftCard;
   suggestion?: AiSuggestion;
   explanation?: AiExplanation;
   change?: AiFileChange;
@@ -395,16 +398,24 @@ export async function transcript(
         if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
         continue;
       }
+      const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
       items.push({
         ...base,
         kind: 'tool',
-        text: '',
-        tool: { name: tr.toolName ?? '', failed: tr.isError === true },
+        text: stale ? label('ly.draft_stale') : '',
+        tool: { name: tr.toolName ?? '', failed: stale || tr.isError === true },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
-        ...pick(tr.details, ['change', 'command', 'question', 'step', 'task_session_id']),
+        ...pick(tr.details, [
+          'change',
+          'command',
+          'question',
+          'layout_draft',
+          'step',
+          'task_session_id',
+        ]),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {
       const d = e.data as unknown as AiTurnEnd;

@@ -54,3 +54,27 @@ export function describeParts(occasion: UiOccasion): string {
     'Example: {"root":"c","elements":{"c":{"type":"card","props":{"title":"Morning"},"children":["s","t"]},"s":{"type":"stats","props":{"items":[{"label":"New","value":3,"source":"<call id>"},{"label":"To review","value":1,"tone":"blue","source":"<call id>"}]}},"t":{"type":"text","props":{"text":"M-12 waits for your review first."}}}}',
   ].join('\n');
 }
+
+import { LAYOUT_CHILDREN, type LayoutOptions } from './layout.ts';
+import { LAYOUT_LIMITS, LAYOUT_PARTS } from './spec.ts';
+export function describeLayout(catalog: LayoutOptions['catalog']) {
+  return [
+    'JSON: {root:"page-id",elements:{id:{type,props,children?:[id]}}}. Root page contains one tabs alone or cards/groups/cols. No shared children. Put link last and at most one stats per card. Only site paths. Use $ticket.ref or $ticket.project only in ticket_side, $item.id and $item.ref only in row actions. Bind stats to count, list to rows, table to rows or groups. Never give literal counts or rows.',
+    JSON.stringify(LAYOUT_LIMITS),
+    ...Object.entries(LAYOUT_PARTS).map(
+      ([k, v]) =>
+        k + ' ' + shape(v as Schema) + ' children: ' + (LAYOUT_CHILDREN[k]?.join('|') ?? 'none'),
+    ),
+    ...catalog.queries.map(
+      (q) =>
+        q.name +
+        ' ' +
+        q.shapes.join('|') +
+        ' args ' +
+        shape(q.parameters as Schema) +
+        ' fields ' +
+        Object.keys(q.fields).join(','),
+    ),
+    'Button tools: ' + catalog.tools.join(','),
+  ].join('\n');
+}

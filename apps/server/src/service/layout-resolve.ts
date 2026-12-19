@@ -1,0 +1,157 @@
+// 每份 view 一个只读快照。保存点隔离 SQL 错误，失败也参与去重。
+import { LAYOUT_QUERIES, type UiSpec } from '@cloudcraft/core-protocol';
+import { type LayoutBinding, type LayoutProps } from '@cloudcraft/ui-spec';
+import { Value } from 'typebox/value';
+import type { Tx } from '../db/client.ts';
+import { timed } from '../repo/layout-repo.ts';
+import { LOOKUPS, type LookupCtx, type LookupData } from './assistant-tools.ts';
+import { ApiFailure, pgCode } from './errors.ts';
+import { tr, hasText } from './i18n.ts';
+
+import { pluginData } from './layout-plugins.ts';
+export interface LayoutContext extends LookupCtx {
+  intersectWith?: string;
+  timeoutMs?: number;
+  viewTimeoutMs?: number;
+  maxTickets?: number;
+}
+type Row = Record<string, unknown>;
+type Context = { seq: number | null; project: string };
+function display(row: Row, field: string) {
+  const v = row[field];
+  if (v == null) return '';
+  if (field === 'updated_at') {
+    const hours = Math.floor((Date.now() - Date.parse(String(v))) / 3600000);
+    return hours < 1
+      ? tr('ly.recent')
+      : hours < 24
+        ? tr('ly.hours', { count: hours })
+        : tr('ly.days', { count: Math.floor(hours / 24) });
+  }
+  const key = 'ly.' + field + '.' + String(v);
+  if (hasText(key)) return tr(key);
+  return String(v);
+}
+function rowsOf(d: LookupData): Row[] {
+  return (
+    d.tickets ??
+    d.groups ??
+    d.releases?.map((x) => ({
+      ...x,
+      ref: 'ticket:' + String(x.ticket),
+      env: x.environment,
+      updated_at: x.at,
+    })) ??
+    []
+  );
+}
+export async function resolveLayout(
+  tx: Tx,
+  c: LayoutContext,
+  source: UiSpec,
+  ticket?: Context,
+  within?: string[],
+) {
+  const deadline = performance.now() + (c.viewTimeoutMs ?? 5000);
+  const spec = structuredClone(source);
+  const cache = new Map<string, LookupData | null>();
+  async function read(b: LayoutBinding) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) throw new Error('timeout');
+    const ms = Math.min(c.timeoutMs ?? 3000, remaining);
+    const args = Object.fromEntries(
+      Object.entries(b.args)
+        .sort(([a], [z]) => a.localeCompare(z))
+        .map(([k, v]) => [
+          k,
+          v === '$ticket.ref'
+            ? ticket && 'M-' + ticket.seq
+            : v === '$ticket.project'
+              ? ticket?.project
+              : v,
+        ]),
+    );
+    const key = JSON.stringify([b.query, args]);
+    if (!cache.has(key)) {
+      try {
+        const q = LAYOUT_QUERIES.find((x) => x.name === b.query);
+        if (!q) {
+          const result = await timed(tx, ms, (sub) =>
+            pluginData(sub, c, b.query, args, Math.min(deadline, performance.now() + ms)),
+          );
+          cache.set(key, result);
+          return result;
+        }
+        const lookup = LOOKUPS.find((x) => x.name === b.query);
+        if (!lookup?.data || !Value.Check(q.parameters, args))
+          throw new ApiFailure(422, 'layout.check_failed');
+        const data = lookup.data;
+        const result = await timed(tx, ms, (sub) => data(c, args as never, { tx: sub, within }));
+        cache.set(key, result);
+      } catch (e) {
+        console.warn('layout', {
+          query: b.query,
+          code: e instanceof ApiFailure ? e.code : (pgCode(e) ?? 'failed'),
+        });
+        cache.set(key, null);
+      }
+    }
+    const result = cache.get(key);
+    if (!result) throw new Error('failed');
+    return result;
+  }
+  for (const card of Object.values(spec.elements)) {
+    if (card.type !== 'card') continue;
+    let empty = false,
+      failed = false;
+    for (const id of card.children ?? []) {
+      const el = spec.elements[id];
+      if (!el) continue;
+      const p = el.props;
+      if (!['stats', 'list', 'table'].includes(el.type)) continue;
+      el.props = {};
+      try {
+        if (el.type === 'stats') {
+          const items = [];
+          for (const { label, tone, bind } of (p as LayoutProps<'stats'>).items) {
+            const value = (await read(bind)).total;
+            if (typeof value !== 'number') throw new Error('count');
+            items.push({ label, tone, value });
+          }
+          el.props = { items };
+        } else if (el.type === 'list') {
+          const l = p as LayoutProps<'list'>;
+          const rows = rowsOf(await read(l.bind)).slice(0, l.limit);
+          empty ||= !rows.length;
+          el.props = {
+            title: l.title,
+            button: l.button,
+            items: rows.map((r) => ({
+              ref: r.ref,
+              title: l.title_fields
+                .map((k) => display(r, k))
+                .filter(Boolean)
+                .join(' '),
+              sub: l.sub_fields
+                .map((k) => display(r, k))
+                .filter(Boolean)
+                .join(' · '),
+            })),
+          };
+        } else {
+          const t = p as LayoutProps<'table'>;
+          const rows = rowsOf(await read(t.bind)).slice(0, t.limit);
+          empty ||= !rows.length;
+          el.props = {
+            columns: t.columns.map((x) => x.label),
+            rows: rows.map((r) => t.columns.map((x) => display(r, x.field))),
+          };
+        }
+      } catch {
+        failed = true;
+      }
+    }
+    card.props.state = failed ? 'failed' : empty ? 'empty' : 'ok';
+  }
+  return spec;
+}

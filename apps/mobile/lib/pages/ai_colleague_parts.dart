@@ -15,6 +15,8 @@ import '../core/tickets.dart' show shortTime;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
+import '../ui_spec/ui_layout.dart';
+import '../ui/widgets.dart' show CcGlass;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
@@ -1035,7 +1037,70 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         continue;
       }
       flush();
-      if (x.kind == AiItemKind.brief && x.brief != null) {
+      final draft = x.layoutDraft;
+      if (x.tool?.name == 'save_layout' && x.text.isNotEmpty) {
+        body.add(Text(x.text, style: TextStyle(color: c.inkOrange)));
+      } else if (draft != null) {
+        body.add(
+          CcGlass(
+            padding: const EdgeInsets.all(14),
+            child: draft.view.spec == null
+                ? Text(l.errorLayoutDraftNotFound)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      Text(l.lyDraft, style: TextStyle(color: c.orange, fontSize: 12)),
+                      Text(
+                        draft.note,
+                        style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
+                      ),
+                      UiLayout(view: draft.view),
+                      Text(l.lyDraftSource, style: small),
+                      if (!draft.canSave) Text(l.errorLayoutForbidden, style: small),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CupertinoButton(
+                              onPressed: !draft.canSave
+                                  ? null
+                                  : () => showCupertinoDialog<void>(
+                                      context: context,
+                                      builder: (context) => CupertinoAlertDialog(
+                                        content: Text(l.lyDraftHint),
+                                        actions: [
+                                          CupertinoDialogAction(
+                                            onPressed: () => Navigator.pop(context),
+                                            child: Text(l.lyBack),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                              child: Text(l.lyDraftPc),
+                            ),
+                          ),
+                          Expanded(
+                            child: CupertinoButton.filled(
+                              onPressed: !draft.canSave || running
+                                  ? null
+                                  : () => unawaited(
+                                      _run(
+                                        () => _n.send(
+                                          l.lySave,
+                                          refs: [AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId)],
+                                        ),
+                                      ),
+                                    ),
+                              child: Text(l.lySave),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      } else if (x.kind == AiItemKind.brief && x.brief != null) {
         body.add(AicTaskBrief(x.brief!));
       } else if (t != null && x.question != null) {
         final answered = items.skip(i + 1).any((y) => y.kind == AiItemKind.user);

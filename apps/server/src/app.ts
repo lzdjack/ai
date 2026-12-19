@@ -29,6 +29,8 @@ import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { teamAgentRoutes } from './routes/team-agent-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
+import { layoutRoutes } from './routes/layout-routes.ts';
+import { localVault } from './service/vault.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
 import { hostRoutes } from './routes/host-routes.ts';
@@ -77,6 +79,7 @@ export function buildApp(o: {
   /** the Git proxy's mirrors and push limit (06 §16.13; main: CC_DATA_DIR, CC_GIT_PUSH_LIMIT_MB) */
   gitProxy?: GitProxySettings;
   /** recycle and log retention (main: CC_RECYCLE_KEEP_DAYS, CC_OPLOG_KEEP_DAYS) */
+  layouts?: { viewTimeoutMs?: number; timeoutMs: number; maxTickets: number };
   oplog?: OplogSettings;
   /** alert thresholds of the health numbers (main: CC_OPS_*) */
   ops?: OpsSettings;
@@ -188,13 +191,21 @@ export function buildApp(o: {
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources);
+  const layoutDeps = {
+    db: o.db,
+    vault: localVault(o.db, o.sources, o.plugins),
+    plugins: o.plugins,
+    evidenceDir,
+    ...o.layouts,
+  };
+  layoutRoutes(app, o.accounts, layoutDeps);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
 
-  aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines);
+  aiRoutes(app, o.db, o.accounts, aiWaker(o.db), o.routines, layoutDeps);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {

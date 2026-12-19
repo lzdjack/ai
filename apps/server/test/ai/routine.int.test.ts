@@ -1,3 +1,7 @@
+import { save } from '../../src/service/layout-service.ts';
+import { purgeLayoutDrafts } from '../../src/repo/layout-repo.ts';
+import { layoutTools } from '../../src/ai/layout-tools.ts';
+import type { AiRef } from '@cloudcraft/core-protocol';
 // AI 同事的定时（docs/06 §16.2 D13，AC7a）：在主对话里确认一张卡建定时（每次都要本人点，不给「以后都允许」）；
 // 到点 cc-sys 往定时自己的会话写一条输入，只能用建的时候冻结的工具；跑完通知本人，连续没人看自动暂停；
 // 主人不在空间了就停；别人看不到。结果卡（AC7b，§16.19）：AI 用 post_result 交卡，后端按清单校验、去掉主人看不到的
@@ -80,7 +84,11 @@ beforeAll(async () => {
     name: 'worker',
     notifications: notes,
     // 卡上的按钮能调的：AI 同事的工具
-    tools: [...work, ...routineTools(deps, () => work.map((x) => x.name))],
+    tools: [
+      ...work,
+      ...layoutTools(deps, 2000),
+      ...routineTools(deps, () => work.map((x) => x.name)),
+    ],
     reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -501,4 +509,158 @@ describe('AI 同事的定时', () => {
         ),
       ).rejects.toMatchObject({ code: 'ai.ref_not_found' });
   });
+});
+
+it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存一版并带 Skill 版本', async () => {
+  const s = await seedSpace(db, 'layout-confirm');
+  const who = { workspaceId: s.workspaceId, userId: s.userId };
+  const layouts = {
+    db,
+    vault: localVault(db, testSources(), undefined),
+    plugins: undefined,
+    evidenceDir: os.tmpdir(),
+  };
+  await ensureMain(db, who);
+  const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
+  const detail = () => readAiSession(db, who, main.id, {}, layouts);
+  const bind = { query: 'find_tickets', args: {} };
+  const spec = {
+    root: 'p',
+    elements: {
+      p: { type: 'page', props: {}, children: ['c'] },
+      c: { type: 'card', props: {}, children: ['s'] },
+      s: {
+        type: 'stats',
+        props: {
+          items: [
+            { label: '全部', bind },
+            { label: '总数', bind },
+          ],
+        },
+      },
+    },
+  };
+  const draft = (source: object) => [
+    { name: 'draft_layout', args: { slot: 'board', note: '待办', spec: source } },
+  ];
+  const send = (text: string, refs: AiRef[] = []) =>
+    aiCommand(
+      db,
+      who,
+      {
+        type: 'send',
+        mode: 'auto',
+        session_id: main.id,
+        text,
+        refs,
+        client_msg_id: crypto.randomUUID(),
+      } as AiCommand,
+      waker,
+      layouts,
+    );
+  await send(JSON.stringify({ calls: [draft({}), draft(spec)], say: 'Ready' }));
+  const card = await until('draft', async () => {
+    const d = await detail();
+    return !d.turn && d.items.find((x) => x.layout_draft)?.layout_draft;
+  });
+  expect(card.can_save).toBe(true);
+  expect(card.view.spec?.elements.s?.props.items).toMatchObject([{ value: 0 }, { value: 0 }]);
+  const versions = async () =>
+    (
+      await su.query(
+        'select version_no,skill_version_no,origin from ui_layout_versions where workspace_id=$1',
+        [s.workspaceId],
+      )
+    ).rows;
+  for (let i = 0; i < 3; i++) {
+    await send('保存', [{ kind: 'card_action', draft_id: card.draft_id }]);
+    const confirm = await until('confirm', async () => {
+      const d = await detail();
+      return d.turn?.state === 'waiting' && d.approvals[0];
+    });
+    expect(confirm.tool_name).toBe('save_layout');
+    expect(confirm.can_remember).toBe(false);
+    expect(Date.parse(confirm.expires_at) - Date.parse(confirm.created_at)).toBeCloseTo(900000, -3);
+    if (i < 2) expect(await versions()).toEqual([]);
+    if (!i) {
+      await su.query('delete from role_bindings where workspace_id=$1 and user_id=$2', [
+        s.workspaceId,
+        s.userId,
+      ]);
+      await su.query(
+        "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:tickets:view')",
+        [s.workspaceId, s.userId],
+      );
+      expect((await detail()).items.find((x) => x.layout_draft)?.layout_draft?.can_save).toBe(
+        false,
+      );
+    }
+    await decideAiCard(db, who, confirm.id, { decision: 'approved' }, 'pc', waker);
+    await until('finished', async () => !(await detail()).turn);
+    if (!i) {
+      expect(await versions()).toEqual([]);
+      await su.query(
+        "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:layouts:manage')",
+        [s.workspaceId, s.userId],
+      );
+      continue;
+    }
+    expect(await versions()).toEqual([{ version_no: 1, skill_version_no: 1, origin: 'ai_draft' }]);
+  }
+
+  const team = (
+    await su.query(
+      `insert into skills(workspace_id,skill_key,name,kind,description,load_mode,provenance,trust_tier,status)
+    select workspace_id,'team-layout','团队版',kind,description,load_mode,'manual','T1','active' from skills where workspace_id=$1 and kind='layout' returning id`,
+      [s.workspaceId],
+    )
+  ).rows[0].id;
+  await su.query(
+    `insert into skill_versions(workspace_id,skill_id,version_no,body,summary,token_estimate)
+    values ($1,$2,2,'先列团队本周的待办','团队版',10)`,
+    [s.workspaceId, team],
+  );
+  const beforeTeam = asked.length;
+  await send(JSON.stringify({ calls: [draft(spec)], say: 'Another' }));
+  const newer = await until('new draft', async () => {
+    const d = await detail();
+    return (
+      !d.turn &&
+      d.items.findLast((x) => x.layout_draft && x.layout_draft.draft_id !== card.draft_id)
+        ?.layout_draft
+    );
+  });
+  expect(
+    asked
+      .slice(beforeTeam)
+      .find((x) => x.text.includes('Another'))
+      ?.messages.join(' '),
+  ).toContain('先列团队本周的待办');
+  expect(
+    (
+      await su.query('select skill_id,skill_version_no from ui_layout_drafts where id=$1', [
+        newer.draft_id,
+      ])
+    ).rows,
+  ).toEqual([{ skill_id: team, skill_version_no: 2 }]);
+  await send('保存', [{ kind: 'card_action', draft_id: newer.draft_id }]);
+  const waiting = await until('confirm again', async () => {
+    const d = await detail();
+    return d.turn?.state === 'waiting' && d.approvals[0];
+  });
+  await save({ ...layouts, ws: s.workspaceId, userId: s.userId }, 'board', {
+    spec,
+    base_version_no: 1,
+  });
+  await decideAiCard(db, who, waiting.id, { decision: 'approved' }, 'pc', waker);
+  await until('conflict', async () => !(await detail()).turn);
+  expect((await detail()).items.findLast((x) => x.tool?.name === 'save_layout')?.text).toBe(
+    '这期间别人存了新版本，先在编辑页看看',
+  );
+  expect(await versions()).toHaveLength(2);
+  await su.query("update ui_layout_drafts set created_at=now()-interval '31 days' where id=$1", [
+    card.draft_id,
+  ]);
+  await purgeLayoutDrafts(db, 30);
+  expect((await detail()).items.find((x) => x.layout_draft)?.layout_draft?.view.spec).toBeNull();
 });

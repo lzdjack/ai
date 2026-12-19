@@ -14,6 +14,7 @@ export const SOFT_DELETABLE = [
   'triggers',
   'workflow_templates',
   'skills',
+  'ui_layouts',
   'module_configs',
 ] as const;
 

@@ -1,6 +1,7 @@
 // AI 同事的接口（docs/06 §16.9）：会话列表、会话记录、上行命令和回执，以及 WebSocket 上的会话事件、逐字增量、快照。
 // 会话事件的 seq 是写入单位的提交序号（commit_seq）：同一个会话里只增不减，但不连续（别的对话、文档也占号），
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
+import { LayoutAction, LayoutView } from './api-layouts.ts';
 import { UiSpec } from '@cloudcraft/ui-spec';
 
 /** 结果卡的界面 JSON（§16.19）：从这里导出，接口描述和手机端客户端里才有名字 */
@@ -113,6 +114,8 @@ export const AiRef = Type.Object({
    * 服务端从存着的卡里取（tool、args），请求里带的不算
    */
   result_id: Type.Optional(uuid),
+  layout: Type.Optional(LayoutAction),
+  draft_id: Type.Optional(uuid),
   block: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
   item: Type.Optional(Type.Integer({ minimum: 0, maximum: 7 })),
   tool: Type.Optional(Type.String({ maxLength: 80 })),
@@ -172,6 +175,14 @@ export const AiItemKind = Type.Enum([
 export type AiItemKind = Static<typeof AiItemKind>;
 
 /** 会话记录里的一条，按显示需要整理过；模型看的原文不外露 */
+export const LayoutDraftCard = Type.Object({
+  draft_id: uuid,
+  slot: Type.String(),
+  note: Type.String(),
+  view: LayoutView,
+  can_save: Type.Boolean(),
+});
+export type LayoutDraftCard = Static<typeof LayoutDraftCard>;
 export const AiItem = Type.Object({
   /** 条目编号；重答、分叉、换版本都指着用户那一条 */
   id: Type.Integer(),
@@ -189,6 +200,7 @@ export const AiItem = Type.Object({
   /** tool：哪个工具、结果是否出错 */
   tool: Type.Optional(Type.Object({ name: Type.String(), failed: Type.Boolean() })),
   /** tool：它交出来给人看的卡 */
+  layout_draft: Type.Optional(LayoutDraftCard),
   suggestion: Type.Optional(AiSuggestion),
   explanation: Type.Optional(AiExplanation),
   /** brief：任务单 */

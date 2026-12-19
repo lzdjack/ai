@@ -13,6 +13,7 @@ const DOT: Record<string, string> = {
 };
 
 export function TicketList(p: {
+  board?: React.ReactNode;
   groups: TicketGroupVM[];
   total: number;
   scope: 'mine' | 'all';
@@ -47,6 +48,7 @@ export function TicketList(p: {
           ]}
         />
       </div>
+      {p.board}
       <ScrollArea className="grow">
         {p.groups
           .filter((g) => g.items.length)

@@ -5,7 +5,7 @@
 import { Type, type Static } from 'typebox';
 
 /** card：AI 交给人看的卡怎么做（定时结果、早报；06 §16.19），不进修单轮次 */
-export const SKILL_KINDS = ['coding', 'verify', 'card'] as const;
+export const SKILL_KINDS = ['coding', 'verify', 'card', 'layout'] as const;
 export const SKILL_LOAD_MODES = ['always_on', 'on_demand'] as const;
 export const SKILL_PROVENANCES = ['official', 'manual', 'ai_draft', 'imported'] as const;
 /** T0 official, T1 reviewed by a person, T2 imported and not reviewed: loaded on demand only */

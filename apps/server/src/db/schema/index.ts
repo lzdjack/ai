@@ -14,3 +14,4 @@ export * from './ai.ts';
 export * from './ai-colleague.ts';
 export * from './triage.ts';
 export * from './modules.ts';
+export * from './layouts.ts';

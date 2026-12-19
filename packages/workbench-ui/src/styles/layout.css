@@ -1,0 +1,135 @@
+.ly-head {
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.ly-body {
+  padding: 16px 22px;
+}
+.ly-stack {
+  margin: 4px;
+  padding: 14px;
+}
+.ly-item {
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 8px 6px;
+  text-align: left;
+}
+.ly-parts {
+  width: 232px;
+  flex: none;
+}
+.ly-props {
+  width: 320px;
+  flex: none;
+}
+.ly-field {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+.ly-field input,
+.ly-field select {
+  width: 100%;
+  min-width: 0;
+}
+.ly-wrap {
+  flex-wrap: wrap;
+}
+
+.ly-board-icon {
+  width: var(--ctl-lg);
+  height: var(--ctl-lg);
+  background: linear-gradient(160deg, var(--teal), var(--blue) 55%, var(--btn-pri-bg));
+}
+.ly-ok {
+  display: inline-flex;
+  border-radius: var(--r-full);
+  padding: 2px;
+  background: var(--btn-ok-bg);
+}
+.ly-delete {
+  color: var(--ink-red);
+  margin: 4px;
+}
+.ly-nowrap {
+  white-space: nowrap;
+  min-width: 0;
+}
+.ly-ver {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1.5px solid transparent;
+}
+.ly-ver + .ly-ver {
+  margin-top: 2px;
+}
+.ly-ver.is-on {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+}
+.ly-compare {
+  border: 1.5px solid color-mix(in srgb, var(--blue) 45%, transparent);
+}
+.ly-rule {
+  border-top: 1px solid var(--hair);
+  padding-top: 10px;
+}
+/* the board row is a real button: drop the browser's grey face, keep the list-row look */
+.ly-board-row {
+  width: 100%;
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.ly-board-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ly-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ly-cond {
+  padding: 0 4px 0 10px;
+  gap: 2px;
+}
+.ly-cond button {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ly-cond-x {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ly-cond-x:hover {
+  background: var(--active-tint);
+}
+.ly-warn {
+  padding: 10px 22px;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+}
+.ly-warn > span {
+  color: var(--text);
+}

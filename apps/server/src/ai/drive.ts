@@ -151,7 +151,16 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   };
 
   async function run(): Promise<void> {
+    const { background, layoutSkill } = backgroundHook(
+      s,
+      inTx,
+      sessionOf,
+      d.tools.some((t) => t.name === 'draft_layout')
+        ? { db: d.db, ws: lease.workspaceId }
+        : undefined,
+    );
     const toolDeps = {
+      layoutSkill,
       db: d.db,
       lease,
       settings: s,
@@ -168,7 +177,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         tools: tools.map((t) => toolRegistration(t, toolDeps)),
         hooks: [
           toolGate(tools, toolDeps),
-          backgroundHook(s, inTx, sessionOf),
+          background,
           sameCallBreaker(s.sameCallFailures, trip),
           blockBreaker(inTx, trip),
         ],

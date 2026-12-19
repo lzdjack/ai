@@ -45,7 +45,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
       _Filter.all => true,
       _Filter.coding => s.kind == SkillListItemKind.coding,
       _Filter.verify => s.kind == SkillListItemKind.verify,
-      _Filter.card => s.kind == SkillListItemKind.card,
+      _Filter.card => (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout),
     };
     final mine = list?.items.where((s) => !isBuiltin(s) && keep(s)).toList() ?? const [];
     final builtin = list?.items.where((s) => isBuiltin(s) && keep(s)).toList() ?? const [];
@@ -201,7 +201,7 @@ class _KindMark extends StatelessWidget {
     final c = context.cc;
     final (bg, icon) = switch (kind) {
       SkillListItemKind.verify => (c.green, CupertinoIcons.eye),
-      SkillListItemKind.card => (c.purple, CupertinoIcons.square_stack_3d_up),
+      SkillListItemKind.card || SkillListItemKind.layout => (c.purple, CupertinoIcons.square_stack_3d_up),
       _ => (c.blue, CupertinoIcons.chevron_left_slash_chevron_right),
     };
     return Container(
@@ -230,9 +230,10 @@ class _SkillRow extends StatelessWidget {
         : s.everywhere
         ? l.skUseEverywhere
         // 出卡的不按项目启用，发布了就能在建定时的时候点名；复制来的还没发布 (skills-page.tsx useText)
-        : s.kind == SkillListItemKind.card && s.status == SkillListItemStatus.draft
+        : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout) &&
+              s.status == SkillListItemStatus.draft
         ? l.skUseDraft(s.latest.versionNo)
-        : s.kind == SkillListItemKind.card
+        : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout)
         ? l.skUseCard(s.latest.versionNo)
         : using.isEmpty
         ? l.skUseNone
@@ -425,6 +426,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     _body.text = f?.body ?? d.latest.body;
     _kind = switch (f?.kind.json ?? d.kind.json) {
       'verify' => SaveSkillDraftRequestKind.verify,
+      'layout' => SaveSkillDraftRequestKind.layout,
       'card' => SaveSkillDraftRequestKind.card,
       _ => SaveSkillDraftRequestKind.coding,
     };

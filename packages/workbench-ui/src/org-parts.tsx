@@ -65,6 +65,7 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
       'core:tickets:complete',
       'core:releases:run',
       'core:projects:view_all',
+      'core:layouts:manage',
     ],
   },
   {
@@ -81,6 +82,7 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
           'core:tickets:complete',
           'core:releases:run',
           'core:projects:view_all',
+          'core:layouts:manage',
         ].includes(k),
     ),
   },

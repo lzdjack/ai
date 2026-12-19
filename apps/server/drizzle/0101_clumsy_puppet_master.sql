@@ -1,0 +1,2 @@
+ALTER TABLE "ui_layouts" DROP CONSTRAINT "ui_layouts_slot_check";--> statement-breakpoint
+ALTER TABLE "ui_layouts" ADD CONSTRAINT "ui_layouts_slot_check" CHECK (slot in ('board','ticket_side','ai_side') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$');
