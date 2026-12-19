@@ -16,6 +16,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import '../ui_spec/ui_layout.dart';
+import 'layout_diff.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'ticket_page.dart';
 
@@ -35,6 +36,9 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
   String? error;
   String? scope;
   Future<LayoutView>? pending;
+
+  /// whether the last answer let this person edit, for the 「…」 menu
+  bool canEdit = false;
   static const pref = 'ticket_side.folded';
   void load(String ws) {
     pending = ref.read(apiProvider).layouts.getWorkspacesLayoutsBySlotView(ws: ws, slot: slot, ticket: widget.ticket);
@@ -54,6 +58,23 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
           )
           .then((_) => reload()),
     );
+  }
+
+  Future<void> menu() async {
+    final l = L.of(context);
+    final pick = await showCupertinoModalPopup<int>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(0), child: Text(l.lyRefresh)),
+          if (canEdit)
+            CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(1), child: Text(l.lyHistory)),
+        ],
+        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(), child: Text(l.mkCancel)),
+      ),
+    );
+    if (pick == 0) reload();
+    if (pick == 1) history();
   }
 
   void switchTab(CcTab tab) {
@@ -126,6 +147,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
           return CupertinoButton(onPressed: reload, child: Text(f.offline ? l.lyOffline : l.lyRetry));
         }
         final v = snapshot.requireData, layout = v.layout;
+        canEdit = v.canEdit;
         if (layout == null && !v.canEdit) return const SizedBox.shrink();
         if (widget.ticket != null && layout == null) {
           return CupertinoButton(
@@ -165,29 +187,8 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            if (widget.ticket == null)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      layout == null
-                          ? l.lyEmptySlot
-                          : l.lySaved(
-                              DateFormat('MM-dd').format(layout.savedAt.toLocal()),
-                              layout.versionNo,
-                              layout.savedBy,
-                            ),
-                      style: TextStyle(color: c.text3, fontSize: 12),
-                    ),
-                  ),
-                  CupertinoButton(onPressed: reload, child: const Icon(CupertinoIcons.refresh, size: 18)),
-                  if (v.canEdit)
-                    CupertinoButton(
-                      onPressed: history,
-                      child: Text(l.lyHistory, style: const TextStyle(fontSize: 13)),
-                    ),
-                ],
-              ),
+            if (widget.ticket == null && layout != null)
+              Text(l.lySavedPhone(layout.versionNo), style: TextStyle(color: c.text3, fontSize: 12)),
             if (error != null) Text(error!, style: TextStyle(color: c.inkRed)),
             if (layout == null) ...[
               Icon(CupertinoIcons.square_stack_3d_up, color: c.inkBlue, size: 40),
@@ -270,9 +271,13 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
     return CcPushedPage(
       child: Column(
         children: [
-          CcNavBar(back: l.wbListTitle, title: name),
+          CcNavBar(
+            back: l.wbListTitle,
+            title: name,
+            trailing: CcNavButton(icon: CupertinoIcons.ellipsis, onTap: menu),
+          ),
           Expanded(
-            child: ListView(padding: const EdgeInsets.all(16), children: [content]),
+            child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [content]),
           ),
         ],
       ),
@@ -294,6 +299,7 @@ class _HistoryState extends ConsumerState<_History> {
   int? selected;
   String? cursor, error;
   LayoutView? preview;
+  TabDiff? diff;
   bool busy = false;
   String get ws => ref.read(authProvider).workspaceId!;
   LayoutsClient get api => ref.read(apiProvider).layouts;
@@ -327,12 +333,20 @@ class _HistoryState extends ConsumerState<_History> {
     if (after != null || !mounted) return;
     selected = null;
     preview = null;
+    diff = null;
     try {
       final a = await dio.get<Map>(logs, queryParameters: {'segment': 'deleted', 'entity_type': 'ui_layouts'});
       removed = (a.data?['items'] as List? ?? []).whereType<Map>().toList();
     } on DioException catch (e) {
       if (e.response?.statusCode != 403) rethrow;
     }
+  }
+
+  Future<void> pick(int n) async {
+    final old = await api.getWorkspacesLayoutsBySlotVersionsByNo(ws: ws, slot: widget.slot, no: n);
+    final now = await api.getWorkspacesLayoutsBySlotSource(ws: ws, slot: widget.slot);
+    if (!mounted || selected != n || old.layout == null || now.layout == null) return;
+    diff = compareTabs(old.layout!.spec.toJson(), now.layout!.spec.toJson());
   }
 
   Future<void> restore(String id) async {
@@ -365,32 +379,49 @@ class _HistoryState extends ConsumerState<_History> {
                   children: [
                     for (final v in items)
                       CupertinoButton(
-                        onPressed: () => setState(() {
-                          selected = v.isCurrent ? null : v.versionNo;
-                          preview = null;
-                        }),
+                        onPressed: () {
+                          setState(() {
+                            selected = v.isCurrent ? null : v.versionNo;
+                            preview = null;
+                            diff = null;
+                          });
+                          if (!v.isCurrent) unawaited(run(() => pick(v.versionNo)));
+                        },
                         child: Row(
                           children: [
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    [l.lyVersion(v.versionNo), if (v.isCurrent) l.lyCurrent].join(' · '),
-                                    style: TextStyle(color: c.text, fontSize: 15, fontWeight: FontWeight.w600),
+                                  Row(
+                                    spacing: 8,
+                                    children: [
+                                      Text(
+                                        l.lyVersion(v.versionNo),
+                                        style: TextStyle(color: c.text, fontSize: 15, fontWeight: FontWeight.w600),
+                                      ),
+                                      if (v.isCurrent) CcTag(l.lyCurrent, tone: CcTagTone.green),
+                                      const Spacer(),
+                                      Text(
+                                        '${v.createdBy} · ${DateFormat('MM-dd').format(v.createdAt.toLocal())}',
+                                        style: TextStyle(color: c.text3, fontSize: 12),
+                                      ),
+                                    ],
                                   ),
+                                  const SizedBox(height: 3),
                                   Text(
                                     [
-                                      v.createdBy,
-                                      DateFormat('MM-dd HH:mm').format(v.createdAt.toLocal()),
-                                      v.note,
+                                      if (v.revertedFrom != null) l.lyReverted(v.revertedFrom!) else v.note,
                                       if (v.origin == LayoutVersionOrigin.aiDraft) l.lyAiDraft,
                                     ].where((x) => x.isNotEmpty).join(' · '),
-                                    style: TextStyle(color: c.text3, fontSize: 12),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: c.text2, fontSize: 13),
                                   ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 12),
                             Icon(n == v.versionNo ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.circle),
                           ],
                         ),
@@ -404,38 +435,52 @@ class _HistoryState extends ConsumerState<_History> {
                     padding: const EdgeInsets.all(14),
                     child: Column(
                       spacing: 10,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(l.lyCompare(n)),
-                        Text(l.lyRevertHint(items.first.versionNo + 1)),
-                        if (preview != null) UiLayout(view: preview),
-                        CcPrimaryButton(
-                          secondary: true,
-                          label: l.lySelected(n),
-                          onPressed: () => run(() async {
-                            final old = await api.getWorkspacesLayoutsBySlotVersionsByNo(
-                              ws: ws,
-                              slot: widget.slot,
-                              no: n,
-                            );
-                            if (mounted) {
-                              preview = await api.postWorkspacesLayoutsBySlotPreview(
-                                ws: ws,
-                                slot: widget.slot,
-                                body: LayoutPreview(spec: old.layout!.spec.toJson(), ticket: widget.ticket),
-                              );
-                            }
-                          }),
+                        Text(
+                          l.lyCompare(n),
+                          style: TextStyle(color: c.text, fontSize: 16, fontWeight: FontWeight.w600),
                         ),
-                        CcPrimaryButton(
-                          label: l.lyRevert(n),
-                          onPressed: () => run(() async {
-                            await api.postWorkspacesLayoutsBySlotRevert(
-                              ws: ws,
-                              slot: widget.slot,
-                              body: LayoutRevert(versionNo: n, baseVersionNo: items.first.versionNo),
-                            );
-                            if (mounted) await load();
-                          }),
+                        if (diff != null) _DiffLines(diff: diff!),
+                        Text(l.lyRevertHint(items.first.versionNo + 1), style: TextStyle(color: c.text2, fontSize: 14)),
+                        if (preview != null) UiLayout(view: preview),
+                        Row(
+                          spacing: 10,
+                          children: [
+                            Expanded(
+                              child: CcPrimaryButton(
+                                secondary: true,
+                                label: l.lySeeOld,
+                                onPressed: () => run(() async {
+                                  final old = await api.getWorkspacesLayoutsBySlotVersionsByNo(
+                                    ws: ws,
+                                    slot: widget.slot,
+                                    no: n,
+                                  );
+                                  if (mounted) {
+                                    preview = await api.postWorkspacesLayoutsBySlotPreview(
+                                      ws: ws,
+                                      slot: widget.slot,
+                                      body: LayoutPreview(spec: old.layout!.spec.toJson(), ticket: widget.ticket),
+                                    );
+                                  }
+                                }),
+                              ),
+                            ),
+                            Expanded(
+                              child: CcPrimaryButton(
+                                label: l.lyRevert(n),
+                                onPressed: () => run(() async {
+                                  await api.postWorkspacesLayoutsBySlotRevert(
+                                    ws: ws,
+                                    slot: widget.slot,
+                                    body: LayoutRevert(versionNo: n, baseVersionNo: items.first.versionNo),
+                                  );
+                                  if (mounted) await load();
+                                }),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -460,6 +505,41 @@ class _HistoryState extends ConsumerState<_History> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 「少了 / 多了 / 改了 / 一样」 lines under 「第 N 版和现在比」.
+class _DiffLines extends StatelessWidget {
+  const _DiffLines({required this.diff});
+  final TabDiff diff;
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context), c = context.cc;
+    final style = TextStyle(color: c.text, fontSize: 14);
+    if (diff.isSame) return Text(l.lySame, style: style);
+    if (diff.untitled) return Text(l.lyChangedContent, style: style);
+    String names(List<String> xs) => xs.map(l.lyQuote).join(l.lySep) + l.lyTabWord;
+    final lines = [
+      (diff.missing, CcTagTone.red, l.lyDiffMissing, names(diff.missing)),
+      (diff.added, CcTagTone.green, l.lyDiffAdded, names(diff.added)),
+      (diff.changed, CcTagTone.orange, l.lyDiffChanged, names(diff.changed)),
+      (diff.same, CcTagTone.neutral, l.lyDiffSame, diff.same.join(l.lySep)),
+    ];
+    return Column(
+      spacing: 8,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (xs, tone, tag, text) in lines)
+          if (xs.isNotEmpty)
+            Row(
+              spacing: 10,
+              children: [
+                CcTag(tag, tone: tone),
+                Expanded(child: Text(text, style: style)),
+              ],
+            ),
+      ],
     );
   }
 }
