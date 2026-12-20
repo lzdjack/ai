@@ -81,6 +81,7 @@ const baseView = (over: Record<string, unknown> = {}) =>
   ({
     ticket_id: 't1',
     flow: null,
+    stages: { test: false, production: false },
     nodes: [],
     merge_requests: [],
     release_tasks: [],
@@ -132,6 +133,38 @@ it('单主干无测试无正式环境（flow 未起）：不画出测试/正式�
   expect(vm.trunk?.steps).toHaveLength(4);
   expect(vm.trunk?.startBtn).toEqual({ kind: 'start', label: 'rel.trunk.start_btn' });
   expect(vm.waitBanner).toBeNull();
+});
+
+it('单主干流程但项目登记了测试分支和测试环境（flow 未起）：按服务端给的阶段走 trunk 视图，不按环境猜', () => {
+  const vm = releaseVM(
+    baseView({
+      environments: [
+        {
+          id: 'e1',
+          env_code: 'test',
+          name: '测试环境',
+          tier: 'test_gate',
+          entry_url: 'https://t.example.test',
+          live_version: null,
+          previous_version: null,
+          rolled_back: null,
+        },
+      ],
+      config: { ...baseView().config!, test_branch: 'test' },
+    }),
+    {
+      ticket: baseTicket(),
+      me: 'u1',
+      accounts: [],
+      connectors: [{ id: 'c1', name: '内网代码库' }],
+      members: [],
+      tester: null,
+      t,
+    },
+  );
+  expect(vm.trunk?.steps).toHaveLength(4);
+  expect(vm.trunk?.startBtn).toEqual({ kind: 'start', label: 'rel.trunk.start_btn' });
+  expect(vm.rail.showProd).toBe(false);
 });
 
 it('单主干等发布执行器：展示 waitBanner 与橙色「等发布执行器」状态', () => {

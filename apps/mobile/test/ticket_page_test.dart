@@ -374,6 +374,7 @@ const _prodKeys = [
 Map<String, Object?> _retestDelivery() => {
   'ticket_id': '1',
   'flow': {'id': 'f1', 'round_no': 1, 'status': 'running'},
+  'stages': {'test': true, 'production': true},
   'nodes': [for (final k in _testKeys) _node(k, 'test', 'done'), _node('retest', 'retest', 'waiting_human')],
   'merge_requests': <Object>[],
   'release_tasks': [_task('rt1', 'test', '测试环境', 'test_gate', 'effective_pending_retest', 'v1.4.3-rc.2')],
@@ -456,6 +457,7 @@ Map<String, Object?> _rolledBackDelivery() => {
   ..._retestDelivery(),
   'ticket_id': '3',
   'flow': {'id': 'f1', 'round_no': 1, 'status': 'done'},
+  'stages': {'test': true, 'production': true},
   'nodes': [
     for (final k in _testKeys) _node(k, 'test', 'done'),
     _node('retest', 'retest', 'done'),

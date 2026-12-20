@@ -20936,11 +20936,27 @@
           }
         }
       },
+      "DeliveryStages": {
+        "type": "object",
+        "required": [
+          "test",
+          "production"
+        ],
+        "properties": {
+          "test": {
+            "type": "boolean"
+          },
+          "production": {
+            "type": "boolean"
+          }
+        }
+      },
       "DeliveryView": {
         "type": "object",
         "required": [
           "ticket_id",
           "flow",
+          "stages",
           "nodes",
           "merge_requests",
           "release_tasks",
@@ -20980,6 +20996,9 @@
               }
             },
             "nullable": true
+          },
+          "stages": {
+            "$ref": "#/components/schemas/DeliveryStages"
           },
           "nodes": {
             "type": "array",

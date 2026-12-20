@@ -428,10 +428,10 @@ export function releaseVM(
   const toEnvMr = d.merge_requests.filter((m) => m.direction === 'to_env').at(-1);
   const toMainMr = d.merge_requests.filter((m) => m.direction === 'to_main').at(-1);
 
-  // the template may leave steps out (06 §5.1a): a single trunk has no test stage, no prod stage
+  // the template may leave stages out (06 §5.1a, §17.1 item 5): the server says which ones it runs
   const inPlan = (k: string) => node(k) !== undefined && node(k)!.status !== 'skipped';
-  const hasTest = d.flow ? inPlan('test_build') : Boolean(testEnv && cfg?.test_branch);
-  const hasProd = d.flow ? inPlan('prod_build') || inPlan('prod_release') : Boolean(prodEnv);
+  const hasTest = d.stages.test;
+  const hasProd = d.stages.production;
   const trunkOnly = !hasTest && !hasProd;
   const codePlatformName =
     o.connectors?.find((c) => c.id === cfg?.code_connector_id)?.name ??

@@ -188,6 +188,7 @@ Map<String, Object?> _ticketSummary(Map<String, Object?> d) => {
 Map<String, Object?> _trunkDelivery({required bool merged, String? waitReason}) => {
   'ticket_id': 't2',
   'flow': {'id': 'f1', 'round_no': 1, 'status': merged ? 'done' : 'running'},
+  'stages': {'test': false, 'production': false},
   'nodes': [
     {
       'key': 'main_mr_trial',
