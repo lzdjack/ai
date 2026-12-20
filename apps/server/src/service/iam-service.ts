@@ -467,6 +467,49 @@ export async function acceptInvitation(
   }
 }
 
+/**
+ * Active members who may hold `permission` in the project: one query keeps those with a live allow
+ * binding (workspace-wide or on the project) naming the key or core:*; `exact` then decides each of
+ * them (project visibility, department read-only access, Deny-Overrides), so a long member list costs
+ * one query plus the few who could qualify.
+ */
+export async function projectMembersWith(
+  tx: Tx,
+  permission: string,
+  projectId: string,
+  exact: (userId: string) => Promise<boolean>,
+): Promise<{ userId: string; name: string }[]> {
+  const wildcard = permission.startsWith('core:') ? ALL_CORE : permission;
+  const rows = await tx
+    .selectDistinct({ userId: workspaceMembers.userId, name: users.displayName })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .innerJoin(
+      roleBindings,
+      and(
+        eq(roleBindings.userId, workspaceMembers.userId),
+        eq(roleBindings.effect, 'allow'),
+        isNull(roleBindings.deletedAt),
+        sql`(${roleBindings.expiresAt} is null or ${roleBindings.expiresAt} > now())`,
+        or(
+          eq(roleBindings.scopeType, 'workspace'),
+          and(eq(roleBindings.scopeType, 'project'), eq(roleBindings.scopeId, projectId)),
+        ),
+      ),
+    )
+    .leftJoin(roles, and(eq(roles.id, roleBindings.roleId), isNull(roles.deletedAt)))
+    .where(
+      and(
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+        sql`(${roleBindings.permissionKey} in (${permission}, ${wildcard}) or coalesce(${rolePermissions}, '{}') && array[${permission}, ${wildcard}]::text[])`,
+      ),
+    );
+  const out: { userId: string; name: string }[] = [];
+  for (const r of rows) if (await exact(r.userId)) out.push(r);
+  return out;
+}
+
 /** Members (other than `except`) whose workspace roles let them manage members. */
 async function managers(tx: Tx, except: string): Promise<string[]> {
   return (await membersWith(tx, 'core:members:manage')).filter((u) => u !== except);

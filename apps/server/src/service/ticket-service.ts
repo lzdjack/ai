@@ -99,7 +99,7 @@ import { routeStepConfig } from './engine-route-service.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
-import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
+import { deniedTo, inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills } from './skill-service.ts';
@@ -424,7 +424,13 @@ async function finishedRuns(tx: Tx, flowId: string | null) {
   return out;
 }
 
-/** 成员在这个项目里能不能当修复人（审核这张单的人）：在职、看得到项目、有 core:tickets:review 且未被拒绝 */
+/** 在项目里能当修复人（审核这张单的人）：看得到项目，有 core:tickets:review（拒绝规则已扣掉） */
+async function mayFixIn(tx: Tx, userId: string, projectId: string): Promise<boolean> {
+  if (!(await canSeeProject(tx, userId, projectId))) return false;
+  return grants(await permissionsOf(tx, userId, projectId), 'core:tickets:review');
+}
+
+/** 成员在这个项目里能不能当修复人：在职，再按 mayFixIn */
 async function canFixInProject(tx: Tx, targetUserId: string, projectId: string): Promise<boolean> {
   const [member] = await tx
     .select({ userId: workspaceMembers.userId })
@@ -437,10 +443,7 @@ async function canFixInProject(tx: Tx, targetUserId: string, projectId: string):
       ),
     )
     .limit(1);
-  if (!member) return false;
-  if (!(await canSeeProject(tx, targetUserId, projectId))) return false;
-  if (await deniedTo(tx, targetUserId, 'core:tickets:review', projectId)) return false;
-  return grants(await permissionsOf(tx, targetUserId, projectId), 'core:tickets:review');
+  return !!member && mayFixIn(tx, targetUserId, projectId);
 }
 
 /** 项目可选修复人列表（06 §17.1 第 1 条）：在职、在项目里有 core:tickets:review，附手上没结的单数 */
@@ -462,18 +465,9 @@ export function listProjectFixers(
         .from(projects)
         .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
       if (!project) throw new ApiFailure(404, 'project.not_found');
-      const members = await tx
-        .select({ userId: workspaceMembers.userId, name: users.displayName })
-        .from(workspaceMembers)
-        .innerJoin(users, eq(users.id, workspaceMembers.userId))
-        .where(and(eq(workspaceMembers.status, 'active'), isNull(workspaceMembers.deletedAt)));
-      const eligible: { userId: string; name: string }[] = [];
-      for (const m of members) {
-        if (!(await canSeeProject(tx, m.userId, projectId))) continue;
-        if (await deniedTo(tx, m.userId, 'core:tickets:review', projectId)) continue;
-        if (!grants(await permissionsOf(tx, m.userId, projectId), 'core:tickets:review')) continue;
-        eligible.push(m);
-      }
+      const eligible = await projectMembersWith(tx, 'core:tickets:review', projectId, (u) =>
+        mayFixIn(tx, u, projectId),
+      );
       if (!eligible.length) return { items: [] };
       const openRows = await tx
         .select({
