@@ -35,6 +35,7 @@ import {
 } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
+import { ranPassed } from './check-runner.ts';
 
 type AnyTx = Tx | Orm;
 type Claim = AiTaskResult['claims'][number];
@@ -129,7 +130,8 @@ function acceptCheckStatus(
 ): AcceptanceCheckRunStatus {
   const hits = evidence.filter((e) => e.kind === kind);
   if (!hits.length) return 'skipped';
-  return hits.every((e) => !!e.ok) ? 'passed' : 'failed';
+  // 给人看的是这次实际跑的结果：改前、撤掉改动后「失败」才说明修复有效（06 §17.1 第 2 条）
+  return hits.every((e) => ranPassed(kind, !!e.ok)) ? 'passed' : 'failed';
 }
 
 /** 改前 / 改后 / 撤掉改动再跑三次验收检查的结果（06 §17.1 第 2 条） */
