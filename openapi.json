@@ -9892,6 +9892,56 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/projects/{id}/fixers": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdFixers",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectFixerList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects/{id}/no-owner-policy": {
       "get": {
         "operationId": "getWorkspacesProjectsByIdNoOwnerPolicy",
@@ -10243,8 +10293,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTicketResponse"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -14998,6 +15055,101 @@
           }
         }
       },
+      "AcceptanceCheckRuns": {
+        "type": "object",
+        "required": [
+          "before",
+          "after",
+          "reversed"
+        ],
+        "properties": {
+          "before": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "after": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "reversed": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "AcceptanceCheckView": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "author_kind",
+          "expected",
+          "tests",
+          "checks",
+          "confirmed_by",
+          "confirmed_at",
+          "need_confirm",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "repro",
+              "acceptance"
+            ],
+            "type": "string"
+          },
+          "author_kind": {
+            "enum": [
+              "human",
+              "blind_session"
+            ],
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checks": {
+            "$ref": "#/components/schemas/AcceptanceCheckRuns"
+          },
+          "confirmed_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "confirmed_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "need_confirm": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
       "AcceptedInvitation": {
         "type": "object",
         "required": [
@@ -18368,61 +18520,11 @@
             "type": "string"
           },
           "acceptance": {
-            "type": "object",
-            "required": [
-              "id",
-              "kind",
-              "author_kind",
-              "expected",
-              "tests",
-              "confirmed_by",
-              "confirmed_at",
-              "need_confirm",
-              "version"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "kind": {
-                "enum": [
-                  "repro",
-                  "acceptance"
-                ],
-                "type": "string"
-              },
-              "author_kind": {
-                "enum": [
-                  "human",
-                  "blind_session"
-                ],
-                "type": "string"
-              },
-              "expected": {
-                "type": "string"
-              },
-              "tests": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "confirmed_by": {
-                "type": "string",
-                "nullable": true
-              },
-              "confirmed_at": {
-                "type": "string",
-                "nullable": true
-              },
-              "need_confirm": {
-                "type": "boolean"
-              },
-              "version": {
-                "type": "integer"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AcceptanceCheckView"
               }
-            },
+            ],
             "nullable": true
           }
         }
@@ -20122,6 +20224,17 @@
               "P3"
             ]
           },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "assignee_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "repro_steps": {
             "type": "array",
             "maxItems": 30,
@@ -20129,6 +20242,71 @@
               "type": "string",
               "maxLength": 500
             }
+          }
+        }
+      },
+      "CreateTicketResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "no",
+          "title",
+          "status",
+          "close_reason",
+          "priority",
+          "kind",
+          "labels",
+          "current_round",
+          "flow_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "fixing",
+              "needs_help",
+              "in_review",
+              "rework",
+              "approved",
+              "done"
+            ],
+            "type": "string"
+          },
+          "close_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "priority": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current_round": {
+            "type": "integer"
+          },
+          "flow_id": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -20498,7 +20676,8 @@
           "repo",
           "conflict",
           "approvers",
-          "description"
+          "description",
+          "wait_reason"
         ],
         "properties": {
           "key": {
@@ -20577,6 +20756,19 @@
             "nullable": true
           },
           "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "wait_reason": {
+            "enum": [
+              "no_release_runner",
+              "no_bot_runner",
+              "queue",
+              "approval",
+              "review",
+              "retest",
+              "human"
+            ],
             "type": "string",
             "nullable": true
           }
@@ -24940,6 +25132,44 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProjectFixer": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "avatar",
+          "open_count"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "open_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "ProjectFixerList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectFixer"
+            }
+          }
+        }
       },
       "ProjectList": {
         "type": "object",
@@ -29937,12 +30167,16 @@
             "type": "object",
             "required": [
               "prod_live",
+              "delivered",
               "releasing",
               "platform_confirmed",
               "can"
             ],
             "properties": {
               "prod_live": {
+                "type": "boolean"
+              },
+              "delivered": {
                 "type": "boolean"
               },
               "releasing": {
@@ -30042,6 +30276,7 @@
           "auto_retries",
           "review_rev",
           "delivery",
+          "acceptance",
           "second_review",
           "review"
         ],
@@ -30241,6 +30476,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DeliveryCard"
+              }
+            ],
+            "nullable": true
+          },
+          "acceptance": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AcceptanceCheckView"
               }
             ],
             "nullable": true

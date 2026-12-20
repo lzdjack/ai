@@ -116,6 +116,32 @@ export const AiEvidence = Type.Object({
 });
 export type AiEvidence = Static<typeof AiEvidence>;
 
+export const ACCEPTANCE_CHECK_RUN_STATUSES = ['passed', 'failed', 'skipped'] as const;
+export type AcceptanceCheckRunStatus = (typeof ACCEPTANCE_CHECK_RUN_STATUSES)[number];
+
+/** 验收检查三次运行的结果：改前、改后、撤掉改动再跑 */
+export const AcceptanceCheckRuns = Type.Object({
+  before: Type.Enum([...ACCEPTANCE_CHECK_RUN_STATUSES]),
+  after: Type.Enum([...ACCEPTANCE_CHECK_RUN_STATUSES]),
+  reversed: Type.Enum([...ACCEPTANCE_CHECK_RUN_STATUSES]),
+});
+export type AcceptanceCheckRuns = Static<typeof AcceptanceCheckRuns>;
+
+/** 验收检查（Bug 是复现检查）：谁写的、谁确认的、改前/改后/撤掉三次检查结果；need_confirm：审核通过前要有人确认 */
+export const AcceptanceCheckView = Type.Object({
+  id: uuid,
+  kind: Type.Enum([...ACCEPTANCE_CHECK_KINDS]),
+  author_kind: Type.Enum([...ACCEPTANCE_CHECK_AUTHORS]),
+  expected: Type.String(),
+  tests: Type.Array(Type.String()),
+  checks: AcceptanceCheckRuns,
+  confirmed_by: Nullable(Type.String()),
+  confirmed_at: Nullable(Type.String()),
+  need_confirm: Type.Boolean(),
+  version: Type.Integer(),
+});
+export type AcceptanceCheckView = Static<typeof AcceptanceCheckView>;
+
 /**
  * 一轮做完的结果（§16.12 第 7～9 步，定稿图 PC-AI同事-结果卡）：系统的判定在上，AI 的说明在下，每句按引用核对过。
  * 判定和证据只有检查运行器写，这里只读。
@@ -154,19 +180,7 @@ export const AiTaskResult = Type.Object({
   /** 这一轮走到哪：等审核、等合入、等发测试、等复测、修好了、被打回 */
   stage: Type.Enum(['review', 'merge', 'release', 'retest', 'fixed', 'rejected']),
   /** 验收检查（Bug 是复现检查）：谁写的、谁确认的；need_confirm：审核通过前要有人确认 */
-  acceptance: Nullable(
-    Type.Object({
-      id: uuid,
-      kind: Type.Enum([...ACCEPTANCE_CHECK_KINDS]),
-      author_kind: Type.Enum([...ACCEPTANCE_CHECK_AUTHORS]),
-      expected: Type.String(),
-      tests: Type.Array(Type.String()),
-      confirmed_by: Nullable(Type.String()),
-      confirmed_at: Nullable(Type.String()),
-      need_confirm: Type.Boolean(),
-      version: Type.Integer(),
-    }),
-  ),
+  acceptance: Nullable(AcceptanceCheckView),
 });
 export type AiTaskResult = Static<typeof AiTaskResult>;
 

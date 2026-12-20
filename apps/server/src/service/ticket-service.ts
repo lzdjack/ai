@@ -27,8 +27,10 @@ import {
   type IntakeItem,
   type IntakeSnapshot,
   deliveryRejected,
+  deliveryStepKey,
   helpReasonText,
   isCodeReview,
+  type ProjectFixerList,
   type RestartChoices,
   type ReviewRequest,
   type TaskDelivery,
@@ -47,7 +49,7 @@ import {
   type UsedSkill,
   type SkillsSnapshot,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   SNAPSHOT_READ,
@@ -65,6 +67,7 @@ import {
   evidences,
   flowInstances,
   identityIssues,
+  mergeRequests,
   nodeRuns,
   platformConfirms,
   projects,
@@ -77,6 +80,7 @@ import {
   tickets,
   users,
   verifyRuns,
+  workspaceMembers,
 } from '../db/schema/index.ts';
 import { insertRow, redact, updateRow } from '../db/write.ts';
 import { retryAt, type Plan } from '../orchestrator/advance.ts';
@@ -118,8 +122,14 @@ import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
-import { acceptanceOfItem, latestVerdict, needsAcceptanceConfirm, roundTask } from './ai-result.ts';
-import { activeFallbackOwner, ownerOf } from './ticket-owner.ts';
+import {
+  acceptanceOfItem,
+  latestVerdict,
+  needsAcceptanceConfirm,
+  roundAcceptances,
+  roundTask,
+} from './ai-result.ts';
+import { activeFallbackOwner, canSeeProject, ownerOf } from './ticket-owner.ts';
 import {
   enqueueTriageTx,
   loadTeamAgentSettings,
@@ -414,6 +424,92 @@ async function finishedRuns(tx: Tx, flowId: string | null) {
   return out;
 }
 
+/** 成员在这个项目里能不能当修复人（审核这张单的人）：在职、看得到项目、有 core:tickets:review 且未被拒绝 */
+async function canFixInProject(tx: Tx, targetUserId: string, projectId: string): Promise<boolean> {
+  const [member] = await tx
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.userId, targetUserId),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!member) return false;
+  if (!(await canSeeProject(tx, targetUserId, projectId))) return false;
+  if (await deniedTo(tx, targetUserId, 'core:tickets:review', projectId)) return false;
+  return grants(await permissionsOf(tx, targetUserId, projectId), 'core:tickets:review');
+}
+
+/** 项目可选修复人列表（06 §17.1 第 1 条）：在职、在项目里有 core:tickets:review，附手上没结的单数 */
+export function listProjectFixers(
+  db: Db,
+  userId: string,
+  ws: string,
+  projectId: string,
+): Promise<ProjectFixerList> {
+  return inWorkspace(
+    db,
+    userId,
+    ws,
+    async (tx) => {
+      if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:view'))
+        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:view' });
+      const [project] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
+      if (!project) throw new ApiFailure(404, 'project.not_found');
+      const members = await tx
+        .select({ userId: workspaceMembers.userId, name: users.displayName })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(users.id, workspaceMembers.userId))
+        .where(and(eq(workspaceMembers.status, 'active'), isNull(workspaceMembers.deletedAt)));
+      const eligible: { userId: string; name: string }[] = [];
+      for (const m of members) {
+        if (!(await canSeeProject(tx, m.userId, projectId))) continue;
+        if (await deniedTo(tx, m.userId, 'core:tickets:review', projectId)) continue;
+        if (!grants(await permissionsOf(tx, m.userId, projectId), 'core:tickets:review')) continue;
+        eligible.push(m);
+      }
+      if (!eligible.length) return { items: [] };
+      const openRows = await tx
+        .select({
+          userId: ticketAssignees.userId,
+          n: sql<number>`count(distinct ${tickets.id})::int`,
+        })
+        .from(ticketAssignees)
+        .innerJoin(tickets, eq(tickets.id, ticketAssignees.ticketId))
+        .where(
+          and(
+            inArray(
+              ticketAssignees.userId,
+              eligible.map((m) => m.userId),
+            ),
+            ne(tickets.status, 'done'),
+            isNull(ticketAssignees.deletedAt),
+            isNull(tickets.deletedAt),
+          ),
+        )
+        .groupBy(ticketAssignees.userId);
+      const openByUser = new Map(openRows.map((r) => [r.userId, r.n]));
+      return {
+        items: eligible
+          .map((m) => ({
+            user_id: m.userId,
+            name: m.name,
+            avatar: null,
+            open_count: openByUser.get(m.userId) ?? 0,
+          }))
+          .sort((a, b) => a.open_count - b.open_count || a.name.localeCompare(b.name, 'zh-CN')),
+      };
+    },
+    SNAPSHOT_READ,
+  );
+}
+
 export function createTicket(
   db: Db,
   userId: string,
@@ -431,6 +527,9 @@ export function createTicket(
     if (!project) throw new ApiFailure(404, 'project.not_found');
     const repoSpecs = await projectRepoSpecs(tx, projectId);
     if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+    const assigneeId = req.assignee_user_id ?? userId;
+    if (!(await canFixInProject(tx, assigneeId, projectId)))
+      throw new ApiFailure(422, 'ticket.assignee_not_fixer');
     const { settings: team } = await loadTeamAgentSettings(tx, ws);
     const waitTriage = team.enabled && team.wait_before_fix_min > 0;
     const seq = await nextTicketNo(tx, ws);
@@ -440,12 +539,17 @@ export function createTicket(
       title: req.title,
       body: req.body,
       priority: req.priority ?? 'P2',
+      kind: req.kind ?? 'bug',
       reproSteps: req.repro_steps ?? [],
       status: waitTriage ? 'pending' : 'fixing',
       currentRound: 1,
       createdBy: userId,
     });
-    await insertRow(tx, ctx, ticketAssignees, { projectId, ticketId: ticket.id, userId });
+    await insertRow(tx, ctx, ticketAssignees, {
+      projectId,
+      ticketId: ticket.id,
+      userId: assigneeId,
+    });
     let flowId: string | null = null;
     if (waitTriage) {
       await insertRow(tx, ctx, rounds, {
@@ -1018,17 +1122,50 @@ export function confirmPlatform(
 // a release that only waits for someone's click (waiting_human) or failed does not hold completion
 const IN_FLIGHT = ['waiting_lock', 'running', 'paused'];
 
-/** What the ticket's releases did: production took effect; one is still on its way. */
+/** What the ticket's releases did: production took effect; delivered per flow; one is still on its way. */
 export async function releaseFacts(tx: Tx, ticketId: string) {
   const rows = await tx
     .select({ status: releaseTasks.status, tier: environments.envTier })
     .from(releaseTasks)
     .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
     .where(and(eq(releaseTasks.ticketId, ticketId), isNull(releaseTasks.deletedAt)));
-  return {
-    prod_live: rows.some((r) => r.tier === 'production' && r.status === 'effective'),
-    releasing: rows.some((r) => IN_FLIGHT.includes(r.status)),
-  };
+  const prod_live = rows.some((r) => r.tier === 'production' && r.status === 'effective');
+  const releasing = rows.some((r) => IN_FLIGHT.includes(r.status));
+  // 编译后的交付流程没有正式发布段时，合回主分支（to_main 全部 merged）就算交付完（06 §17.1 第 4 条）
+  let delivered = prod_live;
+  const [flow] = await tx
+    .select({ id: flowInstances.id, plan: flowInstances.plan })
+    .from(flowInstances)
+    .where(and(eq(flowInstances.ticketId, ticketId), eq(flowInstances.kind, 'delivery')))
+    .orderBy(desc(flowInstances.createdAt))
+    .limit(1);
+  if (flow) {
+    const plan = flow.plan as Plan;
+    const hasProd = plan.nodes.some(
+      (n) => (n.config as { stage?: string } | undefined)?.stage === 'production' && !n.skip,
+    );
+    if (!hasProd) {
+      const toMerge = plan.nodes
+        .filter((n) => deliveryStepKey(n.key) === 'main_mr_merge' && !n.skip)
+        .map((n) => (n.config as { repo_id?: string } | undefined)?.repo_id)
+        .filter((id): id is string => !!id);
+      if (toMerge.length) {
+        const merged = await tx
+          .select({ repoId: mergeRequests.repoId })
+          .from(mergeRequests)
+          .where(
+            and(
+              eq(mergeRequests.flowInstanceId, flow.id),
+              eq(mergeRequests.direction, 'to_main'),
+              eq(mergeRequests.state, 'merged'),
+              isNull(mergeRequests.deletedAt),
+            ),
+          );
+        delivered = toMerge.every((id) => merged.some((m) => m.repoId === id));
+      }
+    }
+  }
+  return { prod_live, releasing, delivered };
 }
 
 /**
@@ -1092,9 +1229,10 @@ export function completeTicket(
     if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
     const pc = await platformConfirmOf(tx, t.id);
     const confirmed = pc ? pc.status === 'confirmed' : null;
-    if ((!facts.prod_live || confirmed === false) && !req.confirm_unfinished)
+    if ((!facts.delivered || confirmed === false) && !req.confirm_unfinished)
       throw new ApiFailure(409, 'ticket.complete_unfinished', {
         prod_live: facts.prod_live,
+        delivered: facts.delivered,
         platform_confirmed: confirmed,
       });
     await dropWaitingDelivery(tx, ctx, t.id);
@@ -1458,6 +1596,7 @@ export function ticketDetail(
         ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
         : [];
       const roundTask = await roundTaskOf(tx, t, rs);
+      const acceptances = await roundAcceptances(tx, id, t.projectId, flowIds);
       const handedOver = (flowId: string | null) =>
         (flows.find((f) => f.id === flowId)?.plan as Plan | undefined)?.nodes.some(
           (n) => n.config?.human_delivery,
@@ -1587,6 +1726,7 @@ export function ticketDetail(
             auto_retries: autoRetriesOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
+            acceptance: r.flowInstanceId ? (acceptances.get(r.flowInstanceId) ?? null) : null,
             second_review: secondReviewView(checks.find((x) => x.roundId === r.id)?.second ?? null),
             review: rv
               ? {

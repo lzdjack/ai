@@ -3,6 +3,9 @@
 import {
   CLAIM_CITE_KINDS,
   DEFAULT_RISK_RULES,
+  type AcceptanceCheckRunStatus,
+  type AcceptanceCheckRuns,
+  type AcceptanceCheckView,
   type AiClaim,
   type AiEvidence,
   type AiFileChange,
@@ -114,10 +117,115 @@ export async function acceptanceOfItem(tx: AnyTx, workItemId: string) {
   const [a] = await tx
     .select()
     .from(acceptanceChecks)
-    .where(eq(acceptanceChecks.workItemId, workItemId))
+    .where(and(eq(acceptanceChecks.workItemId, workItemId), isNull(acceptanceChecks.deletedAt)))
     .orderBy(desc(acceptanceChecks.createdAt))
     .limit(1);
   return a ?? null;
+}
+
+function acceptCheckStatus(
+  evidence: ReadonlyArray<{ kind: string | null; ok: boolean | null }>,
+  kind: string,
+): AcceptanceCheckRunStatus {
+  const hits = evidence.filter((e) => e.kind === kind);
+  if (!hits.length) return 'skipped';
+  return hits.every((e) => !!e.ok) ? 'passed' : 'failed';
+}
+
+/** 改前 / 改后 / 撤掉改动再跑三次验收检查的结果（06 §17.1 第 2 条） */
+export function acceptanceCheckRuns(
+  evidence: ReadonlyArray<{ kind: string | null; ok: boolean | null }>,
+): AcceptanceCheckRuns {
+  return {
+    before: acceptCheckStatus(evidence, 'base-accept'),
+    after: acceptCheckStatus(evidence, 'head-accept'),
+    reversed: acceptCheckStatus(evidence, 'reverse-accept'),
+  };
+}
+
+async function buildAcceptanceView(
+  tx: AnyTx,
+  projectId: string,
+  a: typeof acceptanceChecks.$inferSelect,
+  level: string,
+  evidence: ReadonlyArray<{ kind: string | null; ok: boolean | null }>,
+  confirmerName: string | null,
+): Promise<AcceptanceCheckView> {
+  return {
+    id: a.id,
+    kind: a.kind as AcceptanceCheckView['kind'],
+    author_kind: a.authorKind as AcceptanceCheckView['author_kind'],
+    expected: a.expectedOutcome,
+    tests: a.tests,
+    checks: acceptanceCheckRuns(evidence),
+    confirmed_by: confirmerName,
+    confirmed_at: a.confirmedAt?.toISOString() ?? null,
+    need_confirm: await needsAcceptanceConfirm(tx, projectId, level),
+    version: a.version,
+  };
+}
+
+/**
+ * 工单各轮对应的验收检查（06 §17.1 第 2 条）：和结果卡共用 AcceptanceCheckView 与判定口径。
+ * 返回 flowInstanceId -> AcceptanceCheckView。
+ */
+export async function roundAcceptances(
+  tx: AnyTx,
+  ticketId: string,
+  projectId: string,
+  flowIds: string[],
+): Promise<Map<string, AcceptanceCheckView>> {
+  const out = new Map<string, AcceptanceCheckView>();
+  if (!flowIds.length) return out;
+  const a = await acceptanceOfItem(tx, ticketId);
+  if (!a) return out;
+  const tasks = await tx
+    .select({
+      id: aiTasks.id,
+      flowId: aiTasks.workflowInstanceId,
+      workItemId: aiTasks.workItemId,
+    })
+    .from(aiTasks)
+    .where(and(inArray(aiTasks.workflowInstanceId, flowIds), eq(aiTasks.kind, 'code')))
+    .orderBy(desc(aiTasks.createdAt));
+  // 同一流程实例只取最新一条改代码任务（和 roundTask 一致）
+  const taskByFlow = new Map<string, { id: string; workItemId: string | null }>();
+  for (const t of tasks)
+    if (t.flowId && !taskByFlow.has(t.flowId))
+      taskByFlow.set(t.flowId, { id: t.id, workItemId: t.workItemId });
+  const taskIds = [...taskByFlow.values()].map((t) => t.id);
+  if (!taskIds.length) return out;
+  const verdicts = await tx
+    .select()
+    .from(gateVerdicts)
+    .where(inArray(gateVerdicts.taskId, taskIds))
+    .orderBy(desc(gateVerdicts.createdAt));
+  const verdictByTask = new Map<string, typeof gateVerdicts.$inferSelect>();
+  for (const v of verdicts) if (!verdictByTask.has(v.taskId)) verdictByTask.set(v.taskId, v);
+  const allEvidenceIds = [
+    ...new Set([...verdictByTask.values()].flatMap((v) => (v.evidenceIds ?? []) as string[])),
+  ];
+  const evRows = allEvidenceIds.length
+    ? await tx
+        .select({ id: evidenceItems.id, kind: evidenceItems.kind, ok: evidenceItems.ok })
+        .from(evidenceItems)
+        .where(inArray(evidenceItems.id, allEvidenceIds))
+    : [];
+  const evById = new Map(evRows.map((e) => [e.id, e]));
+  const [confirmer] = a.confirmedBy
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, a.confirmedBy))
+    : [];
+  const confirmerName = confirmer?.name ?? null;
+  for (const [flowId, task] of taskByFlow) {
+    if (!task.workItemId) continue;
+    const v = verdictByTask.get(task.id);
+    if (!v) continue;
+    const ev = ((v.evidenceIds ?? []) as string[])
+      .map((eid) => evById.get(eid))
+      .filter((x): x is { id: string; kind: string; ok: boolean } => !!x);
+    out.set(flowId, await buildAcceptanceView(tx, projectId, a, v.level, ev, confirmerName));
+  }
+  return out;
 }
 
 /** 审核通过以后走到哪：交付流程正在跑的那一步 */
@@ -230,17 +338,14 @@ export async function taskResult(
     second_review: second?.status === 'done' ? (second.findings[0]?.doubt ?? null) : null,
     stage,
     acceptance: a
-      ? {
-          id: a.id,
-          kind: a.kind as 'repro' | 'acceptance',
-          author_kind: a.authorKind as 'human' | 'blind_session',
-          expected: a.expectedOutcome,
-          tests: a.tests,
-          confirmed_by: confirmer?.name ?? null,
-          confirmed_at: a.confirmedAt?.toISOString() ?? null,
-          need_confirm: await needsAcceptanceConfirm(tx, ticket.projectId, v.level),
-          version: a.version,
-        }
+      ? await buildAcceptanceView(
+          tx,
+          ticket.projectId,
+          a,
+          v.level,
+          evidence,
+          confirmer?.name ?? null,
+        )
       : null,
   };
 }

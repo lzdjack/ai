@@ -993,6 +993,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(before.status).toBe('approved');
     expect(before.completion).toEqual({
       prod_live: true,
+      delivered: true,
       releasing: false,
       platform_confirmed: null,
       can: true,
@@ -1033,6 +1034,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     const d = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(d.completion).toEqual({
       prod_live: false,
+      delivered: false,
       releasing: false,
       platform_confirmed: null,
       can: true,
