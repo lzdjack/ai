@@ -7460,5 +7460,6 @@
   "ly.plugin_preview": "Plugin cards are unavailable when previewing as someone else.",
   "ly.problem.list_button_needs_ref": "This query cannot identify individual rows. Remove the list button or choose another query.",
   "ly.ticket_empty": "No team section yet · Ask AI to draft one",
-  "error.ticket.assignee_not_fixer": "The selected fixer does not have review permission in this project. Choose another member."
+  "error.ticket.assignee_not_fixer": "The selected fixer does not have review permission in this project. Choose another member.",
+  "ai.item.material": "Round {n} workflow material"
 }

@@ -81,6 +81,7 @@ import {
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import {
   TaskBrief,
+  TaskMaterial,
   TaskDid,
   TaskDot,
   TaskHead,
@@ -547,6 +548,7 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
+    else if (x.kind === 'material') flow.push(<TaskMaterial key={x.id} item={x} />);
     else if (task && x.question) {
       const answered = items.slice(i + 1).some((y) => y.kind === 'user');
       flow.push(

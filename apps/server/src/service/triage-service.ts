@@ -60,6 +60,7 @@ import { insertRow, recordEvent, updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { aiSessionUsage } from '../repo/ai-repo.ts';
 import {
   AI_TRIAGE_TOPIC,
   AI_TRIAGE_WORK,
@@ -77,6 +78,7 @@ import {
   suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
 import { hiddenRefs } from './ai-routine-service.ts';
+import { gatewayOf } from './ai-settings-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -635,12 +637,19 @@ export async function completeTriageSubmissionTx(
     same_as_current: s.same_as_current,
   }));
 
+  const stepUsage =
+    row.sessionId && row.startedAt ? await aiSessionUsage(tx, row.sessionId, row.startedAt) : null;
+  const resolvedModel =
+    stepUsage?.model ?? row.model ?? settings.model ?? (await gatewayOf(tx))?.model ?? null;
+
   await updateRow(tx, ctx, triageResults, row.id, {
     status: 'done',
     ...(turnId !== undefined ? { turnId } : {}),
     suggestions: stored,
     missingKeys: [...checked.missingKeys],
     card: checked.card as never,
+    model: resolvedModel,
+    ...(stepUsage ? { usage: stepUsage.usage as never } : {}),
     finishedAt: new Date(),
   });
 
@@ -742,10 +751,16 @@ export async function failTriageTx(
     .for('update');
   if (!row || (row.status !== 'running' && row.status !== 'queued')) return false;
 
+  const stepUsage =
+    row.sessionId && row.startedAt ? await aiSessionUsage(tx, row.sessionId, row.startedAt) : null;
+  const resolvedModel = stepUsage?.model ?? row.model ?? (await gatewayOf(tx))?.model ?? null;
+
   await updateRow(tx, ctx, triageResults, row.id, {
     status: 'failed',
     errorCode,
     errorDetail: errorDetail ? errorDetail.slice(0, 500) : null,
+    model: resolvedModel,
+    ...(stepUsage ? { usage: stepUsage.usage as never } : {}),
     finishedAt: new Date(),
   });
 
@@ -965,12 +980,13 @@ async function startTriageRun(
     previousSummary: prevSummaryText,
   });
 
+  const initialModel = settings.model ?? (await gatewayOf(tx))?.model ?? null;
   await updateRow(tx, ctx, triageResults, row.id, {
     status: 'running',
     sessionId: session.id,
     skillId: skill.id,
     skillVersion: skill.version,
-    model: settings.model,
+    model: initialModel,
     startedAt: new Date(),
   });
   await publish(tx, ctx, {
@@ -1043,7 +1059,19 @@ async function watchTriageRun(
     .limit(1);
   if (!row) return;
   if (row.status !== 'running') {
-    // 已经由 submit_triage 结束，确保第 1 轮已放行
+    // 已经由 submit_triage 结束：回合完全落盘后再补一次最新用量与模型，并确保第 1 轮已放行
+    if (row.status === 'done' && row.sessionId && row.startedAt) {
+      const stepUsage = await aiSessionUsage(tx, row.sessionId, row.startedAt);
+      if (stepUsage) {
+        const cur = (row.usage as { requests?: number } | null)?.requests ?? 0;
+        if (stepUsage.usage.requests > cur || (!row.model && stepUsage.model)) {
+          await updateRow(tx, ctx, triageResults, row.id, {
+            model: stepUsage.model ?? row.model,
+            usage: stepUsage.usage as never,
+          });
+        }
+      }
+    }
     await releaseWaitingTriageRound(tx, ctx, row.ticketId);
     return;
   }

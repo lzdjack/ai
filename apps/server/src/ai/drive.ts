@@ -21,6 +21,7 @@ import {
 import {
   AI_FORK_ENTRY,
   AI_START_ENTRY,
+  AI_WORKFLOW_MATERIAL_ENTRY,
   type AiCallOutcome,
   type AiFork,
   type AiRef,
@@ -416,6 +417,7 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
     text?: string;
     refs?: AiRef[];
     brief?: AiTaskBrief;
+    round_no?: number;
     voided?: string[];
     call_key?: string;
     client_msg_id?: string;
@@ -432,6 +434,30 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       ctx,
     );
   switch (m.kind) {
+    case 'material': {
+      const known = await submissionOf(conversation, m.id, ctx);
+      if (!known) {
+        if (!run) await d.noteEnd(x);
+        const text = payload.text ?? '';
+        const roundNo =
+          typeof payload.round_no === 'number' && payload.round_no >= 1 ? payload.round_no : 1;
+        await conversation.submit(
+          {
+            type: 'input',
+            content: text,
+            entry: {
+              kind: AI_WORKFLOW_MATERIAL_ENTRY,
+              data: { text, round_no: roundNo } as never,
+            },
+            requestId: m.id,
+            whenBusy: 'followUp',
+            onAbort: 'keep',
+          },
+          ctx,
+        );
+      }
+      return CONSUMED;
+    }
     case 'message':
     case 'steer': {
       const known = await submissionOf(conversation, m.id, ctx);

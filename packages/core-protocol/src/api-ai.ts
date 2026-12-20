@@ -165,6 +165,7 @@ export const AiVersions = Type.Object({ at: Type.Integer(), of: Type.Integer() }
  */
 export const AiItemKind = Type.Enum([
   'brief',
+  'material',
   'user',
   'assistant',
   'tool',
@@ -205,6 +206,8 @@ export const AiItem = Type.Object({
   explanation: Type.Optional(AiExplanation),
   /** brief：任务单 */
   brief: Type.Optional(AiTaskBrief),
+  /** material：工作流节点投给任务的材料（第几轮） */
+  material: Type.Optional(Type.Object({ round_no: Type.Integer({ minimum: 1 }) })),
   /** tool：在电脑上改了一个文件，前后差几行 */
   change: Type.Optional(AiFileChange),
   /** tool：在电脑上跑了一条命令 */

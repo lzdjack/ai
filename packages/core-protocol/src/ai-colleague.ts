@@ -26,6 +26,7 @@ export const AI_INBOX_CHANNELS = ['app'] as const;
  */
 export const AI_INBOX_KINDS = [
   'message',
+  'material',
   'steer',
   'stop',
   'answer',
@@ -234,6 +235,8 @@ export type AiTaskStep = (typeof AI_TASK_STEPS)[number];
 export const AI_TASK_AI_STEPS = ['read', 'plan', 'code', 'self_test'] as const;
 /** 任务单（§16.2 D6）：系统拼装、作为任务会话的第一条输入；data 是结构化的任务单 */
 export const AI_TASK_BRIEF_ENTRY = 'cc.task_brief';
+/** 工作流材料（06 §17.1 第 8 条）：工作流节点投给任务的材料，模型当输入读、界面不显示成用户消息 */
+export const AI_WORKFLOW_MATERIAL_ENTRY = 'cc.workflow_material';
 
 export const ACCEPTANCE_CHECK_KINDS = ['repro', 'acceptance'] as const;
 export const ACCEPTANCE_CHECK_AUTHORS = ['human', 'blind_session'] as const;

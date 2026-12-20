@@ -6953,7 +6953,7 @@
   "skill.builtin.intake_triage.name": "83952d226516",
   "skill.builtin.intake_triage.desc": "cc7817993c1f",
   "skill.builtin.intake_triage.summary": "7fbc0959d96c",
-  "skill.builtin.intake_triage.body": "0090575f4282",
+  "skill.builtin.intake_triage.body": "85fe60b1f463",
   "team_agent.default_name": "d5e80c9f19ec",
   "triage.ask.repro_steps": "43d1c8cd35da",
   "triage.ask.account": "a0360c02abe3",
@@ -7460,5 +7460,6 @@
   "ly.plugin_preview": "acf16e5d6dd6",
   "ly.problem.list_button_needs_ref": "329f6dcec731",
   "ly.ticket_empty": "ae784b89d68e",
-  "error.ticket.assignee_not_fixer": "38bf32f916b0"
+  "error.ticket.assignee_not_fixer": "38bf32f916b0",
+  "ai.item.material": "d2c6b11aebd3"
 }
