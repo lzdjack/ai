@@ -10,6 +10,7 @@ import {
   AI_FORK_ENTRY,
   AI_TASK_BRIEF_ENTRY,
   AI_TURN_END_ENTRY,
+  AI_WORKFLOW_MATERIAL_ENTRY,
   type AiCommandRun,
   type AiFileChange,
   type AiQuestion,
@@ -350,6 +351,18 @@ export async function transcript(
     };
     if (e.kind === AI_TASK_BRIEF_ENTRY) {
       items.push({ ...base, kind: 'brief', text: '', brief: e.data as unknown as AiTaskBrief });
+      continue;
+    }
+    if (e.kind === AI_WORKFLOW_MATERIAL_ENTRY) {
+      const data = e.data as { text?: string; round_no?: number } | null;
+      const roundNo =
+        typeof data?.round_no === 'number' && data.round_no >= 1 ? Math.floor(data.round_no) : 1;
+      items.push({
+        ...base,
+        kind: 'material',
+        text: typeof data?.text === 'string' ? data.text : '',
+        material: { round_no: roundNo },
+      });
       continue;
     }
     const asked = askOf(e);

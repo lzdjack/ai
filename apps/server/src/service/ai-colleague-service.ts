@@ -369,10 +369,8 @@ export async function liveState(
     .where(
       and(
         eq(aiInbox.sessionId, sessionId),
-        or(
-          and(eq(aiInbox.status, 'queued'), inArray(aiInbox.kind, ['message', 'steer'])),
-          handed.length ? inArray(aiInbox.id, handed) : undefined,
-        ),
+        inArray(aiInbox.kind, ['message', 'steer']),
+        or(eq(aiInbox.status, 'queued'), handed.length ? inArray(aiInbox.id, handed) : undefined),
       ),
     )
     .orderBy(asc(aiInbox.createdAt), asc(aiInbox.orderNo));

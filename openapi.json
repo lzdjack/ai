@@ -16684,6 +16684,18 @@
           "brief": {
             "$ref": "#/components/schemas/AiTaskBrief"
           },
+          "material": {
+            "type": "object",
+            "required": [
+              "round_no"
+            ],
+            "properties": {
+              "round_no": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
           "change": {
             "$ref": "#/components/schemas/AiFileChange"
           },
@@ -16741,6 +16753,7 @@
       "AiItemKind": {
         "enum": [
           "brief",
+          "material",
           "user",
           "assistant",
           "tool",

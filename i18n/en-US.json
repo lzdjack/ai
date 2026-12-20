@@ -7459,5 +7459,6 @@
   "ly.draft_build": "Draft a team layout",
   "ly.plugin_preview": "Plugin cards are unavailable when previewing as someone else.",
   "ly.problem.list_button_needs_ref": "This query cannot identify individual rows. Remove the list button or choose another query.",
-  "ly.ticket_empty": "No team section yet · Ask AI to draft one"
+  "ly.ticket_empty": "No team section yet · Ask AI to draft one",
+  "ai.item.material": "Round {n} workflow material"
 }

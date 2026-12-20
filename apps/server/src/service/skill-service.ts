@@ -133,14 +133,14 @@ const BUILTINS: {
     defaultOn: false,
     version: 1,
   },
-  // 收单分诊（AC9b，06 §16.18.5）：团队同事收单分诊用；triage 种类不进修单轮次
+  // 收单分诊（AC9b，06 §16.18.5；DP11c 改写第 5 步从 read_ticket.labels_catalog 选标签，版本加一）
   {
     key: INTAKE_TRIAGE,
     text: 'intake_triage',
     kind: 'triage',
     loadMode: 'on_demand',
     defaultOn: false,
-    version: 1,
+    version: 2,
   },
 ];
 
