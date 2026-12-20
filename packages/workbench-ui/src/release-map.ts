@@ -37,7 +37,8 @@ export interface TrunkStepVM {
 
 export interface TrunkVM {
   title: string;
-  subtitle: string;
+  /** what this flow leaves out, said before anything ran */
+  subtitle: string | null;
   pill: { tone: TagTone; text: string };
   steps: TrunkStepVM[];
   mr: { pair: string; url: string | null; openLabel: string } | null;
@@ -278,6 +279,8 @@ const hms = (iso: string) => {
   return `${hm(iso)}:${String(d.getSeconds()).padStart(2, '0')}`;
 };
 const sha7 = (s: string | null | undefined) => (s ? s.slice(0, 7) : '');
+/** 「林某通过 · 21:04」: a line and when (or how long), the second left out when unknown */
+const withAt = (line: string, at: string) => (at ? `${line} · ${at}` : line);
 
 /** 「tita release --app x --env TEST」 → 「tita release」; 「test · pnpm build」 → 「pnpm build」 */
 const shortCmd = (c: string | null | undefined) =>
@@ -1545,7 +1548,10 @@ export function releaseVM(
                 ? errLine(trial.error)
                 : (waitSub(trial) ??
                   (trial?.status === 'done'
-                    ? t('rel.trunk.step_trial_ok')
+                    ? withAt(
+                        t('rel.trunk.step_trial_ok'),
+                        took(t, trial.started_at, trial.finished_at),
+                      )
                     : t('rel.trunk.step_trial_idle'))),
             ...(waitTag(trial) ? { tag: waitTag(trial) } : {}),
           },
@@ -1562,9 +1568,12 @@ export function releaseVM(
               toMainMr?.state === 'rejected'
                 ? t('rel.sub.mr_rejected', { who: plain(toMainMr.reviewer_id) })
                 : rev?.status === 'done'
-                  ? t('rel.trunk.step_review_ok', {
-                      who: plain(toMainMr?.reviewer_id) || t('rel.someone'),
-                    })
+                  ? withAt(
+                      t('rel.trunk.step_review_ok', {
+                        who: plain(toMainMr?.reviewer_id) || t('rel.someone'),
+                      }),
+                      hm(rev.finished_at),
+                    )
                   : rev?.status === 'waiting_human'
                     ? t('rel.sub.waiting_review_branch', {
                         who: d.can.review_mr
@@ -1589,13 +1598,26 @@ export function releaseVM(
                 ? errLine(merge.error)
                 : (waitSub(merge) ??
                   (mainMerged
-                    ? t('rel.trunk.step_merge_ok', {
-                        sha: sha7(toMainMr?.merge_sha ?? toMainMr?.head_sha ?? fix?.head_sha),
-                      })
+                    ? withAt(
+                        t('rel.trunk.step_merge_ok', {
+                          sha: sha7(toMainMr?.merge_sha ?? toMainMr?.head_sha ?? fix?.head_sha),
+                        }),
+                        hm(merge?.finished_at ?? null),
+                      )
                     : t('rel.trunk.step_merge_idle'))),
             ...(waitTag(merge) ? { tag: waitTag(merge) } : {}),
           },
         ];
+        // the right-hand status of a finished or failed step (design PC-真实走查修复 tiles 4, 5)
+        for (const [i, s] of trunkSteps.entries()) {
+          if (s.tag) continue;
+          if (s.tone === 'ok')
+            s.tag = {
+              tone: 'green',
+              text: t(i === 2 ? 'rel.trunk.step_approved' : 'rel.trunk.step_ok'),
+            };
+          else if (s.tone === 'err') s.tag = { tone: 'red', text: t('rel.trunk.step_failed') };
+        }
         const trunkPill: TrunkVM['pill'] = mainConflict
           ? { tone: 'red', text: t('rel.pill.main_conflict') }
           : failed
@@ -1631,7 +1653,7 @@ export function releaseVM(
               : null;
         return {
           title: t('rel.trunk.title', { round, branch: trunkBranch }),
-          subtitle: t('rel.trunk.subtitle'),
+          subtitle: d.flow ? null : t('rel.trunk.subtitle'),
           pill: trunkPill,
           steps: trunkSteps,
           mr: toMainMr
