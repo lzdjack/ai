@@ -386,9 +386,9 @@ async function openTask(tx: Tx, j: Job) {
       });
     await postAiInbox(tx, {
       sessionId: kept.sessionId,
-      kind: 'message',
+      kind: 'material',
       clientMsgId: `node:${j.runId}`,
-      payload: { text: materialText(j.roundNo, true, j.material) },
+      payload: { text: materialText(j.roundNo, true, j.material), round_no: j.roundNo },
     });
     return;
   }
@@ -412,9 +412,9 @@ async function openTask(tx: Tx, j: Job) {
   if (Object.keys(j.material).length)
     await postAiInbox(tx, {
       sessionId,
-      kind: 'message',
+      kind: 'material',
       clientMsgId: `node:${j.runId}`,
-      payload: { text: materialText(j.roundNo, false, j.material) },
+      payload: { text: materialText(j.roundNo, false, j.material), round_no: j.roundNo },
     });
 }
 
@@ -468,9 +468,9 @@ async function openPort(tx: Tx, j: PortJob) {
       });
     await postAiInbox(tx, {
       sessionId: kept.sessionId,
-      kind: 'message',
+      kind: 'material',
       clientMsgId: `port:${j.runId}`,
-      payload: { text: portText(j) },
+      payload: { text: portText(j), round_no: j.roundNo },
     });
     return;
   }
@@ -492,9 +492,9 @@ async function openPort(tx: Tx, j: PortJob) {
   );
   await postAiInbox(tx, {
     sessionId,
-    kind: 'message',
+    kind: 'material',
     clientMsgId: `port:${j.runId}`,
-    payload: { text: portText(j) },
+    payload: { text: portText(j), round_no: j.roundNo },
   });
 }
 

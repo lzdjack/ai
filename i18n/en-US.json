@@ -7482,5 +7482,7 @@
   "probe.build_output": "Build output {dist}/ ({bundler}), asset paths {assets}",
   "probe.verify_browser": "Web app with entry page: fixes are also verified in a browser with swapped build output",
   "probe.verify_test_suite": "Verified by test suite",
-  "probe.failed": "Probe failed: {error}"
+  "probe.failed": "Probe failed: {error}",
+  "error.ticket.assignee_not_fixer": "The selected fixer does not have review permission in this project. Choose another member.",
+  "ai.item.material": "Round {n} workflow material"
 }

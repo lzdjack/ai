@@ -7,11 +7,13 @@ import {
   CreateEnvAccountRequest,
   CreateEnvironmentRequest,
   CreateTicketRequest,
+  CreateTicketResponse,
   CreateConnectorRequest,
   ConnectorList,
   DeleteConfigQuery,
   DeleteProjectQuery,
   CompleteTicketRequest,
+  ProjectFixerList,
   ReviewRequest,
   UploadAttachmentRequest,
   TicketAttachment,
@@ -389,9 +391,19 @@ export function sourceRoutes(
     async (req, reply) =>
       reply.code(202).send(await acc.healthCheck(db, user(req), p<Static<typeof Ws>>(req).ws)),
   );
+  app.get(
+    '/v1/workspaces/:ws/projects/:id/fixers',
+    { schema: { params: Item, response: { 200: ProjectFixerList } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.listProjectFixers(db, user(req), ws, id);
+    },
+  );
   app.post(
     '/v1/workspaces/:ws/projects/:id/tickets',
-    { schema: { params: Item, body: CreateTicketRequest } },
+    {
+      schema: { params: Item, body: CreateTicketRequest, response: { 201: CreateTicketResponse } },
+    },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return reply

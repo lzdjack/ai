@@ -251,6 +251,27 @@ export function TaskBrief({ item }: { item: AiItem }) {
   );
 }
 
+/** 工作流材料（06 §17.1 第 8 条）：AI 同事任务页默认折叠成一行，点开看原文 */
+export function TaskMaterial({ item }: { item: AiItem }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const label = t('ai.item.material', { n: item.material?.round_no ?? 1 });
+  return (
+    <div className="col g6 aic-step">
+      <button
+        type="button"
+        className="row g6 f12 t3 aic-act"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>{open ? '▾' : '▸'}</span>
+        <span>{label}</span>
+      </button>
+      {open ? <pre className="f12 t2 aic-brief-txt">{item.text}</pre> : null}
+    </div>
+  );
+}
+
 const READS = new Set(['computer_read_file', 'computer_list_files', 'computer_search']);
 
 /** 一串工具调用里的事实：看了几个文件、改了几个文件几行、跑了几条命令 */

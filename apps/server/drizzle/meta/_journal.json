@@ -726,8 +726,15 @@
     {
       "idx": 103,
       "version": "7",
-      "when": 1797757847322,
-      "tag": "0103_probe_notes_jsonb",
+      "when": 1797756047930,
+      "tag": "0103_ai_inbox_material",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797759888685,
+      "tag": "0104_probe_notes_jsonb",
       "breakpoints": true
     }
   ]

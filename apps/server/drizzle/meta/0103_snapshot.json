@@ -1,5 +1,5 @@
 {
-  "id": "17bc3fcb-15b4-49ea-9f33-c3d044bdab95",
+  "id": "13fd8ff1-d97f-4b8d-b991-448b75bc1b57",
   "prevId": "0df8c50c-eca6-4e43-b7b8-58e2a833f5f0",
   "version": "7",
   "dialect": "postgresql",
@@ -6204,10 +6204,10 @@
         },
         "probe_notes": {
           "name": "probe_notes",
-          "type": "jsonb",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": true,
-          "default": "'[]'::jsonb"
+          "default": "'{}'::text[]"
         },
         "rev": {
           "name": "rev",
@@ -16137,7 +16137,7 @@
         },
         "ai_inbox_kind_check": {
           "name": "ai_inbox_kind_check",
-          "value": "kind in ('message', 'steer', 'stop', 'answer', 'withdraw', 'regenerate', 'select', 'fork')"
+          "value": "kind in ('message', 'material', 'steer', 'stop', 'answer', 'withdraw', 'regenerate', 'select', 'fork')"
         },
         "ai_inbox_status_check": {
           "name": "ai_inbox_status_check",

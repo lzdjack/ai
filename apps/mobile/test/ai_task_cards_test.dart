@@ -2,7 +2,9 @@
 // tapped; voided after a stop, it says nothing will come of it; answered, it folds into one line. The stop card
 // sorts what got done, what never started and what may have half-run from the record, not from the AI's words.
 import 'package:cloudcraft/api/models/ai_item.dart';
+import 'package:cloudcraft/api/models/ai_session_detail.dart';
 import 'package:cloudcraft/api/models/ai_task_summary.dart';
+import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/theme.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/pages/ai_task_parts.dart';
@@ -121,5 +123,50 @@ void main() {
       expect(find.text(l.aicTaskStepCheck), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  test('mobile topicFlow ignores workflow material items (DP11c)', () {
+    final l = lookupL(const Locale('zh'));
+    final detail = AiSessionDetail.fromJson({
+      'session': {
+        'id': 's1',
+        'kind': 'task',
+        'title': '修单任务',
+        'work_item_id': 't1',
+        'parent_session_id': null,
+        'about': null,
+        'turn_state': 'idle',
+        'pending_cards': 0,
+        'created_at': _at,
+        'updated_at': _at,
+        'task': null,
+      },
+      'turn': null,
+      'last_end': null,
+      'queued': const <Object>[],
+      'approvals': const <Object>[],
+      'has_more': false,
+      'head_seq': 2,
+      'items': [
+        {
+          'id': 1,
+          'seq': 1,
+          'kind': 'material',
+          'text': "This task does round 1 of this ticket's workflow.",
+          'at': _at,
+          'material': {'round_no': 1},
+        },
+        {
+          'id': 2,
+          'seq': 2,
+          'kind': 'assistant',
+          'text': '开始排查。',
+          'at': _at,
+        },
+      ],
+    });
+    final entries = topicFlow(AiSessionView(detail: detail), l);
+    expect(entries.whereType<TopicAsked>(), isEmpty);
+    expect(entries.whereType<TopicAnswer>().map((e) => e.text), ['开始排查。']);
   });
 }

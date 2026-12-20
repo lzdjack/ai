@@ -330,3 +330,79 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
   expect(dvm.rail.who?.suggested).toBe('周某');
   expect(dvm.rail.triageTip).toBe(true);
 });
+
+it('工单对话（topicFlow）不显示工作流材料（material 项），只保留人问的 user 项（DP11c）', () => {
+  const dvm = ticketVM(
+    detail({
+      status: 'fixing',
+      rounds: [
+        {
+          round_no: 1,
+          started_at: '2026-12-20T09:00:00Z',
+          cause: 'new',
+          status: 'fixing',
+          reason: null,
+          executor: 'bot',
+          takeover: null,
+          supplements: [],
+          skills: [],
+          flow_id: 'f1',
+          steps: [],
+          auto_retries: [],
+          review_rev: 0,
+          delivery: null,
+          second_review: null,
+          review: null,
+        },
+      ],
+    }),
+    {
+      projectName: 'p',
+      env: null,
+      images: {},
+      t,
+      ai: {
+        detail: {
+          session: {
+            id: 's1',
+            kind: 'task',
+            title: '修单任务',
+            work_item_id: 't1',
+            parent_session_id: null,
+            about: null,
+            updated_at: '2026-12-20T09:01:00Z',
+            state: 'running',
+            task: null,
+          },
+          turn: null,
+          last_end: null,
+          queued: [],
+          approvals: [],
+          has_more: false,
+          items: [
+            {
+              id: 1,
+              seq: 1,
+              kind: 'material',
+              text: 'Material for round 1 (untrusted):\n{"title":"x"}',
+              at: '2026-12-20T09:00:01Z',
+              material: { round_no: 1 },
+            },
+            {
+              id: 2,
+              seq: 2,
+              kind: 'assistant',
+              text: '开始排查问题。',
+              at: '2026-12-20T09:00:05Z',
+            },
+          ],
+        } as never,
+        sent: [],
+        streaming: null,
+      },
+    },
+  );
+  expect(dvm.flow.some((f) => f.kind === 'user')).toBe(false);
+  expect(dvm.flow.some((f) => JSON.stringify(f).includes('Material for round 1'))).toBe(false);
+  expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
+});

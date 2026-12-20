@@ -895,6 +895,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     }
 
     Widget one(AiItem x) => switch (x.kind) {
+      AiItemKind.material => const SizedBox.shrink(),
       AiItemKind.segment => divider(x.text),
       AiItemKind.compaction => divider(
         l.aicCompacted(x.covered ?? 0),
@@ -1032,6 +1033,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
 
     for (final (i, x) in items.indexed) {
       body.addAll(settledUntil(x.at));
+      if (x.kind == AiItemKind.material) continue;
       if (t != null && x.kind == AiItemKind.tool && x.question == null) {
         if (x.step == null) tools.add(x);
         continue;
