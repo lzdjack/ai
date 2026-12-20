@@ -92,6 +92,7 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ApiError,
   aiCalls,
   layoutCalls,
   api,
@@ -703,6 +704,30 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   }, [detail, images, calls]);
 
   const current = detail?.rounds[detail.rounds.length - 1];
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  useEffect(() => setReviewError(null), [selected, current?.round_no]);
+  const formatReviewError = (e: unknown) => {
+    if (e instanceof ApiError) {
+      const key = `error.${e.code}`;
+      const translated = t(key);
+      if (translated !== key) return translated;
+      if (e.message) return t('ticket.action.review_failed', { msg: e.message });
+    }
+    const msg = e instanceof Error && e.message ? e.message : String(e);
+    return t('ticket.action.review_failed', { msg });
+  };
+  const confirmAcceptance = async (id: string, version: number) => {
+    await aiApi.confirmAcceptance(id, version);
+    setReviewError(null);
+    if (selected) await loadDetail(selected);
+    void loadList();
+  };
+  const acceptanceBlocked = Boolean(
+    current?.delivery &&
+    !current.delivery.diagnosis &&
+    current.acceptance?.need_confirm &&
+    !current.acceptance.confirmed_by,
+  );
   const review = async (body: {
     decision: 'approve' | 'reject';
     accept_failed_checks?: boolean;
@@ -712,6 +737,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     location?: Omit<CodeLocation, 'status'>;
   }) => {
     if (!detail || !current?.delivery) return;
+    setReviewError(null);
     const d = await calls.review(detail.id, {
       ...body,
       round_no: current.round_no,
@@ -725,8 +751,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     // a check did not hold and the template only reminds: the reviewer ticks that they know (06 §5.7)
     if (current?.delivery?.failed_checks?.length) return setDialog('approve');
     setBusy(true);
+    setReviewError(null);
     try {
       await review({ decision: 'approve' });
+    } catch (e) {
+      setReviewError(formatReviewError(e));
     } finally {
       setBusy(false);
     }
@@ -743,6 +772,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       current?.status === 'delivered' &&
       !!current.delivery,
     busy,
+    acceptanceBlocked,
+    reviewError,
+    onDismissReviewError: () => setReviewError(null),
     onApprove: () => void approve(),
     onReject: openReject,
     second: secondCalls,
@@ -820,15 +852,23 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setDock('settings');
     },
   });
+  const openExecutors = () => {
+    slots.closePage();
+    setSettingsSection('executors');
+    setDock('settings');
+  };
   const release = useReleaseTab({
     ws,
     me,
     live,
     detail,
     active: tab === 'release' && dock === 'chat',
+    connectors,
     onRollback: slots.openRollback,
     onOpenTicket: () => setTab('chat'),
     onOpenChange: () => setTab('code'),
+    onComplete: complete,
+    onOpenExecutors: openExecutors,
     onChanged: () => {
       void loadList();
       void loadReleases();
@@ -1046,6 +1086,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             initialProject={settingsProject ?? undefined}
             onOpenWizard={onOpenWizard}
             onOpenWorkflow={(id, name) => setWorkflowOf({ id, name })}
+            onOpenExecutors={() => setSettingsSection('executors')}
+            onOpenTicket={(id) => openTicket(id, 'chat')}
             onMarket={() => setDock('market')}
             nav={nav}
           />
@@ -1135,6 +1177,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           me={me}
           live={live}
           list={releases}
+          connectors={connectors}
+          onOpenExecutors={openExecutors}
           onRollback={slots.openRollback}
           onConfigure={
             releaseTodo
@@ -1197,6 +1241,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             tab={tab}
             onTab={setTab}
             busy={busy}
+            reviewError={reviewError}
+            onDismissReviewError={() => setReviewError(null)}
             onApprove={() => void approve()}
             onReject={() => openReject()}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
@@ -1272,6 +1318,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
                   )}
                 </>
               }
+              onConfirmAcceptance={confirmAcceptance}
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}
@@ -1403,12 +1450,16 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         <NewTicketDialog
           projects={projects}
           me={me.display_name}
+          meId={me.id}
+          loadFixers={calls.fixers}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             const created = await calls.create(v.project_id, {
               title: v.title,
               body: v.body,
               priority: v.priority,
+              kind: v.kind,
+              ...(v.assignee_user_id ? { assignee_user_id: v.assignee_user_id } : {}),
             });
             setDialog(null);
             await loadList();

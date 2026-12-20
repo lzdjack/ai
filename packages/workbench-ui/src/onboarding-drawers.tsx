@@ -23,6 +23,7 @@ import {
   GlobeIcon,
   LockIcon,
   PencilIcon,
+  RefreshIcon,
   ScrollArea,
   SearchIcon,
   SparkleOutlineIcon,
@@ -194,7 +195,16 @@ export function ConnectorDrawer(p: {
     setBusy('verify');
     setError(null);
     try {
-      setCheck(await p.calls.verify(body()));
+      const r = await p.calls.verify(body());
+      setCheck(r);
+      if (r.ok && r.normalized_url && plugin) {
+        const urlField = fieldsOf(plugin.config_schema).find(
+          ([k, f]) => k === 'url' || k === 'base_url' || f.pattern?.startsWith('^https?'),
+        )?.[0];
+        if (urlField && config[urlField] !== r.normalized_url) {
+          setConfig((prev) => ({ ...prev, [urlField]: r.normalized_url! }));
+        }
+      }
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -232,7 +242,12 @@ export function ConnectorDrawer(p: {
       } else
         p.onSaved(await p.calls.createConnector({ ...body(), name: name.trim() || plugin!.name }));
     } catch (e) {
-      setError(errText(e));
+      const err = e as { code?: string; data?: { target?: string } };
+      if (err.code === 'source.repo_url_redirect' && err.data?.target) {
+        setError(t('error.source.repo_url_redirect', { target: err.data.target }));
+      } else {
+        setError(errText(e));
+      }
       setBusy(null);
     }
   };
@@ -611,20 +626,29 @@ function inUseText(t: ReturnType<typeof useT>, e: unknown) {
 
 function VerifyBox({ r }: { r: VerifyResult }) {
   const t = useT();
-  if (!r.ok)
+  if (!r.ok) {
+    const knownKey = r.error_code ? `error.${r.error_code}` : null;
+    const knownMsg =
+      knownKey && r.error_data && typeof r.error_data === 'object'
+        ? t(knownKey, r.error_data as Record<string, string | number>)
+        : knownKey
+          ? t(knownKey)
+          : null;
+    const hasKnown = Boolean(knownMsg && knownMsg !== knownKey);
     return (
       <div className="ob-vbox is-bad">
         <b className="f13" style={{ color: 'var(--ink-red)' }}>
           {t('ob.cd.v.failed')}
         </b>
         <div
-          className="f12 t2 mono"
+          className={`f12 t2${hasKnown ? '' : ' mono'}`}
           style={{ marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
         >
-          {r.error_raw}
+          {hasKnown ? knownMsg : r.error_raw}
         </div>
       </div>
     );
+  }
   const Ok = (q: { warn?: boolean; children: ReactNode }) => (
     <div className="ob-vrow">
       <span className={`ob-vck${q.warn ? ' is-warn' : ''}`}>
@@ -637,7 +661,11 @@ function VerifyBox({ r }: { r: VerifyResult }) {
     <div className="ob-vbox">
       <div className="row g8" style={{ marginBottom: 6 }}>
         <b className="f13" style={{ color: 'var(--ink-green)' }}>
-          {t('ob.cd.v.ok', { ms: r.latency_ms })}
+          {r.normalized_url
+            ? r.visible_repo_count !== null
+              ? t('ob.cd.v.normalized', { n: r.visible_repo_count, ms: r.latency_ms })
+              : t('ob.cd.v.normalized_plain', { ms: r.latency_ms })
+            : t('ob.cd.v.ok', { ms: r.latency_ms })}
         </b>
       </div>
       <Ok>{t('ob.cd.v.reach')}</Ok>
@@ -995,6 +1023,29 @@ export function RepoTuneDrawer(p: {
       setBusy(null);
     }
   };
+  const [probeSec, setProbeSec] = useState<number | null>(null);
+  const [probing, setProbing] = useState(false);
+  const reprobe = async () => {
+    if (probing || busy) return;
+    setProbing(true);
+    setError(null);
+    const t0 = Date.now();
+    try {
+      const row = await p.calls.probeRepo(r.id);
+      setProbeSec(Math.max(1, Math.round((Date.now() - t0) / 1000)));
+      p.onSaved(row);
+      setV({
+        default_branch: row.settings?.default_branch ?? '',
+        package_manager: row.settings?.package_manager ?? '',
+        build_command: row.settings?.build_command ?? '',
+        test_command: row.settings?.test_command ?? '',
+      });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setProbing(false);
+    }
+  };
   const setMode = async (mode: RepoRow['access_mode']) => {
     setBusy('mode');
     setError(null);
@@ -1059,26 +1110,26 @@ export function RepoTuneDrawer(p: {
         </span>
       }
       title={
-        <div className="row g8">
+        <div className="row g8" style={{ minWidth: 0 }}>
           <span style={{ fontSize: 17, fontWeight: 800 }}>{t('ob.tn.title')}</span>
           <span className={`cc-tag ${r.access_mode === 'read_write' ? 'cc-tag-g' : 'cc-tag-b'}`}>
             {t(`ob.tn.mode.${r.access_mode}`)}
           </span>
+          <span className="grow" />
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-sec"
+            disabled={probing || !!busy}
+            onClick={() => void reprobe()}
+          >
+            <RefreshIcon width={13} height={13} />
+            {probing ? t('ob.tn.reprobing') : t('ob.tn.reprobe')}
+          </button>
         </div>
       }
       sub={
-        <span className="mono ell" style={{ display: 'block' }}>
-          {[
-            p.connector?.name,
-            r.path,
-            at
-              ? t('ob.tn.probed_at', {
-                  hm: `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`,
-                })
-              : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <span className="ell" style={{ display: 'block' }}>
+          {t('ob.tn.reprobe.sub')}
         </span>
       }
       gap={13}
@@ -1127,6 +1178,7 @@ export function RepoTuneDrawer(p: {
             </div>
             <label className="ob-dinp is-md ob-dsel">
               <select
+                className="cc-select"
                 value={r.project_id ?? ''}
                 disabled={busy === 'mode' || !r.project_id}
                 onChange={(e) => setProject(e.target.value)}
@@ -1148,6 +1200,7 @@ export function RepoTuneDrawer(p: {
             >
               <PencilIcon />
               <select
+                className="cc-select"
                 value={r.access_mode}
                 disabled={busy === 'mode'}
                 onChange={(e) => setMode(e.target.value as RepoRow['access_mode'])}
@@ -1187,7 +1240,7 @@ export function RepoTuneDrawer(p: {
               className={`ob-dinp is-md ob-dsel${overridden('default_branch') || changed.includes('default_branch') ? ' is-ov' : ''}`}
             >
               <select
-                className="mono"
+                className="cc-select mono"
                 value={v.default_branch}
                 onChange={(e) => setV({ ...v, default_branch: e.target.value })}
               >
@@ -1221,7 +1274,7 @@ export function RepoTuneDrawer(p: {
             </div>
             <label className="ob-dinp is-md ob-dsel">
               <select
-                className="mono"
+                className="cc-select mono"
                 value={v.package_manager}
                 onChange={(e) => setV({ ...v, package_manager: e.target.value })}
               >
@@ -1240,29 +1293,73 @@ export function RepoTuneDrawer(p: {
       </div>
       <div className="ob-tsec">
         <div className="ob-tsec-h">
-          <span>{t('ob.tn.verify')}</span>
-        </div>
-        <div
-          className="row g8 f12 t2"
-          style={{ padding: '7px 10px', borderRadius: 10, background: 'var(--glass-2)' }}
-        >
-          <FileIcon />
-          <span
-            className="grow ell"
-            title={r.probe.notes.map((n) => t(n.code, n.params)).join('\n')}
-          >
-            {eff
-              ? t('ob.tn.verify.line', { how: t(`ob.verify.${eff.verify_strategy}`) })
-              : r.probe.notes[0]
-                ? t(r.probe.notes[0].code, r.probe.notes[0].params)
-                : ''}
-          </span>
+          <span>{t('ob.tn.probe.title')}</span>
           {eff ? (
-            <span className="cc-tag cc-tag-g" style={{ height: 19, fontSize: 10.5 }}>
+            <span
+              className="cc-tag cc-tag-g"
+              style={{ height: 19, fontSize: 10.5, marginLeft: 'auto' }}
+            >
               {t('ob.tn.verify.on')}
             </span>
           ) : null}
         </div>
+        <div
+          className="col"
+          style={{
+            padding: '4px 12px',
+            borderRadius: 12,
+            background: 'var(--glass-2)',
+            border: '1px solid var(--hair)',
+          }}
+        >
+          <div className="wb-kv">
+            <span className="t2">{t('ob.tn.probe.pm')}</span>
+            <span className="mono f12">{eff?.package_manager ?? t('ob.tn.probe.empty')}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('ob.tn.probe.build')}</span>
+            <span className="mono f12 ell" style={{ marginLeft: 12 }}>
+              {eff?.build_command ?? t('ob.tn.probe.empty')}
+            </span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('ob.tn.probe.test')}</span>
+            <span className="mono f12 ell" style={{ marginLeft: 12 }}>
+              {eff?.test_command ?? t('ob.tn.probe.empty')}
+            </span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2" style={{ flex: 'none' }}>
+              {t('ob.tn.probe.verify')}
+            </span>
+            <span className="f12 t2 ell" style={{ marginLeft: 12 }}>
+              {eff ? t(`ob.tn.probe.verify.${eff.verify_strategy}`) : t('ob.tn.probe.empty')}
+            </span>
+          </div>
+        </div>
+        {r.probe.notes.length ? (
+          <div className="row g6 f12 t3" style={{ marginTop: 4 }}>
+            <FileIcon width={13} height={13} style={{ flex: 'none' }} />
+            <span
+              className="grow ell"
+              title={r.probe.notes.map((n) => t(n.code, n.params)).join('\n')}
+            >
+              {r.probe.notes.map((n) => t(n.code, n.params)).join(' · ')}
+            </span>
+          </div>
+        ) : null}
+        {at ? (
+          <div className="f11 t3" style={{ marginTop: 2 }}>
+            {probeSec !== null
+              ? t('ob.tn.probe.took', {
+                  hm: `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`,
+                  s: probeSec,
+                })
+              : t('ob.tn.probe.at', {
+                  hm: `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`,
+                })}
+          </div>
+        ) : null}
       </div>
       {p.build ? <BuildLine b={p.build} cmd={eff?.build_command ?? ''} /> : null}
       {error ? <div className="ob-err">{error}</div> : null}

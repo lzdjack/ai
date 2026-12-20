@@ -1,8 +1,11 @@
-// Right-hand info rail (01 §3.5): what happened, environment versions, progress of each step.
+// Right-hand info rail (01 §3.5, §10.15): acceptance check, completion, timeline, environments, progress.
+import type { AcceptanceCheckView } from '@cloudcraft/core-protocol';
 import {
   Button,
   Card,
+  CheckBoldIcon,
   CheckIcon,
+  CloseIcon,
   ExternalIcon,
   LockIcon,
   Pill,
@@ -10,6 +13,8 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
+import { Dialog } from './review-dialogs.tsx';
+import { shortTime } from './ticket-map.ts';
 import type { TicketDetailVM } from './types.ts';
 
 const BUL: Record<string, string> = {
@@ -23,6 +28,7 @@ const BUL: Record<string, string> = {
 
 export function TicketRail({
   rail,
+  onConfirmAcceptance,
   onComplete,
   onPlatformConfirm,
   onTakeover,
@@ -33,6 +39,8 @@ export function TicketRail({
   rail: TicketDetailVM['rail'];
   /** plugins' cards (ticket.sidebar.cards), under the ticket's own */
   cards?: ReactNode;
+  /** confirms the current round's acceptance check (01 §10.15, 06 §16.12) */
+  onConfirmAcceptance?: ((id: string, version: number) => Promise<void>) | undefined;
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
@@ -56,6 +64,13 @@ export function TicketRail({
     <aside className="glass panel col g12 wb-rail">
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <div className="col g12">
+          {rail.acceptance ? (
+            <AcceptanceCard
+              check={rail.acceptance.check}
+              canConfirm={rail.acceptance.canConfirm}
+              onConfirm={onConfirmAcceptance}
+            />
+          ) : null}
           {rail.completion && onComplete ? (
             <CompleteCard facts={rail.completion} onComplete={onComplete} />
           ) : null}
@@ -327,8 +342,10 @@ function CompleteCard({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const unconfirmed = facts.platformConfirmed === false;
+  const delivered = facts.delivered || facts.prodLive;
+  const trunkDone = facts.delivered && !facts.prodLive;
   const go = async (confirmed: boolean) => {
-    if ((!facts.prodLive || unconfirmed) && !confirmed) return setAsking(true);
+    if ((!delivered || unconfirmed) && !confirmed) return setAsking(true);
     setBusy(true);
     setFailed(null);
     try {
@@ -342,21 +359,41 @@ function CompleteCard({
   return (
     <Card style={{ padding: '12px 14px' }}>
       <div className="wb-mini">{t('wb.rail.complete')}</div>
-      <div className="row g8 f13" style={{ padding: '6px 0' }}>
-        <span className={`wb-ck is-${facts.prodLive ? 'ok' : 'off'}`}>
-          {facts.prodLive ? <CheckIcon width={12} height={12} /> : null}
-        </span>
-        <span className="grow">{t('wb.rail.complete_prod')}</span>
-        <span className="f12 t3">
-          {t(
-            facts.prodLive
-              ? 'wb.rail.complete_prod_live'
-              : facts.releasing
-                ? 'wb.rail.complete_releasing'
-                : 'wb.rail.complete_prod_waiting',
-          )}
-        </span>
-      </div>
+      {trunkDone ? (
+        <>
+          <div className="row g8 f13" style={{ padding: '6px 0' }}>
+            <span className="wb-ck is-ok">
+              <CheckIcon width={12} height={12} />
+            </span>
+            <span className="grow">{t('rel.trunk.rail_reviewed')}</span>
+          </div>
+          <div
+            className="row g8 f13"
+            style={{ padding: '6px 0', borderTop: '1px solid var(--hair)' }}
+          >
+            <span className="wb-ck is-ok">
+              <CheckIcon width={12} height={12} />
+            </span>
+            <span className="grow">{t('rel.trunk.rail_merged')}</span>
+          </div>
+        </>
+      ) : (
+        <div className="row g8 f13" style={{ padding: '6px 0' }}>
+          <span className={`wb-ck is-${facts.prodLive ? 'ok' : 'off'}`}>
+            {facts.prodLive ? <CheckIcon width={12} height={12} /> : null}
+          </span>
+          <span className="grow">{t('wb.rail.complete_prod')}</span>
+          <span className="f12 t3">
+            {t(
+              facts.prodLive
+                ? 'wb.rail.complete_prod_live'
+                : facts.releasing
+                  ? 'wb.rail.complete_releasing'
+                  : 'wb.rail.complete_prod_waiting',
+            )}
+          </span>
+        </div>
+      )}
       {facts.platformConfirmed === undefined ? null : (
         <div
           className="row g8 f13"
@@ -385,7 +422,7 @@ function CompleteCard({
             style={{ marginTop: 8, lineHeight: 1.5, color: 'var(--ink-orange)' }}
           >
             {t(
-              !facts.prodLive && unconfirmed
+              !delivered && unconfirmed
                 ? 'wb.rail.complete_remind_both'
                 : unconfirmed
                   ? 'wb.rail.complete_remind_platform'
@@ -403,6 +440,7 @@ function CompleteCard({
         </>
       ) : (
         <Button
+          variant={trunkDone && !unconfirmed ? 'pri' : undefined}
           className="wb-complete"
           disabled={busy || facts.releasing}
           onClick={() => void go(false)}
@@ -417,9 +455,302 @@ function CompleteCard({
         </div>
       ) : null}
       <div className="f12 t3" style={{ marginTop: 7, lineHeight: 1.5 }}>
-        {t('wb.rail.complete_hint')}
+        {t(trunkDone ? 'wb.rail.complete_trunk_hint' : 'wb.rail.complete_hint')}
       </div>
     </Card>
+  );
+}
+
+/** 验收检查确认卡（01 §10.15，定稿图 PC-工单-确认验收检查） */
+function AcceptanceCard({
+  check,
+  canConfirm,
+  onConfirm,
+}: {
+  check: AcceptanceCheckView;
+  canConfirm: boolean;
+  onConfirm?: ((id: string, version: number) => Promise<void>) | undefined;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const confirmed = Boolean(check.confirmed_by);
+  const pending = check.need_confirm && !confirmed;
+  const runText = (v: 'passed' | 'failed' | 'skipped') => t(`ticket.acceptance.run.${v}`);
+  const summary = t('ticket.acceptance.runs_summary', {
+    before: runText(check.checks.before),
+    after: runText(check.checks.after),
+    reversed: runText(check.checks.reversed),
+  });
+  const confirm = async () => {
+    if (!onConfirm || busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onConfirm(check.id, check.version);
+      setOpen(false);
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? e.message : String(e);
+      setFailed(t('ticket.action.failed', { msg }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Card className={`wb-acc${pending ? ' is-pending' : ''}`} style={{ padding: '12px 14px' }}>
+        <div className="row g8" style={{ marginBottom: 6 }}>
+          <span className="wb-mini grow" style={{ marginBottom: 0 }}>
+            {t('ticket.acceptance.title')}
+          </span>
+          {pending ? (
+            <span className="wb-tag is-orange">{t('ticket.acceptance.pending_badge')}</span>
+          ) : confirmed ? (
+            <span className="wb-tag is-green">{t('ticket.acceptance.confirmed_badge')}</span>
+          ) : null}
+        </div>
+        <div className="f13 wb-acc-exp">
+          {t('ticket.acceptance.expected', { text: check.expected })}
+        </div>
+        <div className="wb-kv">
+          <span className="t2">{t('ticket.acceptance.author')}</span>
+          <span className="f12 t2 ell" style={{ marginLeft: 10 }}>
+            {t(`ticket.acceptance.author.${check.author_kind}`)}
+          </span>
+        </div>
+        {check.tests.length ? (
+          <div className="wb-kv">
+            <span className="t2" style={{ flex: 'none' }}>
+              {t('ticket.acceptance.files')}
+            </span>
+            <span
+              className="mono f11 t3 ell"
+              style={{ marginLeft: 10 }}
+              title={check.tests.join('\n')}
+            >
+              {check.tests.map((f) => f.split('/').pop() ?? f).join(', ')}
+            </span>
+          </div>
+        ) : null}
+        <div className="wb-kv">
+          <span className="t2" style={{ flex: 'none' }}>
+            {t('ticket.acceptance.runs')}
+          </span>
+          <span className="f11 t2 ell" style={{ marginLeft: 8 }} title={summary}>
+            {summary}
+          </span>
+        </div>
+        <div className="wb-kv">
+          <span className="t2" style={{ flex: 'none' }}>
+            {t('ticket.acceptance.confirmed_by')}
+          </span>
+          <span
+            className="f12 ell"
+            style={{
+              marginLeft: 10,
+              color: confirmed
+                ? 'var(--ink-green)'
+                : pending
+                  ? 'var(--ink-orange)'
+                  : 'var(--text-3)',
+              fontWeight: confirmed || pending ? 600 : undefined,
+            }}
+          >
+            {confirmed
+              ? [check.confirmed_by, check.confirmed_at ? shortTime(check.confirmed_at, t) : '']
+                  .filter(Boolean)
+                  .join(' · ')
+              : t('ticket.acceptance.unconfirmed')}
+          </span>
+        </div>
+        <div className="row g8" style={{ marginTop: 10 }}>
+          <Button
+            size="sm"
+            variant="sec"
+            className={pending && canConfirm && onConfirm ? undefined : 'grow'}
+            style={{ justifyContent: 'center' }}
+            onClick={() => setOpen(true)}
+          >
+            {t('ticket.acceptance.view')}
+          </Button>
+          {pending && canConfirm && onConfirm ? (
+            <Button
+              size="sm"
+              variant="pri"
+              className="grow"
+              style={{ justifyContent: 'center' }}
+              disabled={busy}
+              onClick={() => void confirm()}
+            >
+              <CheckIcon width={13} height={13} />
+              {t('ticket.acceptance.confirm')}
+            </Button>
+          ) : null}
+        </div>
+        {failed ? (
+          <div className="f12" style={{ marginTop: 7, color: 'var(--ink-red)' }}>
+            {failed}
+          </div>
+        ) : null}
+        <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.55 }}>
+          {t(confirmed ? 'ticket.acceptance.hint_confirmed' : 'ticket.acceptance.hint_unconfirmed')}
+        </div>
+      </Card>
+      {open ? (
+        <AcceptanceDialog
+          check={check}
+          canConfirm={pending && canConfirm && !!onConfirm}
+          busy={busy}
+          error={failed}
+          onConfirm={confirm}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AcceptanceDialog({
+  check,
+  canConfirm,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  check: AcceptanceCheckView;
+  canConfirm: boolean;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const confirmed = Boolean(check.confirmed_by);
+  const runRows: {
+    label: string;
+    result: 'passed' | 'failed' | 'skipped';
+    ok: boolean;
+    text: string;
+  }[] = [
+    {
+      label: t('ticket.acceptance.run.before_label'),
+      result: check.checks.before,
+      ok: check.checks.before === 'failed',
+      text:
+        check.checks.before === 'failed'
+          ? t('ticket.acceptance.run.before_failed')
+          : t(`ticket.acceptance.run.${check.checks.before}`),
+    },
+    {
+      label: t('ticket.acceptance.run.after_label'),
+      result: check.checks.after,
+      ok: check.checks.after === 'passed',
+      text: t(`ticket.acceptance.run.${check.checks.after}`),
+    },
+    {
+      label: t('ticket.acceptance.run.reversed_label'),
+      result: check.checks.reversed,
+      ok: check.checks.reversed === 'failed',
+      text:
+        check.checks.reversed === 'failed'
+          ? t('ticket.acceptance.run.reversed_failed')
+          : t(`ticket.acceptance.run.${check.checks.reversed}`),
+    },
+  ];
+  return (
+    <Dialog
+      width={560}
+      icon={<CheckBoldIcon width={16} height={16} />}
+      iconClass={confirmed ? 'is-blue' : 'is-orange'}
+      title={t('ticket.acceptance.title')}
+      sub={t('ticket.acceptance.dialog_sub')}
+      onClose={onClose}
+      footer={
+        <>
+          <span className="f12 t3 grow">
+            {confirmed
+              ? [check.confirmed_by, check.confirmed_at ? shortTime(check.confirmed_at, t) : '']
+                  .filter(Boolean)
+                  .join(' · ')
+              : t('ticket.acceptance.unconfirmed')}
+          </span>
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={onClose}>
+            {t('ob.close')}
+          </button>
+          {canConfirm ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-md cc-btn-pri"
+              style={{ padding: '0 18px' }}
+              disabled={busy}
+              onClick={() => void onConfirm()}
+            >
+              <CheckIcon width={14} height={14} />
+              {t('ticket.acceptance.confirm')}
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="col g12" style={{ marginTop: 14 }}>
+        <div className="wb-acc-box">
+          <div className="wb-flabel" style={{ marginBottom: 4 }}>
+            {t('ticket.acceptance.title')}
+          </div>
+          <div className="f13" style={{ lineHeight: 1.65 }}>
+            {check.expected}
+          </div>
+        </div>
+        <div className="wb-acc-group">
+          <div className="wb-kv">
+            <span className="t2">{t('ticket.acceptance.author')}</span>
+            <span className="f13">{t(`ticket.acceptance.author.${check.author_kind}`)}</span>
+          </div>
+          {check.tests.length ? (
+            <div className="wb-kv" style={{ alignItems: 'flex-start', padding: '8px 0' }}>
+              <span className="t2" style={{ flex: 'none' }}>
+                {t('ticket.acceptance.files')}
+              </span>
+              <div
+                className="col g4"
+                style={{ alignItems: 'flex-end', minWidth: 0, marginLeft: 12 }}
+              >
+                {check.tests.map((f) => (
+                  <span key={f} className="mono f12 t2" style={{ wordBreak: 'break-all' }}>
+                    {f}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <div className="col g6">
+          <div className="wb-flabel" style={{ marginBottom: 0 }}>
+            {t('ticket.acceptance.runs')}
+          </div>
+          <div className="wb-acc-group">
+            {runRows.map((r) => (
+              <div key={r.label} className="wb-kv">
+                <span className="t2">{r.label}</span>
+                <span
+                  className={`wb-tag ${r.result === 'skipped' ? 'is-gray' : r.ok ? 'is-green' : 'is-red'}`}
+                >
+                  {r.text}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      {error ? (
+        <div className="row g8 wb-err" style={{ marginTop: 10 }}>
+          <CloseIcon width={13} height={13} />
+          <span>{error}</span>
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
 

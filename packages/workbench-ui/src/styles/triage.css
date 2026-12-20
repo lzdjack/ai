@@ -32,20 +32,22 @@
   color: var(--ink-blue);
   font-weight: 600;
 }
-.wb-list-select {
+.wb-list-select.cc-select {
   height: 22px;
   padding: 0 20px 0 8px;
   border-radius: 999px;
   border: 1px solid var(--hair);
-  background: var(--fill);
+  background-color: var(--fill);
+  background-position: right 6px center;
+  box-shadow: none;
   color: var(--text-2);
   font-size: 11.5px;
   cursor: pointer;
   max-width: 110px;
 }
-.wb-list-select.is-on {
+.wb-list-select.cc-select.is-on {
   border-color: color-mix(in srgb, var(--blue) 45%, transparent);
-  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  background-color: color-mix(in srgb, var(--blue) 12%, transparent);
   color: var(--ink-blue);
   font-weight: 600;
 }

@@ -101,7 +101,7 @@ export function EvidenceRetentionDrawer(p: {
   ) => (
     <label className="ob-dinp is-md ob-dsel" style={{ flex: 1 }}>
       <select
-        className={mono ? 'mono' : undefined}
+        className={mono ? 'cc-select mono' : 'cc-select'}
         value={value}
         disabled={readOnly}
         onChange={(e) => onChange(e.target.value)}

@@ -406,3 +406,81 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
   expect(dvm.flow.some((f) => JSON.stringify(f).includes('Material for round 1'))).toBe(false);
   expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
 });
+
+it('DP11b 验收检查门禁：未确认时右栏带 acceptance 且 review.acceptanceBlocked 为 true；确认后解锁', () => {
+  const baseRound = detail({}).rounds[0]!;
+  const codeDelivery = {
+    ...baseRound.delivery!,
+    diagnosis: undefined,
+    repos: [
+      {
+        repo: 'org/app',
+        branch: 'fix/m-1',
+        head_sha: 'abcdef123456',
+        files: ['a.ts'],
+        added: 2,
+        deleted: 1,
+      },
+    ],
+  };
+  const pendingAcc = {
+    id: 'acc-1',
+    kind: 'acceptance',
+    author_kind: 'blind_ai',
+    expected: '页面显示完整名称',
+    tests: ['src/a.test.ts'],
+    checks: { before: 'failed', after: 'passed', reversed: 'failed' },
+    confirmed_by: null,
+    confirmed_at: null,
+    need_confirm: true,
+    version: 1,
+  };
+  const locked = vm(
+    detail({
+      rounds: [{ ...baseRound, delivery: codeDelivery, acceptance: pendingAcc }],
+    }),
+  );
+  expect(locked.rail.acceptance).toMatchObject({ check: { id: 'acc-1' }, canConfirm: true });
+  const lockedBot = locked.flow.find((f) => f.kind === 'bot')!;
+  expect(lockedBot.kind === 'bot' && lockedBot.review).toEqual({
+    sha: 'abcdef1',
+    acceptanceBlocked: true,
+  });
+
+  const unlocked = vm(
+    detail({
+      rounds: [
+        {
+          ...baseRound,
+          delivery: codeDelivery,
+          acceptance: { ...pendingAcc, confirmed_by: '林某', confirmed_at: '2026-12-20T09:05:00Z' },
+        },
+      ],
+    }),
+  );
+  const unlockedBot = unlocked.flow.find((f) => f.kind === 'bot')!;
+  expect(unlockedBot.kind === 'bot' && unlockedBot.review).toEqual({
+    sha: 'abcdef1',
+    acceptanceBlocked: false,
+  });
+});
+
+it('DP11b 单主干交付完成：rail.completion 透传 delivered 字段', () => {
+  const x = vm(
+    detail({
+      status: 'approved',
+      completion: {
+        can: true,
+        prod_live: false,
+        delivered: true,
+        releasing: false,
+        platform_confirmed: null,
+      },
+    }),
+  );
+  expect(x.rail.completion).toEqual({
+    prodLive: false,
+    delivered: true,
+    releasing: false,
+  });
+});

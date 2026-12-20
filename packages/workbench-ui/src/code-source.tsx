@@ -135,6 +135,9 @@ export function CodeSourceDrawer(p: {
           ? { kind: 'git', url: form.url.trim(), ...(token !== null ? { token } : {}) }
           : { kind: 'service', module_id: form.module, repo: form.remote.trim() },
       );
+      if (form.kind === 'git' && row.clone_url && row.clone_url !== form.url.trim()) {
+        set({ url: row.clone_url });
+      }
       if (form.kind === 'git' && branch && branch !== row.settings?.default_branch)
         row = await p.calls.updateRepo(row.id, {
           settings: { default_branch: branch },
@@ -142,7 +145,12 @@ export function CodeSourceDrawer(p: {
         });
       p.onSaved(row);
     } catch (e) {
-      setError(errText(e));
+      const err = e as { code?: string; data?: { target?: string } };
+      if (err.code === 'source.repo_url_redirect' && err.data?.target) {
+        setError(t('error.source.repo_url_redirect', { target: err.data.target }));
+      } else {
+        setError(errText(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -162,7 +170,7 @@ export function CodeSourceDrawer(p: {
   ) => (
     <label className="ob-dinp is-md ob-dsel" style={{ flex: 1 }}>
       <select
-        className={mono ? 'mono' : undefined}
+        className={mono ? 'cc-select mono' : 'cc-select'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >

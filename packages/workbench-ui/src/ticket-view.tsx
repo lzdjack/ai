@@ -9,8 +9,10 @@ import {
   CheckBoldIcon,
   CheckIcon,
   ClockIcon,
+  CloseIcon,
   LinkIcon,
   LoaderIcon,
+  LockIcon,
   PaperclipIcon,
   Pill,
   PlayIcon,
@@ -263,6 +265,9 @@ interface ReviewActions {
   onApprove?: () => void;
   onReject?: () => void;
   busy?: boolean;
+  /** error returned when review / approve / confirm failed (shown as .cc-toast, never swallowed) */
+  reviewError?: string | null;
+  onDismissReviewError?: () => void;
   /** 缺修复人: open the dialog at one of its ways */
   onFixer?: (way: FixerWay) => void;
   /** from a delivery card to the round's change or screenshots */
@@ -285,40 +290,73 @@ interface ReviewActions {
 }
 
 /** What the reviewer does with a round: 审核通过 a change, or 确认结单 when no code has to change. */
-function ReviewRow({ sha, actions }: { sha: string | null; actions: ReviewActions }) {
+function ReviewRow({
+  sha,
+  acceptanceBlocked,
+  actions,
+}: {
+  sha: string | null;
+  acceptanceBlocked?: boolean;
+  actions: ReviewActions;
+}) {
   const t = useT();
   const noCode = sha === null;
+  const blocked = !noCode && Boolean(acceptanceBlocked);
   return (
-    <div className="row g10">
-      {noCode ? (
-        <Button onClick={actions.onReject} disabled={actions.busy}>
-          <UndoIcon />
-          {t('wb.diagnosis.recheck')}
-        </Button>
-      ) : (
-        <span className="f12 t3">
-          {t('wb.review.target')}{' '}
-          <span className="mono" style={{ color: 'var(--text)' }}>
-            {sha}
+    <div className="col g8">
+      <div className="row g10">
+        {noCode ? (
+          <Button onClick={actions.onReject} disabled={actions.busy}>
+            <UndoIcon />
+            {t('wb.diagnosis.recheck')}
+          </Button>
+        ) : blocked ? (
+          <span className="row g6 f12 w6 wb-review-lock">
+            <LockIcon width={13} height={13} />
+            <span>{t('ticket.acceptance.lock_hint')}</span>
           </span>
-        </span>
-      )}
-      <span className="grow" />
-      {noCode ? null : (
-        <Button variant="red" onClick={actions.onReject} disabled={actions.busy}>
-          <UndoIcon />
-          {t('wb.review.reject')}
+        ) : (
+          <span className="f12 t3">
+            {t('wb.review.target')}{' '}
+            <span className="mono" style={{ color: 'var(--text)' }}>
+              {sha}
+            </span>
+          </span>
+        )}
+        <span className="grow" />
+        {noCode ? null : (
+          <Button variant="red" onClick={actions.onReject} disabled={actions.busy}>
+            <UndoIcon />
+            {t('wb.review.reject')}
+          </Button>
+        )}
+        <Button
+          variant="pri"
+          style={{ padding: '0 20px' }}
+          onClick={actions.onApprove}
+          disabled={actions.busy || blocked}
+        >
+          <CheckBoldIcon />
+          {noCode ? t('wb.diagnosis.close') : t('wb.review.approve', { sha })}
         </Button>
-      )}
-      <Button
-        variant="pri"
-        style={{ padding: '0 20px' }}
-        onClick={actions.onApprove}
-        disabled={actions.busy}
-      >
-        <CheckBoldIcon />
-        {noCode ? t('wb.diagnosis.close') : t('wb.review.approve', { sha })}
-      </Button>
+      </div>
+      {actions.reviewError ? (
+        <div className="cc-toast is-err wb-review-toast" role="alert">
+          <WarnIcon width={15} height={15} style={{ flex: 'none' }} />
+          <span className="grow">{actions.reviewError}</span>
+          {actions.onDismissReviewError ? (
+            <button
+              type="button"
+              className="rv-plain t3"
+              style={{ display: 'flex', flex: 'none' }}
+              aria-label={t('ob.close')}
+              onClick={actions.onDismissReviewError}
+            >
+              <CloseIcon width={13} height={13} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -597,7 +635,13 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
         {item.delivery ? (
           <Delivery d={item.delivery} onOpen={actions.onOpenRound} second={actions.second} />
         ) : null}
-        {item.review ? <ReviewRow sha={item.review.sha} actions={actions} /> : null}
+        {item.review ? (
+          <ReviewRow
+            sha={item.review.sha}
+            acceptanceBlocked={item.review.acceptanceBlocked}
+            actions={actions}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -790,6 +834,8 @@ export function TicketView(
                       onApprove: p.onApprove,
                       onReject: p.onReject,
                       busy: p.busy,
+                      reviewError: p.reviewError,
+                      onDismissReviewError: p.onDismissReviewError,
                       onFixer: p.onFixer,
                       onOpenRound: p.onOpenRound,
                       onDecide: p.onDecide,

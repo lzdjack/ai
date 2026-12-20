@@ -12,6 +12,7 @@ import type {
   ModuleRow,
   RecommendedModule,
   PluginInfo,
+  ProjectReadiness,
   ProjectRow,
   RemoteBranch,
   RemoteProject,
@@ -54,10 +55,13 @@ export interface OnboardingCalls extends OpLogCalls {
   attach(connectorId: string, remoteIds: string[]): Promise<RepoRow[]>;
   repos(): Promise<RepoRow[]>;
   updateRepo(id: string, body: UpdateRepoRequest): Promise<RepoRow>;
+  probeRepo(id: string): Promise<RepoRow>;
   /** 移出仓库: the delete's event id comes back for the 5-second undo */
   deleteRepo(id: string): Promise<DeleteResult>;
   branches(repoId: string, q?: string): Promise<RemoteBranch[]>;
   projects(): Promise<ProjectRow[]>;
+  projectReadiness(projectId: string): Promise<ProjectReadiness>;
+  deleteProject(projectId: string, rev: number, reason?: string): Promise<DeleteResult>;
   environments(projectId: string): Promise<EnvironmentRow[]>;
   createEnvironment(
     projectId: string,

@@ -19,6 +19,7 @@ import type {
   ChangePasswordRequest,
   CollectStatus,
   ConnectorRow,
+  CreateTicketRequest,
   IdentityIssueRow,
   IdentityRow,
   RecentIntake,
@@ -48,6 +49,8 @@ import type {
   ModuleRow,
   RecommendedModuleList,
   ProjectSkillList,
+  ProjectFixerList,
+  ProjectReadiness,
   ProjectRow,
   ProjectNoOwnerPolicyView,
   SaveProjectNoOwnerPolicyRequest,
@@ -473,6 +476,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       ),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
     updateRepo: (id, body) => call<RepoRow>('PATCH', `${w}/repos/${id}`, body),
+    probeRepo: (id) => call<RepoRow>('POST', `${w}/repos/${id}/probe`),
     deleteRepo: (id) => call<DeleteResult>('DELETE', `${w}/repos/${id}`),
     operationLogs: (q) => {
       const qs = new URLSearchParams(
@@ -495,6 +499,12 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         `${w}/repos/${id}/branches${q ? `?q=${encodeURIComponent(q)}` : ''}`,
       ).then((r) => r.items),
     projects: () => call<Page<ProjectRow>>('GET', `${w}/projects`).then((r) => r.items),
+    projectReadiness: (id) => call<ProjectReadiness>('GET', `${w}/projects/${id}/readiness`),
+    deleteProject: (id, rev, reason) =>
+      call<DeleteResult>(
+        'DELETE',
+        `${w}/projects/${id}?rev=${rev}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`,
+      ),
     environments: (id) =>
       call<Page<EnvironmentRow>>('GET', `${w}/projects/${id}/environments`).then((r) => r.items),
     createEnvironment: (id, v) =>
@@ -900,7 +910,9 @@ export function ticketCalls(ws: string) {
     restartRound: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/restart`),
     selfDeliver: (id: string, body: SelfDeliveryRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
-    create: (projectId: string, body: { title: string; body: string; priority: string }) =>
+    fixers: (projectId: string) =>
+      call<ProjectFixerList>('GET', `${w}/projects/${projectId}/fixers`).then((r) => r.items),
+    create: (projectId: string, body: CreateTicketRequest) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */
     round: (id: string, no: number) => call<RoundRecord>('GET', `${w}/tickets/${id}/rounds/${no}`),

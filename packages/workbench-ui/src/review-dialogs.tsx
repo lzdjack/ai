@@ -1,7 +1,13 @@
 // Dialogs over the workbench (01 §3.4, §10.15; designs PC-打回原因, PC-手动新建工单): send a round
 // back with the reason the bot will read, and create a manual ticket that goes to the bot at once.
-import type { RestartChoices, RestartOption } from '@cloudcraft/core-protocol';
+import type {
+  ProjectFixer,
+  RestartChoices,
+  RestartOption,
+  TicketKind,
+} from '@cloudcraft/core-protocol';
 import {
+  Avatar,
   BellIcon,
   BotIcon,
   CheckBoldIcon,
@@ -12,7 +18,7 @@ import {
   UndoIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Checkbox,
   FailedChecks,
@@ -474,31 +480,80 @@ export interface NewTicketProject {
 }
 
 const PRIORITIES = ['P1', 'P2', 'P3'] as const;
+const KINDS: readonly TicketKind[] = ['bug', 'requirement'];
 
 export function NewTicketDialog(p: {
   projects: NewTicketProject[];
   me: string;
+  meId?: string;
+  loadFixers?: (projectId: string) => Promise<ProjectFixer[]>;
   onClose: () => void;
   onSubmit: (v: {
     project_id: string;
     title: string;
     body: string;
     priority: (typeof PRIORITIES)[number];
+    kind: TicketKind;
+    assignee_user_id?: string;
   }) => Promise<void>;
 }) {
   const t = useT();
   const [project, setProject] = useState(p.projects.find((x) => x.ready)?.id ?? '');
+  const [kind, setKind] = useState<TicketKind>('bug');
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('P2');
+  const [fixers, setFixers] = useState<ProjectFixer[]>([]);
+  const [fixerId, setFixerId] = useState<string>(p.meId ?? '');
+  const [fixerOpen, setFixerOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cur = p.projects.find((x) => x.id === project);
+  const { loadFixers, meId } = p;
+  useEffect(() => {
+    setFixerOpen(false);
+    if (!project || !loadFixers) {
+      setFixers([]);
+      setFixerId(meId ?? '');
+      return;
+    }
+    let alive = true;
+    void loadFixers(project)
+      .then((list) => {
+        if (!alive) return;
+        setFixers(list);
+        setFixerId((prev) => {
+          if (prev && list.some((x) => x.user_id === prev)) return prev;
+          if (meId && list.some((x) => x.user_id === meId)) return meId;
+          return list[0]?.user_id ?? meId ?? '';
+        });
+      })
+      .catch(() => {
+        if (alive) setFixers([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [project, loadFixers, meId]);
+  const pickedFixer = fixers.find((x) => x.user_id === fixerId) ?? null;
+  const fixerLabel = pickedFixer
+    ? pickedFixer.user_id === meId
+      ? t('wb.new.me', { name: pickedFixer.name })
+      : pickedFixer.name
+    : t('wb.new.me', { name: p.me });
+  const fixerName = pickedFixer?.name ?? p.me;
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      await p.onSubmit({ project_id: project, title: title.trim(), body: body.trim(), priority });
+      await p.onSubmit({
+        project_id: project,
+        title: title.trim(),
+        body: body.trim(),
+        priority,
+        kind,
+        ...(fixerId ? { assignee_user_id: fixerId } : {}),
+      });
     } catch (e) {
       setError(errText(e));
       setBusy(false);
@@ -565,6 +620,21 @@ export function NewTicketDialog(p: {
             </div>
           </div>
         </div>
+        <div className="col g6">
+          <span className="f12 w6 t2">{t('ticket.create.kind')}</span>
+          <div className="row g6 wrap">
+            {KINDS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`pill ${k === kind ? 'p-blue wb-pill-on' : 'p-gray'} wb-pillbtn`}
+                onClick={() => setKind(k)}
+              >
+                {t(`ticket.create.kind.${k}`)}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="row g14">
           <div className="col g6 grow" style={{ minWidth: 0 }}>
             <span className="f12 w6 t2">{t('wb.new.env')}</span>
@@ -584,11 +654,64 @@ export function NewTicketDialog(p: {
               <ChevronDownIcon style={{ color: 'var(--text-3)' }} />
             </div>
           </div>
-          <div className="col g6" style={{ width: 220, flex: 'none' }}>
-            <span className="f12 w6 t2">{t('wb.new.assignee')}</span>
-            <div className="row g8 wb-sel">
-              <span className="f13 w6 grow ell">{t('wb.new.me', { name: p.me })}</span>
-              <ChevronDownIcon style={{ color: 'var(--text-3)' }} />
+          <div className="col g6" style={{ width: 256, flex: 'none' }}>
+            <span className="f12 w6 t2">{t('ticket.create.assignee_label')}</span>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`cc-select cc-select-sm wb-fixer-sel${fixerOpen ? ' is-open' : ''}`}
+                style={{ width: '100%', height: 36 }}
+                aria-expanded={fixerOpen}
+                aria-label={t('ticket.create.assignee_label')}
+                disabled={!fixers.length}
+                onClick={() => setFixerOpen((o) => !o)}
+              >
+                <Avatar name={fixerName} label={fixerName.slice(0, 1)} size={20} />
+                <span className="cc-sel-val ell">{fixerLabel}</span>
+                {pickedFixer ? (
+                  <span className="f11 t3" style={{ flex: 'none' }}>
+                    {t('ticket.create.open_count', { n: pickedFixer.open_count })}
+                  </span>
+                ) : null}
+                <span className="cc-sel-sp" />
+                <span className="cc-sel-caret">
+                  <ChevronDownIcon width={12} height={12} />
+                </span>
+              </button>
+              {fixerOpen && fixers.length ? (
+                <>
+                  <div className="ik-popscrim" onClick={() => setFixerOpen(false)} />
+                  <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
+                    {fixers.map((f) => {
+                      const sel = f.user_id === fixerId;
+                      const lbl = f.user_id === meId ? t('wb.new.me', { name: f.name }) : f.name;
+                      return (
+                        <button
+                          key={f.user_id}
+                          type="button"
+                          role="option"
+                          aria-selected={sel}
+                          className={`cc-menu-item${sel ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            setFixerId(f.user_id);
+                            setFixerOpen(false);
+                          }}
+                        >
+                          <span className="cc-mi-ck">
+                            {sel ? <CheckIcon width={11} height={11} /> : null}
+                          </span>
+                          <Avatar name={f.name} label={f.name.slice(0, 1)} size={20} />
+                          <span className="grow ell">{lbl}</span>
+                          <span className="f11 t3" style={{ flex: 'none' }}>
+                            {t('ticket.create.open_count', { n: f.open_count })}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <div className="wb-fixer-hint f11 t3">{t('ticket.create.fixers_hint')}</div>
+                  </div>
+                </>
+              ) : null}
             </div>
           </div>
         </div>
