@@ -273,6 +273,7 @@ export function StepEnvironments(p: {
                 <div className="ob-flab">{t('ob.s3.f.tier')}</div>
                 <label className="ob-dinp is-md ob-dsel">
                   <select
+                    className="cc-select"
                     value={form.env_tier}
                     onChange={(e) => setForm({ ...form, env_tier: e.target.value })}
                   >
@@ -477,6 +478,7 @@ function AccountLine(p: {
       <label className={`ob-dinp ob-dsel ob-perm-sel is-${a.data_permission}`}>
         {a.data_permission === 'read_write' ? <PencilIcon /> : <EyeIcon />}
         <select
+          className="cc-select"
           value={a.data_permission}
           onChange={(e) => p.onPatch({ data_permission: e.target.value })}
         >
@@ -691,6 +693,7 @@ function AccountDrawer(p: {
                 </span>
               ) : null}
               <select
+                className="cc-select"
                 value={envId}
                 disabled={!!edit}
                 onChange={(e) => {

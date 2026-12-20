@@ -367,7 +367,7 @@ export function ReleaseConfigDrawer(p: {
       style={extra?.width ? { width: extra.width, flex: 'none' } : { flex: 1 }}
     >
       <select
-        className={extra?.mono ? 'mono' : undefined}
+        className={extra?.mono ? 'cc-select mono' : 'cc-select'}
         value={value}
         disabled={readOnly || extra?.disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -462,7 +462,11 @@ export function ReleaseConfigDrawer(p: {
         <div className="row g8">
           <span className="f12 t3">{t('rc.repo')}</span>
           <label className="ob-dinp is-md ob-dsel" style={{ flex: 1 }}>
-            <select value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+            <select
+              className="cc-select"
+              value={repoId}
+              onChange={(e) => setRepoId(e.target.value)}
+            >
               {settings.items.map((x) => (
                 <option key={x.repo_id} value={x.repo_id}>
                   {x.connector_name
@@ -730,7 +734,12 @@ export function ReleaseConfigDrawer(p: {
                       </label>
                     ) : isCmd ? (
                       <label className="ob-dinp is-md ob-dsel set-env-t">
-                        <select value="none" disabled={readOnly} onChange={() => undefined}>
+                        <select
+                          className="cc-select"
+                          value="none"
+                          disabled={readOnly}
+                          onChange={() => undefined}
+                        >
                           <option value="none">{t('rc.no_release')}</option>
                         </select>
                         <ChevronDownIcon />

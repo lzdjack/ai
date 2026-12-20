@@ -9,6 +9,7 @@ import {
   type HealthCheckResponse,
   type ModuleRow,
   type PluginInfo,
+  type ProjectReadiness,
   type ProjectRow,
   type RecommendedModule,
   type RepoRow,
@@ -1013,6 +1014,7 @@ function StepHealth(p: {
   const [res, setRes] = useState<HealthCheckResponse | null>(null);
   const [flows, setFlows] = useState<Record<string, FlowStatus>>({});
   const [accounts, setAccounts] = useState<EnvAccountRow[] | null>(null);
+  const [readiness, setReadiness] = useState<ProjectReadiness[]>([]);
   const [startError, setStartError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const started = useRef(false);
@@ -1023,8 +1025,12 @@ function StepHealth(p: {
     const t0 = Date.now();
     void (async () => {
       try {
-        const r = await calls.healthCheck();
+        const [r, rds] = await Promise.all([
+          calls.healthCheck(),
+          Promise.all(p.projects.map((x) => calls.projectReadiness(x.id).catch(() => null))),
+        ]);
         setRes(r);
+        setReadiness(rds.filter((x): x is ProjectReadiness => !!x));
         await Promise.all(
           r.flows.map(async (f) => {
             const done = await waitFlow(calls, f.flow_id, c.signal);
@@ -1037,11 +1043,15 @@ function StepHealth(p: {
           r.flows.map((f) => calls.envAccounts(f.project_id).catch(() => [])),
         );
         setAccounts(lists.flat());
+        const rdsAfter = await Promise.all(
+          p.projects.map((x) => calls.projectReadiness(x.id).catch(() => null)),
+        );
+        setReadiness(rdsAfter.filter((x): x is ProjectReadiness => !!x));
       } catch (e) {
         setStartError(errText(e));
       }
     })();
-  }, [calls]);
+  }, [calls, p.projects]);
   const facts = res?.facts;
   const running = !startError && (!res || res.flows.some((f) => !flows[f.flow_id]));
   const nodeOf = (key: string) =>
@@ -1077,14 +1087,28 @@ function StepHealth(p: {
     facts?.connectors ??
     p.connectors.map((c) => ({ name: c.name, enabled: c.status === 'enabled' }));
   const connOk = conns.length > 0 && conns.every((c) => c.enabled);
-  // nothing to run is not a pass: say what step 1 or 2 still needs
+  const readinessMissing = [
+    ...new Set(
+      readiness.flatMap((r) => r.items.filter((i) => i.required && !i.ok).map((i) => i.key)),
+    ),
+  ];
+  const envRequired = readiness.some((r) =>
+    r.items.some((i) => i.key === 'test_env' && i.required),
+  );
+  const runnerRequired = readiness.some((r) =>
+    r.items.some((i) => i.key === 'release_runner' && i.required),
+  );
+  const runnerMissing = readinessMissing.includes('release_runner');
+  // nothing to run is not a pass: say what step 1 or 2 still needs, aligned with projectReadiness
   const missing = running
     ? null
     : !conns.length
       ? t('ob.s4.missing.connectors')
-      : !rwCount
-        ? t('ob.s4.missing.rw')
-        : null;
+      : readinessMissing.length
+        ? readinessMissing.map((k) => t(`project.readiness.missing.${k}`)).join(' · ')
+        : !rwCount
+          ? t('project.readiness.missing.code')
+          : null;
   const problem = failure ?? missing;
   const state = problem ? 'bad' : running ? 'run' : 'ok';
   const notProbed = facts?.repos.not_probed ?? [];
@@ -1135,7 +1159,13 @@ function StepHealth(p: {
         : t('ob.s4.c.probe.ok'),
     },
     !envs.length
-      ? { mark: 'off', text: t('ob.s4.c.envs.none_text'), side: t('ob.s4.c.envs.none') }
+      ? {
+          mark: envRequired ? 'warn' : 'ok',
+          text: envRequired
+            ? t('project.readiness.missing.test_env')
+            : t('project.readiness.test_env.optional'),
+          side: envRequired ? t('ob.s4.c.envs.none') : t('set.env.optional'),
+        }
       : !accountTotal
         ? {
             mark: 'off',
@@ -1153,6 +1183,20 @@ function StepHealth(p: {
               text: t('ob.s4.c.envs.done', { e: opened, a: loggedIn.length }),
               side: [...new Set(envs.map((e) => t(`ob.tier.${e.tier}`)))].join(' / '),
             },
+    ...(runnerRequired
+      ? [
+          {
+            key: 'release_runner',
+            mark: runnerMissing ? ('warn' as const) : ('ok' as const),
+            text: t(
+              runnerMissing
+                ? 'project.readiness.missing.release_runner'
+                : 'project.readiness.release_runner.ok',
+            ),
+            side: t(runnerMissing ? 'set.runner.go' : 'ob.s4.c.connectors.ok'),
+          },
+        ]
+      : []),
     ...troubles.map((a): Row => ({
       key: a.id,
       mark: 'warn',

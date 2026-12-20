@@ -1227,14 +1227,23 @@ button.ob-env:not(.is-add) {
   min-width: 0;
   border: 0;
   background: none;
+  background-image: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
   outline: none;
   font: inherit;
   color: var(--text);
   height: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ob-dinp select {
-  appearance: none;
   cursor: pointer;
+}
+.ob-dinp select.cc-select:focus-visible {
+  box-shadow: none;
 }
 .ob-dsel {
   background: var(--glass-2);
