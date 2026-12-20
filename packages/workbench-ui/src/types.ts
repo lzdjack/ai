@@ -1,7 +1,7 @@
 // View models of the workbench panels. P4 maps the API's ticket DTOs (core-protocol) onto these; U1
 // feeds them sample data shaped like the approved design.
 
-import type { AiApprovalCard } from '@cloudcraft/core-protocol';
+import type { AcceptanceCheckView, AiApprovalCard } from '@cloudcraft/core-protocol';
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
@@ -162,7 +162,7 @@ export type FlowItemVM =
       minutes: number;
       delivery?: DeliveryVM;
       /** sha null: no code change to approve, the ticket is closed (确认结单) */
-      review?: { sha: string | null };
+      review?: { sha: string | null; acceptanceBlocked?: boolean };
       /** per step: see StepState; all done when left out */
       stepStates?: StepState[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
@@ -234,9 +234,15 @@ export interface TicketDetailVM {
     running: boolean;
   };
   rail: {
+    /** 验收检查确认卡（01 §10.15）：本轮有验收检查时排在右栏最上方 */
+    acceptance?: {
+      check: AcceptanceCheckView;
+      canConfirm: boolean;
+    };
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
     completion?: {
       prodLive: boolean;
+      delivered: boolean;
       releasing: boolean;
       /** left out: the ticket needs no confirmation on its source */
       platformConfirmed?: boolean;

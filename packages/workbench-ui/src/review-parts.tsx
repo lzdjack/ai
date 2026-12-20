@@ -6,7 +6,10 @@ import {
   CheckBoldIcon,
   CheckIcon,
   ChevronDownIcon,
+  CloseIcon,
+  LockIcon,
   UndoIcon,
+  WarnIcon,
   useT,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -138,6 +141,9 @@ export function ReviewBar(p: {
   attached: CodeLocation | null;
   onDetach: () => void;
   busy?: boolean;
+  acceptanceBlocked?: boolean;
+  reviewError?: string | null;
+  onDismissReviewError?: () => void;
   onApprove: () => void;
   onReject: () => void;
   /** 独立复核's doubts nobody has handled yet: said, never in the way */
@@ -145,32 +151,67 @@ export function ReviewBar(p: {
 }) {
   const t = useT();
   return (
-    <div className="row g10 rv-bar">
-      <span className="f12 t3">
-        {t('wb.review.target')}{' '}
-        <span className="mono" style={{ color: 'var(--text)' }}>
-          {p.sha}
-        </span>{' '}
-        · {t('rv.round', { n: p.round })}
-        {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
-      </span>
-      {p.attached ? (
-        <span className="cc-pill rv-attached" title={p.attached.path}>
-          {t('rv.attached', { at: positionOf(p.attached) })}
-          <button type="button" className="wb-link rv-plain" onClick={p.onDetach}>
-            {t('rv.detach')}
-          </button>
-        </span>
+    <div className="col g6 rv-bar-wrap">
+      <div className="row g10 rv-bar">
+        {p.acceptanceBlocked ? (
+          <span className="row g6 f12 w6 wb-review-lock">
+            <LockIcon width={13} height={13} />
+            <span>{t('ticket.acceptance.lock_hint')}</span>
+          </span>
+        ) : (
+          <span className="f12 t3">
+            {t('wb.review.target')}{' '}
+            <span className="mono" style={{ color: 'var(--text)' }}>
+              {p.sha}
+            </span>{' '}
+            · {t('rv.round', { n: p.round })}
+            {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
+          </span>
+        )}
+        {p.attached ? (
+          <span className="cc-pill rv-attached" title={p.attached.path}>
+            {t('rv.attached', { at: positionOf(p.attached) })}
+            <button type="button" className="wb-link rv-plain" onClick={p.onDetach}>
+              {t('rv.detach')}
+            </button>
+          </span>
+        ) : null}
+        <span className="grow" />
+        <Button variant="red" size="lg" onClick={p.onReject} disabled={p.busy}>
+          <UndoIcon />
+          {t('wb.review.reject')}
+        </Button>
+        <Button
+          variant="pri"
+          size="lg"
+          onClick={p.onApprove}
+          disabled={p.busy || p.acceptanceBlocked}
+        >
+          <CheckBoldIcon />
+          {t('wb.review.approve', { sha: p.sha })}
+        </Button>
+      </div>
+      {p.reviewError ? (
+        <div
+          className="cc-toast is-err wb-review-toast"
+          role="alert"
+          style={{ margin: '0 16px 8px' }}
+        >
+          <WarnIcon width={15} height={15} style={{ flex: 'none' }} />
+          <span className="grow">{p.reviewError}</span>
+          {p.onDismissReviewError ? (
+            <button
+              type="button"
+              className="rv-plain t3"
+              style={{ display: 'flex', flex: 'none' }}
+              aria-label={t('ob.close')}
+              onClick={p.onDismissReviewError}
+            >
+              <CloseIcon width={13} height={13} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
-      <span className="grow" />
-      <Button variant="red" size="lg" onClick={p.onReject} disabled={p.busy}>
-        <UndoIcon />
-        {t('wb.review.reject')}
-      </Button>
-      <Button variant="pri" size="lg" onClick={p.onApprove} disabled={p.busy}>
-        <CheckBoldIcon />
-        {t('wb.review.approve', { sha: p.sha })}
-      </Button>
     </div>
   );
 }
