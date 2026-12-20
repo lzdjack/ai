@@ -9604,7 +9604,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -21728,6 +21735,56 @@
           },
           "covers_ticket": {
             "type": "boolean"
+          }
+        }
+      },
+      "EnvironmentList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EnvironmentRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "env_code",
+          "env_tier",
+          "name",
+          "entry_url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "env_code": {
+            "type": "string"
+          },
+          "env_tier": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "entry_url": {
+            "type": "string"
           }
         }
       },

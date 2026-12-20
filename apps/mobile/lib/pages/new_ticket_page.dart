@@ -29,6 +29,12 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   var _loadingProjects = true;
   String? _projectId;
 
+  /// projects a ticket can be fixed in (a read-write repo: the readiness `code` item, as on PC)
+  Set<String> _ready = const {};
+
+  /// each project's test environment, where Bot reproduces the problem
+  Map<String, EnvironmentRow?> _envs = const {};
+
   List<ProjectFixer> _fixers = const [];
   var _loadingFixers = false;
   String? _assigneeId;
@@ -64,11 +70,30 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       _error = null;
     });
     try {
-      final res = await ref.read(apiProvider).projects.getWorkspacesProjects(ws: ws);
+      final api = ref.read(apiProvider).projects;
+      final res = await api.getWorkspacesProjects(ws: ws);
+      final facts = await Future.wait(
+        res.items.map(
+          (p) => Future.wait<Object>([
+            api.getWorkspacesProjectsByIdReadiness(ws: ws, id: p.id),
+            api.getWorkspacesProjectsByIdEnvironments(ws: ws, id: p.id),
+          ]),
+        ),
+      );
       if (!mounted) return;
-      final first = res.items.firstOrNull;
+      final ready = <String>{};
+      final envs = <String, EnvironmentRow?>{};
+      for (final (i, p) in res.items.indexed) {
+        final readiness = facts[i][0] as ProjectReadiness;
+        final env = facts[i][1] as EnvironmentList;
+        if (readiness.items.any((x) => x.key == ProjectReadinessItemKey.code && x.ok)) ready.add(p.id);
+        envs[p.id] = env.items.where((e) => e.envTier == 'test_gate').firstOrNull;
+      }
+      final first = res.items.where((p) => ready.contains(p.id)).firstOrNull;
       setState(() {
         _projects = res.items;
+        _ready = ready;
+        _envs = envs;
         _projectId = first?.id;
         _loadingProjects = false;
       });
@@ -124,17 +149,20 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       _error = null;
     });
     try {
-      final res = await ref.read(apiProvider).projects.postWorkspacesProjectsByIdTickets(
-        ws: ws,
-        id: _projectId!,
-        body: CreateTicketRequest(
-          title: _title.text.trim(),
-          body: _steps.text.trim(),
-          priority: _priority,
-          kind: _kind,
-          assigneeUserId: _assigneeId,
-        ),
-      );
+      final res = await ref
+          .read(apiProvider)
+          .projects
+          .postWorkspacesProjectsByIdTickets(
+            ws: ws,
+            id: _projectId!,
+            body: CreateTicketRequest(
+              title: _title.text.trim(),
+              body: _steps.text.trim(),
+              priority: _priority,
+              kind: _kind,
+              assigneeUserId: _assigneeId,
+            ),
+          );
       ref.invalidate(ticketsProvider);
       if (mounted) Navigator.of(context).pop(res.id);
     } on Object catch (e) {
@@ -165,13 +193,14 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     final selectedFixer = _fixers.where((x) => x.userId == _assigneeId).firstOrNull;
     final fixerName = selectedFixer?.name ?? me?.displayName ?? '';
     final isMe = selectedFixer != null ? selectedFixer.userId == me?.id : true;
+    final env = _projectId == null ? null : _envs[_projectId];
 
     return CcPushedPage(
       child: Column(
         children: [
           CcNavBar(
             back: l.mkCancel,
-            title: l.wbNewTitle,
+            title: l.mNewTitle,
             trailing: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _canSubmit ? _submit : null,
@@ -197,10 +226,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
               children: [
-                Text(
-                  l.wbNewSub,
-                  style: TextStyle(fontSize: 13, color: c.text2, height: 1.45),
-                ),
+                Text(l.mNewSub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.45)),
                 const SizedBox(height: 14),
                 _FieldLabel(l.wbNewProject),
                 if (_loadingProjects)
@@ -214,9 +240,9 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                     children: [
                       for (final p in _projects)
                         _ChoicePill(
-                          label: p.name,
+                          label: _ready.contains(p.id) ? l.wbNewProjectReady(p.name) : l.wbNewProjectNoRepo(p.name),
                           selected: p.id == _projectId,
-                          onTap: () => _selectProject(p.id),
+                          onTap: _ready.contains(p.id) ? () => _selectProject(p.id) : null,
                         ),
                     ],
                   ),
@@ -239,7 +265,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                _FieldLabel(l.wbNewPriority),
+                _FieldLabel(l.mNewPriority),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -249,53 +275,67 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                       (CreateTicketRequestPriority.p2, l.wbNewPriorityP2),
                       (CreateTicketRequestPriority.p3, l.wbNewPriorityP3),
                     ])
-                      _ChoicePill(
-                        label: label,
-                        selected: _priority == p,
-                        onTap: () => setState(() => _priority = p),
-                      ),
+                      _ChoicePill(label: label, selected: _priority == p, onTap: () => setState(() => _priority = p)),
                   ],
                 ),
                 const SizedBox(height: 16),
                 CcGlass(
                   raised: true,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _fixers.isEmpty ? null : _pickFixer,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 50),
-                      child: Row(
-                        children: [
-                          Text(l.wbNewAssignee, style: TextStyle(fontSize: 15, color: c.text)),
-                          const Spacer(),
-                          if (_loadingFixers)
-                            const CupertinoActivityIndicator()
-                          else if (fixerName.isNotEmpty) ...[
-                            CcAvatar(name: fixerName.characters.first, size: 24),
-                            const SizedBox(width: 8),
-                            Text(
-                              isMe ? l.wbNewMe(fixerName) : fixerName,
-                              style: TextStyle(fontSize: 15, color: c.text2),
-                            ),
-                            if (_fixers.length > 1) ...[
-                              const SizedBox(width: 6),
-                              Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+                  child: Column(
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _fixers.isEmpty ? null : _pickFixer,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          child: Row(
+                            children: [
+                              Text(l.mNewFixer, style: TextStyle(fontSize: 15, color: c.text)),
+                              const Spacer(),
+                              if (_loadingFixers)
+                                const CupertinoActivityIndicator()
+                              else if (fixerName.isNotEmpty) ...[
+                                CcAvatar(name: fixerName.characters.first, size: 24),
+                                const SizedBox(width: 8),
+                                Text(
+                                  isMe ? l.wbNewMe(fixerName) : fixerName,
+                                  style: TextStyle(fontSize: 15, color: c.text2),
+                                ),
+                                if (_fixers.length > 1) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+                                ],
+                              ],
                             ],
-                          ],
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
+                      Container(height: 1, color: c.hair),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 50),
+                        child: Row(
+                          children: [
+                            Text(l.wbNewEnv, style: TextStyle(fontSize: 15, color: c.text)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                env?.name ?? l.wbNewEnvNone,
+                                textAlign: TextAlign.right,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 15, color: env == null ? c.text3 : c.text2),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 16),
                 _FieldLabel(l.wbNewTicketTitle),
-                _BoxField(
-                  controller: _title,
-                  focusNode: _titleFocus,
-                  placeholder: l.wbNewTicketTitle,
-                  maxLines: 1,
-                ),
+                _BoxField(controller: _title, focusNode: _titleFocus, placeholder: l.wbNewTicketTitle, maxLines: 1),
                 const SizedBox(height: 16),
                 _FieldLabel(l.wbNewSteps),
                 _BoxField(
@@ -341,12 +381,14 @@ class _ChoicePill extends StatelessWidget {
   const _ChoicePill({required this.label, required this.selected, required this.onTap});
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+
+  /// null: can't be picked (shown dimmed)
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    return GestureDetector(
+    final pill = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: AnimatedContainer(
@@ -373,6 +415,7 @@ class _ChoicePill extends StatelessWidget {
         ),
       ),
     );
+    return onTap == null ? Opacity(opacity: .5, child: pill) : pill;
   }
 }
 
@@ -475,10 +518,7 @@ class _FixerSheet extends StatelessWidget {
                               ),
                             ),
                           ),
-                          Text(
-                            l.ticketCreateOpenCount(f.openCount),
-                            style: TextStyle(fontSize: 13, color: c.text3),
-                          ),
+                          Text(l.ticketCreateOpenCount(f.openCount), style: TextStyle(fontSize: 13, color: c.text3)),
                           const SizedBox(width: 8),
                           SizedBox(
                             width: 18,
