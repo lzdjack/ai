@@ -51,7 +51,8 @@ const dispatchModel: FauxFn = (context) => {
   }
   return fauxAssistantMessage([fauxText('已收到工作流材料，开始排查。')]);
 };
-faux.setResponses([dispatchModel]);
+// 预填多份响应，避免盲写检查会话与修复任务会话并发取队列时把单条响应抽空
+faux.setResponses(Array.from({ length: 8 }, () => dispatchModel));
 
 const fake: CodeSourceConnector = {
   manifest: {
