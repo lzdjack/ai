@@ -23,6 +23,7 @@ import {
   SparkFillIcon,
   ServerIcon,
   UndoIcon,
+  WarnIcon,
   Avatar,
   useT,
 } from '@cloudcraft/ui-kit';
@@ -95,6 +96,10 @@ export interface ReleaseActions {
   onOpenChange?: () => void;
   /** 进入工单看第 N 轮 ›: the ticket's conversation, where the next round runs */
   onOpenTicket?: () => void;
+  /** closes the approved ticket from the single-trunk delivery rail */
+  onComplete?: (confirmed: boolean) => Promise<void>;
+  /** 去设置 · 执行器 ›: opens Settings → Executors when waiting for a release executor */
+  onOpenExecutors?: () => void;
 }
 
 export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
@@ -476,6 +481,29 @@ function PkgCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
+function WaitBanner({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
+  if (!vm.waitBanner) return null;
+  return (
+    <div className="cc-banner cc-banner-warn row g10 wb-wait-banner">
+      <WarnIcon width={16} height={16} style={{ flex: 'none', color: 'var(--ink-orange)' }} />
+      <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+        <span className="f13 w7">{vm.waitBanner.title}</span>
+        <span className="f12 t2">{vm.waitBanner.body}</span>
+      </div>
+      {a.onOpenExecutors ? (
+        <button
+          type="button"
+          className="wb-link f12 w6 rv-plain"
+          style={{ flex: 'none' }}
+          onClick={a.onOpenExecutors}
+        >
+          {vm.waitBanner.action}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ReleasePanel({
   vm,
   a,
@@ -487,6 +515,96 @@ export function ReleasePanel({
   bare?: boolean;
 }) {
   const t = useT();
+  if (vm.trunk) {
+    const tr = vm.trunk;
+    const showSideCard =
+      vm.side.kind === 'review' || vm.side.kind === 'retry' || vm.side.kind === 'next_round';
+    return (
+      <ScrollArea className="grow wb-rel-scroll" style={{ minHeight: 0 }}>
+        <div className="col g12 wb-rel">
+          {bare ? null : (
+            <div className="row g10">
+              <span className="f16 w7" style={{ flex: 'none' }}>
+                {tr.title}
+              </span>
+              <span className="f12 t3 grow ell">{vm.meta}</span>
+              <span
+                className={`pill p-${tr.pill.tone}${tr.pill.tone === 'teal' ? ' wb-rel-pill is-teal' : ''}`}
+              >
+                {tr.pill.text}
+              </span>
+            </div>
+          )}
+          {a.error ? (
+            <div className="wb-err" style={{ marginTop: -4 }}>
+              {a.error}
+            </div>
+          ) : null}
+          <WaitBanner vm={vm} a={a} />
+          <div className="f12 t3 wb-trunk-sub">{tr.subtitle}</div>
+          <Card className="col wb-trunk-card">
+            {tr.steps.map((s, i) => (
+              <div key={s.name} className="row g12 wb-trunk-row">
+                <Dot tone={s.tone} i={i} />
+                <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+                  <div className="row g8">
+                    <span
+                      className={`f13 w6 wb-pst-name${s.tone === 'you' ? ' is-you' : s.tone === 'err' ? ' is-err' : ''}`}
+                    >
+                      {s.name}
+                    </span>
+                    {s.tag ? <Tag tone={s.tag.tone}>{s.tag.text}</Tag> : null}
+                  </div>
+                  <span className="f12 t3 ell">{s.sub}</span>
+                </div>
+              </div>
+            ))}
+            {tr.mr ? (
+              <div className="row g10 wb-trunk-mr">
+                <span className="f12 t3" style={{ flex: 'none' }}>
+                  {t('rel.mr.label')}
+                </span>
+                <span className="mono f12 w6 grow ell">{tr.mr.pair}</span>
+                {tr.mr.url ? (
+                  <a
+                    className="f12 w6 wb-link"
+                    style={{ flex: 'none' }}
+                    href={tr.mr.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {tr.mr.openLabel}
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+            {tr.startBtn ? (
+              <div className="row g10 wb-trunk-foot">
+                <span className="f12 t3 grow">{tr.beforeFoot}</span>
+                <Button
+                  variant="pri"
+                  size="lg"
+                  disabled={a.busy}
+                  onClick={tr.startBtn.kind === 'start' ? a.onStart : a.onRequestMain}
+                >
+                  <CheckBoldIcon />
+                  {tr.startBtn.label}
+                </Button>
+              </div>
+            ) : null}
+          </Card>
+          {showSideCard ? (
+            <div className="row g14" style={{ alignItems: 'stretch' }}>
+              {vm.pkg.kind === 'conflict' || vm.pkg.kind === 'failure' ? (
+                <PkgCard vm={vm} a={a} />
+              ) : null}
+              <SideCard vm={vm} a={a} />
+            </div>
+          ) : null}
+        </div>
+      </ScrollArea>
+    );
+  }
   return (
     <ScrollArea className="grow wb-rel-scroll" style={{ minHeight: 0 }}>
       <div className="col g12 wb-rel">
@@ -513,42 +631,45 @@ export function ReleasePanel({
             {a.error}
           </div>
         ) : null}
-        <Card className="row g16 wb-env">
-          {vm.envs.map((e, i) => (
-            <div key={i} className="row g16" style={{ flex: 1, minWidth: 0 }}>
-              {i ? <span className="wb-env-sep" /> : null}
-              <div className="col g6" style={{ flex: 1, minWidth: 0, opacity: e.on ? 1 : 0.8 }}>
-                <div className="row g8">
-                  <span className={`wb-env-ic${e.on ? '' : ' is-off'}`}>
-                    <ServerIcon />
-                  </span>
-                  <span className="f13 w7">{e.name}</span>
-                  <Tag tone={e.tag.tone}>{e.tag.text}</Tag>
-                </div>
-                <div className="row g8">
-                  <span className={`mono f15 w6${e.fromStruck ? ' wb-env-old' : ''}`}>
-                    {e.from}
-                  </span>
-                  {e.to ? (
-                    <>
-                      <span className="t3">
-                        <ArrowRightIcon />
-                      </span>
-                      <span
-                        className={`${e.to.mono ? 'mono f15 w7' : 'f13 w6'} ${e.to.struck ? 'wb-env-old' : e.fromStruck ? '' : 'wb-env-new'}`}
-                      >
-                        {e.to.text}
-                      </span>
-                    </>
-                  ) : null}
-                  <span className="f12 t3 grow ell" style={{ textAlign: 'right' }}>
-                    {e.note}
-                  </span>
+        <WaitBanner vm={vm} a={a} />
+        {vm.envs.length ? (
+          <Card className="row g16 wb-env">
+            {vm.envs.map((e, i) => (
+              <div key={i} className="row g16" style={{ flex: 1, minWidth: 0 }}>
+                {i ? <span className="wb-env-sep" /> : null}
+                <div className="col g6" style={{ flex: 1, minWidth: 0, opacity: e.on ? 1 : 0.8 }}>
+                  <div className="row g8">
+                    <span className={`wb-env-ic${e.on ? '' : ' is-off'}`}>
+                      <ServerIcon />
+                    </span>
+                    <span className="f13 w7">{e.name}</span>
+                    <Tag tone={e.tag.tone}>{e.tag.text}</Tag>
+                  </div>
+                  <div className="row g8">
+                    <span className={`mono f15 w6${e.fromStruck ? ' wb-env-old' : ''}`}>
+                      {e.from}
+                    </span>
+                    {e.to ? (
+                      <>
+                        <span className="t3">
+                          <ArrowRightIcon />
+                        </span>
+                        <span
+                          className={`${e.to.mono ? 'mono f15 w7' : 'f13 w6'} ${e.to.struck ? 'wb-env-old' : e.fromStruck ? '' : 'wb-env-new'}`}
+                        >
+                          {e.to.text}
+                        </span>
+                      </>
+                    ) : null}
+                    <span className="f12 t3 grow ell" style={{ textAlign: 'right' }}>
+                      {e.note}
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </Card>
+            ))}
+          </Card>
+        ) : null}
         {vm.rollback ? (
           <div className="row g10 wb-rel-rolled">
             <HistoryIcon width={18} height={18} className="wb-rel-rolled-ic" />
@@ -632,7 +753,80 @@ export function ReleasePanel({
 
 export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   const t = useT();
+  const [completing, setCompleting] = useState(false);
+  const [completeErr, setCompleteErr] = useState<string | null>(null);
   const r = vm.rail;
+  if (vm.trunk) {
+    const tr = vm.trunk.rail;
+    const doComplete = async () => {
+      if (!a.onComplete || completing) return;
+      setCompleting(true);
+      setCompleteErr(null);
+      try {
+        await a.onComplete(false);
+      } catch (e) {
+        setCompleteErr(errText(e));
+      } finally {
+        setCompleting(false);
+      }
+    };
+    return (
+      <aside className="glass panel col g12 wb-rail">
+        <Card
+          className={`wb-rail-card${tr.merged && tr.canComplete ? ' is-you' : ''}`}
+          style={{ padding: '12px 14px' }}
+        >
+          <div className="wb-mini">{tr.title}</div>
+          <div className="row g8 wb-gate">
+            <Ck tone={tr.reviewed ? 'ok' : 'off'} />
+            <span className={`grow${tr.reviewed ? '' : ' t2'}`}>
+              {t('rel.trunk.rail_reviewed')}
+            </span>
+          </div>
+          <div className="row g8 wb-gate">
+            <Ck tone={tr.merged ? 'ok' : 'off'} />
+            <span className={`grow${tr.merged ? '' : ' t2'}`}>
+              {t(tr.merged ? 'rel.trunk.rail_merged' : 'rel.trunk.rail_pending')}
+            </span>
+          </div>
+          {tr.canComplete && a.onComplete ? (
+            <Button
+              variant={tr.merged ? 'pri' : 'sec'}
+              style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+              disabled={a.busy || completing || tr.releasing || !tr.merged}
+              onClick={() => void doComplete()}
+            >
+              <CheckIcon width={14} height={14} />
+              {t('wb.rail.complete_btn')}
+            </Button>
+          ) : null}
+          {completeErr ? (
+            <div className="f12" style={{ marginTop: 6, color: 'var(--ink-red)' }}>
+              {completeErr}
+            </div>
+          ) : null}
+          <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.55 }}>
+            {tr.hint}
+          </div>
+        </Card>
+        <Card style={{ padding: '12px 14px' }}>
+          <div className="wb-mini">{t(r.log.length ? 'rel.log.title' : 'rel.log.title_empty')}</div>
+          {r.log.length ? (
+            <div className="wb-log t2">
+              {r.log.map((l, i) => (
+                <div key={i} className="ln">
+                  <span className="ts">{l.ts}</span>
+                  <span>{l.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="f13 t3">{t('rel.log.empty')}</div>
+          )}
+        </Card>
+      </aside>
+    );
+  }
   return (
     <aside className="glass panel col g12 wb-rail">
       <Card
@@ -716,24 +910,28 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             ) : null}
           </div>
         ))}
-        <Button
-          variant={r.prod.enabled ? 'pri' : 'sec'}
-          style={{
-            width: '100%',
-            justifyContent: 'center',
-            marginTop: 8,
-            ...(r.prod.enabled ? {} : { opacity: 0.46 }),
-          }}
-          disabled={!r.prod.enabled || a.busy}
-          onClick={a.onReleaseProd}
-        >
-          <RocketIcon />
-          {t('rel.prod')}
-        </Button>
-        <AccountLine text={r.prod.account} onChange={() => a.onAccount('provider')} />
-        <div className="f12 t3" style={{ marginTop: 8 }}>
-          {r.prod.who}
-        </div>
+        {r.showProd ? (
+          <>
+            <Button
+              variant={r.prod.enabled ? 'pri' : 'sec'}
+              style={{
+                width: '100%',
+                justifyContent: 'center',
+                marginTop: 8,
+                ...(r.prod.enabled ? {} : { opacity: 0.46 }),
+              }}
+              disabled={!r.prod.enabled || a.busy}
+              onClick={a.onReleaseProd}
+            >
+              <RocketIcon />
+              {t('rel.prod')}
+            </Button>
+            <AccountLine text={r.prod.account} onChange={() => a.onAccount('provider')} />
+            <div className="f12 t3" style={{ marginTop: 8 }}>
+              {r.prod.who}
+            </div>
+          </>
+        ) : null}
       </Card>
       <Card style={{ padding: '12px 14px' }}>
         <div className="wb-mini">{t(r.log.length ? 'rel.log.title' : 'rel.log.title_empty')}</div>

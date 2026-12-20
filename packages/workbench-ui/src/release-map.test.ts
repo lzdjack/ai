@@ -1,5 +1,6 @@
+import type { DeliveryView, TicketDetail } from '@cloudcraft/core-protocol';
 import { expect, it } from 'vitest';
-import { resolutionFiles } from './release-map.ts';
+import { releaseVM, resolutionFiles } from './release-map.ts';
 
 // what `git show --remerge-diff` prints for a merge commit that resolved one conflict
 const REMERGE = `diff --git a/l.ts b/l.ts
@@ -34,4 +35,324 @@ it('解冲突的改动：去掉冲突标记，删掉的行标出是本单的还�
     },
   ]);
   expect(resolutionFiles('')).toEqual([]);
+});
+
+const t = (k: string, p?: Record<string, string | number>) =>
+  p
+    ? `${k}:${Object.entries(p)
+        .map(([a, b]) => `${a}=${b}`)
+        .join(',')}`
+    : k;
+
+const baseTicket = (over: Record<string, unknown> = {}) =>
+  ({
+    id: 't1',
+    no: 'M-1',
+    title: 'Fix',
+    status: 'approved',
+    current_round: 1,
+    is_assignee: true,
+    assignees: [{ user_id: 'u1', display_name: '林某' }],
+    completion: {
+      can: true,
+      prod_live: false,
+      delivered: false,
+      releasing: false,
+      platform_confirmed: null,
+    },
+    rounds: [
+      {
+        round_no: 1,
+        status: 'delivered',
+        review: { result: 'approved', reviewer_id: 'u1', at: '2026-12-20T09:00:00Z' },
+        delivery: {
+          round_no: 1,
+          delivered_at: '2026-12-20T08:50:00Z',
+          repos: [
+            { repo: 'org/app', branch: 'fix/m-1', head_sha: 'abcdef1234567890', files: ['a.ts'] },
+          ],
+        },
+      },
+    ],
+    ...over,
+  }) as unknown as TicketDetail;
+
+const baseView = (over: Record<string, unknown> = {}) =>
+  ({
+    ticket_id: 't1',
+    flow: null,
+    nodes: [],
+    merge_requests: [],
+    release_tasks: [],
+    test_records: [],
+    approval_records: [],
+    prod_gates: { code_review: true, retest: true, main_merged: false },
+    can: {
+      start_test: true,
+      review_mr: false,
+      retest: false,
+      request_main: false,
+      release_prod: false,
+      approve: false,
+      retry: null,
+    },
+    restart: null,
+    missing_accounts: [],
+    environments: [],
+    config: {
+      provider_connector_id: 'p1',
+      code_connector_id: 'c1',
+      test_branch: null,
+      main_branch: 'main',
+      test_reviewers: { type: 'assignee' },
+      main_reviewers: { type: 'assignee' },
+      test_deployers: { type: 'assignee' },
+      prod_deployers: { type: 'assignee' },
+    },
+    tester_id: null,
+    barred_testers: null,
+    bundles: [],
+    people: { u1: '林某' },
+    ...over,
+  }) as unknown as DeliveryView;
+
+it('单主干无测试无正式环境（flow 未起）：不画出测试/正式占位卡，走 trunk 视图', () => {
+  const vm = releaseVM(baseView(), {
+    ticket: baseTicket(),
+    me: 'u1',
+    accounts: [],
+    connectors: [{ id: 'c1', name: '内网代码库' }],
+    members: [],
+    tester: null,
+    t,
+  });
+  expect(vm.trunk).not.toBeNull();
+  expect(vm.envs).toEqual([]);
+  expect(vm.rail.showProd).toBe(false);
+  expect(vm.trunk?.steps).toHaveLength(4);
+  expect(vm.trunk?.startBtn).toEqual({ kind: 'start', label: 'rel.trunk.start_btn' });
+  expect(vm.waitBanner).toBeNull();
+});
+
+it('单主干等发布执行器：展示 waitBanner 与橙色「等发布执行器」状态', () => {
+  const vm = releaseVM(
+    baseView({
+      flow: { id: 'f1', round_no: 1, status: 'running' },
+      nodes: [
+        {
+          key: 'main_mr_trial',
+          node_kind: 'cr_merge',
+          step: 'trial',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'running',
+          attempt_no: 1,
+          started_at: '2026-12-20T09:00:00Z',
+          finished_at: null,
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: 'no_release_runner',
+        },
+        {
+          key: 'main_mr_open',
+          node_kind: 'cr_merge',
+          step: 'open',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'pending',
+          attempt_no: 0,
+          started_at: null,
+          finished_at: null,
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+        {
+          key: 'main_mr_review',
+          node_kind: 'cr_merge',
+          step: 'review',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'pending',
+          attempt_no: 0,
+          started_at: null,
+          finished_at: null,
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+        {
+          key: 'main_mr_merge',
+          node_kind: 'cr_merge',
+          step: 'merge',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'pending',
+          attempt_no: 0,
+          started_at: null,
+          finished_at: null,
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+      ],
+    }),
+    {
+      ticket: baseTicket(),
+      me: 'u1',
+      accounts: [],
+      members: [],
+      tester: null,
+      t,
+    },
+  );
+  expect(vm.waitBanner).toMatchObject({ kind: 'no_release_runner' });
+  expect(vm.pill).toEqual({ tone: 'orange', text: 'release.wait.no_release_runner_pill' });
+  expect(vm.trunk?.steps[0]?.tag).toEqual({
+    tone: 'orange',
+    text: 'release.wait.no_release_runner_tag',
+  });
+});
+
+it('合并请求展示源分支→目标分支与动态连接器名，绝不露出 external_iid base64', () => {
+  const vm = releaseVM(
+    baseView({
+      flow: { id: 'f1', round_no: 1, status: 'done' },
+      prod_gates: { code_review: true, retest: true, main_merged: true },
+      nodes: [
+        {
+          key: 'main_mr_trial',
+          node_kind: 'cr_merge',
+          step: 'trial',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'done',
+          attempt_no: 1,
+          started_at: '2026-12-20T09:00:00Z',
+          finished_at: '2026-12-20T09:00:10Z',
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+        {
+          key: 'main_mr_open',
+          node_kind: 'cr_merge',
+          step: 'open',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'done',
+          attempt_no: 1,
+          started_at: '2026-12-20T09:00:10Z',
+          finished_at: '2026-12-20T09:00:15Z',
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+        {
+          key: 'main_mr_review',
+          node_kind: 'cr_merge',
+          step: 'review',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'done',
+          attempt_no: 1,
+          started_at: '2026-12-20T09:00:15Z',
+          finished_at: '2026-12-20T09:01:00Z',
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+        {
+          key: 'main_mr_merge',
+          node_kind: 'cr_merge',
+          step: 'merge',
+          stage: 'main',
+          template_key: null,
+          title: null,
+          status: 'done',
+          attempt_no: 1,
+          started_at: '2026-12-20T09:01:00Z',
+          finished_at: '2026-12-20T09:01:10Z',
+          error: null,
+          repo: null,
+          conflict: null,
+          approvers: null,
+          description: null,
+          wait_reason: null,
+        },
+      ],
+      merge_requests: [
+        {
+          id: 'mr1',
+          direction: 'to_main',
+          repo: 'org/app',
+          external_iid: 'WyJmaXgvMSIsIm1haW4iXQ==',
+          web_url: 'https://git.example.com/org/app/-/merge_requests/12',
+          source_branch: 'fix/m-1',
+          target_branch: 'main',
+          head_sha: 'abcdef1234567890',
+          merge_sha: '1234567890abcdef',
+          state: 'merged',
+          reviewer_id: 'u1',
+          merged_by: 'u1',
+          comment: null,
+          created_at: '2026-12-20T09:00:15Z',
+        },
+      ],
+    }),
+    {
+      ticket: baseTicket({
+        completion: {
+          can: true,
+          prod_live: false,
+          delivered: true,
+          releasing: false,
+          platform_confirmed: null,
+        },
+      }),
+      me: 'u1',
+      accounts: [],
+      connectors: [{ id: 'c1', name: '自建代码仓' }],
+      members: [],
+      tester: null,
+      t,
+    },
+  );
+  const serialized = JSON.stringify(vm);
+  expect(serialized).not.toContain('WyJmaXgvMSIsIm1haW4iXQ==');
+  expect(serialized).not.toContain('GitLab');
+  expect(vm.trunk?.mr).toEqual({
+    pair: 'fix/m-1 → main',
+    url: 'https://git.example.com/org/app/-/merge_requests/12',
+    openLabel: 'rel.mr.open_in:platform=自建代码仓',
+  });
+  expect(vm.trunk?.rail.merged).toBe(true);
 });

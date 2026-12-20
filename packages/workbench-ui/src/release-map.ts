@@ -21,12 +21,49 @@ import { shortTime } from './ticket-map.ts';
 export type StepTone = 'ok' | 'run' | 'err' | 'wait' | 'you';
 export type TagTone = 'blue' | 'green' | 'orange' | 'red' | 'teal' | 'gray';
 
+export interface WaitBannerVM {
+  kind: 'no_release_runner';
+  title: string;
+  body: string;
+  action: string;
+}
+
+export interface TrunkStepVM {
+  name: string;
+  tone: StepTone;
+  sub: string;
+  tag?: { tone: TagTone; text: string };
+}
+
+export interface TrunkVM {
+  title: string;
+  subtitle: string;
+  pill: { tone: TagTone; text: string };
+  steps: TrunkStepVM[];
+  mr: { pair: string; url: string | null; openLabel: string } | null;
+  startBtn: { kind: 'start' | 'main'; label: string } | null;
+  beforeFoot: string | null;
+  rail: {
+    title: string;
+    reviewed: boolean;
+    merged: boolean;
+    canComplete: boolean;
+    releasing: boolean;
+    platformConfirmed?: boolean;
+    hint: string;
+  };
+}
+
 export interface ReleaseVM {
   stage: 'test' | 'production';
   title: string;
   meta: string;
   history: number;
   pill: { tone: TagTone; text: string };
+  /** shown whenever an active delivery step is waiting for an online release executor */
+  waitBanner: WaitBannerVM | null;
+  /** non-null when the project workflow is single-trunk (no test / production env stages) */
+  trunk: TrunkVM | null;
   envs: {
     name: string;
     on: boolean;
@@ -133,6 +170,7 @@ export interface ReleaseVM {
     /** you: waits on a person now; main: the merge back, with its button */
     gates: { label: string; ok: boolean; you?: boolean; main?: boolean }[];
     mainRequest?: { label: string; note: string };
+    showProd: boolean;
     prod: { enabled: boolean; account?: string; who: string };
     highlightProd: boolean;
     log: { ts: string; text: string }[];
@@ -293,6 +331,8 @@ export function releaseVM(
     ticket: TicketDetail;
     me: string;
     accounts: PersonalAccountRow[];
+    /** optional workspace connectors so MR links name the actual code platform (never hardcoded) */
+    connectors?: { id: string; name: string }[];
     members: { id: string; name: string }[];
     tester: string | null;
     /** the stage to show (the Dock list opens one environment); otherwise the one under way */
@@ -388,9 +428,31 @@ export function releaseVM(
   const toEnvMr = d.merge_requests.filter((m) => m.direction === 'to_env').at(-1);
   const toMainMr = d.merge_requests.filter((m) => m.direction === 'to_main').at(-1);
 
-  // the template may leave steps out (06 §5.1a): a single trunk has no test stage, no merge-back ask
+  // the template may leave steps out (06 §5.1a): a single trunk has no test stage, no prod stage
   const inPlan = (k: string) => node(k) !== undefined && node(k)!.status !== 'skipped';
-  const hasTest = !d.flow || inPlan('test_build');
+  const hasTest = d.flow ? inPlan('test_build') : Boolean(testEnv && cfg?.test_branch);
+  const hasProd = d.flow ? inPlan('prod_build') || inPlan('prod_release') : Boolean(prodEnv);
+  const trunkOnly = !hasTest && !hasProd;
+  const codePlatformName =
+    o.connectors?.find((c) => c.id === cfg?.code_connector_id)?.name ??
+    o.accounts.find((a) => a.connector_id === cfg?.code_connector_id)?.connector_name ??
+    t('rel.mr.platform_default');
+  const waitingRunnerNode =
+    d.flow?.status === 'running'
+      ? d.nodes.find(
+          (n) =>
+            (n.status === 'running' || n.status === 'waiting_human') &&
+            n.wait_reason === 'no_release_runner',
+        )
+      : undefined;
+  const waitBanner: WaitBannerVM | null = waitingRunnerNode
+    ? {
+        kind: 'no_release_runner',
+        title: t('release.wait.no_release_runner.title'),
+        body: t('release.wait.no_release_runner.body'),
+        action: t('release.wait.go_executors'),
+      }
+    : null;
   const mainStarted = node('main_request')?.status === 'done';
   // an approval step (人工确认) waiting on its approvers, and the environment it holds up
   const keys = d.nodes.map((n) => n.key);
@@ -470,9 +532,8 @@ export function releaseVM(
         tone === 'ok'
           ? t('rel.sub.reviewed', { who: plain(mr?.reviewer_id) })
           : tone === 'you'
-            ? t(port ? 'rel.sub.port_review' : 'rel.sub.waiting_review', {
+            ? t(port ? 'rel.sub.port_review_branch' : 'rel.sub.waiting_review_branch', {
                 who: d.can.review_mr ? t('rel.you') : policyText(reviewers, people, t),
-                iid: mr?.external_iid ?? '',
               })
             : ns.some((n) => n.key.includes('_mr_trial') && n.status === 'running')
               ? t('rel.sub.trial', {
@@ -587,6 +648,8 @@ export function releaseVM(
     };
   else if (rolled && stage === 'production')
     pill = { tone: 'red', text: t('rel.pill.rolled_back') };
+  else if (waitingRunnerNode)
+    pill = { tone: 'orange', text: t('release.wait.no_release_runner_pill') };
   else if (d.flow.status === 'done') pill = { tone: 'green', text: t('rel.pill.effective') };
   else pill = { tone: 'teal', text: t('rel.pill.running', { n: Math.min(done + 1, 5) }) };
 
@@ -759,7 +822,13 @@ export function releaseVM(
       note: verifying ? t('rel.env.verifying') : '',
     };
   };
-  const envs = [card(env, true), card(other, false)];
+  const envs: ReleaseVM['envs'] = [];
+  if (!trunkOnly) {
+    const primaryShown = stage === 'test' ? hasTest : hasProd;
+    const otherShown = stage === 'test' ? hasProd : hasTest;
+    if (primaryShown) envs.push(card(env, true));
+    if (otherShown) envs.push(card(other, false));
+  }
 
   // —— left card ——
   let pkg: ReleaseVM['pkg'];
@@ -773,7 +842,6 @@ export function releaseVM(
   const mainBranch = cfg?.main_branch ?? '';
   const sides = (files: string[]) => files.join(' · ');
   if (mainConflict) {
-    const closed = toMainMr?.external_iid ?? null;
     pkg = {
       kind: 'conflict',
       title: t('rel.conflict.main_title'),
@@ -792,9 +860,7 @@ export function releaseVM(
         },
         {
           tone: 'ok',
-          title: closed
-            ? t('rel.conflict.closed_mr', { iid: closed, n: nextNo })
-            : t('rel.conflict.no_mr', { n: nextNo }),
+          title: t('rel.conflict.no_mr', { n: nextNo }),
           sub: t('rel.conflict.next_sub', { branch: mainBranch }),
         },
         {
@@ -809,7 +875,7 @@ export function releaseVM(
     pkg = {
       kind: 'conflict',
       title: t('rel.conflict.test_title'),
-      ref: toEnvMr?.external_iid ? `!${toEnvMr.external_iid} → ${testBranch}` : `→ ${testBranch}`,
+      ref: `${toEnvMr?.source_branch ?? port.port_branch ?? ''} → ${testBranch}`,
       rows: [
         {
           tone: 'warn',
@@ -884,19 +950,20 @@ export function releaseVM(
       ref: prodTask?.build_commit
         ? `${cfg?.main_branch ?? ''}@${sha7(prodTask.build_commit)}`
         : toMainMr
-          ? `!${toMainMr.external_iid ?? ''} → ${toMainMr.target_branch}`
+          ? `${toMainMr.source_branch} → ${toMainMr.target_branch}`
           : '',
       rows: [
         {
           tone: 'ok',
           title: t('rel.pkg.same_as_test'),
-          // no number until the MR to main is opened
-          sub: [
-            toMainMr?.external_iid && `MR !${toMainMr.external_iid}`,
-            t('rel.pkg.same_sub', { n: files, sha: sha7(fix?.head_sha) }),
-          ]
-            .filter(Boolean)
-            .join(' · '),
+          sub: toMainMr
+            ? t('rel.pkg.same_sub_branch', {
+                src: toMainMr.source_branch,
+                target: toMainMr.target_branch,
+                n: files,
+                sha: sha7(fix?.head_sha),
+              })
+            : t('rel.pkg.same_sub', { n: files, sha: sha7(fix?.head_sha) }),
         },
       ],
     };
@@ -913,8 +980,9 @@ export function releaseVM(
           ? {
               tone: 'ok',
               title: t('rel.pkg.in'),
-              sub: t('rel.pkg.in_sub', {
-                iid: toEnvMr?.external_iid ?? '',
+              sub: t('rel.pkg.in_sub_branch', {
+                src: toEnvMr?.source_branch ?? fix?.branch ?? '',
+                branch: toEnvMr?.target_branch ?? cfg?.test_branch ?? '',
                 n: files,
                 sha: sha7(fix?.head_sha),
               }),
@@ -1107,15 +1175,15 @@ export function releaseVM(
     const branch = prefix === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? '');
     const what = m
       ? m.state === 'merged' || node(`${prefix}_mr_merge`)?.status === 'done'
-        ? t('rel.what.mr_merged', {
-            iid: m.external_iid ?? '',
+        ? t('rel.what.mr_merged_branch', {
+            src: m.source_branch,
+            branch: m.target_branch || branch,
             who: plain(m.reviewer_id),
             sha: sha7(m.merge_sha ?? m.head_sha),
           })
-        : t('rel.what.mr_open', {
-            iid: m.external_iid ?? '',
+        : t('rel.what.mr_open_branch', {
             src: m.source_branch,
-            branch,
+            branch: m.target_branch || branch,
             who: policyText(
               prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers,
               people,
@@ -1129,16 +1197,20 @@ export function releaseVM(
         });
     if (mainConflict) {
       const row = rowOf(conflictNode!.key, label, '');
-      row.what = toMainMr?.external_iid
-        ? t('rel.what.main_conflict_mr', { branch, iid: toMainMr.external_iid, n: nextNo })
-        : t('rel.what.main_conflict', { branch, n: nextNo });
+      row.what = t('rel.what.main_conflict_branch', { branch, n: nextNo });
       row.result = { tone: 'red', text: t('rel.res.conflict') };
       return row;
     }
     const base = rowOf(
       n?.key ?? `${prefix}_mr_open`,
       label,
-      port && m && m.state === 'open' ? t('rel.what.port_mr', { iid: m.external_iid ?? '' }) : what,
+      port && m && m.state === 'open'
+        ? t('rel.what.mr_open_branch', {
+            src: m.source_branch,
+            branch: m.target_branch || branch,
+            who: policyText(cfg?.test_reviewers, people, t),
+          })
+        : what,
     );
     if (n?.status === 'waiting_human') base.result = { tone: 'orange', text: t('rel.res.review') };
     return base;
@@ -1405,14 +1477,189 @@ export function releaseVM(
           },
         }
       : {}),
+    showProd: hasProd,
     prod: {
       enabled: d.can.release_prod,
       ...(d.can.release_prod ? { account: account(cfg?.provider_connector_id) } : {}),
       who: t('rel.prod_who', { who: policyText(cfg?.prod_deployers, people, t) }),
     },
-    highlightProd: d.can.request_main || d.can.release_prod,
+    highlightProd: d.can.request_main || (hasProd && d.can.release_prod),
     log,
   };
+
+  // —— single-trunk view (no test env, no prod env; 01 §10.18, 06 §17.1 #5/#6) ——
+  const trunkBranch = mainBranch || toMainMr?.target_branch || 'main';
+  const trunk: TrunkVM | null = trunkOnly
+    ? (() => {
+        const trial = node('main_mr_trial');
+        const open = node('main_mr_open');
+        const rev = node('main_mr_review');
+        const merge = node('main_mr_merge');
+        const mainMerged =
+          toMainMr?.state === 'merged' ||
+          merge?.status === 'done' ||
+          d.prod_gates.main_merged ||
+          Boolean(o.ticket.completion?.delivered);
+        const waitSub = (n: DeliveryNodeView | undefined) => {
+          if (n?.wait_reason === 'no_release_runner') {
+            const mins = n.started_at
+              ? Math.max(0, Math.round((Date.now() - new Date(n.started_at).getTime()) / 60_000))
+              : 0;
+            return mins >= 1
+              ? t('release.wait.no_release_runner.sub_min', { min: mins })
+              : t('release.wait.no_release_runner.sub');
+          }
+          if (n?.wait_reason === 'queue') return t('release.wait.queue_sub');
+          return null;
+        };
+        const waitTag = (n: DeliveryNodeView | undefined): TrunkStepVM['tag'] =>
+          n?.wait_reason === 'no_release_runner'
+            ? { tone: 'orange', text: t('release.wait.no_release_runner_tag') }
+            : n?.wait_reason === 'queue'
+              ? { tone: 'gray', text: t('release.wait.queue_tag') }
+              : undefined;
+        const stepTone = (n: DeliveryNodeView | undefined): StepTone => {
+          if (!d.flow || !n) return 'wait';
+          if (n.status === 'failed') return 'err';
+          if (n.wait_reason === 'no_release_runner') return 'you';
+          if (n.status === 'waiting_human') return 'you';
+          if (n.status === 'done') return 'ok';
+          if (n.status === 'running') return 'run';
+          return 'wait';
+        };
+        const pair = toMainMr
+          ? `${toMainMr.source_branch} → ${toMainMr.target_branch}`
+          : fix?.branch
+            ? `${fix.branch} → ${trunkBranch}`
+            : `→ ${trunkBranch}`;
+        const trunkSteps: TrunkStepVM[] = [
+          {
+            name: t('rel.trunk.step_trial'),
+            tone: mainConflict ? 'err' : stepTone(trial),
+            sub: mainConflict
+              ? t('rel.sub.main_conflict', { n: nextNo })
+              : trial?.status === 'failed'
+                ? errLine(trial.error)
+                : (waitSub(trial) ??
+                  (trial?.status === 'done'
+                    ? t('rel.trunk.step_trial_ok')
+                    : t('rel.trunk.step_trial_idle'))),
+            ...(waitTag(trial) ? { tag: waitTag(trial) } : {}),
+          },
+          {
+            name: t('rel.trunk.step_open'),
+            tone: stepTone(open),
+            sub: open?.status === 'failed' ? errLine(open.error) : (waitSub(open) ?? pair),
+            ...(waitTag(open) ? { tag: waitTag(open) } : {}),
+          },
+          {
+            name: t('rel.trunk.step_review'),
+            tone: toMainMr?.state === 'rejected' ? 'err' : stepTone(rev),
+            sub:
+              toMainMr?.state === 'rejected'
+                ? t('rel.sub.mr_rejected', { who: plain(toMainMr.reviewer_id) })
+                : rev?.status === 'done'
+                  ? t('rel.trunk.step_review_ok', {
+                      who: plain(toMainMr?.reviewer_id) || t('rel.someone'),
+                    })
+                  : rev?.status === 'waiting_human'
+                    ? t('rel.sub.waiting_review_branch', {
+                        who: d.can.review_mr
+                          ? t('rel.you')
+                          : policyText(cfg?.main_reviewers, people, t),
+                      })
+                    : t('rel.trunk.step_review_idle'),
+            ...(rev?.status === 'waiting_human'
+              ? {
+                  tag: {
+                    tone: 'orange' as const,
+                    text: d.can.review_mr ? t('rel.review.you') : t('rel.review.wait'),
+                  },
+                }
+              : {}),
+          },
+          {
+            name: t('rel.trunk.step_merge', { branch: trunkBranch }),
+            tone: mainMerged ? 'ok' : stepTone(merge),
+            sub:
+              merge?.status === 'failed'
+                ? errLine(merge.error)
+                : (waitSub(merge) ??
+                  (mainMerged
+                    ? t('rel.trunk.step_merge_ok', {
+                        sha: sha7(toMainMr?.merge_sha ?? toMainMr?.head_sha ?? fix?.head_sha),
+                      })
+                    : t('rel.trunk.step_merge_idle'))),
+            ...(waitTag(merge) ? { tag: waitTag(merge) } : {}),
+          },
+        ];
+        const trunkPill: TrunkVM['pill'] = mainConflict
+          ? { tone: 'red', text: t('rel.pill.main_conflict') }
+          : failed
+            ? { tone: 'red', text: t('rel.pill.failed', { step: failedStep?.name ?? '' }) }
+            : waitingRunnerNode
+              ? { tone: 'orange', text: t('release.wait.no_release_runner_pill') }
+              : rev?.status === 'waiting_human'
+                ? {
+                    tone: 'orange',
+                    text: d.can.review_mr ? t('rel.pill.review_you') : t('rel.pill.review_wait'),
+                  }
+                : mainMerged
+                  ? { tone: 'green', text: t('rel.trunk.pill_merged') }
+                  : !d.flow
+                    ? approved?.result === 'approved' || o.ticket.status === 'approved'
+                      ? { tone: 'orange', text: t('rel.trunk.pill_before') }
+                      : { tone: 'gray', text: t('rel.trunk.pill_not_approved') }
+                    : cancelled
+                      ? {
+                          tone: toMainMr?.state === 'rejected' ? 'red' : 'gray',
+                          text: t(
+                            toMainMr?.state === 'rejected'
+                              ? 'rel.pill.rejected'
+                              : 'rel.pill.cancelled',
+                          ),
+                        }
+                      : { tone: 'teal', text: t('rel.trunk.pill_running') };
+        const startBtn: TrunkVM['startBtn'] =
+          !d.flow && d.can.start_test
+            ? { kind: 'start', label: t('rel.trunk.start_btn') }
+            : d.can.request_main
+              ? { kind: 'main', label: t('rel.trunk.start_btn') }
+              : null;
+        return {
+          title: t('rel.trunk.title', { round, branch: trunkBranch }),
+          subtitle: t('rel.trunk.subtitle'),
+          pill: trunkPill,
+          steps: trunkSteps,
+          mr: toMainMr
+            ? {
+                pair: `${toMainMr.source_branch} → ${toMainMr.target_branch}`,
+                url: toMainMr.web_url,
+                openLabel: t('rel.mr.open_in', { platform: codePlatformName }),
+              }
+            : null,
+          startBtn,
+          beforeFoot: startBtn ? t('rel.trunk.before_foot') : null,
+          rail: {
+            title: t('rel.trunk.rail_title'),
+            reviewed:
+              !mainConflict &&
+              (approved?.result === 'approved' ||
+                d.prod_gates.code_review ||
+                o.ticket.status === 'approved' ||
+                o.ticket.status === 'done'),
+            merged: !mainConflict && mainMerged,
+            canComplete: Boolean(o.ticket.completion?.can),
+            releasing: Boolean(o.ticket.completion?.releasing),
+            ...(o.ticket.completion?.platform_confirmed !== null &&
+            o.ticket.completion?.platform_confirmed !== undefined
+              ? { platformConfirmed: o.ticket.completion.platform_confirmed }
+              : {}),
+            hint: t('rel.trunk.rail_hint'),
+          },
+        };
+      })()
+    : null;
 
   const bundle = bundleVM(d, {
     t,
@@ -1429,10 +1676,23 @@ export function releaseVM(
 
   return {
     stage,
-    title,
-    meta,
+    title: trunk ? trunk.title : title,
+    meta:
+      trunk && d.flow
+        ? approved?.result === 'approved'
+          ? [
+              t('rel.pkg.reviewed', { who: name(approved.reviewer_id) }),
+              hm(approved.at),
+              sha7(fix?.head_sha),
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : ''
+        : meta,
     history: new Set(d.release_tasks.map((x) => x.id)).size,
-    pill,
+    pill: trunk ? trunk.pill : pill,
+    waitBanner,
+    trunk,
     envs,
     steps,
     rollback,
