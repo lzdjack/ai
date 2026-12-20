@@ -6,37 +6,22 @@ import {
   isTestRelease,
   type ProjectReadiness,
   type ProjectReadinessItem,
+  VERIFY_NEEDS_ENVIRONMENT,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
-import {
-  environments,
-  projects,
-  repoTargets,
-  repos,
-  workflowTemplates,
-} from '../db/schema/index.ts';
+import { environments, projects, repoTargets, repos } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { effective } from './source-service.ts';
-import { DEFAULT_PRESET, presetGraph } from './workflow-presets.ts';
-import { graphOfVersion } from './workflow-service.ts';
-
-async function publishedGraph(tx: Tx, projectId: string) {
-  const [tpl] = await tx
-    .select({ currentVersionId: workflowTemplates.currentVersionId })
-    .from(workflowTemplates)
-    .where(and(eq(workflowTemplates.projectId, projectId), isNull(workflowTemplates.deletedAt)));
-  if (tpl?.currentVersionId) return graphOfVersion(tx, tpl.currentVersionId);
-  return presetGraph(DEFAULT_PRESET);
-}
+import { currentGraph } from './workflow-service.ts';
 
 /**
  * Computes what a project still needs before tickets can run cleanly:
  * - code: at least one read_write repository
  * - build: every read_write repository has a non-empty build_command
- * - test_env: required only when any read_write repo uses browser_dist_replace / service_api_probe
- *   or the current published workflow has a test release stage; test_suite-only repos do not require it
+ * - test_env: required when any read_write repo's verify strategy checks against a deployed
+ *   environment (VERIFY_NEEDS_ENVIRONMENT) or the current workflow has a test release stage
  * - release_runner: required when the workflow has main merge or any release stage; checks whether
  *   a non-revoked `--role release` executor has been enrolled in the workspace
  */
@@ -63,18 +48,14 @@ export async function projectReadiness(tx: Tx, projectId: string): Promise<Proje
   const codeOk = rwRows.length > 0;
   const buildOk = codeOk && settings.every((s) => Boolean(s?.build_command?.trim()));
 
-  const graph = await publishedGraph(tx, projectId);
+  const graph = await currentGraph(tx, projectId);
   const hasTestRelease = graph.nodes.some(isTestRelease);
   const hasMainOrRelease = graph.nodes.some(
     (n) => isMainMerge(n) || isTestRelease(n) || isProdRelease(n),
   );
 
   const testEnvRequired =
-    hasTestRelease ||
-    settings.some(
-      (s) =>
-        s?.verify_strategy === 'browser_dist_replace' || s?.verify_strategy === 'service_api_probe',
-    );
+    hasTestRelease || settings.some((s) => s && VERIFY_NEEDS_ENVIRONMENT[s.verify_strategy]);
   const [testEnv] = await tx
     .select({ id: environments.id })
     .from(environments)

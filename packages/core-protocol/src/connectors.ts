@@ -407,6 +407,18 @@ export const RepoSettings = Type.Object({
 });
 export type RepoSettings = Static<typeof RepoSettings>;
 
+/**
+ * Whether a verify strategy checks the fix against a deployed environment (06 §5.7): such a repo
+ * needs the project's test environment before tickets run (06 §17.1 item 10). A new strategy must
+ * say so here.
+ */
+export const VERIFY_NEEDS_ENVIRONMENT: Readonly<Record<RepoSettings['verify_strategy'], boolean>> =
+  {
+    browser_dist_replace: true,
+    service_api_probe: true,
+    test_suite: false,
+  };
+
 export const UpdateRepoRequest = Type.Object({
   access_mode: Type.Optional(Type.Union([Type.Literal('read_only'), Type.Literal('read_write')])),
   project_id: Type.Optional(Type.String({ format: 'uuid' })),

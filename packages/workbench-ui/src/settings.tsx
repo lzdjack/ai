@@ -384,7 +384,7 @@ export function SettingsProjects(p: {
                 </div>
                 <div className="f13 t2" style={{ marginTop: 4 }}>
                   {missing
-                    ? missingItems.map((i) => t(`project.readiness.missing.${i.key}`)).join(' · ')
+                    ? missingItems.map((i) => t(`project.readiness.${i.key}.missing`)).join(' · ')
                     : t('set.sum.ready.sub', { name: project.name })}
                 </div>
               </div>
@@ -403,7 +403,7 @@ export function SettingsProjects(p: {
                 who={t('set.who.pm')}
                 detail={
                   missCode ? (
-                    t('project.readiness.missing.code')
+                    t('project.readiness.code.missing')
                   ) : (
                     <>
                       {t('set.repo.rw')}
@@ -432,7 +432,7 @@ export function SettingsProjects(p: {
                 who={t('set.who.ai')}
                 detail={
                   missBuild && !rw.some((r) => r.settings?.build_command) ? (
-                    t('project.readiness.missing.build')
+                    t('project.readiness.build.missing')
                   ) : (
                     <span className="mono">
                       {[
@@ -474,7 +474,7 @@ export function SettingsProjects(p: {
                 who={t('set.who.pm')}
                 detail={
                   missEnv ? (
-                    t('project.readiness.missing.test_env')
+                    t('project.readiness.test_env.missing')
                   ) : !facts.envs.length && testEnvItem ? (
                     t(testEnvItem.hint_code)
                   ) : (
@@ -526,11 +526,7 @@ export function SettingsProjects(p: {
                   st={runnerItem.ok ? 'ok' : 'no'}
                   title={t('set.runner.title')}
                   who={t('set.who.admin')}
-                  detail={t(
-                    runnerItem.ok
-                      ? runnerItem.hint_code
-                      : 'project.readiness.missing.release_runner',
-                  )}
+                  detail={t(runnerItem.hint_code)}
                   right={
                     runnerItem.ok
                       ? done(t('set.runner.manage'), p.onOpenExecutors)

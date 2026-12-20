@@ -1043,6 +1043,7 @@ function StepHealth(p: {
           r.flows.map((f) => calls.envAccounts(f.project_id).catch(() => [])),
         );
         setAccounts(lists.flat());
+        // the check flows may have re-probed the repos: read readiness again for what they found
         const rdsAfter = await Promise.all(
           p.projects.map((x) => calls.projectReadiness(x.id).catch(() => null)),
         );
@@ -1105,9 +1106,9 @@ function StepHealth(p: {
     : !conns.length
       ? t('ob.s4.missing.connectors')
       : readinessMissing.length
-        ? readinessMissing.map((k) => t(`project.readiness.missing.${k}`)).join(' · ')
+        ? readinessMissing.map((k) => t(`project.readiness.${k}.missing`)).join(' · ')
         : !rwCount
-          ? t('project.readiness.missing.code')
+          ? t('project.readiness.code.missing')
           : null;
   const problem = failure ?? missing;
   const state = problem ? 'bad' : running ? 'run' : 'ok';
@@ -1162,7 +1163,7 @@ function StepHealth(p: {
       ? {
           mark: envRequired ? 'warn' : 'ok',
           text: envRequired
-            ? t('project.readiness.missing.test_env')
+            ? t('project.readiness.test_env.missing')
             : t('project.readiness.test_env.optional'),
           side: envRequired ? t('ob.s4.c.envs.none') : t('set.env.optional'),
         }
@@ -1190,7 +1191,7 @@ function StepHealth(p: {
             mark: runnerMissing ? ('warn' as const) : ('ok' as const),
             text: t(
               runnerMissing
-                ? 'project.readiness.missing.release_runner'
+                ? 'project.readiness.release_runner.missing'
                 : 'project.readiness.release_runner.ok',
             ),
             side: t(runnerMissing ? 'set.runner.go' : 'ob.s4.c.connectors.ok'),
