@@ -7460,5 +7460,6 @@
   "m.ta.rules_pending_section": "等你批准",
   "m.ta.rules_active_section": "在用",
   "m.ta.rules_footer": "批准后从下一张单开始用；规则只给团队同事分诊用，不进任何人的 AI 记忆。",
+  "error.ticket.assignee_not_fixer": "选的修复人没有审核这个项目工单的权限，换一位有权限的成员",
   "ai.item.material": "第 {n} 轮的工作流材料"
 }

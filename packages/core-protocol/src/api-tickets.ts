@@ -6,7 +6,7 @@ import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
-import { AiClaim } from './api-ai-task.ts';
+import { AcceptanceCheckView, AiClaim } from './api-ai-task.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -35,15 +35,55 @@ export type RoundExecutor = Static<typeof RoundExecutor>;
 export const RiskLevel = Type.Union([Type.Literal('L0'), Type.Literal('L1'), Type.Literal('L2')]);
 export type RiskLevel = Static<typeof RiskLevel>;
 
+export const DELIVERY_WAIT_REASONS = [
+  'no_release_runner',
+  'no_bot_runner',
+  'queue',
+  'approval',
+  'review',
+  'retest',
+  'human',
+] as const;
+export type DeliveryWaitReason = (typeof DELIVERY_WAIT_REASONS)[number];
+
 export const CreateTicketRequest = Type.Object({
   title: Type.String({ minLength: 1, maxLength: 120 }),
   body: Type.String({ maxLength: 20000 }),
   priority: Type.Optional(
     Type.Union([Type.Literal('P0'), Type.Literal('P1'), Type.Literal('P2'), Type.Literal('P3')]),
   ),
+  kind: Type.Optional(Type.Enum([...TICKET_KINDS])),
+  assignee_user_id: Type.Optional(Type.String({ format: 'uuid' })),
   repro_steps: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 30 })),
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequest>;
+
+export const CreateTicketResponse = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
+  title: Type.String(),
+  status: Type.Enum(TICKET_STATUSES),
+  close_reason: Nullable(Type.String()),
+  priority: Type.String(),
+  kind: Type.Enum(TICKET_KINDS),
+  labels: Type.Array(Type.String()),
+  current_round: Type.Integer(),
+  flow_id: Nullable(Type.String()),
+});
+export type CreateTicketResponse = Static<typeof CreateTicketResponse>;
+
+export const ProjectFixer = Type.Object({
+  user_id: Type.String(),
+  name: Type.String(),
+  avatar: Nullable(Type.String()),
+  open_count: Type.Integer(),
+});
+export type ProjectFixer = Static<typeof ProjectFixer>;
+
+export const ProjectFixerList = Type.Object({
+  items: Type.Array(ProjectFixer),
+});
+export type ProjectFixerList = Static<typeof ProjectFixerList>;
 
 export const CreateEnvironmentRequest = Type.Object({
   env_code: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,31}$' }),
@@ -535,6 +575,8 @@ export const TicketRound = Type.Object({
   ),
   review_rev: Type.Integer(),
   delivery: Nullable(DeliveryCard),
+  /** 这一轮的验收检查（Bug 是复现检查）；没有检查或还没判定时为空 */
+  acceptance: Nullable(AcceptanceCheckView),
   /** null: none was asked for */
   second_review: Nullable(SecondReview),
   review: Nullable(
@@ -583,6 +625,8 @@ export const TicketDetail = Type.Object({
     Type.Object({
       /** a production release of this ticket took effect */
       prod_live: Type.Boolean(),
+      /** delivery is finished (prod_live if the flow has production; to_main merged if trunk-only) */
+      delivered: Type.Boolean(),
       /** a release of this ticket is on its way (completing waits for it) */
       releasing: Type.Boolean(),
       /** the source platform was confirmed; null: this ticket needs no confirmation */
