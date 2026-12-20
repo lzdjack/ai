@@ -234,7 +234,25 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
     expect(busy.body.code).toBe('project.busy');
     expect(busy.body.data.tickets).toEqual([{ id: ticketId, key: created.body.no }]);
 
-    // 5. Mark round stopped & ticket done -> now deletion succeeds!
+    // 5. Approved, release not started (round delivered, nothing running) -> still busy:
+    //    deleting the project would leave it unable to release or close (06 §17.1 item 11)
+    await withWorkspaceTx(
+      db,
+      { userId: space.userId, workspaceId: space.workspaceId },
+      async (tx) => {
+        await tx.update(rounds).set({ status: 'delivered' }).where(eq(rounds.ticketId, ticketId));
+        await tx.update(tickets).set({ status: 'approved' }).where(eq(tickets.id, ticketId));
+      },
+    );
+    const approvedBusy = await call<{ code: string; data: { tickets: { id: string }[] } }>(
+      'DELETE',
+      `${ws()}/projects/${projectId}?rev=${proj.rev}`,
+      adminToken,
+    );
+    expect(approvedBusy.status).toBe(409);
+    expect(approvedBusy.body.data.tickets.map((x) => x.id)).toEqual([ticketId]);
+
+    // 6. Mark round stopped & ticket done -> now deletion succeeds!
     await withWorkspaceTx(
       db,
       { userId: space.userId, workspaceId: space.workspaceId },

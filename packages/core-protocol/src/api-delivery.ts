@@ -25,6 +25,13 @@ export const RELEASE_STATUSES = [
   'cancelled',
 ] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
+/** a release not over yet: queued for the lock, waiting for someone's click, running or paused */
+export const RELEASE_UNFINISHED: readonly ReleaseStatus[] = [
+  'waiting_lock',
+  'waiting_human',
+  'running',
+  'paused',
+];
 
 /** release_steps.slot (06 §7.1 craft slots + notify) */
 /** An emergency rollback as the release tab shows it (M2q-2). */

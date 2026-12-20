@@ -21,6 +21,12 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const TICKET_KINDS = ['bug', 'requirement'] as const;
 export type TicketKind = (typeof TICKET_KINDS)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
+/** a round still being worked on: the bot has it or waits for help */
+export const ROUND_ACTIVE: readonly (typeof ROUND_STATUSES)[number][] = [
+  'queued',
+  'fixing',
+  'needs_help',
+];
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
 export const ROUND_QUEUE_REASONS = [
   'waiting_onboard',

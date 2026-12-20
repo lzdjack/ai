@@ -17,6 +17,7 @@ export const SOFT_DELETABLE = [
   'ui_layouts',
   'module_configs',
 ] as const;
+export type SoftDeletable = (typeof SOFT_DELETABLE)[number];
 
 /** Flat configuration: the fields a restore_before writes back (column names). */
 export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {

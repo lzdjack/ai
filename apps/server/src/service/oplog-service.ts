@@ -38,28 +38,18 @@ import {
 } from '../db/revert-policy.ts';
 import {
   aiSettings,
-  moduleConfigs,
-  connectors,
-  envAccounts,
-  environments,
   flowInstances,
   operationReverts,
   projectSkills,
-  projects,
   releaseConfigs,
-  repoTargets,
-  repos,
   credentialEnvelopes,
   secretItems,
   skillVersions,
-  uiLayouts,
-  skills,
   tickets,
-  triggers,
   users,
   workflowTemplateVersions,
-  workflowTemplates,
 } from '../db/schema/index.ts';
+import { SOFT_DELETABLE_TABLES } from '../db/soft-deletable.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
 import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
@@ -84,20 +74,10 @@ type Ev = typeof events.$inferSelect;
 
 /** Every table a recorded change can be restored on, by entity_type (= table name). */
 const TABLES: Record<string, TenantTable> = {
-  projects,
-  repos,
-  repo_targets: repoTargets,
-  environments,
-  env_accounts: envAccounts,
-  connectors,
-  triggers,
-  workflow_templates: workflowTemplates,
-  skills,
-  ui_layouts: uiLayouts,
+  ...SOFT_DELETABLE_TABLES,
   project_skills: projectSkills,
   release_configs: releaseConfigs,
   ai_settings: aiSettings,
-  module_configs: moduleConfigs,
 };
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */

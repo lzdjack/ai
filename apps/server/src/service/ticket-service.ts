@@ -141,7 +141,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
-import { grants } from '@cloudcraft/core-protocol';
+import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
 export const deliverKey = (roundId: string) => `round_deliver:${roundId}`;
@@ -1114,7 +1114,7 @@ export function confirmPlatform(
 }
 
 // a release that only waits for someone's click (waiting_human) or failed does not hold completion
-const IN_FLIGHT = ['waiting_lock', 'running', 'paused'];
+const IN_FLIGHT: readonly string[] = RELEASE_UNFINISHED.filter((s) => s !== 'waiting_human');
 
 /** What the ticket's releases did: production took effect; delivered per flow; one is still on its way. */
 export async function releaseFacts(tx: Tx, ticketId: string) {
