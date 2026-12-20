@@ -7597,5 +7597,20 @@
   "project.readiness.missing.code": "4565f0891ff5",
   "project.readiness.missing.build": "744a380e94a7",
   "project.readiness.missing.test_env": "878c7ffb83b3",
-  "project.readiness.missing.release_runner": "21d1527330bc"
+  "project.readiness.missing.release_runner": "21d1527330bc",
+  "ticket.create.kind.bug_short": "703a5028367b",
+  "ticket.create.kind.requirement_short": "128a7a03668b",
+  "ticket.create.pick_fixer": "f4be80744a9c",
+  "ticket.create.no_projects": "4baec0dda2ef",
+  "ticket.acceptance.confirm_short": "36f33adaf094",
+  "ticket.acceptance.lock_hint_mobile": "b004e3997978",
+  "ticket.acceptance.expected_label": "ed1f74c64ac9",
+  "ticket.acceptance.sheet_foot": "7bde086ad63f",
+  "ticket.acceptance.written_by_summary": "c6592beb40e4",
+  "rel.trunk.done_title": "6e35cea17d5a",
+  "rel.trunk.done_body": "67a9ca5cd41e",
+  "rel.trunk.step_ok": "053461ce86d2",
+  "rel.trunk.step_approved": "1e9f2561b7cf",
+  "rel.trunk.step_failed": "28384d7afd2e",
+  "ticket.create.submit_short": "cde2cd071d25"
 }

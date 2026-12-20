@@ -7597,5 +7597,20 @@
   "project.readiness.missing.code": "还没有能改代码的仓库",
   "project.readiness.missing.build": "还没定构建命令",
   "project.readiness.missing.test_env": "要在页面上验证，但还没登记测试环境",
-  "project.readiness.missing.release_runner": "流程里要合回主分支，但还没有发布执行器"
+  "project.readiness.missing.release_runner": "流程里要合回主分支，但还没有发布执行器",
+  "ticket.create.kind.bug_short": "Bug",
+  "ticket.create.kind.requirement_short": "需求",
+  "ticket.create.pick_fixer": "选修复人",
+  "ticket.create.no_projects": "还没有可新建工单的项目",
+  "ticket.acceptance.confirm_short": "确认",
+  "ticket.acceptance.lock_hint_mobile": "先确认上面的验收检查，才能审核通过",
+  "ticket.acceptance.expected_label": "期望",
+  "ticket.acceptance.sheet_foot": "确认后就能审核通过；别人先确认了这里会显示他的名字",
+  "ticket.acceptance.written_by_summary": "{author} 写的 · {runs}",
+  "rel.trunk.done_title": "交付完成",
+  "rel.trunk.done_body": "合回主分支就是这个流程的最后一步。确认没问题就把单子结了。",
+  "rel.trunk.step_ok": "成功",
+  "rel.trunk.step_approved": "通过",
+  "rel.trunk.step_failed": "失败",
+  "ticket.create.submit_short": "创建"
 }

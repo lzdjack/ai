@@ -23,6 +23,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'acceptance_card.dart';
 import 'ai_colleague_parts.dart';
 import 'ai_parts.dart';
 import 'attachment_parts.dart';
@@ -141,6 +142,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       );
     }
     final r = reviewable(d);
+    final acc = activeAcceptance(d);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.isEmpty
         ? null
@@ -245,6 +247,12 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   ),
                                   FlowQueued() => _QueuedCard(x),
                                 },
+                              if (acc != null)
+                                AcceptanceCheckCard(
+                                  check: acc,
+                                  canConfirm: d.isAssignee,
+                                  onConfirm: (checkId, version) => _n.confirmAcceptance(checkId, version),
+                                ),
                               if (l2)
                                 CcNotice(
                                   icon: CupertinoIcons.lock_fill,

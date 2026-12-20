@@ -121,6 +121,31 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
       body: RetryRoundRequest(note: note.isEmpty ? null : note),
     ),
   );
+
+  /// Confirms the current round's acceptance check (01 §10.15, 06 §16.12), then refreshes the ticket detail.
+  Future<void> confirmAcceptance(String checkId, int version) async {
+    final api = ref.read(apiProvider);
+    final ws = _ws;
+    try {
+      await api.ai.postWorkspacesAiAcceptanceChecksByIdConfirm(
+        ws: ws,
+        id: checkId,
+        body: ConfirmAcceptanceRequest(version: version),
+      );
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    await _took((a) => a.tickets.getWorkspacesTicketsById(ws: ws, id: id));
+  }
+
+  /// Marks an approved / delivered ticket complete (05 step 14, 06 §17.1 #5).
+  Future<void> complete({bool confirmUnfinished = false}) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdComplete(
+      ws: _ws,
+      id: id,
+      body: CompleteTicketRequest(confirmUnfinished: confirmUnfinished ? true : null),
+    ),
+  );
 }
 
 /// The status tag under the title, as the computer's list and rail say it.
@@ -166,6 +191,15 @@ TicketRound? reviewable(TicketDetail d) {
           r.delivery != null
       ? r
       : null;
+}
+
+/// The active round's acceptance check, if any (01 §10.18, 06 §16.12).
+AcceptanceCheckView? activeAcceptance(TicketDetail d) => d.rounds.isEmpty ? null : d.rounds.last.acceptance;
+
+/// True when the round has an acceptance check that requires human confirmation before approval.
+bool acceptanceBlocked(TicketRound? r) {
+  final c = r?.acceptance;
+  return c != null && c.needConfirm && c.confirmedBy == null;
 }
 
 /// What a round's delivery says about its change: how many files, lines added and removed, the first commit.

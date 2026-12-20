@@ -581,12 +581,21 @@ class CcPill extends StatelessWidget {
   }
 }
 
-/// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去).
+/// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去, or an action error).
 class CcToast extends StatelessWidget {
-  const CcToast({super.key, required this.icon, required this.iconColor, required this.text});
+  const CcToast({
+    super.key,
+    required this.icon,
+    required this.iconColor,
+    required this.text,
+    this.danger = false,
+  });
   final IconData icon;
   final Color iconColor;
   final String text;
+
+  /// red border and tint for failed actions (01 §10.18)
+  final bool danger;
 
   @override
   Widget build(BuildContext context) {
@@ -594,10 +603,10 @@ class CcToast extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: c.glassElev,
+        color: danger ? tint(c.red, .1) : c.glassElev,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.borderCtl),
-        boxShadow: _shadow(context.ccDark),
+        border: Border.all(color: danger ? tint(c.red, .45) : c.borderCtl),
+        boxShadow: danger ? null : _shadow(context.ccDark),
       ),
       child: Row(
         children: [
@@ -606,7 +615,7 @@ class CcToast extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: danger ? c.inkRed : c.text),
             ),
           ),
         ],

@@ -1,0 +1,686 @@
+// DP11e (06 §17.1 #1-#6, 01 §10.18): acceptance check confirmation card & sheet, approve lock & error toast,
+// manual new ticket page (+ button, kind, fixer picker), and single-trunk release view (wait banner, no external_iid,
+// explicit 修复完成).
+import 'dart:convert';
+
+import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/core/session.dart';
+import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/main.dart' show noRetry;
+import 'package:cloudcraft/pages/acceptance_card.dart';
+import 'package:cloudcraft/pages/new_ticket_page.dart';
+import 'package:cloudcraft/ui/widgets.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final _now = DateTime.now().toUtc().toIso8601String();
+
+Map<String, Object?> _me() => {
+  'id': 'u1',
+  'email': 'lin@demo.test',
+  'display_name': '林某',
+  'locale': 'zh-CN',
+  'theme_id': null,
+  'workspaces': [
+    {'id': 'ws1', 'kind': 'organization', 'name': '演示团队', 'slug': 'demo', 'unread_notifications': 0},
+  ],
+};
+
+Map<String, Object?> _ws() => {
+  'id': 'ws1',
+  'kind': 'organization',
+  'name': '演示团队',
+  'slug': 'demo',
+  'permissions': <String>[],
+  'actions': <String, Object?>{},
+};
+
+Map<String, Object?> _acceptance({String? confirmedBy}) => {
+  'id': 'acc-1',
+  'kind': 'acceptance',
+  'author_kind': 'blind_session',
+  'expected': '满 100 减 20 的券，小计正好 100 时也要减；减完不能是负数。',
+  'tests': ['test/fixed-coupon-acceptance.test.js'],
+  'checks': {'before': 'failed', 'after': 'passed', 'reversed': 'failed'},
+  'confirmed_by': confirmedBy,
+  'confirmed_at': confirmedBy == null ? null : _now,
+  'need_confirm': true,
+  'version': 2,
+};
+
+Map<String, Object?> _ticketDetail({
+  String id = 't1',
+  String no = 'M-1',
+  String title = '满减优惠券金额计算不对',
+  String status = 'in_review',
+  Map<String, Object?>? acceptance,
+  bool delivered = false,
+  bool canComplete = false,
+}) => {
+  'id': id,
+  'no': no,
+  'title': title,
+  'body': '用满 100 减 20 的券，小计正好 100 元时没减',
+  'priority': 'P1',
+  'kind': 'bug',
+  'labels': <Object>[],
+  'status': status,
+  'close_reason': null,
+  'project_id': 'p1',
+  'current_round': 1,
+  'rev': 1,
+  'is_assignee': true,
+  'mobile_l2_approve': false,
+  'source': null,
+  'missing_fixer': false,
+  'assignees': [
+    {'user_id': 'u1', 'display_name': '林某'},
+  ],
+  'restart': null,
+  'completion': status == 'approved'
+      ? {
+          'prod_live': false,
+          'delivered': delivered,
+          'releasing': false,
+          'platform_confirmed': null,
+          'can': canComplete,
+        }
+      : null,
+  'platform_confirm': null,
+  'source_recall': null,
+  'round_task': null,
+  'plugin_cards': <Object>[],
+  'plugin_badges': <Object>[],
+  'rounds': [
+    {
+      'round_no': 1,
+      'started_at': _now,
+      'cause': 'initial',
+      'status': status == 'approved' || status == 'done' ? 'approved' : 'delivered',
+      'reason': null,
+      'executor': 'bot',
+      'takeover': null,
+      'supplements': <Object>[],
+      'skills': <Object>[],
+      'flow_id': null,
+      'steps': <Object>[],
+      'auto_retries': <Object>[],
+      'review_rev': 1,
+      'acceptance': acceptance,
+      'delivery': {
+        'round_no': 1,
+        'delivered_at': _now,
+        'root_cause': '门槛判断写成大于而不是大于等于',
+        'summary': '门槛改为大于等于，扣减后金额最低为 0，补上了等于门槛的测试。',
+        'verification': '测试全过',
+        'repos': [
+          {
+            'repo': 'my-test',
+            'base_sha': 'a' * 40,
+            'head_sha': '14e5f19${'0' * 33}',
+            'branch': 'fix/my-test/$no',
+            'files': ['M src/coupon.js', 'M test/coupon.test.js'],
+            'added': 14,
+            'deleted': 2,
+          },
+        ],
+        'checks': [
+          {'key': 'tests', 'ok': true},
+        ],
+        'repro': {'tests': <Object>[], 'browser': false},
+        'screenshots': <Object>[],
+        'videos': <Object>[],
+        'touched_tests': <Object>[],
+        'risk_level': 'L1',
+        'risk_reasons': <Object>[],
+        'delivery_digest': 'digest-1',
+        'model': null,
+        'claims': <Object>[],
+        'executor': 'bot',
+        'by': null,
+        'skills': null,
+        'diagnosis': null,
+      },
+      'second_review': null,
+      'review': status == 'approved' || status == 'done'
+          ? {
+              'result': 'approved',
+              'reviewer_id': 'u1',
+              'at': _now,
+              'comment': null,
+              'reject_category': null,
+              'location': null,
+              'attachments': <Object>[],
+            }
+          : null,
+    },
+  ],
+  'created_at': _now,
+  'updated_at': _now,
+};
+
+Map<String, Object?> _ticketSummary(Map<String, Object?> d) => {
+  'id': d['id'],
+  'no': d['no'],
+  'title': d['title'],
+  'status': d['status'],
+  'close_reason': null,
+  'priority': d['priority'],
+  'kind': d['kind'],
+  'labels': <Object>[],
+  'current_round': 1,
+  'executor': 'bot',
+  'reporter_name': '林某',
+  'help_reason': null,
+  'question_open': false,
+  'is_assignee': true,
+  'waiting_on_me': null,
+  'source': null,
+  'missing_fixer': false,
+  'platform_pending': false,
+  'prod_rolled_back': false,
+  'updated_at': _now,
+};
+
+Map<String, Object?> _trunkDelivery({required bool merged, String? waitReason}) => {
+  'ticket_id': 't2',
+  'flow': {'id': 'f1', 'round_no': 1, 'status': merged ? 'done' : 'running'},
+  'nodes': [
+    {
+      'key': 'main_mr_trial',
+      'node_kind': 'RELEASE_STEP',
+      'step': 'trial',
+      'stage': 'production',
+      'template_key': null,
+      'title': null,
+      'status': 'done',
+      'attempt_no': 1,
+      'started_at': _now,
+      'finished_at': _now,
+      'error': null,
+      'repo': 'my-test',
+      'conflict': null,
+      'approvers': null,
+      'description': null,
+      'wait_reason': null,
+    },
+    {
+      'key': 'main_mr_open',
+      'node_kind': 'RELEASE_STEP',
+      'step': 'open',
+      'stage': 'production',
+      'template_key': null,
+      'title': null,
+      'status': 'done',
+      'attempt_no': 1,
+      'started_at': _now,
+      'finished_at': _now,
+      'error': null,
+      'repo': 'my-test',
+      'conflict': null,
+      'approvers': null,
+      'description': null,
+      'wait_reason': null,
+    },
+    {
+      'key': 'main_mr_review',
+      'node_kind': 'HUMAN_GATE',
+      'step': 'review',
+      'stage': 'production',
+      'template_key': null,
+      'title': null,
+      'status': 'done',
+      'attempt_no': 1,
+      'started_at': _now,
+      'finished_at': _now,
+      'error': null,
+      'repo': 'my-test',
+      'conflict': null,
+      'approvers': null,
+      'description': null,
+      'wait_reason': null,
+    },
+    {
+      'key': 'main_mr_merge',
+      'node_kind': 'RELEASE_STEP',
+      'step': 'merge',
+      'stage': 'production',
+      'template_key': null,
+      'title': null,
+      'status': merged ? 'done' : 'running',
+      'attempt_no': 1,
+      'started_at': _now,
+      'finished_at': merged ? _now : null,
+      'error': null,
+      'repo': 'my-test',
+      'conflict': null,
+      'approvers': null,
+      'description': null,
+      'wait_reason': merged ? null : waitReason,
+    },
+  ],
+  'merge_requests': [
+    {
+      'id': 'mr1',
+      'direction': 'to_main',
+      'repo': 'my-test',
+      'external_iid': 'WyJmaXgvbXktdGVzdCJd',
+      'web_url': 'https://git.example.test/my-test/-/merge_requests/9',
+      'source_branch': 'fix/my-test/M-2',
+      'target_branch': 'main',
+      'head_sha': '4265bd8${'0' * 33}',
+      'merge_sha': merged ? '4265bd8${'0' * 33}' : null,
+      'state': merged ? 'merged' : 'open',
+      'reviewer_id': 'u1',
+      'merged_by': merged ? 'u1' : null,
+      'comment': null,
+      'created_at': _now,
+    },
+  ],
+  'release_tasks': <Object>[],
+  'test_records': <Object>[],
+  'approval_records': <Object>[],
+  'prod_gates': {'code_review': true, 'retest': true, 'main_merged': merged},
+  'can': {
+    'start_test': false,
+    'review_mr': false,
+    'retest': false,
+    'approve': false,
+    'request_main': false,
+    'release_prod': false,
+    'retry': null,
+  },
+  'restart': null,
+  'missing_accounts': <Object>[],
+  'environments': <Object>[],
+  'config': {
+    'provider_connector_id': 'c1',
+    'code_connector_id': 'c1',
+    'test_branch': null,
+    'main_branch': 'main',
+    'test_deployers': {'type': 'anyone', 'users': null},
+    'test_reviewers': {'type': 'assignee', 'users': null},
+    'main_reviewers': {'type': 'assignee', 'users': null},
+    'prod_deployers': {'type': 'anyone', 'users': null},
+  },
+  'tester_id': null,
+  'barred_testers': null,
+  'bundles': <Object>[],
+  'people': {'u1': '林某'},
+};
+
+class _FakeServer implements HttpClientAdapter {
+  _FakeServer(this.handle);
+  final (int, Object?) Function(RequestOptions req) handle;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final p = options.path;
+    if (options.method == 'POST' && p == '/v1/auth/login') {
+      return _json(200, {'access_token': 'a1', 'expires_in': 900, 'refresh_token': 'r1'});
+    }
+    if (p == '/v1/bootstrap') {
+      return _json(200, {'deploy_mode': 'self_hosted', 'register_mode': 'open', 'smtp_enabled': true});
+    }
+    if (p == '/v1/me') return _json(200, _me());
+    if (p == '/v1/workspaces/ws1') return _json(200, _ws());
+    if (options.method == 'PUT' && p.startsWith('/v1/me/devices/')) return _json(200, {'ok': true});
+    final (code, body) = handle(options);
+    return _json(code, body);
+  }
+
+  ResponseBody _json(int code, Object? body) => ResponseBody.fromString(
+    body == null ? '' : jsonEncode(body),
+    code,
+    headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    },
+  );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _start(WidgetTester tester, _FakeServer server) async {
+  const keychain = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, (_) async => null);
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, null));
+
+  tester.view.physicalSize = const Size(402 * 3, 874 * 3);
+  tester.view.devicePixelRatio = 3;
+  tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: noRetry,
+      overrides: [
+        sessionConfigProvider.overrideWithValue(
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+        ),
+      ],
+      child: const CcApp(),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+
+  final fields = find.byType(EditableText);
+  await tester.enterText(fields.at(0), 'lin@demo.test');
+  await tester.enterText(fields.at(1), 'right');
+  await tester.pump();
+  await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
+  await _settle(tester);
+
+  final chat = find.byWidgetPredicate(
+    (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
+  );
+  if (chat.evaluate().isNotEmpty) {
+    await tester.tap(chat);
+    await _settle(tester);
+  }
+}
+
+void main() {
+  testWidgets('acceptance check locks approve until confirmed via sheet, then unlocks', (tester) async {
+    var confirmed = false;
+    var approved = false;
+    var reviewCalls = 0;
+    Map<String, Object?>? confirmBody;
+
+    final server = _FakeServer((req) {
+      final p = req.path;
+      if (p == '/v1/workspaces/ws1/tickets') {
+        final d = _ticketDetail(
+          status: approved ? 'approved' : 'in_review',
+          acceptance: _acceptance(confirmedBy: confirmed ? '林某' : null),
+        );
+        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t1') {
+        return (
+          200,
+          _ticketDetail(
+            status: approved ? 'approved' : 'in_review',
+            acceptance: _acceptance(confirmedBy: confirmed ? '林某' : null),
+          ),
+        );
+      }
+      if (p == '/v1/workspaces/ws1/ai/acceptance-checks/acc-1/confirm' && req.method == 'POST') {
+        confirmBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
+        confirmed = true;
+        return (200, {'ok': true});
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
+        reviewCalls++;
+        approved = true;
+        return (200, _ticketDetail(status: 'approved', acceptance: _acceptance(confirmedBy: '林某')));
+      }
+      if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
+      if (p.endsWith('/releases')) {
+        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
+      }
+      if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
+      if (p.contains('/ai/sessions')) return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
+      return (200, <String, Object>{});
+    });
+
+    await _start(tester, server);
+
+    await tester.tap(find.text('满减优惠券金额计算不对'));
+    await _settle(tester);
+
+    expect(find.byType(AcceptanceCheckCard), findsOneWidget);
+    expect(find.text('等你确认'), findsOneWidget);
+    expect(find.text('先确认上面的验收检查，才能审核通过'), findsOneWidget);
+
+    await tester.tap(find.text('审核通过 14e5f19'));
+    await _settle(tester);
+    expect(reviewCalls, 0);
+
+    await tester.tap(find.text('看内容'));
+    await _settle(tester);
+    expect(find.text('另一个看不到改动的 AI'), findsOneWidget);
+    expect(find.text('test/fixed-coupon-acceptance.test.js'), findsOneWidget);
+    expect(find.text('失败 · 对得上问题'), findsOneWidget);
+    expect(find.text('又失败了'), findsOneWidget);
+
+    await tester.tap(find.text('确认验收检查'));
+    await _settle(tester);
+
+    expect(confirmBody, {'version': 2});
+    expect(find.text('已确认'), findsOneWidget);
+    expect(find.text('先确认上面的验收检查，才能审核通过'), findsNothing);
+
+    await tester.tap(find.text('审核通过 14e5f19'));
+    await _settle(tester);
+    expect(reviewCalls, 1);
+  });
+
+  testWidgets('review failure shows red error toast and does not swallow 409', (tester) async {
+    final server = _FakeServer((req) {
+      final p = req.path;
+      if (p == '/v1/workspaces/ws1/tickets') {
+        final d = _ticketDetail();
+        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t1') return (200, _ticketDetail());
+      if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
+        return (409, {'code': 'ticket.stale', 'message': '这一轮又交了新的改动，看完最新一版再审'});
+      }
+      if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
+      if (p.endsWith('/releases')) {
+        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
+      }
+      if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
+      if (p.contains('/ai/sessions')) return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
+      return (200, <String, Object>{});
+    });
+
+    await _start(tester, server);
+
+    await tester.tap(find.text('满减优惠券金额计算不对'));
+    await _settle(tester);
+
+    await tester.tap(find.text('审核通过 14e5f19'));
+    await _settle(tester);
+
+    expect(find.byType(CcToast), findsOneWidget);
+    expect(find.textContaining('这一轮又交了新的改动，看完最新一版再审'), findsOneWidget);
+  });
+
+  testWidgets('manual new ticket from + button loads fixers, picks kind and assignee, and opens ticket', (tester) async {
+    Map<String, Object?>? createdBody;
+    final tickets = <Map<String, Object?>>[];
+
+    final server = _FakeServer((req) {
+      final p = req.path;
+      if (p == '/v1/workspaces/ws1/tickets') {
+        return (200, {'items': tickets.map(_ticketSummary).toList(), 'next_cursor': null, 'has_more': false});
+      }
+      if (p == '/v1/workspaces/ws1/projects') {
+        return (
+          200,
+          {
+            'items': [
+              {'id': 'p1', 'name': 'my-test', 'slug': 'my-test', 'rev': 1},
+            ],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        );
+      }
+      if (p == '/v1/workspaces/ws1/projects/p1/fixers') {
+        return (
+          200,
+          {
+            'items': [
+              {'user_id': 'u1', 'name': '林某', 'avatar': null, 'open_count': 1},
+              {'user_id': 'u2', 'name': '王某', 'avatar': null, 'open_count': 3},
+            ],
+          },
+        );
+      }
+      if (p == '/v1/workspaces/ws1/projects/p1/tickets' && req.method == 'POST') {
+        createdBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
+        final created = _ticketDetail(id: 't-new', no: 'M-9', title: createdBody!['title']! as String);
+        tickets.add(created);
+        return (
+          201,
+          {
+            'id': 't-new',
+            'no': 'M-9',
+            'title': createdBody!['title'],
+            'status': 'pending',
+            'close_reason': null,
+            'priority': createdBody!['priority'] ?? 'P1',
+            'kind': createdBody!['kind'] ?? 'bug',
+            'labels': <Object>[],
+            'current_round': 1,
+            'flow_id': null,
+          },
+        );
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t-new') return (200, tickets.first);
+      if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
+      if (p.endsWith('/releases')) {
+        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
+      }
+      if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
+      if (p.contains('/ai/sessions')) return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
+      return (200, <String, Object>{});
+    });
+
+    await _start(tester, server);
+
+    await tester.tap(find.byIcon(CupertinoIcons.add));
+    await _settle(tester);
+    expect(find.byType(NewTicketPage), findsOneWidget);
+    expect(find.text('林某（我）'), findsOneWidget);
+
+    await tester.tap(find.text('需求'));
+    await _settle(tester);
+
+    await tester.tap(find.text('林某（我）'));
+    await _settle(tester);
+    expect(find.text('手上 3 张'), findsOneWidget);
+    expect(find.text('只列这个项目里能修单的成员'), findsOneWidget);
+    await tester.tap(find.text('王某'));
+    await _settle(tester);
+
+    final fields = find.byType(CupertinoTextField);
+    await tester.enterText(fields.first, '下单页加优惠券说明');
+    await tester.enterText(fields.last, '满 100 减 20 说明文字');
+    await _settle(tester);
+
+    await tester.tap(find.text('创建'));
+    await _settle(tester);
+
+    expect(createdBody?['title'], '下单页加优惠券说明');
+    expect(createdBody?['kind'], 'requirement');
+    expect(createdBody?['assignee_user_id'], 'u2');
+    expect(find.text('M-9'), findsOneWidget);
+  });
+
+  testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (tester) async {
+    var merged = false;
+    var completed = false;
+    var completeCalls = 0;
+
+    final server = _FakeServer((req) {
+      final p = req.path;
+      if (p == '/v1/workspaces/ws1/tickets') {
+        final d = _ticketDetail(
+          id: 't2',
+          no: 'M-2',
+          title: '下单页加优惠券说明',
+          status: completed ? 'done' : 'approved',
+          delivered: merged,
+          canComplete: !completed,
+        );
+        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t2') {
+        return (
+          200,
+          _ticketDetail(
+            id: 't2',
+            no: 'M-2',
+            title: '下单页加优惠券说明',
+            status: completed ? 'done' : 'approved',
+            delivered: merged,
+            canComplete: !completed,
+          ),
+        );
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t2/delivery') {
+        return (200, _trunkDelivery(merged: merged, waitReason: 'no_release_runner'));
+      }
+      if (p == '/v1/workspaces/ws1/tickets/t2/complete' && req.method == 'POST') {
+        completeCalls++;
+        completed = true;
+        return (
+          200,
+          _ticketDetail(
+            id: 't2',
+            no: 'M-2',
+            title: '下单页加优惠券说明',
+            status: 'done',
+            delivered: true,
+            canComplete: false,
+          ),
+        );
+      }
+      if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
+      if (p.endsWith('/releases')) {
+        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
+      }
+      if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
+      if (p.contains('/ai/sessions')) return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
+      return (200, <String, Object>{});
+    });
+
+    await _start(tester, server);
+
+    await tester.tap(find.text('下单页加优惠券说明'));
+    await _settle(tester);
+
+    await tester.tap(find.text('发布'));
+    await _settle(tester);
+
+    expect(find.text('第 1 轮 → 合回主分支 main'), findsOneWidget);
+    expect(find.text('现在没有在线的发布执行器'), findsOneWidget);
+    expect(find.text('等执行器'), findsOneWidget);
+    expect(find.text('fix/my-test/M-2 → main'), findsOneWidget);
+    expect(find.textContaining('WyJmaXg'), findsNothing);
+    expect(find.text('发布到正式环境'), findsNothing);
+
+    merged = true;
+    await tester.tap(find.text('对话'));
+    await _settle(tester);
+    await tester.tap(find.text('发布'));
+    await _settle(tester);
+
+    expect(find.text('已合入'), findsOneWidget);
+    expect(find.text('交付完成'), findsOneWidget);
+    expect(find.text('修复完成'), findsOneWidget);
+
+    await tester.tap(find.text('修复完成'));
+    await _settle(tester);
+    expect(completeCalls, 1);
+  });
+}

@@ -332,9 +332,13 @@ class ReleasePage extends ConsumerWidget {
                                           Text(meta, style: TextStyle(fontSize: 14, color: c.text2)),
                                           const SizedBox(height: 2),
                                           Text(
-                                            vm.stage == ReleaseStage.test ? l.relStepReleaseTest : l.relStepReleaseProd,
+                                            vm.trunk != null
+                                                ? vm.trunk!.title
+                                                : vm.stage == ReleaseStage.test
+                                                ? l.relStepReleaseTest
+                                                : l.relStepReleaseProd,
                                             style: TextStyle(
-                                              fontSize: 30,
+                                              fontSize: vm.trunk != null ? 24 : 30,
                                               fontWeight: FontWeight.w800,
                                               color: c.text,
                                               height: 1.2,
@@ -464,15 +468,28 @@ class ReleaseTab extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 12, 0, 10),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  vm.title,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      vm.title,
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  RelTag(vm.pill, big: true),
+                ],
               ),
-              RelTag(vm.pill, big: true),
+              if (vm.trunk != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  vm.trunk!.subtitle,
+                  style: TextStyle(fontSize: 13, color: c.text2, height: 1.4),
+                ),
+              ],
             ],
           ),
         ),
@@ -502,6 +519,68 @@ class ReleaseBody extends ConsumerWidget {
     final side = vm.side;
     final b = vm.bundle;
     final ap = vm.approval;
+    final trunk = vm.trunk;
+    final wb = vm.waitBanner;
+
+    if (trunk != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (wb != null) ...[
+            CcNotice(
+              icon: CupertinoIcons.clock_fill,
+              title: wb.title,
+              sub: wb.body,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (ap != null) ...[
+            _ApprovalCard(ap),
+            if (ap.records.isNotEmpty) ...[
+              CcSection(l.relRecApprovalTitle, note: '${ap.records.length}'),
+              _ApprovalRecords(ap.records),
+            ],
+            const SizedBox(height: 12),
+          ],
+          _TrunkStepsCard(steps: trunk.steps),
+          if (vm.pkg case PkgFailure(:final title, :final lines, :final copy)) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 0, 7),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.inkRed),
+                    ),
+                  ),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(44, 32),
+                    onPressed: () => Clipboard.setData(ClipboardData(text: copy)),
+                    child: Text(l.mRelCopy, style: TextStyle(fontSize: 13, color: c.inkBlue)),
+                  ),
+                ],
+              ),
+            ),
+            _Terminal([for (final x in lines) (text: x.text, err: x.err)]),
+          ],
+          if (side is SideReview) ...[
+            const SizedBox(height: 12),
+            _PersonCard(
+              name: side.reviewer,
+              title: '${l.relReviewTitle} · ${side.waiting}',
+              sub: '${side.reviewer} · ${side.sub}',
+            ),
+          ],
+          if (trunk.merged) ...[
+            const SizedBox(height: 12),
+            _TrunkCompleteCard(id: id, trunk: trunk),
+          ],
+        ],
+      );
+    }
+
     // what an approver decides on is read line by line: the words go under their title
     final stacked = ap != null;
     final steps = CcGlass(
@@ -601,6 +680,14 @@ class ReleaseBody extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (wb != null) ...[
+          CcNotice(
+            icon: CupertinoIcons.clock_fill,
+            title: wb.title,
+            sub: wb.body,
+          ),
+          const SizedBox(height: 12),
+        ],
         if (rb != null) ...[
           CcNotice(
             icon: CupertinoIcons.arrow_counterclockwise,
@@ -675,6 +762,150 @@ class ReleaseBody extends ConsumerWidget {
           },
         ],
       ],
+    );
+  }
+}
+
+/// Single-trunk 4-step list card (01 §10.18, 定稿图 `移动端-工单-确认验收检查与手动建单` screen 4).
+class _TrunkStepsCard extends StatelessWidget {
+  const _TrunkStepsCard({required this.steps});
+  final List<TrunkStepVM> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Column(
+        children: [
+          for (final (i, s) in steps.indexed) ...[
+            if (i > 0) Container(height: 1, margin: const EdgeInsets.only(left: 34), color: c.hair),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  StepDot(tone: _logTone(s.tone), mark: '${i + 1}'),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.name,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            color: s.tone == StepTone.err ? c.inkRed : c.text,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          s.sub,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: s.mono ? _mono : null,
+                            fontSize: 12.5,
+                            color: s.tone == StepTone.err ? c.inkRed : c.text3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (s.tag != null) ...[
+                    const SizedBox(width: 8),
+                    RelTag(s.tag!),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Single-trunk delivery completion card with explicit 「修复完成」 button (01 §10.18, never auto-closes).
+class _TrunkCompleteCard extends ConsumerStatefulWidget {
+  const _TrunkCompleteCard({required this.id, required this.trunk});
+  final String id;
+  final TrunkVM trunk;
+
+  @override
+  ConsumerState<_TrunkCompleteCard> createState() => _TrunkCompleteCardState();
+}
+
+class _TrunkCompleteCardState extends ConsumerState<_TrunkCompleteCard> {
+  var _busy = false;
+  String? _error;
+
+  Future<void> _complete() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(ticketProvider(widget.id).notifier).complete();
+    } on ApiFailure catch (f) {
+      if (mounted) {
+        final l = L.of(context);
+        final msg = f.offline ? l.mLoginServerDown : f.message;
+        setState(() => _error = l.ticketActionFailed(msg));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l.relTrunkDoneTitle,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                ),
+              ),
+              if (widget.trunk.completed) RelTag(Tagged(TagTone.green, l.wbStatusDone)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            l.relTrunkDoneBody,
+            style: TextStyle(fontSize: 13.5, color: c.text2, height: 1.5),
+          ),
+          if (widget.trunk.canComplete) ...[
+            const SizedBox(height: 14),
+            CcPrimaryButton(
+              icon: CupertinoIcons.checkmark_alt,
+              label: l.wbRailCompleteBtn,
+              busy: _busy,
+              onPressed: _complete,
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            CcToast(
+              icon: CupertinoIcons.exclamationmark_circle_fill,
+              iconColor: c.inkRed,
+              text: _error!,
+              danger: true,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
