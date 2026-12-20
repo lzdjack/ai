@@ -3639,6 +3639,15 @@ def p_newticket():
         </div>
       </div>
 
+      <!-- 类型（DP11d：Bug / 需求，默认 Bug） -->
+      <div class="col g6">
+        <span class="f12 w6 t2">类型</span>
+        <div class="row g6">
+          <span class="pill p-blue" style="height:30px;padding:0 12px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent)">Bug · 已有功能不对</span>
+          <span class="pill p-gray" style="height:30px;padding:0 12px">需求 · 要加新功能或改做法</span>
+        </div>
+      </div>
+
       <!-- 复现环境 & 修复人 -->
       <div class="row g14">
         <div class="col g6 grow">
@@ -3650,12 +3659,18 @@ def p_newticket():
             {I("chevd",13,style="color:var(--text-3)")}
           </div>
         </div>
-        <div class="col g6" style="width:220px;flex:none">
-          <span class="f12 w6 t2">真人修复人（审核人）</span>
-          <div class="row g8" style="height:36px;padding:0 10px;border-radius:10px;background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl)">
+        <div class="col g6" style="width:220px;flex:none;position:relative">
+          <span class="f12 w6 t2">修复人（审核这张单的人）</span>
+          <div class="cc-select is-open" style="height:36px;padding:0 10px">
             <span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
-            <span class="f13 w6 grow">林某（我）</span>
-            {I("chevd",13,style="color:var(--text-3)")}
+            <span class="cc-sel-val">林某（我）</span><span class="cc-sel-sp"></span>
+            <span class="cc-sel-caret">{I("chevd",13)}</span>
+          </div>
+          <div class="cc-menu" style="position:absolute;margin-top:66px;width:220px;z-index:3;padding:6px">
+            <div class="row g8" style="height:34px;padding:0 8px;border-radius:8px;background:var(--fill)"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span><span class="f13 w6 grow">林某（我）</span>{I("check",13,2.6,style="color:var(--ink-blue)")}</div>
+            <div class="row g8" style="height:34px;padding:0 8px"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(150deg,#7FB2FF,#4C7DF0)">周</span><span class="f13 grow">周某</span><span class="f11 t3">手上 1 张</span></div>
+            <div class="row g8" style="height:34px;padding:0 8px"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(150deg,#8FE0B0,#2FA866)">陈</span><span class="f13 grow">陈晨</span><span class="f11 t3">手上 3 张</span></div>
+            <div class="f11 t3" style="padding:6px 8px 2px;border-top:1px solid var(--hair);margin-top:4px">只列这个项目里能修单的成员</div>
           </div>
         </div>
       </div>
