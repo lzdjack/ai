@@ -100,7 +100,8 @@ export async function aiStepUsage(tx: Tx | Orm, ticketId: string, since: Date) {
 }
 
 /**
- * 统计单个 AI 会话自 since 以来的模型调用用量与实际使用的模型名（06 §17.1 第 7 条，照 aiStepUsage 口径）。
+ * 统计单个 AI 会话自 since 以来的模型调用用量与实际使用的模型名（06 §17.1 第 7 条），和 aiStepUsage 同一个
+ * SQL 函数（app_ai_usage）读 pi 的回答记录；按当前身份的权限读。
  */
 export async function aiSessionUsage(tx: Tx | Orm, sessionId: string, since: Date) {
   const r = await tx.execute<{
@@ -112,24 +113,9 @@ export async function aiSessionUsage(tx: Tx | Orm, sessionId: string, since: Dat
     cache_write: number;
     model: string | null;
   }>(sql`
-    with m as (
-      select e.record->'model'->0 as message
-      from ai_record_entries e
-      join ai_sessions s
-        on s.workspace_id = e.workspace_id and s.durable_session_id = e.durable_session_id
-      where s.id = ${sessionId}::uuid
-        and e.record->>'kind' = 'pi.assistant'
-        and to_timestamp((e.record->'model'->0->>'timestamp')::float8 / 1000) >= ${since.toISOString()}::timestamptz
-    )
-    select count(*)::int as requests,
-           (count(*) filter (where m.message->>'stopReason' in ('error', 'aborted')))::int as failed,
-           coalesce(sum((m.message->'usage'->>'input')::bigint), 0)::float8 as input,
-           coalesce(sum((m.message->'usage'->>'output')::bigint), 0)::float8 as output,
-           coalesce(sum((m.message->'usage'->>'cacheRead')::bigint), 0)::float8 as cache_read,
-           coalesce(sum((m.message->'usage'->>'cacheWrite')::bigint), 0)::float8 as cache_write,
-           (select x.message->>'model' from m x
-             order by (x.message->>'timestamp')::float8 desc limit 1) as model
-    from m`);
+    select requests, failed, input::float8 as input, output::float8 as output,
+           cache_read::float8 as cache_read, cache_write::float8 as cache_write, model
+      from app_ai_usage(array[${sessionId}::uuid], ${since.toISOString()}::timestamptz)`);
   const u = r.rows[0];
   if (!u?.requests) return null;
   return {

@@ -702,21 +702,20 @@ language sql stable security definer set search_path = public, pg_temp as $$
   group by 1, 2
 $$;
 
--- 工作流 AI 步的用量（AC6-7a，§2.4「运行情况」、Token 费用插件按单明细）：这张单的任务会话从这一步开始以来的模型回答
--- 合计，和这一步按需读过的 Skill（read_skill 的参数）。会话只有主人看得见，结束这一步的不一定是主人（执行器
--- 租约、检查运行器），所以经这里只读合计，读不到说了什么
-drop function if exists app_ai_step_usage(uuid, timestamptz);
-create function app_ai_step_usage(p_ticket uuid, p_since timestamptz)
-returns table (requests int, failed int, input bigint, output bigint, cache_read bigint, model text,
-  skills_read text[])
-language sql stable security definer set search_path = public, pg_temp as $$
+-- 这些 AI 会话从 p_since 以来模型回答的合计（读 pi 的回答记录只在这一处）：次数、出错或中断的次数、各项 token、
+-- 最近一次回答用的模型、按需读过的 Skill（read_skill 的参数）。按调用者的权限读（security invoker）：直接调用
+-- 时只读得到自己看得见的会话，下面的 app_ai_step_usage 以定义者身份调用它
+drop function if exists app_ai_usage(uuid[], timestamptz);
+create function app_ai_usage(p_sessions uuid[], p_since timestamptz)
+returns table (requests int, failed int, input bigint, output bigint, cache_read bigint,
+  cache_write bigint, model text, skills_read text[])
+language sql stable set search_path = public, pg_temp as $$
   with m as (
     select e.record->'model'->0 as message
     from ai_record_entries e
     join ai_sessions s on s.workspace_id = e.workspace_id and s.durable_session_id = e.durable_session_id
-    join ai_tasks t on t.id = s.task_id and t.workflow_instance_id is not null
     where e.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
-      and s.kind = 'task' and s.work_item_id = p_ticket
+      and s.id = any(p_sessions)
       and e.record->>'kind' = 'pi.assistant'
       and to_timestamp((e.record->'model'->0->>'timestamp')::float8 / 1000) >= p_since
   )
@@ -725,12 +724,30 @@ language sql stable security definer set search_path = public, pg_temp as $$
          coalesce(sum((m.message->'usage'->>'input')::bigint), 0)::bigint,
          coalesce(sum((m.message->'usage'->>'output')::bigint), 0)::bigint,
          coalesce(sum((m.message->'usage'->>'cacheRead')::bigint), 0)::bigint,
+         coalesce(sum((m.message->'usage'->>'cacheWrite')::bigint), 0)::bigint,
          (select x.message->>'model' from m x
            order by (x.message->>'timestamp')::float8 desc limit 1),
          coalesce((select array_agg(distinct c->'arguments'->>'skill') from m x,
                      json_array_elements(x.message->'content') c
                    where c->>'type' = 'toolCall' and c->>'name' = 'read_skill'), '{}')
   from m
+$$;
+
+-- 工作流 AI 步的用量（AC6-7a，§2.4「运行情况」、Token 费用插件按单明细）：这张单的任务会话从这一步开始以来的模型回答
+-- 合计，和这一步按需读过的 Skill。会话只有主人看得见，结束这一步的不一定是主人（执行器租约、检查运行器），所以
+-- 经这里只读合计，读不到说了什么
+drop function if exists app_ai_step_usage(uuid, timestamptz);
+create function app_ai_step_usage(p_ticket uuid, p_since timestamptz)
+returns table (requests int, failed int, input bigint, output bigint, cache_read bigint, model text,
+  skills_read text[])
+language sql stable security definer set search_path = public, pg_temp as $$
+  select u.requests, u.failed, u.input, u.output, u.cache_read, u.model, u.skills_read
+  from app_ai_usage(array(
+    select s.id from ai_sessions s
+    join ai_tasks t on t.id = s.task_id and t.workflow_instance_id is not null
+    where s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and s.kind = 'task' and s.work_item_id = p_ticket
+  ), p_since) u
 $$;
 
 -- ---------- 集团 (M3q, 06 §10.1): what a group admin may read across the group's workspaces ----------
@@ -1040,6 +1057,7 @@ revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
+revoke all on function app_ai_usage(uuid[], timestamptz) from public;
 revoke all on function app_ai_step_usage(uuid, timestamptz) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
@@ -1062,6 +1080,7 @@ revoke all on function sys_assign_user_seq(int) from public;
 revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
+grant execute on function app_ai_usage(uuid[], timestamptz) to cc_app;
 grant execute on function app_ai_step_usage(uuid, timestamptz) to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
