@@ -1495,10 +1495,13 @@ export function releaseVM(
         const open = node('main_mr_open');
         const rev = node('main_mr_review');
         const merge = node('main_mr_merge');
+        // same facts on the phone (apps/mobile/lib/core/release.dart): the server's delivered
+        // (completion) folds in to_main merged for a trunk-only flow, 06 §17.1 #4
         const mainMerged =
           toMainMr?.state === 'merged' ||
           merge?.status === 'done' ||
           d.prod_gates.main_merged ||
+          d.flow?.status === 'done' ||
           Boolean(o.ticket.completion?.delivered);
         const waitSub = (n: DeliveryNodeView | undefined) => {
           if (n?.wait_reason === 'no_release_runner') {

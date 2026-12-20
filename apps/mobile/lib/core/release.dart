@@ -1120,17 +1120,17 @@ ReleaseVM releaseVM(
           ? l.releaseWaitQueueSub
           : l.relTrunkStepMergeIdle;
       trunkSteps.add(
-        TrunkStepVM(
-          name: l.relTrunkStepMerge(mainBranch),
-          tone: mTone,
-          sub: mSub,
-          tag: tagOf(merge, mTone),
-        ),
+        TrunkStepVM(name: l.relTrunkStepMerge(mainBranch), tone: mTone, sub: mSub, tag: tagOf(merge, mTone)),
       );
     }
 
+    // 和 PC 同一组事实（release-map.ts 单主干 mainMerged）：服务端的 delivered 已含单主干合回主分支（06 §17.1 第 4 条）
     final merged =
-        merge?.status == DeliveryNodeViewStatus.done || d.prodGates.mainMerged || d.flow?.status == 'done';
+        toMainMr?.state == MergeRequestViewState.merged ||
+        merge?.status == DeliveryNodeViewStatus.done ||
+        d.prodGates.mainMerged ||
+        d.flow?.status == 'done' ||
+        (ticket.completion?.delivered ?? false);
     final completed = ticket.status == TicketDetailStatus.done;
     final canComplete = merged && !completed && (ticket.completion?.can ?? ticket.isAssignee);
 
