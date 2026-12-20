@@ -787,7 +787,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     busy,
     acceptanceBlocked,
     reviewError,
-    onDismissReviewError: () => setReviewError(null),
     onApprove: () => void approve(),
     onReject: openReject,
     second: secondCalls,
@@ -1255,7 +1254,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onTab={setTab}
             busy={busy}
             reviewError={reviewError}
-            onDismissReviewError={() => setReviewError(null)}
             onApprove={() => void approve()}
             onReject={() => openReject()}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}

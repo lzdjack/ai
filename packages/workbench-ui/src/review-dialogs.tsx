@@ -19,6 +19,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Checkbox,
   FailedChecks,
@@ -41,7 +42,9 @@ export function Dialog(p: {
   footer: ReactNode;
 }) {
   const t = useT();
-  return (
+  // on the page body: opened from a panel with a backdrop filter (the ticket rail), it would be laid out
+  // inside that panel and clipped by it
+  return createPortal(
     <>
       <div className="cc-scrim" onClick={p.onClose} />
       <div className="cc-dialog wb-dlg" role="dialog" aria-modal="true" style={{ width: p.width }}>
@@ -60,7 +63,8 @@ export function Dialog(p: {
         {p.children}
         <div className="row g10 wb-dlg-ft">{p.footer}</div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }
 

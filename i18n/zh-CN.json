@@ -1776,7 +1776,7 @@
   "wb.new.steps": "复现步骤与期望结果",
   "wb.new.steps_hint": "越具体，Bot 一次修对率越高",
   "wb.new.steps_placeholder": "1. 打开哪个页面、用什么账号\n2. 做了什么\n实际：…；期望：…",
-  "wb.new.note": "创建后立即交给 Bot，开启机审门禁与对应验证策略",
+  "wb.new.note": "创建后按项目流程模板与优先级入队交给 Bot，开启机审门禁与对应验证策略",
   "wb.new.submit": "创建并派给 Bot",
   "wb.rail.code_review_passed": "已通过",
   "wb.rail.code_review_none": "没有代码改动",

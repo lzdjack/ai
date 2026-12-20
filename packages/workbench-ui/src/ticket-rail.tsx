@@ -7,6 +7,7 @@ import {
   CheckIcon,
   CloseIcon,
   ExternalIcon,
+  EyeIcon,
   LockIcon,
   Pill,
   ScrollArea,
@@ -572,6 +573,7 @@ function AcceptanceCard({
             style={{ justifyContent: 'center' }}
             onClick={() => setOpen(true)}
           >
+            <EyeIcon width={13} height={13} />
             {t('ticket.acceptance.view')}
           </Button>
           {pending && canConfirm && onConfirm ? (

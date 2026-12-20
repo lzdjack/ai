@@ -6,7 +6,6 @@ import {
   CheckBoldIcon,
   CheckIcon,
   ChevronDownIcon,
-  CloseIcon,
   LockIcon,
   UndoIcon,
   WarnIcon,
@@ -143,7 +142,6 @@ export function ReviewBar(p: {
   busy?: boolean;
   acceptanceBlocked?: boolean;
   reviewError?: string | null;
-  onDismissReviewError?: () => void;
   onApprove: () => void;
   onReject: () => void;
   /** 独立复核's doubts nobody has handled yet: said, never in the way */
@@ -191,27 +189,19 @@ export function ReviewBar(p: {
           {t('wb.review.approve', { sha: p.sha })}
         </Button>
       </div>
-      {p.reviewError ? (
-        <div
-          className="cc-toast is-err wb-review-toast"
-          role="alert"
-          style={{ margin: '0 16px 8px' }}
-        >
-          <WarnIcon width={15} height={15} style={{ flex: 'none' }} />
-          <span className="grow">{p.reviewError}</span>
-          {p.onDismissReviewError ? (
-            <button
-              type="button"
-              className="rv-plain t3"
-              style={{ display: 'flex', flex: 'none' }}
-              aria-label={t('ob.close')}
-              onClick={p.onDismissReviewError}
-            >
-              <CloseIcon width={13} height={13} />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {p.reviewError ? <ReviewToast text={p.reviewError} /> : null}
+    </div>
+  );
+}
+
+/** 审核没成功 (design PC-真实走查修复 tile 2): the server's words in a pill under the review bar */
+export function ReviewToast({ text }: { text: string }) {
+  return (
+    <div className="wb-review-toast-row">
+      <div className="cc-toast wb-review-toast" role="alert">
+        <WarnIcon width={15} height={15} />
+        <span>{text}</span>
+      </div>
     </div>
   );
 }

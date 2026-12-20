@@ -1540,7 +1540,7 @@
   "wb.new.steps": "Repro steps and expected result",
   "wb.new.steps_hint": "Details help Bot get the fix right the first time",
   "wb.new.steps_placeholder": "1. Which page and account did you use?\n2. What did you do?\nActual: …; Expected: …",
-  "wb.new.note": "Assigns the ticket to Bot right away and enables automated review gates and verification rules",
+  "wb.new.note": "Queued for Bot by the project's workflow template and priority, with automated review gates and verification rules",
   "wb.new.submit": "Create and assign to Bot",
   "wb.rail.code_review_passed": "Passed",
   "wb.rail.code_review_none": "No code changes",

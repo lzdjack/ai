@@ -9,7 +9,6 @@ import {
   CheckBoldIcon,
   CheckIcon,
   ClockIcon,
-  CloseIcon,
   LinkIcon,
   LoaderIcon,
   LockIcon,
@@ -25,7 +24,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
-import { FailedChecks } from './review-parts.tsx';
+import { FailedChecks, ReviewToast } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
@@ -267,7 +266,6 @@ interface ReviewActions {
   busy?: boolean;
   /** error returned when review / approve / confirm failed (shown as .cc-toast, never swallowed) */
   reviewError?: string | null;
-  onDismissReviewError?: () => void;
   /** 缺修复人: open the dialog at one of its ways */
   onFixer?: (way: FixerWay) => void;
   /** from a delivery card to the round's change or screenshots */
@@ -340,23 +338,7 @@ function ReviewRow({
           {noCode ? t('wb.diagnosis.close') : t('wb.review.approve', { sha })}
         </Button>
       </div>
-      {actions.reviewError ? (
-        <div className="cc-toast is-err wb-review-toast" role="alert">
-          <WarnIcon width={15} height={15} style={{ flex: 'none' }} />
-          <span className="grow">{actions.reviewError}</span>
-          {actions.onDismissReviewError ? (
-            <button
-              type="button"
-              className="rv-plain t3"
-              style={{ display: 'flex', flex: 'none' }}
-              aria-label={t('ob.close')}
-              onClick={actions.onDismissReviewError}
-            >
-              <CloseIcon width={13} height={13} />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {actions.reviewError ? <ReviewToast text={actions.reviewError} /> : null}
     </div>
   );
 }
@@ -835,7 +817,6 @@ export function TicketView(
                       onReject: p.onReject,
                       busy: p.busy,
                       reviewError: p.reviewError,
-                      onDismissReviewError: p.onDismissReviewError,
                       onFixer: p.onFixer,
                       onOpenRound: p.onOpenRound,
                       onDecide: p.onDecide,

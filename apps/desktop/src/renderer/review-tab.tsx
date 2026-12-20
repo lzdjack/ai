@@ -34,7 +34,6 @@ export function useReviewTabs(o: {
   busy: boolean;
   acceptanceBlocked?: boolean;
   reviewError?: string | null;
-  onDismissReviewError?: () => void;
   onApprove: () => void;
   onReject: (draft?: string) => void;
   /** the last round is stuck and the caller may send the Bot back */
@@ -200,7 +199,6 @@ export function useReviewTabs(o: {
             busy={o.busy}
             acceptanceBlocked={o.acceptanceBlocked}
             reviewError={o.reviewError}
-            onDismissReviewError={o.onDismissReviewError}
             onApprove={o.onApprove}
             onReject={() => o.onReject()}
             openDoubts={second?.state === 'found' ? second.open : 0}
