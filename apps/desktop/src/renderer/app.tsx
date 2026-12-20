@@ -1046,6 +1046,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             initialProject={settingsProject ?? undefined}
             onOpenWizard={onOpenWizard}
             onOpenWorkflow={(id, name) => setWorkflowOf({ id, name })}
+            onOpenExecutors={() => setSettingsSection('executors')}
+            onOpenTicket={(id) => openTicket(id, 'chat')}
             onMarket={() => setDock('market')}
             nav={nav}
           />

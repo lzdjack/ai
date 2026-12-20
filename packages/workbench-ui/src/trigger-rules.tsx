@@ -237,7 +237,7 @@ export function useTriggerRules(p: {
   ) => (
     <label className="ob-dinp is-md ob-dsel">
       {lead}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="cc-select" value={value} onChange={(e) => onChange(e.target.value)}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -633,7 +633,7 @@ function PriorityEditor(p: {
   };
   const pSel = (v: string, on: (v: string) => void) => (
     <label className="ob-dinp is-md ob-dsel" style={{ width: 84, flex: 'none' }}>
-      <select value={v} onChange={(e) => on(e.target.value)}>
+      <select className="cc-select" value={v} onChange={(e) => on(e.target.value)}>
         {PRIORITIES.map((x) => (
           <option key={x} value={x}>
             {x}

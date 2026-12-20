@@ -98,6 +98,7 @@ export function ProjectNoOwnerDrawer(p: {
             <span className="f12 t2 w6">{t('set.no_owner.pick_owner')}</span>
             <label className="ob-dinp is-md ob-dsel">
               <select
+                className="cc-select"
                 value={ownerId}
                 disabled={readOnly}
                 onChange={(e) => setOwnerId(e.target.value)}

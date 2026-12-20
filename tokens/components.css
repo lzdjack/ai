@@ -61,6 +61,13 @@
 .cc-select.is-error,.cc-select[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px var(--error-halo)}
 .cc-select.is-loading,.cc-select[aria-busy="true"]{cursor:wait;opacity:.84}
 .cc-select:disabled,.cc-select.is-disabled,.cc-select[aria-disabled="true"]{opacity:.48;cursor:not-allowed;pointer-events:none}
+select.cc-select{
+  appearance:none;-webkit-appearance:none;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  padding-right:28px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center;
+}
+select.cc-select.cc-select-sm{padding-right:26px;background-position:right 8px center}
 
 /* 下拉展开悬浮菜单（L3 独立毛玻璃浮层 · 同心圆弧 12-4=8 · z-popover=60） */
 .cc-menu{

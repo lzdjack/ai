@@ -85,7 +85,7 @@ export function TicketList(p: {
           ) : null}
           {p.onLabelFilter && (p.availableLabels?.length || p.labelFilter) ? (
             <select
-              className={`wb-list-select${p.labelFilter ? ' is-on' : ''}`}
+              className={`cc-select wb-list-select${p.labelFilter ? ' is-on' : ''}`}
               aria-label={t('wb.list.filter_label')}
               value={p.labelFilter ?? ''}
               onChange={(e) => p.onLabelFilter!(e.target.value)}

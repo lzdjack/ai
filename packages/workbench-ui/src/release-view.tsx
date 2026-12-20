@@ -285,6 +285,7 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
           <>
             <ChevronDownIcon style={{ color: 'var(--text-3)' }} />
             <select
+              className="cc-select"
               aria-label={t('rel.tester.title')}
               value={s.tester.id ?? ''}
               onChange={(e) => a.onTester(e.target.value)}

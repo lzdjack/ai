@@ -9,6 +9,7 @@ import type {
   EvidenceRetentionView,
   PluginInfo,
   ProjectNoOwnerPolicyView,
+  ProjectReadiness,
   ProjectRow,
   ReleaseSettingsView,
   RepoRow,
@@ -27,6 +28,7 @@ import {
   ServerIcon,
   SparkleOutlineIcon,
   UsersIcon,
+  WarnIcon,
   useT,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -41,6 +43,7 @@ import { EvidenceRetentionDrawer } from './evidence-retention.tsx';
 import { ProjectNoOwnerDrawer } from './project-no-owner.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
 import { UndoBar, useOpLog } from './oplog.tsx';
+import { Dialog } from './review-dialogs.tsx';
 
 /** Wizard steps the rows reopen: 0 connectors, 1 repositories and build, 2 environments and accounts,
  * 3 the Bot's check. */
@@ -62,24 +65,16 @@ interface ProjectFacts {
   envs: EnvironmentRow[];
 }
 
-/** What a project still lacks before the Bot can fix its tickets: a modifiable repository, a build
- * command for each, a test environment. MR reviewers and the workflow always have defaults. */
-function missingOf(f: ProjectFacts) {
-  const rw = f.repos.filter((r) => r.access_mode === 'read_write');
-  return {
-    code: rw.length === 0,
-    build: rw.length === 0 || rw.some((r) => !r.settings?.build_command?.trim()),
-    env: !f.envs.some((e) => e.env_tier === 'test_gate'),
-  };
-}
-const REQUIRED = 5;
-
 export function SettingsProjects(p: {
   calls: SettingsCalls;
   initialProject?: string;
   onOpenWizard: (step: WizardStep, projectId: string | null) => void;
   /** opens 流程模板 for the project (P8c) */
   onOpenWorkflow?: (projectId: string, projectName: string) => void;
+  /** opens 设置 → 执行器 when release_runner is missing */
+  onOpenExecutors?: () => void;
+  /** opens a blocking ticket from the delete-project busy warning */
+  onOpenTicket?: (ticketId: string) => void;
   /** opens 插件市场 (代码来源 → 去插件市场) */
   onMarket?: () => void;
   nav?: SettingsNav;
@@ -92,6 +87,7 @@ export function SettingsProjects(p: {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow[]>>({});
+  const [readiness, setReadiness] = useState<Record<string, ProjectReadiness>>({});
   const [selected, setSelected] = useState<string | null>(p.initialProject ?? null);
   const [accounts, setAccounts] = useState<EnvAccountRow[] | null>(null);
   const [release, setRelease] = useState<ReleaseSettingsView | null>(null);
@@ -102,11 +98,17 @@ export function SettingsProjects(p: {
   const [keepDrawer, setKeepDrawer] = useState(false);
   const [noOwner, setNoOwner] = useState<ProjectNoOwnerPolicyView | null>(null);
   const [noOwnerDrawer, setNoOwnerDrawer] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [deleting, setDeleting] = useState<ProjectRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** bumped after a restore from 操作记录 */
   const [reloads, setReloads] = useState(0);
-  /** a repository just removed from 代码来源: 5 seconds to undo */
-  const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
+  /** a repository or project just removed: 5 seconds to undo */
+  const [undo, setUndo] = useState<{
+    kind: 'repo' | 'project';
+    eventId: string;
+    label: string;
+  } | null>(null);
 
   useEffect(() => {
     void Promise.all([
@@ -118,12 +120,23 @@ export function SettingsProjects(p: {
     ]).then(
       async ([ps, rs, cs, pl, ms]) => {
         const e: Record<string, EnvironmentRow[]> = {};
-        await Promise.all(ps.map(async (x) => (e[x.id] = await calls.environments(x.id))));
+        const rd: Record<string, ProjectReadiness> = {};
+        await Promise.all(
+          ps.map(async (x) => {
+            const [envList, ready] = await Promise.all([
+              calls.environments(x.id),
+              calls.projectReadiness(x.id).catch(() => null),
+            ]);
+            e[x.id] = envList;
+            if (ready) rd[x.id] = ready;
+          }),
+        );
         setRepos(rs);
         setConnectors(cs);
         setPlugins(pl);
         setMembers(ms);
         setEnvs(e);
+        setReadiness(rd);
         setProjects(ps);
       },
       (e: Error) => setError(e.message),
@@ -175,13 +188,13 @@ export function SettingsProjects(p: {
             <div className="set-snav">
               {projects.map((x) => {
                 const f = factsOf(x.id);
-                const m = missingOf(f);
-                const n = [m.code, m.build, m.env].filter(Boolean).length;
+                const r = readiness[x.id];
+                const missCount = r ? r.items.filter((i) => i.required && !i.ok).length : 0;
                 const [c, label] =
-                  !f.repos.length && !f.envs.length
+                  !f.repos.length && !f.envs.length && (!r || missCount > 0)
                     ? ['text-3', t('set.pj.none')]
-                    : n
-                      ? ['orange', t('set.pj.missing', { n })]
+                    : missCount
+                      ? ['orange', t('set.pj.missing', { n: missCount })]
                       : ['green', t('set.pj.ready')];
                 return (
                   <button
@@ -235,8 +248,22 @@ export function SettingsProjects(p: {
     );
 
   const facts = factsOf(project.id);
-  const miss = missingOf(facts);
-  const missing = [miss.code, miss.build, miss.env].filter(Boolean).length;
+  const ready = readiness[project.id];
+  const itemOf = (k: 'code' | 'build' | 'test_env' | 'release_runner') =>
+    ready?.items.find((i) => i.key === k);
+  const codeItem = itemOf('code');
+  const buildItem = itemOf('build');
+  const testEnvItem = itemOf('test_env');
+  const runnerItem = itemOf('release_runner');
+  const reqItems = ready ? ready.items.filter((i) => i.required) : [];
+  const missingItems = reqItems.filter((i) => !i.ok);
+  const totalReq = Math.max(1, reqItems.length);
+  const okReq = reqItems.length - missingItems.length;
+  const missing = missingItems.length;
+  const missCode = codeItem ? codeItem.required && !codeItem.ok : false;
+  const missBuild = buildItem ? buildItem.required && !buildItem.ok : false;
+  const missEnv = testEnvItem ? testEnvItem.required && !testEnvItem.ok : false;
+  const envOptional = testEnvItem ? !testEnvItem.required : false;
   const rw = facts.repos.filter((r) => r.access_mode === 'read_write');
   const ro = facts.repos.filter((r) => r.access_mode === 'read_only');
   const ticketSources = connectors.filter(
@@ -294,6 +321,38 @@ export function SettingsProjects(p: {
             </div>
           </div>
           {opLog.button}
+          {canManage ? (
+            <span style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                aria-label={t('project.delete.more')}
+                aria-expanded={moreOpen}
+                style={{ padding: '0 10px', fontWeight: 700, letterSpacing: 1 }}
+                onClick={() => setMoreOpen((v) => !v)}
+              >
+                ···
+              </button>
+              {moreOpen ? (
+                <>
+                  <div className="ik-popscrim" onClick={() => setMoreOpen(false)} />
+                  <div className="cc-menu ik-pop" style={{ right: 0, left: 'auto', minWidth: 140 }}>
+                    <button
+                      type="button"
+                      className="cc-menu-item"
+                      style={{ color: 'var(--ink-red)' }}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setDeleting(project);
+                      }}
+                    >
+                      {t('project.delete.menu')}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </span>
+          ) : null}
         </header>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g8 set-body">
@@ -309,12 +368,12 @@ export function SettingsProjects(p: {
                     stroke={missing ? 'var(--orange)' : 'var(--green)'}
                     strokeWidth="7"
                     strokeLinecap="round"
-                    strokeDasharray={`${((150.8 * (REQUIRED - missing)) / REQUIRED).toFixed(1)} 150.8`}
+                    strokeDasharray={`${((150.8 * okReq) / totalReq).toFixed(1)} 150.8`}
                     transform="rotate(-90 29 29)"
                   />
                 </svg>
                 <b>
-                  {REQUIRED - missing}/{REQUIRED}
+                  {okReq}/{totalReq}
                 </b>
               </div>
               <div className="grow">
@@ -325,7 +384,7 @@ export function SettingsProjects(p: {
                 </div>
                 <div className="f13 t2" style={{ marginTop: 4 }}>
                   {missing
-                    ? t('set.sum.missing.sub')
+                    ? missingItems.map((i) => t(`project.readiness.missing.${i.key}`)).join(' · ')
                     : t('set.sum.ready.sub', { name: project.name })}
                 </div>
               </div>
@@ -339,12 +398,12 @@ export function SettingsProjects(p: {
 
             <Group title={t('set.g.code')} sub={t('set.g.code.sub')}>
               <Row
-                st={miss.code ? 'no' : 'ok'}
+                st={missCode ? 'no' : 'ok'}
                 title={t('set.repo.title')}
                 who={t('set.who.pm')}
                 detail={
-                  miss.code ? (
-                    t('set.repo.none')
+                  missCode ? (
+                    t('project.readiness.missing.code')
                   ) : (
                     <>
                       {t('set.repo.rw')}
@@ -360,7 +419,7 @@ export function SettingsProjects(p: {
                   )
                 }
                 right={
-                  miss.code
+                  missCode
                     ? todo(t('set.repo.add'), () => wizard(1))
                     : done(t('set.repo.right', { n: facts.repos.length }), () =>
                         setCodeDrawer(true),
@@ -368,12 +427,12 @@ export function SettingsProjects(p: {
                 }
               />
               <Row
-                st={miss.build ? 'no' : 'ok'}
+                st={missBuild ? 'no' : 'ok'}
                 title={t('set.build.title')}
                 who={t('set.who.ai')}
                 detail={
-                  miss.build && !rw.some((r) => r.settings?.build_command) ? (
-                    t('set.build.none')
+                  missBuild && !rw.some((r) => r.settings?.build_command) ? (
+                    t('project.readiness.missing.build')
                   ) : (
                     <span className="mono">
                       {[
@@ -385,7 +444,7 @@ export function SettingsProjects(p: {
                   )
                 }
                 right={
-                  miss.build
+                  missBuild
                     ? todo(t('set.build.fill'), () => wizard(1))
                     : done(
                         rw.some((r) => r.probe.state === 'pending')
@@ -409,12 +468,15 @@ export function SettingsProjects(p: {
 
             <Group title={t('set.g.verify')} sub={t('set.g.verify.sub')}>
               <Row
-                st={miss.env ? 'no' : 'ok'}
+                st={missEnv ? 'no' : 'ok'}
                 title={t('set.env.title')}
+                tag={envOptional ? t('set.optional') : undefined}
                 who={t('set.who.pm')}
                 detail={
-                  miss.env ? (
-                    t('set.env.none')
+                  missEnv ? (
+                    t('project.readiness.missing.test_env')
+                  ) : !facts.envs.length && testEnvItem ? (
+                    t(testEnvItem.hint_code)
                   ) : (
                     <>
                       {facts.envs.map((e, i) => (
@@ -427,9 +489,14 @@ export function SettingsProjects(p: {
                   )
                 }
                 right={
-                  miss.env
+                  missEnv
                     ? todo(t('set.env.add'), () => wizard(2))
-                    : done(t('set.env.right', { n: facts.envs.length }), () => wizard(2))
+                    : done(
+                        facts.envs.length
+                          ? t('set.env.right', { n: facts.envs.length })
+                          : t('set.env.optional'),
+                        () => wizard(2),
+                      )
                 }
               />
               <Row
@@ -454,6 +521,25 @@ export function SettingsProjects(p: {
             </Group>
 
             <Group title={t('set.g.deliver')}>
+              {runnerItem?.required ? (
+                <Row
+                  st={runnerItem.ok ? 'ok' : 'no'}
+                  title={t('set.runner.title')}
+                  who={t('set.who.admin')}
+                  detail={t(
+                    runnerItem.ok
+                      ? runnerItem.hint_code
+                      : 'project.readiness.missing.release_runner',
+                  )}
+                  right={
+                    runnerItem.ok
+                      ? done(t('set.runner.manage'), p.onOpenExecutors)
+                      : p.onOpenExecutors
+                        ? todo(t('set.runner.go'), p.onOpenExecutors)
+                        : null
+                  }
+                />
+              ) : null}
               <Row
                 st={ticketSources.length ? 'ok' : 'wn'}
                 title={t('set.src.title')}
@@ -575,8 +661,8 @@ export function SettingsProjects(p: {
             key={undo.eventId}
             calls={calls}
             eventId={undo.eventId}
-            pre={t('ol.undo.pre_repo')}
-            what={<span className="mono">{undo.path}</span>}
+            pre={t(undo.kind === 'project' ? 'ol.undo.pre_project' : 'ol.undo.pre_repo')}
+            what={undo.kind === 'repo' ? <span className="mono">{undo.label}</span> : undo.label}
             onDone={(undone) => {
               setUndo(null);
               if (undone) setReloads((n) => n + 1);
@@ -585,6 +671,23 @@ export function SettingsProjects(p: {
         ) : null}
       </main>
       {opLog.drawer}
+      {deleting ? (
+        <DeleteProjectDialog
+          project={deleting}
+          onClose={() => setDeleting(null)}
+          onOpenTicket={(id) => {
+            setDeleting(null);
+            p.onOpenTicket?.(id);
+          }}
+          onConfirm={async () => {
+            const res = await calls.deleteProject(deleting.id, deleting.rev);
+            const name = deleting.name;
+            setDeleting(null);
+            setUndo({ kind: 'project', eventId: res.event_id, label: name });
+            setReloads((n) => n + 1);
+          }}
+        />
+      ) : null}
       {codeDrawer && facts.repos.length ? (
         <CodeSourceDrawer
           calls={calls}
@@ -598,7 +701,7 @@ export function SettingsProjects(p: {
           }}
           onRemoved={(r, eventId) => {
             setCodeDrawer(false);
-            setUndo({ eventId, path: r.path });
+            setUndo({ kind: 'repo', eventId, label: r.path });
             setReloads((n) => n + 1);
           }}
           onMarket={p.onMarket}
@@ -789,5 +892,98 @@ function Row(p: {
       </div>
       <div className="set-pqr">{p.right}</div>
     </div>
+  );
+}
+
+/** 删除项目确认弹窗（01 §10.18，定稿图 PC-真实走查修复-各种状态 第 6 格） */
+function DeleteProjectDialog(p: {
+  project: ProjectRow;
+  onClose: () => void;
+  onOpenTicket?: (id: string) => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [blocking, setBlocking] = useState<{ id: string; key: string }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await p.onConfirm();
+    } catch (e) {
+      const err = e as {
+        code?: string;
+        message?: string;
+        data?: { tickets?: { id: string; key: string }[] };
+      };
+      if (err.code === 'project.busy' && err.data?.tickets?.length) {
+        setBlocking(err.data.tickets);
+      } else {
+        setError(err.message ?? String(e));
+      }
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      width={500}
+      icon={<WarnIcon width={17} height={17} />}
+      iconClass="is-red"
+      title={t('project.delete.title', { name: p.project.name })}
+      sub={t('project.delete.sub')}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="grow" />
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
+            {t('ob.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-danger-solid"
+            style={{ padding: '0 18px' }}
+            disabled={busy || !!blocking?.length}
+            onClick={() => void submit()}
+          >
+            {busy ? t('project.delete.deleting') : t('project.delete.confirm')}
+          </button>
+        </>
+      }
+    >
+      <ul
+        className="col g6 f13 t2"
+        style={{ margin: '14px 0 0', paddingLeft: 18, lineHeight: 1.6 }}
+      >
+        <li>{t('project.delete.c1')}</li>
+        <li>{t('project.delete.c2')}</li>
+        <li>{t('project.delete.c3')}</li>
+      </ul>
+      {blocking?.length ? (
+        <div
+          className="cc-banner cc-banner-warn row g8"
+          style={{ marginTop: 14, alignItems: 'center' }}
+        >
+          <WarnIcon width={15} height={15} style={{ flex: 'none', color: 'var(--ink-orange)' }} />
+          <span className="f12 grow">
+            {t('project.delete.busy', {
+              n: blocking.length,
+              list: blocking.map((x) => x.key).join(t('ob.list_sep')),
+            })}
+          </span>
+          {p.onOpenTicket ? (
+            <button
+              type="button"
+              className="wb-link f12 w6 rv-plain"
+              style={{ flex: 'none' }}
+              onClick={() => p.onOpenTicket!(blocking[0]!.id)}
+            >
+              {t('project.delete.open_ticket')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? <div className="wb-err">{error}</div> : null}
+    </Dialog>
   );
 }
