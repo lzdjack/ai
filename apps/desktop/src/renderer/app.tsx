@@ -710,14 +710,20 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     if (e instanceof ApiError) {
       const key = `error.${e.code}`;
       const translated = t(key);
-      if (translated !== key) return translated;
+      if (translated !== key) return t('ticket.action.review_failed', { msg: translated });
       if (e.message) return t('ticket.action.review_failed', { msg: e.message });
     }
     const msg = e instanceof Error && e.message ? e.message : String(e);
     return t('ticket.action.review_failed', { msg });
   };
   const confirmAcceptance = async (id: string, version: number) => {
-    await aiApi.confirmAcceptance(id, version);
+    try {
+      await aiApi.confirmAcceptance(id, version);
+    } catch (e) {
+      // a stale version: the rail reloads to what the check is now, the card shows the error
+      if (e instanceof ApiError && e.status === 409 && selected) void loadDetail(selected);
+      throw e;
+    }
     setReviewError(null);
     if (selected) await loadDetail(selected);
     void loadList();
@@ -738,12 +744,19 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   }) => {
     if (!detail || !current?.delivery) return;
     setReviewError(null);
-    const d = await calls.review(detail.id, {
-      ...body,
-      round_no: current.round_no,
-      delivery_digest: current.delivery.delivery_digest,
-      review_rev: current.review_rev,
-    } as Parameters<typeof calls.review>[1]);
+    let d: Awaited<ReturnType<typeof calls.review>>;
+    try {
+      d = await calls.review(detail.id, {
+        ...body,
+        round_no: current.round_no,
+        delivery_digest: current.delivery.delivery_digest,
+        review_rev: current.review_rev,
+      } as Parameters<typeof calls.review>[1]);
+    } catch (e) {
+      // 409: what the page shows is stale (someone else confirmed, reviewed or the bot delivered again)
+      if (e instanceof ApiError && e.status === 409) void loadDetail(detail.id);
+      throw e;
+    }
     setDetail(d);
     void loadList();
   };

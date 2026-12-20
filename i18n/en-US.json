@@ -6550,7 +6550,7 @@
   "aic.tool.split_task": "Split into sub-tasks",
   "aic.tool.ask_person": "Asked you",
   "aic.tool.task_step": "Reported progress",
-  "error.review.acceptance_unconfirmed": "No one has confirmed this round's acceptance check yet. Confirm it in the right panel before approving",
+  "error.review.acceptance_unconfirmed": "No one has confirmed this round's acceptance check yet. Confirm it before approving",
   "error.acceptance.not_found": "This acceptance check could not be found",
   "error.acceptance.not_assignee": "Only the ticket's assignees can confirm the acceptance check",
   "error.acceptance.stale": "The acceptance check has changed. Look at it again before confirming",

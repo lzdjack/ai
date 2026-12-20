@@ -1,6 +1,8 @@
 // One ticket on the phone (定稿图 `移动端` screen 2, `移动端-审核与排队`, `移动端-代码与审核` screen 3): the detail, read
 // again after every action, and its conversation as a list of items. The items follow the computer's ticketVM
 // (packages/workbench-ui/src/ticket-map.ts) for what the phone shows; where they differ, the computer is right.
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
@@ -82,26 +84,32 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     ReviewRequestRejectCategory? category,
     ReviewLocation? location,
     List<String> attachmentIds = const [],
-  }) {
+  }) async {
     final d = state.requireValue;
     final r = d.rounds.last;
-    return _took(
-      (api) => api.tickets.postWorkspacesTicketsByIdReview(
-        ws: _ws,
-        id: id,
-        body: ReviewRequest(
-          decision: approve ? ReviewRequestDecision.approve : ReviewRequestDecision.reject,
-          roundNo: r.roundNo,
-          deliveryDigest: r.delivery!.deliveryDigest,
-          reviewRev: r.reviewRev,
-          acceptFailedChecks: acceptFailedChecks ? true : null,
-          comment: comment,
-          rejectCategory: category,
-          location: location,
-          attachmentIds: attachmentIds.isEmpty ? null : attachmentIds,
+    try {
+      await _took(
+        (api) => api.tickets.postWorkspacesTicketsByIdReview(
+          ws: _ws,
+          id: id,
+          body: ReviewRequest(
+            decision: approve ? ReviewRequestDecision.approve : ReviewRequestDecision.reject,
+            roundNo: r.roundNo,
+            deliveryDigest: r.delivery!.deliveryDigest,
+            reviewRev: r.reviewRev,
+            acceptFailedChecks: acceptFailedChecks ? true : null,
+            comment: comment,
+            rejectCategory: category,
+            location: location,
+            attachmentIds: attachmentIds.isEmpty ? null : attachmentIds,
+          ),
         ),
-      ),
-    );
+      );
+    } on ApiFailure catch (f) {
+      // refused: what the page shows is stale (someone else confirmed, reviewed or the bot delivered again)
+      if (!f.offline) unawaited(reload());
+      rethrow;
+    }
   }
 
   /// 「发到 PC」: a notice on the caller's own computer that opens this ticket's change there.

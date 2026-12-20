@@ -6788,7 +6788,7 @@
   "aic.tool.split_task": "拆了子任务",
   "aic.tool.ask_person": "问了你",
   "aic.tool.task_step": "报了做到哪一步",
-  "error.review.acceptance_unconfirmed": "这一轮的验收检查还没人确认，先在右栏确认再审核通过",
+  "error.review.acceptance_unconfirmed": "这一轮的验收检查还没人确认，先确认再审核通过",
   "error.acceptance.not_found": "找不到这份验收检查",
   "error.acceptance.not_assignee": "只有这张单的处理人能确认验收检查",
   "error.acceptance.stale": "验收检查已经换过了，重新看一遍再确认",
