@@ -40,6 +40,7 @@ import {
   type DeliveryCard,
   type DeliveryNodeView,
   type DeliveryView,
+  type DeliveryWaitReason,
   type EnvRollback,
   type RollbackVerification,
   type MergeReviewRequest,
@@ -79,6 +80,7 @@ import {
   ticketAssignees,
   tickets,
   users,
+  workItems,
   workspaceMembers,
   type ActorPolicy,
 } from '../db/schema/index.ts';
@@ -89,8 +91,15 @@ import {
   type PlanNode,
   type PlanSkip,
 } from '../orchestrator/advance.ts';
-import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
+import {
+  BOT_STEP,
+  RELEASE_STEP,
+  RUN_NODE,
+  pgOrchestrator,
+  workKindFor,
+} from '../orchestrator/flow.ts';
 import { pushedThroughProxy } from '../repo/git-push-repo.ts';
+import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
@@ -2536,6 +2545,44 @@ export function deliveryView(
             )
         ).map((r) => [r.id, r.path]),
       );
+      const releaseExec = await releaseExecutorState(tx);
+      const runningIds = runs.filter((r) => r.status === 'running').map((r) => `node_run:${r.id}`);
+      const queuedKeys = new Set(
+        runningIds.length
+          ? (
+              await tx
+                .select({ key: workItems.singletonKey })
+                .from(workItems)
+                .where(
+                  and(inArray(workItems.singletonKey, runningIds), eq(workItems.status, 'queued')),
+                )
+            )
+              .map((w) => w.key)
+              .filter((k): k is string => !!k)
+          : [],
+      );
+      const waitReasonOf = (
+        n: PlanNode,
+        r: typeof nodeRuns.$inferSelect | undefined,
+      ): DeliveryWaitReason | null => {
+        if (!r) return null;
+        if (r.status === 'running') {
+          const kind = workKindFor(n);
+          const queued = queuedKeys.has(`node_run:${r.id}`) || !r.executorId;
+          if (kind === RELEASE_STEP && queued)
+            return releaseExec.online ? 'queue' : 'no_release_runner';
+          if (kind === BOT_STEP && queued) return 'queue';
+          return null;
+        }
+        if (r.status === 'waiting_human') {
+          const c = cfgOf(n);
+          if (c.stage === 'approval') return 'approval';
+          if (c.stage === 'retest') return 'retest';
+          if (c.step === 'review') return 'review';
+          return 'human';
+        }
+        return null;
+      };
       const nodes: DeliveryNodeView[] = plan.nodes.map((n) => {
         const r = latest(n.key);
         return {
@@ -2557,6 +2604,7 @@ export function deliveryView(
           approvers:
             cfgOf(n).stage === 'approval' ? (cfgOf(n).approvers ?? { type: 'anyone' }) : null,
           description: cfgOf(n).stage === 'approval' ? (cfgOf(n).description ?? null) : null,
+          wait_reason: waitReasonOf(n, r),
         };
       });
       const mrs = await tx

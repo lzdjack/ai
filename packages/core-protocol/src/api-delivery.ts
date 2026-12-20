@@ -3,7 +3,7 @@
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
 import { RollbackVerification } from './api-rollback.ts';
-import { RestartChoices, RestartFrom } from './api-tickets.ts';
+import { DELIVERY_WAIT_REASONS, RestartChoices, RestartFrom } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
 
 /** release_tasks.status (06 §3.3) */
@@ -346,6 +346,8 @@ export const DeliveryNodeView = Type.Object({
   approvers: Nullable(ActorPolicyView),
   /** approval steps: the template step's description */
   description: Nullable(Type.String()),
+  /** why a running or waiting_human node is waiting (e.g. no_release_runner, queue, approval) */
+  wait_reason: Nullable(Type.Enum([...DELIVERY_WAIT_REASONS])),
 });
 export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 
