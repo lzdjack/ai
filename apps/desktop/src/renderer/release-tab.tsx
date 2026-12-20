@@ -46,6 +46,12 @@ export function useReleaseTab(o: {
   onOpenTicket?: (() => void) | null;
   /** 看改动 ›: the ticket's change */
   onOpenChange?: (() => void) | null;
+  /** workspace connectors so MR links name the actual code platform */
+  connectors?: { id: string; name: string }[];
+  /** closes the approved ticket from the single-trunk delivery rail */
+  onComplete?: ((confirmed: boolean) => Promise<void>) | null;
+  /** 去设置 · 执行器 ›: opens Settings → Executors */
+  onOpenExecutors?: (() => void) | null;
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -119,6 +125,7 @@ export function useReleaseTab(o: {
     ticket: o.detail,
     me: o.me.id,
     accounts,
+    ...(o.connectors ? { connectors: o.connectors } : {}),
     members,
     tester,
     t,
@@ -156,6 +163,8 @@ export function useReleaseTab(o: {
     ...(o.onRollback ? { onRollback: o.onRollback } : {}),
     ...(o.onOpenTicket ? { onOpenTicket: o.onOpenTicket } : {}),
     ...(o.onOpenChange ? { onOpenChange: o.onOpenChange } : {}),
+    ...(o.onComplete ? { onComplete: o.onComplete } : {}),
+    ...(o.onOpenExecutors ? { onOpenExecutors: o.onOpenExecutors } : {}),
     onAccount: (which) => {
       const c =
         which === 'provider' ? view.config?.provider_connector_id : view.config?.code_connector_id;

@@ -13,6 +13,8 @@
 .wb-sec {
   font-size: 15px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .wb-tag {
   display: inline-flex;
@@ -569,4 +571,33 @@
   place-items: center;
   color: #fff;
   background: var(--btn-purple-bg);
+}
+
+/* 等发布执行器提示条 & 单主干直接合入（01 §10.18, 06 §17.1 #5/#6） */
+.wb-wait-banner {
+  align-items: center;
+}
+.wb-trunk-sub {
+  margin-top: -4px;
+  line-height: 1.5;
+}
+.wb-trunk-card {
+  padding: 6px 16px;
+}
+.wb-trunk-row {
+  padding: 12px 0;
+  align-items: center;
+}
+.wb-trunk-row + .wb-trunk-row {
+  border-top: 1px solid var(--hair);
+}
+.wb-trunk-mr {
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--hair);
+  align-items: center;
+}
+.wb-trunk-foot {
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--hair);
+  align-items: center;
 }

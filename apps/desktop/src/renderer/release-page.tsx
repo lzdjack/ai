@@ -31,6 +31,10 @@ export function ReleasePage(p: {
   onConfigure?: () => void;
   /** 「看回滚详情 ›」: the emergency rollback page on that rollback; null while no plugin offers it */
   onRollback?: ((id: string) => void) | null;
+  /** workspace connectors so MR links name the actual code platform */
+  connectors?: { id: string; name: string }[];
+  /** 去设置 · 执行器 › */
+  onOpenExecutors?: () => void;
 }) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(p.ws), [p.ws]);
@@ -69,9 +73,18 @@ export function ReleasePage(p: {
     active: !!row,
     ...(row ? { roundNo: row.round_no, stage: row.stage } : {}),
     bare: true,
+    ...(p.connectors ? { connectors: p.connectors } : {}),
     onRollback: p.onRollback ?? null,
     onOpenTicket: ticketId ? () => p.onOpenTicket(ticketId, 'chat') : null,
     onOpenChange: ticketId ? () => p.onOpenTicket(ticketId, 'code') : null,
+    onOpenExecutors: p.onOpenExecutors ?? null,
+    onComplete: ticketId
+      ? async (confirmed) => {
+          const d = await calls.complete(ticketId, confirmed ? { confirm_unfinished: true } : {});
+          setDetail(d);
+          p.onChanged();
+        }
+      : null,
     onChanged: () => {
       p.onChanged();
       if (ticketId) void loadDetail(ticketId);

@@ -605,6 +605,9 @@ export function ticketVM(
               sha: r.delivery!.diagnosis
                 ? null
                 : (r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''),
+              acceptanceBlocked: Boolean(
+                !r.delivery!.diagnosis && r.acceptance?.need_confirm && !r.acceptance.confirmed_by,
+              ),
             },
           }
         : {}),
@@ -951,10 +954,19 @@ export function ticketVM(
       running: !!o.ai?.detail?.turn,
     },
     rail: {
+      ...(last?.acceptance
+        ? {
+            acceptance: {
+              check: last.acceptance,
+              canConfirm: d.is_assignee && d.status !== 'done',
+            },
+          }
+        : {}),
       ...(d.completion?.can
         ? {
             completion: {
               prodLive: d.completion.prod_live,
+              delivered: d.completion.delivered,
               releasing: d.completion.releasing,
               ...(d.completion.platform_confirmed === null
                 ? {}
