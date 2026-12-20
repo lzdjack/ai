@@ -11,6 +11,7 @@ import {
   CreateConnectorRequest,
   ConnectorList,
   DeleteConfigQuery,
+  DeleteProjectQuery,
   CompleteTicketRequest,
   ProjectFixerList,
   ReviewRequest,
@@ -31,6 +32,7 @@ import {
   FlowStatus,
   HealthCheckResponse,
   ProjectList,
+  ProjectReadiness,
   ReplayFile,
   RoundRecord,
   StepLog,
@@ -48,6 +50,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { evidenceFile, uploadAttachment } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
+import { getProjectReadiness } from '../service/project-readiness.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
 import { decideSourceRecall } from '../service/source-recall-service.ts';
@@ -284,6 +287,22 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/projects',
     { schema: { params: Ws, response: { 200: ProjectList } } },
     async (req) => src.listProjects(db, user(req), p<Static<typeof Ws>>(req).ws),
+  );
+  app.get(
+    '/v1/workspaces/:ws/projects/:id/readiness',
+    { schema: { params: Item, response: { 200: ProjectReadiness } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return getProjectReadiness(db, user(req), ws, id);
+    },
+  );
+  app.delete(
+    '/v1/workspaces/:ws/projects/:id',
+    { schema: { params: Item, querystring: DeleteProjectQuery } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return src.deleteProject(db, user(req), ws, id, req.query as DeleteProjectQuery);
+    },
   );
   app.get(
     '/v1/workspaces/:ws/projects/:id/environments',

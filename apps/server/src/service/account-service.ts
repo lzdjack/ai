@@ -20,7 +20,7 @@ import {
   type TokenPair,
 } from '@cloudcraft/core-protocol';
 import { and, count, eq, getTableColumns, gt, isNull, sql } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
 import {
   adminSessions,
   refreshTokens,
@@ -28,7 +28,7 @@ import {
   users,
   wsTickets,
 } from '../db/schema/index.ts';
-import { createWorkspace } from '../db/write.ts';
+import { createWorkspace, recordEvent } from '../db/write.ts';
 import {
   announceSignOut,
   clearLoginFailures,
@@ -569,6 +569,48 @@ export async function createResetLink(
     url: `${s.publicUrl.replace(/\/$/, '')}/reset/${token}`,
     expires_at: row!.expiresAt.toISOString(),
   };
+}
+
+/**
+ * Generates a one-time reset link for an account from the server ops CLI (`pnpm ops:reset-link`,
+ * docs/06 §17.1 item 12). Reuses `createResetLink` (30-minute expiry, revokes older links) and
+ * records a `security_audit` event in `workspaceId` when the account belongs to a workspace.
+ */
+export async function opsResetLink(
+  db: Db,
+  s: AccountSettings,
+  email: string,
+  workspaceId: string | null = null,
+): Promise<ResetLink & { user_id: string; email: string }> {
+  if (!resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
+  const norm = email.trim().toLowerCase();
+  const [u] = await db.orm
+    .select({ id: users.id, email: users.email, status: users.status })
+    .from(users)
+    .where(eq(users.email, norm));
+  if (!u || u.status !== 'active') throw new ApiFailure(404, 'member.not_found');
+  const link = workspaceId
+    ? await withWorkspaceTx(
+        db,
+        { userId: u.id, workspaceId, clientSource: 'system_sync' },
+        async (tx, ctx) => {
+          const out = await createResetLink(tx, s, u.id);
+          await recordEvent(
+            tx,
+            { ...ctx, actorUserId: null },
+            {
+              category: 'security_audit',
+              action: 'create',
+              entityType: 'password_reset_links',
+              entityId: u.id,
+              after: { user_id: u.id, expires_at: out.expires_at, via: 'ops_cli' },
+            },
+          );
+          return out;
+        },
+      )
+    : await db.orm.transaction((tx) => createResetLink(tx, s, u.id));
+  return { ...link, user_id: u.id, email: u.email };
 }
 
 async function liveResetLink(db: Db, token: string) {

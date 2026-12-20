@@ -921,8 +921,10 @@ function RepoLine(p: {
                     {' · '}
                     {t(`ob.verify.${s.verify_strategy}`)}
                   </>
+                ) : r.probe.notes[0] ? (
+                  t(r.probe.notes[0].code, r.probe.notes[0].params)
                 ) : (
-                  (r.probe.notes[0] ?? '')
+                  ''
                 )}
               </span>
               <button type="button" className="ob-tune" onClick={p.onTune}>
