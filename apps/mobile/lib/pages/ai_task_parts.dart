@@ -532,7 +532,9 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
                 ),
                 _Kv(
                   l.aicResAccAuthor,
-                  acc.authorKind == AuthorKind.human ? l.aicResAccByHuman : l.aicResAccByBlindSession,
+                  acc.authorKind == AcceptanceCheckViewAuthorKind.human
+                      ? l.aicResAccByHuman
+                      : l.aicResAccByBlindSession,
                 ),
                 _Kv(
                   l.aicResAccConfirmed,
@@ -1197,8 +1199,8 @@ final _mustFail = RegExp(r'^(base-|reverse-|browser-base)');
 
 /// 验收检查按工作项类型叫：Bug 叫复现检查，需求叫验收检查
 String _checkName(AiTaskResult r, bool bug, L l) => switch (r.acceptance?.kind) {
-  Kind4.repro => l.aicResCheckNameRepro,
-  Kind4.acceptance => l.aicResCheckNameAcceptance,
+  AcceptanceCheckViewKind.repro => l.aicResCheckNameRepro,
+  AcceptanceCheckViewKind.acceptance => l.aicResCheckNameAcceptance,
   _ => bug ? l.aicResCheckNameRepro : l.aicResCheckNameAcceptance,
 };
 

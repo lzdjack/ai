@@ -38,14 +38,22 @@ class ReviewDock extends ConsumerStatefulWidget {
 
 class _ReviewDockState extends ConsumerState<ReviewDock> {
   var _busy = false;
+  String? _error;
 
   Future<void> _approve(TicketRound r, {required bool l2}) async {
     if (!l2 && r.delivery!.checks.every((x) => x.ok)) {
-      setState(() => _busy = true);
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
       try {
         await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
       } on ApiFailure catch (f) {
-        if (mounted) await showFailure(context, f);
+        if (mounted) {
+          final l = L.of(context);
+          final msg = f.offline ? l.mLoginServerDown : f.message;
+          setState(() => _error = l.ticketActionReviewFailed(msg));
+        }
         await ref.read(ticketProvider(widget.id).notifier).reload();
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -74,10 +82,12 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
+    final c = context.cc;
     // what the send-back takes along lives as long as the ticket is open
     ref.watch(attachedProvider(widget.id));
     final d = ref.watch(ticketProvider(widget.id)).value;
     final r = d == null ? null : reviewable(d);
+    final blocked = acceptanceBlocked(r);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final unlock = l2 && d!.mobileL2Approve;
     // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
@@ -87,6 +97,11 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
         ? const SizedBox.shrink()
         : !online
         ? _LockedButton(l.mOfflineReviewLocked, icon: CupertinoIcons.wifi_slash)
+        : blocked
+        ? CcPrimaryButton(
+            icon: CupertinoIcons.checkmark_alt,
+            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+          )
         : !l2
         ? CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
@@ -115,6 +130,26 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (r != null && !typing) ...[
+              if (blocked) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(CupertinoIcons.lock_fill, size: 12, color: c.inkOrange),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          l.ticketAcceptanceLockHintMobile,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.inkOrange),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -131,6 +166,15 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
                   Expanded(flex: 3, child: approve),
                 ],
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                CcToast(
+                  icon: CupertinoIcons.exclamationmark_circle_fill,
+                  iconColor: c.inkRed,
+                  text: _error!,
+                  danger: true,
+                ),
+              ],
               const SizedBox(height: 10),
             ],
             _AiComposer(id: widget.id, onSent: widget.onSent),
@@ -142,7 +186,11 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
 }
 
 /// How much room the dock takes over the page's content.
-double reviewDockRoom(TicketDetail? d) => d != null && reviewable(d) != null ? 172 : 110;
+double reviewDockRoom(TicketDetail? d) {
+  final r = d == null ? null : reviewable(d);
+  if (r == null) return 110;
+  return acceptanceBlocked(r) ? 200 : 172;
+}
 
 /// 「发到 PC」, and what came of it in a dialog.
 Future<void> sendToPc(BuildContext context, WidgetRef ref, String id) async {

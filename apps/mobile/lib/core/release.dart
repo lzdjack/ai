@@ -148,6 +148,55 @@ class ApprovalVM {
   final List<({Tagged tag, String version, String who, String comment})> records;
 }
 
+class WaitBannerVM {
+  const WaitBannerVM({
+    required this.title,
+    required this.body,
+    required this.tag,
+    required this.noRunner,
+  });
+  final String title;
+  final String body;
+  final String tag;
+  final bool noRunner;
+}
+
+class TrunkStepVM {
+  const TrunkStepVM({
+    required this.name,
+    required this.tone,
+    required this.sub,
+    this.tag,
+    this.mono = false,
+  });
+  final String name;
+  final StepTone tone;
+  final String sub;
+  final Tagged? tag;
+  final bool mono;
+}
+
+class TrunkVM {
+  const TrunkVM({
+    required this.title,
+    required this.subtitle,
+    required this.branch,
+    required this.steps,
+    required this.merged,
+    required this.canComplete,
+    required this.completed,
+    this.mrBranch,
+  });
+  final String title;
+  final String subtitle;
+  final String branch;
+  final List<TrunkStepVM> steps;
+  final bool merged;
+  final bool canComplete;
+  final bool completed;
+  final String? mrBranch;
+}
+
 class ReleaseVM {
   const ReleaseVM({
     required this.stage,
@@ -170,6 +219,10 @@ class ReleaseVM {
     required this.bundle,
     required this.retryKey,
     required this.reviewHead,
+    required this.hasTest,
+    required this.hasProd,
+    this.waitBanner,
+    this.trunk,
   });
   final ReleaseStage stage;
   final int round;
@@ -203,6 +256,16 @@ class ReleaseVM {
 
   /// the MR the caller reviews (its head is what they approve)
   final String? reviewHead;
+
+  /// whether the template / project has a test or production environment (06 §17.1 #5)
+  final bool hasTest;
+  final bool hasProd;
+
+  /// orange wait banner when a delivery step is waiting on a release runner
+  final WaitBannerVM? waitBanner;
+
+  /// non-null when the project uses single-trunk direct merge (no test / prod stages)
+  final TrunkVM? trunk;
 }
 
 class BundleUnitVM {
@@ -408,9 +471,13 @@ ReleaseVM releaseVM(
   final toEnvMr = d.mergeRequests.where((m) => m.direction == MergeRequestViewDirection.toEnv).lastOrNull;
   final toMainMr = d.mergeRequests.where((m) => m.direction == MergeRequestViewDirection.toMain).lastOrNull;
 
-  // the template may leave steps out (06 §5.1a): a single trunk has no test stage, no merge-back ask
+  // the template may leave steps out (06 §5.1a, §17.1 #5): a single trunk has no test or prod stage
   bool inPlan(String k) => node(k) != null && node(k)!.status != DeliveryNodeViewStatus.skipped;
-  final hasTest = d.flow == null || inPlan('test_build');
+  final hasTest = d.flow != null
+      ? inPlan('test_build')
+      : (testEnv != null && (cfg?.testBranch?.isNotEmpty ?? false));
+  final hasProd = d.flow != null ? inPlan('prod_release') : prodEnv != null;
+  final trunkOnly = !hasTest && !hasProd;
   final mainStarted = node('main_request')?.status == DeliveryNodeViewStatus.done;
   // an approval step (人工确认) waiting on its approvers, and the environment it holds up
   final keys = [for (final n in d.nodes) n.key];
@@ -478,8 +545,7 @@ ReleaseVM releaseVM(
     } else if (i == 0) {
       sub = switch (tone) {
         StepTone.ok => l.relSubReviewed(plain(mr?.reviewerId)),
-        StepTone.you => l.relSubWaitingReview(
-          mr?.externalIid ?? '',
+        StepTone.you => l.relSubWaitingReviewBranch(
           d.can.reviewMr ? l.relYou : policyText(reviewers, people, l),
         ),
         _ => l.relSubMrBy(policyText(reviewers, people, l)),
@@ -752,17 +818,15 @@ ReleaseVM releaseVM(
       ref: prodTask?.buildCommit != null
           ? '${cfg?.mainBranch ?? ''}@${sha7(prodTask!.buildCommit)}'
           : toMainMr != null
-          ? '!${toMainMr.externalIid ?? ''} → ${toMainMr.targetBranch}'
+          ? '${toMainMr.sourceBranch} → ${toMainMr.targetBranch}'
           : '',
       rows: [
         (
           ok: true,
           title: l.relPkgSameAsTest,
-          // no number until the MR to main is opened
-          sub: [
-            if (toMainMr?.externalIid != null) 'MR !${toMainMr!.externalIid}',
-            l.relPkgSameSub(files, sha7(fix?.headSha)),
-          ].join(' · '),
+          sub: toMainMr != null
+              ? l.relPkgSameSubBranch(files, sha7(fix?.headSha), toMainMr.sourceBranch, toMainMr.targetBranch)
+              : l.relPkgSameSub(files, sha7(fix?.headSha)),
           change: false,
         ),
       ],
@@ -779,7 +843,9 @@ ReleaseVM releaseVM(
             ? (
                 ok: true,
                 title: l.relPkgIn,
-                sub: l.relPkgInSub(toEnvMr?.externalIid ?? '', files, sha7(fix?.headSha)),
+                sub: toEnvMr != null
+                    ? l.relPkgInSubBranch(toEnvMr.targetBranch, files, sha7(fix?.headSha), toEnvMr.sourceBranch)
+                    : l.relPkgSameSub(files, sha7(fix?.headSha)),
                 change: false,
               )
             : (
@@ -941,13 +1007,193 @@ ReleaseVM releaseVM(
         )
       : null;
 
+  // —— waiting on release runner (06 §17.1 #5) ——
+  final activeNodes = d.flow?.status == 'running'
+      ? d.nodes.where(
+          (n) => n.status == DeliveryNodeViewStatus.running || n.status == DeliveryNodeViewStatus.pending,
+        )
+      : const <DeliveryNodeView>[];
+  final noRunnerNode = activeNodes
+      .where((n) => n.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner)
+      .firstOrNull;
+  final queueNode = noRunnerNode != null
+      ? null
+      : activeNodes.where((n) => n.waitReason == DeliveryNodeViewWaitReason.queue).firstOrNull;
+  final WaitBannerVM? waitBanner = noRunnerNode != null
+      ? WaitBannerVM(
+          title: l.releaseWaitNoReleaseRunnerTitle,
+          body: l.releaseWaitNoReleaseRunnerBody,
+          tag: l.releaseWaitNoReleaseRunnerTag,
+          noRunner: true,
+        )
+      : queueNode != null
+      ? WaitBannerVM(
+          title: l.releaseWaitQueueTag,
+          body: l.releaseWaitQueueSub,
+          tag: l.releaseWaitQueueTag,
+          noRunner: false,
+        )
+      : null;
+
+  // —— single-trunk view (01 §10.18, 06 §17.1 #5) ——
+  final mainBranch = (cfg?.mainBranch ?? '').ifEmpty('main');
+  TrunkVM? trunk;
+  var effectivePill = pill;
+  var effectiveTitle = title;
+  if (trunkOnly) {
+    final trial = node('main_mr_trial');
+    final open = node('main_mr_open');
+    final rev = node('main_mr_review');
+    final merge = node('main_mr_merge');
+
+    StepTone toneOf(DeliveryNodeView? n) {
+      if (n == null) return StepTone.wait;
+      if (_failed(n)) return StepTone.err;
+      if (n.status == DeliveryNodeViewStatus.waitingHuman) return StepTone.you;
+      if (n.status == DeliveryNodeViewStatus.done) return StepTone.ok;
+      if (n.status == DeliveryNodeViewStatus.running) return StepTone.run;
+      return StepTone.wait;
+    }
+
+    Tagged? tagOf(DeliveryNodeView? n, StepTone tone, {bool isReview = false}) {
+      if (n?.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner) {
+        return Tagged(TagTone.orange, l.releaseWaitNoReleaseRunnerTag);
+      }
+      if (n?.waitReason == DeliveryNodeViewWaitReason.queue) {
+        return Tagged(TagTone.orange, l.releaseWaitQueueTag);
+      }
+      if (tone == StepTone.ok) {
+        return Tagged(TagTone.green, isReview ? l.relTrunkStepApproved : l.relTrunkStepOk);
+      }
+      if (tone == StepTone.err) return Tagged(TagTone.red, l.relTrunkStepFailed);
+      if (tone == StepTone.you) {
+        return Tagged(TagTone.orange, d.can.reviewMr ? l.relPillReviewYou : l.relPillReviewWait);
+      }
+      return null;
+    }
+
+    final mrBranch = toMainMr != null
+        ? '${toMainMr.sourceBranch} → ${toMainMr.targetBranch}'
+        : (fix != null && fix.branch.isNotEmpty ? '${fix.branch} → $mainBranch' : null);
+    final trunkSteps = <TrunkStepVM>[];
+
+    if (d.flow == null || trial?.status != DeliveryNodeViewStatus.skipped) {
+      final tTone = toneOf(trial);
+      final tSub = tTone == StepTone.ok
+          ? [l.relTrunkStepTrialOk, _took(l, trial?.startedAt, trial?.finishedAt)].where((x) => x.isNotEmpty).join(' · ')
+          : tTone == StepTone.err
+          ? _errLine(trial?.error)
+          : trial?.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner
+          ? l.releaseWaitNoReleaseRunnerSub
+          : l.relTrunkStepTrialIdle;
+      trunkSteps.add(TrunkStepVM(name: l.relTrunkStepTrial, tone: tTone, sub: tSub, tag: tagOf(trial, tTone)));
+    }
+    if (d.flow == null || open?.status != DeliveryNodeViewStatus.skipped) {
+      final oTone = toneOf(open);
+      final oSub = oTone == StepTone.err
+          ? _errLine(open?.error)
+          : open?.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner
+          ? l.releaseWaitNoReleaseRunnerSub
+          : (mrBranch ?? l.relTrunkStepOpen);
+      trunkSteps.add(
+        TrunkStepVM(
+          name: l.relTrunkStepOpen,
+          tone: oTone,
+          sub: oSub,
+          tag: tagOf(open, oTone),
+          mono: mrBranch != null && oTone != StepTone.err,
+        ),
+      );
+    }
+    if (d.flow == null || rev?.status != DeliveryNodeViewStatus.skipped) {
+      final rTone = toneOf(rev);
+      final rSub = rTone == StepTone.ok
+          ? [
+              l.relTrunkStepReviewOk(plain(toMainMr?.reviewerId).ifEmpty(l.relSomeone)),
+              hm(rev?.finishedAt),
+            ].where((x) => x.isNotEmpty).join(' · ')
+          : rTone == StepTone.you
+          ? l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(cfg?.mainReviewers, people, l))
+          : rTone == StepTone.err
+          ? _errLine(rev?.error)
+          : l.relTrunkStepReviewIdle;
+      trunkSteps.add(
+        TrunkStepVM(
+          name: l.relTrunkStepReview,
+          tone: rTone,
+          sub: rSub,
+          tag: tagOf(rev, rTone, isReview: true),
+        ),
+      );
+    }
+    if (d.flow == null || merge?.status != DeliveryNodeViewStatus.skipped) {
+      final mTone = toneOf(merge);
+      final mSub = mTone == StepTone.ok
+          ? [
+              l.relTrunkStepMergeOk(sha7(toMainMr?.mergeSha ?? fix?.headSha)),
+              hm(merge?.finishedAt),
+            ].where((x) => x.isNotEmpty).join(' · ')
+          : mTone == StepTone.err
+          ? _errLine(merge?.error)
+          : merge?.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner
+          ? l.releaseWaitNoReleaseRunnerSub
+          : merge?.waitReason == DeliveryNodeViewWaitReason.queue
+          ? l.releaseWaitQueueSub
+          : l.relTrunkStepMergeIdle;
+      trunkSteps.add(
+        TrunkStepVM(
+          name: l.relTrunkStepMerge(mainBranch),
+          tone: mTone,
+          sub: mSub,
+          tag: tagOf(merge, mTone),
+        ),
+      );
+    }
+
+    final merged =
+        merge?.status == DeliveryNodeViewStatus.done || d.prodGates.mainMerged || d.flow?.status == 'done';
+    final completed = ticket.status == TicketDetailStatus.done;
+    final canComplete = merged && !completed && (ticket.completion?.can ?? ticket.isAssignee);
+
+    effectiveTitle = l.relTrunkTitle(mainBranch, round);
+    if (merged) {
+      effectivePill = Tagged(TagTone.green, l.relTrunkPillMerged);
+    } else if (waitBanner != null && waitBanner.noRunner) {
+      effectivePill = Tagged(TagTone.orange, l.releaseWaitNoReleaseRunnerPill);
+    } else if (d.flow == null) {
+      effectivePill = approved?.result == Result.approved || ticket.status == TicketDetailStatus.approved
+          ? Tagged(TagTone.blue, l.relTrunkPillBefore)
+          : Tagged(TagTone.gray, l.relTrunkPillNotApproved);
+    } else if (failedStep == null &&
+        !mainConflict &&
+        !cancelled &&
+        gate == null &&
+        !awaitingMain &&
+        steps[0].tone != StepTone.you) {
+      effectivePill = Tagged(TagTone.teal, l.relTrunkPillRunning);
+    }
+
+    trunk = TrunkVM(
+      title: effectiveTitle,
+      subtitle: l.relTrunkSubtitle,
+      branch: mainBranch,
+      steps: trunkSteps,
+      merged: merged,
+      canComplete: canComplete,
+      completed: completed,
+      mrBranch: mrBranch,
+    );
+  } else if (waitBanner != null && waitBanner.noRunner && failedStep == null && !cancelled) {
+    effectivePill = Tagged(TagTone.orange, l.releaseWaitNoReleaseRunnerPill);
+  }
+
   return ReleaseVM(
     stage: st,
     round: round,
-    title: title,
+    title: effectiveTitle,
     meta: meta,
     history: d.releaseTasks.map((x) => x.id).toSet().length,
-    pill: pill,
+    pill: effectivePill,
     envs: envs,
     steps: steps,
     rollback: rollback,
@@ -960,9 +1206,15 @@ ReleaseVM releaseVM(
     passed: passedRec == null ? null : (who: plain(passedRec.testerId).ifEmpty(l.relSomeone), at: hm(passedRec.at)),
     gates: gates,
     mainRequest: d.can.requestMain
-        ? (label: l.relMainRequest, note: l.relMainRequestNote(policyText(cfg?.mainReviewers, people, l)))
+        ? (
+            label: trunkOnly ? l.relTrunkStartBtn : l.relMainRequest,
+            note: trunkOnly ? l.relTrunkBeforeFoot : l.relMainRequestNote(policyText(cfg?.mainReviewers, people, l)),
+          )
         : null,
-    prod: (enabled: d.can.releaseProd, who: l.relProdWho(policyText(cfg?.prodDeployers, people, l))),
+    prod: (
+      enabled: hasProd && d.can.releaseProd,
+      who: hasProd ? l.relProdWho(policyText(cfg?.prodDeployers, people, l)) : '',
+    ),
     bundle: _bundleVM(
       d,
       l: l,
@@ -979,6 +1231,10 @@ ReleaseVM releaseVM(
     ),
     retryKey: failed != null ? d.can.retry : null,
     reviewHead: d.can.reviewMr ? mr?.headSha : null,
+    hasTest: hasTest,
+    hasProd: hasProd,
+    waitBanner: waitBanner,
+    trunk: trunk,
   );
 }
 

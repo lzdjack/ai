@@ -14,6 +14,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 import 'home_empty.dart';
+import 'new_ticket_page.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
@@ -105,8 +106,17 @@ class _HomePageState extends ConsumerState<HomePage> {
                           ],
                         ),
                       ),
+                      _PlusButton(
+                        onTap: () async {
+                          final createdId = await Navigator.of(context).push<String>(
+                            CupertinoPageRoute<String>(builder: (_) => const NewTicketPage()),
+                          );
+                          if (createdId != null && context.mounted) widget.onTicket(createdId);
+                        },
+                      ),
+                      const SizedBox(width: 8),
                       _Bell(dot: unread, onTap: widget.onOpen),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       GestureDetector(
                         onTap: widget.onAvatar,
                         child: CcAvatar(name: me.displayName, size: 44),
@@ -354,6 +364,35 @@ class _SearchField extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PlusButton extends StatelessWidget {
+  const _PlusButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox.square(
+        dimension: 44,
+        child: Center(
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: c.glass2,
+              shape: BoxShape.circle,
+              border: Border.all(color: c.stroke),
+            ),
+            child: Icon(CupertinoIcons.add, size: 22, color: c.inkBlue),
+          ),
+        ),
       ),
     );
   }

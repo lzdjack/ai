@@ -148,7 +148,7 @@ class AccountServer implements HttpClientAdapter {
         ]);
       case 'GET /v1/workspaces/ws1/projects':
         return _list([
-          {'id': 'p1', 'name': 'OKR', 'slug': 'okr'},
+          {'id': 'p1', 'name': 'OKR', 'slug': 'okr', 'rev': 1},
         ]);
       case 'GET /v1/workspaces/ws1/members/u2/handover' || 'POST /v1/workspaces/ws1/members/u2/deactivate':
         if (o.method == 'POST') deactivated.add('u2');
