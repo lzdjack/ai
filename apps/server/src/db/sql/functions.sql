@@ -58,9 +58,12 @@ language sql stable security definer set search_path = public, pg_temp as $$
     where b.workspace_id = p_workspace and b.user_id = p_user and b.deleted_at is null
       and (b.expires_at is null or b.expires_at > now())
   )
+  -- Soft-deleted projects remain in visible_project_ids for authorized members so closed tickets,
+  -- operation logs and 操作记录 recycle-bin restores stay reachable under RLS; active queries filter
+  -- `deleted_at is null`.
   select coalesce(array_agg(p.id order by p.id), '{}')
   from projects p
-  where p.workspace_id = p_workspace and p.deleted_at is null
+  where p.workspace_id = p_workspace
     and not exists (select 1 from b where b.effect = 'deny' and b.scope_type = 'project'
                     and b.scope_id = p.id
                     and b.perms && array['core:*', 'core:tickets:view'])

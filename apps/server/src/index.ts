@@ -38,7 +38,7 @@ export {
 } from './service/eval-run-service.ts';
 export { EVAL_STAGES } from './db/schema/tickets.ts';
 export type { SourceSettings } from './service/source-service.ts';
-export type { AccountSettings } from './service/account-service.ts';
+export { opsResetLink, type AccountSettings } from './service/account-service.ts';
 export type { Mailer } from './service/mailer.ts';
 export {
   ENROLL_TOKEN_MINUTES,

@@ -8,6 +8,8 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -157,6 +159,91 @@ interface Refs {
   branches: Map<string, string>;
 }
 
+export class GitRedirectError extends Error {
+  readonly code = 'source.repo_url_redirect';
+  constructor(readonly target: string) {
+    super(`repository address redirects to ${target}`);
+  }
+}
+
+/** Strip `/info/refs?service=git-upload-pack` from a redirect Location to show the repo URL. */
+function repoTargetFromLocation(probeUrl: string, location: string): string | null {
+  try {
+    const target = new URL(location, probeUrl);
+    if (!/^https?:$/.test(target.protocol)) return null;
+    target.hash = '';
+    if (target.pathname.endsWith('/info/refs')) {
+      target.pathname = target.pathname.slice(0, -'/info/refs'.length);
+      if (target.searchParams.get('service') === 'git-upload-pack')
+        target.searchParams.delete('service');
+    }
+    const qs = target.searchParams.toString();
+    return `${target.origin}${target.pathname}${qs ? `?${qs}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+/** True only when `targetUrl` is on the exact same origin and strictly adds `.git` to the path. */
+function isSameHostDotGit(originalUrl: string, targetUrl: string): boolean {
+  try {
+    const orig = new URL(originalUrl);
+    const target = new URL(targetUrl);
+    if (orig.origin !== target.origin || orig.search !== target.search) return false;
+    const origPath = orig.pathname.replace(/\/+$/, '');
+    const targetPath = target.pathname.replace(/\/+$/, '');
+    return !origPath.endsWith('.git') && targetPath === `${origPath}.git`;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether the remote returned a 301/302/307/308 redirect for `/info/refs?service=git-upload-pack`
+ * without following it, pinned to the exact addresses allowed by `addressesOf`.
+ */
+async function probeRedirect(r: GitReach): Promise<string | null> {
+  const addrs = await addressesOf(r.url);
+  const base = r.url.replace(/\/+$/, '');
+  const probeUrl = `${base}/info/refs?service=git-upload-pack`;
+  const u = new URL(probeUrl);
+  const headers: Record<string, string> = {};
+  if (r.header) {
+    const idx = r.header.indexOf(': ');
+    if (idx > 0) headers[r.header.slice(0, idx)] = r.header.slice(idx + 2);
+  }
+  const mod = u.protocol === 'https:' ? https : http;
+  return new Promise<string | null>((resolve) => {
+    const req = mod.request(
+      u,
+      {
+        method: 'GET',
+        headers,
+        timeout: 10_000,
+        lookup: (_host, opts, cb) => {
+          const all = typeof opts === 'object' && opts !== null && opts.all;
+          if (all) cb(null, addrs);
+          else cb(null, addrs[0]!.address, addrs[0]!.family);
+        },
+      },
+      (res) => {
+        res.resume();
+        const code = res.statusCode ?? 0;
+        const loc = typeof res.headers.location === 'string' ? res.headers.location : null;
+        if ((code === 301 || code === 302 || code === 307 || code === 308) && loc)
+          resolve(repoTargetFromLocation(probeUrl, loc));
+        else resolve(null);
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.on('error', () => resolve(null));
+    req.end();
+  });
+}
+
 export async function lsRemote(r: GitReach): Promise<Refs> {
   const pin = await pinOf(r.url);
   const out = await runGit(
@@ -174,6 +261,33 @@ export async function lsRemote(r: GitReach): Promise<Refs> {
     if (m) branches.set(m[2]!, m[1]!);
   }
   return { head, branches };
+}
+
+/**
+ * Runs `lsRemote` with `http.followRedirects=false`. On failure, inspects whether the server
+ * returned a 301/302 redirect:
+ * - same origin with only `.git` appended → retries once with that URL and returns `normalizedUrl`;
+ * - cross-host / different path / retry failure → throws `GitRedirectError(target)`.
+ */
+export async function lsRemoteWithNormalize(
+  r: GitReach,
+): Promise<{ refs: Refs; normalizedUrl?: string }> {
+  try {
+    return { refs: await lsRemote(r) };
+  } catch (e) {
+    if (e instanceof Error && e.message === 'address refused') throw e;
+    const target = await probeRedirect(r).catch(() => null);
+    if (!target) throw e;
+    if (isSameHostDotGit(r.url, target)) {
+      const normalized = `${new URL(r.url).origin}${new URL(r.url).pathname.replace(/\/+$/, '')}.git`;
+      try {
+        return { refs: await lsRemote({ ...r, url: normalized }), normalizedUrl: normalized };
+      } catch {
+        throw new GitRedirectError(normalized);
+      }
+    }
+    throw new GitRedirectError(target);
+  }
 }
 
 // ---------- the mirror ----------
@@ -449,7 +563,7 @@ export function kernelGit(o: KernelGitOptions = {}): CodeSourceConnector {
     async verify(config, credential) {
       const t0 = Date.now();
       try {
-        const refs = await lsRemote(reachOf(config, credential));
+        const { refs, normalizedUrl } = await lsRemoteWithNormalize(reachOf(config, credential));
         return {
           ok: true,
           latency_ms: Date.now() - t0,
@@ -457,8 +571,21 @@ export function kernelGit(o: KernelGitOptions = {}): CodeSourceConnector {
           scopes: [],
           has_merge_perm: null,
           visible_repo_count: refs.branches.size ? 1 : 0,
+          ...(normalizedUrl ? { normalized_url: normalizedUrl } : {}),
         };
       } catch (e) {
+        if (e instanceof GitRedirectError) {
+          return {
+            ok: false,
+            latency_ms: Date.now() - t0,
+            identity: null,
+            scopes: [],
+            has_merge_perm: null,
+            visible_repo_count: null,
+            error_code: e.code,
+            error_data: { target: e.target },
+          };
+        }
         return failedVerify(t0, e);
       }
     },

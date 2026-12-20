@@ -1247,10 +1247,15 @@ export function RepoTuneDrawer(p: {
           style={{ padding: '7px 10px', borderRadius: 10, background: 'var(--glass-2)' }}
         >
           <FileIcon />
-          <span className="grow ell" title={r.probe.notes.join('\n')}>
+          <span
+            className="grow ell"
+            title={r.probe.notes.map((n) => t(n.code, n.params)).join('\n')}
+          >
             {eff
               ? t('ob.tn.verify.line', { how: t(`ob.verify.${eff.verify_strategy}`) })
-              : r.probe.notes[0]}
+              : r.probe.notes[0]
+                ? t(r.probe.notes[0].code, r.probe.notes[0].params)
+                : ''}
           </span>
           {eff ? (
             <span className="cc-tag cc-tag-g" style={{ height: 19, fontSize: 10.5 }}>

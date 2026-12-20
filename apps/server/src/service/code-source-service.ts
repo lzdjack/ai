@@ -126,16 +126,15 @@ export async function setCodeSource(
           ...(req.username !== undefined ? { username: req.username } : {}),
         }
       : {};
-  const connectorId = own
-    ? (await updateConnector(db, s, userId, ws, own.id, { config, credential })).id
-    : (
-        await createConnector(db, s, userId, ws, {
-          plugin_id: KERNEL_GIT,
-          name: repo.path.slice(0, 60),
-          config,
-          credential,
-        })
-      ).id;
+  const saved = own
+    ? await updateConnector(db, s, userId, ws, own.id, { config, credential })
+    : await createConnector(db, s, userId, ws, {
+        plugin_id: KERNEL_GIT,
+        name: repo.path.slice(0, 60),
+        config,
+        credential,
+      });
+  const connectorId = saved.id;
   // where the code is now, as the connection says (network, between the transactions)
   const now = await inWorkspace(db, userId, ws, (tx) => opened(tx, s, connectorId));
   const remote = await now.plugin.getRepo(now.config, now.credential, '');
@@ -153,6 +152,7 @@ export async function setCodeSource(
       cloneUrl: remote.clone_url,
       defaultBranch: remote.default_branch,
     } as never);
-    return (await repoRows(tx, [repo.id]))[0]!;
+    const row = (await repoRows(tx, [repo.id]))[0]!;
+    return saved.normalized_url ? { ...row, normalized_url: saved.normalized_url } : row;
   });
 }

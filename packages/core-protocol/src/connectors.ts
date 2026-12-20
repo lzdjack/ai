@@ -417,6 +417,12 @@ export const UpdateRepoRequest = Type.Object({
 });
 export type UpdateRepoRequest = Static<typeof UpdateRepoRequest>;
 
+export const ProbeNote = Type.Object({
+  code: Type.String(),
+  params: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number()]))),
+});
+export type ProbeNote = Static<typeof ProbeNote>;
+
 export interface RepoRow {
   id: string;
   connector_id: string | null;
@@ -428,8 +434,10 @@ export interface RepoRow {
   settings: RepoSettings | null;
   detected: RepoSettings | null;
   manual_overrides: string[];
-  probe: { state: 'pending' | 'done' | 'failed'; at: string | null; notes: string[] };
+  probe: { state: 'pending' | 'done' | 'failed'; at: string | null; notes: ProbeNote[] };
   rev: number;
+  /** set when setting a code source auto-appended `.git` after a same-host redirect */
+  normalized_url?: string;
 }
 
 /** GET /v1/workspaces/:ws/plugins item: a connector type the workspace can connect and the schemas its drawer renders. */
@@ -450,10 +458,43 @@ export const ProjectRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
   slug: Type.String(),
+  rev: Type.Integer(),
 });
 export type ProjectRow = Static<typeof ProjectRow>;
 export const ProjectList = Page(ProjectRow);
 export type ProjectList = Static<typeof ProjectList>;
+
+export const PROJECT_READINESS_KEYS = ['code', 'build', 'test_env', 'release_runner'] as const;
+export type ProjectReadinessKey = (typeof PROJECT_READINESS_KEYS)[number];
+
+export const ProjectReadinessItem = Type.Object({
+  key: Type.Enum(PROJECT_READINESS_KEYS),
+  ok: Type.Boolean(),
+  required: Type.Boolean(),
+  hint_code: Type.String(),
+});
+export type ProjectReadinessItem = Static<typeof ProjectReadinessItem>;
+
+export const ProjectReadiness = Type.Object({
+  ready: Type.Boolean(),
+  items: Type.Array(ProjectReadinessItem),
+});
+export type ProjectReadiness = Static<typeof ProjectReadiness>;
+
+/** DELETE /v1/workspaces/:ws/projects/:id query (06 §17.1 item 11). */
+export const DeleteProjectQuery = Type.Object(
+  {
+    rev: Type.Integer({ minimum: 0 }),
+    reason: Type.Optional(Type.String({ maxLength: 200 })),
+  },
+  { additionalProperties: false },
+);
+export type DeleteProjectQuery = Static<typeof DeleteProjectQuery>;
+
+/** 409 project.busy: tickets with an active round or release blocking project deletion. */
+export interface ProjectBusyData {
+  tickets: { id: string; key: string }[];
+}
 
 /** GET /v1/workspaces/:ws/flows/:id: a flow and its node runs (trial build, ticket rounds). */
 export const FlowStatus = Type.Object({

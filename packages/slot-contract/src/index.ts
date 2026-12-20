@@ -63,6 +63,12 @@ export const VerifyResult = Type.Object({
   has_merge_perm: Nullable(Type.Boolean()),
   visible_repo_count: Nullable(Type.Integer()),
   error_raw: Type.Optional(Type.String()),
+  /** canonical repository URL when a same-host redirect (e.g. + .git) succeeded */
+  normalized_url: Type.Optional(Type.String()),
+  /** structured error code (e.g. source.repo_url_redirect) when verify failed for a known reason */
+  error_code: Type.Optional(Type.String()),
+  /** structured data paired with error_code (e.g. { target }) */
+  error_data: Type.Optional(Json),
 });
 export type VerifyResult = Static<typeof VerifyResult>;
 

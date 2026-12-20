@@ -1,13 +1,14 @@
 // Repository probe (docs/06 §10.3 item 3; 01 §11 "AI 猜不出来的才让人做"): reads a few files through
 // the connector (no clone) and guesses the toolchain. Deterministic rules first; every guess carries a
-// note so the "fine-tune" drawer can show why. Fields a person overrode are never touched here.
-import type { RepoSettings } from '@cloudcraft/core-protocol';
+// structured note ({ code, params }) so the UI translates it with `probe.*` keys. Fields a person
+// overrode are never touched here.
+import type { ProbeNote, RepoSettings } from '@cloudcraft/core-protocol';
 
 export type ReadFile = (path: string) => Promise<string | null>;
 
 export interface ProbeResult {
   settings: RepoSettings;
-  notes: string[];
+  notes: ProbeNote[];
 }
 
 interface Pkg {
@@ -25,10 +26,10 @@ const BUNDLERS: Record<string, { dist: string; assets: string[] }> = {
 };
 
 export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<ProbeResult> {
-  const notes: string[] = [];
+  const notes: ProbeNote[] = [];
   const raw = await read('package.json');
   if (!raw) {
-    notes.push('no package.json: not a Node project, only the test suite strategy applies');
+    notes.push({ code: 'probe.no_package_json' });
     return {
       settings: {
         default_branch: defaultBranch,
@@ -54,7 +55,7 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
   )?.[1] as RepoSettings['package_manager'];
   if (declared) {
     pm = declared;
-    notes.push(`package manager ${pm} from packageManager`);
+    notes.push({ code: 'probe.pm_field', params: { pm } });
   } else
     for (const [file, name] of [
       ['pnpm-lock.yaml', 'pnpm'],
@@ -63,7 +64,7 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
     ] as const)
       if ((await read(file)) !== null) {
         pm = name;
-        notes.push(`package manager ${pm} from ${file}`);
+        notes.push({ code: 'probe.pm_lockfile', params: { pm, file } });
         break;
       }
   pm ??= 'npm';
@@ -72,19 +73,19 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
 
   // 2. build / test / typecheck from scripts
   const build = scripts.build ? run('build') : null;
-  if (build) notes.push(`build: scripts.build (${scripts.build})`);
-  else notes.push('no build script');
+  if (build) notes.push({ code: 'probe.build_script', params: { script: scripts.build! } });
+  else notes.push({ code: 'probe.no_build_script' });
   // the replay appends test files, so prefer calling the runner directly
   let test: string | null = null;
   if (deps.vitest) test = exec('vitest run');
   else if (deps.jest) test = exec('jest');
   else if (scripts.test) test = pm === 'npm' ? 'npm test --' : run('test');
-  if (test) notes.push(`tests: ${test}`);
+  if (test) notes.push({ code: 'probe.test_cmd', params: { cmd: test } });
   let typecheck: string | null = null;
   if (scripts.typecheck) typecheck = run('typecheck');
   else if (deps.typescript && (await read('tsconfig.json')) !== null)
     typecheck = exec('tsc -p . --noEmit');
-  if (typecheck) notes.push(`typecheck: ${typecheck}`);
+  if (typecheck) notes.push({ code: 'probe.typecheck_cmd', params: { cmd: typecheck } });
 
   // 3. what the build produces, and whether a browser can check it
   const bundler = Object.keys(BUNDLERS).find((b) => deps[b]);
@@ -103,14 +104,13 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
     const base = cfg && /\bbase\s*:\s*['"]([^'"]+)['"]/.exec(cfg)?.[1];
     if (outDir) dist = outDir;
     if (base && base !== '/') assets = assets.map((a) => `${base.replace(/\/$/, '')}${a}`);
-    notes.push(`build output ${dist}/ (${bundler}), app assets under ${assets.join(', ')}`);
+    notes.push({
+      code: 'probe.build_output',
+      params: { dist, bundler, assets: assets.join(', ') },
+    });
   }
   const browser = !!(bundler && ui && page && build);
-  notes.push(
-    browser
-      ? 'web app with an entry page: fixes are also checked in a browser with the build swapped in'
-      : 'checked by its test suite',
-  );
+  notes.push({ code: browser ? 'probe.verify_browser' : 'probe.verify_test_suite' });
   return {
     settings: {
       default_branch: defaultBranch,

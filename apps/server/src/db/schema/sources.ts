@@ -1,4 +1,5 @@
 // Connectors, secrets and repositories (docs/06 §2.3 secret tables, §2.4, §2.10, §10.3).
+import type { ProbeNote } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -270,10 +271,7 @@ export const repoTargets = projectTable(
     manualOverrides: jsonb().notNull().default({}),
     probeState: text().notNull().default('pending'),
     probedAt: ts(),
-    probeNotes: text()
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
+    probeNotes: jsonb().$type<ProbeNote[]>().notNull().default([]),
   },
   (t) => [
     foreignKey({

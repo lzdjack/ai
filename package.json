@@ -38,6 +38,7 @@
     "ops:backup": "tsx tools/ops/backup.ts",
     "ops:restore-drill": "tsx tools/ops/restore-drill.ts",
     "ops:drain": "tsx tools/ops/drain.ts",
+    "ops:reset-link": "tsx tools/ops/reset-link.ts",
     "plugins:verify": "tsx tools/plugins/verify.ts",
     "plugins:load": "tsx tools/plugins/load.ts",
     "plugins:keys": "tsx tools/plugins/keys.ts",

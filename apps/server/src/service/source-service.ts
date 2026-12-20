@@ -9,7 +9,10 @@ import {
   KERNEL_LOCAL,
   type ConnectorUsage,
   type DeleteConfigQuery,
+  type DeleteProjectQuery,
   type DeleteResult,
+  type ProbeNote,
+  type ProjectBusyData,
   type RepoUsage,
   type CreateConnectorRequest,
   type UpdateConnectorRequest,
@@ -18,11 +21,14 @@ import {
   type RepoSpec,
   type UpdateRepoRequest,
   type VerifyConnectorRequest,
+  type VerifyResult,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
+  envAccounts,
+  environments,
   flowInstances,
   nodeRuns,
   projects,
@@ -30,8 +36,11 @@ import {
   repoTargets,
   repos,
   secretItems,
+  skills,
+  triggers,
+  workflowTemplates,
 } from '../db/schema/index.ts';
-import { insertRow, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
@@ -39,6 +48,7 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
 import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { probeRepo } from './probe.ts';
+import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { credentialOf, secretColumns } from './secrets.ts';
@@ -123,6 +133,11 @@ const connectorRow = (c: typeof connectors.$inferSelect, hint: string) => ({
   rev: c.rev,
 });
 
+function throwVerifyFailure(check: VerifyResult): never {
+  if (check.error_code) throw new ApiFailure(400, check.error_code, check.error_data);
+  throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
+}
+
 /** Verifies first; a connector whose credential does not work is not saved. */
 export async function createConnector(
   db: Db,
@@ -132,8 +147,8 @@ export async function createConnector(
   req: CreateConnectorRequest,
 ) {
   const check = await verifyConnector(db, s, userId, ws, req);
-  if (!check.ok)
-    throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
+  if (!check.ok) throwVerifyFailure(check);
+  const config = check.normalized_url ? { ...req.config, url: check.normalized_url } : req.config;
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
     // a plugin's connector type: the plugin it came with must be on
@@ -149,12 +164,16 @@ export async function createConnector(
       name: req.name,
       pluginId: plugin.manifest.id,
       category: plugin.manifest.category,
-      config: req.config,
+      config,
       credentialClass:
         plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
       secretId: secret.id,
     });
-    return { ...connectorRow(c, sealed.hint), verify: check };
+    return {
+      ...connectorRow(c, sealed.hint),
+      verify: check,
+      ...(check.normalized_url ? { normalized_url: check.normalized_url } : {}),
+    };
   });
 }
 
@@ -250,8 +269,11 @@ export async function updateConnector(
       })
     : null;
   const check = merged ? await merged.plugin.verify(merged.config, merged.credential) : null;
-  if (check && !check.ok)
-    throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
+  if (check && !check.ok) throwVerifyFailure(check);
+  const nextConfig =
+    merged && check?.normalized_url
+      ? { ...merged.config, url: check.normalized_url }
+      : merged?.config;
   const out = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:connectors:manage');
     const c = await sharedConnector(tx, id);
@@ -274,7 +296,7 @@ export async function updateConnector(
       id,
       {
         ...(req.name ? { name: req.name.trim() } : {}),
-        ...(merged && req.config ? { config: merged.config } : {}),
+        ...(nextConfig && (req.config || check?.normalized_url) ? { config: nextConfig } : {}),
         ...(req.status ? { status: req.status } : {}),
       } as never,
       { expectedRev: req.rev },
@@ -285,7 +307,11 @@ export async function updateConnector(
           .from(secretItems)
           .where(eq(secretItems.id, row.secretId))
       : [];
-    return { ...connectorRow(row, sec?.hint ?? ''), ...(check ? { verify: check } : {}) };
+    return {
+      ...connectorRow(row, sec?.hint ?? ''),
+      ...(check ? { verify: check } : {}),
+      ...(check?.normalized_url ? { normalized_url: check.normalized_url } : {}),
+    };
   });
   forgetRemote(ws, id);
   return out;
@@ -557,8 +583,8 @@ export function listRepos(db: Db, userId: string, ws: string) {
 }
 
 type ProbeResult =
-  | { ok: true; settings: RepoSettings; notes: string[]; linkDeps: string[]; deps: ProbedDeps }
-  | { ok: false; notes: string[] };
+  | { ok: true; settings: RepoSettings; notes: ProbeNote[]; linkDeps: string[]; deps: ProbedDeps }
+  | { ok: false; notes: ProbeNote[] };
 
 /** Reads the repo through its connector and guesses its settings and the sibling repos it links to. */
 async function detect(
@@ -603,7 +629,10 @@ async function detect(
       deps: { link_deps: linkDeps, package_name: pkg?.name ?? null, version_deps: versionDeps },
     };
   } catch (e) {
-    return { ok: false, notes: [(e as Error).message.slice(0, 500)] };
+    return {
+      ok: false,
+      notes: [{ code: 'probe.failed', params: { error: (e as Error).message.slice(0, 500) } }],
+    };
   }
 }
 
@@ -902,11 +931,112 @@ export async function projectRepoGraph(
 export function listProjects(db: Db, userId: string, ws: string) {
   return inWorkspace(db, userId, ws, async (tx) => {
     const rows = await tx
-      .select({ id: projects.id, name: projects.name, slug: projects.slug })
+      .select({ id: projects.id, name: projects.name, slug: projects.slug, rev: projects.rev })
       .from(projects)
       .where(isNull(projects.deletedAt))
       .orderBy(asc(projects.createdAt));
     return { items: rows, next_cursor: null, has_more: false };
+  });
+}
+
+/**
+ * Soft-deletes a project and its live targets, environments, accounts, triggers, workflows and
+ * project-scoped skills in one batch so 操作记录 can restore them together (06 §17.1 item 11).
+ * Refused with 409 project.busy when any ticket has an active round or release. Closed tickets and
+ * operation logs remain untouched.
+ */
+export function deleteProject(
+  db: Db,
+  userId: string,
+  ws: string,
+  projectId: string,
+  q: DeleteProjectQuery,
+): Promise<DeleteResult> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const [proj] = await tx
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)))
+      .for('update');
+    if (!proj) throw new ApiFailure(404, 'project.not_found');
+    if (proj.rev !== q.rev) throw new RevConflictError(proj.rev);
+
+    const busy = await tx.execute<{
+      id: string;
+      external_key: string | null;
+      seq_no: number | null;
+    }>(
+      sql`
+        select t.id, t.external_key, t.seq_no
+          from tickets t
+         where t.project_id = ${projectId}
+           and t.deleted_at is null
+           and t.status <> 'done'
+           and (
+             exists (
+               select 1 from rounds r
+                where r.ticket_id = t.id
+                  and r.deleted_at is null
+                  and r.status in ('queued', 'fixing', 'needs_help')
+             )
+             or exists (
+               select 1 from release_tasks rt
+                where rt.ticket_id = t.id
+                  and rt.deleted_at is null
+                  and rt.status in ('waiting_lock', 'waiting_human', 'running', 'paused')
+             )
+             or exists (
+               select 1 from flow_instances f
+                where f.ticket_id = t.id
+                  and f.kind = 'delivery'
+                  and f.status in ('running', 'waiting_human')
+             )
+           )
+         order by t.seq_no nulls last, t.created_at`,
+    );
+    if (busy.rows.length) {
+      const tickets = busy.rows.map((r) => ({
+        id: r.id,
+        key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
+      }));
+      throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
+    }
+
+    const batchId = crypto.randomUUID();
+    const reason = q.reason?.trim() || null;
+    for (const row of await tx
+      .select({ id: envAccounts.id })
+      .from(envAccounts)
+      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt))))
+      await softDelete(tx, ctx, envAccounts, row.id, { reason, batchId });
+    for (const row of await tx
+      .select({ id: environments.id })
+      .from(environments)
+      .where(and(eq(environments.projectId, projectId), isNull(environments.deletedAt))))
+      await softDelete(tx, ctx, environments, row.id, { reason, batchId });
+    for (const row of await tx
+      .select({ id: repoTargets.id })
+      .from(repoTargets)
+      .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt))))
+      await softDelete(tx, ctx, repoTargets, row.id, { reason, batchId });
+    for (const row of await tx
+      .select({ id: workflowTemplates.id })
+      .from(workflowTemplates)
+      .where(and(eq(workflowTemplates.projectId, projectId), isNull(workflowTemplates.deletedAt))))
+      await softDelete(tx, ctx, workflowTemplates, row.id, { reason, batchId });
+    for (const row of await tx
+      .select({ id: triggers.id })
+      .from(triggers)
+      .where(and(eq(triggers.projectId, projectId), isNull(triggers.deletedAt))))
+      await softDelete(tx, ctx, triggers, row.id, { reason, batchId });
+    for (const row of await tx
+      .select({ id: skills.id })
+      .from(skills)
+      .where(and(eq(skills.projectId, projectId), isNull(skills.deletedAt))))
+      await softDelete(tx, ctx, skills, row.id, { reason, batchId });
+    await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
+    return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
   });
 }
 
