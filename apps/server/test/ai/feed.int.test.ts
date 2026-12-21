@@ -445,13 +445,16 @@ describe('AC7d 动态收件箱与主动检查', () => {
       await release(202, help.id, 'failed');
       return { staleRound, retest };
     });
-    await su.query(`update rounds set updated_at = now() - interval '30 hours' where id = $1`, [
+    // 「30 小时前」按本进程的时钟写：检查也拿本进程的时间去减，用数据库的 now() 时两边的时钟差几毫秒就会算成 29 小时
+    const thirtyHoursAgo = new Date(Date.now() - 30 * 3_600_000);
+    await su.query(`update rounds set updated_at = $2 where id = $1`, [
       ids.staleRound.id,
+      thirtyHoursAgo,
     ]);
-    await su.query(
-      `update release_tasks set updated_at = now() - interval '30 hours' where id = $1`,
-      [ids.retest.id],
-    );
+    await su.query(`update release_tasks set updated_at = $2 where id = $1`, [
+      ids.retest.id,
+      thirtyHoursAgo,
+    ]);
 
     // 只读检查本身：按本人权限、只出数据
     const all = ['stale_reviews', 'stuck_tasks', 'pending_releases', 'ops_health'] as const;
