@@ -25,6 +25,13 @@ export const RELEASE_STATUSES = [
   'cancelled',
 ] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
+/** a release not over yet: queued for the lock, waiting for someone's click, running or paused */
+export const RELEASE_UNFINISHED: readonly ReleaseStatus[] = [
+  'waiting_lock',
+  'waiting_human',
+  'running',
+  'paused',
+];
 
 /** release_steps.slot (06 §7.1 craft slots + notify) */
 /** An emergency rollback as the release tab shows it (M2q-2). */
@@ -437,12 +444,23 @@ export const DeliveryQuery = Type.Object({
 });
 export type DeliveryQuery = Static<typeof DeliveryQuery>;
 
+/**
+ * The stages a delivery runs (06 §17.1 item 5): from the started flow's plan (skipped steps left
+ * out), before that from the round's workflow version. Both false: a single trunk.
+ */
+export const DeliveryStages = Type.Object({
+  test: Type.Boolean(),
+  production: Type.Boolean(),
+});
+export type DeliveryStages = Static<typeof DeliveryStages>;
+
 export const DeliveryView = Type.Object({
   ticket_id: Type.String(),
-  /** null until someone releases the approved round to test */
+  /** null until someone starts delivering the approved round */
   flow: Nullable(
     Type.Object({ id: Type.String(), round_no: Type.Integer(), status: Type.String() }),
   ),
+  stages: DeliveryStages,
   nodes: Type.Array(DeliveryNodeView),
   merge_requests: Type.Array(MergeRequestView),
   release_tasks: Type.Array(ReleaseTaskView),

@@ -81,13 +81,7 @@ Map<String, Object?> _ticketDetail({
   ],
   'restart': null,
   'completion': status == 'approved'
-      ? {
-          'prod_live': false,
-          'delivered': delivered,
-          'releasing': false,
-          'platform_confirmed': null,
-          'can': canComplete,
-        }
+      ? {'prod_live': false, 'delivered': delivered, 'releasing': false, 'platform_confirmed': null, 'can': canComplete}
       : null,
   'platform_confirm': null,
   'source_recall': null,
@@ -188,6 +182,7 @@ Map<String, Object?> _ticketSummary(Map<String, Object?> d) => {
 Map<String, Object?> _trunkDelivery({required bool merged, String? waitReason}) => {
   'ticket_id': 't2',
   'flow': {'id': 'f1', 'round_no': 1, 'status': merged ? 'done' : 'running'},
+  'stages': {'test': false, 'production': false},
   'nodes': [
     {
       'key': 'main_mr_trial',
@@ -409,7 +404,14 @@ void main() {
           status: approved ? 'approved' : 'in_review',
           acceptance: _acceptance(confirmedBy: confirmed ? '林某' : null),
         );
-        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+        return (
+          200,
+          {
+            'items': [_ticketSummary(d)],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        );
       }
       if (p == '/v1/workspaces/ws1/tickets/t1') {
         return (
@@ -428,7 +430,13 @@ void main() {
       if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
         reviewCalls++;
         approved = true;
-        return (200, _ticketDetail(status: 'approved', acceptance: _acceptance(confirmedBy: '林某')));
+        return (
+          200,
+          _ticketDetail(
+            status: 'approved',
+            acceptance: _acceptance(confirmedBy: '林某'),
+          ),
+        );
       }
       if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
       if (p.endsWith('/releases')) {
@@ -476,7 +484,14 @@ void main() {
       final p = req.path;
       if (p == '/v1/workspaces/ws1/tickets') {
         final d = _ticketDetail();
-        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+        return (
+          200,
+          {
+            'items': [_ticketSummary(d)],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        );
       }
       if (p == '/v1/workspaces/ws1/tickets/t1') return (200, _ticketDetail());
       if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
@@ -503,8 +518,11 @@ void main() {
     expect(find.textContaining('这一轮又交了新的改动，看完最新一版再审'), findsOneWidget);
   });
 
-  testWidgets('manual new ticket from + button loads fixers, picks kind and assignee, and opens ticket', (tester) async {
+  testWidgets('manual new ticket from + button loads fixers, picks kind and assignee, and opens ticket', (
+    tester,
+  ) async {
     Map<String, Object?>? createdBody;
+    var askedBlocked = false;
     final tickets = <Map<String, Object?>>[];
 
     final server = _FakeServer((req) {
@@ -517,6 +535,7 @@ void main() {
           200,
           {
             'items': [
+              {'id': 'p0', 'name': '网关', 'slug': 'gateway', 'rev': 1},
               {'id': 'p1', 'name': 'my-test', 'slug': 'my-test', 'rev': 1},
             ],
             'next_cursor': null,
@@ -524,6 +543,35 @@ void main() {
           },
         );
       }
+      final readiness = RegExp(r'^/v1/workspaces/ws1/projects/(p\d)/readiness$').firstMatch(p);
+      if (readiness != null) {
+        final ok = readiness.group(1) == 'p1';
+        return (
+          200,
+          {
+            'ready': ok,
+            'items': [
+              {'key': 'code', 'ok': ok, 'required': true, 'hint_code': 'project.readiness.code.ok'},
+            ],
+          },
+        );
+      }
+      if (p == '/v1/workspaces/ws1/projects/p0/environments') {
+        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
+      }
+      if (p == '/v1/workspaces/ws1/projects/p1/environments') {
+        return (
+          200,
+          {
+            'items': [
+              {'id': 'e1', 'env_code': 'test', 'env_tier': 'test_gate', 'name': '测试环境', 'entry_url': 'http://t'},
+            ],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        );
+      }
+      if (p == '/v1/workspaces/ws1/projects/p0/fixers') askedBlocked = true;
       if (p == '/v1/workspaces/ws1/projects/p1/fixers') {
         return (
           200,
@@ -570,6 +618,15 @@ void main() {
     await tester.tap(find.byIcon(CupertinoIcons.add));
     await _settle(tester);
     expect(find.byType(NewTicketPage), findsOneWidget);
+    final l = lookupL(const Locale('zh'));
+    // a project with no editable repo is listed but can't be picked; the first one that can is
+    expect(find.text(l.wbNewProjectNoRepo('网关')), findsOneWidget);
+    expect(find.text(l.wbNewProjectReady('my-test')), findsOneWidget);
+    expect(find.text('测试环境'), findsOneWidget);
+    expect(find.text('林某（我）'), findsOneWidget);
+    await tester.tap(find.text(l.wbNewProjectNoRepo('网关')));
+    await _settle(tester);
+    expect(askedBlocked, isFalse);
     expect(find.text('林某（我）'), findsOneWidget);
 
     await tester.tap(find.text('需求'));
@@ -596,7 +653,9 @@ void main() {
     expect(find.text('M-9'), findsOneWidget);
   });
 
-  testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (tester) async {
+  testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (
+    tester,
+  ) async {
     var merged = false;
     var completed = false;
     var completeCalls = 0;
@@ -612,7 +671,14 @@ void main() {
           delivered: merged,
           canComplete: !completed,
         );
-        return (200, {'items': [_ticketSummary(d)], 'next_cursor': null, 'has_more': false});
+        return (
+          200,
+          {
+            'items': [_ticketSummary(d)],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        );
       }
       if (p == '/v1/workspaces/ws1/tickets/t2') {
         return (
@@ -635,14 +701,7 @@ void main() {
         completed = true;
         return (
           200,
-          _ticketDetail(
-            id: 't2',
-            no: 'M-2',
-            title: '下单页加优惠券说明',
-            status: 'done',
-            delivered: true,
-            canComplete: false,
-          ),
+          _ticketDetail(id: 't2', no: 'M-2', title: '下单页加优惠券说明', status: 'done', delivered: true, canComplete: false),
         );
       }
       if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});

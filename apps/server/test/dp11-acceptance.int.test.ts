@@ -258,7 +258,8 @@ describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条
       author_kind: 'blind_session',
       expected: 'expected header row',
       tests: [ACCEPT],
-      checks: { before: 'passed', after: 'passed', reversed: 'passed' },
+      // 实际跑的结果：改前退出码 1 → failed，改后 0 → passed，撤掉改动再跑 1 → failed
+      checks: { before: 'failed', after: 'passed', reversed: 'failed' },
       confirmed_by: null,
       confirmed_at: null,
       need_confirm: true,

@@ -1080,15 +1080,17 @@
 .wb-review-lock {
   color: var(--ink-orange);
 }
-.wb-review-toast {
+.wb-review-toast-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  width: auto;
-  max-width: none;
-  box-sizing: border-box;
+  justify-content: center;
+  padding: 0 16px 8px;
+}
+.wb-review-toast {
+  max-width: 100%;
   border-color: color-mix(in srgb, var(--red) 45%, transparent);
-  background: color-mix(in srgb, var(--red) 8%, var(--glass-elev));
+}
+.wb-review-toast svg {
+  flex: none;
   color: var(--ink-red);
 }
 .wb-fixer-sel {

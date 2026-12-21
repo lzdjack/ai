@@ -1303,39 +1303,25 @@ export function RepoTuneDrawer(p: {
             </span>
           ) : null}
         </div>
-        <div
-          className="col"
-          style={{
-            padding: '4px 12px',
-            borderRadius: 12,
-            background: 'var(--glass-2)',
-            border: '1px solid var(--hair)',
-          }}
-        >
-          <div className="wb-kv">
-            <span className="t2">{t('ob.tn.probe.pm')}</span>
-            <span className="mono f12">{eff?.package_manager ?? t('ob.tn.probe.empty')}</span>
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('ob.tn.probe.build')}</span>
-            <span className="mono f12 ell" style={{ marginLeft: 12 }}>
-              {eff?.build_command ?? t('ob.tn.probe.empty')}
-            </span>
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('ob.tn.probe.test')}</span>
-            <span className="mono f12 ell" style={{ marginLeft: 12 }}>
-              {eff?.test_command ?? t('ob.tn.probe.empty')}
-            </span>
-          </div>
-          <div className="wb-kv">
-            <span className="t2" style={{ flex: 'none' }}>
-              {t('ob.tn.probe.verify')}
-            </span>
-            <span className="f12 t2 ell" style={{ marginLeft: 12 }}>
-              {eff ? t(`ob.tn.probe.verify.${eff.verify_strategy}`) : t('ob.tn.probe.empty')}
-            </span>
-          </div>
+        <div className="col">
+          {(
+            [
+              ['pm', eff?.package_manager, true],
+              ['build', eff?.build_command, true],
+              ['test', eff?.test_command, true],
+              ['verify', eff ? t(`ob.tn.probe.verify.${eff.verify_strategy}`) : null, false],
+            ] as const
+          ).map(([k, value, mono]) => (
+            <div key={k} className="row g12 ob-probe-row">
+              <span className={`ob-probe-mark${value ? ' is-ok' : ''}`}>
+                {value ? <CheckIcon width={12} height={12} strokeWidth={2.6} /> : null}
+              </span>
+              <span className="f13 w6 ob-probe-name">{t(`ob.tn.probe.${k}`)}</span>
+              <span className={`f13 t2 grow ell${mono && value ? ' mono' : ''}`}>
+                {value ?? t('ob.tn.probe.empty')}
+              </span>
+            </div>
+          ))}
         </div>
         {r.probe.notes.length ? (
           <div className="row g6 f12 t3" style={{ marginTop: 4 }}>

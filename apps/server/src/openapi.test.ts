@@ -44,6 +44,8 @@ const MOBILE = [
   // 首页、工单、审核与排队、代码与审核、证据
   'GET /v1/workspaces/{ws}/projects',
   'GET /v1/workspaces/{ws}/projects/{id}/fixers',
+  'GET /v1/workspaces/{ws}/projects/{id}/environments',
+  'GET /v1/workspaces/{ws}/projects/{id}/readiness',
   'POST /v1/workspaces/{ws}/projects/{id}/tickets',
   'GET /v1/workspaces/{ws}/tickets',
   'GET /v1/workspaces/{ws}/tickets/{id}',

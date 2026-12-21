@@ -120,6 +120,7 @@ export const ACCEPTANCE_CHECK_RUN_STATUSES = ['passed', 'failed', 'skipped'] as 
 export type AcceptanceCheckRunStatus = (typeof ACCEPTANCE_CHECK_RUN_STATUSES)[number];
 
 /** 验收检查三次运行的结果：改前、改后、撤掉改动再跑 */
+/** 三次实际跑的结果（不是「符合预期没有」）：修对了应是改前 failed、改后 passed、撤掉 failed；没跑为 skipped */
 export const AcceptanceCheckRuns = Type.Object({
   before: Type.Enum([...ACCEPTANCE_CHECK_RUN_STATUSES]),
   after: Type.Enum([...ACCEPTANCE_CHECK_RUN_STATUSES]),

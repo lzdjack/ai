@@ -39,6 +39,7 @@ import {
   type UnitUpgrade,
   type DeliveryCard,
   type DeliveryNodeView,
+  type DeliveryStages,
   type DeliveryView,
   type DeliveryWaitReason,
   type EnvRollback,
@@ -2337,15 +2338,25 @@ async function barredTesters(tx: Tx, t: typeof tickets.$inferSelect) {
 }
 
 /** The template of the round has a test release (who may start the delivery depends on it). */
-async function roundTests(tx: Tx, t: typeof tickets.$inferSelect) {
+/**
+ * The stages the ticket's current round would deliver through, read from its workflow version
+ * before anything started (06 §17.1 item 5: no stage is assumed when there is no flow).
+ */
+async function roundStages(tx: Tx, t: typeof tickets.$inferSelect): Promise<DeliveryStages> {
   const [round] = await tx
     .select()
     .from(rounds)
     .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-  if (!round?.workflowTemplateVersionId) return true;
+  if (!round?.workflowTemplateVersionId) return { test: false, production: false };
   const chain = workflowChain(await graphOfVersion(tx, round.workflowTemplateVersionId)) ?? [];
-  return chain.some(isTestRelease);
+  return { test: chain.some(isTestRelease), production: chain.some(isProdRelease) };
 }
+
+/** The stages a started delivery runs: its compiled plan, skipped steps left out. */
+const planStages = (plan: Plan): DeliveryStages => ({
+  test: inPlan(plan, 'test_build'),
+  production: inPlan(plan, 'prod_build') || inPlan(plan, 'prod_release'),
+});
 
 /** Every release task and test record of the ticket, whichever round they came from. */
 async function releaseHistory(tx: Tx, ticketId: string) {
@@ -2473,9 +2484,11 @@ export function deliveryView(
       const facts = await viewFacts(tx, t);
       const history = await releaseHistory(tx, t.id);
       const barred = await barredTesters(tx, t);
+      const stages = await roundStages(tx, t);
       const empty: DeliveryView = {
         ticket_id: t.id,
         flow: null,
+        stages,
         nodes: [],
         merge_requests: [],
         release_tasks: history.tasks,
@@ -2507,13 +2520,12 @@ export function deliveryView(
         (roundNo === undefined || roundNo === t.currentRound) &&
         latestOne?.status !== 'running';
       if (startable && facts.rc) {
-        const test = await roundTests(tx, t);
-        if (test && !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId)))
+        if (stages.test && !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId)))
           missing.push(facts.rc.providerConnectorId);
         empty.can.start_test = await allowed(
           tx,
           userId,
-          starters(facts.rc, test),
+          starters(facts.rc, stages.test),
           t,
           'core:releases:run',
         );
@@ -2696,6 +2708,7 @@ export function deliveryView(
       return {
         ticket_id: t.id,
         flow: { id: flow.id, round_no: round?.roundNo ?? 0, status: flow.status },
+        stages: planStages(plan),
         nodes,
         merge_requests: mrs.map(({ m, path }) => ({
           id: m.id,

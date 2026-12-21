@@ -33,6 +33,8 @@ export const PROTECTED_REASONS = [
 
 /** 要失败才对的检查：修前的复现和验收检查，和撤掉修复后再跑它们（反向验证） */
 const MUST_FAIL = new Set(['base-repro', 'reverse-repro', 'base-accept', 'reverse-accept']);
+/** 证据的 ok 是「符合预期」；要失败才对的检查，符合预期就是这次跑失败了 */
+export const ranPassed = (kind: string, ok: boolean) => (MUST_FAIL.has(kind) ? !ok : ok);
 /** 一次运行的标记：什么时候（修前、修后、撤掉修复）、跑什么、哪个仓库 */
 const TAG = /^((?:base|head|reverse)-[a-z]+)-(.+)$/;
 

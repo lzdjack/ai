@@ -149,12 +149,7 @@ class ApprovalVM {
 }
 
 class WaitBannerVM {
-  const WaitBannerVM({
-    required this.title,
-    required this.body,
-    required this.tag,
-    required this.noRunner,
-  });
+  const WaitBannerVM({required this.title, required this.body, required this.tag, required this.noRunner});
   final String title;
   final String body;
   final String tag;
@@ -162,13 +157,7 @@ class WaitBannerVM {
 }
 
 class TrunkStepVM {
-  const TrunkStepVM({
-    required this.name,
-    required this.tone,
-    required this.sub,
-    this.tag,
-    this.mono = false,
-  });
+  const TrunkStepVM({required this.name, required this.tone, required this.sub, this.tag, this.mono = false});
   final String name;
   final StepTone tone;
   final String sub;
@@ -471,12 +460,10 @@ ReleaseVM releaseVM(
   final toEnvMr = d.mergeRequests.where((m) => m.direction == MergeRequestViewDirection.toEnv).lastOrNull;
   final toMainMr = d.mergeRequests.where((m) => m.direction == MergeRequestViewDirection.toMain).lastOrNull;
 
-  // the template may leave steps out (06 §5.1a, §17.1 #5): a single trunk has no test or prod stage
+  // the template may leave stages out (06 §5.1a, §17.1 #5): the server says which ones it runs
   bool inPlan(String k) => node(k) != null && node(k)!.status != DeliveryNodeViewStatus.skipped;
-  final hasTest = d.flow != null
-      ? inPlan('test_build')
-      : (testEnv != null && (cfg?.testBranch?.isNotEmpty ?? false));
-  final hasProd = d.flow != null ? inPlan('prod_release') : prodEnv != null;
+  final hasTest = d.stages.test;
+  final hasProd = d.stages.production;
   final trunkOnly = !hasTest && !hasProd;
   final mainStarted = node('main_request')?.status == DeliveryNodeViewStatus.done;
   // an approval step (人工确认) waiting on its approvers, and the environment it holds up
@@ -545,9 +532,7 @@ ReleaseVM releaseVM(
     } else if (i == 0) {
       sub = switch (tone) {
         StepTone.ok => l.relSubReviewed(plain(mr?.reviewerId)),
-        StepTone.you => l.relSubWaitingReviewBranch(
-          d.can.reviewMr ? l.relYou : policyText(reviewers, people, l),
-        ),
+        StepTone.you => l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(reviewers, people, l)),
         _ => l.relSubMrBy(policyText(reviewers, people, l)),
       };
     } else if (i == 1) {
@@ -1009,13 +994,9 @@ ReleaseVM releaseVM(
 
   // —— waiting on release runner (06 §17.1 #5) ——
   final activeNodes = d.flow?.status == 'running'
-      ? d.nodes.where(
-          (n) => n.status == DeliveryNodeViewStatus.running || n.status == DeliveryNodeViewStatus.pending,
-        )
+      ? d.nodes.where((n) => n.status == DeliveryNodeViewStatus.running || n.status == DeliveryNodeViewStatus.pending)
       : const <DeliveryNodeView>[];
-  final noRunnerNode = activeNodes
-      .where((n) => n.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner)
-      .firstOrNull;
+  final noRunnerNode = activeNodes.where((n) => n.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner).firstOrNull;
   final queueNode = noRunnerNode != null
       ? null
       : activeNodes.where((n) => n.waitReason == DeliveryNodeViewWaitReason.queue).firstOrNull;
@@ -1080,7 +1061,10 @@ ReleaseVM releaseVM(
     if (d.flow == null || trial?.status != DeliveryNodeViewStatus.skipped) {
       final tTone = toneOf(trial);
       final tSub = tTone == StepTone.ok
-          ? [l.relTrunkStepTrialOk, _took(l, trial?.startedAt, trial?.finishedAt)].where((x) => x.isNotEmpty).join(' · ')
+          ? [
+              l.relTrunkStepTrialOk,
+              _took(l, trial?.startedAt, trial?.finishedAt),
+            ].where((x) => x.isNotEmpty).join(' · ')
           : tTone == StepTone.err
           ? _errLine(trial?.error)
           : trial?.waitReason == DeliveryNodeViewWaitReason.noReleaseRunner
@@ -1118,12 +1102,7 @@ ReleaseVM releaseVM(
           ? _errLine(rev?.error)
           : l.relTrunkStepReviewIdle;
       trunkSteps.add(
-        TrunkStepVM(
-          name: l.relTrunkStepReview,
-          tone: rTone,
-          sub: rSub,
-          tag: tagOf(rev, rTone, isReview: true),
-        ),
+        TrunkStepVM(name: l.relTrunkStepReview, tone: rTone, sub: rSub, tag: tagOf(rev, rTone, isReview: true)),
       );
     }
     if (d.flow == null || merge?.status != DeliveryNodeViewStatus.skipped) {
@@ -1141,17 +1120,17 @@ ReleaseVM releaseVM(
           ? l.releaseWaitQueueSub
           : l.relTrunkStepMergeIdle;
       trunkSteps.add(
-        TrunkStepVM(
-          name: l.relTrunkStepMerge(mainBranch),
-          tone: mTone,
-          sub: mSub,
-          tag: tagOf(merge, mTone),
-        ),
+        TrunkStepVM(name: l.relTrunkStepMerge(mainBranch), tone: mTone, sub: mSub, tag: tagOf(merge, mTone)),
       );
     }
 
+    // 和 PC 同一组事实（release-map.ts 单主干 mainMerged）：服务端的 delivered 已含单主干合回主分支（06 §17.1 第 4 条）
     final merged =
-        merge?.status == DeliveryNodeViewStatus.done || d.prodGates.mainMerged || d.flow?.status == 'done';
+        toMainMr?.state == MergeRequestViewState.merged ||
+        merge?.status == DeliveryNodeViewStatus.done ||
+        d.prodGates.mainMerged ||
+        d.flow?.status == 'done' ||
+        (ticket.completion?.delivered ?? false);
     final completed = ticket.status == TicketDetailStatus.done;
     final canComplete = merged && !completed && (ticket.completion?.can ?? ticket.isAssignee);
 

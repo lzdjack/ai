@@ -577,27 +577,47 @@
 .wb-wait-banner {
   align-items: center;
 }
+.wb-trunk-card {
+  padding: 18px 20px 16px;
+}
+.wb-trunk-hd {
+  align-items: center;
+}
 .wb-trunk-sub {
-  margin-top: -4px;
+  margin-top: 6px;
   line-height: 1.5;
 }
-.wb-trunk-card {
-  padding: 6px 16px;
+.wb-trunk-card > .col {
+  margin-top: 6px;
 }
 .wb-trunk-row {
-  padding: 12px 0;
+  padding: 10px 0;
   align-items: center;
 }
 .wb-trunk-row + .wb-trunk-row {
   border-top: 1px solid var(--hair);
 }
+.wb-trunk-name {
+  flex: none;
+  width: 170px;
+}
+.wb-pdot.is-sm {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  box-shadow: none;
+}
+.wb-trunk-card > .wb-wait-banner {
+  margin-top: 12px;
+}
 .wb-trunk-mr {
-  padding: 12px 0 8px;
-  border-top: 1px solid var(--hair);
+  margin-top: 12px;
+  padding: 10px 16px;
+  border-radius: var(--r-md);
+  background: var(--fill);
   align-items: center;
 }
 .wb-trunk-foot {
-  padding: 12px 0 8px;
-  border-top: 1px solid var(--hair);
+  margin-top: 14px;
   align-items: center;
 }

@@ -17,6 +17,7 @@ import {
   KeyIcon,
   LoaderIcon,
   LockIcon,
+  MergeIcon,
   RefreshIcon,
   RocketIcon,
   ScrollArea,
@@ -55,6 +56,21 @@ function Dot({ tone, i }: { tone: StepTone; i: number }) {
       ) : (
         i + 1
       )}
+    </span>
+  );
+}
+
+/** a single-trunk step's mark (design PC-真实走查修复 tiles 3–5): empty until it runs, no number */
+function TrunkMark({ tone }: { tone: StepTone }) {
+  return (
+    <span className={`wb-pdot is-sm is-${tone}`}>
+      {tone === 'ok' ? (
+        <CheckIcon width={14} height={14} strokeWidth={2.4} />
+      ) : tone === 'run' ? (
+        <LoaderIcon />
+      ) : tone === 'err' || tone === 'you' ? (
+        '!'
+      ) : null}
     </span>
   );
 }
@@ -523,52 +539,43 @@ export function ReleasePanel({
     return (
       <ScrollArea className="grow wb-rel-scroll" style={{ minHeight: 0 }}>
         <div className="col g12 wb-rel">
-          {bare ? null : (
-            <div className="row g10">
-              <span className="f16 w7" style={{ flex: 'none' }}>
-                {tr.title}
-              </span>
-              <span className="f12 t3 grow ell">{vm.meta}</span>
-              <span
-                className={`pill p-${tr.pill.tone}${tr.pill.tone === 'teal' ? ' wb-rel-pill is-teal' : ''}`}
-              >
-                {tr.pill.text}
-              </span>
-            </div>
-          )}
-          {a.error ? (
-            <div className="wb-err" style={{ marginTop: -4 }}>
-              {a.error}
-            </div>
-          ) : null}
-          <WaitBanner vm={vm} a={a} />
-          <div className="f12 t3 wb-trunk-sub">{tr.subtitle}</div>
           <Card className="col wb-trunk-card">
-            {tr.steps.map((s, i) => (
-              <div key={s.name} className="row g12 wb-trunk-row">
-                <Dot tone={s.tone} i={i} />
-                <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
-                  <div className="row g8">
-                    <span
-                      className={`f13 w6 wb-pst-name${s.tone === 'you' ? ' is-you' : s.tone === 'err' ? ' is-err' : ''}`}
-                    >
-                      {s.name}
-                    </span>
-                    {s.tag ? <Tag tone={s.tag.tone}>{s.tag.text}</Tag> : null}
-                  </div>
-                  <span className="f12 t3 ell">{s.sub}</span>
-                </div>
+            {bare ? null : (
+              <div className="row g10 wb-trunk-hd">
+                <span className="f18 w7 grow ell">{tr.title}</span>
+                <span
+                  className={`pill p-${tr.pill.tone}${tr.pill.tone === 'teal' ? ' wb-rel-pill is-teal' : ''}`}
+                >
+                  {tr.pill.text}
+                </span>
               </div>
-            ))}
+            )}
+            {tr.subtitle ? <div className="f13 t2 wb-trunk-sub">{tr.subtitle}</div> : null}
+            {a.error ? <div className="wb-err">{a.error}</div> : null}
+            <div className="col">
+              {tr.steps.map((s) => (
+                <div key={s.name} className="row g12 wb-trunk-row">
+                  <TrunkMark tone={s.tone} />
+                  <span
+                    className={`f14 w6 wb-trunk-name wb-pst-name${s.tone === 'you' ? ' is-you' : s.tone === 'err' ? ' is-err' : ''}`}
+                  >
+                    {s.name}
+                  </span>
+                  <span className="f13 t2 grow ell">{s.sub}</span>
+                  {s.tag ? <Tag tone={s.tag.tone}>{s.tag.text}</Tag> : null}
+                </div>
+              ))}
+            </div>
+            <WaitBanner vm={vm} a={a} />
             {tr.mr ? (
               <div className="row g10 wb-trunk-mr">
-                <span className="f12 t3" style={{ flex: 'none' }}>
+                <span className="f13 t2" style={{ flex: 'none' }}>
                   {t('rel.mr.label')}
                 </span>
-                <span className="mono f12 w6 grow ell">{tr.mr.pair}</span>
+                <span className="mono f13 grow ell">{tr.mr.pair}</span>
                 {tr.mr.url ? (
                   <a
-                    className="f12 w6 wb-link"
+                    className="f13 wb-link"
                     style={{ flex: 'none' }}
                     href={tr.mr.url}
                     target="_blank"
@@ -581,14 +588,14 @@ export function ReleasePanel({
             ) : null}
             {tr.startBtn ? (
               <div className="row g10 wb-trunk-foot">
-                <span className="f12 t3 grow">{tr.beforeFoot}</span>
+                <span className="f13 t2 grow">{tr.beforeFoot}</span>
                 <Button
                   variant="pri"
                   size="lg"
                   disabled={a.busy}
                   onClick={tr.startBtn.kind === 'start' ? a.onStart : a.onRequestMain}
                 >
-                  <CheckBoldIcon />
+                  <MergeIcon width={16} height={16} />
                   {tr.startBtn.label}
                 </Button>
               </div>

@@ -649,7 +649,7 @@ export async function completeTriageSubmissionTx(
     missingKeys: [...checked.missingKeys],
     card: checked.card as never,
     model: resolvedModel,
-    ...(stepUsage ? { usage: stepUsage.usage as never } : {}),
+    ...(stepUsage ? { usage: stepUsage.usage } : {}),
     finishedAt: new Date(),
   });
 
@@ -760,7 +760,7 @@ export async function failTriageTx(
     errorCode,
     errorDetail: errorDetail ? errorDetail.slice(0, 500) : null,
     model: resolvedModel,
-    ...(stepUsage ? { usage: stepUsage.usage as never } : {}),
+    ...(stepUsage ? { usage: stepUsage.usage } : {}),
     finishedAt: new Date(),
   });
 
@@ -1067,7 +1067,7 @@ async function watchTriageRun(
         if (stepUsage.usage.requests > cur || (!row.model && stepUsage.model)) {
           await updateRow(tx, ctx, triageResults, row.id, {
             model: stepUsage.model ?? row.model,
-            usage: stepUsage.usage as never,
+            usage: stepUsage.usage,
           });
         }
       }

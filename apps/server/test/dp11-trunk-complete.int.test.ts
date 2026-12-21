@@ -401,9 +401,14 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     }));
 
     const { id, head } = await approvedTicket('单主干文案修正');
+    // 还没开始交付：阶段按这一轮的流程版本给，项目登记了测试环境也不算有测试段（06 §17.1 第 5 条）
+    const before = await deliveryOf(id);
+    expect(before.flow).toBeNull();
+    expect(before.stages).toEqual({ test: false, production: false });
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(started.status).toBe(200);
     const flowId = started.body.flow_id as string;
+    expect((await deliveryOf(id)).stages).toEqual({ test: false, production: false });
 
     // Bot 执行器做 trial_merge
     const trial = await take(botAuth, flowId);
@@ -472,6 +477,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
   it('有正式发布段的流程合入主分支后 delivered 仍为 false，不带 confirm_unfinished 仍回 409', async () => {
     await usePreset('single_trunk');
     const { id, head } = await approvedTicket('带正式段的改动');
+    expect((await deliveryOf(id)).stages).toEqual({ test: false, production: true });
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(started.status).toBe(200);
     const flowId = started.body.flow_id as string;

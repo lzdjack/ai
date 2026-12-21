@@ -14,6 +14,7 @@ import {
   DeleteProjectQuery,
   CompleteTicketRequest,
   ProjectFixerList,
+  EnvironmentList,
   ReviewRequest,
   UploadAttachmentRequest,
   TicketAttachment,
@@ -306,7 +307,7 @@ export function sourceRoutes(
   );
   app.get(
     '/v1/workspaces/:ws/projects/:id/environments',
-    { schema: { params: Item } },
+    { schema: { params: Item, response: { 200: EnvironmentList } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.listEnvironments(db, user(req), ws, id);

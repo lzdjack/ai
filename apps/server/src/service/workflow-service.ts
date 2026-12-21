@@ -179,6 +179,15 @@ export async function ensureTemplate(tx: Tx, ctx: ActorCtx, projectId: string): 
   return updateRow(tx, ctx, workflowTemplates, t.id, { currentVersionId: v.id } as never);
 }
 
+/**
+ * The graph a new round would bind, read-only: the current version, or the default preset the
+ * project gets on first use (ensureTemplate) when it has no template yet.
+ */
+export async function currentGraph(tx: Tx, projectId: string): Promise<WorkflowGraph> {
+  const t = await findTemplate(tx, projectId);
+  return t?.currentVersionId ? graphOfVersion(tx, t.currentVersionId) : presetGraph(DEFAULT_PRESET);
+}
+
 /** What a new round binds: the template's current version (06 §5.9 next_round). */
 export async function currentWorkflow(
   tx: Tx,

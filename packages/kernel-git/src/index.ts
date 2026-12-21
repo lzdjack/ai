@@ -119,25 +119,34 @@ export function configureGitAddresses(check: AddressCheck) {
   addressOk = check;
 }
 
+/** The repository address is not one the workspace may reach (gitUrlAllowed / configureGitAddresses). */
+export class AddressRefused extends Error {
+  constructor() {
+    super('address refused');
+  }
+}
+
+/** How long a remote may take to list its branches, or to answer the redirect probe after a failure. */
+const REMOTE_TIMEOUT_MS = 30_000;
+
 /**
  * The addresses a repository URL reaches, each judged; whoever connects goes to exactly these.
- * Throws `address refused`.
+ * Throws AddressRefused.
  */
 export async function addressesOf(raw: string): Promise<{ address: string; family: number }[]> {
-  if (!gitUrlAllowed(raw)) throw new Error('address refused');
+  if (!gitUrlAllowed(raw)) throw new AddressRefused();
   const host = new URL(raw).hostname.replace(/^\[|\]$/g, '');
   const addrs = net.isIP(host)
     ? [{ address: host, family: net.isIP(host) }]
     : await dns.lookup(host, { all: true });
-  if (!addrs.length || addrs.some((a) => !addressOk(a.address, host)))
-    throw new Error('address refused');
+  if (!addrs.length || addrs.some((a) => !addressOk(a.address, host))) throw new AddressRefused();
   return addrs;
 }
 
 /**
  * The address checked as git will reach it: the name resolved now, every address it gives judged, and
  * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
- * Throws `address refused`.
+ * Throws AddressRefused.
  */
 async function pinOf(raw: string): Promise<string[]> {
   const addrs = await addressesOf(raw);
@@ -219,7 +228,7 @@ async function probeRedirect(r: GitReach): Promise<string | null> {
       {
         method: 'GET',
         headers,
-        timeout: 10_000,
+        timeout: REMOTE_TIMEOUT_MS,
         lookup: (_host, opts, cb) => {
           const all = typeof opts === 'object' && opts !== null && opts.all;
           if (all) cb(null, addrs);
@@ -250,7 +259,7 @@ export async function lsRemote(r: GitReach): Promise<Refs> {
     os.tmpdir(),
     [...pin, 'ls-remote', '--symref', r.url, 'HEAD', 'refs/heads/*'],
     r.header,
-    30_000,
+    REMOTE_TIMEOUT_MS,
   );
   const branches = new Map<string, string>();
   let head: string | null = null;
@@ -275,7 +284,7 @@ export async function lsRemoteWithNormalize(
   try {
     return { refs: await lsRemote(r) };
   } catch (e) {
-    if (e instanceof Error && e.message === 'address refused') throw e;
+    if (e instanceof AddressRefused) throw e;
     const target = await probeRedirect(r).catch(() => null);
     if (!target) throw e;
     if (isSameHostDotGit(r.url, target)) {

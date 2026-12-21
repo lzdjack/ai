@@ -21,6 +21,12 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const TICKET_KINDS = ['bug', 'requirement'] as const;
 export type TicketKind = (typeof TICKET_KINDS)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
+/** a round still being worked on: the bot has it or waits for help */
+export const ROUND_ACTIVE: readonly (typeof ROUND_STATUSES)[number][] = [
+  'queued',
+  'fixing',
+  'needs_help',
+];
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
 export const ROUND_QUEUE_REASONS = [
   'waiting_onboard',
@@ -281,14 +287,19 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   isolation: { L0: 'process', L1: 'process', L2: 'process_sandboxed' },
 };
 
+/** GET /v1/workspaces/:ws/projects/:id/environments item: one environment a project is checked against. */
+export const EnvironmentRow = Type.Object({
+  id: Type.String(),
+  env_code: Type.String(),
+  env_tier: Type.String(),
+  name: Type.String(),
+  entry_url: Type.String(),
+});
+export type EnvironmentRow = Static<typeof EnvironmentRow>;
+export const EnvironmentList = Page(EnvironmentRow);
+export type EnvironmentList = Static<typeof EnvironmentList>;
+
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */
-export interface EnvironmentRow {
-  id: string;
-  env_code: string;
-  env_tier: string;
-  name: string;
-  entry_url: string;
-}
 
 export const DeliveryRepoFacts = Type.Object({
   repo: Type.String(),

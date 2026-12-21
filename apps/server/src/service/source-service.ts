@@ -23,12 +23,11 @@ import {
   type VerifyConnectorRequest,
   type VerifyResult,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
-  envAccounts,
-  environments,
   flowInstances,
   nodeRuns,
   projects,
@@ -36,10 +35,8 @@ import {
   repoTargets,
   repos,
   secretItems,
-  skills,
-  triggers,
-  workflowTemplates,
 } from '../db/schema/index.ts';
+import { PROJECT_CHILD_TABLES } from '../db/soft-deletable.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
@@ -53,7 +50,7 @@ import { assertConnectable, connectorsIn, type ConnectorSources } from './worksp
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { credentialOf, secretColumns } from './secrets.ts';
 import { assertOwnComputer } from './local-folders.ts';
-import { grants } from '@cloudcraft/core-protocol';
+import { grants, RELEASE_UNFINISHED, ROUND_ACTIVE } from '@cloudcraft/core-protocol';
 
 export interface SourceSettings extends ConnectorSources {
   masterKey: Buffer;
@@ -942,9 +939,16 @@ export function listProjects(db: Db, userId: string, ws: string) {
 /**
  * Soft-deletes a project and its live targets, environments, accounts, triggers, workflows and
  * project-scoped skills in one batch so 操作记录 can restore them together (06 §17.1 item 11).
- * Refused with 409 project.busy when any ticket has an active round or release. Closed tickets and
+ * Refused with 409 project.busy when a ticket is being fixed (an active round), approved and not
+ * closed (its release is to come), or has a release or delivery under way. Closed tickets and
  * operation logs remain untouched.
  */
+const sqlList = (xs: readonly string[]) =>
+  sql.join(
+    xs.map((x) => sql`${x}`),
+    sql`, `,
+  );
+
 export function deleteProject(
   db: Db,
   userId: string,
@@ -974,23 +978,25 @@ export function deleteProject(
            and t.deleted_at is null
            and t.status <> 'done'
            and (
-             exists (
+             -- approved and not closed yet: its release is to come or under way (06 §17.1 item 11)
+             t.status = 'approved'
+             or exists (
                select 1 from rounds r
                 where r.ticket_id = t.id
                   and r.deleted_at is null
-                  and r.status in ('queued', 'fixing', 'needs_help')
+                  and r.status in (${sqlList(ROUND_ACTIVE)})
              )
              or exists (
                select 1 from release_tasks rt
                 where rt.ticket_id = t.id
                   and rt.deleted_at is null
-                  and rt.status in ('waiting_lock', 'waiting_human', 'running', 'paused')
+                  and rt.status in (${sqlList(RELEASE_UNFINISHED)})
              )
              or exists (
                select 1 from flow_instances f
                 where f.ticket_id = t.id
                   and f.kind = 'delivery'
-                  and f.status in ('running', 'waiting_human')
+                  and f.status = 'running'
              )
            )
          order by t.seq_no nulls last, t.created_at`,
@@ -1005,36 +1011,14 @@ export function deleteProject(
 
     const batchId = crypto.randomUUID();
     const reason = q.reason?.trim() || null;
-    for (const row of await tx
-      .select({ id: envAccounts.id })
-      .from(envAccounts)
-      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt))))
-      await softDelete(tx, ctx, envAccounts, row.id, { reason, batchId });
-    for (const row of await tx
-      .select({ id: environments.id })
-      .from(environments)
-      .where(and(eq(environments.projectId, projectId), isNull(environments.deletedAt))))
-      await softDelete(tx, ctx, environments, row.id, { reason, batchId });
-    for (const row of await tx
-      .select({ id: repoTargets.id })
-      .from(repoTargets)
-      .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt))))
-      await softDelete(tx, ctx, repoTargets, row.id, { reason, batchId });
-    for (const row of await tx
-      .select({ id: workflowTemplates.id })
-      .from(workflowTemplates)
-      .where(and(eq(workflowTemplates.projectId, projectId), isNull(workflowTemplates.deletedAt))))
-      await softDelete(tx, ctx, workflowTemplates, row.id, { reason, batchId });
-    for (const row of await tx
-      .select({ id: triggers.id })
-      .from(triggers)
-      .where(and(eq(triggers.projectId, projectId), isNull(triggers.deletedAt))))
-      await softDelete(tx, ctx, triggers, row.id, { reason, batchId });
-    for (const row of await tx
-      .select({ id: skills.id })
-      .from(skills)
-      .where(and(eq(skills.projectId, projectId), isNull(skills.deletedAt))))
-      await softDelete(tx, ctx, skills, row.id, { reason, batchId });
+    for (const table of PROJECT_CHILD_TABLES) {
+      const cols = getTableColumns(table) as unknown as Record<'projectId', PgColumn>;
+      for (const row of await tx
+        .select({ id: table.id })
+        .from(table as PgTable)
+        .where(and(eq(cols.projectId, projectId), isNull(table.deletedAt))))
+        await softDelete(tx, ctx, table, row.id as string, { reason, batchId });
+    }
     await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
     return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
   });

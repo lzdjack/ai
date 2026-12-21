@@ -1602,3 +1602,30 @@ button.ob-env:not(.is-add) {
   gap: 2px;
   line-height: 1.55;
 }
+
+/* 探测结果（定稿 PC-真实走查修复 第 7 张）：每项一行，左边绿勾，项名定宽 */
+.ob-probe-row {
+  padding: 8px 0;
+  align-items: center;
+}
+.ob-probe-row + .ob-probe-row {
+  border-top: 1px solid var(--hair);
+}
+.ob-probe-mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill);
+  color: #fff;
+}
+.ob-probe-mark.is-ok {
+  background: var(--btn-ok-bg);
+}
+.ob-probe-name {
+  flex: none;
+  width: 96px;
+}
