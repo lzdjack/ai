@@ -200,7 +200,9 @@ export function TicketRail({
                   </div>
                 ) : null}
                 <div className="wb-kv">
-                  <span className="t2">{t('wb.rail.release')}</span>
+                  <span className="t2">
+                    {t(rail.progress.trunk ? 'rel.step.merge_main' : 'wb.rail.release')}
+                  </span>
                   {rail.progress.releaseLocked ? (
                     <span className="row g4 f12 w6" style={{ color: 'var(--ink-orange)' }}>
                       <LockIcon width={12} height={12} />

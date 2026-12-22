@@ -261,6 +261,8 @@ export interface TicketDetailVM {
     env: { test: string; testNote?: string; prod: string; tester: string };
     progress: {
       codeReviewWaiting: boolean;
+      /** the flow ends at the merge into main: the release line is about that merge */
+      trunk?: boolean;
       /** when not waiting: e.g. 已通过 */
       codeReview?: string;
       release: string;

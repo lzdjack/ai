@@ -6,6 +6,7 @@ import {
   AI_PROACTIVE_CHECKS,
   AI_PROACTIVE_STALE_HOURS,
   grants,
+  releaseSteps,
   FindTickets,
   ListReleases,
   TicketStats,
@@ -320,7 +321,7 @@ const readTicket = lookup<typeof ReadTicket>({
 const listReleases = query<typeof ListReleases>({
   name: 'list_releases',
   description:
-    'Lists the releases this person can see (a ticket round going to the test or production environment) and where each stands.',
+    'Lists the releases this person can see (a ticket round going to the test or production environment, or only merged into main when its workflow ends there) and where each stands.',
   parameters: ListReleases,
   async data(c, a, { tx, within }) {
     const only = a.ticket ? ((await ticketsNamed(tx, [a.ticket])).found[0]?.id ?? null) : undefined;
@@ -345,7 +346,8 @@ const listReleases = query<typeof ListReleases>({
         bundle: r.bundle_no,
         group: r.group,
         state: r.state,
-        steps_done: `${r.steps_done}/5`,
+        merges_to_main_only: !r.stages.test && !r.stages.production,
+        steps_done: `${r.steps_done}/${releaseSteps(r.stage, r.stages).length}`,
         mine: r.mine,
         fixer: r.assignee_id ? (list.people[r.assignee_id] ?? null) : null,
         at: r.at,

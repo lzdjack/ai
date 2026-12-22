@@ -25896,6 +25896,7 @@
           "ticket_title",
           "round_no",
           "stage",
+          "stages",
           "environment_name",
           "repo",
           "version",
@@ -25931,6 +25932,9 @@
           },
           "stage": {
             "$ref": "#/components/schemas/ReleaseStage"
+          },
+          "stages": {
+            "$ref": "#/components/schemas/DeliveryStages"
           },
           "environment_name": {
             "type": "string",

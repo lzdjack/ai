@@ -1,5 +1,5 @@
 // 一张单要走哪几段交付（测试、正式）：还没开始交付时读这一轮的流程版本，开始以后读编译好的计划。
-// 交付视图和任务结果卡用同一份，免得两处显示的步骤不一样（06 §17.1 第 5 条）。
+// 交付视图、任务结果卡、工单右栏和发布列表用同一份，免得两处显示的步骤不一样（06 §17.1 第 5 条）。
 import {
   deliveryStepKey,
   isProdRelease,
@@ -30,8 +30,16 @@ export async function roundStages(
     .select({ version: rounds.workflowTemplateVersionId })
     .from(rounds)
     .where(and(eq(rounds.ticketId, ticketId), eq(rounds.roundNo, roundNo)));
-  if (!round?.version) return { test: false, production: false };
-  const chain = workflowChain(await graphOfVersion(tx, round.version)) ?? [];
+  return versionStages(tx, round?.version ?? null);
+}
+
+/** The stages a workflow version delivers through. */
+export async function versionStages(
+  tx: Tx | Orm,
+  versionId: string | null,
+): Promise<DeliveryStages> {
+  if (!versionId) return { test: false, production: false };
+  const chain = workflowChain(await graphOfVersion(tx, versionId)) ?? [];
   return { test: chain.some(isTestRelease), production: chain.some(isProdRelease) };
 }
 

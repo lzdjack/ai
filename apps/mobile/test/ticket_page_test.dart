@@ -519,6 +519,7 @@ Map<String, Object?> _releaseRow(String ticket, String title, String state, Stri
   'ticket_title': title,
   'round_no': 1,
   'stage': 'test',
+  'stages': {'test': true, 'production': true},
   'environment_name': '测试环境',
   'repo': 'demo-web',
   'version': 'v1.4.3-rc.2',
