@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  REMOVE,
   WORK,
   sh,
   type Mount,
@@ -91,10 +92,10 @@ export async function prepareDeps(opts: {
     labels: opts.labels,
   });
   if (!result.ok) {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, REMOVE);
     return { key, dir, cached: false, result };
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, REMOVE);
   fs.renameSync(tmp, dir);
   fs.writeFileSync(path.join(dir, '.ready'), new Date().toISOString());
   return { key, dir, cached: false, result };

@@ -59,7 +59,9 @@ function env(o: GitOptions): NodeJS.ProcessEnv {
 
 /** Runs git in `cwd`; credentials only for commands that talk to the remote. */
 export async function git(cwd: string, args: string[], o: GitOptions = {}): Promise<string> {
-  const r = await exec('git', ['-c', 'credential.helper=', ...args], {
+  // node_modules paths outgrow what Windows takes by default
+  const long = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  const r = await exec('git', ['-c', 'credential.helper=', ...long, ...args], {
     cwd,
     env: env(o),
     signal: o.signal,

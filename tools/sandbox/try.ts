@@ -1,6 +1,6 @@
 // pnpm sandbox:try [--cold] [--keep] [--process]：沙箱演练（E0-5 验收，docs/06 §5.3）。
 //   --process：不用 Docker，按本机执行器的进程沙箱跑（M3i，macOS 上带 sandbox-exec；
-//   等同 CC_EXECUTOR_ISOLATION=process，CC_EXECUTOR_SEATBELT 等照执行器的配置）
+//   等同 CC_EXECUTOR_ISOLATION=process，CC_EXECUTOR_OS_SANDBOX 等照执行器的配置）
 //   1. 宿主机用 Bot 令牌从模拟 GitLab 克隆 demo 两仓（令牌只在宿主机，不进沙箱）
 //   2. 阶段 1 联网准备依赖缓存（按 lockfile 哈希，已有就跳过；--cold 先删掉重来）
 //   3. 阶段 2 在断网的沙箱里离线安装、构建 demo-web
