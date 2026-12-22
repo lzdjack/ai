@@ -2397,6 +2397,12 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
       ['demo/demo-app', 'main', 'merged'],
     ]);
     expect(v.release_tasks).toEqual([]);
+    // the list tells when the last repo was merged, not the first
+    const { rows: ended } = await su.query<{ at: Date }>(
+      'select max(finished_at) as at from node_runs where flow_instance_id = $1',
+      [flowId],
+    );
+    expect((await releaseList(id))[0]!.at).toBe(ended[0]!.at.toISOString());
     const done = await call('POST', `${ws()}/tickets/${id}/complete`, {});
     expect(done.status).toBe(200);
 

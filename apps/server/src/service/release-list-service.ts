@@ -408,14 +408,14 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
       else if (s.state === 'release_ready' && releaser)
         waiting = await theirs(releaser, t, 'core:releases:run');
       const mine = assigned || waiting || task?.rt.triggeredBy === userId || testerId === userId;
-      const moved = DELIVERY_STEPS[stage]
+      const steps = DELIVERY_STEPS[stage]
         .flat()
         .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
-        .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
-        .flatMap((k) => {
-          const r = latest.get(k);
-          return [r?.startedAt, r?.finishedAt];
-        })
+        .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : []);
+      // a bundle runs a step once per repo: the last one tells when the row moved
+      const moved = runs
+        .filter((r) => r.flowInstanceId === f.id && steps.includes(deliveryStepKey(r.nodeKey)))
+        .flatMap((r) => [r.startedAt, r.finishedAt])
         .filter((x): x is Date => !!x)
         .map((x) => x.getTime());
       const started = task?.rt.createdAt ?? f.createdAt;
