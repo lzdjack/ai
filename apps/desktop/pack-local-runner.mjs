@@ -7,7 +7,8 @@
 // The tools are downloaded once from where they are published and checked against the SHA-256 the
 // publisher gives, then kept in <data dir>/desktop-tools/: Node.js from nodejs.org, pnpm from the npm
 // registry (its wrapper and the native program for the system, @pnpm/exe.<system>), ripgrep from its
-// GitHub releases, Git from GitHub Desktop's portable builds (dugite-native).
+// GitHub releases, Git from GitHub Desktop's portable builds (dugite-native); on Windows Git for
+// Windows' own MinGit with BusyBox, whose sh runs the steps' scripts in an AppContainer (06 §5.3).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -18,6 +19,12 @@ export const PNPM_VERSION = '12.23.0';
 export const RG_VERSION = '16.0.0';
 export const GIT_VERSION = '2.56.1';
 const GIT_BUILD = '238326e';
+/** Git for Windows' build of the same version, and the SHA-256 its release gives */
+const MINGIT = {
+  tag: 'v2.56.1.windows.2',
+  file: 'MinGit-2.56.1.2-busybox-64-bit.zip',
+  sha256: '5384d777e7254568dc79a137e7d04e2b6070076af399d574bff06c3f3ffa53f0',
+};
 
 /**
  * What of the dependencies nothing runs (06 §5.3a): type declarations, source maps and notes, the
@@ -75,7 +82,7 @@ function toolsFor(platform, arch) {
     'darwin-x64': 'macOS-x64',
     'linux-x64': 'ubuntu-x64',
     'linux-arm64': 'ubuntu-arm64',
-    'win32-x64': 'windows-x64',
+    'win32-x64': 'MinGit',
   }[key];
   if (!node || !rg || !git) throw new Error(`no tools for ${key}`);
   const exe = key;
@@ -105,15 +112,22 @@ function toolsFor(platform, arch) {
           (await text(gh('BurntSushi/ripgrep', RG_VERSION, `${rgFile}.sha256`))).split(/\s/)[0],
         strip: 1,
       },
-      {
-        dir: 'git',
-        url: gh('desktop/dugite-native', `v${GIT_VERSION}`, gitFile),
-        sha256: async () =>
-          (await text(gh('desktop/dugite-native', `v${GIT_VERSION}`, `${gitFile}.sha256`))).split(
-            /\s/,
-          )[0],
-        strip: 0,
-      },
+      win
+        ? {
+            dir: 'git',
+            url: gh('git-for-windows/git', MINGIT.tag, MINGIT.file),
+            sha256: async () => MINGIT.sha256,
+            strip: 0,
+          }
+        : {
+            dir: 'git',
+            url: gh('desktop/dugite-native', `v${GIT_VERSION}`, gitFile),
+            sha256: async () =>
+              (
+                await text(gh('desktop/dugite-native', `v${GIT_VERSION}`, `${gitFile}.sha256`))
+              ).split(/\s/)[0],
+            strip: 0,
+          },
       // pnpm's wrapper (dist/ carries node-gyp for the program), then its native program over the
       // placeholder, as pnpm's own install script does
       npm('pnpm', 'pnpm'),
