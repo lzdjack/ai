@@ -69,7 +69,7 @@ def pc():
   </div>
   <span class="f12 t3" style="margin-top:4px;line-height:1.6">列出这个项目登记的全部环境，默认选第一个测试环境；一个都没登记时就是「不选 · 纯代码问题」。</span></div>'''
     s2 = f'''<div class="col g8"><div class="row"><span class="f12 w6 t2 grow">截图和录屏 <span class="t3" style="font-weight:400">3 / 6</span></span><span class="cc-btn cc-btn-xs cc-btn-glass">{I("plus",12,2.4)}添加截图 / 录屏</span></div>
-  {at("image","export-filename-bug.png","428 KB · 工单里能看到")}
+  {at("image","export-filename-bug.png","428 KB · Bot 能看到")}
   {at("video","批量导出操作过程.mov","", "up")}
   {at("image","下载目录.jpg","没传上去：网断了", "bad")}
   <span class="f12 t3" style="line-height:1.6">最多 6 个。图片 JPEG、PNG，每张不超过 10 MB；录屏 MP4、MOV、WebM，每个不超过 100 MB。也可以直接粘贴截图或拖进来。</span>
@@ -129,6 +129,7 @@ def m_new():
   {lab("复现步骤与期望结果")}<div class="cc-m-input" style="height:96px;padding:10px 12px;font-size:14px;line-height:1.55;color:var(--text-2)">用满 100 减 20 的券，小计正好 100 元时没减；期望减 20。</div>
   {lab("截图和录屏", '<span class="f12 t3" style="font-weight:400">可以不加 · 3 / 6</span>')}
   <div class="row g8" style="flex-wrap:wrap">{thumb()}{thumb(True)}{thumb(state="bad")}</div>
+  <div class="f12 t3" style="margin:6px 4px 0">图片 Bot 能看到，录屏在工单里能看到</div>
   <div class="row g8" style="margin-top:8px">{add("camera","拍照")}{add("image","截图")}{add("video","录屏")}</div>
   <div class="f12" style="margin:10px 4px 0;color:var(--ink-red);line-height:1.55">有 1 个附件没传上去，点它重试，或去掉它再创建</div>
   <div class="f12 t3" style="margin:8px 4px 0;line-height:1.55">正文和附件至少填一样。创建后按项目流程和优先级排队，团队同事开着时先分诊。</div>

@@ -31,6 +31,7 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { Pick, type PlatformCalls } from './settings-parts.tsx';
+import { useAiVision } from './settings-ai-vision.tsx';
 
 const ALL = '*';
 
@@ -60,6 +61,7 @@ export function EngineRouteCards(p: {
   ai: AiSettingsView;
   platform: PlatformCalls;
   onError: (e: string | null) => void;
+  onAi: (v: AiSettingsView) => void;
 }) {
   const t = useT();
   const [list, setList] = useState<EngineRouteList | null>(null);
@@ -219,6 +221,7 @@ export function EngineRouteCards(p: {
           platform={platform}
           route={editing === 'new' ? null : editing}
           days={days}
+          onAi={p.onAi}
           onClose={() => setEditing(null)}
           onDone={(v) => {
             setList(v);
@@ -236,6 +239,7 @@ function RouteDialog(p: {
   platform: PlatformCalls;
   route: EngineRouteView | null;
   days: number;
+  onAi: (v: AiSettingsView) => void;
   onClose: () => void;
   onDone: (v: EngineRouteList) => void;
 }) {
@@ -253,6 +257,7 @@ function RouteDialog(p: {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { platform } = p;
+  const vision = useAiVision({ ai: p.ai, platform, model: model.trim(), onAi: p.onAi });
 
   useEffect(() => {
     void Promise.all([platform.projects(), platform.repos()]).then(([ps, rs]) => {
@@ -448,6 +453,8 @@ function RouteDialog(p: {
           </label>,
           t('rt.f.model.hint'),
         )}
+        {model.trim() ? field(t('ai.see'), vision.row) : null}
+        {vision.note}
         {field(t('rt.f.think'), seg(ENGINE_THINKING, thinking, setThinking, 'rt.think'))}
         {model.trim() ? (
           <div className="rt-score">

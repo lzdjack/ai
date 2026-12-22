@@ -4,9 +4,11 @@
 //   the server's own upstream, or the one a workspace's sealed gateway named for this round.
 // - Streams responses through unchanged while reading token usage; caps requests per round.
 // Where it listens is the caller's choice (a loopback port, control.ts).
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { Readable } from 'node:stream';
-import { LLM_ENDPOINTS, type LlmApi } from '@cloudcraft/llm-gateway';
+import { chatText, LLM_ENDPOINTS, type LlmApi } from '@cloudcraft/llm-gateway';
+import { digitsPng } from './digits-png.ts';
 
 export type { LlmApi };
 
@@ -320,13 +322,66 @@ const PING_BODY: Record<LlmApi, (model: string) => unknown> = {
   }),
 };
 
-/** One short request, to see whether address, credential and model work together. */
+const LOOK = 'What number is written in this picture? Reply with the digits only.';
+const LOOK_BODY: Record<LlmApi, (model: string, png: string) => unknown> = {
+  'openai-completions': (model, png) => ({
+    model,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: LOOK },
+          { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } },
+        ],
+      },
+    ],
+  }),
+  'openai-responses': (model, png) => ({
+    model,
+    input: [
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: LOOK },
+          { type: 'input_image', image_url: `data:image/png;base64,${png}`, detail: 'auto' },
+        ],
+      },
+    ],
+  }),
+  'anthropic-messages': (model, png) => ({
+    model,
+    max_tokens: 1024,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+          { type: 'text', text: LOOK },
+        ],
+      },
+    ],
+  }),
+};
+
+export interface TryResult {
+  ok: boolean;
+  ms: number;
+  error: string | null;
+  /** asked to look at a picture and got it wrong (error `wrong_digits`): what the model said */
+  said?: string;
+}
+
+/**
+ * One short request, to see whether address, credential and model work together; with `look`, whether the
+ * model reads a picture too: it must give back the random digits drawn in it.
+ */
 export async function tryUpstream(
   u: LlmUpstream,
-  timeoutMs = 30_000,
-): Promise<{ ok: boolean; ms: number; error: string | null }> {
+  o: { timeoutMs?: number; look?: boolean } = {},
+): Promise<TryResult> {
   const started = Date.now();
   const done = (ok: boolean, error: string | null) => ({ ok, ms: Date.now() - started, error });
+  const digits = o.look ? String(crypto.randomInt(1000, 10_000)) : null;
   try {
     const r = await fetch(`${baseOf(u)}${ENDPOINT[u.api]}`, {
       method: 'POST',
@@ -335,11 +390,21 @@ export async function tryUpstream(
         ...(u.api === 'anthropic-messages' ? { 'anthropic-version': '2023-06-01' } : {}),
         ...authOf(u),
       },
-      body: JSON.stringify(PING_BODY[u.api](u.model)),
-      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(
+        digits
+          ? LOOK_BODY[u.api](u.model, digitsPng(digits).toString('base64'))
+          : PING_BODY[u.api](u.model),
+      ),
+      signal: AbortSignal.timeout(o.timeoutMs ?? 30_000),
     });
     const text = await r.text();
-    if (r.ok) return done(true, null);
+    if (r.ok && !digits) return done(true, null);
+    if (r.ok && digits) {
+      const said = chatText(u.api, JSON.parse(text)).trim();
+      // some write the digits apart, or say more than the number
+      if (said.replace(/[\s,]/g, '').match(/\d+/g)?.includes(digits)) return done(true, null);
+      return { ...done(false, 'wrong_digits'), said: said.slice(0, 80) };
+    }
     // some systems echo the credential back in their error
     return done(false, `${r.status} ${text.replaceAll(u.apiKey, '••••').slice(0, 300)}`);
   } catch (e) {

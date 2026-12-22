@@ -237,6 +237,8 @@ const pick = <K extends keyof ToolCards>(c: ToolCards | undefined, keys: K[]) =>
   >;
 
 export interface ToolCards {
+  /** 看的是哪一个（附件名） */
+  about?: string;
   layout_draft?: LayoutDraftCard;
   suggestion?: AiSuggestion;
   explanation?: AiExplanation;
@@ -418,7 +420,11 @@ export async function transcript(
         ...base,
         kind: 'tool',
         text: stale ? label('ly.draft_stale') : '',
-        tool: { name: tr.toolName ?? '', failed: stale || tr.isError === true },
+        tool: {
+          name: tr.toolName ?? '',
+          failed: stale || tr.isError === true,
+          ...(tr.details?.about ? { about: tr.details.about } : {}),
+        },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
         ...pick(tr.details, [

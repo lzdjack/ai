@@ -10,6 +10,8 @@ import {
   evidenceFileName,
   STEP_LOG_NAME,
   type StepLog,
+  type TicketAttachment,
+  type TicketFile,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
@@ -56,6 +58,46 @@ export const logText = (log: StepLog) =>
     })
     .join('\n');
 
+/** One name each, in order: a second 截图.png is 截图.png (2), so a name says which one is meant. */
+function named<T extends { name: string }>(files: T[]): T[] {
+  const used = new Map<string, number>();
+  return files.map((f) => {
+    const n = (used.get(f.name) ?? 0) + 1;
+    used.set(f.name, n);
+    return n === 1 ? f : { ...f, name: `${f.name} (${n})` };
+  });
+}
+
+/** The names of the files a ticket was made with, as the model reads them; '' without any. */
+export const filesText = (files: TicketFile[]) =>
+  files.length
+    ? `${tr('ticket.files')}\n${named(files)
+        .map((f) => `- ${f.name}`)
+        .join('\n')}`
+    : '';
+
+/**
+ * Every file people gave with a ticket: those it was made with, then the pictures of its send-backs. The
+ * names are the ones the model was told (`filesText`, a round's review), so it can ask for one by name.
+ */
+export async function ticketFiles(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+): Promise<{ id: string; name: string; sent_back: number | null }[]> {
+  const back = await tx
+    .select({ files: reviews.attachments, no: rounds.roundNo })
+    .from(reviews)
+    .innerJoin(rounds, eq(rounds.id, reviews.roundId))
+    .where(and(eq(rounds.ticketId, t.id), isNull(rounds.deletedAt)))
+    .orderBy(asc(rounds.roundNo), asc(reviews.createdAt));
+  return named([
+    ...t.attachments.map(({ id, name }) => ({ id, name, sent_back: null })),
+    ...back.flatMap((r) =>
+      (r.files as TicketAttachment[]).map(({ id, name }) => ({ id, name, sent_back: r.no })),
+    ),
+  ]);
+}
+
 /** A ticket as the model reads it: its report, deliveries, reviews, changes and logs. */
 export async function ticketMaterial(
   tx: Tx,
@@ -78,8 +120,11 @@ export async function ticketMaterial(
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
   add(
     'ticket',
-    `${t.title}\n\n${t.body}${steps ? `\n\n${tr('ticket.repro_steps')}\n${steps}` : ''}`,
+    [t.title, t.body, steps && `${tr('ticket.repro_steps')}\n${steps}`, filesText(t.attachments)]
+      .filter(Boolean)
+      .join('\n\n'),
   );
+  const given = await ticketFiles(tx, t);
 
   const rs = await tx
     .select()
@@ -109,10 +154,11 @@ export async function ticketMaterial(
           : head,
     );
     const rv = rvs.find((x) => x.roundId === r.id);
+    const shown = given.filter((f) => f.sent_back === r.roundNo).map((f) => f.name);
     if (rv)
       add(
         `review:${r.roundNo}`,
-        `${rv.result}${rv.rejectCategory ? ` · ${rv.rejectCategory}` : ''}\n${rv.comment ?? ''}`,
+        `${rv.result}${rv.rejectCategory ? ` · ${rv.rejectCategory}` : ''}\n${rv.comment ?? ''}${shown.length ? `\npictures: ${shown.join(', ')}` : ''}`,
       );
     if (i >= DEEP_ROUNDS || !r.flowInstanceId) continue;
 

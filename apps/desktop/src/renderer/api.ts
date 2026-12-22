@@ -112,6 +112,7 @@ import type {
   AiBlockedList,
   AiGuardView,
   AiTryResult,
+  AiVisionResult,
   EngineRouteList,
   EngineScoreCompare,
   MyCapabilities,
@@ -671,6 +672,7 @@ export function platformCalls(ws: string): PlatformCalls {
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
     setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
+    setAiVision: (body) => call<AiVisionResult>('PUT', `${w}/ai-settings/vision`, body),
     engineRoutes: () => call<EngineRouteList>('GET', `${w}/engine-routes`),
     engineScore: (q) =>
       call<EngineScoreCompare>('GET', `${w}/engine-routes/score?${new URLSearchParams(q)}`),

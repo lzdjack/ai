@@ -11,6 +11,8 @@ export interface ModelProxyInfo {
   /** the model this server was set up with; null: none */
   api: string | null;
   model: string | null;
+  /** which address that model is at, without telling it: changes when the address does */
+  address: string | null;
   /** loopback port of model traffic (/llm…) */
   port: number;
   key: { public_key: string; fingerprint: string };
@@ -24,8 +26,15 @@ export interface ModelGateway {
 
 export interface ModelProxy {
   info(): Promise<ModelProxyInfo>;
-  /** the server default when no gateway is given */
-  try(gateway?: ModelGateway): Promise<{ ok: boolean; ms: number; error: string | null }>;
+  /**
+   * the server default when no gateway is given; model: another one of it. look: whether the model reads
+   * a picture (error `wrong_digits` and what it said when it does not)
+   */
+  try(o: {
+    gateway?: ModelGateway;
+    model?: string;
+    look?: boolean;
+  }): Promise<{ ok: boolean; ms: number; error: string | null; said?: string }>;
   /**
    * registers a round token; rejects when no model is set up (409), the seal cannot be opened (409) or
    * the holder was taken over (410)
@@ -84,7 +93,7 @@ export function modelProxy(socketPath: string): ModelProxy {
     });
   return {
     info: () => call('GET', '/info'),
-    try: (gateway) => call('POST', '/try', gateway ? { gateway } : {}, 35_000),
+    try: (o) => call('POST', '/try', o, 35_000),
     openRound: (token, o) => call('POST', '/rounds/open', { token, ...o }),
     closeRound: (token) => call('POST', '/rounds/close', { token }),
   };

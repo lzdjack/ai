@@ -714,7 +714,9 @@ String? decidedNote(AiApprovalOutcome out, L l) {
 }
 
 /// 「做了一步」的说法（PC ai-cards.tsx aic.tool.*）
-String aicToolLabel(L l, String name) => switch (name) {
+String aicToolLabel(L l, String name, {String? about}) => switch (name) {
+  _ when about != null => l.aicToolSaw(about),
+  'view_attachment' => l.aicToolViewAttachment,
   'find_tickets' => l.aicToolFindTickets,
   'read_ticket' => l.aicToolReadTicket,
   'list_releases' => l.aicToolListReleases,
@@ -918,7 +920,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              '${aicToolLabel(l, x.tool?.name ?? '')}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
+              '${aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about)}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
               style: small,
             ),
           ),

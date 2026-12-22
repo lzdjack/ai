@@ -191,6 +191,7 @@ if (role === 'ai-worker' || role === 'all') {
     vault,
     plugins: pluginSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+    proxy,
     attention: routineSettings(c).attention,
     handIn: computer.handIn,
   };

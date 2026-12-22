@@ -11,8 +11,11 @@ import {
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { environments, projects, repoTargets, repos } from '../db/schema/index.ts';
+import { infoOf, mainModel, visionModels } from './ai-settings-service.ts';
+import { routeStepConfig } from './engine-route-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
+import type { ModelProxy, ModelProxyInfo } from './model-proxy.ts';
 import { effective } from './source-service.ts';
 import { currentGraph } from './workflow-service.ts';
 
@@ -24,8 +27,13 @@ import { currentGraph } from './workflow-service.ts';
  *   environment (VERIFY_NEEDS_ENVIRONMENT) or the current workflow has a test release stage
  * - release_runner: required when the workflow has main merge or any release stage; checks whether
  *   a non-revoked `--role release` executor has been enrolled in the workspace
+ * sees_pictures is no need of the project's: what the new-ticket form tells about attachments
  */
-export async function projectReadiness(tx: Tx, projectId: string): Promise<ProjectReadiness> {
+async function projectReadiness(
+  tx: Tx,
+  projectId: string,
+  info: ModelProxyInfo | null,
+): Promise<ProjectReadiness> {
   const [proj] = await tx
     .select({ id: projects.id })
     .from(projects)
@@ -113,14 +121,23 @@ export async function projectReadiness(tx: Tx, projectId: string): Promise<Proje
     },
   ];
   const ready = items.every((i) => !i.required || i.ok);
-  return { ready, items };
+  const route = await routeStepConfig(tx, {
+    projectId,
+    repoIds: rwRows.map((r) => r.t.repoId),
+    roundNo: 1,
+  });
+  const model = (route.model as string | undefined) ?? (await mainModel(tx, info));
+  const sees_pictures = !!model && (await visionModels(tx, info)).includes(model);
+  return { ready, items, sees_pictures };
 }
 
-export function getProjectReadiness(
+export async function getProjectReadiness(
   db: Db,
+  proxy: ModelProxy | undefined,
   userId: string,
   ws: string,
   projectId: string,
 ): Promise<ProjectReadiness> {
-  return inWorkspace(db, userId, ws, (tx) => projectReadiness(tx, projectId));
+  const info = await infoOf(proxy);
+  return inWorkspace(db, userId, ws, (tx) => projectReadiness(tx, projectId, info));
 }

@@ -583,6 +583,7 @@ void main() {
           200,
           {
             'ready': ok,
+            'sees_pictures': false,
             'items': [
               {'key': 'code', 'ok': ok, 'required': true, 'hint_code': 'project.readiness.code.ok'},
             ],

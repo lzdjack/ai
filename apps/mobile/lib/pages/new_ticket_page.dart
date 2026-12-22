@@ -38,6 +38,9 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   /// each project's environments, in its own order
   Map<String, List<EnvironmentRow>> _envs = const {};
 
+  /// projects whose Bot runs on a model that may see pictures
+  Set<String> _seeing = const {};
+
   /// where Bot reproduces the problem; not chosen: the project's first test environment
   ({EnvironmentRow? env})? _envChoice;
 
@@ -89,11 +92,13 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       );
       if (!mounted) return;
       final ready = <String>{};
+      final seeing = <String>{};
       final envs = <String, List<EnvironmentRow>>{};
       for (final (i, p) in res.items.indexed) {
         final readiness = facts[i][0] as ProjectReadiness;
         final env = facts[i][1] as EnvironmentList;
         if (readiness.items.any((x) => x.key == ProjectReadinessItemKey.code && x.ok)) ready.add(p.id);
+        if (readiness.seesPictures) seeing.add(p.id);
         envs[p.id] = env.items;
       }
       final first = res.items.where((p) => ready.contains(p.id)).firstOrNull;
@@ -101,6 +106,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
         _projects = res.items;
         _ready = ready;
         _envs = envs;
+        _seeing = seeing;
         _projectId = first?.id;
         _loadingProjects = false;
       });
@@ -396,7 +402,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                 ),
                 const SizedBox(height: 16),
                 _FieldLabel(l.wbNewFiles, note: l.mNewFilesNote(attachmentsPerMessage, files.items.length)),
-                NewFilesField(projectId: _projectId, busy: _submitting),
+                NewFilesField(projectId: _projectId, seen: _seeing.contains(_projectId), busy: _submitting),
                 const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),

@@ -67,6 +67,7 @@ import {
   AiSettledRow,
   cardSub,
   decidedNote,
+  toolLabel,
   tOr,
   AI_TIER_ICON,
 } from './ai-cards.tsx';
@@ -376,7 +377,7 @@ function ToolLine({ item }: { item: AiItem }) {
   return (
     <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : ''}`}>
       {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
-      {tOr(t, `aic.tool.${name}`, 'aic.tool.other')}
+      {toolLabel(t, item.tool)}
       {failed ? ` · ${t('aic.tool.failed')}` : null}
     </div>
   );

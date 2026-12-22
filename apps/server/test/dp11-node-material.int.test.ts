@@ -235,7 +235,15 @@ afterAll(async () => {
 
 describe('DP11c 工作流材料落为 material 项且不进工单对话（06 §17.1 第 8 条）', () => {
   it('工作流 AI 节点开工后会话里有一条 material 项、没有 user 项，模型能读到材料，工单对话不显示', async () => {
+    const shot = await server.inject({
+      method: 'POST',
+      url: `${ws()}/projects/${A.projectId}/attachments?name=${encodeURIComponent('第二页.png')}`,
+      payload: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+      headers: { authorization: ownerAuth, 'content-type': 'image/png' },
+    });
+    expect(shot.statusCode).toBe(200);
     const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      attachment_ids: [(shot.json() as { id: string }).id],
       title: '列表分页点下一页没反应',
       body: '点击第 2 页接口没有重新发请求',
     });
@@ -290,6 +298,11 @@ describe('DP11c 工作流材料落为 material 项且不进工单对话（06 §1
     expect(materials[0]!.text).toContain("This task does round 1 of this ticket's workflow.");
     expect(users).toEqual([]);
     expect(sessionDetail!.queued).toEqual([]);
+
+    // 附件名在任务单里：写验收检查的和改代码的都看得到，都被告知先看图再动手
+    const briefs = requests.flatMap((r) => r.filter((x) => x.includes('<task_brief>')));
+    expect(briefs.length).toBeGreaterThanOrEqual(2);
+    for (const b of briefs) expect(b).toContain('- 第二页.png');
 
     // 2. 任务单和材料在同一个回合：第一次请求模型就两样都看到，顺序是任务单在前，不另起一个回合
     const mine = requests.filter((r) => r.some((x) => x.includes('does the AI step of round 1')));

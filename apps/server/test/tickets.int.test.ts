@@ -171,6 +171,7 @@ const proxy: ModelProxy = {
   info: async () => ({
     api: 'openai-completions',
     model: 'server-model',
+    address: 'server-address',
     port: (model.address() as { port: number }).port,
     key: { public_key: '', fingerprint: '' },
   }),
@@ -1275,8 +1276,16 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     await su.query(`update projects set risk_rules = '{"l0_max_lines": 5}' where id = $1`, [
       A.projectId,
     ]);
+    const shown = await server.inject({
+      method: 'POST',
+      url: `${ws()}/tickets/${id}/attachments?name=${encodeURIComponent('还是没反应.png')}`,
+      payload: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'image/png' },
+    });
+    expect(shown.statusCode).toBe(200);
     const rejected = await review({
       ...base,
+      attachment_ids: [(shown.json() as { id: string }).id],
       decision: 'reject',
       comment: '管理员账号点了还是没反应',
       reject_category: 'still_broken',
@@ -1444,6 +1453,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       comment: '管理员账号点了还是没反应',
       category: 'still_broken',
       location: { repo: 'demo-web', path: 'src/export.ts', line: 12 },
+      // opened with view_attachment (06 §17.1 item 17)
+      pictures: ['还是没反应.png'],
     });
     d = await waitStatus(id, 'in_review');
     // the replay is told where round 1 ended, for the "against the last round" snapshot

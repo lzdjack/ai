@@ -187,7 +187,7 @@ export function buildApp(o: {
       { file: o.mobileHostFile },
       'phone host page not built; run pnpm --filter @cloudcraft/workbench-ui build',
     );
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
+  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);

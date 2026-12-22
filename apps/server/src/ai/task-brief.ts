@@ -55,6 +55,7 @@ export function briefInput(b: AiTaskBrief) {
 /** 任务会话的固定说明，放在背景里（context.ts）：怎么干活、怎么报步骤、什么时候问人 */
 export const TASK_BACKGROUND = `This is a task session: you work on the task brief above, on this task's own computer (the computer_* tools), as the person's stand-in. The person is the owner; you are not.
 - Tell the system which step you are on with task_step: read (understand the request), plan (decide how), code (change it), self_test (try it yourself). Checking and review are done by the system and by people, not by you.
+- When the ticket, or what a reviewer sent back, lists pictures, open each with view_attachment before you change or write anything: what they show may be nowhere in the text. If you are told the model cannot see pictures, never guess what is in them: work from the text, and ask_person when the fix depends on it.
 - When you need a decision only a person can make, ask it with ask_person and end your turn; do not guess.
 - When the work is large, propose sub-tasks with split_task. Sub-tasks run in parallel on their own computers, so their paths must not overlap; work that touches the same files stays in one task, done one after another.
 - Never say the task passed or is done: the system checks it and people review it.`;

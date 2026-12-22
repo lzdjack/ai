@@ -1874,6 +1874,50 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-settings/vision": {
+      "put": {
+        "operationId": "putWorkspacesAiSettingsVision",
+        "tags": [
+          "ai-settings"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAiVisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/acceptance-checks/{id}/confirm": {
       "post": {
         "operationId": "postWorkspacesAiAcceptanceChecksByIdConfirm",
@@ -17051,6 +17095,9 @@
               },
               "failed": {
                 "type": "boolean"
+              },
+              "about": {
+                "type": "string"
               }
             }
           },
@@ -25565,7 +25612,8 @@
         "type": "object",
         "required": [
           "ready",
-          "items"
+          "items",
+          "sees_pictures"
         ],
         "properties": {
           "ready": {
@@ -25576,6 +25624,9 @@
             "items": {
               "$ref": "#/components/schemas/ProjectReadinessItem"
             }
+          },
+          "sees_pictures": {
+            "type": "boolean"
           }
         }
       },
@@ -28798,6 +28849,24 @@
             "type": "integer"
           }
         }
+      },
+      "SetAiVisionRequest": {
+        "type": "object",
+        "required": [
+          "model",
+          "on"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "SetCodeSourceRequest": {
         "oneOf": [

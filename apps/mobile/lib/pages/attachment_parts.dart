@@ -181,8 +181,11 @@ Future<void> pickAttachment(BuildContext context, WidgetRef ref, ({String id, St
 
 /// 截图和录屏 of a ticket about to be made: what is picked, small, and 拍照 / 截图 / 录屏 to add one.
 class NewFilesField extends ConsumerWidget {
-  const NewFilesField({super.key, required this.projectId, required this.busy});
+  const NewFilesField({super.key, required this.projectId, required this.seen, required this.busy});
   final String? projectId;
+
+  /// the project's Bot runs on a model that may see pictures
+  final bool seen;
 
   /// the ticket is being created: nothing changes meanwhile
   final bool busy;
@@ -250,6 +253,11 @@ class NewFilesField extends ConsumerWidget {
                   ),
                 ),
             ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            seen ? l.mNewFilesSeen : l.mNewFilesKept,
+            style: TextStyle(fontSize: 12, color: c.text3, height: 1.5),
           ),
           const SizedBox(height: 8),
         ],

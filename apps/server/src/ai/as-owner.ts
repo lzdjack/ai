@@ -3,6 +3,7 @@ import type { Db } from '../db/client.ts';
 import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { AttentionSettings } from '../service/attention.ts';
 import type { Vault } from '../service/vault.ts';
@@ -14,6 +15,8 @@ export interface WorkToolDeps {
   vault: Vault;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
+  /** 问用的是哪个模型、能不能看图；没有就当看不了 */
+  proxy?: ModelProxy;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
   /**

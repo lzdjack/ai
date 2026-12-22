@@ -7,8 +7,10 @@ import {
   grants,
   type AiSettingsView,
   type AiTryResult,
+  type AiVisionResult,
   type CredentialEnvelope,
   type SetAiGatewayRequest,
+  type SetAiVisionRequest,
   type UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
 import { sealToRunner } from '@cloudcraft/core-protocol/envelope';
@@ -83,6 +85,21 @@ export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   };
 }
 
+/** Where the models in use are: protocol and address; null: no model at all. */
+function placeOf(r: Awaited<ReturnType<typeof rowOf>>, info: ModelProxyInfo | null) {
+  if (own(r)) return { api: r!.s.api ?? '', address: r!.s.baseUrl ?? '' };
+  return info?.model ? { api: info.api ?? '', address: `server:${info.address ?? ''}` } : null;
+}
+type Place = ReturnType<typeof placeOf>;
+const samePlace = (a: Place, b: Place) => a?.api === b?.api && a?.address === b?.address;
+
+/** Models that passed the picture test where the models in use are now (06 §17.1 第 17 条). */
+export async function visionModels(tx: Tx | Orm, info: ModelProxyInfo | null): Promise<string[]> {
+  const r = await rowOf(tx);
+  const place = placeOf(r, info);
+  return (r?.s.visionModels ?? []).filter((v) => samePlace(v, place)).map((v) => v.model);
+}
+
 /** The main model: the workspace's own, else the server's (what tickets no route matches use). */
 export async function mainModel(tx: Tx, info: ModelProxyInfo | null): Promise<string | null> {
   return (await gatewayOf(tx))?.model ?? info?.model ?? null;
@@ -148,6 +165,7 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
     gateway: gatewayView(r, info),
     server_default: !!info?.model,
     last_try: r?.s.lastTry ?? null,
+    vision_models: await visionModels(tx, info),
     prompt: r?.s.prompt ?? '',
     browser_repro: r?.s.browserRepro ?? true,
     limits: { ...AI_LIMIT_DEFAULTS, ...r?.s.limits },
@@ -223,6 +241,8 @@ export async function setAiGateway(
     await need(tx, userId);
     const { s, secret } = await rowToChange(tx, ctx);
     const g = req.gateway;
+    // at another address or in another protocol every model is tested again before it sees screenshots
+    const untested = { visionModels: null };
     const drop = () =>
       updateRow(
         tx,
@@ -239,7 +259,7 @@ export async function setAiGateway(
         ctx,
         aiSettings,
         s.id,
-        { api: null, baseUrl: null, model: null, secretId: null },
+        { api: null, baseUrl: null, model: null, secretId: null, ...(secret && untested) },
         { expectedRev: req.rev },
       );
       await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
@@ -273,7 +293,13 @@ export async function setAiGateway(
         ctx,
         aiSettings,
         s.id,
-        { api: g.api, baseUrl, model, secretId },
+        {
+          api: g.api,
+          baseUrl,
+          model,
+          secretId,
+          ...((s.api !== g.api || s.baseUrl !== baseUrl) && untested),
+        },
         { expectedRev: req.rev },
       );
       if (secret) await drop();
@@ -297,7 +323,7 @@ export async function tryAiGateway(
   if (!proxy) throw new ApiFailure(503, 'ai.proxy_offline');
   let r;
   try {
-    r = await proxy.try(gateway ?? undefined);
+    r = await proxy.try(gateway ? { gateway } : {});
   } catch {
     throw new ApiFailure(503, 'ai.proxy_offline');
   }
@@ -308,4 +334,54 @@ export async function tryAiGateway(
     await tx.update(aiSettings).set({ lastTry: result }).where(eq(aiSettings.id, s.id));
   });
   return result;
+}
+
+/**
+ * 看截图: whether tickets' pictures go to this model. Turned on only once the model read a small picture
+ * right; kept for its protocol and address, so with another of either it is off and tested again.
+ */
+export async function setAiVision(
+  db: Db,
+  proxy: ModelProxy | undefined,
+  userId: string,
+  ws: string,
+  req: SetAiVisionRequest,
+): Promise<AiVisionResult> {
+  const model = req.model.trim();
+  if (!model) throw new ApiFailure(400, 'ai.model_required');
+  const info = await infoOf(proxy);
+  if (!proxy || !info) throw new ApiFailure(503, 'ai.proxy_offline');
+  const { gateway, place } = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId);
+    const r = await rowOf(tx);
+    return { gateway: own(r), place: placeOf(r, info) };
+  });
+  if (!place) throw new ApiFailure(409, 'ai.no_server_model');
+  const tried = req.on
+    ? await proxy
+        .try({ ...(gateway ? { gateway: { ...gateway, model } } : { model }), look: true })
+        .catch(() => {
+          throw new ApiFailure(503, 'ai.proxy_offline');
+        })
+    : null;
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId);
+    const { s, secret } = await rowToChange(tx, ctx);
+    // the connection was changed while the model looked at the picture
+    if (!samePlace(placeOf({ s, secret }, info), place))
+      throw new ApiFailure(409, 'ai.connection_changed');
+    if (!tried || tried.ok) {
+      const others = (s.visionModels ?? []).filter(
+        (v) => !(samePlace(v, place) && v.model === model),
+      );
+      await updateRow(tx, ctx, aiSettings, s.id, {
+        visionModels: req.on ? [...others, { ...place, model }] : others,
+      });
+    }
+    return {
+      settings: await view(tx, userId, info),
+      error: tried?.error ?? null,
+      said: tried?.said ?? null,
+    };
+  });
 }

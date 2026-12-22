@@ -30,6 +30,7 @@ import {
   RunnerList,
   RunnerSummary,
   SetAiGatewayRequest,
+  SetAiVisionRequest,
   SetRunnerDrainRequest,
   UpdateAiSettingsRequest,
   UpdateRunnerComputersRequest,
@@ -213,6 +214,9 @@ export function settingsRoutes(
   );
   app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
     ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  );
+  app.put(`${AI}/vision`, { schema: { params: Ws, body: SetAiVisionRequest } }, async (req) =>
+    ai.setAiVision(db, proxy, user(req), p(req).ws, req.body as SetAiVisionRequest),
   );
 
   // ---------- 全局 AI · 服务端电脑的出网规则 (AC4d-3) ----------

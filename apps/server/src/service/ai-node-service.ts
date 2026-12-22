@@ -40,6 +40,7 @@ import { inWorkspace } from './iam-service.ts';
 import { lastRejection, preparedBranch } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
+import { filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { ownerOf } from './ticket-owner.ts';
 import type {
@@ -330,7 +331,7 @@ async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: j.ticket.body || j.ticket.title,
+      goal: goalOf(j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -344,6 +345,10 @@ async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
   );
   return true;
 }
+
+/** 任务单上的目标：描述（没写就是标题）和附件名；复现步骤任务单另有一栏 */
+const goalOf = (t: typeof tickets.$inferSelect) =>
+  [t.body || t.title, filesText(t.attachments)].filter(Boolean).join('\n\n');
 
 /**
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
@@ -398,7 +403,7 @@ async function openTask(tx: Tx, j: Job) {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: j.ticket.body || j.ticket.title,
+      goal: goalOf(j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -481,7 +486,7 @@ async function openPort(tx: Tx, j: PortJob) {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: j.ticket.body || j.ticket.title,
+      goal: goalOf(j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -815,20 +820,8 @@ function routeModel(plan: Plan, nodeKey: string): string | null {
   return typeof m === 'string' && m ? m : null;
 }
 
-/**
- * 做工作流 AI 节点的任务会话这次请求模型要按的（ai/models.ts 每次请求前问）：这一轮按规则选出的模型和思考深浅
- * （按单选模型，M2f-2；没有规则命中时 null，用工作空间的主模型）。这一步请求模型的次数到了上限就排上停下，
- * `over` 为真，这次不再请求。别的会话 null。
- */
-export async function sessionStep(
-  tx: Tx | Orm,
-  workspaceId: string,
-  durableSessionId: string,
-): Promise<{
-  model: string | null;
-  thinking: Exclude<EngineThinking, 'default'> | null;
-  over: boolean;
-} | null> {
+/** 这个任务会话正在做的 AI 节点；别的会话 undefined */
+async function sessionNode(tx: Tx | Orm, durableSessionId: string) {
   const [row] = await tx
     .select({
       plan: flowInstances.plan,
@@ -847,6 +840,30 @@ export async function sessionStep(
     .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
     .where(and(eq(aiSessions.durableSessionId, durableSessionId), eq(aiTasks.status, 'active')))
     .limit(1);
+  return row;
+}
+
+/** 这个会话按单选出来的模型（M2f-2）；没有就是 null，用工作空间的主模型 */
+export async function sessionModel(tx: Tx | Orm, durableSessionId: string): Promise<string | null> {
+  const row = await sessionNode(tx, durableSessionId);
+  return row ? routeModel(row.plan as Plan, row.key) : null;
+}
+
+/**
+ * 做工作流 AI 节点的任务会话这次请求模型要按的（ai/models.ts 每次请求前问）：这一轮按规则选出的模型和思考深浅
+ * （按单选模型，M2f-2；没有规则命中时 null，用工作空间的主模型）。这一步请求模型的次数到了上限就排上停下，
+ * `over` 为真，这次不再请求。别的会话 null。
+ */
+export async function sessionStep(
+  tx: Tx | Orm,
+  workspaceId: string,
+  durableSessionId: string,
+): Promise<{
+  model: string | null;
+  thinking: Exclude<EngineThinking, 'default'> | null;
+  over: boolean;
+} | null> {
+  const row = await sessionNode(tx, durableSessionId);
   if (!row) return null;
   const config = (row.plan as Plan).nodes.find((n) => n.key === row.key)?.config ?? {};
   const thinking = config.thinking as EngineThinking | undefined;

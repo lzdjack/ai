@@ -45,7 +45,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { AiCalls } from './ai-data.ts';
-import { tOr } from './ai-cards.tsx';
+import { toolLabel } from './ai-cards.tsx';
 import { hm } from './intake-parts.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -552,9 +552,6 @@ function Step(p: { label: string; state: 'ok' | 'run' | 'ask' | 'failed' }) {
   );
 }
 
-const toolLabel = (t: Translate, item: AiItem) =>
-  tOr(t, `aic.tool.${item.tool?.name ?? ''}`, 'aic.tool.other');
-
 /** 画面窗 */
 export function ComputerViewDialog(p: {
   calls: AiCalls;
@@ -728,7 +725,7 @@ export function ComputerViewDialog(p: {
                 <div className="col grow aic-row-txt">
                   <span className="f13 w6">
                     {last
-                      ? t('aic.view.bar_me_at', { step: toolLabel(t, last) })
+                      ? t('aic.view.bar_me_at', { step: toolLabel(t, last.tool) })
                       : t('aic.view.bar_me')}
                   </span>
                   <span className="f12 t3">{t('aic.view.bar_me_sub')}</span>
@@ -850,7 +847,7 @@ export function ComputerViewDialog(p: {
                 <div className="card aic-mini">
                   <div className="wb-mini">{t('aic.view.paused')}</div>
                   {last ? (
-                    <Step label={toolLabel(t, last)} state="ask" />
+                    <Step label={toolLabel(t, last.tool)} state="ask" />
                   ) : (
                     <span className="f12 t3">{t('aic.view.no_steps')}</span>
                   )}
@@ -896,7 +893,7 @@ export function ComputerViewDialog(p: {
                       <div key={x.id} className="row g10 aic-view-act">
                         <span className="f12 t3 mono aic-view-time">{x.at ? hm(x.at) : ''}</span>
                         <Step
-                          label={toolLabel(t, x)}
+                          label={toolLabel(t, x.tool)}
                           state={
                             x.tool?.failed
                               ? 'failed'
