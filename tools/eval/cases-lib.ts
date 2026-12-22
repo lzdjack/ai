@@ -100,14 +100,14 @@ export function runName(a: CaseArgs, model: string | null) {
 /** S3 实测（07 S3）每例的平均用量，开跑前估算用 */
 export const S3_PER_CASE: Usage = { requests: 12, input: 137_000, output: 2_700, cacheRead: 0 };
 
-export function estimate(n: number, price: Pricing | null, api: string) {
+export function estimate(n: number, price: Pricing | null) {
   const usage: Usage = {
     requests: S3_PER_CASE.requests * n,
     input: S3_PER_CASE.input * n,
     output: S3_PER_CASE.output * n,
     cacheRead: 0,
   };
-  return { usage, cost: costOf(usage, price, api) };
+  return { usage, cost: costOf(usage, price) };
 }
 
 /**

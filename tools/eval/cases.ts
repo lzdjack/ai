@@ -58,6 +58,7 @@ import {
 import {
   addUsage,
   costOf,
+  inputOf,
   k,
   pct,
   pricing,
@@ -130,7 +131,7 @@ console.log(
 if (!a.drill) {
   if (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY)
     fail('~/.cloudcraft-dev/.env 里的模型接入还没填（填好后先跑 pnpm llm:check）');
-  const est = estimate(cases.length, price, api);
+  const est = estimate(cases.length, price);
   console.log(
     `· 按 S3 实测估算：${usageText(est.usage)}${est.cost === null ? '（没配单价，没算钱）' : `，约 ${usd(est.cost)}`}`,
   );
@@ -247,7 +248,7 @@ await withSim(c, async (simBase) => {
           reason: r.reason,
           ms: r.ms,
           usage: r.usage,
-          cost_usd: r.usage ? costOf(r.usage, price, api) : null,
+          cost_usd: r.usage ? costOf(r.usage, price) : null,
           bot_files: r.bot_files,
           notes: r.notes,
         }),
@@ -666,7 +667,7 @@ async function reachable(url: string) {
 
 function line(r: CaseResult) {
   const u = r.usage;
-  const use = u ? `${usageText(u)}，${usd(costOf(u, price, api))}` : '没有用量';
+  const use = u ? `${usageText(u)}，${usd(costOf(u, price))}` : '没有用量';
   const mark =
     r.stage === 'done'
       ? '✓'
@@ -712,11 +713,11 @@ function summary(rs: CaseResult[]) {
   );
   if (t.skipped) console.log(`跑不了的 ${t.skipped} 例（不算失败）`);
   const total = addUsage(rs.map((r) => r.usage));
-  const cost = rs.map((r) => costOf(r.usage, price, api)).filter((x): x is number => x !== null);
+  const cost = rs.map((r) => costOf(r.usage, price)).filter((x): x is number => x !== null);
   console.log(
     `用量合计 ${usageText(total)}${cost.length ? `，花费 ${usd(cost.reduce((s, x) => s + x, 0))}` : ''}`,
   );
-  console.log(`  平均每例输入 ${k(Math.round(total.input / rs.length))}`);
+  console.log(`  平均每例输入 ${k(Math.round(inputOf(total) / rs.length))}`);
 }
 
 function report(started: Date, rs: CaseResult[]) {
@@ -750,7 +751,7 @@ function report(started: Date, rs: CaseResult[]) {
       reason: r.reason,
       ms: r.ms,
       usage: r.usage,
-      cost_usd: costOf(r.usage, price, api),
+      cost_usd: costOf(r.usage, price),
       frozen_model: r.c.model,
       this_model: model ?? 'drill',
       bot_files: r.bot_files,

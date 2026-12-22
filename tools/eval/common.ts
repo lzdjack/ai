@@ -4,7 +4,7 @@ import { databaseUrls, type Config } from '@cloudcraft/config';
 import pg from 'pg';
 import { fail } from '../runner/harness.ts';
 
-/** 模型用量：请求次数、输入（其中缓存命中）、输出 token */
+/** 模型用量：请求次数、输入（不含缓存命中，三种协议都一样）、输出、缓存命中的输入 token */
 export interface Usage {
   requests: number;
   input: number;
@@ -28,11 +28,10 @@ export function pricing(cfg: Config): Pricing | null {
   };
 }
 
-/** 美元；没配单价时 null。OpenAI 两种协议的输入含缓存命中，Anthropic 的不含 */
-export function costOf(u: Usage | null, price: Pricing | null, api: string): number | null {
+/** 美元；没配单价时 null */
+export function costOf(u: Usage | null, price: Pricing | null): number | null {
   if (!u || !price) return null;
-  const uncached = api === 'anthropic-messages' ? u.input : Math.max(0, u.input - u.cacheRead);
-  return (uncached * price.input + u.cacheRead * price.cached + u.output * price.output) / 1e6;
+  return (u.input * price.input + u.cacheRead * price.cached + u.output * price.output) / 1e6;
 }
 
 export const k = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : String(n));
@@ -51,9 +50,12 @@ export function addUsage(us: (Usage | null)[]): Usage {
   };
 }
 
-/** 「N 次请求，输入 …（缓存 …），输出 …」 */
+/** 全部输入，含缓存命中 */
+export const inputOf = (u: Usage) => u.input + u.cacheRead;
+
+/** 「N 次请求，输入 …（缓存命中 …），输出 …」 */
 export const usageText = (u: Usage) =>
-  `${k(u.requests)} 次请求，输入 ${k(u.input)}（缓存命中 ${pct(u.cacheRead, u.input)}），输出 ${k(u.output)}`;
+  `${k(u.requests)} 次请求，输入 ${k(inputOf(u))}（缓存命中 ${pct(u.cacheRead, inputOf(u))}），输出 ${k(u.output)}`;
 
 /**
  * 空间和读写评测的身份（不填 as 用最早的成员，即建空间的人）：只查编号（迁移账号，和演练找演示团队一样），
