@@ -447,7 +447,7 @@ class AicComputerViewPage extends ConsumerWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    aicToolLabel(l, last.tool!.name),
+                                    aicToolLabel(l, last.tool!.name, about: last.tool!.about),
                                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
                                   ),
                                   if (holder == ComputerViewHolder.human) ...[
