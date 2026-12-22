@@ -484,6 +484,8 @@ export interface NewTicketProject {
   ready: boolean;
   /** every environment registered for it, in its own order */
   envs: { code: string; name: string; url: string; tier: string }[];
+  /** its Bot runs on a model that may see pictures; read again when the dialog opens */
+  seesPictures: () => Promise<boolean>;
 }
 
 const bareUrl = (url: string) => url.replace(/^https?:\/\//, '');
@@ -541,7 +543,18 @@ export function NewTicketDialog(p: {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const envs = p.projects.find((x) => x.id === project)?.envs ?? [];
+  const chosen = p.projects.find((x) => x.id === project);
+  const envs = chosen?.envs ?? [];
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    setSeen(false);
+    let live = true;
+    void chosen?.seesPictures().then(
+      (v) => live && setSeen(v),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [chosen]);
   const env =
     envCode === null
       ? null
@@ -852,7 +865,7 @@ export function NewTicketDialog(p: {
               placeholder={t('wb.new.steps_placeholder')}
             />
           </div>
-          <TicketFilesField state={files} projectId={project} busy={busy} />
+          <TicketFilesField state={files} projectId={project} seen={seen} busy={busy} />
         </div>
       </ScrollArea>
       {error ? <div className="wb-err">{error}</div> : null}

@@ -108,6 +108,8 @@ export function useTicketFiles(upload: UploadFile) {
 export function TicketFilesField(p: {
   state: ReturnType<typeof useTicketFiles>;
   projectId: string;
+  /** 这个项目的 Bot 用的模型能看图 */
+  seen: boolean;
   busy: boolean;
 }) {
   const t = useT();
@@ -164,7 +166,12 @@ export function TicketFilesField(p: {
                   <span className="f11 ell wb-file-sub">
                     {x.failed !== undefined
                       ? t('wb.new.files_failed', { why: x.failed })
-                      : t('wb.new.files_kept', { size: sizeLabel(x.file.size) })}
+                      : t(
+                          p.seen && !isRecording(x.file.type)
+                            ? 'wb.new.files_seen'
+                            : 'wb.new.files_kept',
+                          { size: sizeLabel(x.file.size) },
+                        )}
                   </span>
                 )}
               </div>

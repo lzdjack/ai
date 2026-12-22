@@ -28,6 +28,7 @@ import {
   useAiEgress,
 } from './settings-ai-egress.tsx';
 import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
+import { useAiVision } from './settings-ai-vision.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
@@ -40,6 +41,7 @@ const FIELD: Record<string, string> = {
   prompt: 'prompt',
   browser_repro: 'repro',
   limits: 'limits',
+  vision_models: 'vision',
 };
 
 export function SettingsAi(p: {
@@ -75,6 +77,12 @@ export function SettingsAi(p: {
     [platform],
   );
   useEffect(() => void load(), [load]);
+  const done = (v: AiSettingsView) => {
+    setAi(v);
+    setError(null);
+    p.onChanged?.();
+  };
+  const vision = useAiVision({ ai, platform, model: ai?.gateway.model ?? '', onAi: done });
 
   if (!ai)
     return (
@@ -91,11 +99,6 @@ export function SettingsAi(p: {
 
   const g = ai.gateway;
   const edit = ai.can_edit;
-  const done = (v: AiSettingsView) => {
-    setAi(v);
-    setError(null);
-    p.onChanged?.();
-  };
   /** false: refused, and the page shows why; someone else's change is read again */
   const save = async (body: Omit<UpdateAiSettingsRequest, 'rev'>) => {
     setBusy(true);
@@ -205,6 +208,8 @@ export function SettingsAi(p: {
                   <span className="f12 st-todo">{t('ai.model.none')}</span>
                 ),
               )}
+              {g.model ? kv(t('ai.see'), vision.row) : null}
+              {vision.note}
               {kv(
                 t('ai.how'),
                 <>
@@ -235,7 +240,7 @@ export function SettingsAi(p: {
                 ),
               )}
             </Card>
-            <EngineRouteCards ai={ai} platform={platform} onError={setError} />
+            <EngineRouteCards ai={ai} platform={platform} onError={setError} onAi={done} />
             <Card style={{ padding: '12px 16px 6px' }}>
               <div className="row g8" style={{ marginBottom: 2 }}>
                 <span className="wb-sec grow">{t('ai.ext')}</span>

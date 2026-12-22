@@ -14,6 +14,7 @@ import type {
   UpdateAiEgressRequest,
   AiSettingsView,
   AiTryResult,
+  AiVisionResult,
   CreateRunnerRequest,
   MyCapabilities,
   OpsMetrics,
@@ -24,6 +25,7 @@ import type {
   RunnerStep,
   RunnerSummary,
   SetAiGatewayRequest,
+  SetAiVisionRequest,
   UpdateAiSettingsRequest,
   UpdateRunnerComputersRequest,
   EngineRouteList,
@@ -74,6 +76,8 @@ export interface PlatformCalls {
   saveAi(body: UpdateAiSettingsRequest): Promise<AiSettingsView>;
   setGateway(body: SetAiGatewayRequest): Promise<AiSettingsView>;
   tryAi(): Promise<AiTryResult>;
+  /** 看截图：打开前先让模型认一张小图 */
+  setAiVision(body: SetAiVisionRequest): Promise<AiVisionResult>;
   /** 按单选模型 (M2f-2) */
   engineRoutes(): Promise<EngineRouteList>;
   engineScore(q: EngineScoreQuery): Promise<EngineScoreCompare>;

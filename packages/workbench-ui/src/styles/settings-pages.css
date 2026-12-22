@@ -469,6 +469,11 @@
   padding: 8px 0;
   border-top: 1px solid var(--hair);
 }
+.ai-see-bad {
+  padding: 2px 0 6px;
+  color: var(--ink-orange);
+  line-height: 1.55;
+}
 .rt-callout {
   margin-top: 12px;
   padding: 9px 12px;

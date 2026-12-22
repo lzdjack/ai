@@ -680,6 +680,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             url: v.entry_url,
             tier: v.env_tier,
           })),
+          seesPictures: () => setup.projectReadiness(x.id).then((r) => r.sees_pictures),
         })),
       );
     });
