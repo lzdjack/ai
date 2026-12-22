@@ -24,7 +24,7 @@ import {
   type AiInboxKind,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
-import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
+import type { Db, Orm, Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
   aiApprovals,
@@ -40,13 +40,12 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace } from './iam-service.ts';
+import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { decideAiApproval } from '../ai/approvals.ts';
 import {
-  asReader,
   conversations,
   family,
   latestWithin,
@@ -121,7 +120,7 @@ export async function newSession(
 
 /** 主对话（D1）：第一次打开时建；两端同时打开也只有一个 */
 export async function ensureMain(db: Db, who: Who): Promise<void> {
-  await withWorkspaceTx(db, who, async (tx) => {
+  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const mine = () =>
       tx
         .select({ id: aiSessions.id })
@@ -206,7 +205,7 @@ const PAGE = 100;
 /** 主对话在最前，其余按最近活动；游标是上一页最后一条的「时间|编号」 */
 export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise<AiSessionList> {
   await ensureMain(db, who);
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [at, id] = cursor ? cursor.split('|') : [];
     const rows = await tx
       .select({ s: aiSessions, view: aiSessionViews.view })
@@ -279,7 +278,7 @@ export async function createAiTopic(
   who: Who,
   req: CreateAiTopicRequest,
 ): Promise<AiSessionSummary> {
-  const { row, fresh } = await withWorkspaceTx(db, who, async (tx) => {
+  const { row, fresh } = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const of = await aboutOf(tx, who, req);
     if (!of)
       return {
@@ -323,7 +322,7 @@ export async function createAiTopic(
         };
   });
   if (fresh) return summary(row, null);
-  const live = await asReader(db, who, (r) => liveState(r, row.id));
+  const live = await readInWorkspace(db, who, (r) => liveState(r, row.id));
   return summary(row, live.view);
 }
 
@@ -402,7 +401,7 @@ export async function readAiSession(
   q: { before?: number; limit?: number },
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiSessionDetail> {
-  const detail = await asReader(db, who, async (r) => {
+  const detail = await readInWorkspace(db, who, async (r) => {
     const row = await sessionRow(r, who.userId, sessionId);
     const t = await transcript(r, {
       workspaceId: who.workspaceId,
@@ -481,7 +480,7 @@ export async function aiCommand(
   const id = cmd.client_msg_id;
   if (cmd.type === 'stop_all') return stopAll(db, who, cmd.client_msg_id, waker);
 
-  const prepared = await asReader(db, who, async (r) => {
+  const prepared = await readInWorkspace(db, who, async (r) => {
     const row = await sessionRow(r, who.userId, cmd.session_id);
     const [known] = await r.orm
       .select({ id: aiInbox.id })
@@ -610,7 +609,7 @@ export async function aiCommand(
 
   if ('duplicate' in prepared) return { client_msg_id: id, status: 'duplicate', reason: null };
   if ('reject' in prepared) return rejected(id, prepared.reject ?? null);
-  const fresh = await withWorkspaceTx(db, who, async (tx) => {
+  const fresh = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     let any = false;
     for (const p of prepared.posts) {
       const row = await postAiInbox(tx, {
@@ -696,7 +695,7 @@ export async function decideAiCard(
   via: 'pc' | 'mobile',
   waker: AiWaker,
 ): Promise<AiApprovalOutcome> {
-  const out = await withWorkspaceTx(db, who, (tx) =>
+  const out = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
     decideAiApproval(tx, {
       approvalId,
       decision: d.decision,
@@ -716,14 +715,14 @@ export async function decideAiCard(
       decided_by_name: null,
       void_reason: out.reason === 'voided' ? (out.voidReason ?? null) : null,
     };
-  const [by] = await withWorkspaceTx(db, who, (tx) =>
+  const [by] = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
     tx.select({ name: users.displayName }).from(users).where(eq(users.id, out.decidedBy!)),
   );
   return { status: out.reason, decided_by_name: by?.name ?? null, void_reason: null };
 }
 
 async function stopAll(db: Db, who: Who, id: string, waker: AiWaker): Promise<AiReceipt> {
-  const woken = await withWorkspaceTx(db, who, async (tx) => {
+  const woken = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const running = await tx
       .select({ s: aiSessions, view: aiSessionViews.view })
       .from(aiSessions)
@@ -760,7 +759,7 @@ export async function aiReceipt(
   sessionId: string,
   clientMsgId: string,
 ): Promise<AiReceipt> {
-  return asReader(db, who, async (r) => {
+  return readInWorkspace(db, who, async (r) => {
     await sessionRow(r, who.userId, sessionId);
     const [x] = await r.orm
       .select({ status: aiInbox.status, reason: aiInbox.rejectReason })
@@ -798,7 +797,7 @@ export async function listAiConstraints(
   who: Who,
   sessionId?: string,
 ): Promise<AiConstraintList> {
-  return asReader(db, who, async (r) => {
+  return readInWorkspace(db, who, async (r) => {
     if (sessionId) await sessionRow(r, who.userId, sessionId);
     const rows = await r.orm
       .select({ c: constraints, title: aiSessions.title })
@@ -835,7 +834,7 @@ export async function createAiConstraint(
   who: Who,
   body: CreateAiConstraintRequest,
 ): Promise<AiConstraint> {
-  const said = await asReader(db, who, async (r) => {
+  const said = await readInWorkspace(db, who, async (r) => {
     const row = await sessionRow(r, who.userId, body.session_id);
     if (row.ownerUserId !== who.userId) throw new NotFoundError();
     const u = await userEntry(r, who, row, body.entry_id);
@@ -844,7 +843,7 @@ export async function createAiConstraint(
   if (!said) throw new ApiFailure(422, 'ai.not_your_words');
   const text = (body.text ?? said).trim();
   if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [c] = await tx
       .insert(constraints)
       .values({
@@ -870,7 +869,7 @@ export async function updateAiConstraint(
   id: string,
   body: UpdateAiConstraintRequest,
 ): Promise<AiConstraint> {
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [c] = await tx
       .select()
       .from(constraints)
@@ -899,7 +898,7 @@ export async function updateAiConstraint(
 
 /** 不要了：之后的回答不再带上 */
 export async function deleteAiConstraint(db: Db, who: Who, id: string): Promise<void> {
-  await withWorkspaceTx(db, who, async (tx) => {
+  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const n = await tx
       .update(constraints)
       .set({ deletedAt: new Date() })

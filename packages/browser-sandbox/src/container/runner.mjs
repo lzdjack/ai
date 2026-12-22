@@ -134,7 +134,7 @@ async function acting(x, fn) {
   };
 }
 
-// ---- the Bot's own browser (06 §5.2, §11.2): an aria snapshot with refs, actions by ref ----
+// ---- the Bot's own browser (06 §5.2): an aria snapshot with refs, actions by ref ----
 
 /** A sign-in form or a captcha in the way: the Bot must stop and leave it to people (AUTH_REQUIRED). */
 async function authWall() {

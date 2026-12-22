@@ -3,6 +3,7 @@
 import {
   AI_TURN_END_ENTRY,
   type AiCallOutcome,
+  type AiEffectClass,
   type AiTurnEnd,
   type AiTurnEndReason,
 } from '@cloudcraft/core-protocol';
@@ -16,6 +17,7 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiOutletClaims } from '../db/schema/index.ts';
+import type { OutletClaim } from './outlet.ts';
 
 type RunFailure = NonNullable<LiveState['runFailure']>;
 
@@ -83,7 +85,13 @@ export async function entriesSince(
 export const submissionOf = (conversation: Conversation, requestId: string, context: Context) =>
   conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
 
-/** 写这条说明；同一次结束只写一条，崩溃后再来也一样 */
+/** 回合停下时认领了、还没有结果的一次调用 */
+export interface Unfinished {
+  claim: OutletClaim;
+  args: object;
+}
+
+/** 写这条说明；同一次结束只写一条，崩溃后再来也一样。写之前把还没有结果的调用交给 `halt` */
 export async function writeTurnEnd(
   conversation: Conversation,
   failure: RunFailure,
@@ -91,6 +99,7 @@ export async function writeTurnEnd(
   inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
   durableSessionId: string,
   context: Context,
+  halt: (x: Unfinished) => void,
 ): Promise<void> {
   const requestId = `${AI_TURN_END_ENTRY}:${failure.taskId}`;
   const known = await submissionOf(conversation, requestId, context);
@@ -110,6 +119,11 @@ export async function writeTurnEnd(
             callKey: aiOutletClaims.callKey,
             effect: aiOutletClaims.effectClass,
             status: aiOutletClaims.status,
+            sessionId: aiOutletClaims.sessionId,
+            tool: aiOutletClaims.toolName,
+            version: aiOutletClaims.toolVersion,
+            argsDigest: aiOutletClaims.argsDigest,
+            envId: aiOutletClaims.envId,
           })
           .from(aiOutletClaims)
           .where(
@@ -123,6 +137,19 @@ export async function writeTurnEnd(
           ),
       )
     : [];
+  const asked = new Map(
+    found
+      .flatMap((e) => (e.model?.[0]?.role === 'assistant' ? e.model[0].content : []))
+      .flatMap((b) => (b.type === 'toolCall' ? [[b.id, b.arguments as object] as const] : [])),
+  );
+  for (const { callKey, message } of results) {
+    const c = claims.find((x) => x.callKey === callKey);
+    const args = message?.role === 'toolResult' && asked.get(message.toolCallId);
+    if (!c || !args || c.status === 'succeeded' || c.status === 'failed') continue;
+    const { sessionId, argsDigest, envId } = c;
+    const tool = { name: c.tool, version: c.version, effect: c.effect as AiEffectClass };
+    halt({ claim: { callKey, sessionId, tool, argsDigest, envId }, args });
+  }
   const calls = results.flatMap(({ callKey, message }) => {
     const c = claims.find((x) => x.callKey === callKey);
     if (c?.effect === 'read' || message?.role !== 'toolResult') return [];

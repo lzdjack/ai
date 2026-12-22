@@ -14,6 +14,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
+import { asReader } from '../ai/read.ts';
 import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import type { ClientSource } from '../db/events.ts';
 import {
@@ -48,19 +49,21 @@ export async function inWorkspace<T>(
   /** what the writes are recorded as coming from, and under which request */
   via: { clientSource?: ClientSource; requestId?: string } = {},
 ): Promise<T> {
+  return membersOnly(
+    withWorkspaceTx(db, { userId, workspaceId, clientSource: 'pc_ui', ...via }, fn, config),
+  );
+}
+async function membersOnly<T>(run: Promise<T>): Promise<T> {
   try {
-    return await withWorkspaceTx(
-      db,
-      { userId, workspaceId, clientSource: 'pc_ui', ...via },
-      fn,
-      config,
-    );
+    return await run;
   } catch (e) {
     if (pgCode(e) === '42501' || pgCode(e) === '22P02')
       throw new ApiFailure(404, 'workspace.not_found');
     throw e;
   }
 }
+/** `asReader` for the API: not being a member reads as "no such workspace" here too. */
+export const readInWorkspace: typeof asReader = (db, who, fn) => membersOnly(asReader(db, who, fn));
 
 /** What a role row grants: built-in roles follow BUILTIN_ROLES (app_role_permissions, 06 §2.3). */
 export const rolePermissions = sql<

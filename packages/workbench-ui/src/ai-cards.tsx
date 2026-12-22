@@ -111,7 +111,7 @@ export function AiCard(p: {
   const ic = TIER[c.tier];
   return (
     <div className={`card aic-card${tainted ? ' is-taint' : ''}`}>
-      <div className="row g10">
+      <div className="row g10 aic-card-hd">
         <span className={`aic-card-ic ${ic.c}`}>{ic.i}</span>
         <span className="f15 w7 grow aic-card-what">{c.description}</span>
         <span className="f12 t3 aic-card-when">

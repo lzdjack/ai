@@ -29,12 +29,51 @@ export class OutletRefusedError extends Error {
   }
 }
 
+/** 已经认领过的一次调用，照认领记录写的 */
+export interface OutletClaim {
+  callKey: string;
+  sessionId: string;
+  tool: { name: string; version: string; effect: AiEffectClass };
+  argsDigest: string;
+  envId: string | null;
+}
+
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 /** 确认卡的 action_digest 也用它算，两边才对得上 */
 export const argsDigest = (args: unknown) => sha256(canonicalJson(args));
 
-/** `run` 拿到的幂等键同一个调用每次都一样，目标系统靠它认出重来 */
+/** 同一个调用每次都一样，目标系统靠它认出重来 */
+const idempotencyKeyOf = (lease: AiSessionLease, callKey: string) =>
+  sha256(JSON.stringify([lease.workspaceId, lease.durableSessionId, callKey]));
+
+/**
+ * 接着管一次没有结果的调用：把它的认领换到现在的令牌下（换过 worker 的，网关只认现在的），返回它的幂等键。不回报
+ * 结果，那次调用做没做成照旧不确定。没放行就返回 null。
+ */
+export async function resumeClaim(
+  db: Db,
+  lease: AiSessionLease,
+  c: OutletClaim,
+): Promise<string | null> {
+  const r = await db.pool.query<{ answer: AiOutletAnswer }>(
+    'select sys_claim_ai_outlet($1, $2, $3, $4, $5, $6, $7, $8, $9, null, $10, null) as answer',
+    [
+      lease.workspaceId,
+      lease.durableSessionId,
+      lease.token,
+      c.callKey,
+      c.sessionId,
+      c.tool.name,
+      c.tool.version,
+      c.tool.effect,
+      c.argsDigest,
+      c.envId,
+    ],
+  );
+  return r.rows[0]!.answer === 'claimed' ? idempotencyKeyOf(lease, c.callKey) : null;
+}
+
 export async function throughOutlet<T>(
   db: Db,
   call: OutletCall,
@@ -68,9 +107,7 @@ export async function throughOutlet<T>(
     ]);
   let out: { value: T; resultRef?: string };
   try {
-    out = await run(
-      sha256(JSON.stringify([lease.workspaceId, lease.durableSessionId, call.callKey])),
-    );
+    out = await run(idempotencyKeyOf(lease, call.callKey));
   } catch (e) {
     if (!call.signal?.aborted) await finish('failed');
     throw e;

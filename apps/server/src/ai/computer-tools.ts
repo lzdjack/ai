@@ -60,6 +60,8 @@ export const COMPUTER_TOOL_DEFAULTS: ComputerToolSettings = {
 
 /** 检出任务的仓库最多等多久（第一次要整个克隆下来） */
 const CHECKOUT_MS = 10 * 60_000;
+/** 回合停下时先让命令自己结束，过了这么久还在就强行结束 */
+const KILL_AFTER_MS = 3_000;
 
 /** 一次命令的回答最多等多久（读输出时再加上它要等的时长） */
 const ATTEMPT_MS = 30_000;
@@ -369,6 +371,21 @@ export function computerLink(
     }
   }
 
+  /** 回合停下了：给这一步正等着的命令发结束信号。电脑不在线就算了，命令自己的时限照旧管着 */
+  async function end(call: AiToolCall, runId: string): Promise<void> {
+    if (!call.envId) return;
+    const head: ComputerFrameHead = {
+      method: 'process.signal',
+      params: { call_id: runId, signal: 'TERM', kill_after_ms: KILL_AFTER_MS },
+      claim: { workspaceId: call.workspaceId, ...call.outlet },
+    };
+    await relayFrame(
+      computerTarget(call.envId),
+      { head: head as unknown as Record<string, unknown>, body: Buffer.alloc(0) },
+      call.signal,
+    ).catch(() => {});
+  }
+
   const run = defineAiTool({
     name: 'computer_run',
     version: '1',
@@ -413,6 +430,7 @@ export function computerLink(
           cards: { command: { line: a.command.slice(0, 500), exit_code: exit } },
         };
       }),
+    halt: (_a, call) => end(call, call.idempotencyKey),
   });
 
   const output = defineAiTool({
@@ -441,6 +459,7 @@ export function computerLink(
         const status = r.exited ? exitLine(r.exited) : `Still running; next offset ${r.offset}.`;
         return { text: `${status}\n${r.out}` };
       }),
+    halt: (a, call) => end(call, a.run_id),
   });
 
   const stop = defineAiTool({
