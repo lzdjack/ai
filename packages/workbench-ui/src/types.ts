@@ -223,6 +223,8 @@ export interface TicketDetailVM {
   /** 分诊或手动打上的标签（01 §10.17 直接展示在标题元信息里） */
   labels?: string[];
   metaAfter: string;
+  /** 不是从平台收来的：图标是铅笔，元信息最后写「手动建单」 */
+  manual?: boolean;
   state: { tone: StatusTone; text: string };
   counts: { code: number; evidence: number };
   /** extension tabs enabled for the project (e.g. release) */

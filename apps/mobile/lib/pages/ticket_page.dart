@@ -349,12 +349,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
 }
 
 /// `.thead`: where the ticket came from, its title, priority and status.
-class _Header extends StatelessWidget {
+class _Header extends ConsumerWidget {
   const _Header({required this.d});
   final TicketDetail d;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final project = (ref.watch(triageProjectsProvider).value ?? const <ProjectRow>[])
+        .where((p) => p.id == d.projectId)
+        .firstOrNull
+        ?.name;
     final l = L.of(context);
     final c = context.cc;
     final s = statusOf(d, l);
@@ -374,12 +378,13 @@ class _Header extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [c.blue, c.btnPriBg],
+                // 手动建的单是灰底铅笔，和 PC 的 .ic-man 同色
+                colors: src == null ? const [Color(0xFF9AA3B2), Color(0xFF5E6778)] : [c.blue, c.btnPriBg],
               ),
               borderRadius: BorderRadius.circular(CcSize.rXl),
             ),
             child: src == null
-                ? const Icon(CupertinoIcons.doc_text_fill, size: 22, color: Color(0xFFFFFFFF))
+                ? const Icon(CupertinoIcons.pencil, size: 22, color: Color(0xFFFFFFFF))
                 : Text(
                     (src.length > 4 ? src.substring(0, 4) : src).toUpperCase(),
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFFFFFFFF)),
@@ -401,7 +406,6 @@ class _Header extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (d.priority == 'P0' || d.priority == 'P1') CcTag(d.priority, tone: CcTagTone.red),
                     if (d.missingFixer) CcTag(l.mTriageWaitingOwnerShort, tone: CcTagTone.orange),
                     CcTag(
                       queuedNow ? l.mTkStatusQueued(d.currentRound) : s.text,
@@ -414,6 +418,7 @@ class _Header extends StatelessWidget {
                           : CcTagTone.neutral,
                     ),
                     if (queuedNow && last?.cause == 'code_rejected') CcTag(l.mTkReworkTag, tone: CcTagTone.orange),
+                    CcTag(project == null ? d.priority : '${d.priority} · $project', tone: CcTagTone.neutral),
                     for (final tag in d.labels.take(3)) CcTag(tag, tone: CcTagTone.neutral),
                   ],
                 ),

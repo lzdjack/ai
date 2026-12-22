@@ -13,6 +13,7 @@ import {
   LoaderIcon,
   LockIcon,
   PaperclipIcon,
+  PencilIcon,
   Pill,
   PlayIcon,
   ScrollArea,
@@ -758,11 +759,16 @@ export function TicketView(
                 {k.source.code}
               </span>
             )
+          ) : k.manual ? (
+            <span className="appic ic-man">
+              <PencilIcon width={18} height={18} strokeWidth={2.2} />
+            </span>
           ) : null}
           <div className="col grow" style={{ minWidth: 0 }}>
             <h1 className="ell">{k.title}</h1>
             <div className="f12 t3" style={{ marginTop: 2 }}>
-              {k.id} · <span style={{ color: 'var(--ink-red)' }}>{k.priority}</span>
+              {k.id} ·{' '}
+              <span style={{ color: 'var(--ink-red)', fontWeight: 700 }}>{k.priority}</span>
               {k.labels?.length ? ` · ${k.labels.join(t('triage.sep'))}` : ''} · {k.metaAfter}
               {k.fixerPending ? (
                 <>
@@ -773,6 +779,7 @@ export function TicketView(
                   </span>
                 </>
               ) : null}
+              {k.manual ? ` · ${t('wb.meta.manual')}` : null}
             </div>
           </div>
           {p.badges}

@@ -277,7 +277,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 顶部细分隔线「团队同事 · 收单分诊」
+        // 顶部细分隔线「团队同事 · 分诊」
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
@@ -285,7 +285,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
               Expanded(child: Container(height: 1, color: c.hair)),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(l.triageSep, style: TextStyle(fontSize: 12, color: c.text3)),
+                child: Text(l.triageCardHeader(agentName), style: TextStyle(fontSize: 12, color: c.text3)),
               ),
               Expanded(child: Container(height: 1, color: c.hair)),
             ],
