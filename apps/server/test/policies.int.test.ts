@@ -121,7 +121,10 @@ const rule = (user: Who, effect: 'allow' | 'deny', key: string, project: string 
   expires_at: null,
 });
 const createTicket = (who: Who, project: string) =>
-  desk(who, 'POST', `${ws()}/projects/${project}/tickets`, { title: '列表排序反了', body: '' });
+  desk(who, 'POST', `${ws()}/projects/${project}/tickets`, {
+    title: '列表排序反了',
+    body: '点表头两次',
+  });
 const check = async (a: Admin, user: Who, project?: string) => {
   const q = `?user_id=${uid[user]}${project ? `&project_id=${project}` : ''}`;
   const items = (await a('GET', `/policy-check${q}`)).body.items as {

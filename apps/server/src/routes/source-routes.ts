@@ -16,9 +16,10 @@ import {
   ProjectFixerList,
   EnvironmentList,
   ReviewRequest,
-  UploadAttachmentRequest,
+  UploadAttachmentQuery,
+  TICKET_FILE_TYPES,
   TicketAttachment,
-  ATTACHMENT_LIMIT,
+  ATTACHMENT_TYPES,
   SelfDeliveryRequest,
   RetryRoundRequest,
   UpdateConnectorRequest,
@@ -49,7 +50,12 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { evidenceFile, uploadAttachment } from '../service/evidence-service.ts';
+import {
+  evidenceFile,
+  uploadAttachment,
+  uploadTicketFile,
+  type Upload,
+} from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import { getProjectReadiness } from '../service/project-readiness.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
@@ -455,25 +461,40 @@ export function sourceRoutes(
       );
     },
   );
-  // a person's picture for a send-back or the ticket's AI (M3d-3): read back as an evidence
-  app.post(
-    '/v1/workspaces/:ws/tickets/:id/attachments',
-    {
-      bodyLimit: Math.ceil((ATTACHMENT_LIMIT * 4) / 3) + 64 * 1024,
-      schema: { params: Item, body: UploadAttachmentRequest, response: { 200: TicketAttachment } },
-    },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return uploadAttachment(
-        db,
-        evidenceDir,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof UploadAttachmentRequest>,
-      );
-    },
-  );
+  // a person's files: the body is the file, read as it comes onto the disk, never whole in memory
+  app.register(async (f) => {
+    f.removeAllContentTypeParsers();
+    f.addContentTypeParser('*', (_req, _payload, done) => done(null));
+    const upload = (req: FastifyRequest): Upload => ({
+      name: (req.query as Static<typeof UploadAttachmentQuery>).name,
+      contentType: req.headers['content-type'] ?? '',
+      body: req.raw,
+    });
+    const schema = (types: readonly string[]) => ({
+      params: Item,
+      querystring: UploadAttachmentQuery,
+      body: { content: Object.fromEntries(types.map((t) => [t, { schema: Type.Any() }])) },
+      response: { 200: TicketAttachment },
+    });
+    // a picture for a send-back or the ticket's AI (M3d-3): read back as an evidence
+    f.post(
+      '/v1/workspaces/:ws/tickets/:id/attachments',
+      { schema: schema(ATTACHMENT_TYPES) },
+      async (req) => {
+        const { ws, id } = p<Static<typeof Item>>(req);
+        return uploadAttachment(db, evidenceDir, user(req), ws, id, upload(req));
+      },
+    );
+    // screenshots and recordings for a ticket about to be made in the project (06 §17.1 第 17 条)
+    f.post(
+      '/v1/workspaces/:ws/projects/:id/attachments',
+      { schema: schema(TICKET_FILE_TYPES) },
+      async (req) => {
+        const { ws, id } = p<Static<typeof Item>>(req);
+        return uploadTicketFile(db, evidenceDir, user(req), ws, id, upload(req));
+      },
+    );
+  });
   app.post(
     '/v1/workspaces/:ws/tickets/:id/send-to-pc',
     { schema: { params: Item, response: { 200: Ok } } },

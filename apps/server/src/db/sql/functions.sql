@@ -580,6 +580,34 @@ begin
   );
 end $$;
 
+-- Files uploaded for a ticket that was never made (06 §17.1 第 17 条): attachments still without a round
+-- after p_hours. Same marking and returned files as sys_purge_evidence.
+create or replace function sys_purge_unused_attachments(p_hours int, p_limit int)
+returns table (workspace_id uuid, sha256 text, content_type text)
+language plpgsql security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  return query
+  with due as (
+    select e.id from evidences e
+    where e.kind = 'attachment' and e.round_id is null and e.storage_state = 'active'
+      and e.created_at < now() - make_interval(hours => p_hours)
+    order by e.created_at
+    limit p_limit
+    for update skip locked
+  ), gone as (
+    update evidences e set storage_state = 'purged_by_ttl', updated_at = now()
+    from due where e.id = due.id
+    returning e.workspace_id, e.sha256, e.content_type
+  )
+  select distinct g.workspace_id, g.sha256, g.content_type from gone g
+  where not exists (
+    select 1 from evidences x
+    where x.workspace_id = g.workspace_id and x.sha256 = g.sha256 and x.storage_state = 'active'
+      and x.id not in (select d.id from due d)
+  );
+end $$;
+
 -- Screenshots, videos and browser replays past the keeping time a project turned on (06 §2.10, 设置 →
 -- 项目 → 截图和录像保留): only projects with evidence_purge, only during their purge hour in the
 -- workspace's timezone; counted from the ticket's closed_at (open tickets keep everything) or from
@@ -1053,6 +1081,7 @@ revoke all on function sys_renew_lease(uuid, uuid, int) from public;
 revoke all on function sys_claim_expired(int, text, int) from public;
 revoke all on function sys_purge_evidence(text, int, int) from public;
 revoke all on function sys_purge_project_evidence(int) from public;
+revoke all on function sys_purge_unused_attachments(int, int) from public;
 revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
@@ -1098,6 +1127,7 @@ grant execute on function sys_renew_lease(uuid, uuid, int) to cc_app;
 grant execute on function sys_claim_expired(int, text, int) to cc_app;
 grant execute on function sys_purge_evidence(text, int, int) to cc_app;
 grant execute on function sys_purge_project_evidence(int) to cc_app;
+grant execute on function sys_purge_unused_attachments(int, int) to cc_app;
 grant execute on function app_enter_lease(uuid, uuid) to cc_app;
 grant execute on function cc_events_ensure_partitions(int) to cc_app;
 

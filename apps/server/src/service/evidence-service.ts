@@ -5,23 +5,30 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import {
   ATTACHMENT_LIMIT,
+  ATTACHMENT_TYPES,
   EVIDENCE_LIMIT,
   EVIDENCE_TYPES,
   evidenceFileName,
+  grants,
+  isRecording,
+  RECORDING_LIMIT,
+  TICKET_FILE_TYPES,
   type EvidenceKind,
   type TicketAttachment,
-  type UploadAttachmentRequest,
+  type TicketFile,
+  type TicketFileType,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
-import { evidences, rounds, tickets } from '../db/schema/index.ts';
+import { evidences, projects, rounds, tickets } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace } from './iam-service.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
 
 const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
   path.join(dir, ws, evidenceFileName(sha256, contentType));
@@ -80,55 +87,196 @@ export function uploadEvidence(
   });
 }
 
-/** the first bytes of a JPEG and a PNG: the type said must be what the file is */
-const MAGIC: Record<UploadAttachmentRequest['content_type'], number[]> = {
-  'image/jpeg': [0xff, 0xd8, 0xff],
-  'image/png': [0x89, 0x50, 0x4e, 0x47],
+/** whether a file starts the way its type says it does */
+const LOOKS_LIKE: Record<TicketFileType, (head: Buffer) => boolean> = {
+  'image/jpeg': (b) => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
+  'image/png': (b) => b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+  // both are boxes, the first one named at byte 4
+  'video/mp4': (b) => b.toString('latin1', 4, 8) === 'ftyp',
+  'video/quicktime': (b) =>
+    ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(b.toString('latin1', 4, 8)),
+  'video/webm': (b) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
 };
+
+/** a person's file on its way in: the request it is the body of, read as it comes */
+export interface Upload {
+  name: string;
+  contentType: string;
+  body: Readable;
+}
+
+/** Reads an upload onto the disk; `keep` puts it where its sha256 says, `drop` when nothing takes it. */
+async function receive(dir: string, ws: string, types: readonly TicketFileType[], u: Upload) {
+  const type = types.find((x) => x === u.contentType.split(';')[0]!.trim().toLowerCase());
+  const badType = () =>
+    new ApiFailure(400, types.some(isRecording) ? 'attachment.bad_file' : 'attachment.bad_type');
+  if (!type) throw badType();
+  const limit = isRecording(type) ? RECORDING_LIMIT : ATTACHMENT_LIMIT;
+  const tmp = path.join(dir, ws, `${crypto.randomUUID()}.tmp`);
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  const drop = () => fs.rmSync(tmp, { force: true });
+  const hash = crypto.createHash('sha256');
+  let size = 0;
+  let head = Buffer.alloc(0);
+  const out = await fs.promises.open(tmp, 'wx');
+  try {
+    // refused half-way: the connection stays, so the answer still reaches the caller
+    for await (const chunk of u.body.iterator({
+      destroyOnReturn: false,
+    }) as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > limit)
+        throw new ApiFailure(
+          413,
+          isRecording(type) ? 'attachment.recording_too_large' : 'attachment.too_large',
+        );
+      if (head.length < 16) head = Buffer.concat([head, chunk.subarray(0, 16)]);
+      hash.update(chunk);
+      await out.write(chunk);
+    }
+    if (!LOOKS_LIKE[type](head)) throw badType();
+  } catch (e) {
+    await out.close();
+    drop();
+    throw e;
+  }
+  await out.close();
+  const sha256 = hash.digest('hex');
+  return {
+    drop,
+    keep: () => {
+      fs.renameSync(tmp, fileOf(dir, ws, sha256, type));
+    },
+    row: {
+      kind: 'attachment',
+      nodeRunId: null,
+      name: u.name.trim().slice(0, 200) || 'file',
+      sha256,
+      contentType: type,
+      sizeBytes: size,
+    },
+  };
+}
 
 /**
  * A person's picture on a ticket (M3d-3): a photo or screenshot from the phone, kept like evidence
  * (kind `attachment`, no node run) under the round the ticket is in. Anyone who can see the ticket may
  * add one; it shows only where it is taken along (a send-back, a question to the ticket's AI).
  */
-export function uploadAttachment(
+export async function uploadAttachment(
   db: Db,
   dir: string,
   userId: string,
   ws: string,
   ticketId: string,
-  req: UploadAttachmentRequest,
+  u: Upload,
 ): Promise<TicketAttachment> {
-  const data = Buffer.from(req.data_base64, 'base64');
-  if (data.length > ATTACHMENT_LIMIT) throw new ApiFailure(413, 'attachment.too_large');
-  if (!MAGIC[req.content_type].every((b, i) => data[i] === b))
-    throw new ApiFailure(400, 'attachment.bad_type');
-  const sha256 = crypto.createHash('sha256').update(data).digest('hex');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)));
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [round] = await tx
-      .select({ id: rounds.id })
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-    if (!round) throw new ApiFailure(409, 'attachment.no_round');
-    keep(dir, ctx.workspaceId, sha256, req.content_type, data);
-    const name = req.name.trim().slice(0, 200) || 'image';
-    const row = await insertRow(tx, ctx, evidences, {
-      projectId: t.projectId,
-      roundId: round.id,
-      nodeRunId: null,
-      uploadedBy: userId,
-      kind: 'attachment',
-      name,
-      sha256,
-      contentType: req.content_type,
-      sizeBytes: data.length,
+  const at = (tx: Tx) => ticketRound(tx, ticketId);
+  // who may, before the file is read
+  await inWorkspace(db, userId, ws, at);
+  const file = await receive(dir, ws, ATTACHMENT_TYPES, u);
+  try {
+    return await inWorkspace(db, userId, ws, async (tx, ctx) => {
+      const { projectId, roundId } = await at(tx);
+      const row = await insertRow(tx, ctx, evidences, {
+        ...file.row,
+        projectId,
+        roundId,
+        uploadedBy: userId,
+      });
+      file.keep();
+      return { id: row.id, name: row.name };
     });
-    return { id: row.id, name };
+  } finally {
+    file.drop();
+  }
+}
+
+async function ticketRound(tx: Tx, ticketId: string) {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)));
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  const [round] = await tx
+    .select({ id: rounds.id })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round) throw new ApiFailure(409, 'attachment.no_round');
+  return { projectId: t.projectId, roundId: round.id };
+}
+
+/**
+ * A screenshot or recording for a ticket its uploader is about to make (06 §17.1 第 17 条): without a
+ * round until `takeFiles` hands it to the ticket; what no ticket took is purged a day later.
+ */
+export async function uploadTicketFile(
+  db: Db,
+  dir: string,
+  userId: string,
+  ws: string,
+  projectId: string,
+  u: Upload,
+): Promise<TicketAttachment> {
+  const may = async (tx: Tx) => {
+    if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
+      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:create' });
+    const [p] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
+    if (!p) throw new ApiFailure(404, 'project.not_found');
+  };
+  await inWorkspace(db, userId, ws, may);
+  const file = await receive(dir, ws, TICKET_FILE_TYPES, u);
+  try {
+    return await inWorkspace(db, userId, ws, async (tx, ctx) => {
+      await may(tx);
+      const row = await insertRow(tx, ctx, evidences, {
+        ...file.row,
+        projectId,
+        roundId: null,
+        uploadedBy: userId,
+      });
+      file.keep();
+      return { id: row.id, name: row.name };
+    });
+  } finally {
+    file.drop();
+  }
+}
+
+/**
+ * The files a new ticket takes, in the order given: the caller's own uploads to the project no other
+ * ticket has. 400 for anything else. Held until the transaction ends, so the purge leaves them.
+ */
+export async function takeFiles(
+  tx: Tx,
+  projectId: string,
+  userId: string,
+  ids: readonly string[] | undefined,
+): Promise<TicketFile[]> {
+  const want = [...new Set(ids ?? [])];
+  if (!want.length) return [];
+  const rows = await tx
+    .select()
+    .from(evidences)
+    .where(
+      and(
+        inArray(evidences.id, want),
+        eq(evidences.projectId, projectId),
+        eq(evidences.kind, 'attachment'),
+        eq(evidences.uploadedBy, userId),
+        isNull(evidences.roundId),
+        isNull(evidences.deletedAt),
+        eq(evidences.storageState, 'active'),
+      ),
+    )
+    .for('update');
+  return want.map((id) => {
+    const e = rows.find((r) => r.id === id);
+    if (!e) throw new ApiFailure(400, 'attachment.not_found');
+    return { id, name: e.name, content_type: e.contentType, size_bytes: e.sizeBytes };
   });
 }
 
@@ -170,6 +318,9 @@ export async function attachmentsFor(
   return want.map((id) => ({ id, name: ok.get(id)! }));
 }
 
+/** files uploaded for a ticket that was never made are kept this long */
+const UNUSED_HOURS = 24;
+
 /**
  * Evidence past its keeping time (06 §2.10): the rows become purged_by_ttl in every workspace and
  * files nothing active points at any more are deleted: failure traces after a fixed time, screenshots,
@@ -188,6 +339,7 @@ export async function purgeExpiredEvidence(db: Db, dir: string, o: { traceDays: 
     }
   };
   await drain('select * from sys_purge_evidence($1, $2, $3)', ['trace', o.traceDays]);
+  await drain('select * from sys_purge_unused_attachments($1, $2)', [UNUSED_HOURS]);
   // screenshots, videos and replays of projects that turned on 截图和录像保留, in their purge hour
   await drain('select * from sys_purge_project_evidence($1)', []);
 }
