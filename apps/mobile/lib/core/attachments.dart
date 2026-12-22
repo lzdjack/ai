@@ -1,8 +1,9 @@
 // Pictures a person takes along (M3d-3, 06 §13.6 item 4): a photo or a screenshot from the album, sent back with
 // a review or asked about with the ticket's AI. Each one is uploaded as soon as it is picked
 // (`POST …/tickets/:id/attachments`) and goes along by its id; a screenshot of the round (from the large preview)
-// goes along as it is, by its evidence id. A recording plays from a file: it is read once with the caller's token.
-import 'dart:convert';
+// goes along as it is, by its evidence id. The screenshots and recordings of a new ticket (06 §17.1 第 17 条) are
+// uploaded when it is created (`POST …/projects/:id/attachments`). A recording plays from a file: it is read once
+// with the caller's token.
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -16,6 +17,20 @@ import 'session.dart';
 
 /// at most this many pictures go with one send-back or question (core-protocol ATTACHMENTS_PER_MESSAGE)
 const attachmentsPerMessage = 6;
+
+/// the largest picture and recording (core-protocol ATTACHMENT_LIMIT, RECORDING_LIMIT)
+const _pictureLimit = 10 * 1024 * 1024;
+const _recordingLimit = 100 * 1024 * 1024;
+
+/// the recordings the server takes, with the extension the player tells them by (core-protocol RECORDING_TYPES)
+const _recordingTypes = {'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm'};
+
+/// A picture or recording a message or a ticket took along, to open again.
+typedef AttachedFile = ({String id, String name, bool recording});
+
+extension TicketFileAttached on TicketFile {
+  AttachedFile get attached => (id: id, name: name, recording: _recordingTypes.containsKey(contentType));
+}
 
 /// where a picture comes from
 enum PictureSource { camera, album }
@@ -37,6 +52,40 @@ final picturePickerProvider = Provider<Future<PickedPicture?> Function(PictureSo
     return (name: x.name, type: png ? 'image/png' : 'image/jpeg', bytes: await x.readAsBytes());
   },
 );
+
+/// A screen recording as it is on the phone: [read] opens the file from its start, each time.
+typedef PickedRecording = ({String name, String type, int size, Stream<List<int>> Function() read});
+
+/// Picks a screen recording from the album.
+final recordingPickerProvider = Provider<Future<PickedRecording?> Function()>(
+  (ref) => () async {
+    final x = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (x == null) return null;
+    final ext = x.name.split('.').last.toLowerCase();
+    final type = _recordingTypes.entries.where((e) => e.value == ext || (ext == 'm4v' && e.value == 'mp4')).firstOrNull;
+    return (name: x.name, type: type?.key ?? 'video/$ext', size: await x.length(), read: x.openRead);
+  },
+);
+
+/// Sends a file as the request's body; [read] is called again when the request is replayed.
+Future<TicketAttachment> _send(
+  Ref ref,
+  String path, {
+  required String name,
+  required String type,
+  required int size,
+  required Stream<List<int>> Function() read,
+}) async {
+  final res = await ref
+      .read(rawDioProvider)
+      .post<Map<String, dynamic>>(
+        path,
+        queryParameters: {'name': name},
+        data: read(),
+        options: Options(contentType: type, headers: {Headers.contentLengthHeader: size}, extra: {'cc.body': read}),
+      );
+  return TicketAttachment.fromJson(res.data!);
+}
 
 /// One picture that goes along: uploaded (its bytes are here) or a screenshot of the round (by its evidence id).
 class Attachment {
@@ -76,7 +125,13 @@ class AttachmentsNotifier extends Notifier<Attachments> {
   /// A screenshot of the round, as it is.
   void preset(String evidenceId, String name) {
     if (state.full || state.items.any((x) => x.id == evidenceId)) return;
-    state = Attachments(items: [...state.items, Attachment(id: evidenceId, name: name)], uploading: state.uploading);
+    state = Attachments(
+      items: [
+        ...state.items,
+        Attachment(id: evidenceId, name: name),
+      ],
+      uploading: state.uploading,
+    );
   }
 
   /// Takes or picks a picture and uploads it.
@@ -87,18 +142,20 @@ class AttachmentsNotifier extends Notifier<Attachments> {
     state = Attachments(items: state.items, uploading: state.uploading + 1);
     try {
       final ws = ref.read(authProvider).workspaceId!;
-      final got = await ref.read(apiProvider).tickets.postWorkspacesTicketsByIdAttachments(
-        ws: ws,
-        id: key.id,
-        body: UploadAttachmentRequest(
-          name: p.name,
-          contentType: UploadAttachmentRequestContentType.fromJson(p.type),
-          dataBase64: base64Encode(p.bytes),
-        ),
+      final got = await _send(
+        ref,
+        '/v1/workspaces/$ws/tickets/${key.id}/attachments',
+        name: p.name,
+        type: p.type,
+        size: p.bytes.length,
+        read: () => Stream.value(p.bytes),
       );
       if (!ref.mounted) return;
       state = Attachments(
-        items: [...state.items, Attachment(id: got.id, name: got.name, bytes: p.bytes)],
+        items: [
+          ...state.items,
+          Attachment(id: got.id, name: got.name, bytes: p.bytes),
+        ],
         uploading: state.uploading - 1,
       );
     } on Object catch (e) {
@@ -113,16 +170,166 @@ class AttachmentsNotifier extends Notifier<Attachments> {
   void clear() => state = const Attachments();
 }
 
-/// A recording of a round, as a file to play: read once with the caller's token, kept in the temporary folder.
+/// One screenshot or recording of a ticket about to be made.
+class NewFile {
+  const NewFile({
+    required this.key,
+    required this.name,
+    required this.type,
+    required this.size,
+    required this.read,
+    this.bytes,
+    this.project,
+    this.id,
+    this.sending = false,
+    this.failed,
+  });
+  final int key;
+  final String name;
+  final String type;
+  final int size;
+  final Stream<List<int>> Function() read;
+
+  /// to show it small; null: a recording
+  final Uint8List? bytes;
+
+  /// the project it was uploaded to, and its id there: changing the project uploads it again
+  final String? project;
+  final String? id;
+  final bool sending;
+
+  /// why it was not uploaded
+  final ApiFailure? failed;
+
+  bool get recording => bytes == null;
+
+  NewFile _now({String? project, String? id, bool sending = false, ApiFailure? failed}) => NewFile(
+    key: key,
+    name: name,
+    type: type,
+    size: size,
+    read: read,
+    bytes: bytes,
+    project: project,
+    id: id,
+    sending: sending,
+    failed: failed,
+  );
+}
+
+/// why a file can't go on a ticket
+enum FileRefusal { type, pictureSize, recordingSize }
+
+class NewFiles {
+  const NewFiles({this.items = const [], this.refused});
+  final List<NewFile> items;
+
+  /// why the last pick was not taken
+  final FileRefusal? refused;
+
+  bool get full => items.length >= attachmentsPerMessage;
+  int get failed => items.where((x) => x.failed != null).length;
+  bool get sending => items.any((x) => x.sending);
+}
+
+/// The files of the ticket being made: uploaded when it is created, a failed one again by itself.
+final newFilesProvider = NotifierProvider.autoDispose<NewFilesNotifier, NewFiles>(NewFilesNotifier.new);
+
+class NewFilesNotifier extends Notifier<NewFiles> {
+  var _next = 0;
+
+  @override
+  NewFiles build() => const NewFiles();
+
+  /// The picker names its files at random: [label] and a number tell them apart on the ticket.
+  String _name(String label, String picked) => '$label-${_next + 1}.${picked.split('.').last.toLowerCase()}';
+
+  Future<void> addPicture(PictureSource source, String label) async {
+    final p = await ref.read(picturePickerProvider)(source);
+    if (p == null || !ref.mounted) return;
+    _add(
+      NewFile(
+        name: _name(label, p.name),
+        key: _next++,
+        type: p.type,
+        size: p.bytes.length,
+        read: () => Stream.value(p.bytes),
+        bytes: p.bytes,
+      ),
+      p.bytes.length > _pictureLimit ? FileRefusal.pictureSize : null,
+    );
+  }
+
+  Future<void> addRecording(String label) async {
+    final p = await ref.read(recordingPickerProvider)();
+    if (p == null || !ref.mounted) return;
+    _add(
+      NewFile(name: _name(label, p.name), key: _next++, type: p.type, size: p.size, read: p.read),
+      !_recordingTypes.containsKey(p.type)
+          ? FileRefusal.type
+          : p.size > _recordingLimit
+          ? FileRefusal.recordingSize
+          : null,
+    );
+  }
+
+  void _add(NewFile x, FileRefusal? refused) =>
+      state = NewFiles(items: [...state.items, if (refused == null && !state.full) x], refused: refused);
+
+  void remove(int key) => state = NewFiles(items: [...state.items.where((x) => x.key != key)]);
+
+  Future<void> retry(int key, String project) async {
+    final x = state.items.where((x) => x.key == key).firstOrNull;
+    if (x != null && !x.sending) await _upload(x, project);
+  }
+
+  /// Uploads what is not there yet; null when one did not make it.
+  Future<List<String>?> sendAll(String project) async {
+    final ids = await Future.wait([for (final x in state.items) _upload(x, project)]);
+    return ids.contains(null) ? null : ids.nonNulls.toList();
+  }
+
+  Future<String?> _upload(NewFile x, String project) async {
+    if (x.id != null && x.project == project) return x.id;
+    _put(x._now(sending: true));
+    try {
+      final ws = ref.read(authProvider).workspaceId!;
+      final got = await _send(
+        ref,
+        '/v1/workspaces/$ws/projects/$project/attachments',
+        name: x.name,
+        type: x.type,
+        size: x.size,
+        read: x.read,
+      );
+      if (!ref.mounted) return null;
+      _put(x._now(project: project, id: got.id));
+      return got.id;
+    } on Object catch (e) {
+      if (ref.mounted) _put(x._now(failed: ApiFailure.from(e)));
+      return null;
+    }
+  }
+
+  void _put(NewFile x) =>
+      state = NewFiles(items: [for (final y in state.items) y.key == x.key ? x : y], refused: state.refused);
+}
+
+/// A recording of a round or a ticket, as a file to play: read once with the caller's token, kept in the temporary
+/// folder under the extension of its type, which the player goes by.
 final videoFileProvider = FutureProvider.autoDispose.family<File, String>((ref, evidenceId) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) throw ApiFailure('auth.signed_out', '');
-  final f = File('${Directory.systemTemp.path}/cc-video-$evidenceId.mp4');
-  if (f.existsSync() && f.lengthSync() > 0) return f;
+  File at(String ext) => File('${Directory.systemTemp.path}/cc-video-$evidenceId.$ext');
+  for (final ext in _recordingTypes.values) {
+    final f = at(ext);
+    if (f.existsSync() && f.lengthSync() > 0) return f;
+  }
   try {
     final res = await ref
         .read(rawDioProvider)
         .get<List<int>>('/v1/workspaces/$ws/evidence/$evidenceId', options: Options(responseType: ResponseType.bytes));
+    final f = at(_recordingTypes[res.headers.value(Headers.contentTypeHeader)?.split(';').first] ?? 'mp4');
     await f.writeAsBytes(res.data!, flush: true);
     return f;
   } on Object catch (e) {

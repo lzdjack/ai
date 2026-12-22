@@ -415,6 +415,8 @@ class AuthNotifier extends Notifier<Auth> {
       return h.next(e);
     }
     o.extra['cc.retried'] = true;
+    // a body read from a file goes over the wire once: read it again
+    if (o.extra['cc.body'] case final Stream<List<int>> Function() again) o.data = again();
     o.headers['Authorization'] = 'Bearer $_access';
     try {
       h.resolve(await _dio.fetch<dynamic>(o));

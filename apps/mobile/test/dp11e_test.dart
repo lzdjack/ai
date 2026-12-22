@@ -1,13 +1,16 @@
 // DP11e (06 §17.1 #1-#6, 01 §10.18): acceptance check confirmation card & sheet, approve lock & error toast,
 // manual new ticket page (+ button, kind, fixer picker), and single-trunk release view (wait banner, no external_iid,
-// explicit 修复完成).
+// explicit 修复完成). DP13c1 (06 §17.1 #17): the new ticket picks its environment and takes a screenshot and a
+// recording along; one that did not go up is tried again by itself.
 import 'dart:convert';
 
 import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/core/attachments.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/acceptance_card.dart';
+import 'package:cloudcraft/pages/attachment_parts.dart' show AttachedFiles;
 import 'package:cloudcraft/pages/new_ticket_page.dart';
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -15,6 +18,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
 
 final _now = DateTime.now().toUtc().toIso8601String();
 
@@ -76,12 +83,21 @@ Map<String, Object?> _ticketDetail({
   'mobile_l2_approve': false,
   'source': null,
   'missing_fixer': false,
+  'attachments': <Object>[],
+  'created_by_name': '林某',
   'assignees': [
     {'user_id': 'u1', 'display_name': '林某'},
   ],
   'restart': null,
   'completion': status == 'approved'
-      ? {'prod_live': false, 'delivered': delivered, 'stages': {'test': false, 'production': false}, 'releasing': false, 'platform_confirmed': null, 'can': canComplete}
+      ? {
+          'prod_live': false,
+          'delivered': delivered,
+          'stages': {'test': false, 'production': false},
+          'releasing': false,
+          'platform_confirmed': null,
+          'can': canComplete,
+        }
       : null,
   'platform_confirm': null,
   'source_recall': null,
@@ -93,6 +109,7 @@ Map<String, Object?> _ticketDetail({
       'round_no': 1,
       'started_at': _now,
       'cause': 'initial',
+      'repro_env': {'name': '测试环境', 'url': null, 'tier': 'test_gate', 'missing': null},
       'status': status == 'approved' || status == 'done' ? 'approved' : 'delivered',
       'reason': null,
       'executor': 'bot',
@@ -311,6 +328,9 @@ class _FakeServer implements HttpClientAdapter {
   _FakeServer(this.handle);
   final (int, Object?) Function(RequestOptions req) handle;
 
+  /// the files sent so far: name, type and bytes
+  final uploads = <(Object?, String?, List<int>)>[];
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -327,6 +347,11 @@ class _FakeServer implements HttpClientAdapter {
     if (p == '/v1/me') return _json(200, _me());
     if (p == '/v1/workspaces/ws1') return _json(200, _ws());
     if (options.method == 'PUT' && p.startsWith('/v1/me/devices/')) return _json(200, {'ok': true});
+    if (p.startsWith('/v1/workspaces/ws1/evidence/')) return ResponseBody.fromBytes(_png, 200);
+    if (p.endsWith('/attachments')) {
+      final bytes = [await for (final x in requestStream!) ...x];
+      uploads.add((options.queryParameters['name'], options.contentType, bytes));
+    }
     final (code, body) = handle(options);
     return _json(code, body);
   }
@@ -349,7 +374,7 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<void> _start(WidgetTester tester, _FakeServer server) async {
+Future<void> _start(WidgetTester tester, _FakeServer server, {PickedRecording? Function()? recording}) async {
   const keychain = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, (_) async => null);
   addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, null));
@@ -367,6 +392,9 @@ Future<void> _start(WidgetTester tester, _FakeServer server) async {
         sessionConfigProvider.overrideWithValue(
           SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
         ),
+        // the album: a small picture, or the recording the test puts there
+        picturePickerProvider.overrideWithValue((_) async => (name: 'shot.png', type: 'image/png', bytes: _png)),
+        recordingPickerProvider.overrideWithValue(() async => recording?.call()),
       ],
       child: const CcApp(),
     ),
@@ -460,6 +488,9 @@ void main() {
     await _settle(tester);
     expect(reviewCalls, 0);
 
+    // it comes after what the ticket was made with and the delivery: from under the dock
+    await Scrollable.ensureVisible(tester.element(find.text('看内容')), alignment: .3);
+    await _settle(tester);
     await tester.tap(find.text('看内容'));
     await _settle(tester);
     expect(find.text('另一个看不到改动的 AI'), findsOneWidget);
@@ -523,6 +554,8 @@ void main() {
   ) async {
     Map<String, Object?>? createdBody;
     var askedBlocked = false;
+    var dropped = false;
+    PickedRecording? recording;
     final tickets = <Map<String, Object?>>[];
 
     final server = _FakeServer((req) {
@@ -565,6 +598,8 @@ void main() {
           {
             'items': [
               {'id': 'e1', 'env_code': 'test', 'env_tier': 'test_gate', 'name': '测试环境', 'entry_url': 'http://t'},
+              {'id': 'e2', 'env_code': 'pre', 'env_tier': 'custom', 'name': '预发', 'entry_url': 'https://pre.t/a'},
+              {'id': 'e3', 'env_code': 'prod', 'env_tier': 'production', 'name': '正式环境', 'entry_url': 'https://t'},
             ],
             'next_cursor': null,
             'has_more': false,
@@ -583,9 +618,22 @@ void main() {
           },
         );
       }
+      if (p == '/v1/workspaces/ws1/projects/p1/attachments') {
+        final name = '${req.queryParameters['name']}'.split('.').last;
+        // the network drops on the recording, once
+        if (name == 'mov' && !dropped) {
+          dropped = true;
+          throw DioException.connectionError(requestOptions: req, reason: 'gone');
+        }
+        return (201, {'id': 'att-$name', 'name': name});
+      }
       if (p == '/v1/workspaces/ws1/projects/p1/tickets' && req.method == 'POST') {
         createdBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
         final created = _ticketDetail(id: 't-new', no: 'M-9', title: createdBody!['title']! as String);
+        created['attachments'] = [
+          {'id': 'att-shot.png', 'name': 'shot.png', 'content_type': 'image/png', 'size_bytes': 70},
+          {'id': 'att-rec.mov', 'name': 'rec.mov', 'content_type': 'video/quicktime', 'size_bytes': 3},
+        ];
         tickets.add(created);
         return (
           201,
@@ -613,7 +661,7 @@ void main() {
       return (200, <String, Object>{});
     });
 
-    await _start(tester, server);
+    await _start(tester, server, recording: () => recording);
 
     await tester.tap(find.byIcon(CupertinoIcons.add));
     await _settle(tester);
@@ -644,13 +692,60 @@ void main() {
     await tester.enterText(fields.last, '满 100 减 20 说明文字');
     await _settle(tester);
 
+    // where the Bot reproduces it: every environment, or none
+    await tester.tap(find.text('测试环境'));
+    await _settle(tester);
+    expect(find.text(l.wbNewEnvReadonly), findsOneWidget);
+    expect(find.text(l.wbNewEnvOff), findsOneWidget);
+    await tester.tap(find.text('预发'));
+    await _settle(tester);
+
+    // a screenshot and a recording; a file the server does not take is refused at once
+    await tester.ensureVisible(find.text(l.mNewFoot));
+    await tester.tap(find.text(l.mNewShot));
+    await _settle(tester);
+    recording = (name: 'x.avi', type: 'video/avi', size: 3, read: () => Stream.value([1, 2, 3]));
+    await tester.tap(find.text(l.mNewRecording));
+    await _settle(tester);
+    expect(find.text(l.errorAttachmentBadFile), findsOneWidget);
+    recording = (name: 'rec.mov', type: 'video/quicktime', size: 3, read: () => Stream.value([1, 2, 3]));
+    await tester.tap(find.text(l.mNewRecording));
+    await _settle(tester);
+    expect(find.text(l.errorAttachmentBadFile), findsNothing);
+    expect(find.text(l.mNewFilesNote(attachmentsPerMessage, 2)), findsOneWidget);
+    expect(server.uploads, isEmpty);
+
+    // 创建 uploads them first: one did not make it, so there is no ticket yet
+    await tester.tap(find.text('创建'));
+    await _settle(tester);
+    expect(find.text(l.mNewFilesFailed(1)), findsOneWidget);
+    expect(createdBody, isNull);
+    await tester.tap(find.text(l.wbNewFilesRetry));
+    await _settle(tester);
+    expect(find.text(l.mNewFilesFailed(1)), findsNothing);
+
     await tester.tap(find.text('创建'));
     await _settle(tester);
 
+    // the screenshot went up once, the recording twice
+    expect(
+      [for (final (name, type, _) in server.uploads) (name, type)],
+      [
+        ('${l.mNewShot}-1.png', 'image/png'),
+        ('${l.mNewRecording}-3.mov', 'video/quicktime'),
+        ('${l.mNewRecording}-3.mov', 'video/quicktime'),
+      ],
+    );
+    expect(server.uploads.last.$3, [1, 2, 3]);
+    expect(createdBody?['repro_env_code'], 'pre');
+    expect(createdBody?['attachment_ids'], ['att-png', 'att-mov']);
     expect(createdBody?['title'], '下单页加优惠券说明');
     expect(createdBody?['kind'], 'requirement');
     expect(createdBody?['assignee_user_id'], 'u2');
     expect(find.text('M-9'), findsOneWidget);
+    // the conversation opens with what it was made with
+    expect(find.byType(AttachedFiles), findsOneWidget);
+    expect(find.textContaining(l.wbFlowCreatedIn('测试环境')), findsOneWidget);
   });
 
   testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (

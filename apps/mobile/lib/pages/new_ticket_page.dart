@@ -1,9 +1,11 @@
-// Manual ticket creation page (01 §10.18, 06 §17.1 #1, 定稿图 `移动端-工单-确认验收检查与手动建单` screen 3).
+// Manual ticket creation page (01 §10.18, 06 §17.1 #1 #17, 定稿图 `移动端-工单-确认验收检查与手动建单` screen 3,
+// `移动端-手动建单-环境与附件`).
 // Opened from the top-right 「+」 button on the ticket list. Returns the newly created ticket ID on success.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/attachments.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart';
@@ -11,6 +13,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'attachment_parts.dart';
 
 class NewTicketPage extends ConsumerStatefulWidget {
   const NewTicketPage({super.key});
@@ -32,8 +35,11 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   /// projects a ticket can be fixed in (a read-write repo: the readiness `code` item, as on PC)
   Set<String> _ready = const {};
 
-  /// each project's test environment, where Bot reproduces the problem
-  Map<String, EnvironmentRow?> _envs = const {};
+  /// each project's environments, in its own order
+  Map<String, List<EnvironmentRow>> _envs = const {};
+
+  /// where Bot reproduces the problem; not chosen: the project's first test environment
+  ({EnvironmentRow? env})? _envChoice;
 
   List<ProjectFixer> _fixers = const [];
   var _loadingFixers = false;
@@ -48,6 +54,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   void initState() {
     super.initState();
     _title.addListener(() => setState(() {}));
+    _steps.addListener(() => setState(() {}));
     _titleFocus.addListener(() => setState(() {}));
     _stepsFocus.addListener(() => setState(() {}));
     _loadProjects();
@@ -82,12 +89,12 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       );
       if (!mounted) return;
       final ready = <String>{};
-      final envs = <String, EnvironmentRow?>{};
+      final envs = <String, List<EnvironmentRow>>{};
       for (final (i, p) in res.items.indexed) {
         final readiness = facts[i][0] as ProjectReadiness;
         final env = facts[i][1] as EnvironmentList;
         if (readiness.items.any((x) => x.key == ProjectReadinessItemKey.code && x.ok)) ready.add(p.id);
-        envs[p.id] = env.items.where((e) => e.envTier == 'test_gate').firstOrNull;
+        envs[p.id] = env.items;
       }
       final first = res.items.where((p) => ready.contains(p.id)).firstOrNull;
       setState(() {
@@ -134,33 +141,56 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
 
   void _selectProject(String id) {
     if (_projectId == id) return;
-    setState(() => _projectId = id);
+    setState(() {
+      _projectId = id;
+      _envChoice = null;
+    });
     _loadFixers(id);
   }
 
-  bool get _canSubmit => !_submitting && _projectId != null && _title.text.trim().isNotEmpty;
+  List<EnvironmentRow> get _projectEnvs => _envs[_projectId] ?? const [];
+
+  /// null: reproduced by tests alone
+  EnvironmentRow? get _env =>
+      _envChoice == null ? _projectEnvs.where((e) => e.envTier == 'test_gate').firstOrNull : _envChoice!.env;
+
+  /// a title, and words or a file; a file that did not go up is tried again or taken off first
+  bool _canSubmit(NewFiles files) =>
+      !_submitting &&
+      _projectId != null &&
+      _title.text.trim().isNotEmpty &&
+      (_steps.text.trim().isNotEmpty || files.items.isNotEmpty) &&
+      files.failed == 0 &&
+      !files.sending;
 
   Future<void> _submit() async {
-    if (!_canSubmit) return;
+    if (!_canSubmit(ref.read(newFilesProvider))) return;
     final ws = ref.read(authProvider).workspaceId;
     if (ws == null) return;
     setState(() {
       _submitting = true;
       _error = null;
     });
+    final project = _projectId!;
+    final env = _env;
     try {
+      final files = await ref.read(newFilesProvider.notifier).sendAll(project);
+      if (files == null || !mounted) return;
       final res = await ref
           .read(apiProvider)
           .projects
           .postWorkspacesProjectsByIdTickets(
             ws: ws,
-            id: _projectId!,
+            id: project,
             body: CreateTicketRequest(
               title: _title.text.trim(),
               body: _steps.text.trim(),
               priority: _priority,
               kind: _kind,
               assigneeUserId: _assigneeId,
+              reproEnvCode: env?.envCode,
+              reproWithoutEnv: env == null && _projectEnvs.isNotEmpty ? true : null,
+              attachmentIds: files.isEmpty ? null : files,
             ),
           );
       ref.invalidate(ticketsProvider);
@@ -185,15 +215,26 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     if (picked != null && mounted) setState(() => _assigneeId = picked);
   }
 
+  Future<void> _pickEnv() async {
+    final picked = await showCupertinoModalPopup<({EnvironmentRow? env})>(
+      context: context,
+      builder: (_) => _EnvSheet(envs: _projectEnvs, selected: _env),
+    );
+    if (picked != null && mounted) setState(() => _envChoice = picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    final files = ref.watch(newFilesProvider);
+    final canSubmit = _canSubmit(files);
     final me = ref.watch(authProvider).me;
     final selectedFixer = _fixers.where((x) => x.userId == _assigneeId).firstOrNull;
     final fixerName = selectedFixer?.name ?? me?.displayName ?? '';
     final isMe = selectedFixer != null ? selectedFixer.userId == me?.id : true;
-    final env = _projectId == null ? null : _envs[_projectId];
+    final hasEnvs = _projectEnvs.isNotEmpty;
+    final env = _env;
 
     return CcPushedPage(
       child: Column(
@@ -203,7 +244,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
             title: l.mNewTitle,
             trailing: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: _canSubmit ? _submit : null,
+              onTap: canSubmit ? _submit : null,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: CcSize.mTouch, minWidth: 44),
                 child: Align(
@@ -215,7 +256,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
-                            color: _canSubmit ? c.inkBlue : c.text3,
+                            color: canSubmit ? c.inkBlue : c.text3,
                           ),
                         ),
                 ),
@@ -312,22 +353,30 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                         ),
                       ),
                       Container(height: 1, color: c.hair),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        child: Row(
-                          children: [
-                            Text(l.wbNewEnv, style: TextStyle(fontSize: 15, color: c.text)),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                env?.name ?? l.wbNewEnvNone,
-                                textAlign: TextAlign.right,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 15, color: env == null ? c.text3 : c.text2),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: hasEnvs ? _pickEnv : null,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          child: Row(
+                            children: [
+                              Text(l.wbNewEnv, style: TextStyle(fontSize: 15, color: c.text)),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  env?.name ?? (hasEnvs ? l.wbNewEnvOff : l.wbNewEnvNone),
+                                  textAlign: TextAlign.right,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 15, color: hasEnvs ? c.text2 : c.text3),
+                                ),
                               ),
-                            ),
-                          ],
+                              if (hasEnvs) ...[
+                                const SizedBox(width: 6),
+                                Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -344,6 +393,14 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                   placeholder: l.wbNewStepsPlaceholder,
                   minLines: 4,
                   maxLines: 7,
+                ),
+                const SizedBox(height: 16),
+                _FieldLabel(l.wbNewFiles, note: l.mNewFilesNote(attachmentsPerMessage, files.items.length)),
+                NewFilesField(projectId: _projectId, busy: _submitting),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Text(l.mNewFoot, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 14),
@@ -364,15 +421,25 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
 }
 
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
+  const _FieldLabel(this.text, {this.note});
   final String text;
+
+  /// at the right
+  final String? note;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(left: 2, bottom: 8),
-    child: Text(
-      text,
-      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: context.cc.text2),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: context.cc.text2),
+          ),
+        ),
+        if (note != null) Text(note!, style: TextStyle(fontSize: 12, color: context.cc.text3)),
+      ],
     ),
   );
 }
@@ -541,6 +608,91 @@ class _FixerSheet extends StatelessWidget {
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: c.text3),
         ),
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+}
+
+/// Where Bot reproduces the problem: every environment of the project, or none.
+class _EnvSheet extends StatelessWidget {
+  const _EnvSheet({required this.envs, required this.selected});
+  final List<EnvironmentRow> envs;
+  final EnvironmentRow? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    Widget row(EnvironmentRow? e) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).pop((env: e)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 58),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    e?.name ?? l.wbNewEnvOff,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    e == null ? l.wbNewEnvOffHint : e.entryUrl.replaceFirst(RegExp('^https?://'), ''),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: c.text3),
+                  ),
+                ],
+              ),
+            ),
+            if (e?.envTier == 'production') ...[
+              const SizedBox(width: 8),
+              CcTag(l.wbNewEnvReadonly, tone: CcTagTone.orange),
+            ],
+            if (e?.id == selected?.id) ...[
+              const SizedBox(width: 8),
+              Icon(CupertinoIcons.checkmark_alt, size: 18, color: c.inkBlue),
+            ],
+          ],
+        ),
+      ),
+    );
+    return CcSheet(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                l.wbNewEnv,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
+              ),
+            ),
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 32),
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(l.mkClose, style: TextStyle(fontSize: 15, color: c.text2)),
+            ),
+          ],
+        ),
+        Text(l.mNewEnvSub, style: TextStyle(fontSize: 12, color: c.text3)),
+        const SizedBox(height: 12),
+        CcGlass(
+          raised: true,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Column(
+            children: [
+              for (final (i, e) in envs.indexed) ...[if (i > 0) Container(height: 1, color: c.hair), row(e)],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        CcGlass(raised: true, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), child: row(null)),
         const SizedBox(height: 6),
       ],
     );

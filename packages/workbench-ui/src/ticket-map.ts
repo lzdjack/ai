@@ -9,7 +9,7 @@ import type {
   TicketSummary,
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
-import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
+import { helpReasonText, isRecording, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
 import { clock } from './round-map.ts';
@@ -416,6 +416,14 @@ function usedVM(
   const state = last && supplementState(r, last);
   return {
     material: t(d.source ? 'wb.rail.used.material.source' : 'wb.rail.used.material.manual'),
+    env: {
+      text: r.repro_env.name ?? t('wb.rail.used.env_off'),
+      warn: !r.repro_env.missing
+        ? null
+        : r.repro_env.name
+          ? t('wb.rail.used.env_missing', { name: r.repro_env.missing, now: r.repro_env.name })
+          : t('wb.rail.used.env_missing_none', { name: r.repro_env.missing }),
+    },
     mine:
       last && state
         ? {
@@ -496,6 +504,36 @@ export function ticketVM(
             : r.cause,
       }),
     });
+    // a ticket made by hand opens with what its maker wrote: nothing else shows it before the delivery
+    if (i === 0 && !d.source)
+      flow.push({
+        kind: 'user',
+        opening: true,
+        text: d.body,
+        note: [
+          ...(d.created_by_name
+            ? [
+                t('wb.flow.created_note', {
+                  name: d.created_by_name,
+                  at: shortTime(r.started_at, t),
+                }),
+              ]
+            : []),
+          r.repro_env.name
+            ? t('wb.flow.created_in', { env: r.repro_env.name })
+            : t('wb.flow.created_off'),
+        ].join(' · '),
+        ...(d.attachments.length
+          ? {
+              shots: d.attachments.map((a) => ({
+                id: a.id,
+                label: a.name,
+                video: isRecording(a.content_type),
+                ...(o.images[a.id] ? { image: o.images[a.id]! } : {}),
+              })),
+            }
+          : {}),
+      });
     if (prev?.review?.result === 'rejected')
       flow.push({
         kind: 'user',

@@ -32,6 +32,7 @@ export * from './invite-watch.ts';
 export * from './review-parts.tsx';
 export * from './ticket-code.tsx';
 export * from './ticket-evidence.tsx';
+export * from './ticket-files.tsx';
 export * from './ticket-log.tsx';
 export * from './preview-dialog.tsx';
 export * from './settings-parts.tsx';

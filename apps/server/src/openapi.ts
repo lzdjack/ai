@@ -269,7 +269,15 @@ export function openApiOf(routes: RouteOptions[]) {
           ? {
               requestBody: {
                 required: true,
-                content: { 'application/json': { schema: c.schema(schema.body) } },
+                // a file sent as the body in its own type, read as it comes; else JSON
+                content: schema.body.content
+                  ? Object.fromEntries(
+                      Object.keys(schema.body.content).map((type) => [
+                        type,
+                        { schema: { type: 'string', format: 'binary' } },
+                      ]),
+                    )
+                  : { 'application/json': { schema: c.schema(schema.body) } },
               },
             }
           : {}),

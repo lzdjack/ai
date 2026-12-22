@@ -3696,7 +3696,7 @@ def p_newticket():
       <!-- 附件与截图 -->
       <div class="row g10" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
         <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)">{I("paperclip",14)}</span>
-        <div class="col grow" style="min-width:0"><span class="f12.5 w6" style="font-size:12.5px">export-filename-bug.png</span><span class="f11 t3">428 KB · 作为修前参考材料交给 Bot</span></div>
+        <div class="col grow" style="min-width:0"><span class="f12.5 w6" style="font-size:12.5px">export-filename-bug.png</span><span class="f11 t3">428 KB · 工单里能看到</span></div>
         <span class="cc-btn cc-btn-xs cc-btn-glass">{I("plus",12,2.4)}添加截图 / 录屏</span>
       </div>
     </div>

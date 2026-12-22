@@ -259,6 +259,15 @@ export function TicketRail({
                 <span className="f12 t3">{rail.used.material}</span>
               </div>
               <div className="wb-kv">
+                <span className="t2">{t('wb.rail.used.env')}</span>
+                <span className="f12 ell" style={{ marginLeft: 12 }}>
+                  {rail.used.env.text}
+                </span>
+              </div>
+              {rail.used.env.warn ? (
+                <div className="f12 wb-env-warn">{rail.used.env.warn}</div>
+              ) : null}
+              <div className="wb-kv">
                 <span className="t2">{t('wb.rail.used.mine')}</span>
                 <span
                   className={`f12${rail.used.mine.tone === 'ok' ? '' : ' t3'}`}

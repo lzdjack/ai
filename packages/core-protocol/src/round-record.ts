@@ -24,6 +24,9 @@ const EXT: Record<string, string> = {
   [EVIDENCE_TYPES.screenshot]: 'png',
   [EVIDENCE_TYPES.video]: 'mp4',
   [EVIDENCE_TYPES.trace]: 'zip',
+  'image/jpeg': 'jpg',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
 };
 /** The file an evidence is kept in: its sha256 and an extension by type (.json for the data ones). */
 export const evidenceFileName = (sha256: string, contentType: string) =>
