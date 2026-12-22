@@ -67,7 +67,10 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
         notes.push({ code: 'probe.pm_lockfile', params: { pm, file } });
         break;
       }
-  pm ??= 'npm';
+  if (!pm) {
+    pm = 'npm';
+    notes.push({ code: 'probe.pm_default', params: { pm } });
+  }
   const run = (script: string) => (pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`);
   const exec = (bin: string) => (pm === 'npm' ? `npx ${bin}` : `${pm} exec ${bin}`);
 
@@ -77,10 +80,14 @@ export async function probeRepo(read: ReadFile, defaultBranch: string): Promise<
   else notes.push({ code: 'probe.no_build_script' });
   // the replay appends test files, so prefer calling the runner directly
   let test: string | null = null;
-  if (deps.vitest) test = exec('vitest run');
-  else if (deps.jest) test = exec('jest');
-  else if (scripts.test) test = pm === 'npm' ? 'npm test --' : run('test');
-  if (test) notes.push({ code: 'probe.test_cmd', params: { cmd: test } });
+  const runner = deps.vitest ? 'vitest' : deps.jest ? 'jest' : null;
+  if (runner) {
+    test = exec(runner === 'vitest' ? 'vitest run' : 'jest');
+    notes.push({ code: 'probe.test_dep', params: { cmd: test, dep: runner } });
+  } else if (scripts.test) {
+    test = pm === 'npm' ? 'npm test --' : run('test');
+    notes.push({ code: 'probe.test_script', params: { cmd: test } });
+  }
   let typecheck: string | null = null;
   if (scripts.typecheck) typecheck = run('typecheck');
   else if (deps.typescript && (await read('tsconfig.json')) !== null)

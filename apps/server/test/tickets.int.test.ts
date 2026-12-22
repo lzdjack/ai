@@ -1053,6 +1053,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     const after = (await call('GET', `${ws()}/ai/sessions/${session}/task`)).body
       .result as AiTaskResult;
     expect(after.stage).not.toBe('review');
+    expect(after.stages.test).toBe(true);
     expect(after.acceptance?.confirmed_by).toBeTruthy();
     const kinds = await su.query(
       `select kind, count(*)::int as n from ai_tasks where work_item_id = $1 group by kind order by kind`,

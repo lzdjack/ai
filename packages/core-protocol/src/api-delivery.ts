@@ -5,6 +5,7 @@ import { Type, type Static } from 'typebox';
 import { RollbackVerification } from './api-rollback.ts';
 import { DELIVERY_WAIT_REASONS, RestartChoices, RestartFrom } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
+import { DeliveryStages } from './workflow.ts';
 
 /** release_tasks.status (06 §3.3) */
 export const RELEASE_STATUSES = [
@@ -443,16 +444,6 @@ export const DeliveryQuery = Type.Object({
   round_no: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export type DeliveryQuery = Static<typeof DeliveryQuery>;
-
-/**
- * The stages a delivery runs (06 §17.1 item 5): from the started flow's plan (skipped steps left
- * out), before that from the round's workflow version. Both false: a single trunk.
- */
-export const DeliveryStages = Type.Object({
-  test: Type.Boolean(),
-  production: Type.Boolean(),
-});
-export type DeliveryStages = Static<typeof DeliveryStages>;
 
 export const DeliveryView = Type.Object({
   ticket_id: Type.String(),

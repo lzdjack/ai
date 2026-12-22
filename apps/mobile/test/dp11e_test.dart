@@ -81,7 +81,7 @@ Map<String, Object?> _ticketDetail({
   ],
   'restart': null,
   'completion': status == 'approved'
-      ? {'prod_live': false, 'delivered': delivered, 'releasing': false, 'platform_confirmed': null, 'can': canComplete}
+      ? {'prod_live': false, 'delivered': delivered, 'stages': {'test': false, 'production': false}, 'releasing': false, 'platform_confirmed': null, 'can': canComplete}
       : null,
   'platform_confirm': null,
   'source_recall': null,

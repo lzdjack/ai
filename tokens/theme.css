@@ -155,6 +155,7 @@ body{font-family:var(--font);color:var(--text);background:#000}
 .p-teal{color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 16%,transparent)}
 .appic{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 10px -4px rgba(0,0,0,.35);font-size:11px;font-weight:800;letter-spacing:.02em}
 .ic-tita{background:linear-gradient(160deg,#5B8CFF,#2558E8)}
+.ic-man{background:linear-gradient(160deg,#9AA3B2,#5E6778)}
 .ic-jira{background:linear-gradient(160deg,#4FA3FF,#1D6FE0)}
 .row-it{display:flex;gap:12px;padding:12px;border-radius:16px;align-items:flex-start}
 .row-it.on{background:var(--glass-2);box-shadow:0 0 0 2px var(--focus-ring),0 10px 24px -12px var(--focus-halo)}

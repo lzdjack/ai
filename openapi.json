@@ -18530,6 +18530,7 @@
           "files",
           "second_review",
           "stage",
+          "stages",
           "acceptance"
         ],
         "properties": {
@@ -18649,6 +18650,9 @@
               "rejected"
             ],
             "type": "string"
+          },
+          "stages": {
+            "$ref": "#/components/schemas/DeliveryStages"
           },
           "acceptance": {
             "allOf": [
@@ -30419,6 +30423,7 @@
             "required": [
               "prod_live",
               "delivered",
+              "stages",
               "releasing",
               "platform_confirmed",
               "can"
@@ -30429,6 +30434,9 @@
               },
               "delivered": {
                 "type": "boolean"
+              },
+              "stages": {
+                "$ref": "#/components/schemas/DeliveryStages"
               },
               "releasing": {
                 "type": "boolean"

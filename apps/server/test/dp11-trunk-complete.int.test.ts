@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import {
   RUNNER_PATHS,
+  type AiTaskResult,
   type CodeSourceConnector,
   type DeliveryView,
   type HeartbeatResponse,
@@ -225,6 +226,18 @@ async function until<T>(
 const deliveryOf = async (id: string) =>
   (await call('GET', `${ws()}/tickets/${id}/delivery`)).body as unknown as DeliveryView;
 
+/** 任务结果卡的「接下来」：走到哪、要走哪几段 */
+async function railOf(id: string) {
+  const { rows } = await su.query<{ id: string }>(
+    `select s.id from ai_sessions s join ai_tasks t on t.id = s.task_id
+      where t.work_item_id = $1 and t.kind = 'code'`,
+    [id],
+  );
+  const { result } = (await call('GET', `${ws()}/ai/sessions/${rows[0]!.id}/task`))
+    .body as unknown as { result: AiTaskResult };
+  return { stage: result.stage, stages: result.stages };
+}
+
 async function approvedTicket(title: string) {
   const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
     title,
@@ -405,6 +418,8 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     const before = await deliveryOf(id);
     expect(before.flow).toBeNull();
     expect(before.stages).toEqual({ test: false, production: false });
+    const trunk = { test: false, production: false };
+    expect(await railOf(id)).toEqual({ stage: 'merge', stages: trunk });
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(started.status).toBe(200);
     const flowId = started.body.flow_id as string;
@@ -426,7 +441,11 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     // 合入主分支前：delivered=false，不带 confirm_unfinished 结单被 409 拦住
     const beforeMerge = (await call('GET', `${ws()}/tickets/${id}`))
       .body as unknown as TicketDetail;
-    expect(beforeMerge.completion).toMatchObject({ prod_live: false, delivered: false });
+    expect(beforeMerge.completion).toMatchObject({
+      prod_live: false,
+      delivered: false,
+      stages: { test: false, production: false },
+    });
     const earlyComplete = await call('POST', `${ws()}/tickets/${id}/complete`, {});
     expect(earlyComplete.status).toBe(409);
     expect(earlyComplete.body.code).toBe('ticket.complete_unfinished');
@@ -468,6 +487,8 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
       can: true,
     });
 
+    expect(await railOf(id)).toEqual({ stage: 'fixed', stages: trunk });
+
     // 不带 confirm_unfinished 直接点修复完成 → 200 结单
     const done = await call('POST', `${ws()}/tickets/${id}/complete`, {});
     expect(done.status).toBe(200);
@@ -501,6 +522,10 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
       const v = await deliveryOf(id);
       return v.nodes.find((x) => x.key === 'prod_request')?.status === 'waiting_human';
     }, 'prod_request waiting_human');
+    expect(await railOf(id)).toEqual({
+      stage: 'release',
+      stages: { test: false, production: true },
+    });
 
     const d = (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail;
     expect(d.completion).toMatchObject({ prod_live: false, delivered: false });

@@ -160,7 +160,7 @@ def p_states():
   <div class="cc-banner cc-banner-warn" style="margin-top:10px;align-items:flex-start">{I("alert",15)}<div class="col grow" style="gap:3px;min-width:0"><span class="f13 w6">现在没有在线的发布执行器</span><span class="f12 t2" style="line-height:1.55">合入主分支和发布要由发布执行器做。它一上线就接着合，不用重新点。</span></div><span class="f12 lnk w6" style="flex:none">去设置 · 执行器 ›</span></div></div>'''
     # 5 交付完成
     s5 = f'''<div class="row g14" style="align-items:stretch"><div class="card grow" style="padding:14px 16px;min-width:0">{rel_head("第 1 轮 → 合回主分支 main", pl("green", "已合入"))}
-  <div style="margin-top:8px">{stage("审核合并请求", "ok", "林某通过 · 21:04", '<span class="tag tg-g">通过</span>')}{stage("合入 main", "ok", "合入后 4265bd8 · 21:10", '<span class="tag tg-g">成功</span>')}</div>
+  <div style="margin-top:8px">{stage("试合并", "ok", "没有冲突 · 3.9 秒", '<span class="tag tg-g">成功</span>')}{stage("开合并请求", "ok", "fix/my-test/M-2 → main", '<span class="tag tg-g">成功</span>')}{stage("审核合并请求", "ok", "林某通过 · 21:04", '<span class="tag tg-g">通过</span>')}{stage("合入 main", "ok", "合入后 4265bd8 · 21:10", '<span class="tag tg-g">成功</span>')}</div>
   <div class="row g8" style="margin-top:10px;padding:9px 12px;border-radius:12px;background:var(--fill);min-width:0"><span class="f12 t3" style="flex:none;white-space:nowrap">合并请求</span><span class="mono f12 ell grow" style="min-width:0">fix/my-test/M-2 → main</span><span class="f12 lnk" style="flex:none">在 GitLab 打开 ↗</span></div></div>
   <div class="card" style="width:230px;flex:none;padding:12px 14px"><div class="mini">交付</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div><div class="row g8 f13" style="padding:5px 0">{CK()}已合回主分支</div>

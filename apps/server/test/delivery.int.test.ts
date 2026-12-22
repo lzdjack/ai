@@ -22,6 +22,7 @@ import {
   type StepSecrets,
   type TicketSourceConnector,
   type WorkflowGraph,
+  type AiTaskResult,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import pg from 'pg';
@@ -537,6 +538,18 @@ async function approve(ticketId: string, roundNo: number) {
 }
 
 /** A ticket whose round 1 is approved: fix/ head on the platform is the delivered commit. */
+/** the task's result card, 接下来: how far the round is and the stages it goes through */
+async function railOf(id: string) {
+  const { rows } = await su.query<{ id: string }>(
+    `select s.id from ai_sessions s join ai_tasks t on t.id = s.task_id
+      where t.work_item_id = $1 and t.kind = 'code'`,
+    [id],
+  );
+  const { result } = (await call('GET', `${ws()}/ai/sessions/${rows[0]!.id}/task`))
+    .body as unknown as { result: AiTaskResult };
+  return { stage: result.stage, stages: result.stages };
+}
+
 async function approvedTicket(title: string) {
   const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
     title,
@@ -803,6 +816,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
 
     // 8 → 9 the tester (the reporter) retests
     v = await waitNode(id, 'retest', 'waiting_human');
+    expect(await railOf(id)).toEqual({ stage: 'retest', stages: { test: true, production: true } });
     const testTask = v.release_tasks[0]!;
     expect(testTask).toMatchObject({
       status: 'effective_pending_retest',
@@ -860,6 +874,8 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
 
     // 10 the assignee asks to merge back; MR → main, reviewed, merged by the release executor
     await waitNode(id, 'main_request', 'waiting_human');
+    // the retest passed: what is left is the release, the change itself is fixed
+    expect((await railOf(id)).stage).toBe('fixed');
     // the test release is finished; the production one appears, waiting to be merged back
     expect(await releaseRows(id)).toEqual([
       ['test', 'retest_passed', 'done', true],
@@ -997,6 +1013,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       releasing: false,
       platform_confirmed: null,
       can: true,
+      stages: { test: true, production: true },
     });
 
     // the view is one moment in time: a release that commits while it is being read shows up in all
@@ -1038,6 +1055,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       releasing: false,
       platform_confirmed: null,
       can: true,
+      stages: { test: true, production: true },
     });
     const complete = (body: Record<string, unknown>) =>
       call('POST', `${ws()}/tickets/${id}/complete`, body);

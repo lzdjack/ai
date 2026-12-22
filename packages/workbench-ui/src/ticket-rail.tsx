@@ -344,7 +344,8 @@ function CompleteCard({
   const [failed, setFailed] = useState<string | null>(null);
   const unconfirmed = facts.platformConfirmed === false;
   const delivered = facts.delivered || facts.prodLive;
-  const trunkDone = facts.delivered && !facts.prodLive;
+  // 流程里没有正式这一段：合回主分支就是最后一步
+  const trunk = !facts.hasProd;
   const go = async (confirmed: boolean) => {
     if ((!delivered || unconfirmed) && !confirmed) return setAsking(true);
     setBusy(true);
@@ -360,7 +361,7 @@ function CompleteCard({
   return (
     <Card style={{ padding: '12px 14px' }}>
       <div className="wb-mini">{t('wb.rail.complete')}</div>
-      {trunkDone ? (
+      {trunk ? (
         <>
           <div className="row g8 f13" style={{ padding: '6px 0' }}>
             <span className="wb-ck is-ok">
@@ -372,10 +373,12 @@ function CompleteCard({
             className="row g8 f13"
             style={{ padding: '6px 0', borderTop: '1px solid var(--hair)' }}
           >
-            <span className="wb-ck is-ok">
-              <CheckIcon width={12} height={12} />
+            <span className={`wb-ck is-${delivered ? 'ok' : 'off'}`}>
+              {delivered ? <CheckIcon width={12} height={12} /> : null}
             </span>
-            <span className="grow">{t('rel.trunk.rail_merged')}</span>
+            <span className="grow">
+              {t(delivered ? 'rel.trunk.rail_merged' : 'rel.trunk.rail_pending')}
+            </span>
           </div>
         </>
       ) : (
@@ -424,10 +427,14 @@ function CompleteCard({
           >
             {t(
               !delivered && unconfirmed
-                ? 'wb.rail.complete_remind_both'
+                ? trunk
+                  ? 'wb.rail.complete_remind_trunk_both'
+                  : 'wb.rail.complete_remind_both'
                 : unconfirmed
                   ? 'wb.rail.complete_remind_platform'
-                  : 'wb.rail.complete_remind',
+                  : trunk
+                    ? 'wb.rail.complete_remind_trunk'
+                    : 'wb.rail.complete_remind',
             )}
           </div>
           <div className="row g8" style={{ marginTop: 8 }}>
@@ -441,7 +448,7 @@ function CompleteCard({
         </>
       ) : (
         <Button
-          variant={trunkDone && !unconfirmed ? 'pri' : undefined}
+          variant={trunk && delivered && !unconfirmed ? 'pri' : undefined}
           className="wb-complete"
           disabled={busy || facts.releasing}
           onClick={() => void go(false)}
@@ -456,7 +463,7 @@ function CompleteCard({
         </div>
       ) : null}
       <div className="f12 t3" style={{ marginTop: 7, lineHeight: 1.5 }}>
-        {t(trunkDone ? 'wb.rail.complete_trunk_hint' : 'wb.rail.complete_hint')}
+        {t(trunk ? 'wb.rail.complete_trunk_hint' : 'wb.rail.complete_hint')}
       </div>
     </Card>
   );

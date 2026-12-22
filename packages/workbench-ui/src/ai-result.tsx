@@ -120,7 +120,7 @@ export function TaskResultCard(p: {
   if (r.stage !== 'review')
     foot = (
       <>
-        <span className="f12 t2 grow">{t(`aic.res.stage.${r.stage}`)}</span>
+        <span className="f12 t2 grow">{t(`aic.res.stage.${stageWords(r)}`)}</span>
         <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={go}>
           <FileIcon width={13} height={13} />
           {t('aic.res.btn.ticket')}
@@ -377,16 +377,40 @@ export function AcceptanceRail(p: {
   );
 }
 
-const NEXT = ['review', 'merge', 'release', 'retest'] as const;
+/**
+ * 审核以后的步骤按项目流程来：有测试段是合测试分支 → 发测试 → 复测；没有测试段的合回主分支，有正式段再发正式。
+ * `words` 是词条后缀：同一步在不同流程里说法不同。
+ */
+const nextSteps = ({ stages }: AiTaskResult) =>
+  [
+    { stage: 'review', words: 'review' },
+    ...(stages.test
+      ? [
+          { stage: 'merge', words: 'merge' },
+          { stage: 'release', words: 'release' },
+          { stage: 'retest', words: 'retest' },
+        ]
+      : [
+          { stage: 'merge', words: 'merge_main' },
+          ...(stages.production ? [{ stage: 'release', words: 'release_prod' }] : []),
+        ]),
+  ] as const;
 
-/** 右栏 · 接下来：你来审核 → 合入 → 发测试 → 复测，走到哪一步亮哪一步 */
+/** 走到哪的说法：没有测试段时，发布是发正式，修好也不是因为复测通过 */
+const stageWords = ({ stage, stages }: AiTaskResult) =>
+  stages.test || (stage !== 'release' && stage !== 'fixed')
+    ? stage
+    : `${stage}_${stages.production ? 'prod' : 'main'}`;
+
+/** 右栏 · 接下来：从你来审核开始，走到哪一步亮哪一步 */
 export function NextRail({ result }: { result: AiTaskResult }) {
   const t = useT();
-  const at = NEXT.indexOf(result.stage as (typeof NEXT)[number]);
+  const steps = nextSteps(result);
+  const at = steps.findIndex((s) => s.stage === result.stage);
   return (
     <div className="card aic-mini">
       <div className="wb-mini">{t('aic.res.next')}</div>
-      {NEXT.map((s, i) => {
+      {steps.map(({ stage: s, words }, i) => {
         const done = result.stage === 'fixed' || (at >= 0 && i < at);
         const on = i === at;
         return (
@@ -395,11 +419,11 @@ export function NextRail({ result }: { result: AiTaskResult }) {
               {done ? <CheckIcon width={10} height={10} strokeWidth={2.8} /> : i + 1}
             </span>
             <span className="col grow aic-row-txt">
-              <span className={`f13 ${on ? 'w7' : 'w6 t2'}`}>{t(`aic.res.next_${s}`)}</span>
+              <span className={`f13 ${on ? 'w7' : 'w6 t2'}`}>{t(`aic.res.next_${words}`)}</span>
               <span className="f12 t3">
                 {s === 'review'
                   ? t('aic.res.next_review_sub', { level: result.level })
-                  : t(`aic.res.next_${s}_sub`)}
+                  : t(`aic.res.next_${words}_sub`)}
               </span>
             </span>
           </div>

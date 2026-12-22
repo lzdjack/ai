@@ -417,6 +417,7 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
     text?: string;
     refs?: AiRef[];
     brief?: AiTaskBrief;
+    material_follows?: boolean;
     round_no?: number;
     voided?: string[];
     call_key?: string;
@@ -472,6 +473,19 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       }
       if (!known) {
         if (!run) await d.noteEnd(x);
+        // 后面还有工作流材料：任务单只写进会话，由材料那条起回合，AI 第一次就同时看到两样
+        if (payload.brief && payload.material_follows) {
+          const { content, entry } = briefInput(payload.brief);
+          await conversation.submit(
+            {
+              type: 'write',
+              requestId: m.id,
+              entry: { ...entry, model: [{ role: 'user', content, timestamp: Date.now() }] },
+            },
+            ctx,
+          );
+          return CONSUMED;
+        }
         await conversation.submit(
           {
             type: 'input',

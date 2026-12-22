@@ -286,6 +286,16 @@ export const isTestRelease = (n: WorkflowNode) =>
   n.node_kind === 'release_deploy' && n.config.stage === 'test';
 export const isProdRelease = (n: WorkflowNode) =>
   n.node_kind === 'release_deploy' && n.config.stage === 'production';
+/**
+ * The stages a delivery runs (06 §17.1 item 5): from the started flow's plan (skipped steps left
+ * out), before that from the round's workflow version. Both false: a single trunk.
+ */
+export const DeliveryStages = Type.Object({
+  test: Type.Boolean(),
+  production: Type.Boolean(),
+});
+export type DeliveryStages = Static<typeof DeliveryStages>;
+
 export const isMainMerge = (n: WorkflowNode) =>
   n.node_kind === 'cr_merge' && n.config.direction === 'to_main';
 export const isApproval = (n: WorkflowNode) =>

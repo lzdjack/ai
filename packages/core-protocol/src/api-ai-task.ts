@@ -13,6 +13,7 @@ import {
 } from './ai-colleague.ts';
 import { ComputerSummary } from './computer.ts';
 import { Nullable } from './schema-kit.ts';
+import { DeliveryStages } from './workflow.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 
@@ -180,6 +181,8 @@ export const AiTaskResult = Type.Object({
   second_review: Nullable(Type.String()),
   /** 这一轮走到哪：等审核、等合入、等发测试、等复测、修好了、被打回 */
   stage: Type.Enum(['review', 'merge', 'release', 'retest', 'fixed', 'rejected']),
+  /** 审核通过以后走哪几段，和交付视图同一个来源；两段都没有就是合回主分支 */
+  stages: DeliveryStages,
   /** 验收检查（Bug 是复现检查）：谁写的、谁确认的；need_confirm：审核通过前要有人确认 */
   acceptance: Nullable(AcceptanceCheckView),
 });

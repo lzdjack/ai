@@ -910,11 +910,12 @@ export function ticketVM(
     title: d.title,
     priority: d.priority,
     ...(d.labels?.length ? { labels: d.labels } : {}),
-    metaAfter: !d.source
-      ? t('wb.meta.manual', { project: o.projectName })
-      : fixers && !nofixer
-        ? t('wb.meta.collected', { project: o.projectName, fixers })
-        : o.projectName,
+    metaAfter: [
+      o.projectName,
+      t(`ticket.create.kind.${d.kind}_short`),
+      ...(fixers && !nofixer ? [t('wb.meta.fixers', { fixers })] : []),
+    ].join(' · '),
+    ...(d.source ? {} : { manual: true }),
     state: waitingReporterMe
       ? { tone: 'orange', text: t('triage.pill.waiting_me') }
       : (r1Queue === 'waiting_owner' || nofixer) && latestTriage?.status === 'done'
@@ -967,6 +968,7 @@ export function ticketVM(
             completion: {
               prodLive: d.completion.prod_live,
               delivered: d.completion.delivered,
+              hasProd: d.completion.stages.production,
               releasing: d.completion.releasing,
               ...(d.completion.platform_confirmed === null
                 ? {}

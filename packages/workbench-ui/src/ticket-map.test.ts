@@ -465,7 +465,7 @@ it('DP11b 验收检查门禁：未确认时右栏带 acceptance 且 review.accep
   });
 });
 
-it('DP11b 单主干交付完成：rail.completion 透传 delivered 字段', () => {
+it('DP11b 单主干交付完成：rail.completion 带上 delivered 和流程有没有正式段', () => {
   const x = vm(
     detail({
       status: 'approved',
@@ -473,6 +473,7 @@ it('DP11b 单主干交付完成：rail.completion 透传 delivered 字段', () =
         can: true,
         prod_live: false,
         delivered: true,
+        stages: { test: false, production: false },
         releasing: false,
         platform_confirmed: null,
       },
@@ -481,6 +482,7 @@ it('DP11b 单主干交付完成：rail.completion 透传 delivered 字段', () =
   expect(x.rail.completion).toEqual({
     prodLive: false,
     delivered: true,
+    hasProd: false,
     releasing: false,
   });
 });

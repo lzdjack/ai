@@ -43,12 +43,11 @@ const msgText = (m: FauxMsg) =>
     ? m.content
     : m.content.map((b) => ('text' in b ? b.text : '')).join('\n');
 
-const seenInputs: string[] = [];
+/** 每次请求模型时，会话里人和系统给的话 */
+const requests: string[][] = [];
 const dispatchModel: FauxFn = (context) => {
   faux.appendResponses([dispatchModel]);
-  for (const m of context.messages) {
-    if (m.role === 'user') seenInputs.push(msgText(m));
-  }
+  requests.push(context.messages.filter((m) => m.role === 'user').map(msgText));
   return fauxAssistantMessage([fauxText('已收到工作流材料，开始排查。')]);
 };
 // 预填多份响应，避免盲写检查会话与修复任务会话并发取队列时把单条响应抽空
@@ -292,10 +291,16 @@ describe('DP11c 工作流材料落为 material 项且不进工单对话（06 §1
     expect(users).toEqual([]);
     expect(sessionDetail!.queued).toEqual([]);
 
-    // 2. 模型照样把工作流材料当输入读到
-    expect(
-      seenInputs.some((txt) => txt.includes("This task does round 1 of this ticket's workflow.")),
-    ).toBe(true);
+    // 2. 任务单和材料在同一个回合：第一次请求模型就两样都看到，顺序是任务单在前，不另起一个回合
+    const mine = requests.filter((r) => r.some((x) => x.includes('does the AI step of round 1')));
+    expect(mine).toHaveLength(1);
+    const brief = mine[0]!.findIndex((x) => x.includes('<task_brief>'));
+    const material = mine[0]!.findIndex((x) =>
+      x.includes("This task does round 1 of this ticket's workflow."),
+    );
+    expect(brief).toBeGreaterThanOrEqual(0);
+    expect(material).toBeGreaterThan(brief);
+    expect(sessionDetail!.items.filter((x) => x.kind === 'assistant')).toHaveLength(1);
 
     // 3. 工单详情接口也不混入工作流材料
     const ticketDetail = (await call('GET', `${ws()}/tickets/${ticketId}`))

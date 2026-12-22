@@ -74,6 +74,9 @@ async function repoOf(db: Db, userId: string, ws: string, repoId: string) {
   });
 }
 
+/** One page of the slot contract (`code.list_branches`, per_page ≤ 100): enough to show it answers. */
+const BRANCHES_READ = 100;
+
 /** Tries the repository's connection now: the branches it reads. */
 export async function checkCodeSource(
   db: Db,
@@ -94,7 +97,7 @@ export async function checkCodeSource(
   const checked_at = new Date().toISOString();
   try {
     const items = await pre.o.plugin.listBranches(pre.o.config, pre.o.credential, pre.remote, {
-      perPage: 500,
+      perPage: BRANCHES_READ,
     });
     return { ok: true, branches: items.length, error: null, checked_at };
   } catch (e) {

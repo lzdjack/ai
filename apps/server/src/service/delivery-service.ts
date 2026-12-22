@@ -39,7 +39,6 @@ import {
   type UnitUpgrade,
   type DeliveryCard,
   type DeliveryNodeView,
-  type DeliveryStages,
   type DeliveryView,
   type DeliveryWaitReason,
   type EnvRollback,
@@ -103,6 +102,7 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
+import { inPlan, planStages, roundStages } from './delivery-stages.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -427,10 +427,6 @@ export function compileDelivery(o: {
   }
   return { plan_schema_version: PLAN_SCHEMA_VERSION, repos: o.repos, nodes };
 }
-
-/** The plan runs this step, for some unit (it is there and not skipped). */
-const inPlan = (plan: Plan, step: string) =>
-  plan.nodes.some((n) => deliveryStepKey(n.key) === step && !n.skip);
 
 /** The step that runs after this one (skipped steps passed over). */
 const afterNode = (plan: Plan, key: string) =>
@@ -2337,27 +2333,6 @@ async function barredTesters(tx: Tx, t: typeof tickets.$inferSelect) {
   return chain.some(needsOtherTester) ? ownPeople(tx, t) : null;
 }
 
-/** The template of the round has a test release (who may start the delivery depends on it). */
-/**
- * The stages the ticket's current round would deliver through, read from its workflow version
- * before anything started (06 §17.1 item 5: no stage is assumed when there is no flow).
- */
-async function roundStages(tx: Tx, t: typeof tickets.$inferSelect): Promise<DeliveryStages> {
-  const [round] = await tx
-    .select()
-    .from(rounds)
-    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-  if (!round?.workflowTemplateVersionId) return { test: false, production: false };
-  const chain = workflowChain(await graphOfVersion(tx, round.workflowTemplateVersionId)) ?? [];
-  return { test: chain.some(isTestRelease), production: chain.some(isProdRelease) };
-}
-
-/** The stages a started delivery runs: its compiled plan, skipped steps left out. */
-const planStages = (plan: Plan): DeliveryStages => ({
-  test: inPlan(plan, 'test_build'),
-  production: inPlan(plan, 'prod_build') || inPlan(plan, 'prod_release'),
-});
-
 /** Every release task and test record of the ticket, whichever round they came from. */
 async function releaseHistory(tx: Tx, ticketId: string) {
   const tasks = await tx
@@ -2484,7 +2459,7 @@ export function deliveryView(
       const facts = await viewFacts(tx, t);
       const history = await releaseHistory(tx, t.id);
       const barred = await barredTesters(tx, t);
-      const stages = await roundStages(tx, t);
+      const stages = await roundStages(tx, t.id, t.currentRound);
       const empty: DeliveryView = {
         ticket_id: t.id,
         flow: null,

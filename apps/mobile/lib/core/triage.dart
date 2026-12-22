@@ -302,7 +302,7 @@ final triageMembersProvider = FutureProvider.autoDispose<List<Member>>((ref) asy
   }
 });
 
-/// 改「项目」用的项目列表
+/// 项目列表：改「项目」的选项、工单头上的项目名
 final triageProjectsProvider = FutureProvider.autoDispose<List<ProjectRow>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) return const [];
