@@ -1811,6 +1811,7 @@ def p_aiset():
   <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">连接</span><span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span><span class="btn2 sm a-sec" style="background:var(--fill);margin-left:8px">{I("refresh",13)}再试一下</span></div>
     <div class="kv2"><span class="t2">AI 引擎</span><span class="f13 w6">Pi（默认内置 · 多模型）</span></div>
     <div class="kv2"><span class="t2">主力模型</span><span class="f13 w6">自定义网关推理模型（支持费率覆写与单轮 400k 熔断）</span></div>
+    <div class="kv2"><span class="t2">看截图</span><span class="row g8"><span class="cc-switch on" style="flex:none"></span><span class="f12 t3">已打开 · 工单里的截图会发给这个模型服务</span></span></div>
     <div class="kv2"><span class="t2">连接方式</span><span class="row g8"><span class="f13">OpenAI 兼容网关</span><span class="mono f12 t2">https://ai-gateway.example.com</span></span></div>
     <div class="kv2"><span class="t2">访问令牌</span><span class="row g8"><span class="mono f12 t2">•••••••••••• 3f9a</span><span class="f12 t3">加密存在内网服务器上，只给 Bot 用</span></span></div></div>
   <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">引擎插件与外部连接</span><span class="f12 t3">按 5 贡献点分工 · 0% 重复配置</span><span class="f12 lnk">去插件市场 ›</span></div>
@@ -1889,7 +1890,8 @@ def _aiset_main(routes_note=True):
 <div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent);mask-image:linear-gradient(180deg,#000 88%,transparent)">
   <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">连接</span><span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span><span class="btn2 sm a-sec" style="background:var(--fill);margin-left:8px">{I("refresh",13)}再试一下</span></div>
     <div class="kv2"><span class="t2">AI 引擎</span><span class="f13 w6">Pi（默认内置 · 多模型）</span></div>
-    <div class="kv2"><span class="t2">主力模型</span><span class="row g8"><span class="f13 w6 mono">gpt-6.2-mini</span><span class="f12 t3">OpenAI 兼容网关</span></span></div></div>
+    <div class="kv2"><span class="t2">主力模型</span><span class="row g8"><span class="f13 w6 mono">gpt-6.2-mini</span><span class="f12 t3">OpenAI 兼容网关</span></span></div>
+    <div class="kv2"><span class="t2">看截图</span><span class="row g8"><span class="cc-switch on" style="flex:none"></span><span class="f12 t3">已打开 · 工单里的截图会发给这个模型服务</span></span></div></div>
   {routes}
   {runs}
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">Bot 可以自己做的事</span><span class="f12 t3">没勾的要等人点</span></div>
@@ -2165,6 +2167,7 @@ def p_aiset_route_dlg():
   <div class="f12 t3 w6" style="margin-top:10px">用什么</div>
   {field("引擎", sel("Pi（默认内置）", "bot"), "只列有执行器在线的引擎")}
   {field("模型", model, "连接里的网关要有这个模型")}
+  {field("看截图", '<span class="row g8"><span class="cc-switch" style="flex:none"></span><span class="f12 t3 ell">关着 · 打开后工单里的截图会发给这个模型服务</span></span>')}
   {field("思考", think)}
   <div class="card" style="margin-top:12px;padding:10px 14px 4px;background:var(--fill)">
     <div class="row g8"><span class="sec grow">最近跑分 · 审批</span><span class="f12 t3">近 30 天</span></div>

@@ -55,6 +55,7 @@ GENERATORS = [
     ("gen-dp11.py",),               # 依赖 shell_pc、pages_pc（DP11 真实走查缺陷修复）
     ("gen-mobile-dp11.py",),
     ("gen-dp13c.py",),              # 依赖 shell_pc、shell_m、pages_pc（DP13c 建单选环境和带附件，PC 和移动端）
+    ("gen-dp13c2.py",),             # 依赖 shell_pc（DP13c2 让修单的 Bot 看到图，PC）
     ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
@@ -189,6 +190,7 @@ RENDERS = [
     ("v5/m-dp11.html", "", "pages/移动端-工单-确认验收检查与手动建单", 1880, 1000),
     ("v5/pc-dp13c.html", "", "pages/PC-手动新建工单-环境与附件", 1440, 820),
     ("v5/m-dp13c.html", "", "pages/移动端-手动建单-环境与附件", 1430, 1000),
+    ("v5/pc-dp13c2.html", "", "pages/PC-设置-全局AI-看截图", 1440, 920),
     ("v5/pc-recalled.html", "", "pages/PC-工单-原单已撤回"),
     ("v5/pc-myacct-pwd.html", "", "pages/PC-设置-我的账号-改密码"),
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),
