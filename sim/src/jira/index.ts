@@ -1,8 +1,9 @@
 // 模拟 Jira（07 §5.1）。依据：Jira Server / Data Center REST API v2
 //   https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/ 。只做收单连接器用到的子集：
 //   当前账号、项目列表、JQL 搜索（带变更历史）、单个工单、状态流转；控制台另有建单、改状态、加用户。
-// 假设（06 §15 第 3 项未实测）：认证用个人访问令牌（Authorization: Bearer <PAT>，Jira 8.14 起支持）；
-//   工作流不限制流转（任意状态之间都能转）；状态、类型、优先级取值是种子数据里的这几种。
+// 认证、状态译名和查询时区照真实的 Server 8.3.2 做（06 §4）：认证用个人访问令牌（Authorization: Bearer <PAT>，Jira 8.14 起支持）
+//   或用户名加密码（Authorization: Basic，更早的版本只有这种）；
+//   假设：工作流不限制流转（任意状态之间都能转）；状态、类型、优先级取值是种子数据里的这几种。
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { StateStore } from '../state.ts';
@@ -16,6 +17,8 @@ export interface JiraUser {
   emailAddress: string;
   /** 有令牌的是接入账号 */
   token: string | null;
+  /** 用户名加密码登录用；没有密码的账号不能这样登录 */
+  password: string | null;
 }
 
 export interface JiraProject {
@@ -28,6 +31,7 @@ export interface JiraHistory {
   id: string;
   author: string;
   created: string;
+  /** 存页面上的名字；接口给出的是编号加原名 */
   items: { field: string; fromString: string | null; toString: string | null }[];
 }
 
@@ -63,7 +67,23 @@ export const emptyJira = (): JiraState => ({ seq: 10000, users: [], projects: []
 export const STATUSES = ['待处理', 'AI修复', '处理中', '已解决', '已关闭'];
 /** Jira 的状态分类：done 是已结束的状态（原单撤回提醒按它判断被关闭） */
 const DONE_STATUSES = ['已解决', '已关闭'];
+/**
+ * 内置状态在真实 Jira 上有译名：接口的 status.name 是译名，JQL 和变更记录只认原名（在 Server 8.3.2 上见过
+ * 「处理中」「已关闭」等 4 个就是这样）；编号两边都认
+ */
+const STORED_NAME: Record<string, string> = { 处理中: 'In Progress', 已关闭: 'Closed' };
+const storedName = (name: string) => STORED_NAME[name] ?? name;
+const statusId = (name: string) => String(STATUSES.indexOf(name) + 1);
+/** JQL 里写的状态（原名或编号）对应的编号；没有这个状态时像真实 Jira 一样报错 */
+function statusOfJql(v: string): string {
+  const name = STATUSES.find(
+    (x) => statusId(x) === v || storedName(x).toLowerCase() === v.toLowerCase(),
+  );
+  if (!name) throw new JqlError(`“status”域中没有“${v}”值。`);
+  return statusId(name);
+}
 const statusJson = (name: string) => ({
+  id: statusId(name),
   name,
   statusCategory: { key: DONE_STATUSES.includes(name) ? 'done' : 'indeterminate' },
 });
@@ -121,15 +141,21 @@ export class JiraSim {
   /** 接入账号 bot-jira（令牌固定，给开发和测试用）、几个经办人和两个项目 */
   seed(): void {
     if (this.s.users.length) return;
-    const u = (key: string, displayName: string, token: string | null = null): JiraUser => ({
+    const u = (
+      key: string,
+      displayName: string,
+      token: string | null = null,
+      password: string | null = null,
+    ): JiraUser => ({
       key,
       name: key,
       displayName,
       emailAddress: `${key}@example.test`,
       token,
+      password,
     });
     this.s.users.push(
-      u('bot-jira', '收单机器人', 'jira-pat-bot-0001'),
+      u('bot-jira', '收单机器人', 'jira-pat-bot-0001', 'jira-pass-0001'),
       u('lin.mou', '林某'),
       u('zhou.mou', '周某'),
       u('wang.mou', '王某'),
@@ -145,8 +171,12 @@ export class JiraSim {
 
   private auth(req: FastifyRequest): JiraUser {
     const h = req.headers.authorization ?? '';
-    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
-    const user = token ? this.s.users.find((x) => x.token === token) : undefined;
+    let user: JiraUser | undefined;
+    if (h.startsWith('Bearer ')) user = this.s.users.find((x) => x.token === h.slice(7));
+    else if (h.startsWith('Basic ')) {
+      const pair = Buffer.from(h.slice(6), 'base64').toString();
+      user = this.s.users.find((x) => x.password && `${x.name}:${x.password}` === pair);
+    }
     if (!user) throw new HttpError(401, ['You are not authenticated. Authentication required.']);
     return user;
   }
@@ -203,7 +233,13 @@ export class JiraSim {
                 id: h.id,
                 author: this.person(h.author),
                 created: h.created,
-                items: h.items,
+                items: h.items.map((x) => ({
+                  field: x.field,
+                  from: x.fromString && statusId(x.fromString),
+                  fromString: x.fromString && storedName(x.fromString),
+                  to: x.toString && statusId(x.toString),
+                  toString: x.toString && storedName(x.toString),
+                })),
               })),
             },
           }
@@ -293,7 +329,7 @@ export class JiraSim {
   private search(q: Record<string, string | undefined>, base: string) {
     let tree;
     try {
-      tree = parseJql(q.jql ?? '');
+      tree = parseJql(q.jql ?? '', statusOfJql);
     } catch (e) {
       throw new HttpError(400, [(e as Error).message]);
     }
@@ -305,7 +341,7 @@ export class JiraSim {
         matches(tree, {
           key: i.key,
           project: i.project,
-          status: i.status,
+          status: statusId(i.status),
           issuetype: i.issuetype,
           priority: i.priority,
           assignee: i.assignee,
@@ -315,7 +351,7 @@ export class JiraSim {
           statusChanges: i.histories.flatMap((h) =>
             h.items
               .filter((x) => x.field === 'status' && x.toString)
-              .map((x) => ({ to: x.toString!, at: h.created })),
+              .map((x) => ({ to: statusId(x.toString!), at: h.created })),
           ),
         }),
       );
@@ -349,13 +385,20 @@ export class JiraSim {
 
     app.get(
       '/rest/api/2/myself',
-      handle((req) => this.person(this.auth(req).key)),
+      handle((req) => ({ ...this.person(this.auth(req).key), timeZone: 'Asia/Shanghai' })),
     );
     app.get(
       '/rest/api/2/project',
       handle((req) => {
         this.auth(req);
         return this.s.projects.map((p) => ({ id: p.id, key: p.key, name: p.name }));
+      }),
+    );
+    app.get(
+      '/rest/api/2/status',
+      handle((req) => {
+        this.auth(req);
+        return STATUSES.map(statusJson);
       }),
     );
     app.get(
@@ -498,6 +541,7 @@ export class JiraSim {
           displayName: b.displayName,
           emailAddress: `${b.key}@example.test`,
           token: b.token ?? null,
+          password: null,
         };
         this.s.users.push(u);
         this.store.save();
