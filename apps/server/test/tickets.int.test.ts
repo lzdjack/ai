@@ -1777,6 +1777,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     for (const [preset, codes] of [
       ['backend_unit', []],
       ['single_trunk', []],
+      ['main_only', []],
       ['high_compliance', []],
       ['standard_frontend', []],
     ] as const) {

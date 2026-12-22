@@ -52,7 +52,7 @@ const s = {
   template: uuid(),
   version: uuid(),
   unit: uuid(),
-  config: uuid(),
+  target: uuid(),
   personal: uuid(),
   team: uuid(),
 };
@@ -214,15 +214,15 @@ beforeAll(async () => {
     [s.unit, ws, L],
   );
   await q(
-    `insert into release_configs (id, workspace_id, project_id, repo_target_id, provider_connector_id,
-       test_branch_reviewers, env_deployer_rules, retest_policy) values ($1, $2, $3, $4, $4, $5, $6, $7)`,
+    `insert into repo_targets (id, workspace_id, project_id, repo_id,
+       test_reviewers, prod_deployers, retest_policy) values ($1, $2, $3, $4, $5, $6, $7)`,
     [
-      s.config,
+      s.target,
       ws,
       p,
       uuid(),
       { type: 'users', users: [L, id.owner] },
-      { test_gate: { type: 'assignee' }, production: { type: 'users', users: [L] } },
+      { type: 'users', users: [L] },
       { type: 'users', users: [L] },
     ],
   );
@@ -286,7 +286,7 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       tickets: { ticket_id: string }[];
       retests: { ticket_id: string }[];
       org_units: { org_unit_id: string }[];
-      release_configs: { release_config_id: string; fields: string[] }[];
+      repo_policies: { repo_target_id: string; fields: string[] }[];
       runners: { runner_id: string }[];
       approvals: { ticket_id: string }[];
       templates: { project_id: string; steps: string[] }[];
@@ -295,8 +295,8 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
     expect(h.tickets.map((x) => x.ticket_id).sort()).toEqual([s.fixing, s.shared].sort());
     expect(h.retests.map((x) => x.ticket_id).sort()).toEqual([s.retest, s.planned].sort());
     expect(h.org_units.map((x) => x.org_unit_id)).toEqual([s.unit]);
-    expect(h.release_configs).toMatchObject([{ release_config_id: s.config }]);
-    expect(h.release_configs[0]!.fields.sort()).toEqual(
+    expect(h.repo_policies).toMatchObject([{ repo_target_id: s.target }]);
+    expect(h.repo_policies[0]!.fields.sort()).toEqual(
       ['prod_deployers', 'retest_policy', 'test_reviewers'].sort(),
     );
     expect(h.runners.map((x) => x.runner_id)).toEqual([s.personal]);
@@ -444,15 +444,12 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
     });
     expect(
       await one(
-        'select test_branch_reviewers, env_deployer_rules, retest_policy from release_configs where id = $1',
-        [s.config],
+        'select test_reviewers, prod_deployers, retest_policy from repo_targets where id = $1',
+        [s.target],
       ),
     ).toEqual({
-      test_branch_reviewers: { type: 'users', users: [id.successor, id.owner] },
-      env_deployer_rules: {
-        test_gate: { type: 'assignee' },
-        production: { type: 'users', users: [id.successor] },
-      },
+      test_reviewers: { type: 'users', users: [id.successor, id.owner] },
+      prod_deployers: { type: 'users', users: [id.successor] },
       retest_policy: { type: 'users', users: [id.successor] },
     });
 

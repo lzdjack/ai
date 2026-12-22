@@ -1,4 +1,4 @@
-// What a recorded change can be restored to (docs/06 §2.11). Only the nine configuration kinds can be
+// What a recorded change can be restored to (docs/06 §2.11). Only the listed configuration kinds can be
 // deleted and brought back; only the listed fields of flat configuration are written back; versioned
 // things go back by pointing at an earlier version. Everything else (tickets, rounds, reviews,
 // releases, roles, identities, secrets) is recorded and never rewound.
@@ -8,6 +8,7 @@ export const SOFT_DELETABLE = [
   'projects',
   'repos',
   'repo_targets',
+  'release_configs',
   'environments',
   'env_accounts',
   'connectors',
@@ -33,15 +34,19 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared
   module_configs: ['config_json'],
   environments: ['name', 'env_tier', 'entry_url', 'sort_order'],
-  repo_targets: ['package_dir', 'test_branch', 'manual_overrides'],
-  // an environment's release settings: reviewers, who releases, retest, the provider target
-  release_configs: [
-    'target_ref',
-    'test_branch_reviewers',
-    'main_branch_reviewers',
-    'env_deployer_rules',
+  // its test branch and who does each delivery step
+  repo_targets: [
+    'package_dir',
+    'test_branch',
+    'manual_overrides',
+    'test_reviewers',
+    'main_reviewers',
+    'test_deployers',
+    'prod_deployers',
     'retest_policy',
   ],
+  // where a repository is released on its provider
+  release_configs: ['target_ref'],
   // the limits and the model are not rewound: the next change sets them
   ai_settings: ['prompt', 'browser_repro'],
   // collect_since is the trigger's cursor: never rewound

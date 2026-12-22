@@ -285,8 +285,8 @@ export const operationReverts = workspaceTable(
 /**
  * 配置下发与锁定 (06 §2.3 scoped_configs): non-secret settings handed down. `values` ({key: value}) is
  * what projects follow, `locked_keys` what they may not change; `saved` keeps, per locked key, the
- * values release settings had of their own ({key: {release_config_id: value}}), written back once the
- * key is unlocked. Only the workspace level is used; the department level is kept for later. Secrets
+ * values repositories had of their own ({key: {repo_target_id: value}}), written back once the key is
+ * unlocked. Only the workspace level is used; the department level is kept for later. Secrets
  * (ai_settings, credentials) never live here.
  */
 export const scopedConfigs = workspaceTable(

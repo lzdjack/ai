@@ -15,7 +15,7 @@ import { environments, projects, releaseConfigs, repos, repoTargets } from '../d
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 
-/** With several released repositories the project shows its most limited one. */
+/** With several repositories the project shows its most limited one. */
 const RANK: CapabilityState[] = ['no', 'no_account', 'reported', 'own', 'yes', 'none'];
 const weaker = (a: CapabilityState, b: CapabilityState) =>
   RANK.indexOf(a) <= RANK.indexOf(b) ? a : b;
@@ -38,11 +38,17 @@ export function myCapabilities(db: Db, userId: string, ws: string): Promise<MyCa
       .select({ t: repoTargets, r: repos, rc: releaseConfigs })
       .from(repoTargets)
       .innerJoin(repos, eq(repos.id, repoTargets.repoId))
-      .innerJoin(
+      .leftJoin(
         releaseConfigs,
         and(eq(releaseConfigs.repoTargetId, repoTargets.id), isNull(releaseConfigs.deletedAt)),
       )
-      .where(and(isNull(repoTargets.deletedAt), isNull(repos.deletedAt)));
+      .where(
+        and(
+          isNull(repoTargets.deletedAt),
+          isNull(repos.deletedAt),
+          eq(repos.accessMode, 'read_write'),
+        ),
+      );
     const envs = await tx
       .select({ projectId: environments.projectId, tier: environments.envTier })
       .from(environments)
@@ -76,21 +82,21 @@ export function myCapabilities(db: Db, userId: string, ws: string): Promise<MyCa
         CapabilityState
       >;
       for (const { t, r, rc } of rows.filter((x) => x.t.projectId === p.id)) {
-        const test = !!t.testBranch && tiers.includes('test_gate');
-        const rules = rc.envDeployerRules;
+        // a repository without release settings is only merged into main
+        const test = !!rc && !!t.testBranch && tiers.includes('test_gate');
         const each: Record<Capability, { there: boolean; policy: ActorPolicy; on: string | null }> =
           {
-            merge_test: { there: test, policy: rc.testBranchReviewers, on: r.connectorId },
-            merge_main: { there: true, policy: rc.mainBranchReviewers, on: r.connectorId },
+            merge_test: { there: test, policy: t.testReviewers, on: r.connectorId },
+            merge_main: { there: true, policy: t.mainReviewers, on: r.connectorId },
             release_test: {
               there: test,
-              policy: rules.test_gate ?? { type: 'assignee' },
-              on: rc.providerConnectorId,
+              policy: t.testDeployers,
+              on: rc?.providerConnectorId ?? null,
             },
             release_production: {
-              there: tiers.includes('production'),
-              policy: rules.production ?? { type: 'anyone' },
-              on: rc.providerConnectorId,
+              there: !!rc && tiers.includes('production'),
+              policy: t.prodDeployers,
+              on: rc?.providerConnectorId ?? null,
             },
           };
         for (const c of CAPABILITIES) {

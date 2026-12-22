@@ -49,6 +49,7 @@ import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { credentialOf, secretColumns } from './secrets.ts';
+import { policyPatch, releaseDefaults } from './scoped-config-service.ts';
 import { assertOwnComputer } from './local-folders.ts';
 import { grants, RELEASE_UNFINISHED, ROUND_ACTIVE } from '@cloudcraft/core-protocol';
 
@@ -509,7 +510,7 @@ export function attachRepos(
 }
 
 /** What the probe keeps next to its guess: how the repo depends on its siblings (04 §5). */
-interface ProbedDeps {
+export interface ProbedDeps {
   /** siblings linked by `link:../<name>` / `file:../<name>` */
   link_deps?: string[];
   /** package.json name */
@@ -763,7 +764,11 @@ export function updateRepo(
         // the creator sees the new project for the rest of this transaction (trigger
         // cc_project_visible_to_creator, functions.sql)
       }
-      target = await insertRow(tx, ctx, repoTargets, { projectId, repoId: id });
+      target = await insertRow(tx, ctx, repoTargets, {
+        projectId,
+        repoId: id,
+        ...policyPatch((await releaseDefaults(tx)).defaults),
+      });
       await saveProbe(
         tx,
         ctx,

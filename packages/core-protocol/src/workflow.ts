@@ -22,6 +22,7 @@ export const WORKFLOW_PRESETS = [
   'standard_frontend',
   'backend_unit',
   'single_trunk',
+  'main_only',
   'high_compliance',
 ] as const;
 export type WorkflowPreset = (typeof WORKFLOW_PRESETS)[number];

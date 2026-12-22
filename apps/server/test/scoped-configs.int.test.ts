@@ -35,7 +35,7 @@ type Who = 'owner' | 'keeper' | 'lin' | 'zhao' | 'sun';
 const tok = {} as Record<Who, string>;
 const uid = {} as Record<Who, string>;
 /** project → its repository and release settings */
-const prj = {} as Record<'a' | 'b' | 'c', { id: string; repo: string; rc: string }>;
+const prj = {} as Record<'a' | 'b' | 'c', { id: string; repo: string; target: string }>;
 let relConn = '';
 let spareRepo = '';
 
@@ -115,21 +115,16 @@ beforeAll(async () => {
         projectId,
         repoId: repo.id,
         testBranch: 'dev',
+        ...(k === 'b' ? { prodDeployers: { type: 'users' as const, users: [uid.sun] } } : {}),
       });
-      const rc = await insertRow(tx, ctx, releaseConfigs, {
-        projectId,
-        repoTargetId: target.id,
-        providerConnectorId: relConn,
-        ...(k === 'b'
-          ? {
-              envDeployerRules: {
-                test_gate: { type: 'assignee' },
-                production: { type: 'users', users: [uid.sun] },
-              },
-            }
-          : {}),
-      });
-      prj[k] = { id: projectId, repo: repo.id, rc: rc.id };
+      // c is only merged, never released: the workspace values reach it all the same
+      if (k !== 'c')
+        await insertRow(tx, ctx, releaseConfigs, {
+          projectId,
+          repoTargetId: target.id,
+          providerConnectorId: relConn,
+        });
+      prj[k] = { id: projectId, repo: repo.id, target: target.id };
       if (k === 'a') {
         // a second repository of project a without release settings yet
         const spare = await insertRow(tx, ctx, repos, {
@@ -194,7 +189,7 @@ type PrjRow = { project_id: string; value: unknown; source: string; saved: unkno
 
 async function production() {
   const rows = await su.query<{ id: string; p: unknown }>(
-    `select id, env_deployer_rules->'production' as p from release_configs where deleted_at is null`,
+    `select id, prod_deployers as p from repo_targets where deleted_at is null`,
   );
   return new Map(rows.rows.map((r) => [r.id, r.p]));
 }
@@ -217,9 +212,9 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     expect(set.status).toBe(200);
     expect(set.body).toMatchObject({ changed: 1, locked: false });
     let p = await production();
-    expect(p.get(prj.a.rc)).toEqual(users_(uid.lin, uid.zhao));
-    expect(p.get(prj.c.rc)).toEqual(users_(uid.lin, uid.zhao));
-    expect(p.get(prj.b.rc)).toEqual(users_(uid.sun));
+    expect(p.get(prj.a.target)).toEqual(users_(uid.lin, uid.zhao));
+    expect(p.get(prj.c.target)).toEqual(users_(uid.lin, uid.zhao));
+    expect(p.get(prj.b.target)).toEqual(users_(uid.sun));
     let rows = (await as('GET', '/configs/release.prod_deployers/projects')).body.items as PrjRow[];
     expect(rows.find((r) => r.project_id === prj.b.id)).toMatchObject({ source: 'own' });
     expect(rows.find((r) => r.project_id === prj.a.id)).toMatchObject({ source: 'follow' });
@@ -238,7 +233,7 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     });
     expect(lock.body).toMatchObject({ locked: true, changed: 0 });
     p = await production();
-    expect(p.get(prj.b.rc)).toEqual(users_(uid.lin, uid.zhao));
+    expect(p.get(prj.b.target)).toEqual(users_(uid.lin, uid.zhao));
     rows = (await as('GET', '/configs/release.prod_deployers/projects')).body.items as PrjRow[];
     expect(rows.find((r) => r.project_id === prj.b.id)).toMatchObject({
       source: 'locked',
@@ -248,7 +243,14 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     // the project shows it as set by the organization and cannot change it
     const view = await desk('owner', 'GET', `/projects/${prj.b.id}/release-config`);
     expect(view.body.locked).toEqual(['prod_deployers']);
-    expect((view.body.defaults as Record<string, unknown>).prod_deployers).toEqual(
+    const policiesOf = async (projectId: string, repoId: string) =>
+      (
+        (await desk('owner', 'GET', `/projects/${projectId}/release-config`)).body.items as {
+          repo_id: string;
+          policies: Record<string, unknown>;
+        }[]
+      ).find((x) => x.repo_id === repoId)!.policies;
+    expect((await policiesOf(prj.b.id, prj.b.repo)).prod_deployers).toEqual(
       users_(uid.lin, uid.zhao),
     );
     const save = (projectId: string, repoId: string, extra: object) =>
@@ -266,14 +268,9 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     expect(
       (await save(prj.b.id, prj.b.repo, { test_reviewers: { type: 'reporter' } })).status,
     ).toBe(200);
-    // a repository set up now starts from the workspace values
+    // a repository without release settings holds the workspace values too, and keeps them
     expect((await save(prj.a.id, spareRepo, {})).status).toBe(200);
-    const spare = (
-      (await desk('owner', 'GET', `/projects/${prj.a.id}/release-config`)).body.items as {
-        repo_id: string;
-        config: Record<string, unknown>;
-      }[]
-    ).find((x) => x.repo_id === spareRepo)!.config;
+    const spare = await policiesOf(prj.a.id, spareRepo);
     expect(spare.prod_deployers).toEqual(users_(uid.lin, uid.zhao));
     expect(spare.retest_policy).toEqual({ type: 'reporter' });
 
@@ -285,8 +282,8 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     });
     expect(unlock.body).toMatchObject({ locked: false, changed: 1 });
     p = await production();
-    expect(p.get(prj.b.rc)).toEqual(users_(uid.sun));
-    expect(p.get(prj.a.rc)).toEqual(users_(uid.lin, uid.zhao));
+    expect(p.get(prj.b.target)).toEqual(users_(uid.sun));
+    expect(p.get(prj.a.target)).toEqual(users_(uid.lin, uid.zhao));
     expect(
       (await desk('owner', 'GET', `/projects/${prj.b.id}/release-config`)).body.locked,
     ).toEqual([]);
@@ -300,6 +297,115 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
     expect(audit.rows[1].after_snapshot).toMatchObject({ locked: true, settings_changed: 1 });
     list = (await as('GET', '/configs')).body.items as Item[];
     expect(prod().value).toEqual(users_(uid.lin, uid.zhao));
+  });
+
+  it('没填发布配置的仓库一样有「谁来做」：选不发布只收掉发布目标，能从操作记录恢复；锁定的项回滚不动', async () => {
+    const as = await admin('owner');
+    const url = `/projects/${prj.a.id}/release-config`;
+    const itemOf = async () => {
+      const v = await desk('owner', 'GET', url);
+      return (
+        v.body.items as { repo_id: string; policies: Record<string, unknown>; config: unknown }[]
+      ).find((x) => x.repo_id === prj.a.repo)!;
+    };
+    const lastEvent = async (type: string, id: string) =>
+      (
+        await su.query<{ id: string }>(
+          `select id from events where entity_type = $1 and entity_id = $2 order by seq desc limit 1`,
+          [type, id],
+        )
+      ).rows[0]!.id;
+    const restore = async (eventId: string) => {
+      const pv = await desk('owner', 'GET', `/operation-logs/${eventId}/restore-preview`);
+      expect(pv.status).toBe(200);
+      return inject(
+        'POST',
+        `${ws()}/operation-logs/${eventId}/restore`,
+        { authorization: `Bearer ${tok.owner}`, 'idempotency-key': eventId },
+        { state_digest: pv.body.state_digest },
+      );
+    };
+
+    // released before, now only merged: who reviews it stays
+    const before = await itemOf();
+    expect(before.config).toMatchObject({ provider_connector_id: relConn });
+    const configId = (before.config as { id: string }).id;
+    const off = await desk('owner', 'PUT', url, {
+      repo_id: prj.a.repo,
+      provider_connector_id: null,
+      main_reviewers: users_(uid.zhao),
+    });
+    expect(off).toMatchObject({ status: 200, body: { id: null } });
+    expect(await itemOf()).toMatchObject({
+      config: null,
+      policies: { ...before.policies, main_reviewers: users_(uid.zhao) },
+    });
+    expect((await restore(await lastEvent('release_configs', configId))).status).toBe(200);
+    expect((await itemOf()).config).toMatchObject({ id: configId });
+
+    // the reviewer goes back through the log too, until the workspace locks who reviews
+    const change = await lastEvent('repo_targets', prj.a.target);
+    expect((await restore(change)).status).toBe(200);
+    expect((await itemOf()).policies).toEqual(before.policies);
+    expect(
+      (
+        await desk('owner', 'PUT', url, {
+          repo_id: prj.a.repo,
+          main_reviewers: users_(uid.sun),
+        })
+      ).status,
+    ).toBe(200);
+    const later = await lastEvent('repo_targets', prj.a.target);
+    const cfg = ((await as('GET', '/configs')).body.items as Item[]).find(
+      (x) => x.key === 'release.main_reviewers',
+    )!;
+    const lock = await as('PUT', '/configs/release.main_reviewers', {
+      value: users_(uid.sun),
+      locked: true,
+      rev: cfg.rev,
+    });
+    expect(lock.status).toBe(200);
+    const refused = await desk('owner', 'GET', `/operation-logs/${later}/restore-preview`);
+    expect(refused).toMatchObject({ status: 409, body: { code: 'release_config.locked' } });
+    expect((await itemOf()).policies.main_reviewers).toEqual(users_(uid.sun));
+
+    // a repository taken into a project starts from the workspace values, the locked one included
+    const fresh = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx, ctx) =>
+        insertRow(tx, ctx, repos, {
+          path: 'demo/new',
+          cloneUrl: 'http://git.test/demo/new.git',
+          defaultBranch: 'main',
+          accessMode: 'read_write',
+        }),
+    );
+    expect(
+      (await desk('owner', 'PATCH', `/repos/${fresh.id}`, { project_id: prj.c.id })).status,
+    ).toBe(200);
+    const added = (
+      (await desk('owner', 'GET', `/projects/${prj.c.id}/release-config`)).body.items as {
+        repo_id: string;
+        policies: Record<string, unknown>;
+      }[]
+    ).find((x) => x.repo_id === fresh.id)!;
+    expect(added.policies).toMatchObject({
+      prod_deployers: users_(uid.lin, uid.zhao),
+      main_reviewers: users_(uid.sun),
+    });
+
+    const unlock = await as('PUT', '/configs/release.main_reviewers', {
+      value: null,
+      locked: false,
+      rev: lock.body.rev,
+    });
+    expect(unlock.status).toBe(200);
+    expect((await itemOf()).policies.main_reviewers).toEqual(users_(uid.sun));
+    await desk('owner', 'PUT', url, {
+      repo_id: prj.a.repo,
+      main_reviewers: before.policies.main_reviewers,
+    });
   });
 
   it('a member handing over is replaced in the workspace value, so the followers still follow', async () => {
