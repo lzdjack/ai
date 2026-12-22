@@ -493,4 +493,6 @@ it('DP11b 单主干交付完成：rail.completion 带上 delivered 和流程有�
     hasProd: false,
     releasing: false,
   });
+  // the release line of the rail is then about the merge into main, not 发布 · 复测
+  expect(x.rail.progress.trunk).toBe(true);
 });

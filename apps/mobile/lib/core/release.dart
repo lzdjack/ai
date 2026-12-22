@@ -1458,8 +1458,19 @@ String _elapsed(String iso, L l, DateTime now) {
 /// One row of the Dock list: what it is, where it stands, and whether that is the caller's to do.
 ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTime now) {
   String who(String? id) => (id == null ? '' : (people[id] ?? '')).ifEmpty(l.relSomeone);
-  final env = x.environmentName ?? (x.stage == ReleaseStage.test ? l.relEnvTest : l.relEnvProd);
-  String step(int? i) => _stepName(l, x.stage, i ?? 0);
+  // the flow ends at the merge into main: the row counts the four parts of that merge
+  final trunk = !x.stages.test && !x.stages.production;
+  final env = trunk
+      ? l.relTrunkTarget
+      : x.environmentName ?? (x.stage == ReleaseStage.test ? l.relEnvTest : l.relEnvProd);
+  String step(int? i) => trunk
+      ? switch (i ?? 0) {
+          0 => l.relTrunkStepTrial,
+          1 => l.relTrunkStepOpen,
+          2 => l.relTrunkStepReview,
+          _ => l.relStepMergeMain,
+        }
+      : _stepName(l, x.stage, i ?? 0);
   final mineNow = x.group == ReleaseRowGroup.waiting;
   ReleaseRowVM out(TagTone tone, String note, {TagTone? noteTone, String? time, double? progress}) => ReleaseRowVM(
     row: x,
@@ -1472,13 +1483,13 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
     progress: progress,
   );
   return switch (x.state) {
-    ReleaseRowState.before => out(TagTone.orange, l.relListBefore),
+    ReleaseRowState.before => out(TagTone.orange, x.stages.test ? l.relListBefore : l.relListBeforeMain),
     ReleaseRowState.mergeReview => out(
       TagTone.orange,
       x.conflict
           ? (mineNow ? l.relListConflictYou : l.relListConflictWait(policyText(x.reviewers, people, l)))
           : mineNow
-          ? l.relListReviewYou(step(0))
+          ? l.relListReviewYou(_stepName(l, x.stage, 0))
           : l.relListReviewWait(policyText(x.reviewers, people, l)),
     ),
     ReleaseRowState.releasing => out(
@@ -1488,7 +1499,7 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
         [x.repo?.split('/').last ?? '', x.version ?? ''].where((s) => s.isNotEmpty).join(' '),
       ].where((s) => s.isNotEmpty).join(' · '),
       time: _elapsed(x.at, l, now),
-      progress: x.stepsDone / deliverySteps[x.stage]!.length,
+      progress: x.stepsDone / (trunk ? 4 : deliverySteps[x.stage]!.length),
     ),
     ReleaseRowState.failed => out(TagTone.red, l.relPillFailed(step(x.step)), noteTone: TagTone.red),
     ReleaseRowState.pendingRetest => out(
@@ -1517,6 +1528,7 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
       ),
       noteTone: TagTone.red,
     ),
+    ReleaseRowState.effective when trunk => out(TagTone.green, l.relListMerged(shortTime(x.at, l, now))),
     ReleaseRowState.effective => out(TagTone.green, l.relListEffective(shortTime(x.at, l, now), x.version ?? '')),
     ReleaseRowState.retestRejected => out(TagTone.red, l.relListRetestRejected(who(x.testerId))),
     ReleaseRowState.reviewRejected => out(TagTone.red, l.relListReviewRejected),

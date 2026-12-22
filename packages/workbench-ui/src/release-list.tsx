@@ -2,7 +2,7 @@
 // the releases of every ticket in one list — in progress, waiting for you, finished — and the detail
 // header that names the ticket and leads back to it. The detail body is the release tab's own panel.
 import type { ReleaseList as ReleaseListDTO, ReleaseRow } from '@cloudcraft/core-protocol';
-import { DELIVERY_STEPS } from '@cloudcraft/core-protocol';
+import { releaseSteps } from '@cloudcraft/core-protocol';
 import {
   Avatar,
   BoxIcon,
@@ -47,6 +47,13 @@ const STEP_NAMES = {
   test: ['merge_test', 'build', 'release_test', 'verify', 'notify_tester'],
   production: ['merge_main', 'build', 'release_prod', 'verify', 'notify'],
 } as const;
+/** a flow that ends at the merge into main: the four parts of that merge */
+const TRUNK_STEPS = [
+  'trunk.step_trial',
+  'trunk.step_open',
+  'trunk.step_review',
+  'step.merge_main',
+] as const;
 
 function elapsed(iso: string, t: Translate, now: Date) {
   const m = Math.max(1, Math.round((now.getTime() - new Date(iso).getTime()) / 60_000));
@@ -61,8 +68,12 @@ export function releaseRowVM(
   now = new Date(),
 ): ReleaseRowVM {
   const who = (id: string | null) => (id ? (people[id] ?? '') : '') || t('rel.someone');
-  const env = x.environment_name ?? t(x.stage === 'test' ? 'rel.env.test' : 'rel.env.prod');
-  const step = (i: number | null) => t(`rel.step.${STEP_NAMES[x.stage][i ?? 0]}`);
+  const trunk = !x.stages.test && !x.stages.production;
+  const env = trunk
+    ? t('rel.trunk.target')
+    : (x.environment_name ?? t(x.stage === 'test' ? 'rel.env.test' : 'rel.env.prod'));
+  const step = (i: number | null) =>
+    t(trunk ? `rel.${TRUNK_STEPS[i ?? 0]!}` : `rel.step.${STEP_NAMES[x.stage][i ?? 0]!}`);
   const mineNow = x.group === 'waiting';
   const out = (
     status: ReleaseRowVM['status'],
@@ -79,10 +90,10 @@ export function releaseRowVM(
     ...(mineNow ? { noteTone: 'orange' as const } : {}),
     ...extra,
   });
-  const merge = step(0);
+  const merge = t(`rel.step.${STEP_NAMES[x.stage][0]}`);
   switch (x.state) {
     case 'before':
-      return out('orange', t('rel.list.before'));
+      return out('orange', t(x.stages.test ? 'rel.list.before' : 'rel.list.before_main'));
     case 'merge_review':
       return out(
         'orange',
@@ -103,7 +114,7 @@ export function releaseRowVM(
           .join(' · '),
         {
           time: elapsed(x.at, t, now),
-          progress: Math.round((x.steps_done / DELIVERY_STEPS[x.stage].length) * 100),
+          progress: Math.round((x.steps_done / releaseSteps(x.stage, x.stages).length) * 100),
         },
       );
     }
@@ -144,6 +155,7 @@ export function releaseRowVM(
           }),
           { noteTone: 'red' },
         );
+      if (trunk) return out('green', t('rel.list.merged', { at: shortTime(x.at, t, now) }));
       return out(
         'green',
         t('rel.list.effective', { version: x.version ?? '', at: shortTime(x.at, t, now) }),

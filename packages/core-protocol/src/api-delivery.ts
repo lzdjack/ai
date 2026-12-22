@@ -83,6 +83,18 @@ export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]
 };
 
 /**
+ * The steps the release list counts for one stage. A flow that ends at the merge into main has only
+ * the merge, so its four parts are the steps (01 §10.18).
+ */
+export const releaseSteps = (
+  stage: ReleaseStage,
+  stages: DeliveryStages,
+): readonly (readonly string[])[] =>
+  stages.test || stages.production
+    ? DELIVERY_STEPS[stage]
+    : DELIVERY_STEPS.production[0]!.map((k) => [k]);
+
+/**
  * A cross-repo bundle's delivery node key carries its release unit: `<step>@<repo id>` (06 §7.4.3).
  * The step part is what the single-repo key would be; steps done once for the whole bundle (notify,
  * retest, the main and production requests) keep the plain key.
@@ -532,7 +544,7 @@ export type DeliveryView = Static<typeof DeliveryView>;
  * Where one release stands: a ticket's approved round going to one environment. Computed on every
  * read from the delivery flow's node runs, MRs, release tasks and test records.
  *
- * before: approved, nobody has released it to test yet; stale: an upstream package or library moved
+ * before: approved, nobody has started its delivery yet; stale: an upstream package or library moved
  * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
  * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
  * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
@@ -565,8 +577,11 @@ export const ReleaseRow = Type.Object({
   ticket_no: Type.String(),
   ticket_title: Type.String(),
   round_no: Type.Integer(),
+  /** production also stands for the merge into main of a flow with no release at all */
   stage: ReleaseStage,
-  /** null before the project has such an environment */
+  /** the stages this round's flow runs; both false: it ends at the merge into main */
+  stages: DeliveryStages,
+  /** null before the project has such an environment, and for a flow with no release */
   environment_name: Nullable(Type.String()),
   repo: Nullable(Type.String()),
   version: Nullable(Type.String()),
@@ -575,9 +590,9 @@ export const ReleaseRow = Type.Object({
   /** the list's groups (docs/02): in progress, waiting for the caller, finished */
   group: Type.Enum(['running', 'waiting', 'done']),
   state: Type.Enum(RELEASE_ROW_STATES),
-  /** index into DELIVERY_STEPS[stage] for merge_review / releasing / failed */
+  /** index into releaseSteps(stage, stages) for merge_review / releasing / failed */
   step: Nullable(Type.Integer()),
-  /** steps of this stage already done, of five */
+  /** steps of this stage already done, of releaseSteps(stage, stages) */
   steps_done: Type.Integer(),
   /** the caller's own releases: theirs to fix, started, retest or act on */
   mine: Type.Boolean(),
