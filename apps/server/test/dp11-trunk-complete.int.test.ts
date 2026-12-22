@@ -10,6 +10,7 @@ import {
   type DeliveryView,
   type HeartbeatResponse,
   type MergeRequestInfo,
+  type ReleaseList,
   type ReleaseProviderConnector,
   type StepAssignment,
   type StepSecrets,
@@ -238,6 +239,14 @@ async function railOf(id: string) {
   return { stage: result.stage, stages: result.stages };
 }
 
+/** 发布列表里这张单的行：[环境, 状态, 第几步, 做完几步, 分组] */
+async function listed(id: string) {
+  const { items } = (await call('GET', `${ws()}/releases`)).body as unknown as ReleaseList;
+  return items
+    .filter((x) => x.ticket_id === id)
+    .map((x) => [x.stage, x.state, x.step, x.steps_done, x.group]);
+}
+
 async function approvedTicket(title: string) {
   const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
     title,
@@ -420,6 +429,8 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     expect(before.stages).toEqual({ test: false, production: false });
     const trunk = { test: false, production: false };
     expect(await railOf(id)).toEqual({ stage: 'merge', stages: trunk });
+    // 发布列表从审核通过到合入一直有且只有一行，按合入的四步算进度
+    expect(await listed(id)).toEqual([['production', 'before', null, 0, 'waiting']]);
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(started.status).toBe(200);
     const flowId = started.body.flow_id as string;
@@ -428,6 +439,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     // Bot 执行器做 trial_merge
     const trial = await take(botAuth, flowId);
     expect(trial.node_key).toBe('main_mr_trial');
+    expect(await listed(id)).toEqual([['production', 'releasing', 0, 0, 'running']]);
     await completeStep(botAuth, trial, { conflict: false, head_sha: head });
 
     // 等 cc-sys 开 MR，走到 main_mr_review
@@ -437,6 +449,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
       return n?.status === 'waiting_human' ? v : false;
     }, 'main_mr_review waiting_human');
     expect(atReview.nodes.find((x) => x.key === 'main_mr_review')?.wait_reason).toBe('review');
+    expect(await listed(id)).toEqual([['production', 'merge_review', 2, 2, 'waiting']]);
 
     // 合入主分支前：delivered=false，不带 confirm_unfinished 结单被 409 拦住
     const beforeMerge = (await call('GET', `${ws()}/tickets/${id}`))
@@ -465,6 +478,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     expect(waitingRunner.nodes.find((x) => x.key === 'main_mr_merge')?.wait_reason).toBe(
       'no_release_runner',
     );
+    expect(await listed(id)).toEqual([['production', 'releasing', 3, 3, 'running']]);
 
     // 发布执行器上线，自动领走并完成 main_mr_merge（不需要人再点任何按钮）
     ({ auth: relAuth, key: relKey } = await enroll(['release']));
@@ -476,6 +490,8 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     }, 'trunk delivery done');
     const afterDelivery = await deliveryOf(id);
     expect(afterDelivery.nodes.find((x) => x.key === 'main_mr_merge')?.wait_reason).toBeNull();
+
+    expect(await listed(id)).toEqual([['production', 'effective', null, 4, 'done']]);
 
     // 不自动结单（仍为 approved），但 delivered=true
     const afterMerge = (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail;
@@ -499,11 +515,14 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     await usePreset('single_trunk');
     const { id, head } = await approvedTicket('带正式段的改动');
     expect((await deliveryOf(id)).stages).toEqual({ test: false, production: true });
+    expect(await listed(id)).toEqual([['production', 'before', null, 0, 'waiting']]);
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(started.status).toBe(200);
     const flowId = started.body.flow_id as string;
 
     const trial = await take(botAuth, flowId);
+    // 没有测试段：正式这一行从开始合入就在，不等发布任务
+    expect(await listed(id)).toEqual([['production', 'releasing', 0, 0, 'running']]);
     await completeStep(botAuth, trial, { conflict: false, head_sha: head });
     await until(async () => {
       const v = await deliveryOf(id);
@@ -522,6 +541,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
       const v = await deliveryOf(id);
       return v.nodes.find((x) => x.key === 'prod_request')?.status === 'waiting_human';
     }, 'prod_request waiting_human');
+    expect((await listed(id)).map((x) => x.slice(0, 2))).toEqual([['production', 'release_ready']]);
     expect(await railOf(id)).toEqual({
       stage: 'release',
       stages: { test: false, production: true },

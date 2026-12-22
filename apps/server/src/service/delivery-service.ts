@@ -1120,7 +1120,7 @@ async function clickerFirst(
 }
 
 /** Who may start the delivery: the test environment's deployers, or the assignee with no test stage. */
-const starters = (rc: typeof releaseConfigs.$inferSelect, test: boolean): ActorPolicy =>
+export const starters = (rc: typeof releaseConfigs.$inferSelect, test: boolean): ActorPolicy =>
   (test ? rc.envDeployerRules.test_gate : undefined) ?? { type: 'assignee' };
 
 /**

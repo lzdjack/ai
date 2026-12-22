@@ -1039,6 +1039,9 @@ export function ticketVM(
       },
       progress: {
         codeReviewWaiting: d.status === 'in_review' && !noCode,
+        ...(d.completion && !d.completion.stages.test && !d.completion.stages.production
+          ? { trunk: true }
+          : {}),
         ...(noCode || d.status === 'approved' || d.status === 'done'
           ? { codeReview: t(noCode ? 'wb.rail.code_review_none' : 'wb.rail.code_review_passed') }
           : {}),
