@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   KERNEL_GIT,
+  SLOT_SCHEMAS,
   type CodeService,
+  type CodeSourceConnector,
   type CodeSourceCheck,
   type ConnectorPlugin,
   type CustomPlugin,
@@ -16,6 +18,7 @@ import {
   type RepoRow,
 } from '@cloudcraft/core-protocol';
 import { kernelCommand, kernelGit } from '@cloudcraft/kernel-git';
+import { Value } from 'typebox/value';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   startGitHttp,
@@ -35,6 +38,17 @@ import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts'
 /** real git over HTTP, a few fetches and pushes per test: slower than the default under a full run */
 const GIT_TIMEOUT = 30_000;
 
+/** 和集成服务一样：分支列表的参数不合能力槽契约就拒（07 DP13f，「再试一下」曾经每页要 500 个） */
+const strict = (p: CodeSourceConnector): CodeSourceConnector => ({
+  ...p,
+  listBranches(config, credential, repo, q) {
+    const args = { repo, ...(q.search ? { search: q.search } : {}), per_page: q.perPage };
+    if (!Value.Check(SLOT_SCHEMAS['code.list_branches@1'][0], args))
+      throw new Error('arguments do not fit code.list_branches@1');
+    return p.listBranches(config, credential, repo, q);
+  },
+});
+
 let t: TestDb;
 let db: Db;
 let A: Space;
@@ -45,7 +59,10 @@ let owner = '';
 const { settings } = testAccounts();
 const sources = testSources(
   new Map<string, ConnectorPlugin>([
-    [KERNEL_GIT, kernelGit({ cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cc-kgit-')) })],
+    [
+      KERNEL_GIT,
+      strict(kernelGit({ cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cc-kgit-')) })),
+    ],
     ['kernel.command', kernelCommand()],
   ]),
 );
