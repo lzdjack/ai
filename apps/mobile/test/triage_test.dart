@@ -88,13 +88,7 @@ Map<String, Object?> _doneTriageCard() => {
     },
     'f_assignee': {
       'type': 'field',
-      'props': {
-        'key': 'assignee',
-        'label': '负责人',
-        'value': '张伟',
-        'reason': '上月修过相似单 OKR-3188',
-        'confidence': 'low',
-      },
+      'props': {'key': 'assignee', 'label': '负责人', 'value': '张伟', 'reason': '上月修过相似单 OKR-3188', 'confidence': 'low'},
     },
     'link_sim': {
       'type': 'link',
@@ -427,6 +421,8 @@ class _TriageServer implements HttpClientAdapter {
           'mobile_l2_approve': false,
           'source': null,
           'missing_fixer': !failedMode && assigneeChangedTo == null,
+          'attachments': <Object>[],
+          'created_by_name': '林某',
           'assignees': <Object>[],
           'restart': null,
           'completion': null,
@@ -586,13 +582,7 @@ class _FakeAuth extends AuthNotifier {
       'locale': 'zh-CN',
       'theme_id': null,
       'workspaces': [
-        {
-          'id': 'ws1',
-          'kind': 'organization',
-          'name': '演示团队',
-          'slug': 'ws1',
-          'unread_notifications': 0,
-        },
+        {'id': 'ws1', 'kind': 'organization', 'name': '演示团队', 'slug': 'ws1', 'unread_notifications': 0},
       ],
     }),
     workspaceId: 'ws1',
@@ -631,13 +621,19 @@ void main() {
     // 3. 采纳严重程度 → 显示「林某采纳」并可撤销
     await t.tap(find.text('采纳').first);
     await t.pumpAndSettle();
-    expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/severity/adopt'), isTrue);
+    expect(
+      server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/severity/adopt'),
+      isTrue,
+    );
     expect(find.textContaining('林某采纳'), findsOneWidget);
 
     // 撤销严重程度采纳
     await t.tap(find.text('撤销').last);
     await t.pumpAndSettle();
-    expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/severity/undo'), isTrue);
+    expect(
+      server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/severity/undo'),
+      isTrue,
+    );
 
     // 4. 点负责人「改」→ 选人底部面板，搜索其他成员陈晓 + 勾选提规则 + 提交
     await t.tap(find.text('改').last);
@@ -664,7 +660,8 @@ void main() {
     await t.pumpAndSettle();
     expect(
       server.calls.any(
-        (c) => c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/assignee/change' &&
+        (c) =>
+            c.$1 == 'POST /v1/workspaces/ws1/tickets/t1/triage/tr-1/fields/assignee/change' &&
             (c.$2 as Map)['value'] == 'u-chen',
       ),
       isTrue,
@@ -749,11 +746,7 @@ void main() {
 
     await t.tap(find.text('提交'));
     await t.pumpAndSettle();
-    expect(submitted, {
-      'repro_steps': '1. 拖动子目标 2. 父目标进度没变',
-      'environment': '灰度环境 v2.4',
-      'can_repro': true,
-    });
+    expect(submitted, {'repro_steps': '1. 拖动子目标 2. 父目标进度没变', 'environment': '灰度环境 v2.4', 'can_repro': true});
 
     await t.tap(find.text('跳过'));
     await t.pumpAndSettle();
@@ -766,12 +759,7 @@ void main() {
     addTearDown(t.view.reset);
 
     final server = _TriageServer();
-    await t.pumpWidget(
-      _wrap(
-        SettingsPage(onUnbuilt: () {}),
-        server: server,
-      ),
-    );
+    await t.pumpWidget(_wrap(SettingsPage(onUnbuilt: () {}), server: server));
     await t.pumpAndSettle();
 
     // 设置页有「团队同事」入口

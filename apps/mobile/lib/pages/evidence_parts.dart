@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart';
+import '../core/attachments.dart' show AttachedFile, TicketFileAttached;
 import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/session.dart';
@@ -18,7 +19,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
-import 'attachment_parts.dart' show VideoPage;
+import 'attachment_parts.dart' show AttachedPreview, VideoPage, openAttached;
 import 'preview_page.dart';
 import 'review_dock.dart';
 
@@ -121,6 +122,7 @@ class _Evidence extends ConsumerWidget {
 
     final cards = <Widget>[
       _SourceCard(d: d),
+      for (final x in d.attachments) _FileCard(file: x.attached),
       for (final x in r.videos)
         _VideoCard(
           video: x,
@@ -383,6 +385,19 @@ class _SourceCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A screenshot or recording the ticket was made with (06 §17.1 第 17 条).
+class _FileCard extends StatelessWidget {
+  const _FileCard({required this.file});
+  final AttachedFile file;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => openAttached(context, file),
+    child: _Card(thumb: AttachedPreview(file), tag: CcTag(L.of(context).rvEvTagSource), label: file.name),
+  );
 }
 
 class _ImageCard extends StatelessWidget {

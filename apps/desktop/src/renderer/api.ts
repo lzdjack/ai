@@ -155,6 +155,7 @@ import type {
   ComputerView,
   RunAiProactiveResponse,
   UpdateAiProactiveConfigRequest,
+  TicketAttachment,
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
@@ -283,7 +284,7 @@ async function doRefresh(): Promise<boolean> {
   return true;
 }
 
-function failure(r: Response, text: string): ApiError {
+function failure(r: { status: number; statusText: string }, text: string): ApiError {
   const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   return new ApiError(
     r.status,
@@ -846,6 +847,30 @@ export function skillCalls(ws: string): SkillCalls {
   };
 }
 
+/** Sends a file as the body of a POST, saying how much of it is gone (fetch does not). */
+async function sendFile<T>(
+  path: string,
+  file: File,
+  onProgress: (share: number) => void,
+): Promise<T> {
+  const once = () =>
+    new Promise<XMLHttpRequest>((done, fail) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', path);
+      x.setRequestHeader('accept-language', requestLocale);
+      x.setRequestHeader('content-type', file.type);
+      if (session) x.setRequestHeader('authorization', `Bearer ${session.access}`);
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => done(x);
+      x.onerror = () => fail(new TypeError('network'));
+      x.send(file);
+    });
+  let r = await once();
+  if (r.status === 401 && session && (await refresh())) r = await once();
+  if (r.status >= 400) throw failure(r, r.responseText);
+  return JSON.parse(r.responseText) as T;
+}
+
 export function ticketCalls(ws: string) {
   const w = `/v1/workspaces/${ws}`;
   // evidence files never change: each is fetched once
@@ -912,6 +937,13 @@ export function ticketCalls(ws: string) {
       call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
     fixers: (projectId: string) =>
       call<ProjectFixerList>('GET', `${w}/projects/${projectId}/fixers`).then((r) => r.items),
+    /** a screenshot or recording for a ticket about to be made in the project */
+    upload: (projectId: string, file: File, onProgress: (share: number) => void) =>
+      sendFile<TicketAttachment>(
+        `${w}/projects/${projectId}/attachments?name=${encodeURIComponent(file.name.slice(0, 200))}`,
+        file,
+        onProgress,
+      ),
     create: (projectId: string, body: CreateTicketRequest) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */

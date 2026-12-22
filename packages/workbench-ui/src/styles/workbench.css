@@ -247,12 +247,14 @@
   color: #fff;
   font-size: 14px;
   line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .wb-me-shots {
   justify-content: flex-end;
   max-width: 70%;
 }
-.wb-me-shot {
+.wb-shot.wb-me-shot {
   width: 96px;
   height: 96px;
   flex: none;
@@ -883,15 +885,6 @@
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 3px var(--focus-halo);
 }
-.wb-sel {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: var(--glass-2);
-  border: 1px solid var(--border-ctl);
-  box-shadow: var(--shadow-ctl);
-  min-width: 0;
-}
 .wb-chip {
   display: inline-flex;
   align-items: center;
@@ -1100,4 +1093,79 @@
   padding: 6px 10px 4px;
   border-top: 1px solid var(--hair);
   margin-top: 4px;
+}
+/* the environment and the files of a ticket (PC-手动新建工单-环境与附件) */
+.wb-env-off {
+  border-top: 1px solid var(--hair);
+  border-radius: 0 0 9px 9px;
+  margin-top: 4px;
+}
+.wb-env-warn {
+  color: var(--ink-orange);
+  line-height: 1.55;
+  padding-bottom: 6px;
+}
+.wb-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* on a short window the form scrolls between the title and the buttons; room for the focus rings */
+.wb-new-scroll {
+  margin: 12px -8px 0;
+}
+.wb-new-view {
+  max-height: calc(100vh - 190px);
+  padding: 4px 8px;
+}
+.wb-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  flex: none;
+  padding: 0 10px 0 8px;
+  border-radius: 11px;
+  background: var(--fill);
+}
+.wb-file-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+}
+.wb-file-sub {
+  color: var(--text-3);
+}
+.wb-file.is-bad {
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+.wb-file.is-bad .wb-file-ic {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--ink-red);
+}
+.wb-file.is-bad .wb-file-sub,
+.wb-file-refused {
+  color: var(--ink-red);
+}
+.wb-viewer {
+  width: min(1080px, calc(100vw - 80px));
+}
+.wb-viewer-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 14px;
+  min-height: 240px;
+}
+.wb-viewer-body img,
+.wb-viewer-body video {
+  max-width: 100%;
+  max-height: calc(100vh - 180px);
+  border-radius: 12px;
 }

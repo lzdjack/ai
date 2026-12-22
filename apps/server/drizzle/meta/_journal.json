@@ -736,6 +736,13 @@
       "when": 1797759888685,
       "tag": "0104_probe_notes_jsonb",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797928383138,
+      "tag": "0105_small_captain_cross",
+      "breakpoints": true
     }
   ]
 }

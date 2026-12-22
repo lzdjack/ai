@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import 'attachments.dart' show AttachedFile, TicketFileAttached;
 import '../l10n/app_localizations.dart';
 import 'local_store.dart';
 import 'session.dart';
@@ -284,14 +285,17 @@ class FlowDivider extends FlowItem {
   final String text;
 }
 
-/// What a person said: a reason the round was sent back with.
+/// What a person said: what a ticket was made with, or a reason the round was sent back with.
 class FlowUser extends FlowItem {
-  const FlowUser(this.text, this.note, {this.pictures = const []});
+  const FlowUser(this.text, this.note, {this.files = const [], this.opening = false});
   final String text;
   final String note;
 
-  /// pictures a question to the ticket's AI took along (M3d-3)
-  final List<TicketAttachment> pictures;
+  /// the pictures and recordings it took along
+  final List<AttachedFile> files;
+
+  /// what a ticket made by hand was made with: the triage comes after it
+  final bool opening;
 }
 
 /// A round's steps, and its delivery once there is one.
@@ -331,12 +335,27 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
   for (final (i, r) in d.rounds.indexed) {
     final prev = i > 0 ? d.rounds[i - 1] : null;
     out.add(FlowDivider(l.wbFlowRound(at(r.startedAt), r.cause, r.roundNo)));
+    // a ticket made by hand opens with what its maker wrote: nothing else shows it before the delivery
+    if (i == 0 && d.source == null) {
+      final env = r.reproEnv.name;
+      out.add(
+        FlowUser(
+          d.body,
+          [
+            if (d.createdByName case final name?) l.wbFlowCreatedNote(at(r.startedAt), name),
+            env == null ? l.wbFlowCreatedOff : l.wbFlowCreatedIn(env),
+          ].join(' · '),
+          files: [for (final x in d.attachments) x.attached],
+          opening: true,
+        ),
+      );
+    }
     if (prev?.review?.result == Result.rejected) {
       out.add(
         FlowUser(
           prev!.review!.comment ?? '',
           l.wbFlowRejectedNote(at(prev.review!.at), prev.roundNo),
-          pictures: prev.review!.attachments,
+          files: [for (final x in prev.review!.attachments) (id: x.id, name: x.name, recording: false)],
         ),
       );
     }

@@ -9340,6 +9340,101 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/projects/{id}/attachments": {
+      "post": {
+        "operationId": "postWorkspacesProjectsByIdAttachments",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/quicktime": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/webm": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects/{id}/env-accounts": {
       "get": {
         "operationId": "getWorkspacesProjectsByIdEnvAccounts",
@@ -13047,14 +13142,31 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           }
         ],
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
+            "image/jpeg": {
               "schema": {
-                "$ref": "#/components/schemas/UploadAttachmentRequest"
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
@@ -20377,6 +20489,22 @@
               "type": "string",
               "maxLength": 500
             }
+          },
+          "repro_env_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "repro_without_env": {
+            "type": "boolean"
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -26419,6 +26547,33 @@
           }
         }
       },
+      "ReproEnv": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "tier",
+          "missing"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "nullable": true
+          },
+          "tier": {
+            "type": "string",
+            "nullable": true
+          },
+          "missing": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "ResetLinkPreview": {
         "type": "object",
         "required": [
@@ -30303,6 +30458,8 @@
           "no",
           "title",
           "body",
+          "attachments",
+          "created_by_name",
           "priority",
           "kind",
           "labels",
@@ -30337,6 +30494,16 @@
           },
           "body": {
             "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketFile"
+            }
+          },
+          "created_by_name": {
+            "type": "string",
+            "nullable": true
           },
           "priority": {
             "type": "string"
@@ -30499,6 +30666,29 @@
           }
         }
       },
+      "TicketFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          }
+        }
+      },
       "TicketList": {
         "type": "object",
         "required": [
@@ -30533,6 +30723,7 @@
           "executor",
           "takeover",
           "supplements",
+          "repro_env",
           "skills",
           "flow_id",
           "steps",
@@ -30652,6 +30843,9 @@
                 }
               }
             }
+          },
+          "repro_env": {
+            "$ref": "#/components/schemas/ReproEnv"
           },
           "skills": {
             "type": "array",
@@ -32585,33 +32779,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "UploadAttachmentRequest": {
-        "type": "object",
-        "required": [
-          "name",
-          "content_type",
-          "data_base64"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "content_type": {
-            "type": "string",
-            "enum": [
-              "image/jpeg",
-              "image/png"
-            ]
-          },
-          "data_base64": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 13981018
-          }
-        }
       },
       "UseWorkflowPresetRequest": {
         "type": "object",

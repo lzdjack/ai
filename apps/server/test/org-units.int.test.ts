@@ -97,7 +97,7 @@ const visible = (who: Who) =>
     ),
   );
 const newTicket = (who: Who) =>
-  call(who, 'POST', `${ws()}/projects/${A.projectId}/tickets`, { title: `by ${who}`, body: '' });
+  call(who, 'POST', `${ws()}/projects/${A.projectId}/tickets`, { title: `by ${who}`, body: 'x' });
 const epoch = async (who: Who) =>
   (
     await su.query<{ e: number }>(

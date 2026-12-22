@@ -11,13 +11,22 @@ export const ATTACHMENT_LIMIT = 10 * 1024 * 1024;
 /** at most this many pictures go with one send-back or question */
 export const ATTACHMENTS_PER_MESSAGE = 6;
 
-/** POST /v1/workspaces/:ws/tickets/:id/attachments */
-export const UploadAttachmentRequest = Type.Object({
+/** a screen recording that goes with a new ticket (06 §17.1 第 17 条) */
+export const RECORDING_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
+export const RECORDING_LIMIT = 100 * 1024 * 1024;
+/** what a person may put on a new ticket: screenshots and screen recordings */
+export const TICKET_FILE_TYPES = [...ATTACHMENT_TYPES, ...RECORDING_TYPES] as const;
+export type TicketFileType = (typeof TICKET_FILE_TYPES)[number];
+export const isRecording = (type: string) => (RECORDING_TYPES as readonly string[]).includes(type);
+
+/**
+ * POST …/tickets/:id/attachments (pictures) and …/projects/:id/attachments (for a ticket about to be
+ * made): the file itself is the body, its type the content-type, its name here.
+ */
+export const UploadAttachmentQuery = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 200 }),
-  content_type: Type.Union([Type.Literal('image/jpeg'), Type.Literal('image/png')]),
-  data_base64: Type.String({ minLength: 1, maxLength: Math.ceil((ATTACHMENT_LIMIT * 4) / 3) + 4 }),
 });
-export type UploadAttachmentRequest = Static<typeof UploadAttachmentRequest>;
+export type UploadAttachmentQuery = Static<typeof UploadAttachmentQuery>;
 
 /** the upload's answer, and a picture that goes with a send-back or a question: the evidence to read and its name */
 export const TicketAttachment = Type.Object({
@@ -30,3 +39,12 @@ export type TicketAttachment = Static<typeof TicketAttachment>;
 export const AttachmentIds = Type.Array(Type.String({ format: 'uuid' }), {
   maxItems: ATTACHMENTS_PER_MESSAGE,
 });
+
+/** a file the ticket was made with, in the order given: read like any evidence */
+export const TicketFile = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  content_type: Type.String(),
+  size_bytes: Type.Integer(),
+});
+export type TicketFile = Static<typeof TicketFile>;

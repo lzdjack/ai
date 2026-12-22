@@ -26,6 +26,7 @@ import {
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { FailedChecks, ReviewToast } from './review-parts.tsx';
+import type { OpenFile } from './ticket-files.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
@@ -275,6 +276,8 @@ interface ReviewActions {
   onAsk?: (text: string) => Promise<void>;
   /** answers a confirm card of the ticket's AI */
   onDecide?: ((cardId: string, decision: AiDecision) => Promise<AiApprovalOutcome>) | undefined;
+  /** opens a picture or a recording of a message large */
+  onOpenFile?: ((f: OpenFile) => void) | undefined;
   /** takes back what the ticket's AI has not read yet */
   onWithdraw?: ((clientMsgId: string) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
@@ -524,13 +527,25 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
   if (item.kind === 'user')
     return (
       <div className="col" style={{ alignItems: 'flex-end', gap: 4 }}>
-        <div className="wb-me">{item.text}</div>
+        {item.text ? <div className="wb-me">{item.text}</div> : null}
         {item.shots?.length ? (
           <div className="row g8 wrap wb-me-shots">
             {item.shots.map((s) => (
-              <span key={s.id} className="shot wb-shot wb-me-shot" title={s.label}>
+              <button
+                key={s.id}
+                type="button"
+                className="shot wb-shot wb-me-shot rv-plain"
+                title={s.label}
+                aria-label={t('rv.ev.open_file', { name: s.label })}
+                onClick={() => actions.onOpenFile?.({ id: s.id, name: s.label, video: !!s.video })}
+              >
                 {s.image ? <img src={s.image} alt={s.label} /> : null}
-              </span>
+                {s.video ? (
+                  <span className="wb-shot-play">
+                    <PlayIcon width={12} height={12} />
+                  </span>
+                ) : null}
+              </button>
             ))}
           </div>
         ) : null}
@@ -737,6 +752,9 @@ export function TicketView(
     if (!v || blocked) return;
     send(() => p.onAsk?.(v) ?? Promise.resolve());
   };
+  // the triage follows what came in: the maker's words, or the first round's line
+  const opening = k.flow.findIndex((f) => f.kind === 'user' && f.opening);
+  const triageAfter = opening >= 0 ? opening : k.flow[0]?.kind === 'divider' ? 0 : -1;
   // the newest round is at the bottom: open each ticket there; an answer grows when it comes in
   const end = useRef<HTMLDivElement>(null);
   const newest = k.flow.at(-1);
@@ -828,6 +846,7 @@ export function TicketView(
                       onOpenRound: p.onOpenRound,
                       onDecide: p.onDecide,
                       onWithdraw: p.onWithdraw,
+                      onOpenFile: p.onOpenFile,
                       onPlatformConfirm: p.onPlatformConfirm,
                       onTakeover: p.onTakeover,
                       takeover: p.takeover,
@@ -836,10 +855,10 @@ export function TicketView(
                       send,
                     }}
                   />
-                  {i === 0 && f.kind === 'divider' ? p.triage : null}
+                  {i === triageAfter ? p.triage : null}
                 </Fragment>
               ))}
-              {k.flow[0]?.kind !== 'divider' ? p.triage : null}
+              {triageAfter < 0 ? p.triage : null}
               {p.timeline}
               <div ref={end} />
             </div>

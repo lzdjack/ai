@@ -31,10 +31,12 @@ import {
   helpReasonText,
   isCodeReview,
   type ProjectFixerList,
+  type ReproEnv,
   type RestartChoices,
   type ReviewRequest,
   type TaskDelivery,
   type TicketAttachment,
+  type TicketFile,
   type TicketKind,
   type TicketListQuery,
   type RiskLevel,
@@ -121,7 +123,7 @@ import type { Attestation } from './runner-service.ts';
 import { currentStages, planStages } from './delivery-stages.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
-import { attachmentsFor } from './evidence-service.ts';
+import { attachmentsFor, takeFiles } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
 import {
   acceptanceOfItem,
@@ -207,10 +209,52 @@ async function missingFixers(tx: Tx, ticketId?: string) {
   return new Set(rows.map((r) => r.id));
 }
 
-/** The report as the AI node reads it: body, then the repro steps the person listed. */
-export function reportOf(t: { body: string; reproSteps: string[] }) {
+/** The report as the AI node reads it: body, the repro steps the person listed, the names of its files. */
+export function reportOf(t: { body: string; reproSteps: string[]; attachments: TicketFile[] }) {
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
-  return steps ? `${t.body}\n\n${tr('ticket.repro_steps')}\n${steps}` : t.body;
+  const files = t.attachments.map((f) => `- ${f.name}`).join('\n');
+  return [
+    t.body,
+    steps && `${tr('ticket.repro_steps')}\n${steps}`,
+    files && `${tr('ticket.files')}\n${files}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * Where a round of the ticket starting now reproduces the problem: the environment the ticket asks for
+ * (06 §4.3, §17.1 第 17 条), else the project's first test one; none when its maker chose none.
+ */
+async function reproductionOf(tx: Tx, ticket: typeof tickets.$inferSelect) {
+  const envs = await tx
+    .select()
+    .from(environments)
+    .where(and(eq(environments.projectId, ticket.projectId), isNull(environments.deletedAt)))
+    .orderBy(asc(environments.sortOrder));
+  const asked = ticket.reproEnvCode;
+  const picked = asked ? envs.find((e) => e.envCode === asked) : undefined;
+  const env = ticket.reproWithoutEnv
+    ? undefined
+    : (picked ?? envs.find((e) => e.envTier === 'test_gate'));
+  const reproEnv: ReproEnv = {
+    name: env?.name ?? null,
+    url: env?.entryUrl ?? null,
+    tier: env?.envTier ?? null,
+    missing: asked && !picked ? await environmentName(tx, ticket.projectId, asked) : null,
+  };
+  return { env, reproEnv };
+}
+
+/** What a removed environment was called; its code when it never was one of the project's. */
+async function environmentName(tx: Tx, projectId: string, code: string) {
+  const [e] = await tx
+    .select({ name: environments.name })
+    .from(environments)
+    .where(and(eq(environments.projectId, projectId), eq(environments.envCode, code)))
+    .orderBy(desc(environments.createdAt))
+    .limit(1);
+  return e?.name ?? code;
 }
 
 /**
@@ -246,15 +290,7 @@ export async function startRound(
     restart?: { from: string; round: typeof rounds.$inferSelect };
   },
 ) {
-  // the ticket's mapped environment (06 §4.3), else the project's first test environment
-  const envs = await tx
-    .select()
-    .from(environments)
-    .where(and(eq(environments.projectId, o.project.id), isNull(environments.deletedAt)))
-    .orderBy(asc(environments.sortOrder));
-  const env =
-    envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
-    envs.find((e) => e.envTier === 'test_gate');
+  const { env, reproEnv } = await reproductionOf(tx, o.ticket);
   // who the Bot may sign in as there (06 §5.2 browser_login); production only with look-only accounts
   const accounts = env
     ? botAccounts(
@@ -275,6 +311,7 @@ export async function startRound(
         queueReason: null,
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        reproEnv,
         sourceLang: o.project.defaultLocale,
       } as never)
     : await insertRow(tx, ctx, rounds, {
@@ -285,6 +322,7 @@ export async function startRound(
         status: 'fixing',
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        reproEnv,
         sourceLang: o.project.defaultLocale,
       });
   const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
@@ -525,6 +563,22 @@ export function createTicket(
     const assigneeId = req.assignee_user_id ?? userId;
     if (!(await canFixInProject(tx, assigneeId, projectId)))
       throw new ApiFailure(422, 'ticket.assignee_not_fixer');
+    if (!req.body.trim() && !req.repro_steps?.length && !req.attachment_ids?.length)
+      throw new ApiFailure(422, 'ticket.needs_body_or_attachment');
+    if (req.repro_env_code && !req.repro_without_env) {
+      const [env] = await tx
+        .select({ id: environments.id })
+        .from(environments)
+        .where(
+          and(
+            eq(environments.projectId, projectId),
+            eq(environments.envCode, req.repro_env_code),
+            isNull(environments.deletedAt),
+          ),
+        );
+      if (!env) throw new ApiFailure(422, 'ticket.env_not_found');
+    }
+    const files = await takeFiles(tx, projectId, userId, req.attachment_ids);
     const { settings: team } = await loadTeamAgentSettings(tx, ws);
     const waitTriage = team.enabled && team.wait_before_fix_min > 0;
     const seq = await nextTicketNo(tx, ws);
@@ -536,6 +590,9 @@ export function createTicket(
       priority: req.priority ?? 'P2',
       kind: req.kind ?? 'bug',
       reproSteps: req.repro_steps ?? [],
+      reproEnvCode: req.repro_without_env ? null : (req.repro_env_code ?? null),
+      reproWithoutEnv: req.repro_without_env ?? false,
+      attachments: files,
       status: waitTriage ? 'pending' : 'fixing',
       currentRound: 1,
       createdBy: userId,
@@ -569,6 +626,14 @@ export function createTicket(
         roundNo: 1,
         cause: 'new',
       });
+    }
+    if (files.length) {
+      const [round] = await tx
+        .select({ id: rounds.id })
+        .from(rounds)
+        .where(eq(rounds.ticketId, ticket.id));
+      for (const f of files)
+        await updateRow(tx, ctx, evidences, f.id, { roundId: round!.id } as never);
     }
     if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
     await publish(tx, ctx, {
@@ -1644,6 +1709,11 @@ export function ticketDetail(
           };
         });
       };
+      // a round still waiting has none frozen yet: it would start with this one
+      const upcoming = rs.every((r) => r.reproEnv) ? null : (await reproductionOf(tx, t)).reproEnv;
+      const [creator] = t.createdBy
+        ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, t.createdBy))
+        : [];
       // in review: the steps the reviewer may send the ticket back to (06 §5.1a)
       const latest = rs[rs.length - 1];
       const restart =
@@ -1658,6 +1728,8 @@ export function ticketDetail(
         no: ticketNo(t.seqNo),
         title: t.title,
         body: t.body,
+        attachments: t.attachments,
+        created_by_name: creator?.name ?? null,
         restart,
         priority: t.priority,
         kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
@@ -1713,6 +1785,7 @@ export function ticketDetail(
               status: s.status,
               note: s.note,
             })),
+            repro_env: r.reproEnv ?? upcoming!,
             skills: skillNames(r.skillsSnapshot as SkillsSnapshot | null),
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),

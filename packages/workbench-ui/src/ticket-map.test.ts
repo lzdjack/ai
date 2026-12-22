@@ -16,6 +16,8 @@ const detail = (over: Record<string, unknown>) =>
     missing_fixer: false,
     source: null,
     platform_confirm: null,
+    attachments: [],
+    created_by_name: '林某',
     completion: null,
     assignees: [],
     questions: [],
@@ -29,6 +31,7 @@ const detail = (over: Record<string, unknown>) =>
         auto_retries: [],
         supplements: [],
         skills: [],
+        repro_env: { name: '测试环境', url: null, tier: 'test_gate', missing: null },
         takeover: null,
         review: null,
         delivery: {
@@ -165,6 +168,7 @@ it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步�
             auto_retries: [],
             supplements: [],
             skills: [],
+            repro_env: { name: '测试环境', url: null, tier: 'test_gate', missing: null },
             takeover: null,
             review: null,
             delivery: null,
@@ -346,6 +350,7 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
           takeover: null,
           supplements: [],
           skills: [],
+          repro_env: { name: '测试环境', url: null, tier: 'test_gate', missing: null },
           flow_id: 'f1',
           steps: [],
           auto_retries: [],
@@ -402,7 +407,10 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
       },
     },
   );
-  expect(dvm.flow.some((f) => f.kind === 'user')).toBe(false);
+  // 只有手动建单开头的提单内容（DP13c1）
+  expect(dvm.flow.filter((f) => f.kind === 'user')).toMatchObject([
+    { note: 'wb.flow.created_note · wb.flow.created_in' },
+  ]);
   expect(dvm.flow.some((f) => JSON.stringify(f).includes('Material for round 1'))).toBe(false);
   expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
 });

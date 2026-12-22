@@ -15,6 +15,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   PlusIcon,
+  ScrollArea,
   UndoIcon,
   useT,
 } from '@cloudcraft/ui-kit';
@@ -27,6 +28,7 @@ import {
   positionOf,
   type CodeLocation,
 } from './review-parts.tsx';
+import { TicketFilesField, useTicketFiles, type UploadFile } from './ticket-files.tsx';
 import type { FailedCheckVM } from './types.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
@@ -480,8 +482,27 @@ export interface NewTicketProject {
   name: string;
   /** has a writable repository, so a bot can work on it */
   ready: boolean;
-  env?: { name: string; url: string } | null;
+  /** every environment registered for it, in its own order */
+  envs: { code: string; name: string; url: string; tier: string }[];
 }
+
+const bareUrl = (url: string) => url.replace(/^https?:\/\//, '');
+
+const EnvDot = ({ tier }: { tier: string | undefined }) => (
+  <span
+    className="dot"
+    style={{
+      width: 7,
+      height: 7,
+      flex: 'none',
+      background: !tier
+        ? 'var(--text-3)'
+        : tier === 'production'
+          ? 'var(--orange)'
+          : 'var(--green)',
+    }}
+  />
+);
 
 const PRIORITIES = ['P1', 'P2', 'P3'] as const;
 const KINDS: readonly TicketKind[] = ['bug', 'requirement'];
@@ -499,9 +520,17 @@ export function NewTicketDialog(p: {
     priority: (typeof PRIORITIES)[number];
     kind: TicketKind;
     assignee_user_id?: string;
+    repro_env_code?: string;
+    repro_without_env?: boolean;
+    attachment_ids?: string[];
   }) => Promise<void>;
+  onUpload: UploadFile;
 }) {
   const t = useT();
+  const files = useTicketFiles(p.onUpload);
+  // undefined: not chosen, the project's first test environment; null: none
+  const [envCode, setEnvCode] = useState<string | null | undefined>(undefined);
+  const [envOpen, setEnvOpen] = useState(false);
   const [project, setProject] = useState(p.projects.find((x) => x.ready)?.id ?? '');
   const [kind, setKind] = useState<TicketKind>('bug');
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('P2');
@@ -512,10 +541,15 @@ export function NewTicketDialog(p: {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cur = p.projects.find((x) => x.id === project);
+  const envs = p.projects.find((x) => x.id === project)?.envs ?? [];
+  const env =
+    envCode === null
+      ? null
+      : (envs.find((e) => e.code === envCode) ?? envs.find((e) => e.tier === 'test_gate') ?? null);
   const { loadFixers, meId } = p;
   useEffect(() => {
     setFixerOpen(false);
+    setEnvCode(undefined);
     if (!project || !loadFixers) {
       setFixers([]);
       setFixerId(meId ?? '');
@@ -550,6 +584,8 @@ export function NewTicketDialog(p: {
     setBusy(true);
     setError(null);
     try {
+      const ids = await files.sendAll(project);
+      if (!ids) return setBusy(false);
       await p.onSubmit({
         project_id: project,
         title: title.trim(),
@@ -557,6 +593,8 @@ export function NewTicketDialog(p: {
         priority,
         kind,
         ...(fixerId ? { assignee_user_id: fixerId } : {}),
+        ...(env ? { repro_env_code: env.code } : envs.length ? { repro_without_env: true } : {}),
+        ...(ids.length ? { attachment_ids: ids } : {}),
       });
     } catch (e) {
       setError(errText(e));
@@ -573,7 +611,13 @@ export function NewTicketDialog(p: {
       onClose={p.onClose}
       footer={
         <>
-          <span className="f12 t3 grow">{t('wb.new.note')}</span>
+          {files.failed ? (
+            <span className="f12 grow wb-file-refused">
+              {t('wb.new.files_bad', { n: files.failed })}
+            </span>
+          ) : (
+            <span className="f12 t3 grow">{t('wb.new.note')}</span>
+          )}
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
             {t('ob.cancel')}
           </button>
@@ -581,7 +625,14 @@ export function NewTicketDialog(p: {
             type="button"
             className="cc-btn cc-btn-md cc-btn-pri"
             style={{ padding: '0 20px' }}
-            disabled={!project || !title.trim() || busy}
+            disabled={
+              !project ||
+              !title.trim() ||
+              !(body.trim() || files.files.length) ||
+              busy ||
+              files.busy ||
+              files.failed > 0
+            }
             onClick={submit}
           >
             <BotIcon width={14} height={14} />
@@ -590,160 +641,220 @@ export function NewTicketDialog(p: {
         </>
       }
     >
-      <div className="col g12" style={{ marginTop: 16 }}>
-        <div className="row g14" style={{ alignItems: 'flex-start' }}>
-          <div className="col g6 grow">
-            <span className="f12 w6 t2">{t('wb.new.project')}</span>
-            <div className="row g6 wrap">
-              {p.projects.map((x) => (
-                <button
-                  key={x.id}
-                  type="button"
-                  disabled={!x.ready}
-                  className={`pill ${x.id === project ? 'p-blue wb-pill-on' : 'p-gray'} wb-pillbtn`}
-                  onClick={() => setProject(x.id)}
-                >
-                  {t(x.ready ? 'wb.new.project_ready' : 'wb.new.project_no_repo', { name: x.name })}
-                </button>
-              ))}
+      <ScrollArea className="wb-new-scroll" viewportClassName="wb-new-view">
+        <div
+          className="col g12"
+          onPaste={(e) => {
+            if (busy || !e.clipboardData.files.length) return;
+            e.preventDefault();
+            files.add(e.clipboardData.files);
+          }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!busy) files.add(e.dataTransfer.files);
+          }}
+        >
+          <div className="row g14" style={{ alignItems: 'flex-start' }}>
+            <div className="col g6 grow">
+              <span className="f12 w6 t2">{t('wb.new.project')}</span>
+              <div className="row g6 wrap">
+                {p.projects.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    disabled={!x.ready}
+                    className={`pill ${x.id === project ? 'p-blue wb-pill-on' : 'p-gray'} wb-pillbtn`}
+                    onClick={() => setProject(x.id)}
+                  >
+                    {t(x.ready ? 'wb.new.project_ready' : 'wb.new.project_no_repo', {
+                      name: x.name,
+                    })}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="col g6">
+              <span className="f12 w6 t2">{t('wb.new.priority')}</span>
+              <div className="row g6">
+                {PRIORITIES.map((x) => (
+                  <button
+                    key={x}
+                    type="button"
+                    className={`pill ${x === priority ? 'p-red wb-pill-on is-red' : 'p-gray'} wb-pillbtn`}
+                    onClick={() => setPriority(x)}
+                  >
+                    {t(`wb.new.priority.${x}`)}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           <div className="col g6">
-            <span className="f12 w6 t2">{t('wb.new.priority')}</span>
-            <div className="row g6">
-              {PRIORITIES.map((x) => (
+            <span className="f12 w6 t2">{t('ticket.create.kind')}</span>
+            <div className="row g6 wrap">
+              {KINDS.map((k) => (
                 <button
-                  key={x}
+                  key={k}
                   type="button"
-                  className={`pill ${x === priority ? 'p-red wb-pill-on is-red' : 'p-gray'} wb-pillbtn`}
-                  onClick={() => setPriority(x)}
+                  className={`pill ${k === kind ? 'p-blue wb-pill-on' : 'p-gray'} wb-pillbtn`}
+                  onClick={() => setKind(k)}
                 >
-                  {t(`wb.new.priority.${x}`)}
+                  {t(`ticket.create.kind.${k}`)}
                 </button>
               ))}
             </div>
           </div>
-        </div>
-        <div className="col g6">
-          <span className="f12 w6 t2">{t('ticket.create.kind')}</span>
-          <div className="row g6 wrap">
-            {KINDS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`pill ${k === kind ? 'p-blue wb-pill-on' : 'p-gray'} wb-pillbtn`}
-                onClick={() => setKind(k)}
-              >
-                {t(`ticket.create.kind.${k}`)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="row g14">
-          <div className="col g6 grow" style={{ minWidth: 0 }}>
-            <span className="f12 w6 t2">{t('wb.new.env')}</span>
-            <div className="row g8 wb-sel">
-              <span
-                className="dot"
-                style={{
-                  width: 7,
-                  height: 7,
-                  background: cur?.env ? 'var(--green)' : 'var(--text-3)',
-                }}
-              />
-              <span className="f13 w6">{cur?.env?.name ?? t('wb.new.env_none')}</span>
-              <span className="mono f11 t3 grow ell">
-                {cur?.env?.url.replace(/^https?:\/\//, '') ?? ''}
-              </span>
-              <ChevronDownIcon style={{ color: 'var(--text-3)' }} />
-            </div>
-          </div>
-          <div className="col g6" style={{ width: 256, flex: 'none' }}>
-            <span className="f12 w6 t2">{t('ticket.create.assignee_label')}</span>
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className={`cc-select cc-select-sm wb-fixer-sel${fixerOpen ? ' is-open' : ''}`}
-                style={{ width: '100%', height: 36 }}
-                aria-expanded={fixerOpen}
-                aria-label={t('ticket.create.assignee_label')}
-                disabled={!fixers.length}
-                onClick={() => setFixerOpen((o) => !o)}
-              >
-                <Avatar name={fixerName} label={fixerName.slice(0, 1)} size={20} />
-                <span className="cc-sel-val ell">{fixerLabel}</span>
-                {pickedFixer ? (
-                  <span className="f11 t3" style={{ flex: 'none' }}>
-                    {t('ticket.create.open_count', { n: pickedFixer.open_count })}
+          <div className="row g14">
+            <div className="col g6 grow" style={{ minWidth: 0 }}>
+              <span className="f12 w6 t2">{t('wb.new.env')}</span>
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`cc-select cc-select-sm wb-fixer-sel${envOpen ? ' is-open' : ''}`}
+                  style={{ width: '100%', height: 36 }}
+                  aria-expanded={envOpen}
+                  aria-label={t('wb.new.env')}
+                  disabled={!envs.length}
+                  onClick={() => setEnvOpen((o) => !o)}
+                >
+                  <EnvDot tier={env?.tier} />
+                  <span className="cc-sel-val ell">
+                    {env?.name ?? t(envs.length ? 'wb.new.env_off' : 'wb.new.env_none')}
                   </span>
+                  {env ? <span className="mono f11 t3 ell">{bareUrl(env.url)}</span> : null}
+                  <span className="cc-sel-sp" />
+                  <span className="cc-sel-caret">
+                    <ChevronDownIcon width={12} height={12} />
+                  </span>
+                </button>
+                {envOpen ? (
+                  <>
+                    <div className="ik-popscrim" onClick={() => setEnvOpen(false)} />
+                    <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
+                      {[...envs, null].map((e) => {
+                        const sel = (e?.code ?? null) === (env?.code ?? null);
+                        return (
+                          <button
+                            key={e?.code ?? ''}
+                            type="button"
+                            role="option"
+                            aria-selected={sel}
+                            className={`cc-menu-item${sel ? ' is-selected' : ''}${e ? '' : ' wb-env-off'}`}
+                            onClick={() => {
+                              setEnvCode(e?.code ?? null);
+                              setEnvOpen(false);
+                            }}
+                          >
+                            <EnvDot tier={e?.tier} />
+                            <span style={{ flex: 'none' }}>{e?.name ?? t('wb.new.env_off')}</span>
+                            <span className={`f11 t3 grow ell${e ? ' mono' : ''}`}>
+                              {e ? bareUrl(e.url) : t('wb.new.env_off_hint')}
+                            </span>
+                            {e?.tier === 'production' ? (
+                              <span className="cc-tag cc-tag-o" style={{ flex: 'none' }}>
+                                {t('wb.new.env_readonly')}
+                              </span>
+                            ) : null}
+                            <span className="cc-mi-ck">
+                              {sel ? <CheckIcon width={11} height={11} /> : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 ) : null}
-                <span className="cc-sel-sp" />
-                <span className="cc-sel-caret">
-                  <ChevronDownIcon width={12} height={12} />
-                </span>
-              </button>
-              {fixerOpen && fixers.length ? (
-                <>
-                  <div className="ik-popscrim" onClick={() => setFixerOpen(false)} />
-                  <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
-                    {fixers.map((f) => {
-                      const sel = f.user_id === fixerId;
-                      const lbl = f.user_id === meId ? t('wb.new.me', { name: f.name }) : f.name;
-                      return (
-                        <button
-                          key={f.user_id}
-                          type="button"
-                          role="option"
-                          aria-selected={sel}
-                          className={`cc-menu-item${sel ? ' is-selected' : ''}`}
-                          onClick={() => {
-                            setFixerId(f.user_id);
-                            setFixerOpen(false);
-                          }}
-                        >
-                          <span className="cc-mi-ck">
-                            {sel ? <CheckIcon width={11} height={11} /> : null}
-                          </span>
-                          <Avatar name={f.name} label={f.name.slice(0, 1)} size={20} />
-                          <span className="grow ell">{lbl}</span>
-                          <span className="f11 t3" style={{ flex: 'none' }}>
-                            {t('ticket.create.open_count', { n: f.open_count })}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <div className="wb-fixer-hint f11 t3">{t('ticket.create.fixers_hint')}</div>
-                  </div>
-                </>
-              ) : null}
+              </div>
+            </div>
+            <div className="col g6" style={{ width: 256, flex: 'none' }}>
+              <span className="f12 w6 t2">{t('ticket.create.assignee_label')}</span>
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`cc-select cc-select-sm wb-fixer-sel${fixerOpen ? ' is-open' : ''}`}
+                  style={{ width: '100%', height: 36 }}
+                  aria-expanded={fixerOpen}
+                  aria-label={t('ticket.create.assignee_label')}
+                  disabled={!fixers.length}
+                  onClick={() => setFixerOpen((o) => !o)}
+                >
+                  <Avatar name={fixerName} label={fixerName.slice(0, 1)} size={20} />
+                  <span className="cc-sel-val ell">{fixerLabel}</span>
+                  {pickedFixer ? (
+                    <span className="f11 t3" style={{ flex: 'none' }}>
+                      {t('ticket.create.open_count', { n: pickedFixer.open_count })}
+                    </span>
+                  ) : null}
+                  <span className="cc-sel-sp" />
+                  <span className="cc-sel-caret">
+                    <ChevronDownIcon width={12} height={12} />
+                  </span>
+                </button>
+                {fixerOpen && fixers.length ? (
+                  <>
+                    <div className="ik-popscrim" onClick={() => setFixerOpen(false)} />
+                    <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
+                      {fixers.map((f) => {
+                        const sel = f.user_id === fixerId;
+                        const lbl = f.user_id === meId ? t('wb.new.me', { name: f.name }) : f.name;
+                        return (
+                          <button
+                            key={f.user_id}
+                            type="button"
+                            role="option"
+                            aria-selected={sel}
+                            className={`cc-menu-item${sel ? ' is-selected' : ''}`}
+                            onClick={() => {
+                              setFixerId(f.user_id);
+                              setFixerOpen(false);
+                            }}
+                          >
+                            <span className="cc-mi-ck">
+                              {sel ? <CheckIcon width={11} height={11} /> : null}
+                            </span>
+                            <Avatar name={f.name} label={f.name.slice(0, 1)} size={20} />
+                            <span className="grow ell">{lbl}</span>
+                            <span className="f11 t3" style={{ flex: 'none' }}>
+                              {t('ticket.create.open_count', { n: f.open_count })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <div className="wb-fixer-hint f11 t3">{t('ticket.create.fixers_hint')}</div>
+                    </div>
+                  </>
+                ) : null}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="col g6">
-          <span className="f12 w6 t2">{t('wb.new.ticket_title')}</span>
-          <input
-            className="wb-input"
-            autoFocus
-            maxLength={120}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </div>
-        <div className="col g6">
-          <div className="row">
-            <span className="f12 w6 t2 grow">{t('wb.new.steps')}</span>
-            <span className="f11 t3">{t('wb.new.steps_hint')}</span>
+          <div className="col g6">
+            <span className="f12 w6 t2">{t('wb.new.ticket_title')}</span>
+            <input
+              className="wb-input"
+              autoFocus
+              maxLength={120}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
           </div>
-          <textarea
-            className="wb-field is-well"
-            rows={4}
-            maxLength={20000}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder={t('wb.new.steps_placeholder')}
-          />
+          <div className="col g6">
+            <div className="row">
+              <span className="f12 w6 t2 grow">{t('wb.new.steps')}</span>
+              <span className="f11 t3">{t('wb.new.steps_hint')}</span>
+            </div>
+            <textarea
+              className="wb-field is-well"
+              rows={4}
+              maxLength={20000}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={t('wb.new.steps_placeholder')}
+            />
+          </div>
+          <TicketFilesField state={files} projectId={project} busy={busy} />
         </div>
-      </div>
+      </ScrollArea>
       {error ? <div className="wb-err">{error}</div> : null}
     </Dialog>
   );

@@ -24,10 +24,12 @@ import {
   ENV_LOGIN_STATES,
   ROUND_QUEUE_REASONS,
   ROUND_STATUSES,
+  type ReproEnv,
   type SecondReview,
   TICKET_KINDS,
   TICKET_STATUSES,
   type SupplementStatus,
+  type TicketFile,
 } from '@cloudcraft/core-protocol';
 
 export const environments = projectTable(
@@ -104,6 +106,10 @@ export const tickets = projectTable(
     snapshotHash: text(),
     /** the environment rounds reproduce on (06 §4.3 env_field_mapping); null: the first test one */
     reproEnvCode: text(),
+    /** its maker chose no environment: rounds open no browser and reproduce by tests only */
+    reproWithoutEnv: boolean().notNull().default(false),
+    /** the files it was made with (TicketFile[]), kept as evidences of round 1 */
+    attachments: jsonb().$type<TicketFile[]>().notNull().default([]),
     /** the trigger that collected it, and how many earlier tickets the same report already had
      * (06 §4.2: handed over again after closing → 「第 N 次交给 AI」, N = reopen_seq + 1) */
     triggerId: uuid(),
@@ -160,6 +166,7 @@ export const tickets = projectTable(
     enumCheck('tickets_kind_check', 'kind', TICKET_KINDS),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
     enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
+    check('tickets_repro_env_check', sql`not (repro_without_env and repro_env_code is not null)`),
   ],
   // definer: sys_purge_project_evidence reads closed_at to find screenshots past their keeping time
   { definerAccess: true },
@@ -220,6 +227,8 @@ export const rounds = projectTable(
     workflowTemplateVersionId: uuid(),
     /** the Skill versions each AI step of this round loads, frozen at its start (06 §5.9) */
     skillsSnapshot: jsonb().notNull().default({}),
+    /** where it reproduces the problem, as it was when the round started */
+    reproEnv: jsonb().$type<ReproEnv>(),
     queueReason: text(),
     /** why the round needs help (machine gate, fact mismatch, engine stop …) */
     helpReason: text(),
@@ -358,7 +367,8 @@ export const reviews = projectTable(
  * Evidence files of a node run (06 §2.5, §6.2): replay screenshots, the diff snapshots of the
  * delivery and the step's log. M1 keeps the file on the server's disk under the workspace; the row
  * says where and whether it is still there. A person's picture for a send-back or the ticket's AI
- * (M3d-3) is an `attachment`: no node run, uploaded_by says whose, round_id the round it was added in.
+ * (M3d-3) is an `attachment`: no node run, uploaded_by says whose, round_id the round it was added in; none
+ * while it waits for the ticket its uploader is about to make.
  */
 export const evidences = projectTable(
   'evidences',

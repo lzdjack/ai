@@ -1,6 +1,6 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
-import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
+import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
@@ -62,6 +62,13 @@ export const CreateTicketRequest = Type.Object({
   kind: Type.Optional(Type.Enum([...TICKET_KINDS])),
   assignee_user_id: Type.Optional(Type.String({ format: 'uuid' })),
   repro_steps: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 30 })),
+  /** the environment of the project the Bot reproduces it in; left out: the first test environment */
+  repro_env_code: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
+  /** no environment: the Bot opens no browser and reproduces it by tests only */
+  repro_without_env: Type.Optional(Type.Boolean()),
+  /** the caller's own uploads to this project (POST …/projects/:id/attachments); the ticket needs a body
+   * or one of these */
+  attachment_ids: Type.Optional(AttachmentIds),
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequest>;
 
@@ -522,6 +529,17 @@ export const SourceRecallView = Type.Object({
 export type SourceRecallView = Static<typeof SourceRecallView>;
 
 /** One round of a ticket, as its conversation shows it. */
+/** Where a round reproduces the problem, frozen when it starts; before that, as of now (06 §17.1 第 17 条). */
+export const ReproEnv = Type.Object({
+  /** null: no environment, reproduced by tests only */
+  name: Nullable(Type.String()),
+  url: Nullable(Type.String()),
+  tier: Nullable(Type.String()),
+  /** the environment the ticket asks for is gone; this round took the first test one instead */
+  missing: Nullable(Type.String()),
+});
+export type ReproEnv = Static<typeof ReproEnv>;
+
 export const TicketRound = Type.Object({
   round_no: Type.Integer(),
   started_at: Type.String(),
@@ -555,6 +573,7 @@ export const TicketRound = Type.Object({
       note: Nullable(Type.String()),
     }),
   ),
+  repro_env: ReproEnv,
   /** names of the rules its AI steps loaded */
   skills: Type.Array(Type.String()),
   flow_id: Nullable(Type.String()),
@@ -611,6 +630,10 @@ export const TicketDetail = Type.Object({
   no: Type.String(),
   title: Type.String(),
   body: Type.String(),
+  /** the screenshots and recordings it was made with */
+  attachments: Type.Array(TicketFile),
+  /** who made it, or reported it on its platform when that person is known here */
+  created_by_name: Nullable(Type.String()),
   priority: Type.String(),
   kind: Type.Enum(TICKET_KINDS),
   labels: Type.Array(Type.String()),
