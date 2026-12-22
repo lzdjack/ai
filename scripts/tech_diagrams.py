@@ -177,7 +177,7 @@ ER_SVG = """<figure class="diagram glass-sub">
 
   <rect x="164" y="202" width="110" height="40" rx="10" class="dg-box b-gray"/>
   <text x="219" y="219" text-anchor="middle" class="dg-t">release_configs</text>
-  <text x="219" y="234" text-anchor="middle" class="dg-s">craft 槽与审核人</text>
+  <text x="219" y="234" text-anchor="middle" class="dg-s">发布平台和目标</text>
 
   <rect x="164" y="252" width="110" height="46" rx="10" class="dg-box b-orange"/>
   <text x="219" y="271" text-anchor="middle" class="dg-t">connectors</text>

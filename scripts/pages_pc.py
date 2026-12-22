@@ -1431,8 +1431,8 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
-def p_settings(removed=False, keep_on=False):
-    """keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
+def p_settings(removed=False, keep_on=False, merge_only=False):
+    """merge_only：项目流程只合回主分支（DP13d），「发布配置」是「不用填」的正常状态，开工条件都齐。keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
     nav = SET_NAV
     nv = "".join(f'<div class="sn{" on" if n=="项目" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in nav)
     def pj(name, st, c, on=False):
@@ -1441,7 +1441,7 @@ def p_settings(removed=False, keep_on=False):
     left = f'''<section class="glass pn" style="width:240px;flex:none;padding:16px 4px 10px">
   <div class="row" style="padding:0 14px 6px"><span class="f18 w7">设置</span></div>{nv}
   <div class="g10h" style="padding-left:14px">项目</div>
-  <div class="snav" style="padding-top:0">{pj("审批","已就绪","green")}{pj("考勤","已就绪","green")}{pj("OKR","差 1 项","orange",True)}{pj("薪酬","未开始","text-3")}</div>
+  <div class="snav" style="padding-top:0">{pj("审批","已就绪","green")}{pj("考勤","已就绪","green")}{pj("OKR",*(("已就绪","green") if merge_only else ("差 1 项","orange")),True)}{pj("薪酬","未开始","text-3")}</div>
 </section>'''
 
     OK = '<span class="ck" style="background:var(--btn-ok-bg)">' + I("check",12,3.2) + '</span>'
@@ -1463,17 +1463,20 @@ def p_settings(removed=False, keep_on=False):
     g1 = "".join([
         item("ok", "代码来源与读写权限", "项目管理员", f'可修改：<span class="mono">tita-okr-web</span>（GitLab · AI 推测 master/dev-okr）· 仅查看：<span class="mono">tita-ui-kit</span>（GitHub）{ro_api}', done("10:20 实测通过")),
         item("ok", "安装依赖与构建", "AI 推测 · Bot 实测", '<span class="mono">pnpm i &amp;&amp; pnpm build-prod</span>（AI 扫仓自动推测，构建通过 3 分 12 秒 · 可微调）', done("10:24 实测通过")),
-        item("ok", "MR 审核人", "默认规则", '合入测试分支：工单的修复人（默认）· 合回主分支：林某（项目负责人）', done("已设置")),
+        item("ok", "MR 审核人", "默认规则", '合回主分支：林某（项目负责人）' if merge_only else '合入测试分支：工单的修复人（默认）· 合回主分支：林某（项目负责人）', done("已设置")),
     ])
     g2 = "".join([
         item("ok", "环境", "项目管理员", '测试 <span class="mono">test.tita.work/okr</span> · 联调 · 正式 <span class="mono">www.tita.com/okr</span>，都能打开', done("10:25 实测通过")),
+        item("ok", "环境账号", "项目管理员", '测试环境 6 个账号能登录', done("10:26 实测通过")) if merge_only else
         item("no", "环境账号", "项目管理员", '测试环境 5 个账号能登录　<b style="color:var(--ink-red)">OKR 管理员：没有账号</b>，复现大部分 OKR Bug 要用它', todo("填写账号")),
     ])
     g3 = "".join([
         item("ok", "工单来源", "管理员", 'Jira OKR「AI修复」→ 测试环境；Tita「AI干活」→ 正式环境（连接器可配）', done("2 分钟前收单")),
         item("ok", "没负责人的单", "项目管理员", '收进来没有修复人的单先排队，等人认领或采纳团队同事的建议再开修（也可以先交给一个人）', done("排队等认领"), req=False, tag="可选"),
+        item("ok", "工作流与 Skills", "项目管理员", '只合回主分支 · 5 个步骤（可定制）', done("v2 在用")) if merge_only else
         item("ok", "工作流与 Skills", "项目管理员", '标准前端 6 节点（可定制 · 节级挂载 Skills 3 个）', done("3 个已启用")),
-        item("wn", "发布配置", "项目管理员", '还没填 craft build / release 发布命令。不影响 Bot 修代码，但修完不能一键发测试', todo("去配置", False), req=False),
+        item("ok", "发布配置", "项目管理员", '流程只合回主分支，不发布，这里不用填', done("不用填"), req=False) if merge_only else
+        item("wn", "发布配置", "项目管理员", '还没填发布参数。不影响 Bot 修代码，但修完不能开始发布', todo("去配置", False), req=False),
         item("ok", "截图和录像保留", "项目管理员", ('工单结束 90 天后自动删除截图、录像和浏览器回放' if keep_on else 'Bot 留下的截图、录像和浏览器回放一直保留，不自动删除'), done("保留 90 天" if keep_on else "不自动删除"), req=False, tag="可选"),
     ])
     def grp(t, sub, body):
@@ -1484,15 +1487,17 @@ def p_settings(removed=False, keep_on=False):
   <span class="f12 t2 grow">刚才移出了仓库 <span class="w6 mono">okr/tita-okr-api</span>，30 天内可以恢复</span>
   <span class="lnk f12 w7">撤销 ›</span>
 </div>''' if removed else ''
+    ring, ringc, sum_t, sum_s = ((6, "green", "开工条件都齐了", "Bot 可以接 OKR 的单了") if merge_only else
+                                 (5, "orange", "还差 1 项必需条件，Bot 暂不接 OKR 的单", "补齐后自动开工，已收的 2 张单不用重新提"))
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>项目 · OKR</h1><div class="f12 t3" style="margin-top:2px">人才发展 · 你是项目管理员 · 和第一次使用的步骤器是同一份数据</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「OKR 还差什么才能开工？」</span></div>
 </header>
 <div class="col g8 grow" style="padding:10px 22px;min-height:0;overflow:hidden">
-  <div class="sum" style="padding:8px 18px">
-    <div class="ring2"><svg width="58" height="58" viewBox="0 0 58 58"><circle cx="29" cy="29" r="24" fill="none" stroke="var(--fill)" stroke-width="7"/><circle cx="29" cy="29" r="24" fill="none" stroke="var(--orange)" stroke-width="7" stroke-linecap="round" stroke-dasharray="{150.8*5/6:.1f} 150.8" transform="rotate(-90 29 29)"/></svg><b>5/6</b></div>
-    <div class="grow"><div class="f16 w7">还差 1 项必需条件，Bot 暂不接 OKR 的单</div>
-      <div class="f13 t2" style="margin-top:4px">补齐后自动开工，已收的 2 张单不用重新提</div></div>
+  <div class="sum" style="padding:8px 18px;background:color-mix(in srgb,var(--{ringc}) 9%,var(--glass-2));border-color:color-mix(in srgb,var(--{ringc}) 25%,transparent)">
+    <div class="ring2"><svg width="58" height="58" viewBox="0 0 58 58"><circle cx="29" cy="29" r="24" fill="none" stroke="var(--fill)" stroke-width="7"/><circle cx="29" cy="29" r="24" fill="none" stroke="var(--{ringc})" stroke-width="7" stroke-linecap="round" stroke-dasharray="{150.8*ring/6:.1f} 150.8" transform="rotate(-90 29 29)"/></svg><b>{ring}/6</b></div>
+    <div class="grow"><div class="f16 w7">{sum_t}</div>
+      <div class="f13 t2" style="margin-top:4px">{sum_s}</div></div>
     <button class="btn2 a-sec" style="background:var(--fill)">{I("refresh",14)}让 Bot 重新检查</button>
   </div>
   {grp("改代码", "Bot 能拿到代码并构建", g1)}
@@ -1502,18 +1507,18 @@ def p_settings(removed=False, keep_on=False):
 {undo}</main>'''
 
     steps = [("ok","拉取 3 个仓库","8 秒"),("ok","安装依赖","1 分 40 秒"),("ok","构建","3 分 12 秒"),("ok","打开测试环境","2 秒"),
-             ("ok","用「普通员工」登录","4 秒"),("no","用「OKR 管理员」登录","没有账号")]
+             ("ok","用「普通员工」登录","4 秒"),("ok","用「OKR 管理员」登录","4 秒") if merge_only else ("no","用「OKR 管理员」登录","没有账号")]
     def stp(st, t, r):
         c = {"ok":"green","no":"red","wn":"orange"}[st]
         return f'<div class="row g8 f13" style="height:27px"><span class="dot" style="width:7px;height:7px;color:var(--{c})"></span><span class="grow">{t}</span><span class="f12" style="color:{"var(--text-3)" if st=="ok" else f"var(--ink-{c})"}">{r}</span></div>'
-    right = aside(
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">没准备好时会怎样</div>
+    notready = f'''<div class="card" style="padding:12px 14px"><div class="mini">没准备好时会怎样</div>
   <div class="f13 t2" style="line-height:1.6">OKR 的单照常收进来，标为<b style="color:var(--ink-orange);white-space:nowrap">「等开工准备」</b>，先不派给 Bot，补齐后自动开始。</div>
   <div class="row g10" style="margin-top:10px;padding:9px 10px;border-radius:12px;background:var(--fill)"><span class="sc10 sc-j">Jira</span><span class="f13 grow ell">OKR-412 对齐视图里子目标重复显示</span><span class="f12" style="color:var(--ink-orange)">等待中</span></div>
-  <div class="row g10" style="margin-top:6px;padding:9px 10px;border-radius:12px;background:var(--fill)"><span class="sc10 sc-t">Tita</span><span class="f13 grow ell">目标进度导出缺少部门</span><span class="f12" style="color:var(--ink-orange)">等待中</span></div></div>''',
-        f'''<div class="card" style="padding:12px 14px"><div class="row"><span class="mini grow" style="margin:0">最近一次检查</span><span class="f12 t3">今天 10:20 · Bot-02</span></div>
+  <div class="row g10" style="margin-top:6px;padding:9px 10px;border-radius:12px;background:var(--fill)"><span class="sc10 sc-t">Tita</span><span class="f13 grow ell">目标进度导出缺少部门</span><span class="f12" style="color:var(--ink-orange)">等待中</span></div></div>'''
+    lastcheck = f'''<div class="card" style="padding:12px 14px"><div class="row"><span class="mini grow" style="margin:0">最近一次检查</span><span class="f12 t3">今天 10:20 · Bot-02</span></div>
   <div style="margin-top:8px">{"".join(stp(*x) for x in steps)}</div>
-  <div class="f12 lnk" style="margin-top:8px">看完整日志 ›</div></div>''')
+  <div class="f12 lnk" style="margin-top:8px">看完整日志 ›</div></div>'''
+    right = aside(lastcheck) if merge_only else aside(notready, lastcheck)
     return left + main + right
 
 
@@ -1536,11 +1541,13 @@ _DRW_CSS = f'''<style>
 </style>'''
 
 
-def p_relconfig(locked=False, cmd=False):
+def p_relconfig(locked=False, cmd=False, merge_only=False, no_release=False):
     """设置 · 项目 · 点「发布配置 → 去配置」打开的抽屉（P6d）。按仓库配：用哪个发布连接器、
     发布目标（字段由发布插件声明，按插件渲染）、项目环境对应发布平台的哪个环境、测试分支、谁来审 / 发 / 复测。
+    merge_only=True：项目流程只合回主分支（DP13d），只留「合回主分支由谁审」；no_release=True：流程有发布，
+    但这个仓库选「不发布，只合代码」（组件库）。
     cmd=True：发布方式选内核自带的「命令发布」（M2u-2），发布目标换成构建命令，每个环境填部署命令。"""
-    base = p_settings()
+    base = p_settings(merge_only=merge_only)
     sel, inp, fld = _dsel, _dinp, _dfld
     def env(name, url, branch, target, right=None):
         return f'''<div class="row g8" style="height:42px;padding:0 4px 0 10px;border-radius:12px;background:var(--glass-2)">
@@ -1582,6 +1589,34 @@ def p_relconfig(locked=False, cmd=False):
       </div>
       <div class="row g6 f12 t3">{I("settings",13)}<span class="grow">集群 default · 命名空间 application（按「tita · Apollo」的默认值）</span><span class="lnk">展开更多 ›</span></div>
     </div>'''
+    if merge_only:
+        where = '<div class="tsec"><div class="f12 t2">这个项目的流程只合回主分支，不发布，所以不用选发布平台。</div></div>'
+    elif no_release:
+        where = f'''<div class="tsec">
+      <div class="tsec-h"><span>发布到哪里</span><em>用哪个发布平台、发到平台里的哪个应用</em></div>
+      <div class="row g10"><div class="grow">{fld("发布连接器", sel("不发布，只合代码"))}</div><div style="width:160px;flex:none"></div></div>
+      <div class="f12 t3">适合组件库：跟着引用它的仓库一起发布。没有别的仓库引用它时，还是要填发布平台</div>
+    </div>'''
+    else:
+        where = where_cmd if cmd else where_svc
+    code_only = merge_only or no_release
+    repo_name = "tita-ui-kit" if no_release else "tita-okr-web"
+    envs = "" if code_only else f'''<div class="tsec">
+      <div class="tsec-h"><span>环境与分支</span><em>{"环境 · 从哪个分支打包 → 用哪条命令部署" if cmd else "环境 · 从哪个分支打包 → 发到平台的哪个环境"}</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">管理环境 ›</span></div>
+      {env("测试环境", "test.tita.work/okr", sel("dev-okr", True, 150), "TEST", cmdbox("./deploy.sh test") if cmd else None)}
+      {env("联调环境", "joint.tita.work/okr", '<span class="f12 t3" style="width:150px;flex:none;padding-left:12px">—</span>', '<span class="t3" style="font-weight:400">不发布</span>', sel('<span class="t3" style="font-weight:400">不发布</span>', False, 176) if cmd else None)}
+      {env("正式环境", "www.tita.com/okr", '<div class="dinp mono" style="width:150px;flex:none"><span class="grow ell">master</span><span class="f11 t3" style="font-family:inherit">主分支</span></div>', "PRO", cmdbox("./deploy.sh prod") if cmd else None)}
+    </div>'''
+    who_sub = ("审核通过 → 合回主分支" if merge_only else "审核通过 → 合入测试分支 → 合回主分支" if no_release
+               else "审核通过 → 合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式")
+    rows = [who("合回主分支", "指定的人 · 林某")] if merge_only else [
+        who("合入测试分支", "工单的修复人（默认）"), who("合回主分支", "指定的人 · 林某")] if no_release else [
+        who("合入测试分支", "工单的修复人（默认）"), who("发测试环境", "工单的修复人（默认）"),
+        who("复测", "提单人", lk=True) if locked else who("复测", "提单人（默认）"),
+        who("合回主分支", "指定的人 · 林某"),
+        who("发正式环境", "指定的人 · 林某、赵磊", lk=True) if locked else who("发正式环境", "有发布权限的人（默认）")]
+    foot = ("合入用本人自己的账号，第一次操作时由本人填写" if code_only else
+            "命令发布不用发布平台的账号，谁能点由「谁来做」决定" if cmd else "合入、发布都用本人自己的账号，第一次操作时由本人填写")
     drw = f'''{_DRW_CSS}
 <div class="cc-scrim"></div>
 <div class="cc-drawer" style="width:640px">
@@ -1596,33 +1631,24 @@ def p_relconfig(locked=False, cmd=False):
   <div class="cc-drawer-bd" style="gap:10px">
     <div class="row g8">
       <span class="f12 t3">仓库</span>
-      {sel('<span class="mono">tita-okr-web</span><span class="f12 t3" style="font-weight:400;margin-left:8px">' + ("通用 Git" if cmd else "公司 GitLab") + ' · 可修改</span>')}
-      {"" if cmd else '<span class="tag tg-o" style="height:22px">还没配</span>'}
+      {sel(f'<span class="mono">{repo_name}</span><span class="f12 t3" style="font-weight:400;margin-left:8px">{"通用 Git" if cmd else "公司 GitLab"} · 可修改</span>')}
+      {"" if cmd or code_only else '<span class="tag tg-o" style="height:22px">还没配</span>'}
     </div>
 
-    {where_cmd if cmd else where_svc}
+    {where}
+
+    {envs}
 
     <div class="tsec">
-      <div class="tsec-h"><span>环境与分支</span><em>{"环境 · 从哪个分支打包 → 用哪条命令部署" if cmd else "环境 · 从哪个分支打包 → 发到平台的哪个环境"}</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">管理环境 ›</span></div>
-      {env("测试环境", "test.tita.work/okr", sel("dev-okr", True, 150), "TEST", cmdbox("./deploy.sh test") if cmd else None)}
-      {env("联调环境", "joint.tita.work/okr", '<span class="f12 t3" style="width:150px;flex:none;padding-left:12px">—</span>', '<span class="t3" style="font-weight:400">不发布</span>', sel('<span class="t3" style="font-weight:400">不发布</span>', False, 176) if cmd else None)}
-      {env("正式环境", "www.tita.com/okr", '<div class="dinp mono" style="width:150px;flex:none"><span class="grow ell">master</span><span class="f11 t3" style="font-family:inherit">主分支</span></div>', "PRO", cmdbox("./deploy.sh prod") if cmd else None)}
-    </div>
-
-    <div class="tsec">
-      <div class="tsec-h"><span>谁来做</span><em>审核通过 → 合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式</em></div>
+      <div class="tsec-h"><span>谁来做</span><em>{who_sub}</em></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
-      {who("合入测试分支", "工单的修复人（默认）") if not locked else who("合入测试分支", "工单的修复人（默认）")}
-      {who("发测试环境", "工单的修复人（默认）") if not locked else who("发测试环境", "工单的修复人（默认）")}
-      {who("复测", "提单人（默认）", ) if not locked else who("复测", "提单人", lk=True)}
-      {who("合回主分支", "指定的人 · 林某")}
-      {who("发正式环境", "有发布权限的人（默认）") if not locked else who("发正式环境", "指定的人 · 林某、赵磊", lk=True)}
+      {"".join(rows)}
       </div>
-      {'<div class="row g6 f12 t3">' + I("lock",12,2.2,style="flex:none") + '<span>带锁的两项由企业统一设置，项目里不能改，要改找管理员</span></div>' if locked else ""}
+      {'<div class="row g6 f12 t3">' + I("lock",12,2.2,style="flex:none") + '<span>带锁的 2 项由企业统一设置，项目里不能改，要改找管理员</span></div>' if locked else ""}
     </div>
   </div>
   <div class="cc-drawer-ft">
-    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{"命令发布不用发布平台的账号，谁能点由「谁来做」决定" if cmd else "合入、发布都用本人自己的账号，第一次操作时由本人填写"}</span></span>
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{foot}</span></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
     <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
   </div>
@@ -4664,6 +4690,9 @@ PAGES = {
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
     "relconfig-cmd": ("设置 · 项目 · 发布配置", "set", p_relconfig(cmd=True)),
+    "settings-merge-only": ("设置 · 项目", "set", "<style>.root{height:1010px}</style>" + p_settings(merge_only=True)),
+    "relconfig-merge-only": ("设置 · 项目 · 发布配置", "set", p_relconfig(merge_only=True)),
+    "relconfig-no-release": ("设置 · 项目 · 发布配置", "set", p_relconfig(no_release=True)),
     "codesrc-git": ("设置 · 项目 · 代码来源", "set", p_codesrc()),
     "codesrc-svc": ("设置 · 项目 · 代码来源", "set", p_codesrc(svc=True)),
     "codesrc-in-use": ("设置 · 项目 · 代码来源", "set", p_codesrc(in_use=True)),

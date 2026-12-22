@@ -110,7 +110,7 @@ def p_accept():
 
 
 # ---------- ② 各种状态 ----------
-STATES_CSS = '''.root{height:1760px;padding:22px 28px;box-sizing:border-box}
+STATES_CSS = '''.root{height:2200px;padding:22px 28px;box-sizing:border-box}
 .sg{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);gap:20px 18px;width:100%;height:100%}
 .et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
 .el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
@@ -151,7 +151,7 @@ def p_states():
   <div class="f12 t3" style="line-height:1.6;padding:0 4px">审核、打回、确认验收检查失败时都这样提示：用服务端给的那句话，按钮恢复可点；不再什么都不显示。</div>'''
     # 3 单主干 · 还没开始
     s3 = f'''<div class="card" style="padding:14px 16px">{rel_head("第 1 轮 → 合回主分支 main", pl("blue", "审核通过 · 待合回"))}
-  <div class="f12 t3" style="margin-top:4px">这个项目的流程是「单主干直接合入」：没有测试环境、正式环境这两段</div>
+  <div class="f12 t3" style="margin-top:4px">这个项目的流程只合回主分支，不发测试，也不发正式</div>
   <div style="margin-top:8px">{stage("试合并", "wait", "在执行器上先合一遍，看有没有冲突", "")}{stage("开合并请求", "wait", "fix/my-test/M-2 → main", "")}{stage("审核合并请求", "wait", "按项目的合入审核人", "")}{stage("合入 main", "wait", "由发布执行器合入", "")}</div>
   <div class="row g10" style="margin-top:10px"><span class="f12 t3 grow">合入后这张单的交付就完成了</span><button class="cc-btn cc-btn-sm cc-btn-pri">{I("git",13)}合回主分支</button></div></div>'''
     # 4 等发布执行器
@@ -186,6 +186,24 @@ def p_states():
   <div class="row g12" style="margin-top:12px"><div class="col g6 grow"><span class="f12 w6 t2">怎么登录</span><div class="cc-select"><span class="cc-sel-val">访问令牌</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></div></div>
   <div class="col g6 grow"><span class="f12 w6 t2">合并方式</span><div class="cc-select"><span class="cc-sel-val">保留合并记录</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></div></div></div>
   <div class="f12 t3" style="margin-top:8px">下拉只有一个箭头，文字一行放下</div></div>'''
+    # 9、10 一张单改了两个仓（DP13d）：按依赖先后逐仓合入，各仓由自己的审核人审
+    def repo(name, sub, tag, last=True):
+        return (f'<div class="row g10" style="min-width:0"><span class="mono f12 w6 ell" style="width:120px;flex:none">{name}</span>'
+                f'<span class="f12 t2 grow ell">{sub}</span>{tag}<span class="f12 lnk" style="flex:none">在 GitLab 打开 ↗</span></div>')
+    def repos(*rows):
+        return f'<div class="col g8" style="margin-top:10px;padding:9px 12px;border-radius:12px;background:var(--fill);min-width:0">{"".join(rows)}</div>'
+    ok, wait = '<span class="tag tg-g">已合入</span>', '<span class="tag tg-o">等审核</span>'
+    pair = "fix/okr/M-6 → main"
+    s9 = f'''<div class="card" style="padding:14px 16px">{rel_head("第 1 轮 → 合回主分支 main", pl("blue", "合入中"))}
+  <div class="f12 t3" style="margin-top:4px">这个项目的流程只合回主分支，不发测试，也不发正式</div>
+  <div style="margin-top:8px">{stage("试合并", "ok", "没有冲突 · 2.6 秒", '<span class="tag tg-g">成功</span>')}{stage("开合并请求", "ok", pair, '<span class="tag tg-g">成功</span>')}{stage("审核合并请求", "warn", "等 赵某 审核", wait)}{stage("合入 main", "wait", "由发布执行器合入", "")}</div>
+  {repos(repo("tita-ui-kit", "林某通过", ok), repo("tita-okr-web", "审核人：赵某", wait))}</div>'''
+    s10 = f'''<div class="row g14" style="align-items:stretch"><div class="card grow" style="padding:14px 16px;min-width:0">{rel_head("第 1 轮 → 合回主分支 main", pl("green", "已合入"))}
+  <div style="margin-top:8px">{stage("试合并", "ok", "没有冲突 · 2.6 秒", '<span class="tag tg-g">成功</span>')}{stage("开合并请求", "ok", pair, '<span class="tag tg-g">成功</span>')}{stage("审核合并请求", "ok", "赵某通过 · 15:32", '<span class="tag tg-g">通过</span>')}{stage("合入 main", "ok", "合入后 91c0e7d · 15:33", '<span class="tag tg-g">成功</span>')}</div>
+  {repos(repo("tita-ui-kit", "林某通过", ok), repo("tita-okr-web", "赵某通过", ok))}</div>
+  <div class="card" style="width:210px;flex:none;padding:12px 14px"><div class="mini">交付</div>
+  <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div><div class="row g8 f13" style="padding:5px 0">{CK()}已合回主分支</div>
+  <button class="cc-btn cc-btn-pri" style="width:100%;margin-top:8px">{I("check",14,2.6)}修复完成</button></div></div>'''
     tiles = [
         tile(1, "验收检查确认以后", "右栏卡片变成已确认，审核通过能点", s1),
         tile(2, "审核没成功", "任何一次审核类操作失败都弹这句", s2),
@@ -195,6 +213,8 @@ def p_states():
         tile(6, "删除项目", "还有单在修时删除按钮灰掉", s6),
         tile(7, "微调仓库配置 · 重新探测", "探测结果用中文写", s7),
         tile(8, "仓库地址自动补 .git", "原地址被平台转到 .git 时自动补上再试一次", s8),
+        tile(9, "一张单改了两个仓 · 正在合", "按依赖先后逐仓合入，各仓由自己的审核人审", s9),
+        tile(10, "一张单改了两个仓 · 都合完了", "两个仓都合回主分支才算交付完", s10),
     ]
     return f'<div class="sg">{"".join(tiles)}</div>'
 
