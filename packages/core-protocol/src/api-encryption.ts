@@ -187,6 +187,15 @@ export type ReleaseRunnerKeyList = Static<typeof ReleaseRunnerKeyList>;
  * (`cloudcraft/runners`). `cloudcraft/hint` is the last 4 characters, shown as •••• 91d0.
  */
 export const SEALED_HINT = 'cloudcraft/hint';
+/**
+ * The hint of a credential: the last 4 characters of its first value. Too short a value has none, nor
+ * has a password: those characters are a good part of one a person chose, and maybe uses elsewhere.
+ */
+export function credentialHint(value: Record<string, unknown>): string {
+  const [key, v] = Object.entries(value)[0] ?? [];
+  const text = String(v ?? '');
+  return key !== 'password' && text.length >= 8 ? text.slice(-4) : '';
+}
 export const SEALED_RUNNERS = 'cloudcraft/runners';
 export const SealedToRunners = Type.Array(
   Type.Object({ key_id: Uuid, envelope: CredentialEnvelope }),
