@@ -2,6 +2,9 @@
 // a plugin's own interface (MCP Apps), the one the tab bar's extension slot shows, what an interface is opened
 // with and its tool calls. The same calls as the computer's frame (packages/workbench-ui/src/plugin-app-frame.tsx);
 // the interface itself runs in the host page the server serves (app-host-mobile, see ui/plugin_web_view.dart).
+import 'dart:async' as async;
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,6 +27,18 @@ class PluginPage {
 
   /// false: the plugin said its page is not for phones
   bool get onPhone => view.mobile;
+
+  /// the pages are read again on every reconnect: one that did not change stays open as it is
+  /// ([pluginOpeningProvider] is kept by page)
+  @override
+  bool operator ==(Object other) =>
+      other is PluginPage &&
+      other.source == source &&
+      other.sandboxUrl == sandboxUrl &&
+      jsonEncode(other.view) == jsonEncode(view);
+
+  @override
+  int get hashCode => key.hashCode;
 }
 
 /// The Dock pages with an interface, in the order the workbench gives them (the computer's Dock order).
@@ -185,6 +200,7 @@ PluginRefusal refusalOf(ApiFailure f) {
 }
 
 Object _first(ParallelWaitError<dynamic, dynamic> e) {
-  final (a, b) = e.errors as (AsyncError?, AsyncError?);
+  // the ones of dart:async: `AsyncError` alone is Riverpod's here, and the cast would fail with its own error
+  final (a, b) = e.errors as (async.AsyncError?, async.AsyncError?);
   return (a ?? b)!.error;
 }

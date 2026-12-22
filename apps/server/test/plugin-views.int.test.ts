@@ -20,6 +20,7 @@ import { buildSandboxApp } from '../src/app-sandbox.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  changeStream,
   projects,
   roleBindings,
   roles,
@@ -28,6 +29,7 @@ import {
   workspaceMembers,
 } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
+import { tr } from '../src/service/i18n.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
@@ -260,6 +262,9 @@ describe('plugin views, settings and confirmation cards', () => {
     expect([(await app('ops', 'app-bad')).status, (await app('ops', 'app-bad')).body.code]).toEqual(
       [502, 'view.failed'],
     );
+    expect((await app('ops', 'app-bad')).body.data).toMatchObject({
+      error: tr('mcp.err.bad_view'),
+    });
     expect((await app('ops', 'status')).body.code).toBe('view.no_app');
 
     // the sandbox page: only the workbench may frame it; nothing it holds may reach the network
@@ -281,6 +286,55 @@ describe('plugin views, settings and confirmation cards', () => {
     expect((await at('evil.apps.localhost:4140')).statusCode).toBe(404);
     expect((await at('127.0.0.1:4140')).statusCode).toBe(404);
     await named.close();
+  });
+
+  it('a role edited: its holders are told, and their views follow at once', async () => {
+    const seen = async () =>
+      ((await ok('ops', 'GET', '/views')) as PluginViewList).items.map((v) => v.view_id);
+    const told = () =>
+      withWorkspaceTx(db, { userId: userId.ops, workspaceId: A.workspaceId }, async (tx) =>
+        (
+          await tx
+            .select({ entityId: changeStream.entityId })
+            .from(changeStream)
+            .where(eq(changeStream.entity, 'member'))
+        ).filter((c) => c.entityId === userId.ops),
+      );
+    const setKeys = async (change: (keys: string[]) => string[]) => {
+      const role = (
+        (await ok('owner', 'GET', '/roles')).items as {
+          id: string;
+          key: string;
+          rev: number;
+          permissions: string[];
+        }[]
+      ).find((r) => r.key === 'ops')!;
+      await ok('owner', 'PATCH', `/roles/${role.id}`, {
+        rev: role.rev,
+        permissions: change(role.permissions),
+      });
+    };
+    const before = (await told()).length;
+    expect(await seen()).toContain('status');
+    await setKeys((keys) => keys.filter((k) => k !== ext('records:view')));
+    expect((await told()).length).toBe(before + 1);
+    expect(await seen()).not.toContain('status');
+    await setKeys((keys) => [...keys, ext('records:view')]);
+    expect((await told()).length).toBe(before + 2);
+    expect(await seen()).toContain('status');
+  });
+
+  it('its service stopped: said in words people read; back again, the same view opens', async () => {
+    const open = () => call('ops', 'GET', `/modules/${ID}/views/app/app?ticket_id=${ticketId}`);
+    await stopPlugins!();
+    for (const r of [await open(), await render('ops', 'summary')]) {
+      expect([r.status, r.body.code]).toEqual([502, 'view.failed']);
+      expect(r.body.data).toMatchObject({ error: tr('mcp.err.unreachable') });
+      expect(r.body.message).toBe(tr('error.view.failed', { error: tr('mcp.err.unreachable') }));
+    }
+    stopPlugins = await servePlugins(db, sources, [PLUGIN]);
+    expect((await open()).status).toBe(200);
+    expect(await content('ops', 'summary')).toMatchObject({ title: '测试状态' });
   });
 
   it('a view that does not answer fails alone, in time', async () => {

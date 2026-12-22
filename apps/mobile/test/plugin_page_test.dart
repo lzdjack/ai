@@ -74,6 +74,9 @@ Map<String, Object?> _module(String id, String name, {bool official = false, boo
 class PluginServer extends FakeServer {
   Map<String, Object?>? called;
 
+  /// the plugin service is stopped
+  bool down = false;
+
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     switch ('${o.method} ${o.path}') {
@@ -100,6 +103,16 @@ class PluginServer extends FakeServer {
           'next_cursor': null,
           'has_more': false,
         });
+      case 'GET /v1/workspaces/ws1/modules/token-cost/views/main/app':
+        return down
+            ? _json(502, {
+                'code': 'view.failed',
+                'message': '插件出错了：连不上这个服务',
+                'data': {'error': '连不上这个服务', 'detail': 'fetch failed'},
+              })
+            : _json(200, {'uri': 'ui://token-cost/cost', 'html': '<p>ok</p>', 'prefers_border': false});
+      case 'GET /v1/workspaces/ws1/projects':
+        return _json(200, {'items': const <Object>[], 'next_cursor': null, 'has_more': false});
       case 'POST /v1/workspaces/ws1/modules/board/tools/move-item/call':
         called = o.data as Map<String, Object?>;
         return _json(422, {
@@ -178,6 +191,22 @@ void main() {
     expect(find.text('${l.mPluginSourceCustom} · 质量周报服务'), findsOneWidget);
     expect(find.text('${l.mPluginSourceCustom} · 研发看板服务'), findsOneWidget);
     expect(find.text(l.mPluginDesktopTag), findsOneWidget);
+  });
+
+  testWidgets('its service stopped: the server\'s words are shown; back again, 重试 opens it', (tester) async {
+    final server = PluginServer()..down = true;
+    final (app, _) = await _signedIn(tester, server);
+    final page = app.read(pluginPagesProvider).value!.firstWhere((p) => p.view.moduleId == 'token-cost');
+    final opening = app.listen(pluginOpeningProvider(page), (_, _) {});
+    addTearDown(opening.close);
+
+    await _pump(tester);
+    expect((opening.read().error! as ApiFailure).message, '插件出错了：连不上这个服务');
+
+    server.down = false;
+    app.invalidate(pluginOpeningProvider(page));
+    await _pump(tester);
+    expect(opening.read().value?.html, '<p>ok</p>');
   });
 
   testWidgets('a refused tool call comes back in the plugin\'s own words', (tester) async {

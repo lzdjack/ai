@@ -87,6 +87,10 @@ export function remoteModule(
   };
 }
 
+/** The same words for every plugin, as people read them, with the reason a service gave when it refused. */
+export const wordsOf = (e: McpError) =>
+  e.reason ? tr('mcp.err.refused_because', { reason: e.reason }) : tr(`mcp.err.${e.code}`);
+
 /**
  * A plugin's code at work at the service: a call, a card, an interface or an event (`error` null when
  * it answered; the answer is checked by the caller). Never throws for the service's sake, always in time.
@@ -125,7 +129,8 @@ export async function runServed(
         },
         ANSWER_LIMIT,
       );
-      if (r.isError) return { error: r.content.map((c) => c.text).join('\n') || 'no card' };
+      if (r.isError)
+        return { error: r.content.map((c) => c.text).join('\n') || tr('mcp.err.refused') };
       return { error: null, result: (r.structuredContent?.card as unknown) ?? null };
     }
     const tool = s.module.tools.get(work.call.tool);
@@ -147,12 +152,9 @@ export async function runServed(
     };
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
-    // the same words for every plugin, as people read them, with the reason a service gave when it
-    // refused; a late answer is told apart by `timeout`
+    // a late answer is told apart by `timeout`
     return {
-      error: e.reason
-        ? tr('mcp.err.refused_because', { reason: e.reason })
-        : tr(`mcp.err.${e.code}`),
+      error: wordsOf(e),
       ...(e.code === 'timeout' ? { timeout: true } : {}),
     };
   }
