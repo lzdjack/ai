@@ -17,6 +17,13 @@ import {
 
 const READY = 'ui/notifications/sandbox-proxy-ready';
 
+/** how long an opening may take. An iframe that cannot reach its page raises no error, so without a
+ *  limit a broken network leaves the loading note up for good. */
+export const APP_OPEN_TIMEOUT_MS = 20_000;
+
+/** where an opening is; `timeout`: nothing answered in time (it may still open later) */
+export type AppHostState = 'ready' | { error: string; timeout?: true };
+
 /** the standard's style variables, read from the tokens of tokens/theme.css they stand for */
 const STANDARD: Record<string, string> = {
   '--color-background-primary': '--surface',
@@ -83,7 +90,9 @@ export interface AppHostOptions {
   openLink(url: string): boolean;
   /** the project the interface named is not one it was given */
   noProjectText: string;
-  onState(s: 'ready' | { error: string }): void;
+  /** the interface did not open within APP_OPEN_TIMEOUT_MS */
+  timeoutText: string;
+  onState(s: AppHostState): void;
   log?(data: unknown): void;
 }
 
@@ -96,6 +105,10 @@ export function openAppHost(o: AppHostOptions): { update(): void; close(): void 
   // nothing goes to the interface before it says it is initialized (the standard)
   let inited = false;
   const sandboxOrigin = new URL(o.sandboxUrl).origin;
+  const late = setTimeout(
+    () => o.onState({ error: o.timeoutText, timeout: true }),
+    APP_OPEN_TIMEOUT_MS,
+  );
 
   const contextOf = (): McpUiHostContext => {
     const box = iframe.getBoundingClientRect();
@@ -140,6 +153,7 @@ export function openAppHost(o: AppHostOptions): { update(): void; close(): void 
     b.onloggingmessage = (m) => o.log?.(m.data);
     b.oninitialized = () => {
       inited = true;
+      clearTimeout(late);
       if (!gone) o.onState('ready');
     };
     return b;
@@ -168,6 +182,7 @@ export function openAppHost(o: AppHostOptions): { update(): void; close(): void 
       await bridge.connect(new PostMessageTransport(w, w));
       await bridge.sendSandboxResourceReady({ html });
     } catch (e) {
+      clearTimeout(late);
       if (!gone) o.onState({ error: o.refusal(e).text });
     }
   })();
@@ -178,6 +193,7 @@ export function openAppHost(o: AppHostOptions): { update(): void; close(): void 
     },
     close() {
       gone = true;
+      clearTimeout(late);
       if (bridge && inited) void bridge.teardownResource({}).catch(() => undefined);
       void bridge?.close();
     },

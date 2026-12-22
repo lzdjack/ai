@@ -20,7 +20,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState } from 'react';
-import { openAppHost } from './app-host.ts';
+import { openAppHost, type AppHostState } from './app-host.ts';
 import { DownPage, type PluginCalls } from './plugin-slots.tsx';
 import { refusal } from './plugin-read.ts';
 
@@ -45,7 +45,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
   const t = useT();
   const locale = resolveLocale(useLocalePref().pref);
   const frame = useRef<HTMLIFrameElement>(null);
-  const [state, setState] = useState<'loading' | 'ready' | { error: string }>('loading');
+  const [state, setState] = useState<'loading' | AppHostState>('loading');
   const [round, setRound] = useState(0);
   // what changes while the interface is open goes to it as it changes, not by opening it again
   const now = useRef({ ...p, locale });
@@ -122,6 +122,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
         return true;
       },
       noProjectText: t('pl.app.no_project'),
+      timeoutText: t('pl.app.timeout'),
       onState: setState,
       log: (data) => console.info(`[${v.module_id}]`, data),
     });
@@ -163,6 +164,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
             v={p.v}
             scope={p.ticket ? 'tab' : 'page'}
             timeout={false}
+            why={state.timeout ? state.error : undefined}
             message={state.error}
             onRetry={() => setRound((n) => n + 1)}
             onBack={p.onBack}

@@ -4069,6 +4069,7 @@
   "pl.down.capsule": "{name} · 暂时打不开",
   "pl.app.loading": "正在打开…",
   "pl.app.no_project": "没有这个项目的权限",
+  "pl.app.timeout": "等了 20 秒还没打开，可能是网络不稳定，请点「重试」。",
   "pl.down.title": "{name}暂时打不开",
   "pl.down.timeout": "5 秒没有响应，已自动重试 1 次。",
   "pl.down.failed": "插件出错了：{error}",
