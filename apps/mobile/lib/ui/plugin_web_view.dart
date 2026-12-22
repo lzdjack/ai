@@ -102,7 +102,7 @@ class _PluginWebViewState extends ConsumerState<PluginWebView> {
         'locale': look.locale,
         'focus': widget.focus,
         'safe_area': {'top': 0, 'right': 0, 'bottom': 0, 'left': 0},
-        'texts': {'no_project': L.of(context).plAppNoProject},
+        'texts': {'no_project': L.of(context).plAppNoProject, 'timeout': L.of(context).plAppTimeout},
       })})',
     );
   }
@@ -116,6 +116,8 @@ class _PluginWebViewState extends ConsumerState<PluginWebView> {
         setState(() {
           if (s == 'ready') {
             _ready = true;
+            // it answered after the time limit: show it
+            _error = null;
           } else {
             _error = (s as Map)['error'] as String?;
           }

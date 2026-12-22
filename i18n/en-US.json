@@ -3831,6 +3831,7 @@
   "pl.down.capsule": "{name} · Unavailable",
   "pl.app.loading": "Opening…",
   "pl.app.no_project": "No access to this project",
+  "pl.app.timeout": "It did not open within 20 seconds. The network may be unstable. Select Retry.",
   "pl.down.title": "{name} is temporarily unavailable",
   "pl.down.timeout": "No response after 5 seconds. Retried once automatically.",
   "pl.down.failed": "Plugin error: {error}",

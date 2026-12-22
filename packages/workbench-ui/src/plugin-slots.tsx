@@ -451,6 +451,8 @@ export function DownPage(p: {
   v: PluginViewItem;
   timeout: boolean;
   message?: string;
+  /** said as it is, when it is not an error of the plugin */
+  why?: string;
   scope: 'tab' | 'page';
   onRetry: () => void;
   onBack?: () => void;
@@ -463,7 +465,8 @@ export function DownPage(p: {
       </span>
       <div className="pl-down-h">{t('pl.down.title', { name: p.v.title })}</div>
       <div className="f13 t2 pl-down-why">
-        {p.timeout ? t('pl.down.timeout') : t('pl.down.failed', { error: p.message ?? '' })}
+        {p.why ??
+          (p.timeout ? t('pl.down.timeout') : t('pl.down.failed', { error: p.message ?? '' }))}
         <br />
         {t(p.scope === 'tab' ? 'pl.down.tab_only' : 'pl.down.page_only')}
       </div>
