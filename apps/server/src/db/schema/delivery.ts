@@ -20,37 +20,23 @@ import {
 } from 'drizzle-orm/pg-core';
 import { aiTasks } from './ai-colleague.ts';
 import { connectors, repoTargets, repos } from './sources.ts';
-import { enumCheck, projectTable, users } from './tenant.ts';
+import { deletion, enumCheck, projectTable, users } from './tenant.ts';
 import { environments, rounds, tickets } from './tickets.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
 /**
- * Who may do a delivery action (06 §2.4 unified policy): the ticket's assignee, anyone holding the
- * permission in scope, named people, or the reporter (retest default). Stored as JSON, checked by
- * the delivery service through ActionGate, never by role name.
+ * Where one target is released (06 §2.4): which provider and where the target lives there. A target
+ * without a row is not released, only merged. Who does each step is the target's own (repo_targets).
  */
-export interface ActorPolicy {
-  type: 'assignee' | 'anyone' | 'users' | 'reporter';
-  users?: string[];
-}
-
-/** Release settings of one target (06 §2.4): which provider, where the target lives there, who does what. */
 export const releaseConfigs = projectTable(
   'release_configs',
   {
+    ...deletion(),
     repoTargetId: uuid().notNull(),
     providerConnectorId: uuid().notNull(),
     /** provider-side target (app id, config key, artifact location, env code map) */
     targetRef: jsonb().notNull().default({}),
-    testBranchReviewers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'assignee' }),
-    mainBranchReviewers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'assignee' }),
-    /** by env tier: who releases to test (default the assignee) and to production (default anyone) */
-    envDeployerRules: jsonb()
-      .$type<Record<string, ActorPolicy>>()
-      .notNull()
-      .default({ test_gate: { type: 'assignee' }, production: { type: 'anyone' } }),
-    retestPolicy: jsonb().$type<ActorPolicy>().notNull().default({ type: 'reporter' }),
   },
   (t) => [
     foreignKey({

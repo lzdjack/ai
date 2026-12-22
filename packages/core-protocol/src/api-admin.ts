@@ -149,8 +149,8 @@ export type PolicyCheck = Static<typeof PolicyCheck>;
 
 /**
  * 配置下发与锁定 (06 §2.3 scoped_configs): non-secret settings the workspace hands down. A release key
- * is one column of every repository's release settings: a project follows the workspace while its
- * value is the workspace's; a locked key cannot be changed in the project. A uniform key is set only
+ * is one column of every repository a project may change, released or not: a repository follows the
+ * workspace while its value is the workspace's; a locked key cannot be changed in the project. A uniform key is set only
  * here and every project uses it as it is. Secrets (AI settings, credentials) are never handed down.
  */
 export const SCOPED_CONFIG_KEYS = [
@@ -166,7 +166,7 @@ export const SCOPED_CONFIG_KEYS = [
 ] as const;
 export type ScopedConfigKey = (typeof SCOPED_CONFIG_KEYS)[number];
 
-/** the release settings field (ReleaseConfigRequest) each release key is */
+/** the repository's policy (ReleaseConfigRequest field, repo_targets column) each release key is */
 export const RELEASE_CONFIG_FIELDS = {
   'release.test_reviewers': 'test_reviewers',
   'release.test_deployers': 'test_deployers',
@@ -215,7 +215,7 @@ export const ScopedConfig = Type.Object({
   locked: Type.Boolean(),
   /** set only here: every project uses it as it is */
   uniform: Type.Boolean(),
-  /** release settings (one per repository of a project) whose own value differs */
+  /** repositories (each in its project) whose own value differs */
   changed: Type.Integer(),
   /** of the workspace's settings, shared by all keys */
   rev: Type.Integer(),
@@ -230,7 +230,7 @@ export const ScopedConfigRequest = Type.Object({
 });
 export type ScopedConfigRequest = Static<typeof ScopedConfigRequest>;
 
-/** One repository's release settings and where its value of a release key comes from. */
+/** One repository of a project and where its value of a release key comes from. */
 export const ScopedConfigProject = Type.Object({
   project_id: Uuid,
   project_name: Type.String(),

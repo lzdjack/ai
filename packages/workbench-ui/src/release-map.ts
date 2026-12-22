@@ -42,6 +42,15 @@ export interface TrunkVM {
   pill: { tone: TagTone; text: string };
   steps: TrunkStepVM[];
   mr: { pair: string; url: string | null; openLabel: string } | null;
+  /** several repositories are merged one after another: each one's own reviewers and state */
+  repos:
+    | {
+        name: string;
+        sub: string;
+        tag: { tone: TagTone; text: string };
+        url: string | null;
+      }[]
+    | null;
   startBtn: { kind: 'start' | 'main'; label: string } | null;
   beforeFoot: string | null;
   rail: {
@@ -507,7 +516,11 @@ export function releaseVM(
   );
 
   // —— stepper ——
-  const reviewers = stage === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers;
+  const reviewersOf = (prefix: 'test' | 'main') =>
+    // the MR's own repository decides (06 §7.1); before anything started, the main repository's
+    node(`${prefix}_mr_review`)?.approvers ??
+    (prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers);
+  const reviewers = reviewersOf(stage === 'test' ? 'test' : 'main');
   const groupNodes = groups.map(nodesOf);
   const stepNames =
     stage === 'test'
@@ -996,7 +1009,7 @@ export function releaseVM(
               sub: t('rel.pkg.will_mr_sub', {
                 sha: sha7(fix?.head_sha),
                 n: files,
-                who: policyText(cfg?.test_reviewers, people, t),
+                who: policyText(reviewersOf('test'), people, t),
               }),
             },
       ],
@@ -1187,16 +1200,12 @@ export function releaseVM(
         : t('rel.what.mr_open_branch', {
             src: m.source_branch,
             branch: m.target_branch || branch,
-            who: policyText(
-              prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers,
-              people,
-              t,
-            ),
+            who: policyText(reviewersOf(prefix), people, t),
           })
       : t('rel.what.mr_will', {
           sha: sha7(fix?.head_sha),
           branch,
-          who: policyText(prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers, people, t),
+          who: policyText(reviewersOf(prefix), people, t),
         });
     if (mainConflict) {
       const row = rowOf(conflictNode!.key, label, '');
@@ -1211,7 +1220,7 @@ export function releaseVM(
         ? t('rel.what.mr_open_branch', {
             src: m.source_branch,
             branch: m.target_branch || branch,
-            who: policyText(cfg?.test_reviewers, people, t),
+            who: policyText(reviewersOf('test'), people, t),
           })
         : what,
     );
@@ -1476,7 +1485,7 @@ export function releaseVM(
       ? {
           mainRequest: {
             label: t('rel.main_request'),
-            note: t('rel.main_request_note', { who: policyText(cfg?.main_reviewers, people, t) }),
+            note: t('rel.main_request_note', { who: policyText(reviewersOf('main'), people, t) }),
           },
         }
       : {}),
@@ -1494,15 +1503,22 @@ export function releaseVM(
   const trunkBranch = mainBranch || toMainMr?.target_branch || 'main';
   const trunk: TrunkVM | null = trunkOnly
     ? (() => {
-        const trial = node('main_mr_trial');
-        const open = node('main_mr_open');
-        const rev = node('main_mr_review');
-        const merge = node('main_mr_merge');
+        // several repositories go in one after another: the steps are those of the one it stands at
+        const repos = [...new Set(d.nodes.flatMap((n) => (n.repo ? [n.repo] : [])))];
+        const over = (n: DeliveryNodeView) => n.status === 'done' || n.status === 'skipped';
+        const at = d.nodes.find((n) => n.repo && !over(n))?.repo ?? repos.at(-1);
+        const nodeAt = (k: string) => byStep(k).find((n) => !n.repo || n.repo === at);
+        const mrAt = (repo: string | undefined) =>
+          d.merge_requests.filter((m) => m.direction === 'to_main' && m.repo === repo).at(-1);
+        const mainMr = at ? mrAt(at) : toMainMr;
+        const trial = nodeAt('main_mr_trial');
+        const open = nodeAt('main_mr_open');
+        const rev = nodeAt('main_mr_review');
+        const merge = nodeAt('main_mr_merge');
         // same facts on the phone (apps/mobile/lib/core/release.dart): the server's delivered
         // (completion) folds in to_main merged for a trunk-only flow, 06 §17.1 #4
         const mainMerged =
-          toMainMr?.state === 'merged' ||
-          merge?.status === 'done' ||
+          (repos.length < 2 && (mainMr?.state === 'merged' || merge?.status === 'done')) ||
           d.prod_gates.main_merged ||
           d.flow?.status === 'done' ||
           Boolean(o.ticket.completion?.delivered);
@@ -1533,8 +1549,8 @@ export function releaseVM(
           if (n.status === 'running') return 'run';
           return 'wait';
         };
-        const pair = toMainMr
-          ? `${toMainMr.source_branch} → ${toMainMr.target_branch}`
+        const pair = mainMr
+          ? `${mainMr.source_branch} → ${mainMr.target_branch}`
           : fix?.branch
             ? `${fix.branch} → ${trunkBranch}`
             : `→ ${trunkBranch}`;
@@ -1563,14 +1579,14 @@ export function releaseVM(
           },
           {
             name: t('rel.trunk.step_review'),
-            tone: toMainMr?.state === 'rejected' ? 'err' : stepTone(rev),
+            tone: mainMr?.state === 'rejected' ? 'err' : stepTone(rev),
             sub:
-              toMainMr?.state === 'rejected'
-                ? t('rel.sub.mr_rejected', { who: plain(toMainMr.reviewer_id) })
+              mainMr?.state === 'rejected'
+                ? t('rel.sub.mr_rejected', { who: plain(mainMr.reviewer_id) })
                 : rev?.status === 'done'
                   ? withAt(
                       t('rel.trunk.step_review_ok', {
-                        who: plain(toMainMr?.reviewer_id) || t('rel.someone'),
+                        who: plain(mainMr?.reviewer_id) || t('rel.someone'),
                       }),
                       hm(rev.finished_at),
                     )
@@ -1578,7 +1594,7 @@ export function releaseVM(
                     ? t('rel.sub.waiting_review_branch', {
                         who: d.can.review_mr
                           ? t('rel.you')
-                          : policyText(cfg?.main_reviewers, people, t),
+                          : policyText(reviewersOf('main'), people, t),
                       })
                     : t('rel.trunk.step_review_idle'),
             ...(rev?.status === 'waiting_human'
@@ -1592,15 +1608,15 @@ export function releaseVM(
           },
           {
             name: t('rel.trunk.step_merge', { branch: trunkBranch }),
-            tone: mainMerged ? 'ok' : stepTone(merge),
+            tone: mainMerged || mainMr?.state === 'merged' ? 'ok' : stepTone(merge),
             sub:
               merge?.status === 'failed'
                 ? errLine(merge.error)
                 : (waitSub(merge) ??
-                  (mainMerged
+                  (mainMerged || mainMr?.state === 'merged'
                     ? withAt(
                         t('rel.trunk.step_merge_ok', {
-                          sha: sha7(toMainMr?.merge_sha ?? toMainMr?.head_sha ?? fix?.head_sha),
+                          sha: sha7(mainMr?.merge_sha ?? mainMr?.head_sha ?? fix?.head_sha),
                         }),
                         hm(merge?.finished_at ?? null),
                       )
@@ -1637,14 +1653,46 @@ export function releaseVM(
                       : { tone: 'gray', text: t('rel.trunk.pill_not_approved') }
                     : cancelled
                       ? {
-                          tone: toMainMr?.state === 'rejected' ? 'red' : 'gray',
+                          tone: mainMr?.state === 'rejected' ? 'red' : 'gray',
                           text: t(
-                            toMainMr?.state === 'rejected'
+                            mainMr?.state === 'rejected'
                               ? 'rel.pill.rejected'
                               : 'rel.pill.cancelled',
                           ),
                         }
                       : { tone: 'teal', text: t('rel.trunk.pill_running') };
+        const repoRow = (repo: string): NonNullable<TrunkVM['repos']>[number] => {
+          const ns = d.nodes.filter((n) => n.repo === repo);
+          const m = mrAt(repo);
+          const review = ns.find((n) => deliveryStepKey(n.key) === 'main_mr_review');
+          const waits = review?.status === 'waiting_human';
+          const yours = waits && d.can.review_mr;
+          const tag: { tone: TagTone; text: string } = ns.every(over)
+            ? { tone: 'green', text: t('rel.trunk.pill_merged') }
+            : ns.some((n) => n.status === 'failed')
+              ? { tone: 'red', text: t('bundle.tag.failed') }
+              : m?.state === 'rejected'
+                ? { tone: 'red', text: t('rel.pill.rejected') }
+                : ns.some((n) => n.status === 'cancelled')
+                  ? { tone: 'gray', text: t('bundle.tag.cancelled') }
+                  : waits
+                    ? { tone: 'orange', text: t(yours ? 'rel.review.you' : 'rel.review.wait') }
+                    : ns.some((n) => n.status === 'running' || over(n))
+                      ? { tone: 'blue', text: t('bundle.tag.running') }
+                      : { tone: 'gray', text: t('bundle.tag.pending') };
+          return {
+            name: repo.split('/').pop() ?? repo,
+            sub: m?.reviewer_id
+              ? t(m.state === 'rejected' ? 'rel.sub.mr_rejected' : 'rel.trunk.step_review_ok', {
+                  who: plain(m.reviewer_id),
+                })
+              : t('rel.trunk.repo_reviewers', {
+                  who: policyText(review?.approvers ?? undefined, people, t),
+                }),
+            tag,
+            url: m?.web_url ?? null,
+          };
+        };
         const startBtn: TrunkVM['startBtn'] =
           !d.flow && d.can.start_test
             ? { kind: 'start', label: t('rel.trunk.start_btn') }
@@ -1656,10 +1704,11 @@ export function releaseVM(
           subtitle: d.flow ? null : t('rel.trunk.subtitle'),
           pill: trunkPill,
           steps: trunkSteps,
-          mr: toMainMr
+          repos: repos.length > 1 ? repos.map(repoRow) : null,
+          mr: mainMr
             ? {
-                pair: `${toMainMr.source_branch} → ${toMainMr.target_branch}`,
-                url: toMainMr.web_url,
+                pair: `${mainMr.source_branch} → ${mainMr.target_branch}`,
+                url: mainMr.web_url,
                 openLabel: t('rel.mr.open_in', { platform: codePlatformName }),
               }
             : null,

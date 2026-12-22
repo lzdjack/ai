@@ -3,7 +3,8 @@
 ① 工单对话里的「验收检查」卡：还没人确认时审核通过按钮灰掉，点「确认」就地确认；
 ② 点「看内容」打开的验收检查（期望、谁写的、系统跑过的三次结果、测试文件），底部确认；
 ③ 手动新建工单（工单列表右上 +）：项目、类型、优先级、修复人、标题、复现步骤、附件；
-④ 单主干的「发布」页：合回主分支就是最后一步，修复完成能点。
+④ 单主干的「发布」页：合回主分支就是最后一步，修复完成能点；
+⑤ 一张单改了两个仓（DP13d）：逐仓写审核人和进度。
 外壳复用 shell_m.py 的状态栏和 m.css 的 .phone / .nav / .cc-m-seg / .sheet / .dock2 / .grp / .ir。
 用法：python3 scripts/gen-mobile-dp11.py
 """
@@ -144,7 +145,7 @@ def m_release():
     inner = f'''{nav("工单", "M-2")}{head(tags, 4, "下单页加优惠券说明")}
 <div class="pad" style="position:absolute;left:0;right:0;top:214px;bottom:34px;display:flex;flex-direction:column;gap:10px;overflow:hidden">
   <div class="row g8"><span class="grow" style="font-size:16px;font-weight:700">第 1 轮 → 合回主分支 main</span>{ok("已合入")}</div>
-  <div class="f12 t3" style="margin-top:-4px">流程是单主干直接合入，没有测试、正式环境这两段</div>
+  <div class="f12 t3" style="margin-top:-4px">这个项目的流程只合回主分支，不发测试，也不发正式</div>
   <div class="grp glass">
     {st("试合并", "没有冲突 · 3.9 秒", ok("成功"))}
     {st("开合并请求", "fix/my-test/M-2 → main", ok("成功"))}
@@ -158,11 +159,42 @@ def m_release():
     return phone(inner)
 
 
+
+def m_repos():
+    """一张单改了两个仓（DP13d）：四步跟着正在合的仓，下面逐仓写审核人和进度。"""
+    dots = {"ok": ck(), "you": ck("orange", "!"),
+            "wait": '<span style="width:18px;height:18px;border-radius:50%;background:var(--fill);flex:none"></span>'}
+    def st(d, n, what, tg=""):
+        return f'<div class="ir" style="min-height:58px">{dots[d]}<div class="col grow" style="gap:1px;min-width:0"><span class="f14 w6">{n}</span><span class="f12 t3 ell">{what}</span></div>{tg}</div>'
+    def repo(name, sub, tg):
+        return f'<div class="ir" style="min-height:62px"><div class="col grow" style="gap:2px;min-width:0"><span class="f14 w6 mono ell">{name}</span><span class="f12 t3 ell">{sub}</span></div>{tg}</div>'
+    ok = lambda t: f'<span class="tg tg-g">{t}</span>'
+    wait = '<span class="tg tg-o">等审核</span>'
+    tags = '<span class="tg tg-b">合回主分支中</span><span class="tg tg-n">P2 · OKR</span>'
+    inner = f'''{nav("工单", "M-6")}{head(tags, 4, "对齐视图里子目标重复显示")}
+<div class="pad" style="position:absolute;left:0;right:0;top:214px;bottom:34px;display:flex;flex-direction:column;gap:10px;overflow:hidden">
+  <div class="row g8"><span class="grow" style="font-size:16px;font-weight:700">第 1 轮 → 合回主分支 main</span><span class="tg tg-b">合入中</span></div>
+  <div class="f12 t3" style="margin-top:-4px">这个项目的流程只合回主分支，不发测试，也不发正式</div>
+  <div class="grp glass">
+    {st("ok", "试合并", "没有冲突 · 2.6 秒", ok("成功"))}
+    {st("ok", "开合并请求", "fix/okr/M-6 → main", ok("成功"))}
+    {st("you", "审核合并请求", "等 赵某 审核", wait)}
+    {st("wait", "合入 main", "由发布执行器合入")}
+  </div>
+  <div class="grp glass">
+    {repo("tita-ui-kit", "林某通过", ok("已合入"))}
+    {repo("tita-okr-web", "审核人：赵某", wait)}
+  </div>
+</div>'''
+    return phone(inner)
+
+
 PHONES = [
     (m_review, "工单 · 验收检查等你确认", "审核通过灰掉，写清先做什么"),
     (m_sheet, "看验收检查的内容", "三次结果、测试文件；底部确认"),
     (m_new, "手动新建工单", "工单列表右上「+」进来；修复人默认自己"),
     (m_release, "单主干 · 交付完成", "合回主分支后修复完成能点"),
+    (m_repos, "一张单改了两个仓 · 正在合", "逐仓写审核人和进度"),
 ]
 
 
@@ -171,7 +203,7 @@ def board(title, phones):
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:1880px;gap:44px">{cols}</div>
+</head><body><div class="board" style="width:2314px;gap:44px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 

@@ -158,7 +158,7 @@ class AccountServer implements HttpClientAdapter {
           'retests': <Object>[],
           'approvals': <Object>[],
           'org_units': <Object>[],
-          'release_configs': <Object>[],
+          'repo_policies': <Object>[],
           'runners': <Object>[],
           'templates': <Object>[],
           'reported': <Object>[],

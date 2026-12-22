@@ -347,7 +347,7 @@ class _HandoverSheetState extends ConsumerState<_HandoverSheet> {
     final titles = hv == null
         ? const <String>[]
         : [...hv.tickets.map((t) => t.title), ...hv.retests.map((t) => t.title), ...hv.approvals.map((t) => t.title)];
-    final settings = hv == null ? 0 : hv.releaseConfigs.length + hv.orgUnits.length;
+    final settings = hv == null ? 0 : hv.repoPolicies.length + hv.orgUnits.length;
     final n = titles.length + settings;
     final successor = o.members.where((x) => x.userId == _to).firstOrNull;
     final unit = o.unitName(o.primaryUnit(m));
@@ -404,7 +404,7 @@ class _HandoverSheetState extends ConsumerState<_HandoverSheet> {
                       ? l.orgOffNothing
                       : [
                           if (titles.isNotEmpty) l.mOrgOffMoves(titles.length),
-                          if (settings > 0) l.orgOffSettings(hv.releaseConfigs.length, hv.orgUnits.length),
+                          if (settings > 0) l.orgOffSettings(hv.repoPolicies.length, hv.orgUnits.length),
                         ].join(),
                   style: TextStyle(fontSize: 13, color: c.text2, height: 1.55),
                 ),

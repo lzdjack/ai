@@ -543,6 +543,7 @@ class ReleaseBody extends ConsumerWidget {
             const SizedBox(height: 12),
           ],
           _TrunkStepsCard(steps: trunk.steps),
+          if (trunk.repos.isNotEmpty) ...[const SizedBox(height: 12), _TrunkReposCard(repos: trunk.repos)],
           if (vm.pkg case PkgFailure(:final title, :final lines, :final copy)) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 14, 0, 7),
@@ -817,6 +818,50 @@ class _TrunkStepsCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     RelTag(s.tag!),
                   ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Several repositories merged one after another: who reviews each one's MR and where it stands.
+class _TrunkReposCard extends StatelessWidget {
+  const _TrunkReposCard({required this.repos});
+  final List<({String name, String sub, Tagged tag})> repos;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Column(
+        children: [
+          for (final (i, r) in repos.indexed) ...[
+            if (i > 0) Container(height: 1, color: c.hair),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r.name,
+                          style: TextStyle(fontFamily: _mono, fontSize: 14, fontWeight: FontWeight.w600, color: c.text),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(r.sub, style: TextStyle(fontSize: 12.5, color: c.text3)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  RelTag(r.tag),
                 ],
               ),
             ),
@@ -1301,6 +1346,7 @@ class ReleaseDock extends ConsumerStatefulWidget {
       (vm.side is SideReview && (vm.side as SideReview).canAct && vm.reviewHead != null) ||
       vm.retryKey != null ||
       (vm.side is SideTester && (vm.side as SideTester).start != null) ||
+      vm.trunk?.start != null ||
       vm.mainRequest != null ||
       vm.prod.enabled;
 
@@ -1439,6 +1485,14 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
         onPressed: s.enabled ? () => _run(() => _n.startTest(vm.round)) : null,
       );
       under = s.who;
+    } else if (vm.trunk?.start case final s?) {
+      body = CcPrimaryButton(
+        icon: CupertinoIcons.arrow_merge,
+        label: s.label,
+        busy: _busy,
+        onPressed: () => _run(() => _n.startTest(vm.round)),
+      );
+      under = s.note;
     } else if (vm.mainRequest case final m?) {
       body = CcPrimaryButton(
         icon: CupertinoIcons.arrow_merge,

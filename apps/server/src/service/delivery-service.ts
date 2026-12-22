@@ -39,6 +39,7 @@ import {
   type UnitUpgrade,
   type DeliveryCard,
   type DeliveryNodeView,
+  type DeliveryStages,
   type DeliveryView,
   type DeliveryWaitReason,
   type EnvRollback,
@@ -102,7 +103,8 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
-import { inPlan, planStages, roundStages } from './delivery-stages.ts';
+import { inPlan, planStages, roundStages, stagesOf } from './delivery-stages.ts';
+import { policiesOf } from './scoped-config-service.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -161,7 +163,8 @@ export interface DeliveryNodeConfig {
   repo_id: string;
   /** the environment of this stage */
   env_id: string | null;
-  release_config_id: string;
+  /** release steps only: where the repo is released (provider and target, 06 §2.4) */
+  release_config_id?: string | null;
   tester_id?: string;
   /** retest: not by who reported the ticket or works on it (06 §5.1a retest_by) */
   other_tester?: true;
@@ -190,7 +193,7 @@ export interface DeliveryUnit {
   after: string[];
   /** package units it depends on by version: the Bot upgrades them on its fix/ branch (04 §5) */
   bumps: string[];
-  /** the unit's own release settings; a library has none and uses the bundle's */
+  /** the unit's release settings; null: only merged */
   release_config_id: string | null;
   test_branch: string;
 }
@@ -212,7 +215,8 @@ export function compileDelivery(o: {
   graph: WorkflowGraph;
   conditions: RunWhenFacts;
   repos: Plan['repos'];
-  base: Omit<DeliveryNodeConfig, 'stage' | 'env_id' | 'template_key'>;
+  /** the repo the delivery is about, and its release settings when the delivery releases */
+  main: { repo_id: string; release_config_id: string | null };
   testEnvId: string | null;
   prodEnvId: string | null;
   testerId: string | null;
@@ -252,7 +256,10 @@ export function compileDelivery(o: {
       node_kind: nodeKind,
       title: s.title,
       config: {
-        ...o.base,
+        repo_id: u?.repo_id ?? o.main.repo_id,
+        ...(nodeKind === 'release_deploy'
+          ? { release_config_id: u ? u.release_config_id : o.main.release_config_id }
+          : {}),
         env_id:
           c.stage === 'production' || c.stage === 'main'
             ? o.prodEnvId
@@ -260,13 +267,7 @@ export function compileDelivery(o: {
               ? null
               : o.testEnvId,
         template_key: s.key,
-        ...(u
-          ? {
-              repo_id: u.repo_id,
-              unit: u.role,
-              ...(u.release_config_id ? { release_config_id: u.release_config_id } : {}),
-            }
-          : {}),
+        ...(u ? { unit: u.role } : {}),
         ...c,
       },
       // every automatic step waits for a person when it fails (06 §3.3)
@@ -373,8 +374,7 @@ export function compileDelivery(o: {
               stage,
               slot,
               // run on a Bot executor: the environment's deploy command is the repository's code
-              ...(slot !== 'build' &&
-              o.byCommand?.has((u ? u.release_config_id : o.base.release_config_id) ?? '')
+              ...(slot !== 'build' && o.byCommand?.has((u ?? o.main).release_config_id ?? '')
                 ? { by_command: true }
                 : {}),
             },
@@ -536,7 +536,7 @@ export const ownPeople = async (tx: Tx, ticket: { id: string; createdBy: string 
 ];
 
 /**
- * Who retests when nobody is picked (release_configs.retest_policy): one person, never "anyone".
+ * Who retests when nobody is picked (repo_targets.retest_policy): one person, never "anyone".
  * `barred`: who may not (another tester is asked for); then only the configured testers come up by
  * themselves, anyone else is picked.
  */
@@ -573,11 +573,33 @@ async function defaultTester(
   return m ? ticket.createdBy : null;
 }
 
-async function releaseConfig(tx: Tx, id: string) {
-  const [rc] = await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, id));
-  if (!rc) throw new ApiFailure(409, 'delivery.no_release_config');
-  return rc;
+type Target = typeof repoTargets.$inferSelect;
+
+/** The release settings a release step was compiled with (kept when they are taken off later). */
+async function releaseConfig(tx: Tx, c: Pick<DeliveryNodeConfig, 'release_config_id' | 'repo_id'>) {
+  const [rc] = c.release_config_id
+    ? await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
+    : [];
+  if (rc) return rc;
+  const [r] = await tx.select({ path: repos.path }).from(repos).where(eq(repos.id, c.repo_id));
+  throw new ApiFailure(409, 'delivery.no_release_config', { repo: r?.path ?? '' });
 }
+
+/** The repo in this project, with who does each step there; one taken out of it since counts too. */
+async function targetOf(tx: Tx, projectId: string, repoId: string): Promise<Target> {
+  const [t] = await tx
+    .select()
+    .from(repoTargets)
+    .where(and(eq(repoTargets.projectId, projectId), eq(repoTargets.repoId, repoId)))
+    .orderBy(sql`${repoTargets.deletedAt} desc nulls first`)
+    .limit(1);
+  if (!t) throw new ApiFailure(404, 'repo.not_found');
+  return t;
+}
+
+/** Who reviews an MR of this repo: into main, or into a test branch. */
+export const mrReviewers = (t: Target, direction: 'to_env' | 'to_main' | undefined) =>
+  direction === 'to_main' ? t.mainReviewers : t.testReviewers;
 
 /** Of these release settings, those whose provider is the core's command release. */
 async function commandReleases(tx: Tx, ids: (string | null)[]) {
@@ -713,20 +735,36 @@ export async function stageTasks(tx: Tx, flowId: string, envId: string | null) {
   return all.filter((rt, i) => all.findIndex((x) => x.repoId === rt.repoId) === i);
 }
 
+/** What an approved round delivers. */
+interface DeliveryScope {
+  /** a cross-repo bundle's units; null: one repo */
+  units: DeliveryUnit[] | null;
+  specs: NonNullable<Plan['repos']>;
+  /**
+   * the repo whose settings decide for the whole delivery (who starts it, who retests): the last
+   * released one, or — nothing released — the last changed one; null: nothing of the project changed
+   */
+  main: { repo_id: string; release_config_id: string | null } | null;
+  /** the repo without the release settings this delivery needs (its path) */
+  missing: string | null;
+}
+
 /**
- * The release units of an approved round (06 §7.4.3; 00 §5.2), in dependency order: each changed
- * repo, and each repo with release settings that links to a changed one (it is built and released
- * again). A changed repo without release settings is a library: merged, and built into the repos
- * that link to it. One changed repo that nothing links to is no bundle (null).
+ * The units of an approved round (06 §7.4.3; 00 §5.2), in dependency order: each changed repo, and —
+ * when the delivery releases — each repo with release settings that links to a changed one (it is
+ * built and released again). A changed repo without release settings is then a library: merged, and
+ * built into the repos that link to it. A delivery that only merges takes the changed repos alone,
+ * whatever their release settings. One changed repo that nothing links to is no bundle (null).
  */
-async function bundleUnits(
+async function deliveryScope(
   tx: Tx,
   projectId: string,
-  changed: Map<string, string>,
-): Promise<{ units: DeliveryUnit[] | null; specs: Plan['repos'] }> {
+  changed: ReadonlySet<string>,
+  releases: boolean,
+): Promise<DeliveryScope> {
   const { specs, links, pins } = await projectRepoGraph(tx, projectId);
   const targets = await tx
-    .select({ t: repoTargets, rc: releaseConfigs, path: repos.path })
+    .select({ t: repoTargets, rc: releaseConfigs, path: repos.path, access: repos.accessMode })
     .from(repoTargets)
     .innerJoin(repos, eq(repos.id, repoTargets.repoId))
     .leftJoin(
@@ -751,10 +789,16 @@ async function bundleUnits(
   const picked = specs.filter(
     (r) =>
       changed.has(r.id) ||
-      (!!of(r.id)?.rc &&
+      (releases &&
+        !!of(r.id)?.rc &&
         ([...reach(r.id)].some((d) => changed.has(d)) || pinsChanged(r.id).length > 0)),
   );
-  if (picked.length === 1 && of(picked[0]!.id)?.rc) return { units: null, specs };
+  const rcOf = (id: string) => (releases ? (of(id)?.rc?.id ?? null) : null);
+  const last = picked.findLast((r) => rcOf(r.id)) ?? picked.at(-1);
+  const main = last ? { repo_id: last.id, release_config_id: rcOf(last.id) } : null;
+  if (!main || (picked.length === 1 && (!releases || main.release_config_id)))
+    return { units: null, specs, main, missing: null };
+  let missing: string | null = null;
   const units = picked.map((r): DeliveryUnit => {
     const x = of(r.id);
     const after = [...below(r.id)].filter((d) => picked.some((p) => p.id === d));
@@ -766,27 +810,87 @@ async function bundleUnits(
         : 'rebuild'
       : !linkedBy && pinnedBy
         ? 'package'
-        : x?.rc
+        : !releases || x?.rc
           ? 'changed'
           : 'library';
-    // a changed repo that is neither released nor built into a released one cannot be delivered
-    if (role === 'library' && !linkedBy)
-      throw new ApiFailure(409, 'delivery.no_release_config', { repo: x?.path ?? r.name });
+    // a changed repo that is neither released nor built into a released one cannot be delivered:
+    // the repo building on it lacks its release settings, or it does itself
+    if (role === 'library' && !linkedBy) {
+      const on = specs.findLast((s) => {
+        const o = of(s.id);
+        return o?.access === 'read_write' && !o.rc && s.id !== r.id && below(s.id).has(r.id);
+      });
+      missing ??= of(on?.id ?? r.id)?.path ?? r.name;
+    }
     return {
       repo_id: r.id,
       repo: x?.path ?? r.name,
       role,
       after,
       bumps: role === 'package' || role === 'library' ? [] : pinsChanged(r.id),
-      release_config_id: role === 'package' ? null : (x?.rc?.id ?? null),
+      release_config_id: role === 'package' ? null : rcOf(r.id),
       test_branch: x?.t.testBranch ?? '',
     };
   });
   // a library has no test branch of its own in the release settings: the bundle's one by name
-  const main = units.findLast((u) => u.release_config_id);
-  if (!main) throw new ApiFailure(409, 'delivery.no_release_config');
-  for (const u of units) u.test_branch ||= main.test_branch;
-  return { units, specs };
+  const mainUnit = units.find((u) => u.repo_id === main.repo_id)!;
+  if (releases && !main.release_config_id) missing ??= mainUnit.repo;
+  for (const u of units) u.test_branch ||= mainUnit.test_branch;
+  return { units, specs, main, missing };
+}
+
+/** The repos the ticket's current round changed. */
+async function changedRepos(tx: Tx, roundId: string) {
+  const rows = await tx
+    .select({ id: roundRepoSlices.repoId })
+    .from(roundRepoSlices)
+    .where(eq(roundRepoSlices.roundId, roundId));
+  return new Set(rows.map((x) => x.id));
+}
+
+/**
+ * The repo whose settings decide for the ticket's delivery before it starts: as deliveryScope says
+ * once the round changed something, until then the project's last released repo, or its last one.
+ */
+export async function deliveryTarget(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  stages: DeliveryStages,
+): Promise<{ target: Target; rc: typeof releaseConfigs.$inferSelect | null } | null> {
+  const releases = stages.test || stages.production;
+  const rows = await tx
+    .select({ target: repoTargets, rc: releaseConfigs })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .leftJoin(
+      releaseConfigs,
+      and(eq(releaseConfigs.repoTargetId, repoTargets.id), isNull(releaseConfigs.deletedAt)),
+    )
+    .where(
+      and(
+        eq(repoTargets.projectId, t.projectId),
+        isNull(repoTargets.deletedAt),
+        eq(repos.accessMode, 'read_write'),
+      ),
+    )
+    .orderBy(asc(repos.path));
+  if (rows.length > 1) {
+    const [round] = await tx
+      .select({ id: rounds.id })
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+    const changed = round ? await changedRepos(tx, round.id) : null;
+    if (changed?.size)
+      try {
+        const { main } = await deliveryScope(tx, t.projectId, changed, releases);
+        const hit = rows.find((x) => x.target.repoId === main?.repo_id);
+        if (hit) return hit;
+      } catch (e) {
+        // a repo not read yet: the delivery says so when it is started
+        if (!(e instanceof ApiFailure)) throw e;
+      }
+  }
+  return (releases ? rows.findLast((x) => x.rc) : undefined) ?? rows.at(-1) ?? null;
 }
 
 /** A release still running in its environment (a stale one too, until it is replaced). */
@@ -909,11 +1013,12 @@ async function relayStep(
   const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
   if (!task) return finish(tx, ctx, lease, p, 'failed', 'release task missing');
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
-  const rc = await releaseConfig(tx, c.release_config_id);
+  const rc = await releaseConfig(tx, c);
+  const target = await targetOf(tx, flow.projectId, c.repo_id);
   const stage = c.stage === 'production' ? 'production' : 'test';
   const ok =
     !!task.triggeredBy &&
-    (await allowed(tx, task.triggeredBy, deployers(rc, stage), t!, 'core:releases:run')) &&
+    (await allowed(tx, task.triggeredBy, deployers(target, stage), t!, 'core:releases:run')) &&
     !!(await personalAccountOf(tx, rc.providerConnectorId, task.triggeredBy));
   if (ok) return finish(tx, ctx, lease, p, 'done');
   const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
@@ -951,41 +1056,27 @@ export function startTestRelease(
       .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, req.round_no)));
     const [rv] = round ? await tx.select().from(reviews).where(eq(reviews.roundId, round.id)) : [];
     if (!round || rv?.result !== 'approved') throw new ApiFailure(409, 'delivery.not_approved');
-    const slices = await tx
-      .select({ s: roundRepoSlices, r: repos })
-      .from(roundRepoSlices)
-      .innerJoin(repos, eq(repos.id, roundRepoSlices.repoId))
-      .where(eq(roundRepoSlices.roundId, round.id));
-    if (!slices.length) throw new ApiFailure(409, 'delivery.no_release_config');
-    const { units, specs: repoSpecs } = await bundleUnits(
-      tx,
-      t.projectId,
-      new Map(slices.map((x) => [x.r.id, x.s.headSha])),
-    );
-    // one target: the repo released; a bundle: the last released unit's settings decide who may
-    // start it and who reviews and retests (a library has none of its own)
-    const mainId = units ? units.findLast((u) => u.release_config_id)!.repo_id : slices[0]!.r.id;
-    const [target] = await tx
-      .select()
-      .from(repoTargets)
-      .where(
-        and(
-          eq(repoTargets.projectId, t.projectId),
-          eq(repoTargets.repoId, mainId),
-          isNull(repoTargets.deletedAt),
-        ),
-      );
-    const [rc] = target
-      ? await tx
-          .select()
-          .from(releaseConfigs)
-          .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)))
-      : [];
-    if (!target || !rc) throw new ApiFailure(409, 'delivery.no_release_config');
     const graph = round.workflowTemplateVersionId
       ? await graphOfVersion(tx, round.workflowTemplateVersionId)
       : null;
     if (!graph) throw new ApiFailure(409, 'delivery.no_steps');
+    // release settings are asked for only when this round's delivery releases (a step its condition
+    // skips does not count)
+    const stages = await stagesOf(tx, t, round);
+    const {
+      units,
+      specs: repoSpecs,
+      main,
+      missing,
+    } = await deliveryScope(
+      tx,
+      t.projectId,
+      await changedRepos(tx, round.id),
+      stages.test || stages.production,
+    );
+    if (!main) throw new ApiFailure(409, 'delivery.nothing_changed');
+    if (missing) throw new ApiFailure(409, 'delivery.no_release_config', { repo: missing });
+    const target = await targetOf(tx, t.projectId, main.repo_id);
     const envs = await tx
       .select()
       .from(environments)
@@ -998,13 +1089,13 @@ export function startTestRelease(
     const barred = workflowChain(graph)?.some(needsOtherTester) ? await ownPeople(tx, t) : null;
     const testerId =
       req.tester_id ??
-      (await defaultTester(tx, rc.retestPolicy, t, barred)) ??
+      (await defaultTester(tx, target.retestPolicy, t, barred)) ??
       (barred ? null : userId);
     const plan = compileDelivery({
       graph,
       conditions: roundConditions(repoSpecs, t, round.cause),
       repos: repoSpecs,
-      base: { repo_id: mainId, release_config_id: rc.id },
+      main,
       testEnvId: testEnv?.id ?? null,
       prodEnvId: prodEnv?.id ?? null,
       testerId,
@@ -1012,7 +1103,7 @@ export function startTestRelease(
       // after them, so one unit waiting for someone allowed does not hold up the others
       ...(units ? { units: await clickerFirst(tx, userId, t, units) } : {}),
       byCommand: await commandReleases(tx, [
-        rc.id,
+        main.release_config_id,
         ...(units ?? []).map((u) => u.release_config_id),
       ]),
     });
@@ -1035,7 +1126,7 @@ export function startTestRelease(
       if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
       await needAccount(tx, userId, mine);
     } else {
-      if (!(await allowed(tx, userId, starters(rc, test), t, 'core:releases:run')))
+      if (!(await allowed(tx, userId, starters(target, test), t, 'core:releases:run')))
         throw new ApiFailure(403, 'delivery.not_allowed');
       if (test) await needAccount(tx, userId, providers);
     }
@@ -1066,14 +1157,9 @@ export function startTestRelease(
   });
 }
 
-/** Who may release to an environment of this tier with these release settings. */
-const deployers = (
-  rc: typeof releaseConfigs.$inferSelect,
-  stage: 'test' | 'production',
-): ActorPolicy =>
-  stage === 'production'
-    ? (rc.envDeployerRules.production ?? { type: 'anyone' })
-    : (rc.envDeployerRules.test_gate ?? { type: 'assignee' });
+/** Who may release this repo to an environment of this tier. */
+const deployers = (t: Target, stage: 'test' | 'production'): ActorPolicy =>
+  stage === 'production' ? t.prodDeployers : t.testDeployers;
 
 /**
  * The release connectors of the bundle units this person may release in a stage, by their deployers
@@ -1087,15 +1173,12 @@ async function releasableUnits(
   stage: 'test' | 'production',
 ) {
   const out = new Set<string>();
-  const ids = new Set(
-    plan.nodes
-      .filter((n) => cfgOf(n).slot === 'build' && cfgOf(n).stage === stage && !n.skip)
-      .map((n) => cfgOf(n).release_config_id),
-  );
-  for (const id of ids) {
-    const rc = await releaseConfig(tx, id);
-    if (await allowed(tx, userId, deployers(rc, stage), t, 'core:releases:run'))
-      out.add(rc.providerConnectorId);
+  for (const n of plan.nodes) {
+    const c = cfgOf(n);
+    if (c.slot !== 'build' || c.stage !== stage || n.skip) continue;
+    const target = await targetOf(tx, t.projectId, c.repo_id);
+    if (await allowed(tx, userId, deployers(target, stage), t, 'core:releases:run'))
+      out.add((await releaseConfig(tx, c)).providerConnectorId);
   }
   return [...out];
 }
@@ -1110,8 +1193,8 @@ async function clickerFirst(
   const held = new Set<string>();
   for (const u of units) {
     if (!u.release_config_id || u.role === 'library' || u.role === 'package') continue;
-    const rc = await releaseConfig(tx, u.release_config_id);
-    if (!(await allowed(tx, userId, deployers(rc, 'test'), t, 'core:releases:run')))
+    const target = await targetOf(tx, t.projectId, u.repo_id);
+    if (!(await allowed(tx, userId, deployers(target, 'test'), t, 'core:releases:run')))
       held.add(u.repo_id);
   }
   // `after` is transitive: a unit after a held one goes after it too
@@ -1120,8 +1203,8 @@ async function clickerFirst(
 }
 
 /** Who may start the delivery: the test environment's deployers, or the assignee with no test stage. */
-export const starters = (rc: typeof releaseConfigs.$inferSelect, test: boolean): ActorPolicy =>
-  (test ? rc.envDeployerRules.test_gate : undefined) ?? { type: 'assignee' };
+export const starters = (target: Target, test: boolean): ActorPolicy =>
+  test ? target.testDeployers : { type: 'assignee' };
 
 /**
  * The release tasks of one stage (发测试 05 step 5, 正式发布任务 step 10): one per repo the stage
@@ -1153,7 +1236,7 @@ async function openStageTasks(
   const tasks = [];
   for (const b of builds) {
     const c = cfgOf(b);
-    const rc = await releaseConfig(tx, c.release_config_id);
+    const rc = await releaseConfig(tx, c);
     const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
     const [target] = await tx
       .select()
@@ -1226,15 +1309,10 @@ async function openStageTasks(
 
 /** The release connectors of every repo the delivery releases (each needs the clicker's account). */
 async function providersOf(tx: Tx, plan: Plan) {
-  const ids = [
-    ...new Set(
-      plan.nodes
-        .filter((n) => cfgOf(n).slot === 'build' && !n.skip)
-        .map((n) => cfgOf(n).release_config_id),
-    ),
-  ];
   const out = new Set<string>();
-  for (const id of ids) out.add((await releaseConfig(tx, id)).providerConnectorId);
+  for (const n of plan.nodes)
+    if (cfgOf(n).slot === 'build' && !n.skip)
+      out.add((await releaseConfig(tx, cfgOf(n))).providerConnectorId);
   return [...out];
 }
 
@@ -1267,8 +1345,8 @@ export function reviewMerge(
         ),
       );
     if (!mr) throw new ApiFailure(409, 'merge.not_waiting');
-    const rc = await releaseConfig(tx, c.release_config_id);
-    const policy = c.direction === 'to_main' ? rc.mainBranchReviewers : rc.testBranchReviewers;
+    // each repo's MR is reviewed by its own reviewers, in a bundle too
+    const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
     if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
       throw new ApiFailure(403, 'merge.not_reviewer');
     // the head the reviewer saw; a newer push means looking again (06 §6.3)
@@ -1809,14 +1887,14 @@ export function releaseProd(db: Db, userId: string, ws: string, ticketId: string
     if (!gate) throw new ApiFailure(409, 'delivery.prod_not_ready');
     assertNotRecalled(t);
     const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
-    const rc = await releaseConfig(tx, c.release_config_id);
     if (isBundle(flow.plan as Plan)) {
       // the units the clicker may not release wait for someone who may (04 §5 rule 4)
       const mine = await releasableUnits(tx, userId, t, flow.plan as Plan, 'production');
       if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
       await needAccount(tx, userId, mine);
     } else {
-      if (!(await allowed(tx, userId, deployers(rc, 'production'), t, 'core:releases:run')))
+      const target = await targetOf(tx, t.projectId, c.repo_id);
+      if (!(await allowed(tx, userId, deployers(target, 'production'), t, 'core:releases:run')))
         throw new ApiFailure(403, 'delivery.not_allowed');
       await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
     }
@@ -1857,14 +1935,13 @@ export function retryDelivery(
     if (!node || runs[0]?.status !== 'failed')
       throw new ApiFailure(409, 'delivery.nothing_to_retry');
     const c = cfgOf(node);
-    const rc = await releaseConfig(tx, c.release_config_id);
     // the retry runs with the retrier's own account (06 §7.4 item 1)
     if (node.node_kind === 'plugin_step') {
       // what the plugin's tool itself needs is decided when it runs, for the person retrying
       if (!(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run')))
         throw new ApiFailure(403, 'delivery.not_allowed');
     } else if (node.node_kind === 'cr_merge') {
-      const policy = c.direction === 'to_main' ? rc.mainBranchReviewers : rc.testBranchReviewers;
+      const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
       if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
         throw new ApiFailure(403, 'merge.not_reviewer');
       const [mr] = await tx
@@ -1884,15 +1961,15 @@ export function retryDelivery(
         if (mr) await updateRow(tx, ctx, mergeRequests, mr.id, { mergedBy: userId } as never);
       }
     } else {
-      const tier = c.stage === 'production' ? 'production' : 'test_gate';
-      const fallback: ActorPolicy =
-        tier === 'production' ? { type: 'anyone' } : { type: 'assignee' };
-      if (
-        !(await allowed(tx, userId, rc.envDeployerRules[tier] ?? fallback, t, 'core:releases:run'))
-      )
+      const policy = deployers(
+        await targetOf(tx, t.projectId, c.repo_id),
+        c.stage === 'production' ? 'production' : 'test',
+      );
+      if (!(await allowed(tx, userId, policy, t, 'core:releases:run')))
         throw new ApiFailure(403, 'delivery.not_allowed');
-      if (c.slot !== 'build' && c.slot !== 'notify')
-        await needAccount(tx, userId, [rc.providerConnectorId]);
+      // publishing a package and upgrading to it are the Bot's own, with no release connector
+      if (node.node_kind === 'release_deploy' && c.slot !== 'build' && c.slot !== 'notify')
+        await needAccount(tx, userId, [(await releaseConfig(tx, c)).providerConnectorId]);
       // the unit retried (a bundle's units before it stay as they are, those after it have not run)
       const tasks =
         c.slot === 'notify'
@@ -2099,8 +2176,7 @@ async function openMr(
         ...values,
       });
     await finish(tx, ctx, lease, p, 'done');
-    const rc = await releaseConfig(tx, c.release_config_id);
-    const policy = c.direction === 'to_main' ? rc.mainBranchReviewers : rc.testBranchReviewers;
+    const policy = mrReviewers(await targetOf(tx, info.t.projectId, c.repo_id), c.direction);
     const who = await notDenied(
       tx,
       policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, info.t.id),
@@ -2273,8 +2349,10 @@ export async function stepFailed(
   if (!t) return;
   if (relay) {
     // nothing went wrong: the people who may release this unit are asked to carry it on (rule 4)
-    const rc = await releaseConfig(tx, c.release_config_id);
-    const policy = deployers(rc, c.stage === 'production' ? 'production' : 'test');
+    const policy = deployers(
+      await targetOf(tx, t.projectId, c.repo_id),
+      c.stage === 'production' ? 'production' : 'test',
+    );
     const who = await notDenied(
       tx,
       policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, t.id),
@@ -2456,10 +2534,10 @@ export function deliveryView(
           : t.status === 'approved'
             ? current
             : latestOne;
-      const facts = await viewFacts(tx, t);
+      const stages = await roundStages(tx, t.id, t.currentRound);
+      const facts = await viewFacts(tx, t, stages, flow ? (flow.plan as Plan) : null);
       const history = await releaseHistory(tx, t.id);
       const barred = await barredTesters(tx, t);
-      const stages = await roundStages(tx, t.id, t.currentRound);
       const empty: DeliveryView = {
         ticket_id: t.id,
         flow: null,
@@ -2483,7 +2561,7 @@ export function deliveryView(
         missing_accounts: [],
         environments: facts.environments,
         config: facts.config,
-        tester_id: await defaultTester(tx, facts.rc?.retestPolicy, t, barred),
+        tester_id: await defaultTester(tx, facts.target?.retestPolicy, t, barred),
         barred_testers: barred,
         bundles: [],
         people: {},
@@ -2494,13 +2572,17 @@ export function deliveryView(
         t.status === 'approved' &&
         (roundNo === undefined || roundNo === t.currentRound) &&
         latestOne?.status !== 'running';
-      if (startable && facts.rc) {
-        if (stages.test && !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId)))
+      if (startable && facts.target) {
+        if (
+          facts.rc &&
+          stages.test &&
+          !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId))
+        )
           missing.push(facts.rc.providerConnectorId);
         empty.can.start_test = await allowed(
           tx,
           userId,
-          starters(facts.rc, stages.test),
+          starters(facts.target, stages.test),
           t,
           'core:releases:run',
         );
@@ -2520,16 +2602,13 @@ export function deliveryView(
         .orderBy(asc(nodeRuns.createdAt));
       const latest = (key: string) =>
         runs.filter((r) => r.nodeKey === key).sort((a, b) => b.attemptNo - a.attemptNo)[0];
+      const unitIds = [...new Set(plan.nodes.map((n) => cfgOf(n).repo_id).filter(Boolean))];
       const unitRepos = new Map(
         (
           await tx
             .select({ id: repos.id, path: repos.path })
             .from(repos)
-            .where(
-              inArray(repos.id, [
-                ...new Set(plan.nodes.map((n) => cfgOf(n).repo_id).filter(Boolean)),
-              ]),
-            )
+            .where(inArray(repos.id, unitIds))
         ).map((r) => [r.id, r.path]),
       );
       const releaseExec = await releaseExecutorState(tx);
@@ -2570,6 +2649,19 @@ export function deliveryView(
         }
         return null;
       };
+      // who reviews each repo's MR: its own reviewers (06 §7.1)
+      const targets = await tx
+        .select()
+        .from(repoTargets)
+        .where(and(eq(repoTargets.projectId, t.projectId), inArray(repoTargets.repoId, unitIds)))
+        .orderBy(sql`${repoTargets.deletedAt} desc nulls first`);
+      const approversOf = (n: PlanNode): ActorPolicy | null => {
+        const c = cfgOf(n);
+        if (c.stage === 'approval') return c.approvers ?? { type: 'anyone' };
+        if (c.step !== 'review') return null;
+        const x = targets.find((r) => r.repoId === c.repo_id);
+        return x ? mrReviewers(x, c.direction) : null;
+      };
       const nodes: DeliveryNodeView[] = plan.nodes.map((n) => {
         const r = latest(n.key);
         return {
@@ -2588,8 +2680,7 @@ export function deliveryView(
           finished_at: r?.finishedAt?.toISOString() ?? null,
           error: r?.status === 'failed' ? (r.errorRaw ?? null) : null,
           conflict: r ? conflictOf(n.key, r.status, r.structuredOutput) : null,
-          approvers:
-            cfgOf(n).stage === 'approval' ? (cfgOf(n).approvers ?? { type: 'anyone' }) : null,
+          approvers: approversOf(n),
           description: cfgOf(n).stage === 'approval' ? (cfgOf(n).description ?? null) : null,
           wait_reason: waitReasonOf(n, r),
         };
@@ -2603,8 +2694,7 @@ export function deliveryView(
       const running = flow.status === 'running';
       const waiting = (k: (key: string) => boolean) =>
         running && runs.some((r) => k(r.nodeKey) && r.status === 'waiting_human');
-      const c0 = cfgOf(plan.nodes[0]);
-      const rc = c0.release_config_id ? await releaseConfig(tx, c0.release_config_id) : null;
+      const { target, rc } = facts;
       const gates = await prodGates(tx, flow);
       // a merge refused for a conflict is handled by itself (06 §6.5): nothing to retry
       const failed = running ? nodes.find((n) => n.status === 'failed' && !n.conflict) : undefined;
@@ -2617,15 +2707,8 @@ export function deliveryView(
         start_test: false,
         review_mr:
           running &&
-          !!reviewing &&
-          !!rc &&
-          (await allowed(
-            tx,
-            userId,
-            reviewing.key.startsWith('main') ? rc.mainBranchReviewers : rc.testBranchReviewers,
-            t,
-            'core:tickets:review',
-          )),
+          !!reviewing?.approvers &&
+          (await allowed(tx, userId, reviewing.approvers, t, 'core:tickets:review')),
         retest: waiting((k) => k === 'retest') && pendingRec?.tester_id === userId,
         request_main:
           waiting((k) => k === 'main_request') &&
@@ -2635,14 +2718,8 @@ export function deliveryView(
           gates.code_review &&
           gates.retest &&
           gates.main_merged &&
-          !!rc &&
-          (await allowed(
-            tx,
-            userId,
-            rc.envDeployerRules.production ?? { type: 'anyone' },
-            t,
-            'core:releases:run',
-          )),
+          !!target &&
+          (await allowed(tx, userId, target.prodDeployers, t, 'core:releases:run')),
         approve:
           waiting(isApprovalKey) &&
           (await (async () => {
@@ -2855,12 +2932,35 @@ async function bundleViews(
   return out;
 }
 
+/** The repo a started delivery is about, with the release settings it was compiled with. */
+async function planTarget(tx: Tx, projectId: string, plan: Plan) {
+  // a step of the whole delivery carries it; a bundle that only merges has none: its last unit
+  const c = cfgOf(plan.nodes.find((n) => !cfgOf(n).unit) ?? plan.nodes.at(-1));
+  const [target] = await tx
+    .select()
+    .from(repoTargets)
+    .where(and(eq(repoTargets.projectId, projectId), eq(repoTargets.repoId, c.repo_id)))
+    .orderBy(sql`${repoTargets.deletedAt} desc nulls first`)
+    .limit(1);
+  if (!target) return null;
+  const id = plan.nodes
+    .map(cfgOf)
+    .find((x) => x.repo_id === c.repo_id && x.release_config_id)?.release_config_id;
+  const [rc] = id ? await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, id)) : [];
+  return { target, rc: rc ?? null };
+}
+
 /**
  * What the release tab shows before and during a delivery: the project's environments with the
- * version last made live there (from release_tasks, never stored twice) and the target's release
- * settings with the people they name.
+ * version last made live there (from release_tasks, never stored twice) and the settings of the repo
+ * the delivery is about, with the people they name.
  */
-async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
+async function viewFacts(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  stages: DeliveryStages,
+  plan: Plan | null,
+) {
   const envs = await tx
     .select()
     .from(environments)
@@ -2888,21 +2988,13 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
         // newest release first by its number: an older one marked superseded is updated later
         .orderBy(desc(releaseTasks.seqNo))
     : [];
-  const [rc] = await tx
-    .select({ rc: releaseConfigs, target: repoTargets, repo: repos })
-    .from(releaseConfigs)
-    .innerJoin(repoTargets, eq(repoTargets.id, releaseConfigs.repoTargetId))
-    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
-    .where(and(eq(releaseConfigs.projectId, t.projectId), isNull(releaseConfigs.deletedAt)))
-    .limit(1);
-  const policies = rc
-    ? {
-        test_reviewers: rc.rc.testBranchReviewers,
-        main_reviewers: rc.rc.mainBranchReviewers,
-        test_deployers: rc.rc.envDeployerRules.test_gate ?? { type: 'assignee' as const },
-        prod_deployers: rc.rc.envDeployerRules.production ?? { type: 'anyone' as const },
-      }
-    : null;
+  const found = plan
+    ? await planTarget(tx, t.projectId, plan)
+    : await deliveryTarget(tx, t, stages);
+  const target = found?.target ?? null;
+  const rc = found?.rc ?? null;
+  const [repo] = target ? await tx.select().from(repos).where(eq(repos.id, target.repoId)) : [];
+  const policies = target ? policiesOf(target) : null;
   const shown = envs.filter((e) => e.envTier === 'test_gate' || e.envTier === 'production');
   const { rolled, wentBack } = await rollbacksAfter(
     tx,
@@ -2911,7 +3003,8 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
     live,
   );
   return {
-    rc: rc?.rc ?? null,
+    target,
+    rc,
     environments: shown.map((e) => {
       const r = rolled.get(e.id) ?? null;
       return {
@@ -2928,13 +3021,16 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
       };
     }),
     config:
-      rc && policies
+      target && repo && policies
         ? {
-            provider_connector_id: rc.rc.providerConnectorId,
-            code_connector_id: rc.repo.connectorId,
-            test_branch: rc.target.testBranch,
-            main_branch: rc.repo.defaultBranch,
-            ...policies,
+            provider_connector_id: rc?.providerConnectorId ?? null,
+            code_connector_id: repo.connectorId,
+            test_branch: target.testBranch,
+            main_branch: repo.defaultBranch,
+            test_reviewers: policies.test_reviewers,
+            main_reviewers: policies.main_reviewers,
+            test_deployers: policies.test_deployers,
+            prod_deployers: policies.prod_deployers,
           }
         : null,
     userIds: [

@@ -537,7 +537,7 @@ export function DeactivateDialog(p: {
   const others = p.members.filter((x) => x.status === 'active' && x.user_id !== m.user_id);
   const successor = others.find((x) => x.user_id === to);
   const waiting = h ? h.retests.length + h.approvals.length : 0;
-  const settings = h ? h.release_configs.length + h.org_units.length : 0;
+  const settings = h ? h.repo_policies.length + h.org_units.length : 0;
   const items = h ? h.tickets.length + waiting + settings : 0;
 
   const go = async () => {
@@ -650,7 +650,7 @@ export function DeactivateDialog(p: {
               <div className="f11 t2">
                 {t('org.off.settings', {
                   units: h.org_units.length,
-                  configs: h.release_configs.length,
+                  configs: h.repo_policies.length,
                 })}
               </div>
             ) : null}

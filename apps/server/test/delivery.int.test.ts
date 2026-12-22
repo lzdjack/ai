@@ -576,6 +576,44 @@ async function invitedMember(slug: string, projectIds: string[] = []) {
   return auth;
 }
 
+/** The ticket's delivery flow once it reached this status. */
+async function waitFlow(ticketId: string, status: string) {
+  for (let i = 0; i < 100; i++) {
+    if ((await view(ticketId)).flow?.status === status) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`flow never ${status}: ${JSON.stringify((await view(ticketId)).nodes)}`);
+}
+
+/** A member of the project with their own code account, to review merges. */
+async function reviewerOf(slug: string, projectId: string) {
+  const auth = await invitedMember(slug, [projectId]);
+  expect(
+    (
+      await call(
+        'PUT',
+        `${ws()}/me/accounts/${codeConn}`,
+        { credential: { token: 'tok-owner' } },
+        auth,
+      )
+    ).status,
+  ).toBe(200);
+  const me = await call('GET', '/v1/me', undefined, auth);
+  return { auth, userId: me.body.id as string };
+}
+
+/** Publishes a preset as a project's workflow: tickets created from now on run it. */
+async function usePreset(preset: string, projectId = A.projectId) {
+  const url = `${ws()}/projects/${projectId}/workflow`;
+  const w = (await call('GET', url)).body as { rev: number };
+  const d = (await call('POST', `${url}/preset`, { preset_key: preset, rev: w.rev })).body as {
+    rev: number;
+    draft_issues: unknown[];
+  };
+  expect(d.draft_issues).toEqual([]);
+  expect((await call('POST', `${url}/publish`, { rev: d.rev })).status).toBe(200);
+}
+
 /** The Dock「发布」rows of one ticket, as one signed-in person sees them. */
 async function releaseList(ticketId: string, auth?: string) {
   const r = await call('GET', `${ws()}/releases`, undefined, auth);
@@ -1170,7 +1208,7 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
     let g = await read();
     expect(g.can_manage).toBe(true);
     const item = g.items.find((x) => x.repo_id === repoId)!;
-    // saved before P6d without policies: the defaults; the plugin's defaults were filled in
+    // set up without policies: the defaults; the plugin's defaults were filled in
     expect(item).toMatchObject({
       test_branch: 'test',
       config: {
@@ -1180,13 +1218,17 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
           cluster: 'default',
           env_map: { test: 'TEST', prod: 'PRO' },
         },
+      },
+      policies: {
         test_reviewers: { type: 'assignee' },
         main_reviewers: { type: 'assignee' },
         test_deployers: { type: 'assignee' },
         prod_deployers: { type: 'anyone' },
         retest_policy: { type: 'reporter' },
       },
+      release_missing: false,
     });
+    expect(g.stages).toEqual({ test: true, production: true });
     const base = {
       repo_id: repoId,
       provider_connector_id: relConn,
@@ -1235,7 +1277,7 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
     expect(saved.status).toBe(200);
     expect((await view(id)).tester_id).toBe(memberId);
     g = await read();
-    expect(g.items.find((x) => x.repo_id === repoId)!.config).toMatchObject({
+    expect(g.items.find((x) => x.repo_id === repoId)!.policies).toMatchObject({
       main_reviewers: { type: 'users', users: [A.userId] },
       retest_policy: { type: 'users', users: [memberId] },
       // left out: kept
@@ -1255,14 +1297,6 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
 
 describe('回退与条件（P8b）：打回选节点、过审后原地重跑、交付段按模板裁剪', () => {
   const wfUrl = () => `${ws()}/projects/${A.projectId}/workflow`;
-  /** Publishes a preset as the project's workflow: tickets created from now on run it. */
-  async function usePreset(preset: string) {
-    const w = (await call('GET', wfUrl())).body as { rev: number };
-    const d = (await call('POST', `${wfUrl()}/preset`, { preset_key: preset, rev: w.rev }))
-      .body as { rev: number; draft_issues: unknown[] };
-    expect(d.draft_issues).toEqual([]);
-    expect((await call('POST', `${wfUrl()}/publish`, { rev: d.rev })).status).toBe(200);
-  }
   /** The latest run of each step of a flow: key → status. */
   async function stepStatus(flowId: string) {
     const r = await su.query<{ node_key: string; status: string }>(
@@ -2290,6 +2324,103 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     v = await waitNode(id, 'retest', 'waiting_human');
     expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['done', 'done']);
   }, 60_000);
+
+  it('只合回主分支的流程：两个仓按依赖顺序各自合入，合并请求由各仓自己的审核人审，不发布也不带进没改的仓', async () => {
+    await usePreset('main_only', P2);
+    const libPerson = await reviewerOf('bundle-lib', P2);
+    const appPerson = await reviewerOf('bundle-app', P2);
+    // only who reviews is saved: the release settings the app has stay as they are
+    for (const [repo, who] of [
+      [libId, libPerson],
+      [appId, appPerson],
+    ] as const)
+      expect(
+        (
+          await call('PUT', `${ws()}/projects/${P2}/release-config`, {
+            repo_id: repo,
+            main_reviewers: { type: 'users', users: [who.userId] },
+          })
+        ).status,
+      ).toBe(200);
+    const waitingOn = async (id: string, auth: string) => ({
+      ticket: (
+        (await call('GET', `${ws()}/tickets`, undefined, auth)).body.items as {
+          id: string;
+          waiting_on_me: string | null;
+        }[]
+      ).find((x) => x.id === id)!.waiting_on_me,
+      release: (await releaseRows(id, auth)).map((x) => x[3]),
+    });
+    const reviewAs = (auth: string, id: string, head: string) =>
+      call(
+        'POST',
+        `${ws()}/tickets/${id}/delivery/merge-review`,
+        { decision: 'approve', expected_head_sha: head },
+        auth,
+      );
+
+    const { id, head } = await approvedBundle('两个仓只合代码', ['demo-lib', 'demo-app']);
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    let v = await atReview(id, `main_mr_review@${libId}`);
+    expect(v.nodes.every((n) => n.stage === 'main')).toBe(true);
+    const approvers = (repoId: string) =>
+      v.nodes.find((n) => n.key === `main_mr_review@${repoId}`)!.approvers;
+    expect(approvers(libId)).toEqual({ type: 'users', users: [libPerson.userId] });
+    expect(approvers(appId)).toEqual({ type: 'users', users: [appPerson.userId] });
+
+    // the library's MR waits for its own reviewer, nobody else's
+    expect(await waitingOn(id, libPerson.auth)).toEqual({
+      ticket: 'merge_review',
+      release: [true],
+    });
+    expect(await waitingOn(id, appPerson.auth)).toEqual({ ticket: null, release: [false] });
+    expect((await reviewAs(appPerson.auth, id, head['demo-lib']!)).status).toBe(403);
+    expect((await reviewAs(libPerson.auth, id, head['demo-lib']!)).status).toBe(200);
+    await playMerge(flowId, () => {});
+
+    // then the app's
+    v = await atReview(id, `main_mr_review@${appId}`);
+    expect(await waitingOn(id, libPerson.auth)).toEqual({ ticket: null, release: [false] });
+    expect(await waitingOn(id, appPerson.auth)).toEqual({
+      ticket: 'merge_review',
+      release: [true],
+    });
+    expect((await reviewAs(libPerson.auth, id, head['demo-app']!)).status).toBe(403);
+    expect((await reviewAs(appPerson.auth, id, head['demo-app']!)).status).toBe(200);
+    await playMerge(flowId, () => {});
+    await waitFlow(id, 'done');
+    v = await view(id);
+    expect(v.merge_requests.map((m) => [m.repo, m.target_branch, m.state])).toEqual([
+      ['demo/demo-lib', 'main', 'merged'],
+      ['demo/demo-app', 'main', 'merged'],
+    ]);
+    expect(v.release_tasks).toEqual([]);
+    // the list tells when the last repo was merged, not the first
+    const { rows: ended } = await su.query<{ at: Date }>(
+      'select max(finished_at) as at from node_runs where flow_instance_id = $1',
+      [flowId],
+    );
+    expect((await releaseList(id))[0]!.at).toBe(ended[0]!.at.toISOString());
+    const done = await call('POST', `${ws()}/tickets/${id}/complete`, {});
+    expect(done.status).toBe(200);
+
+    // only the library changed: the app that links to it is not built or merged along
+    const one = await approvedBundle('只改组件库', ['demo-lib']);
+    const r1 = await call('POST', `${ws()}/tickets/${one.id}/delivery/test`, { round_no: 1 });
+    expect(r1.status).toBe(200);
+    v = await atReview(one.id, 'main_mr_review');
+    expect(v.nodes.map((n) => n.key)).toEqual([
+      'main_mr_trial',
+      'main_mr_open',
+      'main_mr_review',
+      'main_mr_merge',
+    ]);
+    expect(v.merge_requests.map((m) => m.repo)).toEqual(['demo/demo-lib']);
+    expect(await waitingOn(one.id, libPerson.auth)).toMatchObject({ ticket: 'merge_review' });
+    expect((await reviewAs(appPerson.auth, one.id, one.head['demo-lib']!)).status).toBe(403);
+  }, 60_000);
 });
 
 describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复分支上出纯升级提交；没权的仓挂起等人接力', () => {
@@ -2366,8 +2497,8 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
   });
 
-  /** An approved ticket of the project whose round changed only the package on fix/. */
-  async function approvedKit(title: string) {
+  /** An approved ticket of the project whose round changed the package (and `site`) on fix/. */
+  async function approvedKit(title: string, site?: string) {
     const created = await call('POST', `${ws()}/projects/${P3}/tickets`, { title, body: 'x' });
     expect(created.status).toBe(201);
     const id = created.body.id as string;
@@ -2386,15 +2517,31 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
             added: 1,
             deleted: 0,
           },
+          ...(site
+            ? [
+                {
+                  repo: 'demo-site',
+                  base_sha: sha(),
+                  head_sha: site,
+                  files: ['M b.ts'],
+                  added: 1,
+                  deleted: 0,
+                },
+              ]
+            : []),
         ],
         touched_tests: [],
       },
       (step) =>
         step.node_key === 'verify'
           ? (heads.set(`${REMOTE['demo-kit']}:${branch}`, head),
+            site && heads.set(`${REMOTE['demo-site']}:${branch}`, site),
             {
               verdict: { repro_fails_before: true, repro_passes_after: true },
-              pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
+              pushed: [
+                { repo: 'demo-kit', branch, head_sha: head },
+                ...(site ? [{ repo: 'demo-site', branch, head_sha: site }] : []),
+              ],
             })
           : {},
     );
@@ -2584,6 +2731,53 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     const s2 = await take(botAuth, flowId);
     expect(s2.config).toMatchObject({ action: 'dep_upgrade' });
     expect(s2.config.target_repo).not.toBe(first);
+  }, 60_000);
+
+  it('只合回主分支的流程：组件包和用它的子项目都改了，仍先发包、再升级，然后各自合回主分支', async () => {
+    await usePreset('main_only', P3);
+    const { id, branch, head } = await approvedKit('组件和页面一起改', sha());
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    // the admin app depends on the package too, but the round did not change it
+    expect((await view(id)).nodes.map((n) => n.key)).toEqual([
+      `main_pkg_publish@${kitId}`,
+      `main_dep_upgrade@${siteId}`,
+      ...[kitId, siteId].flatMap((u) =>
+        ['trial', 'open', 'review', 'merge'].map((step) => `main_mr_${step}@${u}`),
+      ),
+    ]);
+    const pub = await take(botAuth, flowId);
+    expect(pub.config).toMatchObject({ action: 'package_publish', target_repo: 'demo-kit' });
+    await complete(botAuth, pub, {
+      package: '@demo/kit',
+      version: '1.5.0',
+      from: '1.4.4',
+      commit: head,
+    });
+    const up = await take(botAuth, flowId);
+    expect(up.config).toMatchObject({
+      action: 'dep_upgrade',
+      target_repo: 'demo-site',
+      bumps: [{ repo: kitId, package: '@demo/kit', version: '1.5.0' }],
+    });
+    const upHead = sha();
+    heads.set(`${REMOTE['demo-site']}:${branch}`, upHead);
+    await complete(botAuth, up, {
+      head_sha: upHead,
+      base_sha: sha(),
+      changed: true,
+      bumps: [{ repo: kitId, package: '@demo/kit', from: '^1.4.4', to: '1.5.0' }],
+    });
+    for (const [repo, at] of [
+      [kitId, head],
+      [siteId, upHead],
+    ] as const) {
+      await atReview(id, `main_mr_review@${repo}`);
+      expect((await review(id, at)).status).toBe(200);
+      await playMerge(flowId, () => {});
+    }
+    await waitFlow(id, 'done');
   }, 60_000);
 });
 

@@ -18,7 +18,6 @@ import {
   nodeRuns,
   orgUnits,
   refreshTokens,
-  releaseConfigs,
   releaseTasks,
   repoTargets,
   runners,
@@ -41,21 +40,9 @@ import { activeMember, publishUnit } from './org-service.ts';
 import { ownPeople } from './delivery-service.ts';
 import { actorPerms, assertOwnerLeft, lockRoles, within } from './role-service.ts';
 import { ticketSummary } from './ticket-service.ts';
-import { handOverConfigs } from './scoped-config-service.ts';
+import { handOverConfigs, POLICY_COLUMN, POLICY_FIELDS } from './scoped-config-service.ts';
 
 type ActorPolicy = { type: string; users?: string[] };
-
-/** release_configs policy columns by their ReleaseConfigRequest names */
-const POLICY_COLUMNS = {
-  test_reviewers: 'testBranchReviewers',
-  main_reviewers: 'mainBranchReviewers',
-  retest_policy: 'retestPolicy',
-} as const;
-/** env_deployer_rules keys by their ReleaseConfigRequest names */
-const DEPLOYER_FIELDS: Record<string, string> = {
-  test_gate: 'test_deployers',
-  production: 'prod_deployers',
-};
 
 const names = (p: ActorPolicy | undefined, userId: string) =>
   p?.type === 'users' && (p.users ?? []).includes(userId);
@@ -125,25 +112,8 @@ async function collect(tx: Tx, userId: string) {
     .select()
     .from(orgUnits)
     .where(and(eq(orgUnits.leadUserId, userId), isNull(orgUnits.deletedAt)));
-  const configs = (
-    await tx
-      .select({ c: releaseConfigs, repoId: repoTargets.repoId })
-      .from(releaseConfigs)
-      .leftJoin(repoTargets, eq(repoTargets.id, releaseConfigs.repoTargetId))
-      .where(isNull(releaseConfigs.deletedAt))
-  )
-    .map(({ c, repoId }) => ({
-      c,
-      repoId,
-      fields: [
-        ...Object.entries(POLICY_COLUMNS)
-          .filter(([, col]) => names(c[col], userId))
-          .map(([field]) => field),
-        ...Object.entries(c.envDeployerRules ?? {})
-          .filter(([, p]) => names(p, userId))
-          .map(([key]) => DEPLOYER_FIELDS[key] ?? `deployers.${key}`),
-      ],
-    }))
+  const targets = (await tx.select().from(repoTargets).where(isNull(repoTargets.deletedAt)))
+    .map((c) => ({ c, fields: POLICY_FIELDS.filter((f) => names(c[POLICY_COLUMN[f]], userId)) }))
     .filter((x) => x.fields.length);
   const personal = await tx
     .select()
@@ -176,7 +146,7 @@ async function collect(tx: Tx, userId: string) {
     .where(
       and(eq(tickets.createdBy, userId), isNull(tickets.deletedAt), ne(tickets.status, 'done')),
     );
-  return { assigned, records, flows, planned, gated, units, configs, personal, steps, reported };
+  return { assigned, records, flows, planned, gated, units, targets, personal, steps, reported };
 }
 type Held = Awaited<ReturnType<typeof collect>>;
 
@@ -195,10 +165,10 @@ function toWire(userId: string, h: Held): MemberHandover {
     retests: [...retests.values()],
     approvals: h.gated.map((t) => ({ ticket_id: t.id, project_id: t.projectId, title: t.title })),
     org_units: h.units.map((u) => ({ org_unit_id: u.id, name: u.name })),
-    release_configs: h.configs.map(({ c, repoId, fields }) => ({
-      release_config_id: c.id,
+    repo_policies: h.targets.map(({ c, fields }) => ({
+      repo_target_id: c.id,
       project_id: c.projectId,
-      repo_id: repoId,
+      repo_id: c.repoId,
       fields,
     })),
     runners: h.personal.map((r) => ({ runner_id: r.id, name: r.name })),
@@ -217,7 +187,7 @@ function handedProjects(h: Held) {
     ...h.records.map((x) => x.t.projectId),
     ...h.planned.map((t) => t.projectId),
     ...h.gated.map((t) => t.projectId),
-    ...h.configs.map((x) => x.c.projectId),
+    ...h.targets.map((x) => x.c.projectId),
   ]);
 }
 
@@ -425,15 +395,10 @@ async function handOver(tx: Tx, ctx: ActorCtx, from: string, to: string, h: Held
 
   // the workspace's release values name the successor too, so the settings that followed still do
   await handOverConfigs(tx, ctx, from, to);
-  for (const { c } of h.configs) {
-    const patch: Record<string, unknown> = {};
-    for (const col of Object.values(POLICY_COLUMNS))
-      if (names(c[col], from)) patch[col] = swap(c[col], from, to);
-    const rules = c.envDeployerRules ?? {};
-    if (Object.values(rules).some((p) => names(p, from)))
-      patch.envDeployerRules = Object.fromEntries(
-        Object.entries(rules).map(([k, p]) => [k, names(p, from) ? swap(p, from, to) : p]),
-      );
-    await updateRow(tx, ctx, releaseConfigs, c.id, patch as never, once);
+  for (const { c, fields } of h.targets) {
+    const patch = Object.fromEntries(
+      fields.map((f) => [POLICY_COLUMN[f], swap(c[POLICY_COLUMN[f]], from, to)]),
+    );
+    await updateRow(tx, ctx, repoTargets, c.id, patch as never, once);
   }
 }
