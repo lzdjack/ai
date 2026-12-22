@@ -69,24 +69,29 @@ export interface ContainerDir {
 }
 
 const FIXED: Record<string, string> = { '/work': 'W', '/out': 'O', '/src': 'S', run: 'T' };
+const POOL = 'DEFGHIJKLMNPQRUVXYZ';
 
 /**
- * A letter for each directory. The same directory gets the same one in every run of a round (pnpm
- * writes the paths it installed under into node_modules), whatever else a run mounts: known ones have
- * their own, the others one worked out from their id. `taken`: letters the run needs as they are.
+ * A letter for each directory. The workspace and the dependency caches keep theirs through a round,
+ * whatever else a run mounts, as pnpm writes the paths it installed under into node_modules: known
+ * ones have their own, the caches (the same ones in every run after the install) go first among the
+ * others, each from the place its id gives. `taken`: letters the run needs as they are.
  */
 export function letters(ids: string[], taken: Iterable<string>): Map<string, string> {
   const used = new Set([...taken].map((x) => x.toUpperCase()));
-  const pool = [...'DEFGHIJKLMNPQRUVXYZ'].filter((x) => !used.has(x));
   const out = new Map<string, string>();
-  for (const id of ids) {
-    const own = FIXED[id];
-    if (own && !used.has(own)) out.set(id, own);
-  }
-  for (const id of ids.filter((x) => !out.has(x)).sort()) {
-    if (!pool.length) throw new Error('more directories than drive letters');
-    const at = crypto.createHash('sha256').update(id).digest().readUInt32LE(0) % pool.length;
-    out.set(id, pool.splice(at, 1)[0]!);
+  const give = (id: string, x: string) => {
+    used.add(x);
+    out.set(id, x);
+  };
+  for (const id of ids) if (FIXED[id] && !used.has(FIXED[id])) give(id, FIXED[id]);
+  const cache = (id: string) => (id.startsWith('/deps/') ? 0 : 1);
+  const rest = ids.filter((x) => !out.has(x));
+  for (const id of rest.sort((x, y) => cache(x) - cache(y) || (x < y ? -1 : 1))) {
+    const from = crypto.createHash('sha256').update(id).digest().readUInt32LE(0) % POOL.length;
+    const free = [...POOL.slice(from), ...POOL.slice(0, from)].find((x) => !used.has(x));
+    if (!free) throw new Error('more directories than drive letters');
+    give(id, free);
   }
   return out;
 }

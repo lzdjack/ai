@@ -98,6 +98,15 @@ describe('drive letters', () => {
     const b = letters(['/deps/k2', 'run', '/work', '/out', '/deps/k1'], ['f', 'c']);
     expect(a.get('/work')).toBe('W');
     for (const id of a.keys()) expect(b.get(id)).toBe(a.get(id));
+    // tools and other mounts never move a cache, however many there are
+    for (let n = 0; n < 12; n++) {
+      const more = Array.from({ length: n }, (_, i) => `tool ${i}`);
+      const c = letters([...more, '/deps/k1', '/deps/k2'], ['C', 'F']);
+      expect([c.get('/deps/k1'), c.get('/deps/k2')]).toEqual([
+        a.get('/deps/k1'),
+        a.get('/deps/k2'),
+      ]);
+    }
     expect(new Set(b.values()).size).toBe(5);
     // the disk the work is on is W: itself
     expect(letters(['/work'], ['W']).get('/work')).not.toBe('W');
