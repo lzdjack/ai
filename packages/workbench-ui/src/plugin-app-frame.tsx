@@ -21,7 +21,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState } from 'react';
 import { openAppHost } from './app-host.ts';
-import type { PluginCalls } from './plugin-slots.tsx';
+import { DownPage, type PluginCalls } from './plugin-slots.tsx';
 import { refusal } from './plugin-read.ts';
 
 export interface PluginAppFrameProps {
@@ -35,6 +35,8 @@ export interface PluginAppFrameProps {
   /** what the page opens on (a notice's subject, a link from another page) */
   focus?: string | null;
   onSettings: (v: PluginViewItem) => void;
+  /** inside a ticket: back to the conversation when the interface can't be opened */
+  onBack?: () => void;
   /** a page of the workbench the interface sends the viewer to */
   onPlace?: (to: AppPlace) => void;
 }
@@ -44,6 +46,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
   const locale = resolveLocale(useLocalePref().pref);
   const frame = useRef<HTMLIFrameElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | { error: string }>('loading');
+  const [round, setRound] = useState(0);
   // what changes while the interface is open goes to it as it changes, not by opening it again
   const now = useRef({ ...p, locale });
   now.current = { ...p, locale };
@@ -51,7 +54,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
   const projectKey = p.projects.map((x) => x.id).join();
   // each opening gets an iframe of its own: one window is reused across loads, so a later opening
   // could take the ready message of the load it replaces
-  const opening = `${p.v.module_id}/${p.v.view_id}/${p.ticket?.id ?? ''}/${projectKey}`;
+  const opening = `${p.v.module_id}/${p.v.view_id}/${p.ticket?.id ?? ''}/${projectKey}#${round}`;
   const focus = p.focus ?? null;
 
   useEffect(() => {
@@ -131,7 +134,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
       resize.disconnect();
       host.close();
     };
-    // a new plugin, view, ticket or set of projects opens the interface again
+    // a new plugin, view, ticket or set of projects, or 重试, opens the interface again
   }, [opening]);
   // a new language, or a new subject to open on (another notice), goes to the open interface
   useEffect(() => {
@@ -155,8 +158,15 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
           {t('pl.app.loading')}
         </div>
       ) : state !== 'ready' ? (
-        <div className="f13 pl-app-note" style={{ color: 'var(--ink-red)' }}>
-          {state.error}
+        <div className="pl-app-note">
+          <DownPage
+            v={p.v}
+            scope={p.ticket ? 'tab' : 'page'}
+            timeout={false}
+            message={state.error}
+            onRetry={() => setRound((n) => n + 1)}
+            onBack={p.onBack}
+          />
         </div>
       ) : null}
     </div>

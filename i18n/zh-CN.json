@@ -4043,6 +4043,7 @@
   "mcp.err.refused": "服务拒绝了这次请求",
   "mcp.err.refused_because": "服务拒绝了这次请求：{reason}",
   "mcp.err.too_large": "服务返回的内容太大",
+  "mcp.err.bad_view": "插件给的内容不符合要求，显示不了；请联系插件的维护人",
   "mcp.ask.title": "「{plugin}」要做「{title}」，等你确认",
   "mcp.confirm": "要做「{title}」吗？会改动对方系统里的内容。",
   "pl.retry": "重试",

@@ -26,6 +26,7 @@ import { redact } from '../db/write.ts';
 import { completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { assertOn, onFor } from './install-policy.ts';
 import { keyGate, manifestOf, moduleRows, scopesOf } from './module-keys.ts';
@@ -37,7 +38,7 @@ import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
 import { tokenOf, type PluginSettings } from './plugin-event-service.ts';
-import { runServed } from './served-modules.ts';
+import { runServed, wordsOf } from './served-modules.ts';
 import { settingFields, settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -108,6 +109,10 @@ export const appUrlOf = (template: string, workspaceId: string, moduleId: string
     '{id}',
     crypto.createHash('sha256').update(`${workspaceId}:${moduleId}`).digest('hex').slice(0, 24),
   );
+
+/** The service answered something that can't be shown: `error` for people, `detail` for who makes the plugin. */
+const badAnswer = (detail: string) =>
+  new ApiFailure(502, 'view.failed', { error: tr('mcp.err.bad_view'), detail });
 
 /** Draws one view for the caller now; 504 when the plugin did not answer in time, 502 when it failed. */
 export async function renderView(
@@ -190,8 +195,7 @@ export async function renderView(
     });
   }
   const content = r.result ?? null;
-  if (content !== null && !Value.Check(PluginViewContent, content))
-    throw new ApiFailure(502, 'view.failed', { error: 'not a card' });
+  if (content !== null && !Value.Check(PluginViewContent, content)) throw badAnswer('not a card');
   return { content: content as RenderViewResult['content'] };
 }
 
@@ -298,19 +302,19 @@ export async function pluginApp(
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
     if (e.code === 'timeout') throw new ApiFailure(504, 'view.timeout');
-    throw new ApiFailure(502, 'view.failed', { error: e.message.slice(0, 500) });
+    throw new ApiFailure(502, 'view.failed', { error: wordsOf(e), detail: redact(e.message) });
   }
-  const bad = (error: string) => new ApiFailure(502, 'view.failed', { error });
-  if (!c || typeof c !== 'object' || c.uri !== job.uri) throw bad('not the declared resource');
-  if (c.mimeType !== MCP_APP_MIME) throw bad(`not ${MCP_APP_MIME}`);
+  if (!c || typeof c !== 'object' || c.uri !== job.uri)
+    throw badAnswer('not the declared resource');
+  if (c.mimeType !== MCP_APP_MIME) throw badAnswer(`not ${MCP_APP_MIME}`);
   const html =
     typeof c.text === 'string'
       ? c.text
       : typeof c.blob === 'string'
         ? Buffer.from(c.blob, 'base64').toString('utf8')
         : null;
-  if (html === null) throw bad('no content');
-  if (Buffer.byteLength(html) > a.maxBytes) throw bad('too large');
+  if (html === null) throw badAnswer('no content');
+  if (Buffer.byteLength(html) > a.maxBytes) throw badAnswer('too large');
   return { uri: c.uri, html, prefers_border: c._meta?.ui?.prefersBorder === true };
 }
 

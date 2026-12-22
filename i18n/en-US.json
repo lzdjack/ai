@@ -3805,6 +3805,7 @@
   "mcp.err.refused": "The service rejected the request",
   "mcp.err.refused_because": "The service rejected the request: {reason}",
   "mcp.err.too_large": "The service response is too large",
+  "mcp.err.bad_view": "The plugin returned something that can’t be shown. Contact whoever maintains it",
   "mcp.ask.title": "“{plugin}” needs your approval for “{title}”",
   "mcp.confirm": "Run “{title}”? This will change data in the external system.",
   "pl.retry": "Retry",

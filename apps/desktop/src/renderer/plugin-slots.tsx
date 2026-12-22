@@ -101,6 +101,7 @@ export function usePluginSlots(o: {
             ticket={{ id: detail.id, no: detail.no }}
             onSettings={openSettings}
             onPlace={openPlace}
+            onBack={() => setTab('chat')}
           />
         ) : onTab ? (
           <PluginPanel

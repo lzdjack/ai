@@ -29,6 +29,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { PluginFields, fieldArguments, fieldsFilled, type FieldValues } from './plugin-fields.tsx';
+import { refusal } from './plugin-read.ts';
 import type { PluginSettingsCalls } from './plugin-settings.tsx';
 import { SmallDialog } from './settings-parts.tsx';
 
@@ -48,6 +49,8 @@ export interface PluginCalls extends PluginSettingsCalls {
 export const DOCK_OUTSIDE = 4;
 export const TICKET_TABS = 2;
 export const TOPBAR_CAPSULES = 2;
+/** the top bar stays on screen for hours: a capsule that is down asks again this often by itself */
+const CAPSULE_RETRY_MS = 30_000;
 
 export const viewKey = (v: Pick<PluginViewItem, 'module_id' | 'view_id'>) =>
   `${v.module_id}/${v.view_id}`;
@@ -126,7 +129,8 @@ type Drawn =
 
 /**
  * Draws a view now and again when `version` changes. A view that times out is tried once more by
- * itself before its slot shows that it did not answer (design tile 1: 「已自动重试 1 次」).
+ * itself before its slot shows that it did not answer (design tile 1: 「已自动重试 1 次」). `retry` is a
+ * person's: the slot says it is loading; `again` asks behind what the slot shows.
  */
 export function useView(
   calls: PluginCalls,
@@ -143,7 +147,7 @@ export function useView(
     const about = `${v.module_id}/${v.view_id}/${ticketId ?? ''}`;
     const again = shown.current === about;
     shown.current = about;
-    setDrawn((d) => (again && d.kind === 'ok' ? d : { kind: 'loading' }));
+    setDrawn((d) => (again ? d : { kind: 'loading' }));
     const once = () => calls.render(v.module_id, v.view_id, ticketId);
     const timedOut = (e: unknown) => (e as { status?: number }).status === 504;
     once()
@@ -152,14 +156,20 @@ export function useView(
         (r) => live && setDrawn({ kind: 'ok', content: r.content }),
         (e: unknown) =>
           live &&
-          setDrawn(timedOut(e) ? { kind: 'timeout' } : { kind: 'failed', message: errText(e) }),
+          setDrawn(
+            timedOut(e) ? { kind: 'timeout' } : { kind: 'failed', message: refusal(e).text },
+          ),
       );
     return () => {
       live = false;
     };
   }, [calls, v.module_id, v.view_id, ticketId, version, round]);
-  const retry = useCallback(() => setRound((n) => n + 1), []);
-  return { drawn, retry };
+  const again = useCallback(() => setRound((n) => n + 1), []);
+  const retry = useCallback(() => {
+    setDrawn((d) => (d.kind === 'ok' ? d : { kind: 'loading' }));
+    again();
+  }, [again]);
+  return { drawn, retry, again };
 }
 
 /** A card's buttons: each runs one of the plugin's own tools; a failure shows in this card only. */
@@ -437,7 +447,7 @@ function Provided(p: { v: PluginViewItem }) {
 }
 
 /** A whole tab or Dock page that did not answer (design tile 1). */
-function DownPage(p: {
+export function DownPage(p: {
   v: PluginViewItem;
   timeout: boolean;
   message?: string;
@@ -619,8 +629,14 @@ function Capsule(p: {
   onOpen?: (v: PluginViewItem) => void;
 }) {
   const t = useT();
-  const { drawn, retry } = useView(p.calls, p.v);
+  const { drawn, retry, again } = useView(p.calls, p.v);
   const down = drawn.kind === 'timeout' || drawn.kind === 'failed';
+  // each answer is a new `drawn`: still down, it waits once more
+  useEffect(() => {
+    if (!down) return;
+    const timer = setTimeout(again, CAPSULE_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [down, drawn, again]);
   const c = drawn.kind === 'ok' ? drawn.content : null;
   if (drawn.kind === 'ok' && !c) return null;
   const text = down
