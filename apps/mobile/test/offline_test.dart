@@ -11,6 +11,7 @@ import 'package:cloudcraft/api/export.dart' show AiApprovalOutcomeStatus;
 import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/live.dart';
 import 'package:cloudcraft/core/local_store.dart';
+import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/outbox.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/ticket.dart';
@@ -97,6 +98,22 @@ Map<String, Object?> _detail(String id, String title) => {
   ],
 };
 
+Map<String, Object?> _page(String module) => {
+  'module_id': module,
+  'module_name': module,
+  'module_version': '1.0.0',
+  'icon': null,
+  'view_id': 'main',
+  'slot': 'dock.items',
+  'title': module,
+  'has_settings': false,
+  'glyph': null,
+  'ui': 'ui://$module/main',
+  'app_url': null,
+  'mobile': true,
+  'host_scopes': <String>[],
+};
+
 /// The server, or no answer at all while [offline].
 class _Server implements HttpClientAdapter {
   bool offline = false;
@@ -105,6 +122,9 @@ class _Server implements HttpClientAdapter {
   /// what was posted, with the words it took
   final sent = <String>[];
   final tickets = {'1': '分组切换后列表卡住', '2': '导出报表时日期错一天'};
+
+  /// the Dock pages of the plugins the caller may see
+  var pages = <String>[];
 
   /// answers to card c1: which client, what
   final decisions = <String>[];
@@ -165,6 +185,12 @@ class _Server implements HttpClientAdapter {
         'next_cursor': null,
         'has_more': false,
       }),
+      'GET /v1/workspaces/ws1/views' => _json(200, {
+        'items': [for (final m in pages) _page(m)],
+        'themes': <Object>[],
+        'app_sandbox_url': 'http://apps.cc.test/',
+      }),
+      'GET /v1/workspaces/ws1/modules' => _json(200, {'items': <Object>[], 'next_cursor': null, 'has_more': false}),
       'POST /v1/ws-ticket' => _json(200, {'ticket': 't-${calls.length}', 'expires_in': 15}),
       _ => _json(404, {'code': 'http.not_found', 'message': route}),
     };
@@ -267,6 +293,54 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+  });
+
+  test('plugin pages come and go with the caller\'s own permissions and with the plugins', () async {
+    final server = _Server();
+    final stream = _Stream();
+    final kept = LocalStore(inMemoryDatabasePath);
+    final keychain = MemoryTokenStore();
+    await keychain.write('r0');
+    final app = await _open(server, stream, kept, keychain);
+    app.listen(liveProvider, (_, _) {});
+    app.listen(currentPluginPageProvider, (_, _) {});
+    for (var i = 0; i < 50 && stream.urls.isEmpty; i++) {
+      await _settle();
+    }
+    await stream.say('hello', {'workspace_id': 'ws1', 'seq': 1});
+    // what is shown once the change went through: the caller is read again first
+    Future<List<String>> shown() async {
+      List<String> now() => [for (final p in app.read(pluginPagesProvider).value ?? <PluginPage>[]) p.view.moduleId];
+      for (var i = 0; i < 50 && now().join() != server.pages.join(); i++) {
+        await _settle();
+      }
+      return now();
+    }
+
+    Future<void> changed(int seq, String entity, String id, Map<String, Object?> row) =>
+        stream.say('change', {'seq': seq, 'entity': entity, 'entity_id': id, 'op': 'upsert', 'rev': seq, 'row': row});
+    expect(await shown(), isEmpty);
+
+    // a role of the caller's was given the plugin's permission
+    server.pages = ['cost'];
+    await changed(2, 'member', 'u1', {'user_id': 'u1', 'authz_epoch': 2});
+    expect(await shown(), ['cost']);
+    final open = app.read(currentPluginPageProvider);
+
+    // another plugin was installed; the page on screen is the same one and stays open
+    server.pages = ['cost', 'board'];
+    await changed(3, 'module', 'm1', {'module_id': 'board', 'status': 'enabled'});
+    expect(await shown(), ['cost', 'board']);
+    expect(app.read(currentPluginPageProvider), open);
+
+    // taken back
+    server.pages = [];
+    await changed(4, 'member', 'u1', {'user_id': 'u1', 'authz_epoch': 3});
+    expect(await shown(), isEmpty);
+    expect(app.read(currentPluginPageProvider), isNull);
+    // the tests share the database in memory
+    await kept.clear('ws1');
+    app.dispose();
   });
 
   test(

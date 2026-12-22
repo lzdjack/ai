@@ -1,8 +1,8 @@
 // What enabled plugins put into the PC shell (06 §12.2 views; design PC-插件运行态规范): their Dock
 // entries and pages, the top bar's capsules, the open ticket's tabs, banner, buttons, side and
 // conversation cards, the bell's confirmation cards and the 「插件设置」 drawer. Everything is read
-// again when a plugin is installed, switched or set up; the open ticket's slots draw again when the
-// ticket changes.
+// again when a plugin is installed, switched or set up, or what the viewer may do changed; the open
+// ticket's slots draw again when the ticket changes.
 import type {
   AppPlace,
   Me,
@@ -36,7 +36,7 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useMemo, useState } from 'react';
 import { pluginCalls } from './api.ts';
-import { aboutModules, type Live } from './live.ts';
+import { aboutPluginSlots, type Live } from './live.ts';
 
 export function usePluginSlots(o: {
   ws: string;
@@ -52,8 +52,8 @@ export function usePluginSlots(o: {
   const { ws, me, live, detail, tab, setTab } = o;
   const calls = useMemo(() => pluginCalls(ws), [ws]);
   const follow = useCallback(
-    (read: () => Promise<unknown>) => live.follow(read, aboutModules),
-    [live],
+    (read: () => Promise<unknown>) => live.follow(read, aboutPluginSlots(me.id)),
+    [live, me.id],
   );
   const views = usePluginViews(calls, follow);
   // a plugin that rolls releases back stands with 发布 (design PC-紧急回滚), found by what it may do

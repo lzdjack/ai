@@ -15,6 +15,9 @@ export const aboutOrg = (c: ChangeData) =>
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
 /** a plugin installed, switched on or off, or set up again: its slots read again */
 export const aboutModules = (c: ChangeData) => c.entity === 'module';
+/** the plugins' entries: also when the caller's own permissions changed (a role edited, given or taken) */
+export const aboutPluginSlots = (userId: string) => (c: ChangeData) =>
+  aboutModules(c) || (c.entity === 'member' && c.entity_id === userId);
 /** 数据加密 switched on or off, or its key replaced: whether secrets are sealed here */
 export const aboutEncryption = (c: ChangeData) => c.entity === 'encryption';
 /** one ticket: its own row, or a step of one of its flows */

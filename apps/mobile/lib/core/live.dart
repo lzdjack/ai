@@ -19,6 +19,7 @@ import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'e2e.dart';
 import 'local_store.dart';
+import 'plugins.dart';
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart';
@@ -158,6 +159,9 @@ class _Link {
       case 'encryption':
         // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
         ref.invalidate(encryptionProvider);
+      case 'module':
+        // a plugin installed, switched or set up: its pages in the tab bar's slot
+        ref.invalidate(pluginPagesProvider);
       case 'member' when row['user_id'] == me:
         // what the caller may see changed: nothing kept from before is trusted
         await _kept.clear(ws);
@@ -174,6 +178,7 @@ class _Link {
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
+    ref.invalidate(pluginPagesProvider);
   }
 
   Future<void> _reloadMe() async {

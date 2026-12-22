@@ -20,6 +20,7 @@ import { buildSandboxApp } from '../src/app-sandbox.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  changeStream,
   projects,
   roleBindings,
   roles,
@@ -281,6 +282,42 @@ describe('plugin views, settings and confirmation cards', () => {
     expect((await at('evil.apps.localhost:4140')).statusCode).toBe(404);
     expect((await at('127.0.0.1:4140')).statusCode).toBe(404);
     await named.close();
+  });
+
+  it('a role edited: its holders are told, and their views follow at once', async () => {
+    const seen = async () =>
+      ((await ok('ops', 'GET', '/views')) as PluginViewList).items.map((v) => v.view_id);
+    const told = () =>
+      withWorkspaceTx(db, { userId: userId.ops, workspaceId: A.workspaceId }, async (tx) =>
+        (
+          await tx
+            .select({ entityId: changeStream.entityId })
+            .from(changeStream)
+            .where(eq(changeStream.entity, 'member'))
+        ).filter((c) => c.entityId === userId.ops),
+      );
+    const setKeys = async (change: (keys: string[]) => string[]) => {
+      const role = (
+        (await ok('owner', 'GET', '/roles')).items as {
+          id: string;
+          key: string;
+          rev: number;
+          permissions: string[];
+        }[]
+      ).find((r) => r.key === 'ops')!;
+      await ok('owner', 'PATCH', `/roles/${role.id}`, {
+        rev: role.rev,
+        permissions: change(role.permissions),
+      });
+    };
+    const before = (await told()).length;
+    expect(await seen()).toContain('status');
+    await setKeys((keys) => keys.filter((k) => k !== ext('records:view')));
+    expect((await told()).length).toBe(before + 1);
+    expect(await seen()).not.toContain('status');
+    await setKeys((keys) => [...keys, ext('records:view')]);
+    expect((await told()).length).toBe(before + 2);
+    expect(await seen()).toContain('status');
   });
 
   it('a view that does not answer fails alone, in time', async () => {
