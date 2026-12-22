@@ -1,6 +1,7 @@
 // Pictures and recordings on the phone (M3d-3): the strip of pictures a send-back or a question takes along (拍照,
 // 相册, each one with ×), the pictures a message took along, one picture full screen, and a round's recording
-// played from where the check is about.
+// played from where the check is about. The screenshots and recordings of a ticket about to be made
+// (定稿图 `移动端-手动建单-环境与附件`).
 import 'dart:async';
 import 'dart:io';
 
@@ -8,7 +9,6 @@ import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 
-import '../api/export.dart';
 import '../core/attachments.dart';
 import '../core/evidence.dart' show clock;
 import '../core/session.dart' show ApiFailure;
@@ -43,7 +43,12 @@ class AttachmentStrip extends ConsumerWidget {
             scrollDirection: Axis.horizontal,
             children: [
               for (final x in a.items) ...[
-                _Thumb(x: x, onRemove: () => n.remove(x.id)),
+                _Thumb(
+                  onRemove: () => n.remove(x.id),
+                  child: x.bytes != null
+                      ? Image.memory(x.bytes!, fit: BoxFit.cover, gaplessPlayback: true)
+                      : EvidenceImage(x.id),
+                ),
                 const SizedBox(width: 8),
               ],
               for (var i = 0; i < a.uploading; i++) ...[
@@ -56,11 +61,7 @@ class AttachmentStrip extends ConsumerWidget {
                 const SizedBox(width: 8),
               ],
               if (!compact && !a.full) ...[
-                _AddButton(
-                  icon: CupertinoIcons.camera,
-                  label: l.mAttCamera,
-                  onTap: () => n.add(PictureSource.camera),
-                ),
+                _AddButton(icon: CupertinoIcons.camera, label: l.mAttCamera, onTap: () => n.add(PictureSource.camera)),
                 const SizedBox(width: 8),
                 _AddButton(
                   icon: CupertinoIcons.photo_on_rectangle,
@@ -78,9 +79,14 @@ class AttachmentStrip extends ConsumerWidget {
 }
 
 class _Thumb extends StatelessWidget {
-  const _Thumb({required this.x, required this.onRemove});
-  final Attachment x;
-  final VoidCallback onRemove;
+  const _Thumb({required this.child, required this.onRemove, this.name});
+  final Widget child;
+
+  /// said by 「去掉」
+  final String? name;
+
+  /// null: it is on its way up
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -92,30 +98,26 @@ class _Thumb extends StatelessWidget {
       child: Stack(
         children: [
           Positioned.fill(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: x.bytes != null
-                  ? Image.memory(x.bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-                  : EvidenceImage(x.id),
-            ),
+            child: ClipRRect(borderRadius: BorderRadius.circular(12), child: child),
           ),
-          Positioned(
-            top: 2,
-            right: 2,
-            child: GestureDetector(
-              onTap: onRemove,
-              child: Semantics(
-                label: l.mAttRemove,
-                button: true,
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(color: tint(c.terminalBg, .72), shape: BoxShape.circle),
-                  child: const Icon(CupertinoIcons.xmark, size: 12, color: Color(0xFFFFFFFF)),
+          if (onRemove != null)
+            Positioned(
+              top: 2,
+              right: 2,
+              child: GestureDetector(
+                onTap: onRemove,
+                child: Semantics(
+                  label: name == null ? l.mAttRemove : l.wbNewFilesRemove(name!),
+                  button: true,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(color: tint(c.terminalBg, .72), shape: BoxShape.circle),
+                    child: const Icon(CupertinoIcons.xmark, size: 12, color: Color(0xFFFFFFFF)),
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -136,6 +138,7 @@ class _AddButton extends StatelessWidget {
       onTap: onTap,
       child: Container(
         width: 64,
+        height: 64,
         decoration: BoxDecoration(
           color: c.fill,
           borderRadius: BorderRadius.circular(12),
@@ -176,38 +179,175 @@ Future<void> pickAttachment(BuildContext context, WidgetRef ref, ({String id, St
   if (source != null) await ref.read(attachmentsProvider(of).notifier).add(source);
 }
 
-/// The pictures a message took along, small; one tap shows it full screen.
-class AttachedPictures extends StatelessWidget {
-  const AttachedPictures(this.items, {super.key, this.end = true});
-  final List<TicketAttachment> items;
+/// 截图和录屏 of a ticket about to be made: what is picked, small, and 拍照 / 截图 / 录屏 to add one.
+class NewFilesField extends ConsumerWidget {
+  const NewFilesField({super.key, required this.projectId, required this.busy});
+  final String? projectId;
 
-  /// at the right, under the person's own words
-  final bool end;
+  /// the ticket is being created: nothing changes meanwhile
+  final bool busy;
 
   @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      alignment: end ? WrapAlignment.end : WrapAlignment.start,
-      spacing: 6,
-      runSpacing: 6,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final c = context.cc;
+    final s = ref.watch(newFilesProvider);
+    final n = ref.read(newFilesProvider.notifier);
+    // what the server says about one it turned down; without network the line under them says enough
+    final why = s.items.map((x) => x.failed).nonNulls.where((x) => !x.offline).firstOrNull?.message;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final x in items)
-          GestureDetector(
-            onTap: () => Navigator.of(
-              context,
-            ).push(CupertinoPageRoute<void>(builder: (_) => PicturePage(evidenceId: x.id, name: x.name))),
-            child: Semantics(
-              label: x.name,
-              image: true,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(width: 72, height: 72, child: EvidenceImage(x.id)),
-              ),
-            ),
+        if (s.items.isNotEmpty) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final x in s.items)
+                Semantics(
+                  label: x.name,
+                  child: _Thumb(
+                    name: x.name,
+                    onRemove: busy || x.sending ? null : () => n.remove(x.key),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (x.bytes != null)
+                          Image.memory(x.bytes!, fit: BoxFit.cover, gaplessPlayback: true)
+                        else
+                          const _RecordingThumb(),
+                        if (x.sending)
+                          Container(
+                            color: tint(c.terminalBg, .45),
+                            alignment: Alignment.center,
+                            child: const CupertinoActivityIndicator(radius: 9, color: Color(0xFFFFFFFF)),
+                          )
+                        else if (x.failed != null)
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: busy || projectId == null ? null : () => n.retry(x.key, projectId!),
+                            child: Container(
+                              color: tint(c.btnDangerBg, .72),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(CupertinoIcons.arrow_2_circlepath, size: 16, color: Color(0xFFFFFFFF)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    l.wbNewFilesRetry,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFFFFFFFF),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
+          const SizedBox(height: 8),
+        ],
+        if (!s.full && !busy)
+          Wrap(
+            spacing: 8,
+            children: [
+              _AddButton(
+                icon: CupertinoIcons.camera,
+                label: l.mAttCamera,
+                onTap: () => n.addPicture(PictureSource.camera, l.mAttCamera),
+              ),
+              _AddButton(
+                icon: CupertinoIcons.photo_on_rectangle,
+                label: l.mNewShot,
+                onTap: () => n.addPicture(PictureSource.album, l.mNewShot),
+              ),
+              _AddButton(
+                icon: CupertinoIcons.videocam,
+                label: l.mNewRecording,
+                onTap: () => n.addRecording(l.mNewRecording),
+              ),
+            ],
+          ),
+        if (s.refused case final r?)
+          CcErrorText(switch (r) {
+            FileRefusal.type => l.errorAttachmentBadFile,
+            FileRefusal.pictureSize => l.errorAttachmentTooLarge,
+            FileRefusal.recordingSize => l.errorAttachmentRecordingTooLarge,
+          }),
+        if (s.failed > 0) ...[if (why != null) CcErrorText(why), CcErrorText(l.mNewFilesFailed(s.failed))],
       ],
     );
   }
+}
+
+/// A recording, small: a play mark (its first frame is not read).
+class _RecordingThumb extends StatelessWidget {
+  const _RecordingThumb();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      color: c.fill,
+      alignment: Alignment.center,
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(color: tint(c.terminalBg, .72), shape: BoxShape.circle),
+        child: const Icon(CupertinoIcons.play_fill, size: 13, color: Color(0xFFFFFFFF)),
+      ),
+    );
+  }
+}
+
+/// A picture or recording that was taken along, small.
+class AttachedPreview extends StatelessWidget {
+  const AttachedPreview(this.file, {super.key});
+  final AttachedFile file;
+
+  @override
+  Widget build(BuildContext context) => file.recording ? const _RecordingThumb() : EvidenceImage(file.id);
+}
+
+/// Opens it full screen: the picture to zoom, the recording to play.
+void openAttached(BuildContext context, AttachedFile x) => Navigator.of(context).push(
+  CupertinoPageRoute<void>(
+    builder: (_) =>
+        x.recording ? VideoPage(evidenceId: x.id, title: x.name) : PicturePage(evidenceId: x.id, name: x.name),
+  ),
+);
+
+/// The pictures and recordings a message took along, small; one tap opens it.
+class AttachedFiles extends StatelessWidget {
+  const AttachedFiles(this.items, {super.key});
+  final List<AttachedFile> items;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    alignment: WrapAlignment.end,
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      for (final x in items)
+        GestureDetector(
+          onTap: () => openAttached(context, x),
+          child: Semantics(
+            label: x.name,
+            image: true,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(width: 72, height: 72, child: AttachedPreview(x)),
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
 /// One picture full screen, to pinch and zoom.
@@ -224,10 +364,7 @@ class PicturePage extends StatelessWidget {
         children: [
           CcNavBar(back: l.mAttBack, title: name),
           Expanded(
-            child: InteractiveViewer(
-              maxScale: 5,
-              child: EvidenceImage(evidenceId, fit: BoxFit.contain),
-            ),
+            child: InteractiveViewer(maxScale: 5, child: EvidenceImage(evidenceId, fit: BoxFit.contain)),
           ),
         ],
       ),
@@ -235,7 +372,7 @@ class PicturePage extends StatelessWidget {
   }
 }
 
-/// A round's recording, from [fromMs] (the stretch a check is about) when given.
+/// A recording, from [fromMs] (the stretch a check is about) when given.
 class VideoPage extends ConsumerWidget {
   const VideoPage({super.key, required this.evidenceId, required this.title, this.fromMs, this.toMs});
   final String evidenceId;
@@ -325,7 +462,9 @@ class _PlayerState extends State<_Player> {
     final l = L.of(context);
     final c = context.cc;
     if (_error != null) {
-      return Center(child: Text(l.mAttVideoFailed, style: TextStyle(fontSize: 15, color: c.text2)));
+      return Center(
+        child: Text(l.mAttVideoFailed, style: TextStyle(fontSize: 15, color: c.text2)),
+      );
     }
     if (!_ready) return const Center(child: CupertinoActivityIndicator());
     final v = _v.value;

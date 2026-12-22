@@ -148,6 +148,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
         ? null
         : d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
+    final opening = flow.indexWhere((x) => x is FlowUser && x.opening);
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm);
@@ -233,8 +234,9 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
                               TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
-                              TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
-                              for (final x in flow)
+                              // the triage follows what came in
+                              if (opening < 0) TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
+                              for (final (i, x) in flow.indexed) ...[
                                 switch (x) {
                                   FlowDivider() => _Divider(x.text),
                                   FlowUser() => _UserBubble(x),
@@ -247,6 +249,12 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   ),
                                   FlowQueued() => _QueuedCard(x),
                                 },
+                                if (i == opening)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
+                                  ),
+                              ],
                               if (acc != null)
                                 AcceptanceCheckCard(
                                   check: acc,
@@ -444,8 +452,8 @@ class _Divider extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Container(height: 1, color: c.hair)),
-          Flexible(
-            flex: 8,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .75),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Text(
@@ -525,28 +533,29 @@ class _UserBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Opacity(
-            opacity: dim ? .6 : 1,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 290),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [c.blue, c.btnPriBg],
+          if (x.text.isNotEmpty)
+            Opacity(
+              opacity: dim ? .6 : 1,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 290),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [c.blue, c.btnPriBg],
+                  ),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(18),
+                    topRight: Radius.circular(18),
+                    bottomLeft: Radius.circular(18),
+                    bottomRight: Radius.circular(6),
+                  ),
                 ),
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(6),
-                ),
+                child: Text(x.text, style: const TextStyle(fontSize: 15.5, color: Color(0xFFFFFFFF), height: 1.4)),
               ),
-              child: Text(x.text, style: const TextStyle(fontSize: 15.5, color: Color(0xFFFFFFFF), height: 1.4)),
             ),
-          ),
-          if (x.pictures.isNotEmpty) ...[const SizedBox(height: 6), AttachedPictures(x.pictures)],
+          if (x.files.isNotEmpty) ...[const SizedBox(height: 6), AttachedFiles(x.files)],
           const SizedBox(height: 4),
           if (footer != null) footer! else Text(x.note, style: TextStyle(fontSize: 11.5, color: c.text3)),
         ],

@@ -59,6 +59,7 @@ Map<String, Object?> _round({required String status, Map<String, Object?>? deliv
   'round_no': 1,
   'started_at': _now,
   'cause': 'initial',
+  'repro_env': {'name': '测试环境', 'url': null, 'tier': 'test_gate', 'missing': null},
   'status': status,
   'reason': null,
   'executor': 'bot',
@@ -137,6 +138,8 @@ Map<String, Object?> _detail(
   'mobile_l2_approve': l2OnPhone,
   'source': null,
   'missing_fixer': false,
+  'attachments': <Object>[],
+  'created_by_name': '林某',
   'assignees': <Object>[],
   'restart': null,
   'completion': null,
@@ -791,9 +794,11 @@ class TicketServer implements HttpClientAdapter {
       }
       if (o.method == 'GET' && rest == '/delivery') return _json(200, deliveries[d['id']]!);
       if (o.method == 'POST' && rest == '/attachments') {
-        posts.add((rest, body));
+        // the file itself is the body
+        final bytes = [await for (final x in requestStream!) ...x];
+        posts.add((rest, {'type': o.contentType, 'bytes': bytes, ...o.queryParameters}));
         uploads++;
-        return _json(200, {'id': 'att$uploads', 'name': body['name']});
+        return _json(200, {'id': 'att$uploads', 'name': o.queryParameters['name']});
       }
       if (o.method == 'POST' && rest == '/delivery/retest') {
         posts.add((rest, body));
@@ -1330,11 +1335,7 @@ void main() {
     await tester.tap(find.text(l.mAttCamera));
     await _settle(tester);
     expect(server.posts.last.$1, '/attachments');
-    expect(server.posts.last.$2, {
-      'name': 'IMG_0001.png',
-      'content_type': 'image/png',
-      'data_base64': base64Encode(_png),
-    });
+    expect(server.posts.last.$2, {'type': 'image/png', 'bytes': _png, 'name': 'IMG_0001.png'});
     expect(find.bySemanticsLabel(l.mAttRemove), findsOneWidget);
     await tester.enterText(find.byType(CupertinoTextField).last, '登录后还是白屏，见照片');
     await tester.pump();
