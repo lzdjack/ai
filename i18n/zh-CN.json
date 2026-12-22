@@ -3770,6 +3770,7 @@
   "mk.scope.storage.put": "存它自己的记录",
   "mk.scope.storage.get": "读它自己的记录",
   "mk.scope.storage.query": "查它自己的记录",
+  "mk.scope.usage:read": "读 AI 的 Token 用量",
   "mk.ask.install": "安装「{name}」",
   "mk.ask.install_sub": "只给它勾上的这些，装好后还能再批准",
   "mk.ask.reinstall_sub": "上次卸载前的禁止规则会一起恢复，允许的权限要重新授给角色。",

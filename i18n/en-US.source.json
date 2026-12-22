@@ -3532,6 +3532,7 @@
   "mk.scope.storage.put": "0036e7e29a01",
   "mk.scope.storage.get": "ecf7d4500363",
   "mk.scope.storage.query": "41a57c94f0f9",
+  "mk.scope.usage:read": "515de3d34a4e",
   "mk.ask.install": "c087aaad47e3",
   "mk.ask.install_sub": "188e757d4c96",
   "mk.ask.reinstall_sub": "380dcb361932",
