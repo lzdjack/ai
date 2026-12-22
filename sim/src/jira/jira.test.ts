@@ -33,7 +33,9 @@ const search = async (jql: string) =>
       changelog: { histories: { id: string; items: { toString: string }[] }[] };
     }[];
   };
-const minute = (d: Date) => {
+// JQL 里的时间按账号的时区（上海）写
+const minute = (at: Date) => {
+  const d = new Date(at.getTime() + 8 * 3600_000);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 };
@@ -51,6 +53,14 @@ afterAll(async () => {
 describe('模拟 Jira', () => {
   it('令牌认证、项目列表', async () => {
     expect((await req('GET', '/rest/api/2/myself', undefined, {})).status).toBe(401);
+    const basic = (pair: string) => ({
+      Authorization: `Basic ${Buffer.from(pair).toString('base64')}`,
+    });
+    const me = (pair: string) => req('GET', '/rest/api/2/myself', undefined, basic(pair));
+    expect((await me('bot-jira:jira-pass-0001')).body.name).toBe('bot-jira');
+    expect((await me('bot-jira:wrong')).status).toBe(401);
+    // an account without a password can't sign in with an empty one
+    expect((await me('lin.mou:')).status).toBe(401);
     expect((await req('GET', '/rest/api/2/myself')).body.name).toBe('bot-jira');
     const projects = (await req('GET', '/rest/api/2/project')).body as { key: string }[];
     expect(projects.map((p) => p.key)).toContain('DEMO');
@@ -86,6 +96,16 @@ describe('模拟 Jira', () => {
     expect((await search(`updated >= "${minute(new Date(Date.now() + 120_000))}"`)).total).toBe(0);
     expect(
       (await req('GET', `/rest/api/2/search?jql=${encodeURIComponent('foo ~ bar')}`)).status,
+    ).toBe(400);
+
+    // 内置状态：页面上是译名，JQL 只认原名和编号，变更记录里是原名
+    const doing = await search('project = API AND status = "In Progress"');
+    expect(doing.issues.map((i) => i.key)).toEqual([b.key]);
+    expect(doing.issues[0]!.changelog.histories.at(-1)!.items[0]!.toString).toBe('In Progress');
+    expect((await search('project = API AND status in (3)')).total).toBe(1);
+    expect(
+      (await req('GET', `/rest/api/2/search?jql=${encodeURIComponent('status = "处理中"')}`))
+        .status,
     ).toBe(400);
 
     // 再次交给 AI：新的一条变更历史

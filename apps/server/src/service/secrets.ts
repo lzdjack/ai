@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import {
   SEALED,
   SEALED_HINT,
+  credentialHint,
   isSealed,
   type CredentialEnvelope,
   type Sealed,
@@ -23,14 +24,13 @@ export interface SealedSecret {
   hint: string;
 }
 
-/** Encrypts a credential (any JSON) for storage; the hint is the last 4 characters of its first value. */
+/** Encrypts a credential (any JSON) for storage; see credentialHint for the hint. */
 export function sealSecret(masterKey: Buffer, value: Record<string, unknown>): SealedSecret {
   const dek = crypto.randomBytes(32);
-  const first = String(Object.values(value)[0] ?? '');
   return {
     ciphertext: seal(dek, Buffer.from(JSON.stringify(value))),
     wrappedDek: seal(masterKey, dek),
-    hint: first.length >= 8 ? first.slice(-4) : '',
+    hint: credentialHint(value),
   };
 }
 

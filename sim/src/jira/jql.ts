@@ -2,11 +2,13 @@
 // 支持：AND / OR / NOT / 括号；字段 project、key、status、issuetype、priority、assignee、reporter、
 //   updated、created 的 = != > >= < <= 与 in / not in；status CHANGED TO "<值>" [AFTER "<时间>"]；
 //   末尾 ORDER BY 忽略。
-// 假设：时间按 UTC 解释（真实 Jira 按查询人的时区），格式 yyyy/MM/dd HH:mm、yyyy-MM-dd HH:mm 或 yyyy-MM-dd。
+// 状态由调用方换成编号再比（写原名或编号都行，见 index.ts）。时间按查询人的时区解释（和真实 Jira 一样，
+//   这里的账号都在上海时区），格式 yyyy/MM/dd HH:mm、yyyy-MM-dd HH:mm 或 yyyy-MM-dd。
 
 export interface JqlIssue {
   key: string;
   project: string;
+  /** 状态编号 */
   status: string;
   issuetype: string;
   priority: string;
@@ -14,7 +16,7 @@ export interface JqlIssue {
   reporter: string | null;
   updated: string;
   created: string;
-  /** 状态变更历史：进入哪个状态、什么时候 */
+  /** 状态变更历史：进入哪个状态（编号）、什么时候 */
   statusChanges: { to: string; at: string }[];
 }
 
@@ -22,7 +24,7 @@ type Node =
   | { t: 'and' | 'or'; a: Node; b: Node }
   | { t: 'not'; a: Node }
   | { t: 'cmp'; field: string; op: string; values: string[] }
-  | { t: 'changed'; to: string; after: string | null };
+  | { t: 'changed'; to: string[]; after: string | null };
 
 export class JqlError extends Error {}
 
@@ -42,7 +44,7 @@ function tokenize(src: string): string[] {
 
 const unquote = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s);
 
-export function parseJql(src: string): Node | null {
+export function parseJql(src: string, statusId: (v: string) => string): Node | null {
   const body = src.replace(/\s+order\s+by\s+.*$/i, '').trim();
   if (!body) return null;
   const tk = tokenize(body);
@@ -66,32 +68,38 @@ export function parseJql(src: string): Node | null {
     expect(')');
     return vs;
   };
+  const cmp = (field: string, op: string, vs: string[]): Node => ({
+    t: 'cmp',
+    field,
+    op,
+    values: field === 'status' ? vs.map(statusId) : vs,
+  });
   const clause = (): Node => {
     const field = next().toLowerCase();
     if (peek() === 'CHANGED') {
       next();
       expect('TO');
-      const to = unquote(next());
+      const to = peek() === '(' ? values() : [unquote(next())];
       let after: string | null = null;
       if (peek() === 'AFTER') {
         next();
         after = unquote(next());
       }
       if (field !== 'status') throw new JqlError('CHANGED 只支持 status');
-      return { t: 'changed', to, after };
+      return { t: 'changed', to: to.map(statusId), after };
     }
     if (peek() === 'IN') {
       next();
-      return { t: 'cmp', field, op: 'in', values: values() };
+      return cmp(field, 'in', values());
     }
     if (peek() === 'NOT') {
       next();
       expect('IN');
-      return { t: 'cmp', field, op: 'not in', values: values() };
+      return cmp(field, 'not in', values());
     }
     const op = next();
     if (!['=', '!=', '>', '>=', '<', '<='].includes(op)) throw new JqlError(`不支持的运算 ${op}`);
-    return { t: 'cmp', field, op, values: [unquote(next())] };
+    return cmp(field, op, [unquote(next())]);
   };
   const unary = (): Node => {
     if (peek() === '(') {
@@ -130,7 +138,7 @@ export function parseJql(src: string): Node | null {
 function time(v: string): number {
   const m = /^(\d{4})[/-](\d{2})[/-](\d{2})(?:\s+(\d{2}):(\d{2}))?$/.exec(v.trim());
   if (!m) throw new JqlError(`时间格式不对：${v}`);
-  return Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +(m[4] ?? 0), +(m[5] ?? 0));
+  return Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +(m[4] ?? 0) - 8, +(m[5] ?? 0));
 }
 
 const FIELDS: Record<string, (x: JqlIssue) => string | null> = {
@@ -155,9 +163,7 @@ export function matches(n: Node | null, x: JqlIssue): boolean {
       return !matches(n.a, x);
     case 'changed': {
       const after = n.after ? time(n.after) : -Infinity;
-      return x.statusChanges.some(
-        (c) => c.to.toLowerCase() === n.to.toLowerCase() && Date.parse(c.at) > after,
-      );
+      return x.statusChanges.some((c) => n.to.includes(c.to) && Date.parse(c.at) > after);
     }
     case 'cmp': {
       if (n.field === 'updated' || n.field === 'created') {
