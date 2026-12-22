@@ -175,6 +175,7 @@ class TrunkVM {
     required this.canComplete,
     required this.completed,
     required this.repos,
+    required this.start,
     this.mrBranch,
   });
   final String title;
@@ -187,6 +188,9 @@ class TrunkVM {
 
   /// several repositories go in one after another: who reviews each and where it stands; empty for one
   final List<({String name, String sub, Tagged tag})> repos;
+
+  /// nothing started yet and the caller may begin the merge
+  final ({String label, String note})? start;
   final String? mrBranch;
 }
 
@@ -1208,6 +1212,7 @@ ReleaseVM releaseVM(
       canComplete: canComplete,
       completed: completed,
       repos: repos.length > 1 ? [for (final x in repos) repoRow(x)] : const [],
+      start: d.flow == null && d.can.startTest ? (label: l.relTrunkStartBtn, note: l.relTrunkBeforeFoot) : null,
       mrBranch: mrBranch,
     );
   } else if (waitBanner != null && waitBanner.noRunner && failedStep == null && !cancelled) {

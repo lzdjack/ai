@@ -1346,6 +1346,7 @@ class ReleaseDock extends ConsumerStatefulWidget {
       (vm.side is SideReview && (vm.side as SideReview).canAct && vm.reviewHead != null) ||
       vm.retryKey != null ||
       (vm.side is SideTester && (vm.side as SideTester).start != null) ||
+      vm.trunk?.start != null ||
       vm.mainRequest != null ||
       vm.prod.enabled;
 
@@ -1484,6 +1485,14 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
         onPressed: s.enabled ? () => _run(() => _n.startTest(vm.round)) : null,
       );
       under = s.who;
+    } else if (vm.trunk?.start case final s?) {
+      body = CcPrimaryButton(
+        icon: CupertinoIcons.arrow_merge,
+        label: s.label,
+        busy: _busy,
+        onPressed: () => _run(() => _n.startTest(vm.round)),
+      );
+      under = s.note;
     } else if (vm.mainRequest case final m?) {
       body = CcPrimaryButton(
         icon: CupertinoIcons.arrow_merge,

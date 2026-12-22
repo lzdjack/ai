@@ -14,6 +14,7 @@ import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/acceptance_card.dart';
 import 'package:cloudcraft/pages/attachment_parts.dart' show AttachedFiles;
 import 'package:cloudcraft/pages/new_ticket_page.dart';
+import 'package:cloudcraft/pages/release_page.dart' show ReleaseDock;
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
@@ -804,6 +805,32 @@ void main() {
     expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [('lib', '林某通过', '已合入'), ('app', '审核人：赵某', '等审核')]);
     expect(vm.trunk!.merged, isFalse);
     expect(vm.trunk!.steps.map((s) => s.tone), [StepTone.ok, StepTone.ok, StepTone.you, StepTone.wait]);
+  });
+
+  test('a merge-only delivery that has not started offers the merge to who may begin it, without a release config', () {
+    ReleaseVM vm({required bool can}) {
+      final json = _trunkDelivery(merged: false);
+      return releaseVM(
+        DeliveryView.fromJson({
+          ...json,
+          'flow': null,
+          'nodes': <Object?>[],
+          'merge_requests': <Object?>[],
+          'config': null,
+          'can': {...(json['can']! as Map<String, Object?>), 'start_test': can},
+        }),
+        ticket: TicketDetail.fromJson(
+          _ticketDetail(id: 't2', no: 'M-2', title: 'x', status: 'approved', delivered: false, canComplete: true),
+        ),
+        me: 'u1',
+        l: lookupL(const Locale('zh')),
+      );
+    }
+
+    expect(vm(can: true).trunk!.start?.label, '合回主分支');
+    expect(ReleaseDock(id: 't2', vm: vm(can: true)).has, isTrue);
+    expect(vm(can: false).trunk!.start, isNull);
+    expect(ReleaseDock(id: 't2', vm: vm(can: false)).has, isFalse);
   });
 
   testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (
