@@ -907,6 +907,54 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     ]);
   });
 
+  it('AI 说明写「已通过」：检查没过，结果卡照样是不通过，那句话标成对不上；AI 改了已有的测试文件，结果卡只能是需人判断', async () => {
+    const play = async (title: string, ok: boolean, touched: string[], want: string) => {
+      const { id, no, flow_id } = (
+        await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })
+      ).body as Record<string, string>;
+      const head = sha();
+      await playRound(flow_id!, {
+        fix: {
+          delivery: { root_cause: 'x', summary: '已通过', verification: '全部检查已通过' },
+          claims: [{ text: '复现用例已通过', cites: ['after'] }],
+          changes: [
+            {
+              repo: 'demo-web',
+              base_sha: sha(),
+              head_sha: head,
+              files: touched.length ? ['M src/old.test.ts'] : ['M src/a.ts'],
+              added: 1,
+              deleted: 1,
+            },
+          ],
+          touched_tests: touched,
+        },
+        verify: () => {
+          heads.set(`21:fix/main/${no}`, head);
+          return {
+            verdict: { repro_fails_before: true, repro_passes_after: ok },
+            results: { 'base-repro-demo-web': 1, 'head-repro-demo-web': ok ? 0 : 1 },
+            pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
+          };
+        },
+      });
+      await waitStatus(id!, want);
+      const { rows } = await su.query(
+        `select s.id from ai_sessions s join ai_tasks t on t.id = s.task_id
+          where t.work_item_id = $1 and t.kind = 'code'`,
+        [id],
+      );
+      return (await call('GET', `${ws()}/ai/sessions/${rows[0].id}/task`)).body
+        .result as AiTaskResult;
+    };
+    const failed = await play('说通过了其实没过', false, [], 'in_review');
+    expect(failed.result).toBe('fail');
+    expect(failed.claims).toMatchObject([{ text: '复现用例已通过', unverified: 'conflict' }]);
+    const touched = await play('改了测试', true, ['demo-web/src/old.test.ts'], 'needs_help');
+    expect(touched).toMatchObject({ result: 'needs_human', level: 'L2' });
+    expect(touched.reasons).toContain('protected:touched_existing_tests');
+  });
+
   it('验收检查盲写在先、修复在后，下一轮还用它、不再盲写；修复碰了验收检查的文件，检查运行器交人且判 L2', async () => {
     const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
       title: '导出的表格少了最后一行',
