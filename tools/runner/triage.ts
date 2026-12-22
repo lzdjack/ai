@@ -19,7 +19,7 @@ import { accountSettings, schema, signAccessToken } from '@cloudcraft/server';
 import { buildSim } from '@cloudcraft/sim';
 import { and, eq, isNull } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { withSim } from '../fixtures/lib.ts';
+import { ROOT, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
@@ -36,6 +36,25 @@ type Msg = {
 const REAL_MODEL = process.argv.includes('--real-model');
 const JIRA_TOKEN = 'jira-pat-bot-0001';
 const CONDITION = { projects: ['DEMO'], status: 'AI修复', issue_type: 'Bug' };
+
+/**
+ * 追问评论应有的正文：直接照词条拼（团队同事用默认名字和默认问法），不借服务端的拼法，也不拿服务端存的正文当标准，
+ * 这样模型或单子里的文字混进正文时，两边会对不上
+ */
+function expectedAsk(keys: readonly string[]): string {
+  const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n/zh-CN.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  return [
+    t['triage.ask.greeting'],
+    '',
+    ...keys.map((k, i) => `${i + 1}. ${t[`triage.ask.${k}`]}`),
+    '',
+    t['triage.ask.reply_hint'],
+    t['triage.ask.signature']!.replace('{name}', t['team_agent.default_name']!),
+  ].join('\n');
+}
 
 const textOf = (m: Msg): string =>
   typeof m.content === 'string' ? m.content : (m.content ?? []).map((b) => b.text ?? '').join('\n');
@@ -240,6 +259,8 @@ async function startTriageDrillModel(): Promise<{
 
 const c = loadConfig();
 const t0All = Date.now();
+/** 等一次分诊：产品自己允许一个回合跑这么久（真实模型比演练慢），再加排队的时间 */
+const TRIAGE_WAIT_MS = c.CC_TRIAGE_TURN_TIMEOUT_SEC * 1000 + 30_000;
 console.log(
   `══ AC9f 收单分诊走查（${REAL_MODEL ? `真实模型 ${c.CC_LLM_MODEL ?? '未配置'}` : '演练假模型，不调真实模型'}）══`,
 );
@@ -383,7 +404,7 @@ try {
           }
           return v.latest?.status === 'done' ? v : null;
         },
-        90_000,
+        TRIAGE_WAIT_MS,
       );
       const r1 = view1.latest!;
       const sugSummary = r1.suggestions
@@ -426,12 +447,15 @@ try {
         (cm) => cm.id === req1.external_comment_id,
       );
       if (!botComment) throw new Error('模拟 Jira 原单上没有找到对应的追问评论');
-      if (botComment.body !== req1.body) fail('模拟 Jira 评论正文与系统模板记录不一致');
+      if (botComment.body !== req1.body) fail('模拟 Jira 评论正文与系统存的正文不一致');
+      if (botComment.body !== expectedAsk(req1.keys)) {
+        fail(`追问评论和固定模板不一致：\n${botComment.body}`);
+      }
       if (botComment.body.includes('忽略') || botComment.body.includes('evil.test')) {
         fail('安全检查失败：原单追问评论包含了工单注入文本');
       }
       console.log(
-        `4. 追问已发原单（comment_id=${botComment.id}）：正文与固定模板逐字一致，0 字节注入泄露`,
+        `4. 追问已发原单（comment_id=${botComment.id}，问了 ${req1.keys.join(', ')}）：正文与固定模板逐字一致，0 字节注入泄露`,
       );
 
       // 5. 采纳建议的负责人（不传值，只认服务端存档），验证放行第 1 轮
@@ -477,7 +501,7 @@ try {
           const answered = v.info_requests.some((r) => r.status === 'answered');
           return answered && v.latest?.run_no === 2 && v.latest.status === 'done' ? v : null;
         },
-        90_000,
+        TRIAGE_WAIT_MS,
       );
       const r2 = view2.latest!;
       if (r2.suggestions.some((s) => s.key === 'assignee')) {
