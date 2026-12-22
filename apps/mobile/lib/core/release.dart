@@ -174,6 +174,7 @@ class TrunkVM {
     required this.merged,
     required this.canComplete,
     required this.completed,
+    required this.repos,
     this.mrBranch,
   });
   final String title;
@@ -183,6 +184,9 @@ class TrunkVM {
   final bool merged;
   final bool canComplete;
   final bool completed;
+
+  /// several repositories go in one after another: who reviews each and where it stands; empty for one
+  final List<({String name, String sub, Tagged tag})> repos;
   final String? mrBranch;
 }
 
@@ -505,7 +509,9 @@ ReleaseVM releaseVM(
       .firstOrNull;
 
   // —— stepper ——
-  final reviewers = test ? cfg?.testReviewers : cfg?.mainReviewers;
+  // the MR's own repository decides (06 §7.1); before anything started, the main repository's
+  final reviewers =
+      node(test ? 'test_mr_review' : 'main_mr_review')?.approvers ?? (test ? cfg?.testReviewers : cfg?.mainReviewers);
   final steps = <StepVM>[];
   for (final (i, g) in groups.indexed) {
     final ns = nodesOf(g);
@@ -1022,10 +1028,19 @@ ReleaseVM releaseVM(
   var effectivePill = pill;
   var effectiveTitle = title;
   if (trunkOnly) {
-    final trial = node('main_mr_trial');
-    final open = node('main_mr_open');
-    final rev = node('main_mr_review');
-    final merge = node('main_mr_merge');
+    // several repositories go in one after another: the steps are those of the one it stands at
+    final repos = {for (final n in d.nodes) ?n.repo}.toList();
+    bool over(DeliveryNodeView n) =>
+        n.status == DeliveryNodeViewStatus.done || n.status == DeliveryNodeViewStatus.skipped;
+    final at = d.nodes.where((n) => n.repo != null && !over(n)).firstOrNull?.repo ?? repos.lastOrNull;
+    DeliveryNodeView? nodeAt(String k) => byStep(k).where((n) => n.repo == null || n.repo == at).firstOrNull;
+    MergeRequestView? mrAt(String repo) =>
+        d.mergeRequests.where((m) => m.direction == MergeRequestViewDirection.toMain && m.repo == repo).lastOrNull;
+    final mainMr = at == null ? toMainMr : mrAt(at);
+    final trial = nodeAt('main_mr_trial');
+    final open = nodeAt('main_mr_open');
+    final rev = nodeAt('main_mr_review');
+    final merge = nodeAt('main_mr_merge');
 
     StepTone toneOf(DeliveryNodeView? n) {
       if (n == null) return StepTone.wait;
@@ -1053,8 +1068,8 @@ ReleaseVM releaseVM(
       return null;
     }
 
-    final mrBranch = toMainMr != null
-        ? '${toMainMr.sourceBranch} → ${toMainMr.targetBranch}'
+    final mrBranch = mainMr != null
+        ? '${mainMr.sourceBranch} → ${mainMr.targetBranch}'
         : (fix != null && fix.branch.isNotEmpty ? '${fix.branch} → $mainBranch' : null);
     final trunkSteps = <TrunkStepVM>[];
 
@@ -1093,11 +1108,11 @@ ReleaseVM releaseVM(
       final rTone = toneOf(rev);
       final rSub = rTone == StepTone.ok
           ? [
-              l.relTrunkStepReviewOk(plain(toMainMr?.reviewerId).ifEmpty(l.relSomeone)),
+              l.relTrunkStepReviewOk(plain(mainMr?.reviewerId).ifEmpty(l.relSomeone)),
               hm(rev?.finishedAt),
             ].where((x) => x.isNotEmpty).join(' · ')
           : rTone == StepTone.you
-          ? l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(cfg?.mainReviewers, people, l))
+          ? l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(reviewers, people, l))
           : rTone == StepTone.err
           ? _errLine(rev?.error)
           : l.relTrunkStepReviewIdle;
@@ -1109,7 +1124,7 @@ ReleaseVM releaseVM(
       final mTone = toneOf(merge);
       final mSub = mTone == StepTone.ok
           ? [
-              l.relTrunkStepMergeOk(sha7(toMainMr?.mergeSha ?? fix?.headSha)),
+              l.relTrunkStepMergeOk(sha7(mainMr?.mergeSha ?? fix?.headSha)),
               hm(merge?.finishedAt),
             ].where((x) => x.isNotEmpty).join(' · ')
           : mTone == StepTone.err
@@ -1126,8 +1141,8 @@ ReleaseVM releaseVM(
 
     // 和 PC 同一组事实（release-map.ts 单主干 mainMerged）：服务端的 delivered 已含单主干合回主分支（06 §17.1 第 4 条）
     final merged =
-        toMainMr?.state == MergeRequestViewState.merged ||
-        merge?.status == DeliveryNodeViewStatus.done ||
+        (repos.length < 2 &&
+            (mainMr?.state == MergeRequestViewState.merged || merge?.status == DeliveryNodeViewStatus.done)) ||
         d.prodGates.mainMerged ||
         d.flow?.status == 'done' ||
         (ticket.completion?.delivered ?? false);
@@ -1152,6 +1167,38 @@ ReleaseVM releaseVM(
       effectivePill = Tagged(TagTone.teal, l.relTrunkPillRunning);
     }
 
+    ({String name, String sub, Tagged tag}) repoRow(String repo) {
+      final ns = d.nodes.where((n) => n.repo == repo);
+      final m = mrAt(repo);
+      final review = ns.where((n) => deliveryStepKey(n.key) == 'main_mr_review').firstOrNull;
+      final rejected = m?.state == MergeRequestViewState.rejected;
+      final Tagged tag;
+      if (ns.every(over)) {
+        tag = Tagged(TagTone.green, l.relTrunkPillMerged);
+      } else if (ns.any((n) => n.status == DeliveryNodeViewStatus.failed)) {
+        tag = Tagged(TagTone.red, l.bundleTagFailed);
+      } else if (rejected) {
+        tag = Tagged(TagTone.red, l.relPillRejected);
+      } else if (ns.any((n) => n.status == DeliveryNodeViewStatus.cancelled)) {
+        tag = Tagged(TagTone.gray, l.bundleTagCancelled);
+      } else if (review?.status == DeliveryNodeViewStatus.waitingHuman) {
+        tag = Tagged(TagTone.orange, d.can.reviewMr ? l.relReviewYou : l.relReviewWait);
+      } else if (ns.any((n) => n.status == DeliveryNodeViewStatus.running || over(n))) {
+        tag = Tagged(TagTone.blue, l.bundleTagRunning);
+      } else {
+        tag = Tagged(TagTone.gray, l.bundleTagPending);
+      }
+      return (
+        name: repo.split('/').last,
+        sub: m?.reviewerId == null
+            ? l.relTrunkRepoReviewers(policyText(review?.approvers, people, l))
+            : rejected
+            ? l.relSubMrRejected(plain(m!.reviewerId))
+            : l.relTrunkStepReviewOk(plain(m!.reviewerId)),
+        tag: tag,
+      );
+    }
+
     trunk = TrunkVM(
       title: effectiveTitle,
       subtitle: l.relTrunkSubtitle,
@@ -1160,6 +1207,7 @@ ReleaseVM releaseVM(
       merged: merged,
       canComplete: canComplete,
       completed: completed,
+      repos: repos.length > 1 ? [for (final x in repos) repoRow(x)] : const [],
       mrBranch: mrBranch,
     );
   } else if (waitBanner != null && waitBanner.noRunner && failedStep == null && !cancelled) {

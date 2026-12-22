@@ -5,7 +5,9 @@
 import 'dart:convert';
 
 import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/api/export.dart' show DeliveryView, TicketDetail;
 import 'package:cloudcraft/core/attachments.dart';
+import 'package:cloudcraft/core/release.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
@@ -747,6 +749,61 @@ void main() {
     // the conversation opens with what it was made with
     expect(find.byType(AttachedFiles), findsOneWidget);
     expect(find.textContaining(l.wbFlowCreatedIn('测试环境')), findsOneWidget);
+  });
+
+  test('a merge-only delivery of two repositories lists each one with its own reviewers', () {
+    final json = _trunkDelivery(merged: false);
+    List<Object?> of(String key, String repo, void Function(Map<String, Object?> x) change) => [
+      for (final x in json[key]! as List<Object?>)
+        () {
+          final m = {...x! as Map<String, Object?>, 'repo': repo};
+          if (key == 'nodes') m['key'] = '${m['key']}@$repo';
+          change(m);
+          return m;
+        }(),
+    ];
+    final view = DeliveryView.fromJson({
+      ...json,
+      // the config of a project that releases nothing: no release connector
+      'config': {...(json['config']! as Map<String, Object?>), 'provider_connector_id': null},
+      'nodes': [
+        ...of('nodes', 'org/lib', (x) {
+          x['status'] = 'done';
+          if (x['step'] == 'review') {
+            x['approvers'] = {
+              'type': 'users',
+              'users': ['u1'],
+            };
+          }
+        }),
+        ...of('nodes', 'org/app', (x) {
+          if (x['step'] == 'review') {
+            x['status'] = 'waiting_human';
+            x['approvers'] = {
+              'type': 'users',
+              'users': ['u2'],
+            };
+          }
+          if (x['step'] == 'merge') x['status'] = 'pending';
+        }),
+      ],
+      'merge_requests': [
+        ...of('merge_requests', 'org/lib', (x) => x['state'] = 'merged'),
+        ...of('merge_requests', 'org/app', (x) => x['reviewer_id'] = null),
+      ],
+      'people': {'u1': '林某', 'u2': '赵某'},
+    });
+    final vm = releaseVM(
+      view,
+      ticket: TicketDetail.fromJson(
+        _ticketDetail(id: 't2', no: 'M-2', title: 'x', status: 'approved', delivered: false, canComplete: true),
+      ),
+      me: 'u1',
+      l: lookupL(const Locale('zh')),
+    );
+    expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [('lib', '林某通过', '已合入'), ('app', '审核人：赵某', '等审核')]);
+    expect(vm.trunk!.merged, isFalse);
+    expect(vm.trunk!.steps.map((s) => s.tone), [StepTone.ok, StepTone.ok, StepTone.you, StepTone.wait]);
   });
 
   testWidgets('single-trunk release shows wait banner, hides external_iid, and allows explicit complete', (
