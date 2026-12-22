@@ -28,7 +28,7 @@ export function ensureDataDirs(dir: string): void {
     fs.mkdirSync(path.join(dir, sub), { recursive: true });
 }
 
-/** 模型接入配置块（06 §11.1）。值由用户自己填，Claude 不经手 */
+/** 模型接入配置块（06 §5.4）。值由用户自己填，Claude 不经手 */
 export const LLM_BLOCK = [
   '# 模型接入，由你自己填写，Claude 不经手。填好后跑 pnpm llm:check 自检',
   '# 协议：openai-completions | openai-responses | anthropic-messages（留空时 llm:check 会探测）',

@@ -1,4 +1,4 @@
-// Model egress proxy (docs/06 §1.2, §5.3, §11.1).
+// Model egress proxy (docs/06 §1.2, §5.4).
 // - Only accepts requests carrying a registered round token; the real API key is injected here.
 // - Pins the upstream base URL, the completion endpoint of the configured protocol, and the model:
 //   the server's own upstream, or the one a workspace's sealed gateway named for this round.

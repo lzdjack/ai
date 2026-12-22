@@ -1,4 +1,4 @@
-// The Bot's own browser while it fixes (docs/06 §5.2, §11.2): the deployed test environment as it is
+// The Bot's own browser while it fixes (docs/06 §5.2): the deployed test environment as it is
 // (nothing swapped in), in the same container with no network. The model sees an aria snapshot with
 // stable refs and acts by ref; it never gets a credential, and every call goes through the host tool
 // server first. A sign-in form is passed with login(): the host fills in an environment account the

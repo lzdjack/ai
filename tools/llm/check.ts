@@ -1,4 +1,4 @@
-// pnpm llm:check：模型接入自检（docs/06 §11.1）。读 ~/.cloudcraft-dev/.env 的 CC_LLM_*，
+// pnpm llm:check：模型接入自检（docs/06 §5.4）。读 ~/.cloudcraft-dev/.env 的 CC_LLM_*，
 // 发一条极短的请求，确认地址、协议、模型、密钥能用。输出里不出现密钥。
 //   - 没填 CC_LLM_MODEL：列出服务端可用的模型
 //   - 没填 CC_LLM_API：三种协议依次试，告诉你哪种能通
