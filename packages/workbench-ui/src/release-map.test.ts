@@ -391,3 +391,81 @@ it('合并请求展示源分支→目标分支与动态连接器名，绝不露�
   });
   expect(vm.trunk?.rail.merged).toBe(true);
 });
+
+it('只合回主分支、改了两个仓：逐仓显示各自的审核人和进度，四步跟着正在合的那个仓', () => {
+  const units: [string, string, string[]][] = [
+    ['org/lib', 'u1', ['done', 'done', 'done', 'done']],
+    ['org/app', 'u2', ['done', 'done', 'waiting_human', 'pending']],
+  ];
+  const nodes = units.flatMap(([repo, reviewer, status]) =>
+    ['trial', 'open', 'review', 'merge'].map((step, i) => ({
+      key: `main_mr_${step}@${repo}`,
+      node_kind: 'cr_merge',
+      step,
+      stage: 'main',
+      template_key: 'main_merge',
+      title: null,
+      status: status[i],
+      attempt_no: 1,
+      started_at: null,
+      finished_at: null,
+      error: null,
+      repo,
+      conflict: null,
+      approvers: step === 'review' ? { type: 'users', users: [reviewer] } : null,
+      description: null,
+      wait_reason: null,
+    })),
+  );
+  const mr = (repo: string, state: string, reviewer: string | null) => ({
+    id: repo,
+    direction: 'to_main',
+    repo,
+    external_iid: null,
+    web_url: `http://git.test/${repo}`,
+    source_branch: 'fix/m-1',
+    target_branch: 'main',
+    head_sha: 'abcdef1234567890',
+    merge_sha: null,
+    state,
+    reviewer_id: reviewer,
+    merged_by: null,
+    comment: null,
+    created_at: '2026-12-20T09:00:00Z',
+  });
+  const vm = releaseVM(
+    baseView({
+      flow: { id: 'f1', round_no: 1, status: 'running' },
+      nodes,
+      merge_requests: [mr('org/lib', 'merged', 'u1'), mr('org/app', 'open', null)],
+      people: { u1: '林某', u2: '赵某' },
+    }),
+    {
+      ticket: baseTicket(),
+      me: 'u1',
+      accounts: [],
+      connectors: [{ id: 'c1', name: '内网代码库' }],
+      members: [],
+      tester: null,
+      t,
+    },
+  );
+  expect(vm.trunk?.repos).toEqual([
+    {
+      name: 'lib',
+      sub: 'rel.trunk.step_review_ok:who=林某',
+      tag: { tone: 'green', text: 'rel.trunk.pill_merged' },
+      url: 'http://git.test/org/lib',
+    },
+    {
+      name: 'app',
+      sub: 'rel.trunk.repo_reviewers:who=赵某',
+      tag: { tone: 'orange', text: 'rel.review.wait' },
+      url: 'http://git.test/org/app',
+    },
+  ]);
+  // one repository in is not the end
+  expect(vm.trunk?.rail.merged).toBe(false);
+  expect(vm.trunk?.steps.map((s) => s.tone)).toEqual(['ok', 'ok', 'you', 'wait']);
+  expect(vm.trunk?.steps[2]?.sub).toBe('rel.sub.waiting_review_branch:who=赵某');
+});

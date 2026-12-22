@@ -1,7 +1,8 @@
-// 设置 → 项目 → 发布配置 (P6d; design PC-设置-项目-发布配置, docs/06 §2.4 release_configs, §7.1): per
-// modifiable repository, which release connector, where on that platform (the fields the release plugin
-// declares in its targetSchema, defaults folded away), which branch goes to which provider environment,
-// and who does each delivery step. A new release platform can be connected from here (the wizard's
+// 设置 → 项目 → 发布配置 (P6d; design PC-设置-项目-发布配置, docs/06 §2.4, §7.1): per modifiable
+// repository, who does each delivery step and — when the project's workflow releases — which release
+// connector, where on that platform (the fields the release plugin declares in its targetSchema,
+// defaults folded away) and which branch goes to which provider environment. Only what the workflow
+// goes through is shown: one that only merges to main asks for the reviewers alone. A new release platform can be connected from here (the wizard's
 // connector drawer, release category).
 import { KERNEL_COMMAND } from '@cloudcraft/core-protocol';
 import type {
@@ -19,6 +20,7 @@ import type {
   ProjectNoOwnerPolicyView,
   ProjectSkillList,
   ReleaseConfigRequest,
+  ReleasePolicyField,
   ReleaseSettingsView,
   RemoteBranch,
   SaveEvidenceRetentionRequest,
@@ -92,18 +94,16 @@ export interface SettingsCalls extends OnboardingCalls {
 }
 
 type Item = ReleaseSettingsView['items'][number];
-type PolicyField =
-  'test_reviewers' | 'test_deployers' | 'retest_policy' | 'main_reviewers' | 'prod_deployers';
 /** the order of the design's 2-column grid: left column the test side, right column main / prod */
-const WHO: PolicyField[] = [
+const WHO: ReleasePolicyField[] = [
   'test_reviewers',
   'test_deployers',
   'retest_policy',
   'main_reviewers',
   'prod_deployers',
 ];
-/** the column defaults of release_configs (06 §2.4) */
-export const POLICY_DEFAULTS: Record<PolicyField, ActorPolicyView> = {
+/** what a repository starts with when the workspace sets nothing (06 §2.4) */
+export const POLICY_DEFAULTS: Record<ReleasePolicyField, ActorPolicyView> = {
   test_reviewers: { type: 'assignee' },
   main_reviewers: { type: 'assignee' },
   test_deployers: { type: 'assignee' },
@@ -130,7 +130,7 @@ export function policyLabel(
   t: ReturnType<typeof useT>,
   p: ActorPolicyView,
   names: Record<string, string>,
-  field?: PolicyField,
+  field?: ReleasePolicyField,
 ) {
   const s =
     p.type === 'users'
@@ -151,7 +151,7 @@ interface Form {
   target: Record<string, string>;
   envMap: Record<string, string>;
   testBranch: string;
-  who: Record<PolicyField, ActorPolicyView>;
+  who: Record<ReleasePolicyField, ActorPolicyView>;
   /** command release (06 §12.5): each environment's deploy command, the timeout, the build */
   deploy: Record<string, string>;
   timeout: number;
@@ -160,14 +160,11 @@ interface Form {
 
 /** 命令发布 before its connector exists: made when saving */
 const NEW_COMMAND = '+command';
+/** 不发布，只合代码: the repository keeps no release settings */
+const NO_RELEASE = 'none';
 const TIMEOUTS = [10, 30, 60, 120];
 
-function formOf(
-  item: Item,
-  envs: EnvironmentRow[],
-  connectors: ConnectorRow[],
-  defaults: ReleaseSettingsView['defaults'],
-): Form {
+function formOf(item: Item, envs: EnvironmentRow[], connectors: ConnectorRow[]): Form {
   const c = item.config;
   const ref = (c?.target_ref ?? {}) as Record<string, unknown>;
   const map = (ref.env_map ?? {}) as Record<string, string>;
@@ -180,7 +177,12 @@ function formOf(
     build: item.build_command ?? '',
     connector:
       c?.provider_connector_id ??
-      (connectors.length === 1 && connectors[0]!.status === 'enabled' ? connectors[0]!.id : ''),
+      // one other repositories build on is released with them
+      (!item.release_missing
+        ? NO_RELEASE
+        : connectors.length === 1 && connectors[0]!.status === 'enabled'
+          ? connectors[0]!.id
+          : ''),
     target: Object.fromEntries(
       Object.entries(ref)
         .filter(
@@ -196,13 +198,7 @@ function formOf(
       envs.filter(sends).map((e) => [e.env_code, map[e.env_code] ?? e.env_code.toUpperCase()]),
     ),
     testBranch: item.test_branch ?? '',
-    who: {
-      test_reviewers: c?.test_reviewers ?? defaults.test_reviewers,
-      test_deployers: c?.test_deployers ?? defaults.test_deployers,
-      retest_policy: c?.retest_policy ?? defaults.retest_policy,
-      main_reviewers: c?.main_reviewers ?? defaults.main_reviewers,
-      prod_deployers: c?.prod_deployers ?? defaults.prod_deployers,
-    },
+    who: item.policies,
   };
 }
 
@@ -226,7 +222,7 @@ export function ReleaseConfigDrawer(p: {
   const { settings, environments: envs } = p;
   const [repoId, setRepoId] = useState(
     p.initialRepo ??
-      settings.items.find((x) => !x.config)?.repo_id ??
+      settings.items.find((x) => x.release_missing)?.repo_id ??
       settings.items[0]?.repo_id ??
       '',
   );
@@ -237,7 +233,7 @@ export function ReleaseConfigDrawer(p: {
     [p.connectors],
   );
   const [form, setForm] = useState<Form | null>(() =>
-    item ? formOf(item, envs, relConnectors, settings.defaults) : null,
+    item ? formOf(item, envs, relConnectors) : null,
   );
   const [branches, setBranches] = useState<RemoteBranch[] | null>(null);
   const [more, setMore] = useState(false);
@@ -255,7 +251,7 @@ export function ReleaseConfigDrawer(p: {
   // another repository: its own form and branches
   useEffect(() => {
     const it = settings.items.find((x) => x.repo_id === repoId);
-    setForm(it ? formOf(it, envs, relConnectors, settings.defaults) : null);
+    setForm(it ? formOf(it, envs, relConnectors) : null);
     setError(null);
     setBadFields([]);
     setBranches(null);
@@ -294,27 +290,62 @@ export function ReleaseConfigDrawer(p: {
     const v = t(k);
     return v === k ? (f.title ?? key) : v;
   };
-  const testEnv = envs.find((e) => e.env_tier === 'test_gate');
+  // what the workflow goes through decides what is asked for (06 §7.1)
+  const { stages } = settings;
+  const releases = stages.test || stages.production;
+  const noRelease = !releases || form?.connector === NO_RELEASE;
+  const envRows = envs.filter((e) =>
+    e.env_tier === 'test_gate' ? stages.test : e.env_tier !== 'production' || stages.production,
+  );
+  const who = WHO.filter((f) =>
+    f === 'main_reviewers'
+      ? true
+      : f === 'test_reviewers'
+        ? stages.test
+        : !noRelease && (f === 'prod_deployers' ? stages.production : stages.test),
+  );
+  const whoSub = !releases
+    ? 'merge'
+    : noRelease
+      ? stages.test
+        ? 'merge_test'
+        : 'merge'
+      : !stages.test
+        ? 'prod'
+        : stages.production
+          ? 'all'
+          : 'test';
+  const lockedShown = who.filter((f) => settings.locked.includes(f)).length;
+  const testEnv = envRows.find((e) => e.env_tier === 'test_gate');
   const readOnly = !settings.can_manage;
-  const ready =
-    !!form && !!conn && conn.status === 'enabled' && (!testEnv || !!form.testBranch.trim());
+  const needBranch = !noRelease && !!conn && !!testEnv && !form?.testBranch.trim();
+  const ready = !!form && (noRelease || (!!conn && conn.status === 'enabled' && !needBranch));
 
   const set = (patch: Partial<Form>) => {
     setForm((f) => (f ? { ...f, ...patch } : f));
     setError(null);
   };
   const save = async () => {
-    if (!form || !item || !conn) return;
+    if (!form || !item || !ready) return;
     setBusy(true);
     setError(null);
     setBadFields([]);
     try {
+      if (noRelease) {
+        await p.calls.saveReleaseConfig(p.projectId, {
+          repo_id: item.repo_id,
+          // a workflow that never releases leaves the release settings as they are
+          ...(releases ? { provider_connector_id: null } : {}),
+          ...form.who,
+        } as ReleaseConfigRequest);
+        return p.onSaved();
+      }
       const target = Object.fromEntries(
         Object.entries(form.target)
           .map(([k, v]) => [k, v.trim()] as const)
           .filter(([k, v]) => v !== '' && fields.some(([n]) => n === k)),
       );
-      let connectorId = conn.id;
+      let connectorId = conn!.id;
       if (connectorId === NEW_COMMAND) {
         const made = await p.calls.createConnector({
           plugin_id: KERNEL_COMMAND,
@@ -401,7 +432,7 @@ export function ReleaseConfigDrawer(p: {
       </label>
     </div>
   );
-  const whoOptions = (field: PolicyField, cur: ActorPolicyView) => {
+  const whoOptions = (field: ReleasePolicyField, cur: ActorPolicyView) => {
     const base: ActorPolicyView[] = [
       { type: 'assignee' },
       { type: 'reporter' },
@@ -437,11 +468,13 @@ export function ReleaseConfigDrawer(p: {
               <span className="ell">
                 {readOnly
                   ? t('rc.view_only')
-                  : conn && testEnv && !form?.testBranch.trim()
+                  : needBranch
                     ? t('rc.need_branch')
-                    : isCmd
-                      ? t('rc.cmd.foot')
-                      : t('rc.foot')}
+                    : noRelease
+                      ? t('rc.foot.merge')
+                      : isCmd
+                        ? t('rc.cmd.foot')
+                        : t('rc.foot')}
               </span>
             </span>
             <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
@@ -477,7 +510,7 @@ export function ReleaseConfigDrawer(p: {
             </select>
             <ChevronDownIcon />
           </label>
-          {item && !item.config ? (
+          {item?.release_missing ? (
             <span className="cc-tag cc-tag-o" style={{ height: 22 }}>
               {t('rc.repo.todo')}
             </span>
@@ -486,283 +519,297 @@ export function ReleaseConfigDrawer(p: {
 
         {form && item ? (
           <>
-            <div className="ob-tsec">
-              <div className="ob-tsec-h">
-                <span>{isCmd ? t('rc.cmd.how') : t('rc.where')}</span>
-                <em className="set-em">{isCmd ? t('rc.cmd.how.sub') : t('rc.where.sub')}</em>
-              </div>
-              {relPlugins.length || isCmd ? (
-                <div className="row g10">
-                  <div className="row g8 grow" style={{ minWidth: 0 }}>
-                    <span className="f12 t2 w6 set-flab">
-                      {isCmd ? t('rc.cmd.way') : t('rc.connector')}
-                    </span>
-                    {select(
-                      form.connector,
-                      (v) => {
-                        if (v === '+') return setAdding(true);
-                        set({ connector: v, target: {} });
-                        setBadFields([]);
-                      },
-                      [
-                        ...(form.connector ? [] : [{ value: '', label: t('rc.connector.pick') }]),
-                        // the core's own command release first, made on saving when there is none
-                        cmdConn
-                          ? { value: cmdConn.id, label: t('rc.cmd.opt') }
-                          : { value: NEW_COMMAND, label: t('rc.cmd.opt') },
-                        ...relConnectors
-                          .filter((c) => c.plugin_id !== KERNEL_COMMAND)
-                          .map((c) => ({
-                            value: c.id,
-                            label: t('rc.connector.opt', { name: c.name }),
-                          })),
-                        { value: '+', label: t('rc.connector.add') },
-                      ],
-                    )}
-                  </div>
-                  <div className="row g6 f12 set-cstate">
-                    {isCmd ? (
-                      trial ? (
-                        <span
-                          className="row g6"
-                          style={{
-                            color: trial.state === 'failed' ? 'var(--ink-red)' : 'var(--ink-green)',
-                          }}
-                        >
-                          <span
-                            className="set-dot"
-                            style={{
-                              background: trial.state === 'failed' ? 'var(--red)' : 'var(--green)',
-                            }}
-                          />
-                          {t(`rc.cmd.trial.${trial.state}`, {
-                            at: trial.at.toTimeString().slice(0, 5),
-                          })}
-                        </span>
-                      ) : null
-                    ) : conn ? (
-                      conn.status === 'enabled' ? (
-                        <span className="row g6" style={{ color: 'var(--ink-green)' }}>
-                          <span className="set-dot" style={{ background: 'var(--green)' }} />
-                          {isCmd ? t('rc.cmd.ok') : t('rc.connector.ok')}
-                        </span>
-                      ) : (
-                        <span className="row g6" style={{ color: 'var(--ink-orange)' }}>
-                          <span className="set-dot" style={{ background: 'var(--orange)' }} />
-                          {t('rc.connector.off')}
-                        </span>
-                      )
-                    ) : null}
-                  </div>
+            {releases ? (
+              <div className="ob-tsec">
+                <div className="ob-tsec-h">
+                  <span>{isCmd ? t('rc.cmd.how') : t('rc.where')}</span>
+                  <em className="set-em">{isCmd ? t('rc.cmd.how.sub') : t('rc.where.sub')}</em>
                 </div>
-              ) : (
-                <div className="f12 t3">{t('rc.connector.none')}</div>
-              )}
-              {isCmd ? (
-                <>
-                  <div className="row g8" style={{ minWidth: 0 }}>
-                    <span className="f12 t2 w6 set-flab">{t('rc.cmd.build')}</span>
-                    <label className="ob-dinp is-md" style={{ flex: 1 }}>
-                      <input
-                        className="mono"
-                        value={form.build}
-                        placeholder={t('rc.cmd.build.ph')}
-                        disabled={readOnly}
-                        onChange={(e) => set({ build: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <div className="set-grid2">
-                    <div className="row g8" style={{ minWidth: 0 }}>
-                      <span className="f12 t2 w6 set-flab">{t('rc.cmd.runner')}</span>
-                      {select('project', () => undefined, [
-                        { value: 'project', label: t('rc.cmd.runner.project') },
-                      ])}
-                    </div>
-                    <div className="row g8" style={{ minWidth: 0 }}>
-                      <span className="f12 t2 w6 set-flab">{t('rc.cmd.timeout')}</span>
+                {relPlugins.length || isCmd ? (
+                  <div className="row g10">
+                    <div className="row g8 grow" style={{ minWidth: 0 }}>
+                      <span className="f12 t2 w6 set-flab">
+                        {isCmd ? t('rc.cmd.way') : t('rc.connector')}
+                      </span>
                       {select(
-                        String(form.timeout),
-                        (v) => set({ timeout: Number(v) }),
-                        [...new Set([...TIMEOUTS, form.timeout])].map((m) => ({
-                          value: String(m),
-                          label:
-                            m === 30
-                              ? t('rc.cmd.minutes.default', { n: m })
-                              : t('rc.cmd.minutes', { n: m }),
-                        })),
+                        form.connector,
+                        (v) => {
+                          if (v === '+') return setAdding(true);
+                          set({ connector: v, target: {} });
+                          setBadFields([]);
+                        },
+                        [
+                          ...(form.connector ? [] : [{ value: '', label: t('rc.connector.pick') }]),
+                          // the core's own command release first, made on saving when there is none
+                          cmdConn
+                            ? { value: cmdConn.id, label: t('rc.cmd.opt') }
+                            : { value: NEW_COMMAND, label: t('rc.cmd.opt') },
+                          ...relConnectors
+                            .filter((c) => c.plugin_id !== KERNEL_COMMAND)
+                            .map((c) => ({
+                              value: c.id,
+                              label: t('rc.connector.opt', { name: c.name }),
+                            })),
+                          { value: NO_RELEASE, label: t('rc.connector.no_release') },
+                          { value: '+', label: t('rc.connector.add') },
+                        ],
                       )}
                     </div>
+                    <div className="row g6 f12 set-cstate">
+                      {isCmd ? (
+                        trial ? (
+                          <span
+                            className="row g6"
+                            style={{
+                              color:
+                                trial.state === 'failed' ? 'var(--ink-red)' : 'var(--ink-green)',
+                            }}
+                          >
+                            <span
+                              className="set-dot"
+                              style={{
+                                background:
+                                  trial.state === 'failed' ? 'var(--red)' : 'var(--green)',
+                              }}
+                            />
+                            {t(`rc.cmd.trial.${trial.state}`, {
+                              at: trial.at.toTimeString().slice(0, 5),
+                            })}
+                          </span>
+                        ) : null
+                      ) : conn ? (
+                        conn.status === 'enabled' ? (
+                          <span className="row g6" style={{ color: 'var(--ink-green)' }}>
+                            <span className="set-dot" style={{ background: 'var(--green)' }} />
+                            {isCmd ? t('rc.cmd.ok') : t('rc.connector.ok')}
+                          </span>
+                        ) : (
+                          <span className="row g6" style={{ color: 'var(--ink-orange)' }}>
+                            <span className="set-dot" style={{ background: 'var(--orange)' }} />
+                            {t('rc.connector.off')}
+                          </span>
+                        )
+                      ) : null}
+                    </div>
                   </div>
+                ) : (
+                  <div className="f12 t3">{t('rc.connector.none')}</div>
+                )}
+                {noRelease ? <div className="f12 t3">{t('rc.no_release_note')}</div> : null}
+                {isCmd ? (
+                  <>
+                    <div className="row g8" style={{ minWidth: 0 }}>
+                      <span className="f12 t2 w6 set-flab">{t('rc.cmd.build')}</span>
+                      <label className="ob-dinp is-md" style={{ flex: 1 }}>
+                        <input
+                          className="mono"
+                          value={form.build}
+                          placeholder={t('rc.cmd.build.ph')}
+                          disabled={readOnly}
+                          onChange={(e) => set({ build: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <div className="set-grid2">
+                      <div className="row g8" style={{ minWidth: 0 }}>
+                        <span className="f12 t2 w6 set-flab">{t('rc.cmd.runner')}</span>
+                        {select('project', () => undefined, [
+                          { value: 'project', label: t('rc.cmd.runner.project') },
+                        ])}
+                      </div>
+                      <div className="row g8" style={{ minWidth: 0 }}>
+                        <span className="f12 t2 w6 set-flab">{t('rc.cmd.timeout')}</span>
+                        {select(
+                          String(form.timeout),
+                          (v) => set({ timeout: Number(v) }),
+                          [...new Set([...TIMEOUTS, form.timeout])].map((m) => ({
+                            value: String(m),
+                            label:
+                              m === 30
+                                ? t('rc.cmd.minutes.default', { n: m })
+                                : t('rc.cmd.minutes', { n: m }),
+                          })),
+                        )}
+                      </div>
+                    </div>
+                    <div className="row g6 f12 t3">
+                      <span className="mono" style={{ flex: 'none' }}>
+                        {'>_'}
+                      </span>
+                      <span className="grow ell">{t('rc.cmd.note')}</span>
+                      {readOnly ? null : (
+                        <button
+                          type="button"
+                          className="ob-lnk"
+                          disabled={trial?.state === 'running'}
+                          onClick={async () => {
+                            setTrial({ state: 'running', at: new Date() });
+                            try {
+                              const f = await waitFlow(
+                                p.calls,
+                                (await p.calls.trialBuild(p.projectId)).flow_id,
+                              );
+                              setTrial({
+                                state: f?.status === 'done' ? 'ok' : 'failed',
+                                at: new Date(),
+                              });
+                            } catch (e) {
+                              setTrial({ state: 'failed', at: new Date() });
+                              setError(errText(e));
+                            }
+                          }}
+                        >
+                          {t('rc.cmd.try')}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+                {shown.length || (more && folded.length) ? (
+                  <div className="set-grid2">
+                    {shown.map(([k, f]) => fld(k, f))}
+                    {more ? folded.map(([k, f]) => fld(k, f)) : null}
+                  </div>
+                ) : null}
+                {folded.length && plugin ? (
                   <div className="row g6 f12 t3">
-                    <span className="mono" style={{ flex: 'none' }}>
-                      {'>_'}
+                    <GearIcon width={13} height={13} style={{ flex: 'none' }} />
+                    <span className="grow ell">
+                      {more
+                        ? null
+                        : t('rc.defaults', {
+                            fields: folded
+                              .map(
+                                ([k, f]) => `${label(k, f)} ${form.target[k] || String(f.default)}`,
+                              )
+                              .join(' · '),
+                            plugin: conn?.name ?? plugin.name,
+                          })}
                     </span>
-                    <span className="grow ell">{t('rc.cmd.note')}</span>
-                    {readOnly ? null : (
-                      <button
-                        type="button"
-                        className="ob-lnk"
-                        disabled={trial?.state === 'running'}
-                        onClick={async () => {
-                          setTrial({ state: 'running', at: new Date() });
-                          try {
-                            const f = await waitFlow(
-                              p.calls,
-                              (await p.calls.trialBuild(p.projectId)).flow_id,
-                            );
-                            setTrial({
-                              state: f?.status === 'done' ? 'ok' : 'failed',
-                              at: new Date(),
-                            });
-                          } catch (e) {
-                            setTrial({ state: 'failed', at: new Date() });
-                            setError(errText(e));
-                          }
-                        }}
-                      >
-                        {t('rc.cmd.try')}
-                      </button>
-                    )}
+                    <button type="button" className="ob-lnk" onClick={() => setMore(!more)}>
+                      {more ? t('rc.less') : t('rc.more')}
+                    </button>
                   </div>
-                </>
-              ) : null}
-              {shown.length || (more && folded.length) ? (
-                <div className="set-grid2">
-                  {shown.map(([k, f]) => fld(k, f))}
-                  {more ? folded.map(([k, f]) => fld(k, f)) : null}
-                </div>
-              ) : null}
-              {folded.length && plugin ? (
-                <div className="row g6 f12 t3">
-                  <GearIcon width={13} height={13} style={{ flex: 'none' }} />
-                  <span className="grow ell">
-                    {more
-                      ? null
-                      : t('rc.defaults', {
-                          fields: folded
-                            .map(
-                              ([k, f]) => `${label(k, f)} ${form.target[k] || String(f.default)}`,
-                            )
-                            .join(' · '),
-                          plugin: conn?.name ?? plugin.name,
-                        })}
-                  </span>
-                  <button type="button" className="ob-lnk" onClick={() => setMore(!more)}>
-                    {more ? t('rc.less') : t('rc.more')}
+                ) : null}
+              </div>
+            ) : (
+              <div className="ob-tsec">
+                <div className="f12 t2">{t('rc.merge_only')}</div>
+              </div>
+            )}
+
+            {noRelease ? null : (
+              <div className="ob-tsec">
+                <div className="ob-tsec-h">
+                  <span>{t('rc.envs')}</span>
+                  <em className="set-em">{isCmd ? t('rc.cmd.envs.sub') : t('rc.envs.sub')}</em>
+                  <span className="grow" />
+                  <button
+                    type="button"
+                    className="ob-lnk f12"
+                    style={{ fontWeight: 600 }}
+                    onClick={p.onManageEnvs}
+                  >
+                    {t('rc.envs.manage')}
                   </button>
                 </div>
-              ) : null}
-            </div>
-
-            <div className="ob-tsec">
-              <div className="ob-tsec-h">
-                <span>{t('rc.envs')}</span>
-                <em className="set-em">{isCmd ? t('rc.cmd.envs.sub') : t('rc.envs.sub')}</em>
-                <span className="grow" />
-                <button
-                  type="button"
-                  className="ob-lnk f12"
-                  style={{ fontWeight: 600 }}
-                  onClick={p.onManageEnvs}
-                >
-                  {t('rc.envs.manage')}
-                </button>
+                {envRows.length ? (
+                  envRows.map((e) => (
+                    <div key={e.id} className={`row g8 set-env${isCmd ? ' is-cmd' : ''}`}>
+                      <span className="f13 w6 set-env-n ell">{e.name}</span>
+                      <span className="mono f12 t3 grow ell">{strip(e.entry_url)}</span>
+                      {e.env_tier === 'test_gate'
+                        ? select(
+                            form.testBranch,
+                            (v) => set({ testBranch: v }),
+                            [
+                              ...(form.testBranch
+                                ? []
+                                : [{ value: '', label: t('rc.branch.pick') }]),
+                              ...(branches === null
+                                ? form.testBranch
+                                  ? [{ value: form.testBranch, label: form.testBranch }]
+                                  : [{ value: '', label: t('rc.branch.loading') }]
+                                : [
+                                    ...(form.testBranch &&
+                                    !branches.some((b) => b.name === form.testBranch)
+                                      ? [{ value: form.testBranch, label: form.testBranch }]
+                                      : []),
+                                    ...branches
+                                      .filter((b) => b.name !== item.main_branch)
+                                      .map((b) => ({ value: b.name, label: b.name })),
+                                  ]),
+                            ],
+                            { mono: true, width: 150 },
+                          )
+                        : null}
+                      {e.env_tier === 'production' ? (
+                        <div className="ob-dinp is-md set-env-b">
+                          <span className="mono grow ell">{item.main_branch}</span>
+                          <span className="f11 t3">{t('rc.branch.main')}</span>
+                        </div>
+                      ) : null}
+                      {sends(e) ? null : <span className="f12 t3 set-env-b set-env-none">—</span>}
+                      <ArrowRightIcon
+                        width={13}
+                        height={13}
+                        style={{ color: 'var(--text-3)', flex: 'none' }}
+                      />
+                      {sends(e) && isCmd ? (
+                        <label className="ob-dinp is-md set-env-t">
+                          <input
+                            className="mono"
+                            value={form.deploy[e.env_code] ?? ''}
+                            placeholder={t('rc.cmd.deploy.ph')}
+                            disabled={readOnly}
+                            onChange={(x) =>
+                              set({ deploy: { ...form.deploy, [e.env_code]: x.target.value } })
+                            }
+                          />
+                        </label>
+                      ) : sends(e) ? (
+                        <label className="ob-dinp is-md set-env-t">
+                          <input
+                            className="mono"
+                            value={form.envMap[e.env_code] ?? ''}
+                            disabled={readOnly}
+                            onChange={(x) =>
+                              set({ envMap: { ...form.envMap, [e.env_code]: x.target.value } })
+                            }
+                          />
+                        </label>
+                      ) : isCmd ? (
+                        <label className="ob-dinp is-md ob-dsel set-env-t">
+                          <select
+                            className="cc-select"
+                            value="none"
+                            disabled={readOnly}
+                            onChange={() => undefined}
+                          >
+                            <option value="none">{t('rc.no_release')}</option>
+                          </select>
+                          <ChevronDownIcon />
+                        </label>
+                      ) : (
+                        <span className="f13 t3 set-env-t" style={{ paddingLeft: 12 }}>
+                          {t('rc.no_release')}
+                        </span>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <div className="f12 t3">{t('rc.envs.none')}</div>
+                )}
               </div>
-              {envs.length ? (
-                envs.map((e) => (
-                  <div key={e.id} className={`row g8 set-env${isCmd ? ' is-cmd' : ''}`}>
-                    <span className="f13 w6 set-env-n ell">{e.name}</span>
-                    <span className="mono f12 t3 grow ell">{strip(e.entry_url)}</span>
-                    {e.env_tier === 'test_gate'
-                      ? select(
-                          form.testBranch,
-                          (v) => set({ testBranch: v }),
-                          [
-                            ...(form.testBranch ? [] : [{ value: '', label: t('rc.branch.pick') }]),
-                            ...(branches === null
-                              ? form.testBranch
-                                ? [{ value: form.testBranch, label: form.testBranch }]
-                                : [{ value: '', label: t('rc.branch.loading') }]
-                              : [
-                                  ...(form.testBranch &&
-                                  !branches.some((b) => b.name === form.testBranch)
-                                    ? [{ value: form.testBranch, label: form.testBranch }]
-                                    : []),
-                                  ...branches
-                                    .filter((b) => b.name !== item.main_branch)
-                                    .map((b) => ({ value: b.name, label: b.name })),
-                                ]),
-                          ],
-                          { mono: true, width: 150 },
-                        )
-                      : null}
-                    {e.env_tier === 'production' ? (
-                      <div className="ob-dinp is-md set-env-b">
-                        <span className="mono grow ell">{item.main_branch}</span>
-                        <span className="f11 t3">{t('rc.branch.main')}</span>
-                      </div>
-                    ) : null}
-                    {sends(e) ? null : <span className="f12 t3 set-env-b set-env-none">—</span>}
-                    <ArrowRightIcon
-                      width={13}
-                      height={13}
-                      style={{ color: 'var(--text-3)', flex: 'none' }}
-                    />
-                    {sends(e) && isCmd ? (
-                      <label className="ob-dinp is-md set-env-t">
-                        <input
-                          className="mono"
-                          value={form.deploy[e.env_code] ?? ''}
-                          placeholder={t('rc.cmd.deploy.ph')}
-                          disabled={readOnly}
-                          onChange={(x) =>
-                            set({ deploy: { ...form.deploy, [e.env_code]: x.target.value } })
-                          }
-                        />
-                      </label>
-                    ) : sends(e) ? (
-                      <label className="ob-dinp is-md set-env-t">
-                        <input
-                          className="mono"
-                          value={form.envMap[e.env_code] ?? ''}
-                          disabled={readOnly}
-                          onChange={(x) =>
-                            set({ envMap: { ...form.envMap, [e.env_code]: x.target.value } })
-                          }
-                        />
-                      </label>
-                    ) : isCmd ? (
-                      <label className="ob-dinp is-md ob-dsel set-env-t">
-                        <select
-                          className="cc-select"
-                          value="none"
-                          disabled={readOnly}
-                          onChange={() => undefined}
-                        >
-                          <option value="none">{t('rc.no_release')}</option>
-                        </select>
-                        <ChevronDownIcon />
-                      </label>
-                    ) : (
-                      <span className="f13 t3 set-env-t" style={{ paddingLeft: 12 }}>
-                        {t('rc.no_release')}
-                      </span>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <div className="f12 t3">{t('rc.envs.none')}</div>
-              )}
-            </div>
+            )}
 
             <div className="ob-tsec">
               <div className="ob-tsec-h">
                 <span>{t('rc.who')}</span>
-                <em className="set-em ell">{t('rc.who.sub')}</em>
+                <em className="set-em ell">{t(`rc.who.sub.${whoSub}`)}</em>
               </div>
               <div className="set-grid2">
-                {WHO.map((f) => (
+                {who.map((f) => (
                   <div key={f} className="row g8" style={{ minWidth: 0 }}>
                     <span className="f12 t2 w6 set-flab">{t(`rc.who.${f}`)}</span>
                     {settings.locked.includes(f) ? (
@@ -785,10 +832,10 @@ export function ReleaseConfigDrawer(p: {
                   </div>
                 ))}
               </div>
-              {settings.locked.length ? (
+              {lockedShown ? (
                 <div className="row g6 f12 t3">
                   <LockIcon width={12} height={12} strokeWidth={2.2} style={{ flex: 'none' }} />
-                  <span>{t('rc.locked_note', { n: settings.locked.length })}</span>
+                  <span>{t('rc.locked_note', { n: lockedShown })}</span>
                 </div>
               ) : null}
             </div>

@@ -617,6 +617,13 @@
   background: var(--fill);
   align-items: center;
 }
+.wb-trunk-mr.is-repos {
+  align-items: stretch;
+}
+.wb-trunk-repo {
+  width: 160px;
+  flex: none;
+}
 .wb-trunk-foot {
   margin-top: 14px;
   align-items: center;

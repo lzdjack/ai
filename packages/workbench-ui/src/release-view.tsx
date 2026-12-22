@@ -567,7 +567,28 @@ export function ReleasePanel({
               ))}
             </div>
             <WaitBanner vm={vm} a={a} />
-            {tr.mr ? (
+            {tr.repos ? (
+              <div className="col g8 wb-trunk-mr is-repos">
+                {tr.repos.map((r) => (
+                  <div key={r.name} className="row g10">
+                    <span className="mono f13 w6 ell wb-trunk-repo">{r.name}</span>
+                    <span className="f13 t2 grow ell">{r.sub}</span>
+                    <Tag tone={r.tag.tone}>{r.tag.text}</Tag>
+                    {r.url && tr.mr ? (
+                      <a
+                        className="f13 wb-link"
+                        style={{ flex: 'none' }}
+                        href={r.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {tr.mr.openLabel}
+                      </a>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : tr.mr ? (
               <div className="row g10 wb-trunk-mr">
                 <span className="f13 t2" style={{ flex: 'none' }}>
                   {t('rel.mr.label')}

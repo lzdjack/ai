@@ -271,12 +271,22 @@ export function SettingsProjects(p: {
   );
   const okAccounts = (accounts ?? []).filter((a) => a.login.state === 'ok').length;
   const relItems = release?.items ?? [];
-  const relTodo = relItems.filter((x) => !x.config).length;
+  const relTodo = relItems.filter((x) => x.release_missing).length;
+  // what the project's workflow releases to: merging to main alone needs no release settings
+  const stages = release?.stages ?? { test: true, production: true };
+  const releases = stages.test || stages.production;
   const firstRc = relItems.find((x) => x.config);
-  const mrTest = firstRc?.config?.test_reviewers ?? POLICY_DEFAULTS.test_reviewers;
-  const mrMain = firstRc?.config?.main_reviewers ?? POLICY_DEFAULTS.main_reviewers;
+  const mrTest = relItems[0]?.policies.test_reviewers ?? POLICY_DEFAULTS.test_reviewers;
+  const mrMain = relItems[0]?.policies.main_reviewers ?? POLICY_DEFAULTS.main_reviewers;
+  // each repository's MRs have its own reviewers
+  const mrVaried = relItems.some(
+    (x) =>
+      JSON.stringify([stages.test && x.policies.test_reviewers, x.policies.main_reviewers]) !==
+      JSON.stringify([stages.test && mrTest, mrMain]),
+  );
   const mrDefault =
-    mrTest.type === POLICY_DEFAULTS.test_reviewers.type &&
+    !mrVaried &&
+    (!stages.test || mrTest.type === POLICY_DEFAULTS.test_reviewers.type) &&
     mrMain.type === POLICY_DEFAULTS.main_reviewers.type;
   const canManage = release?.can_manage ?? false;
 
@@ -458,10 +468,16 @@ export function SettingsProjects(p: {
                 st="ok"
                 title={t('set.mr.title')}
                 who={mrDefault ? t('set.who.default') : t('set.who.pm')}
-                detail={t('set.mr.detail', {
-                  test: policyLabel(t, mrTest, names, 'test_reviewers'),
-                  main: policyLabel(t, mrMain, names, 'main_reviewers'),
-                })}
+                detail={
+                  mrVaried
+                    ? t('set.mr.varied')
+                    : t(stages.test ? 'set.mr.detail' : 'set.mr.detail_main', {
+                        ...(stages.test
+                          ? { test: policyLabel(t, mrTest, names, 'test_reviewers') }
+                          : {}),
+                        main: policyLabel(t, mrMain, names, 'main_reviewers'),
+                      })
+                }
                 right={done(t('set.mr.right'), relItems.length ? () => setDrawer(true) : undefined)}
               />
             </Group>
@@ -586,21 +602,25 @@ export function SettingsProjects(p: {
                 detail={
                   !release
                     ? ''
-                    : relItems.length && !relTodo && firstRc?.config
-                      ? t('set.rel.detail', {
-                          target: connName(firstRc.config.provider_connector_id),
-                          branch: firstRc.test_branch ?? '—',
-                        })
-                      : relTodo && relTodo < relItems.length
-                        ? t('set.rel.partial', { n: relTodo })
-                        : t('set.rel.none')
+                    : !releases
+                      ? t('set.rel.merge_only')
+                      : relItems.length && !relTodo && firstRc?.config
+                        ? t(stages.test ? 'set.rel.detail' : 'set.rel.detail_prod', {
+                            target: connName(firstRc.config.provider_connector_id),
+                            ...(stages.test ? { branch: firstRc.test_branch ?? '—' } : {}),
+                          })
+                        : relTodo && relTodo < relItems.length
+                          ? t('set.rel.partial', { n: relTodo })
+                          : t('set.rel.none')
                 }
                 right={
                   !relItems.length
                     ? null
                     : relTodo
                       ? todo(t('set.rel.go'), () => setDrawer(true), false)
-                      : done(t('set.rel.right'), () => setDrawer(true))
+                      : done(t(releases ? 'set.rel.right' : 'set.rel.right_none'), () =>
+                          setDrawer(true),
+                        )
                 }
               />
               <Row

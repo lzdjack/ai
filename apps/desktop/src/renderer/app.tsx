@@ -692,7 +692,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     void (async () => {
       for (const x of projects.filter((v) => v.ready)) {
         const r = await settings.releaseSettings(x.id).catch(() => null);
-        if (r?.items.some((i) => !i.config)) return live && setReleaseTodo(x.id);
+        if (r?.items.some((i) => i.release_missing)) return live && setReleaseTodo(x.id);
       }
       if (live) setReleaseTodo(null);
     })();
