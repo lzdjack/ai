@@ -325,8 +325,9 @@ try {
       const conn = await call('POST', `${ws}/connectors`, {
         plugin_id: 'connector-jira',
         name: '模拟 Jira（走查）',
-        config: { base_url: jiraBase },
-        credential: { token: JIRA_TOKEN },
+        // 用户名加密码登录：Jira 8.14 以前的版本只有这种；令牌登录在 pnpm intake:try 里走
+        config: { base_url: jiraBase, username: 'bot-jira' },
+        credential: { password: 'jira-pass-0001' },
       });
       const src = conn.id as string;
       await call('PUT', `${ws}/connectors/${src}/triggers`, {
