@@ -21,7 +21,7 @@
 - 颜色、尺寸只用 token：`context.cc.xxx`（`lib/core/theme.dart`，亮暗自动切）、`CcSize`、`CcBlur`；不写 `Color(0x...)` 字面量（透明除外）。
 - 现成组件在 `lib/ui/widgets.dart`（`CcGlass` 毛玻璃、`CcInput`、`CcSegmented`、`CcPrimaryButton`、`CcAvatar`、`CcCount`……）和 `lib/ui/tab_bar.dart`（浮动底栏）；新页面先用这些，不够再扩展。
 - **状态管理用 Riverpod 3（手写 provider，不用代码生成）**，理由见 `docs/02`「手机端骨架」。页面只读 provider，不直接调接口：登录状态 `authProvider`（`lib/core/session.dart`），工单列表 `ticketsProvider`、底栏角标 `waitingCountProvider`（`lib/core/tickets.dart`）。新数据照这个样子加 provider；按编号取的（工单详情、评论）用 `family` + `autoDispose`；数据从哪来（接口、以后的本地库和实时流）只写在 provider 里。页面用 `ConsumerWidget` / `ConsumerStatefulWidget`，不再加 `ChangeNotifier`、Bloc 之类的第二套。
-- 调接口只在 provider 里：`ref.read(apiProvider).<分组>.<方法>`，令牌、续签、语言头都在拦截器里。失败统一是 `ApiFailure`，`message` 已经是服务端按用户语言渲染好的话，直接显示；`offline` 时显示本地的「连不上服务」。
+- 调接口只在 provider 里：`ref.read(apiProvider).<分组>.<方法>`，令牌、续签、语言头都在拦截器里。失败统一是 `ApiFailure`，`message` 已经是服务端按用户语言渲染好的话，直接显示；`offline` 时显示本地的「连不上服务」。几个请求一起发（`(a, b).wait`）也一样：`on Object catch (e) { throw ApiFailure.from(e); }` 就能拿到第一个失败的原因，不要单独接 `ParallelWaitError`（引入了 Riverpod 的文件里 `AsyncError` 是 Riverpod 的，写了也接不住）。
 - 业务规则从 PC 端移植时照抄来源并注明（例：`lib/core/tickets.dart` 对应 `packages/workbench-ui/src/ticket-map.ts`），两边不一致时以 PC 为准。
 - 自己定义的类型别和生成的模型重名（`Tone` 撞过 `api/models/tone.dart`，改成了 `RowTone`）。
 - 没做的页面点了弹「手机端还没做」（`ShellPage._soon`），不留空壳页面。
