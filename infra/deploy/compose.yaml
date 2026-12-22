@@ -86,3 +86,43 @@ services:
   llm-proxy:
     <<: *server
     command: ['node', '--import', 'tsx', 'apps/llm-proxy/src/main.ts']
+
+  # 官方集成服务（06 §12.5、§16.14）：可选，代码在旁边的 cloudcraft-integrations，起不起由 prod:up 定
+  # （tools/deploy/integrations.ts），平时不带 profile 的命令碰不到它。它只听本机、不存东西，也不该看到核心的
+  # 数据：不挂数据目录，主密钥、.env 和数据库口令都不给，签名密钥由 prod:up 现算、只在环境变量里。
+  integrations:
+    profiles: [integrations]
+    image: cloudcraft/server-runtime:24.15.0
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    user: '${CC_UID:?}:${CC_GID:?}'
+    working_dir: /integrations
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 256
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      CI_HOST: 127.0.0.1
+      CI_PORT: ${CC_INTEGRATIONS_PORT:-}
+      CI_PUBLIC_URL: ${CC_INTEGRATIONS_URL:-}
+      CI_SIGNING_KEY: ${CC_INTEGRATIONS_KEY:-}
+      HOME: /tmp
+    volumes:
+      - ${CC_INTEGRATIONS_DIR:-/nonexistent}:/integrations:ro
+    tmpfs: [/tmp]
+    command: ['node', 'src/main.ts']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:${CC_INTEGRATIONS_PORT:-}/cloudcraft-market.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s

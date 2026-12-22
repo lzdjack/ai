@@ -1,12 +1,12 @@
 // pnpm prod:up：单机部署（docs/06 §16.14「客户自部署：单机」，docs/07 §4.7）。可重复执行，升级也是它：换好代码
-// 再跑一次，构建网页、迁移数据库、按新代码重起服务端。
+// 再跑一次，构建网页、迁移数据库、按新代码重起服务端；旁边放了官方集成服务的代码就一起装好、起来（integrations.ts）。
 // 和 dev:up 的区别：必须明确给 CC_DATA_DIR；不起测试邮箱、不写演示数据和模拟服务的配置；容器随 Docker 开机自动起来。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { GENERATED_SECRETS, databaseUrls, envFilePath, readEnvFile } from '@cloudcraft/config';
-import { ensureCheckerRole, migrateDatabase } from '@cloudcraft/server';
+import { ensureCheckerRole, migrateDatabase, presetKey, sourceSettings } from '@cloudcraft/server';
 import {
   LLM_BLOCK,
   ROOT,
@@ -17,6 +17,7 @@ import {
   loadConfigOrExit,
   must,
 } from '../dev/lib.ts';
+import { applyIntegrations, planIntegrations } from './integrations.ts';
 
 const COMPOSE_FILE = path.join(ROOT, 'infra', 'deploy', 'compose.yaml');
 const SUBDIRS = ['pg', 'evidence', 'logs', 'keys', 'run'];
@@ -63,6 +64,10 @@ const lines: string[] = created
       '# 服务端电脑：不在这台机器上开（AI 用接入的执行器）。要开改成 docker，并先装好 gVisor（06 §16.14）',
       'CC_COMPUTER_PROVIDER=none',
       '',
+      '# 官方插件市场：把 cloudcraft-integrations 的代码放在这份代码旁边（别处用 CC_INTEGRATIONS_DIR 指），prod:up 会一起起来。',
+      '# 用自己的市场就改成它的地址，不要市场就留空',
+      '# CC_PLUGIN_MARKET=http://127.0.0.1:4400/cloudcraft-market.json',
+      '',
       '# 以下由 prod:up 自动生成，数据库初始化后不要再改',
     ]
   : [];
@@ -96,6 +101,40 @@ const build = spawnSync('pnpm', [...WEB.flatMap((w) => ['--filter', w]), 'build'
   encoding: 'utf8',
 });
 must('构建网页', { ok: build.status === 0, out: `${build.stdout}${build.stderr}` });
+
+// 排在服务端前面：cc-sys 一起来就读市场文件，读到的是新的（读到了要隔 CC_MARKET_SYNC_HOURS 才再读）
+const integrations = planIntegrations(
+  c.CC_PLUGIN_MARKET,
+  path.resolve(
+    process.env.CC_INTEGRATIONS_DIR ||
+      readEnvFile(file).CC_INTEGRATIONS_DIR ||
+      path.join(ROOT, '../cloudcraft-integrations'),
+  ),
+);
+// 装依赖会跑第三方包的脚本：只给它认路和出网要的变量
+const PNPM_ENV = ['PATH', 'HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'];
+const pnpmEnv = Object.fromEntries(
+  [...PNPM_ENV, ...PNPM_ENV.map((k) => k.toLowerCase())].flatMap((k) =>
+    process.env[k] ? [[k, process.env[k]]] : [],
+  ),
+);
+const problem = applyIntegrations(integrations, {
+  pnpm: (cwd, args) => {
+    const r = spawnSync('pnpm', args, {
+      cwd,
+      encoding: 'utf8',
+      env: { ...pnpmEnv, CI: 'true' },
+      timeout: 10 * 60_000,
+    });
+    return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}` };
+  },
+  compose: (args, env) => compose(c, args, COMPOSE_FILE, env),
+  key: () => presetKey(sourceSettings(c).masterKey),
+});
+if (integrations.run && !problem)
+  console.log(`✓ 官方集成服务已启动，插件市场在 ${integrations.origin}，随 Docker 开机自动起来`);
+else if (!integrations.run) console.log(`· 没有起官方集成服务：${integrations.why}`);
+
 must(
   '启动服务端',
   compose(c, ['up', '-d', '--wait', '--force-recreate', '--no-build', ...SERVER], COMPOSE_FILE),
@@ -103,3 +142,7 @@ must(
 console.log(
   `✓ 服务端已启动（${SERVER.join('、')}），接口服务在 http://127.0.0.1:${c.CC_APP_PORT}，随 Docker 开机自动起来`,
 );
+if (problem) {
+  console.error(`✗ 官方插件用不了，核心不受影响：${problem}`);
+  process.exitCode = 1;
+}
