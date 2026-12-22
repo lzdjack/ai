@@ -2,6 +2,7 @@
 // 每句按它引用的检查项对到这次判定的证据上，对不上的标「未核实」。判定和证据只读，只有检查运行器写。
 import {
   CLAIM_CITE_KINDS,
+  deliveryStepKey,
   DEFAULT_RISK_RULES,
   type AcceptanceCheckRunStatus,
   type AcceptanceCheckRuns,
@@ -34,6 +35,7 @@ import {
   verifyRuns,
 } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { planStages, roundStages } from './delivery-stages.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { ranPassed } from './check-runner.ts';
 
@@ -230,30 +232,45 @@ export async function roundAcceptances(
   return out;
 }
 
-/** 审核通过以后走到哪：交付流程正在跑的那一步 */
-async function deliveryStage(tx: AnyTx, ticketId: string): Promise<AiTaskResult['stage']> {
+/** 这一轮的交付流程；还没开始交付时没有 */
+async function deliveryOf(tx: AnyTx, roundId: string) {
   const [flow] = await tx
-    .select({ id: flowInstances.id, plan: flowInstances.plan })
+    .select({ id: flowInstances.id, status: flowInstances.status, plan: flowInstances.plan })
     .from(flowInstances)
-    .where(and(eq(flowInstances.ticketId, ticketId), eq(flowInstances.kind, 'delivery')))
+    .where(and(eq(flowInstances.roundId, roundId), eq(flowInstances.kind, 'delivery')))
     .orderBy(desc(flowInstances.createdAt))
     .limit(1);
+  return flow && { ...flow, plan: flow.plan as Plan };
+}
+
+/** 审核通过以后走到哪：交付流程正在跑的那一步 */
+async function deliveryStage(
+  tx: AnyTx,
+  flow: Awaited<ReturnType<typeof deliveryOf>>,
+): Promise<AiTaskResult['stage']> {
   if (!flow) return 'merge';
+  if (flow.status === 'done') return 'fixed';
   const [run] = await tx
     .select({ key: nodeRuns.nodeKey })
     .from(nodeRuns)
     .where(
       and(
         eq(nodeRuns.flowInstanceId, flow.id),
-        inArray(nodeRuns.status, ['running', 'waiting', 'pending']),
+        inArray(nodeRuns.status, ['running', 'waiting_human', 'pending', 'failed']),
       ),
     )
     .orderBy(desc(nodeRuns.createdAt))
     .limit(1);
-  const nodes = (flow.plan as Plan).nodes;
+  const nodes = flow.plan.nodes;
   const at = nodes.findIndex((n) => n.key === run?.key);
   if (at < 0) return 'merge';
   const kind = nodes[at]!.node_kind;
+  // 没有测试段：合完主分支，后面的都是发正式
+  if (!planStages(flow.plan).test)
+    return at > nodes.findLastIndex((n) => n.node_kind === 'cr_merge') ? 'release' : 'merge';
+  // 测试段走完（复测过了，或流程里不复测）：改动算修好，后面的合主分支、发正式在工单的「发布」里看
+  const tested = nodes.findLastIndex((n) => /^(test_|retest$)/.test(deliveryStepKey(n.key)));
+  if (at > tested) return 'fixed';
   if (kind === 'cr_merge') return 'merge';
   // 发完测试以后的人工节点就是复测
   const released = nodes.slice(0, at).some((n) => n.node_kind === 'release_deploy');
@@ -317,13 +334,14 @@ export async function taskResult(
     .orderBy(desc(verifyRuns.createdAt))
     .limit(1);
   const second = (check?.second ?? null) as SecondReview | null;
+  const flow = await deliveryOf(tx, round.id);
   const stage: AiTaskResult['stage'] =
     review?.result === 'rejected'
       ? 'rejected'
       : ticket.status === 'done'
         ? 'fixed'
         : ticket.status === 'approved'
-          ? await deliveryStage(tx, ticket.id)
+          ? await deliveryStage(tx, flow)
           : 'review';
   return {
     verdict_id: v.id,
@@ -339,6 +357,7 @@ export async function taskResult(
     files: files.map((f) => ({ ...f, protected: guarded.has(f.path) })),
     second_review: second?.status === 'done' ? (second.findings[0]?.doubt ?? null) : null,
     stage,
+    stages: flow ? planStages(flow.plan) : await roundStages(tx, ticket.id, round.roundNo),
     acceptance: a
       ? await buildAcceptanceView(
           tx,

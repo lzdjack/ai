@@ -118,6 +118,7 @@ import {
   type SecondReviewSettings,
 } from './second-review-service.ts';
 import type { Attestation } from './runner-service.ts';
+import { currentStages, planStages } from './delivery-stages.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
@@ -1133,12 +1134,10 @@ export async function releaseFacts(tx: Tx, ticketId: string) {
     .where(and(eq(flowInstances.ticketId, ticketId), eq(flowInstances.kind, 'delivery')))
     .orderBy(desc(flowInstances.createdAt))
     .limit(1);
+  const stages = flow ? planStages(flow.plan as Plan) : await currentStages(tx, ticketId);
   if (flow) {
     const plan = flow.plan as Plan;
-    const hasProd = plan.nodes.some(
-      (n) => (n.config as { stage?: string } | undefined)?.stage === 'production' && !n.skip,
-    );
-    if (!hasProd) {
+    if (!stages.production) {
       const toMerge = plan.nodes
         .filter((n) => deliveryStepKey(n.key) === 'main_mr_merge' && !n.skip)
         .map((n) => (n.config as { repo_id?: string } | undefined)?.repo_id)
@@ -1159,7 +1158,7 @@ export async function releaseFacts(tx: Tx, ticketId: string) {
       }
     }
   }
-  return { prod_live, releasing, delivered };
+  return { prod_live, releasing, delivered, stages };
 }
 
 /**

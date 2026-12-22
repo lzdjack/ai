@@ -1385,7 +1385,13 @@ Future<void> showAicEvidence(BuildContext context, AiEvidence e, String name) {
   );
 }
 
-const _next = [AiTaskResultStage.review, AiTaskResultStage.merge, AiTaskResultStage.release, AiTaskResultStage.retest];
+/// 审核以后的步骤按项目流程来（同 PC 右栏「接下来」）：有测试段是合入 → 发测试 → 复测；没有的合回主分支，有正式段再发正式
+List<AiTaskResultStage> _nextOf(DeliveryStages s) => [
+  AiTaskResultStage.review,
+  AiTaskResultStage.merge,
+  if (s.test || s.production) AiTaskResultStage.release,
+  if (s.test) AiTaskResultStage.retest,
+];
 
 /// 一轮的结果卡：放在任务对话的最后（ai-result.tsx TaskResultCard）。按钮在页面底栏（[AicResultDock]）。
 class AicTaskResultCard extends StatelessWidget {
@@ -1417,7 +1423,9 @@ class AicTaskResultCard extends StatelessWidget {
     AiEvidence? byNo(int n) => r.evidence.where((e) => e.no == n).firstOrNull;
     final small = TextStyle(fontSize: 12.5, color: c.text3);
     final head = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3);
-    final at = _next.indexOf(r.stage);
+    final next = _nextOf(r.stages);
+    final test = r.stages.test;
+    final at = next.indexOf(r.stage);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1726,7 +1734,7 @@ class AicTaskResultCard extends StatelessWidget {
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    for (final (i, s) in _next.indexed) ...[
+                    for (final (i, s) in next.indexed) ...[
                       if (i > 0)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1735,8 +1743,8 @@ class AicTaskResultCard extends StatelessWidget {
                       Text(
                         switch (s) {
                           AiTaskResultStage.review => l.aicResNextReview,
-                          AiTaskResultStage.merge => l.aicResNextMerge,
-                          AiTaskResultStage.release => l.aicResNextRelease,
+                          AiTaskResultStage.merge => test ? l.aicResNextMerge : l.aicResNextMergeMain,
+                          AiTaskResultStage.release => test ? l.aicResNextRelease : l.aicResNextReleaseProd,
                           _ => l.aicResNextRetest,
                         },
                         style: TextStyle(
@@ -1759,9 +1767,14 @@ class AicTaskResultCard extends StatelessWidget {
                     Expanded(
                       child: Text(switch (r.stage) {
                         AiTaskResultStage.merge => l.aicResStageMerge,
-                        AiTaskResultStage.release => l.aicResStageRelease,
+                        AiTaskResultStage.release => test ? l.aicResStageRelease : l.aicResStageReleaseProd,
                         AiTaskResultStage.retest => l.aicResStageRetest,
-                        AiTaskResultStage.fixed => l.aicResStageFixed,
+                        AiTaskResultStage.fixed =>
+                          test
+                              ? l.aicResStageFixed
+                              : r.stages.production
+                              ? l.aicResStageFixedProd
+                              : l.aicResStageFixedMain,
                         _ => l.aicResStageRejected,
                       }, style: TextStyle(fontSize: 13, color: c.text2)),
                     ),

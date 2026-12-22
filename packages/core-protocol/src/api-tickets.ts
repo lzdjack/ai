@@ -7,6 +7,7 @@ import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
 import { AcceptanceCheckView, AiClaim } from './api-ai-task.ts';
+import { DeliveryStages } from './workflow.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -638,6 +639,8 @@ export const TicketDetail = Type.Object({
       prod_live: Type.Boolean(),
       /** delivery is finished (prod_live if the flow has production; to_main merged if trunk-only) */
       delivered: Type.Boolean(),
+      /** the stages its workflow has: without production, merging into main is the last step */
+      stages: DeliveryStages,
       /** a release of this ticket is on its way (completing waits for it) */
       releasing: Type.Boolean(),
       /** the source platform was confirmed; null: this ticket needs no confirmation */

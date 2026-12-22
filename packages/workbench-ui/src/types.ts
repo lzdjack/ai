@@ -243,6 +243,8 @@ export interface TicketDetailVM {
     completion?: {
       prodLive: boolean;
       delivered: boolean;
+      /** the workflow releases to production; without it, merging into main is the last step */
+      hasProd: boolean;
       releasing: boolean;
       /** left out: the ticket needs no confirmation on its source */
       platformConfirmed?: boolean;

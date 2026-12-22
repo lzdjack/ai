@@ -967,6 +967,7 @@ export function ticketVM(
             completion: {
               prodLive: d.completion.prod_live,
               delivered: d.completion.delivered,
+              hasProd: d.completion.stages.production,
               releasing: d.completion.releasing,
               ...(d.completion.platform_confirmed === null
                 ? {}

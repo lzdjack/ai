@@ -21,7 +21,7 @@ import {
   type WorkflowVersionView,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import {
   projects,
   workflowEdges,
@@ -111,7 +111,7 @@ async function writeVersion(
 }
 
 /** A published version as a graph, nodes in seq_no order. */
-export async function versionGraph(tx: Tx, v: Version): Promise<WorkflowGraph> {
+export async function versionGraph(tx: Tx | Orm, v: Version): Promise<WorkflowGraph> {
   const nodes = await tx
     .select()
     .from(workflowNodes)
@@ -198,7 +198,7 @@ export async function currentWorkflow(
   return { versionId: t.currentVersionId!, graph: await graphOfVersion(tx, t.currentVersionId!) };
 }
 
-export async function graphOfVersion(tx: Tx, versionId: string): Promise<WorkflowGraph> {
+export async function graphOfVersion(tx: Tx | Orm, versionId: string): Promise<WorkflowGraph> {
   const [v] = await tx
     .select()
     .from(workflowTemplateVersions)
