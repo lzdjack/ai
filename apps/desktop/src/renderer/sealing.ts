@@ -6,6 +6,7 @@ import {
   SEALED,
   SEALED_HINT,
   SEALED_RUNNERS,
+  credentialHint,
   sealTo,
   sealedId,
   type CredentialEnvelope,
@@ -17,12 +18,6 @@ import { call } from './api.ts';
 
 const keyOf = (ws: string) =>
   call<WorkspaceKey>('GET', `/v1/workspaces/${ws}/encryption/key`).then((k) => k.key);
-
-/** the last 4 characters shown as •••• 91d0, as the platform would make them */
-const hintOf = (value: Record<string, unknown>) => {
-  const first = String(Object.values(value)[0] ?? '');
-  return first.length >= 8 ? first.slice(-4) : '';
-};
 
 const filled = (value: Record<string, unknown>) =>
   Object.values(value).some((v) => v !== undefined && v !== null && v !== '');
@@ -45,7 +40,7 @@ export async function sealedCredential(
 ): Promise<Record<string, unknown> | undefined> {
   if (!value || !filled(value)) return value;
   const env = await sealedEnvelope(ws, purpose, value);
-  return env ? { [SEALED]: env, [SEALED_HINT]: hintOf(value) } : value;
+  return env ? { [SEALED]: env, [SEALED_HINT]: credentialHint(value) } : value;
 }
 
 /**
@@ -76,7 +71,7 @@ export async function sealedPersonal(
         envelope: await sealTo(r.public_key, id, value),
       })),
     ),
-    [SEALED_HINT]: hintOf(value),
+    [SEALED_HINT]: credentialHint(value),
   };
 }
 

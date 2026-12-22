@@ -57,7 +57,7 @@ export const fieldsOf = (schema: unknown) =>
       FieldSchema
     >,
   ).filter(([, f]) => f.type === 'string');
-/** a credential field the plugin lists as required (a public repository needs no token) */
+/** the fields a plugin lists as required (a public repository needs no token) */
 const requiredOf = (schema: unknown) =>
   new Set((schema as { required?: string[] } | null)?.required ?? []);
 
@@ -175,12 +175,12 @@ export function ConnectorDrawer(p: {
     const v = t(k);
     return v === k ? (f.description ?? '') : v;
   };
-  // every setting of the connection, and the credential fields the plugin requires
-  const filled = (schema: unknown, vals: Record<string, string>, only?: Set<string>) =>
+  // the settings and the credential fields the plugin requires
+  const filled = (schema: unknown, vals: Record<string, string>) =>
     fieldsOf(schema).every(
-      ([k, f]) => (only && !only.has(k)) || (vals[k] ?? '').trim().length >= (f.minLength ?? 1),
+      ([k, f]) => !requiredOf(schema).has(k) || (vals[k] ?? '').trim().length >= (f.minLength ?? 1),
     );
-  const credFilled = !!plugin && filled(plugin.auth_schema, cred, requiredOf(plugin.auth_schema));
+  const credFilled = !!plugin && filled(plugin.auth_schema, cred);
   const credTouched = Object.values(cred).some((v) => v.trim());
   // editing: a credential left empty keeps the stored one, so only a typed one can be verified here
   const ready =
