@@ -62,6 +62,8 @@ export interface NewTask {
    * 盲写验收检查（§16.12 第 2 步）：在自己的分支上只写检查，分支从这一轮的分支（还没改过）开；默认改代码
    */
   kind?: 'code' | 'acceptance';
+  /** 工作流材料：和任务单一起进第一个回合（drive.ts），另起一个回合时 AI 会没看到材料就先做完 */
+  material?: { clientMsgId: string; text: string; round_no: number };
 }
 
 type RepoRow = typeof repos.$inferSelect;
@@ -209,8 +211,12 @@ export async function createTask(
     sessionId: session.id,
     kind: 'message',
     clientMsgId: `task:${taskId}`,
-    payload: { brief },
+    payload: { brief, ...(n.material ? { material_follows: true } : {}) },
   });
+  if (n.material) {
+    const { clientMsgId, ...payload } = n.material;
+    await postAiInbox(tx, { sessionId: session.id, kind: 'material', clientMsgId, payload });
+  }
   return { taskId, sessionId: session.id };
 }
 

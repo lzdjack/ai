@@ -393,7 +393,7 @@ async function openTask(tx: Tx, j: Job) {
     return;
   }
   if (await blindFirst(tx, j)) return;
-  const { sessionId } = await createTask(
+  await createTask(
     tx,
     { userId: j.owner, workspaceId: j.ws },
     {
@@ -407,15 +407,17 @@ async function openTask(tx: Tx, j: Job) {
       aiNotes: null,
       parentTaskId: null,
       node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.branch },
+      ...(Object.keys(j.material).length
+        ? {
+            material: {
+              clientMsgId: `node:${j.runId}`,
+              text: materialText(j.roundNo, false, j.material),
+              round_no: j.roundNo,
+            },
+          }
+        : {}),
     },
   );
-  if (Object.keys(j.material).length)
-    await postAiInbox(tx, {
-      sessionId,
-      kind: 'material',
-      clientMsgId: `node:${j.runId}`,
-      payload: { text: materialText(j.roundNo, false, j.material), round_no: j.roundNo },
-    });
 }
 
 /** 这张单做过工作流 AI 步的改代码任务（最近的一个） */
@@ -474,7 +476,7 @@ async function openPort(tx: Tx, j: PortJob) {
     });
     return;
   }
-  const { sessionId } = await createTask(
+  await createTask(
     tx,
     { userId: j.owner, workspaceId: j.ws },
     {
@@ -488,14 +490,9 @@ async function openPort(tx: Tx, j: PortJob) {
       aiNotes: null,
       parentTaskId: null,
       node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.port.branch },
+      material: { clientMsgId: `port:${j.runId}`, text: portText(j), round_no: j.roundNo },
     },
   );
-  await postAiInbox(tx, {
-    sessionId,
-    kind: 'material',
-    clientMsgId: `port:${j.runId}`,
-    payload: { text: portText(j), round_no: j.roundNo },
-  });
 }
 
 /** 交不出去（没有负责人、单子另有人在做的任务……）：试合并这一步失败，交给人（和执行器写回失败一样） */
