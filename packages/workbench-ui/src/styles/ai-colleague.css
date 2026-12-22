@@ -392,6 +392,15 @@
 .aic-dec-ic.is-red {
   background: var(--btn-danger-bg);
 }
+.aic-card-hd,
+.aic-res-head {
+  flex-wrap: wrap;
+}
+/* 窗口窄时把后面的时间、判定换到下一行，不把标题挤成一列字 */
+.aic-card-hd > .grow,
+.aic-res-head > .grow {
+  flex-basis: 120px;
+}
 .aic-card-what {
   line-height: 1.5;
   white-space: pre-wrap;
@@ -1558,6 +1567,45 @@
 }
 .aic-res-foot {
   padding: 10px 18px 14px;
+}
+/* 窗口窄、卡片放不下两栏时：检查和文件上下排，说明和按钮换行 */
+.aic-res {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .aic-res-cols {
+    flex-direction: column;
+  }
+  .aic-res-col,
+  .aic-res-col.is-files {
+    flex: none;
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .aic-res-ck {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    height: auto;
+    padding: 4px 0;
+  }
+  .aic-res-ck-name {
+    flex: 1 0 calc(100% - 28px);
+    max-width: calc(100% - 28px);
+  }
+  .aic-res-ck > .grow {
+    padding-left: 28px;
+  }
+  .aic-res-say > .row,
+  .aic-res-foot {
+    flex-wrap: wrap;
+  }
+  .aic-res-foot {
+    justify-content: flex-end;
+  }
+  .aic-res-foot > .grow {
+    display: none;
+  }
 }
 .aic-acc-btn {
   margin-top: 8px;
