@@ -106,6 +106,7 @@ import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
+import { filesText, ticketFiles } from './ticket-material.ts';
 import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
@@ -212,12 +213,7 @@ async function missingFixers(tx: Tx, ticketId?: string) {
 /** The report as the AI node reads it: body, the repro steps the person listed, the names of its files. */
 export function reportOf(t: { body: string; reproSteps: string[]; attachments: TicketFile[] }) {
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
-  const files = t.attachments.map((f) => `- ${f.name}`).join('\n');
-  return [
-    t.body,
-    steps && `${tr('ticket.repro_steps')}\n${steps}`,
-    files && `${tr('ticket.files')}\n${files}`,
-  ]
+  return [t.body, steps && `${tr('ticket.repro_steps')}\n${steps}`, filesText(t.attachments)]
     .filter(Boolean)
     .join('\n\n');
 }
@@ -2146,6 +2142,9 @@ export async function restartRound(
     status: 'fixing',
     currentRound: t.currentRound + 1,
   } as never);
+  const pictures = (await ticketFiles(tx, t))
+    .filter((f) => round && f.sent_back === round.roundNo)
+    .map((f) => f.name);
   await startRound(tx, ctx, {
     ticket: fresh,
     project: project!,
@@ -2159,6 +2158,7 @@ export async function restartRound(
       comment: o.comment,
       category: o.category ?? (o.cause === 'code_rejected' ? null : o.cause),
       location: o.location ?? null,
+      ...(pictures.length ? { pictures } : {}),
     },
     ...(o.restartFrom && round ? { restart: { from: o.restartFrom, round } } : {}),
     ...(o.merge ? { merge: o.merge } : {}),

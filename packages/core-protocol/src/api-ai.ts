@@ -198,8 +198,14 @@ export const AiItem = Type.Object({
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
   versions: Type.Optional(Nullable(AiVersions)),
-  /** tool：哪个工具、结果是否出错 */
-  tool: Type.Optional(Type.Object({ name: Type.String(), failed: Type.Boolean() })),
+  /** tool：哪个工具、结果是否出错；about 是看的哪一个（附件名） */
+  tool: Type.Optional(
+    Type.Object({
+      name: Type.String(),
+      failed: Type.Boolean(),
+      about: Type.Optional(Type.String()),
+    }),
+  ),
   /** tool：它交出来给人看的卡 */
   layout_draft: Type.Optional(LayoutDraftCard),
   suggestion: Type.Optional(AiSuggestion),

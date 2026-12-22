@@ -30,7 +30,7 @@ import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 
-const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
+export const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
   path.join(dir, ws, evidenceFileName(sha256, contentType));
 
 /** Writes a file once (local disk, not a network call), so a row never points at a missing file. */

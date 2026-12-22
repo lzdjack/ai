@@ -11,8 +11,11 @@ import path from 'node:path';
 import {
   RUNNER_PATHS,
   type AiSettingsView,
+  type AiVisionResult,
   type CredentialEnvelope,
   type HeartbeatResponse,
+  type ProjectList,
+  type ProjectReadiness,
   type RunnerConnectCheck,
   type RunnerConnectInfo,
   type RunnerEnrollment,
@@ -58,12 +61,19 @@ const proxyKeys = crypto.generateKeyPairSync('x25519');
 const proxyPem = proxyKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const tried: (ModelGateway | undefined)[] = [];
 let proxyUp = true;
+/** what the model answers to the little picture of digits (看截图) */
+let look: (model?: string) => ReturnType<ModelProxy['try']> = async () => ({
+  ok: true,
+  ms: 900,
+  error: null,
+});
 const proxy: ModelProxy = {
   info: async () => {
     if (!proxyUp) throw new Error('not running');
     return {
       api: 'openai-responses',
       model: 'server-model',
+      address: 'server-address',
       port: 0,
       key: {
         public_key: proxyKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
@@ -71,9 +81,10 @@ const proxy: ModelProxy = {
       },
     };
   },
-  try: async (g) => {
+  try: async (o) => {
     if (!proxyUp) throw new Error('not running');
-    tried.push(g);
+    if (o.look) return look(o.gateway?.model ?? o.model);
+    tried.push(o.gateway);
     return { ok: true, ms: 1200, error: null };
   },
   // the settings pages send no model traffic
@@ -557,7 +568,51 @@ describe('设置 → 全局 AI', () => {
     expect(before).toBe(r.body.rev);
     expect((await aiView()).last_try).toMatchObject({ ok: true, ms: 1200 });
 
-    r = await put(r.body.rev, null);
+    // 看截图：先让模型认一张小图，认对了才打开；换了地址或协议就回到关着
+    const see = (model: string, on: boolean, token?: string) =>
+      call<AiVisionResult>('PUT', `${ws()}/ai-settings/vision`, {
+        body: { model, on },
+        ...(token ? { token } : {}),
+      });
+    const projects = (await call<ProjectList>('GET', `${ws()}/projects`)).body.items;
+    const sees = async () =>
+      (await call<ProjectReadiness>('GET', `${ws()}/projects/${projects[0]!.id}/readiness`)).body
+        .sees_pictures;
+    expect((await see('m2', true, member)).status).toBe(403);
+    const pass = look;
+    look = async () => ({ ok: false, ms: 900, error: 'wrong_digits', said: '看不到图片' });
+    const blind = await see('m2', true);
+    expect(blind.body).toMatchObject({
+      error: 'wrong_digits',
+      said: '看不到图片',
+      settings: { vision_models: [] },
+    });
+    expect(await sees()).toBe(false);
+    look = pass;
+    expect((await see('m2', true)).body).toMatchObject({
+      error: null,
+      settings: { vision_models: ['m2'] },
+    });
+    expect((await aiView()).changes[0]!.fields).toEqual(['vision_models']);
+    expect((await see('m3', true)).body.settings.vision_models).toEqual(['m2', 'm3']);
+    expect((await see('m3', false)).body.settings.vision_models).toEqual(['m2']);
+    expect(await sees()).toBe(true);
+    // the connection changed while the model was looking
+    look = async (m) => {
+      const { rev } = await aiView();
+      await put(rev, { ...gw, base_url: 'https://other.test', api_key: 'sk-12345678abcd' });
+      return pass(m);
+    };
+    const late = await see('m3', true);
+    look = pass;
+    expect(late.status).toBe(409);
+    expect(late.body).toMatchObject({ code: 'ai.connection_changed' });
+    expect((await aiView()).vision_models).toEqual([]);
+    // back at the first address: tested again
+    await put((await aiView()).rev, { ...gw, model: 'm2', api_key: 'sk-12345678abcd' });
+    expect((await aiView()).vision_models).toEqual([]);
+
+    r = await put((await aiView()).rev, null);
     expect(r.body).toMatchObject({ gateway: { source: 'server' }, last_try: null });
     const [old] = await asUser((tx) =>
       tx.select().from(secretItems).where(eq(secretItems.id, secret.id)),

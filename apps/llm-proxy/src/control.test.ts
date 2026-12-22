@@ -4,18 +4,58 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { sealToRunner } from '@cloudcraft/core-protocol/envelope';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startLlmProxy, type RunningProxy } from './control.ts';
+import { digitsPng } from './digits-png.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-proxy-'));
 const sock = path.join(dir, 'p.sock');
 const seen: { url?: string; auth?: string; model: string }[] = [];
+/** what a model that sees reads: the four digits, each a 5×7 grid of dots with one dot between */
+function read(png: Buffer): string {
+  const pixels = (b: Buffer) => {
+    const len = b.readUInt32BE(33);
+    return { width: b.readUInt32BE(16), raw: zlib.inflateSync(b.subarray(41, 41 + len)) };
+  };
+  const cut = ({ width, raw }: ReturnType<typeof pixels>, n: number) => {
+    const dot = width / (n * 6 + 5);
+    const lines = Array.from({ length: raw.length / (width + 1) }, (_, y) =>
+      raw.subarray(y * (width + 1) + 1, (y + 1) * (width + 1)),
+    );
+    return Array.from({ length: n }, (_, i) =>
+      Buffer.concat(lines.map((l) => l.subarray((3 + i * 6) * dot, (8 + i * 6) * dot))),
+    );
+  };
+  const known = [...'0123456789'].map((d) => cut(pixels(digitsPng(d)), 1)[0]!);
+  return cut(pixels(png), 4)
+    .map((c) => known.findIndex((k) => k.equals(c)))
+    .join('');
+}
 const upstream = http.createServer((req, res) => {
   let text = '';
   req.on('data', (d: Buffer) => (text += d.toString()));
   req.on('end', () => {
     const { model } = JSON.parse(text) as { model: string };
+    const png = /iVBOR[\w+/=]+/.exec(text)?.[0];
+    if (png) {
+      const said =
+        model === 'sees' ? `The number is ${read(Buffer.from(png, 'base64'))}.` : "I can't see it";
+      const api = req.url!.replace(/^(\/v1)?\//, '');
+      const answer = {
+        'chat/completions': { choices: [{ message: { role: 'assistant', content: said } }] },
+        responses: {
+          output: [
+            { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: said }] },
+          ],
+        },
+        messages: { role: 'assistant', content: [{ type: 'text', text: said }] },
+      }[api];
+      return void res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(answer));
+    }
     seen.push({ url: req.url, auth: req.headers.authorization, model });
     if (req.headers.authorization === 'Bearer bad-key-1234')
       return void res.writeHead(401).end('no such key: bad-key-1234');
@@ -27,10 +67,10 @@ const upstream = http.createServer((req, res) => {
 let base: string;
 let p: RunningProxy;
 
-const control = (url: string, body?: unknown) =>
+const control = (url: string, body?: unknown, socketPath = sock) =>
   new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
     const req = http.request(
-      { socketPath: sock, method: body === undefined ? 'GET' : 'POST', path: url },
+      { socketPath, method: body === undefined ? 'GET' : 'POST', path: url },
       (res) => {
         let text = '';
         res.on('data', (d: Buffer) => (text += d.toString()));
@@ -158,6 +198,27 @@ describe('模型代理的控制口', () => {
     // its key stays across restarts and only this user can read it
     expect(fs.statSync(`${sock}.key`).mode & 0o777).toBe(0o400);
   });
+
+  it.each(['openai-completions', 'openai-responses', 'anthropic-messages'] as const)(
+    '%s：带图测试认对数字才算能看图，答错带上它说的话',
+    async (api) => {
+      const socket = `${sock}.${api}`;
+      const own = await startLlmProxy({
+        upstream: { api, baseUrl: base, apiKey: 'server-key', model: 'blind' },
+        port: 0,
+        controlSocket: socket,
+      });
+      try {
+        expect(own.info.address).toMatch(/^[0-9a-f]{16}$/);
+        const no = (await control('/try', { look: true }, socket)).body;
+        expect(no).toMatchObject({ ok: false, error: 'wrong_digits', said: "I can't see it" });
+        const yes = (await control('/try', { look: true, model: 'sees' }, socket)).body;
+        expect(yes).toMatchObject({ ok: true, error: null });
+      } finally {
+        await own.close();
+      }
+    },
+  );
 
   it('失败的调用计入失败数', async () => {
     const t = token();

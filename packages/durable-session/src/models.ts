@@ -32,6 +32,8 @@ export interface ModelRoute {
   apiKey: string;
   /** 让模型想多深；不给就按模型自己的默认 */
   reasoning?: ThinkingLevel;
+  /** 这个模型能看图；不能的，对话里已有的图发出去前换成一句文字 */
+  images: boolean;
   /** 这次请求结束（答完、出错、被停）时调用一次 */
   close(): void;
 }
@@ -49,7 +51,7 @@ const PLAIN = {
 
 /** 不进会话、没有工具的一问一答（§16.1「都走同一个模型层」）：回答的文字；没答成就抛错，到没到时间看 `signal` */
 export async function askOnce(
-  r: Omit<ModelRoute, 'close'>,
+  r: Omit<ModelRoute, 'close' | 'images'>,
   o: { system: string; text: string; maxTokens: number; signal: AbortSignal },
 ): Promise<string> {
   const answer = await PROTOCOLS[r.api]()
@@ -93,6 +95,7 @@ export const proxiedStreams = (route: () => Promise<ModelRoute>): ProviderStream
             api: r.api,
             id: r.model,
             baseUrl: r.baseUrl,
+            input: r.images ? ['text', 'image'] : ['text'],
             ...(r.reasoning ? { reasoning: true } : {}),
           };
           const think = r.reasoning ? { reasoning: r.reasoning } : {};

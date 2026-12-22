@@ -490,6 +490,8 @@ export type ProjectReadinessItem = Static<typeof ProjectReadinessItem>;
 export const ProjectReadiness = Type.Object({
   ready: Type.Boolean(),
   items: Type.Array(ProjectReadinessItem),
+  /** a new ticket's Bot runs on a model that may see the pictures people attach (06 §17.1 item 17) */
+  sees_pictures: Type.Boolean(),
 });
 export type ProjectReadiness = Static<typeof ProjectReadiness>;
 

@@ -41,6 +41,13 @@ export interface AiEgressStored {
   }[];
 }
 
+/** 一个测过能看图的模型；address：空间自己网关的地址，服务器默认的是 `server:` 加地址的指纹 */
+export interface AiVisionModel {
+  api: string;
+  address: string;
+  model: string;
+}
+
 export const aiSettings = workspaceTable(
   'ai_settings',
   {
@@ -59,6 +66,8 @@ export const aiSettings = workspaceTable(
     /** null: the defaults (AI_LIMIT_DEFAULTS) */
     limits: jsonb().$type<AiLimits>(),
     lastTry: jsonb().$type<AiTryResult>(),
+    /** 看得懂图的模型（06 §17.1 第 17 条）：测过才记，协议、地址、模型都对上才算；null：一个都没有 */
+    visionModels: jsonb().$type<AiVisionModel[]>(),
     /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */
     guard: jsonb().$type<AiGuard>(),
     /** 服务端电脑的出网规则（06 §16.2 D9，AC4d-3）；null：没有规则，上传上限用默认值 */

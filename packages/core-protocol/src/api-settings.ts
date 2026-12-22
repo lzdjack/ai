@@ -200,6 +200,20 @@ export const SetAiGatewayRequest = Type.Object(
 );
 export type SetAiGatewayRequest = Static<typeof SetAiGatewayRequest>;
 
+/** 看截图：打开前先让这个模型认一张带数字的小图，认对了才打开 */
+export const SetAiVisionRequest = Type.Object(
+  { model: Type.String({ minLength: 1, maxLength: 200 }), on: Type.Boolean() },
+  closed,
+);
+export type SetAiVisionRequest = Static<typeof SetAiVisionRequest>;
+
+export interface AiVisionResult {
+  settings: AiSettingsView;
+  /** 没打开：为什么；`wrong_digits` 是没认出数字，said 是模型答的话 */
+  error: string | null;
+  said: string | null;
+}
+
 /** One short request to the model, sent by the model proxy. */
 export interface AiTryResult {
   ok: boolean;
@@ -227,6 +241,8 @@ export interface AiSettingsView {
   /** a server default exists, so the own gateway can be dropped */
   server_default: boolean;
   last_try: AiTryResult | null;
+  /** models of the gateway in use that may see screenshots */
+  vision_models: string[];
   prompt: string;
   browser_repro: boolean;
   limits: AiLimits;

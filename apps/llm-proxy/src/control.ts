@@ -2,7 +2,7 @@
 // requests to a loopback port, each under a round token registered beforehand over a control Unix
 // socket that only this OS user can open.
 // Control API (JSON): GET /info → {api, model, port, key}; POST /rounds/open {token, max_requests?,
-// gateway?, model?, holder?} → {api, model}, 410 when the holder was taken over; POST /rounds/close {token} → usage; POST /try {gateway?}.
+// gateway?, model?, holder?} → {api, model}, 410 when the holder was taken over; POST /rounds/close {token} → usage; POST /try {gateway?, model?, look?}.
 //
 // A workspace's own gateway arrives as {envelope, model}: address, protocol and API key sealed to this
 // process's X25519 key (docs/06 §2.10 llm_gateway), so whoever stores or forwards it cannot read it,
@@ -20,6 +20,8 @@ export interface ProxyInfo {
   /** the server's own model; null: none was set up */
   api: LlmUpstream['api'] | null;
   model: string | null;
+  /** which address that model is at, without telling it: changes when the address does */
+  address: string | null;
   /** loopback port the AI sessions send /llm requests to */
   port: number;
   /** credentials for this proxy are sealed to it */
@@ -82,6 +84,9 @@ export async function startLlmProxy(o: {
   const info: ProxyInfo = {
     api: o.upstream?.api ?? null,
     model: o.upstream?.model ?? null,
+    address: o.upstream
+      ? crypto.createHash('sha256').update(o.upstream.baseUrl).digest('hex').slice(0, 16)
+      : null,
     port: (proxy.server.address() as AddressInfo).port,
     key: { public_key: key.public_key, fingerprint: key.fingerprint },
   };
@@ -101,6 +106,8 @@ export async function startLlmProxy(o: {
         gateway?: GatewayRef;
         /** another model of the server's own upstream (the second look at deliveries, 06 §5.7) */
         model?: unknown;
+        /** /try: whether the model reads a picture */
+        look?: unknown;
         /** the AI session the request is for, and its lease token (06 §16.5 第 4 条) */
         holder?: { id?: unknown; epoch?: unknown };
       };
@@ -117,19 +124,18 @@ export async function startLlmProxy(o: {
           ? json(200, { ok: false, ms: 0, error: 'sealed_to_another_key' })
           : json(409, { error: 'the model credential cannot be opened here; enter it again' });
       }
+      const u =
+        own ??
+        (o.upstream && typeof p.model === 'string' && p.model
+          ? { ...o.upstream, model: p.model }
+          : o.upstream);
       if (req.method === 'POST' && req.url === '/try') {
-        const u = own ?? o.upstream;
         if (!u) return json(200, { ok: false, ms: 0, error: 'no_model' });
-        return void tryUpstream(u).then((r) => json(200, r));
+        return void tryUpstream(u, { look: p.look === true }).then((r) => json(200, r));
       }
       if (typeof p.token !== 'string' || !TOKEN.test(p.token))
         return json(400, { error: 'bad token' });
       if (req.method === 'POST' && req.url === '/rounds/open') {
-        const u =
-          own ??
-          (o.upstream && typeof p.model === 'string' && p.model
-            ? { ...o.upstream, model: p.model }
-            : o.upstream);
         const opened = proxy.openRound(
           p.token,
           {

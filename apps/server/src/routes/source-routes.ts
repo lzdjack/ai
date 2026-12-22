@@ -57,6 +57,7 @@ import {
   type Upload,
 } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
 import { getProjectReadiness } from '../service/project-readiness.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
@@ -128,6 +129,7 @@ export function sourceRoutes(
   a: AccountSettings,
   s: src.SourceSettings,
   evidenceDir: string,
+  proxy: ModelProxy | undefined,
 ) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -300,7 +302,7 @@ export function sourceRoutes(
     { schema: { params: Item, response: { 200: ProjectReadiness } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return getProjectReadiness(db, user(req), ws, id);
+      return getProjectReadiness(db, proxy, user(req), ws, id);
     },
   );
   app.delete(

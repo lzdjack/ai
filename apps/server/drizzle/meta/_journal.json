@@ -743,6 +743,13 @@
       "when": 1797928383138,
       "tag": "0105_small_captain_cross",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797931152576,
+      "tag": "0106_opposite_wraith",
+      "breakpoints": true
     }
   ]
 }

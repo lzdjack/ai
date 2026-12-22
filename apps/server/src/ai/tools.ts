@@ -16,6 +16,7 @@ import {
   type Context,
   type ConversationId,
   type EntryRecord,
+  type FittedImage,
   type HookApi,
   type ToolArgs,
   type ToolRegistration,
@@ -104,11 +105,11 @@ export interface AiTool {
   describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
   fields?(args: object): AiCardField[];
-  /** text 给模型，cards 给人看、模型看不到 */
+  /** text 和 images 给模型，cards 给人看、模型看不到 */
   run(
     args: object,
     call: AiToolCall,
-  ): Promise<{ text: string; resultRef?: string; cards?: ToolCards }>;
+  ): Promise<{ text: string; images?: FittedImage[]; resultRef?: string; cards?: ToolCards }>;
 }
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
@@ -196,8 +197,16 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
     replay: t.effect === 'irreversible' ? 'unsafe' : 'safe',
     async execute(input, api, context) {
       const args = input as object;
-      const say = (text: string, isError = false, cards?: ToolCards) => ({
-        output: [{ type: 'text' as const, text }],
+      const say = (
+        text: string,
+        isError = false,
+        cards?: ToolCards,
+        images: FittedImage[] = [],
+      ) => ({
+        output: [
+          { type: 'text' as const, text },
+          ...images.map((x) => ({ type: 'image' as const, ...x })),
+        ],
         isError,
         ...(cards
           ? {
@@ -299,6 +308,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             : r.text,
           false,
           r.cards,
+          r.images,
         );
       } catch (e) {
         if (e instanceof OutletRefusedError && e.answer !== 'lease_lost')
