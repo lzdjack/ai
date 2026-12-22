@@ -329,6 +329,10 @@ async function collectUnassignedTicket(o: {
   projectId?: string;
   priority?: string;
   withIdentityIssue?: boolean;
+  /** 原单列出的附件名 */
+  sourceFiles?: string[];
+  /** 在云匠里建单时上传的附件名 */
+  uploaded?: string[];
 }) {
   const pid = o.projectId ?? A.projectId;
   const extId = `EXT-${crypto.randomUUID().slice(0, 8)}`;
@@ -363,10 +367,23 @@ async function collectUnassignedTicket(o: {
             environment: null,
             affected_version: null,
             comments: [],
-            attachments: [],
+            attachments: (o.sourceFiles ?? []).map((name) => ({
+              name,
+              url: `https://jira.example.test/files/${name}`,
+              size: 10,
+            })),
           },
         },
       });
+      if (o.uploaded)
+        await updateRow(tx, ctx, tickets, created.ticket.id, {
+          attachments: o.uploaded.map((name) => ({
+            id: crypto.randomUUID(),
+            name,
+            content_type: 'image/png',
+            size_bytes: 20,
+          })),
+        });
       if (o.withIdentityIssue) {
         await insertRow(tx, ctx, identityIssues, {
           projectId: pid,
@@ -1031,6 +1048,58 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
         )
       ).rows.map((x) => x.user_id),
     ).toEqual([fixer2Id]);
+  });
+
+  it('建单时上传的和原单列出的附件都给到分诊：输入和 read_ticket 里有文件名，并说明不要再要截图；没附件不说', async () => {
+    const run = async (o: Parameters<typeof collectUnassignedTicket>[0]) => {
+      const tk = await collectUnassignedTicket(o);
+      let read = '';
+      let prompt = '';
+      modelHandler = (ctx) => {
+        const asked = msgText(ctx.messages.findLast((m) => m.role === 'user')!);
+        // 上一张单交完后的收尾回答也走到这里
+        if (!asked.includes(tk.id)) return fauxAssistantMessage([fauxText('分诊完成')]);
+        prompt = asked;
+        const done = currentTurnCalls(ctx);
+        if (!done.length)
+          return fauxAssistantMessage([fauxToolCall('read_ticket', {})], { stopReason: 'toolUse' });
+        read = done[0]!.text;
+        if (done.length > 1) return fauxAssistantMessage([fauxText('分诊完成')]);
+        const field = {
+          key: 'kind',
+          value: 'bug',
+          reason: '是缺陷',
+          confidence: 'high',
+          source: done[0]!.id,
+        };
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('submit_triage', {
+              summary: '字数上限不对',
+              fields: [field],
+              similar: [],
+              missing: [],
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        );
+      };
+      expect((await driveTriageToEnd(tk.id)).status).toBe('done');
+      return { read, prompt };
+    };
+    const withFiles = await run({
+      title: '标题字数上限不对',
+      body: '规则写在截图里',
+      sourceFiles: ['原单.png'],
+      uploaded: ['截图-1.png'],
+    });
+    const listed = '"attachments":[{"name":"截图-1.png","size":20},{"name":"原单.png","size":10}]';
+    expect(withFiles.read).toContain(listed);
+    expect(withFiles.prompt).toContain(listed);
+    expect(withFiles.prompt).toContain('never report as missing a screenshot that is attached');
+    const without = await run({ title: '导出按钮没反应', body: '点了没反应' });
+    expect(without.prompt).toContain('"attachments":[]');
+    expect(without.prompt).not.toContain('never report as missing');
   });
 
   it('不合格 submit_triage 拒收、重交 2 次失败并放行第 1 轮；连续失败通知管理员并节流；等满 wait_before_fix_min 放行不卡单', async () => {

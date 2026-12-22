@@ -95,7 +95,7 @@ import { notify } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { resolveTriageSkill } from './skill-service.ts';
 import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import { fence } from './ticket-material.ts';
+import { fence, triageFiles } from './ticket-material.ts';
 import { canSeeProject, ownerOf } from './ticket-owner.ts';
 import {
   notifyNewTicket,
@@ -831,10 +831,7 @@ function buildTriageTurnPrompt(o: {
     at: c.at,
     body: c.body.slice(0, COMMENT_PROMPT_MAX),
   }));
-  const attachments = (snap?.attachments ?? []).map((a) => ({
-    name: a.name,
-    size: a.size,
-  }));
+  const attachments = triageFiles(o.ticket);
   const ticketPayload = {
     ticket_id: o.ticket.id,
     ticket_no: no,
@@ -868,6 +865,11 @@ function buildTriageTurnPrompt(o: {
     ...(o.previousSummary ? [`Previous triage summary: ${o.previousSummary}`] : []),
     `Allowed labels (pick at most 3): ${o.settings.labels.join(', ') || '(none)'}`,
     `Enabled missing-info keys: ${enabledAsk.join(', ') || '(none)'}`,
+    ...(attachments.length
+      ? [
+          'The ticket has attachments. You see their names only, but the people and the fixing Bot can open them: never report as missing a screenshot that is attached, or what the ticket says an attachment shows.',
+        ]
+      : []),
     ...(o.rules.length
       ? [
           'Active workspace triage rules (cite rule_id when a rule applies):',

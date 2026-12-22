@@ -21,7 +21,16 @@ import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from '../runner/demo-project.ts';
 import { startDrillAi } from '../runner/drill-model.ts';
 import { drillSandbox, fail, sec, startHarness, waitFor } from '../runner/harness.ts';
-import { addUsage, avg, costOf as costUsd, k, pct, pricing, usd, type Usage } from './common.ts';
+import {
+  addUsage,
+  avg,
+  costOf as costUsd,
+  pct,
+  pricing,
+  usageText,
+  usd,
+  type Usage,
+} from './common.ts';
 import { hiddenCheck } from './hidden-check.ts';
 
 const EVAL_NAMESPACE = 'eval';
@@ -48,7 +57,7 @@ const bugs = wanted.length ? all.filter((b) => wanted.includes(b.id)) : all;
 
 const api = drill ? 'openai-completions' : (c.CC_LLM_API ?? 'openai-responses');
 const price = drill ? null : pricing(c);
-const costOf = (u: Usage | null) => costUsd(u, price, api);
+const costOf = (u: Usage | null) => costUsd(u, price);
 type Json = Record<string, unknown>;
 
 /** where a ticket stopped: `done` is fixed (platform verdict and hidden test both passed) */
@@ -245,9 +254,7 @@ await withSim(c, async (simBase) => {
 
 function line(r: Result) {
   const u = r.usage;
-  const use = u
-    ? `${u.requests} 次请求，输入 ${k(u.input)}（缓存 ${pct(u.cacheRead, u.input)}），输出 ${k(u.output)}，${usd(costOf(u))}`
-    : '没有用量';
+  const use = u ? `${usageText(u)}，${usd(costOf(u))}` : '没有用量';
   const head = `${r.stage === 'done' ? '✓' : '✗'} ${r.bug.id} ${r.no ?? ''} [${r.bug.level}] ${sec(r.ms).padStart(7)}（AI ${r.aiMs === null ? '—' : sec(r.aiMs)}）  ${use}`;
   return r.stage === 'done' ? head : `${head}\n    ${STAGE[r.stage]}：${r.reason ?? ''}`;
 }
@@ -269,9 +276,7 @@ function summary(rs: Result[]) {
   console.log(
     `平均耗时 ${sec(avg(rs.map((r) => r.ms)))}（修好的 ${sec(avg(ok.map((r) => r.ms)))}；其中 AI 步平均 ${sec(avg(rs.filter((r) => r.aiMs !== null).map((r) => r.aiMs!)))}）`,
   );
-  console.log(
-    `用量合计 ${k(total.requests)} 次请求，输入 ${k(total.input)}（缓存命中 ${pct(total.cacheRead, total.input)}），输出 ${k(total.output)}`,
-  );
+  console.log(`用量合计 ${usageText(total)}`);
   if (known.length)
     console.log(
       `花费合计 ${usd(known.reduce((s, x) => s + x, 0))}，平均每题 ${usd(avg(known))}，每修好一题 ${usd(ok.length ? known.reduce((s, x) => s + x, 0) / ok.length : null)}`,

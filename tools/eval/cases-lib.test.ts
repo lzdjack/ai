@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimate, overlap, parseCaseArgs, tally, type Tallied } from './cases-lib.ts';
+import { costOf, usageText } from './common.ts';
 
 describe('pnpm eval:cases（P10e）', () => {
   it('选择条件：id 前缀、空间、项目、结论、条数；只列时默认多列一些；看不懂的参数直接报错', () => {
@@ -32,12 +33,18 @@ describe('pnpm eval:cases（P10e）', () => {
   });
 
   it('花钱前的估算按 S3 实测每例用量算；没配单价只给用量', () => {
-    expect(estimate(3, null, 'openai-responses')).toEqual({
+    expect(estimate(3, null)).toEqual({
       usage: { requests: 36, input: 411_000, output: 8_100, cacheRead: 0 },
       cost: null,
     });
-    const priced = estimate(1, { input: 2, cached: 0.5, output: 8 }, 'openai-responses');
+    const priced = estimate(1, { input: 2, cached: 0.5, output: 8 });
     expect(priced.cost).toBeCloseTo((137_000 * 2 + 2_700 * 8) / 1e6);
+  });
+
+  it('输入不含缓存命中：显示时加起来，缓存部分按缓存单价算', () => {
+    const u = { requests: 36, input: 100_000, output: 4_000, cacheRead: 600_000 };
+    expect(usageText(u)).toBe('36 次请求，输入 70.0 万（缓存命中 86%），输出 4000');
+    expect(costOf(u, { input: 2, cached: 0.5, output: 8 })).toBeCloseTo(0.2 + 0.3 + 0.032);
   });
 
   it('成功率分栏：通过的用例按有没有复核测试分两栏，被打回的只报平台判定、另列原因；跑不了的不算', () => {
