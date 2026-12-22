@@ -56,7 +56,7 @@ import { coreTools } from './core-tools.ts';
 import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
-import { toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
+import { haltCall, toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
@@ -90,6 +90,8 @@ interface Open {
 
 /** 空闲要连着看到两次才算数：刚提交的输入到开始跑之间有一小段 */
 const SETTLE_MS = 20;
+/** 回合停下时让电脑上还在跑的命令也停，最多等电脑这么久 */
+const HALT_MS = 5_000;
 
 export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   const s = d.settings;
@@ -234,6 +236,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       );
     }, s.leaseMs / 3);
     const opened = new Map<ConversationId, Open>();
+    // 停下的回合留在电脑上的命令：发停止不挡着回合结束，会话还回去之前等它发完（网关只认还持有会话的）
+    const halting = new Set<Promise<void>>();
     try {
       const root = await harness.root(ctx, {
         agent: { model: ref },
@@ -270,9 +274,18 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       const overTime = turnClock(s, inTx);
 
       /** 上一个回合没答完就结束了：留一条说明 */
-      const noteEnd = async ({ conversation }: Open, why?: AiTurnEndReason) => {
+      const noteEnd = async ({ conversation, session }: Open, why?: AiTurnEndReason) => {
         const f = (await liveOf(conversation.id))?.runFailure;
-        if (f) await writeTurnEnd(conversation, f, why ?? endReason(f), inTx, id, ctx);
+        if (f)
+          await writeTurnEnd(conversation, f, why ?? endReason(f), inTx, id, ctx, (x) => {
+            const p = haltCall(tools, { db: d.db, lease }, session.ownerUserId, x, HALT_MS)
+              .catch((e: unknown) => d.onError(e, id))
+              .finally(() => {
+                halting.delete(p);
+                poke();
+              });
+            halting.add(p);
+          });
       };
       const stopTurn = async (x: Open, why: AiTurnEndReason) => {
         await x.conversation.abort(ctx);
@@ -340,15 +353,17 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           await x.view.write(ctx);
         }
         const wake = harness.wake();
-        quiet = wake.active || inbox.length > 0 || poked ? 0 : quiet + 1;
+        const busy = wake.active || halting.size > 0;
+        quiet = busy || inbox.length > 0 || poked ? 0 : quiet + 1;
         if (quiet < 2) {
-          await nap(wake.active ? s.pollMs : SETTLE_MS);
+          await nap(busy ? s.pollMs : SETTLE_MS);
           continue;
         }
         await harness.close(ctx);
         await releaseAiSession(d.db, lease, wake.at === undefined ? null : new Date(wake.at), s);
         return;
       }
+      await Promise.all(halting);
       await harness.close(ctx);
       await releaseAiSession(d.db, lease, new Date(0), s);
     } catch (e) {
