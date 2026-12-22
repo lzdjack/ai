@@ -18,7 +18,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
-  FileIcon,
   FolderIcon,
   GlobeIcon,
   LockIcon,
@@ -936,6 +935,21 @@ export function RepoPickerDrawer(p: {
 type Editable = 'default_branch' | 'package_manager' | 'build_command' | 'test_command';
 const EDITABLE: Editable[] = ['default_branch', 'package_manager', 'build_command', 'test_command'];
 
+/** 探测结果这一行的值是从哪来的；人改过的写「手动改过」 */
+const PROBE_FROM = {
+  package_manager: ['pm_field', 'pm_lockfile', 'pm_default'],
+  build_command: ['build_script'],
+  test_command: ['test_dep', 'test_script'],
+} as const;
+function probeFrom(r: RepoRow, field: keyof typeof PROBE_FROM, t: ReturnType<typeof useT>) {
+  if (r.manual_overrides.includes(field)) return t('ob.tn.probe.from.manual');
+  for (const from of PROBE_FROM[field]) {
+    const note = r.probe.notes.find((n) => n.code === `probe.${from}`);
+    if (note) return t(`ob.tn.probe.from.${from}`, note.params);
+  }
+  return null;
+}
+
 export function RepoTuneDrawer(p: {
   calls: OnboardingCalls;
   repo: RepoRow;
@@ -1306,34 +1320,24 @@ export function RepoTuneDrawer(p: {
         <div className="col">
           {(
             [
-              ['pm', eff?.package_manager, true],
-              ['build', eff?.build_command, true],
-              ['test', eff?.test_command, true],
-              ['verify', eff ? t(`ob.tn.probe.verify.${eff.verify_strategy}`) : null, false],
+              ['pm', eff?.package_manager, probeFrom(r, 'package_manager', t)],
+              ['build', eff?.build_command, probeFrom(r, 'build_command', t)],
+              ['test', eff?.test_command, probeFrom(r, 'test_command', t)],
+              ['verify', eff ? t(`ob.tn.probe.verify.${eff.verify_strategy}`) : null, null],
             ] as const
-          ).map(([k, value, mono]) => (
+          ).map(([k, value, from]) => (
             <div key={k} className="row g12 ob-probe-row">
               <span className={`ob-probe-mark${value ? ' is-ok' : ''}`}>
                 {value ? <CheckIcon width={12} height={12} strokeWidth={2.6} /> : null}
               </span>
               <span className="f13 w6 ob-probe-name">{t(`ob.tn.probe.${k}`)}</span>
-              <span className={`f13 t2 grow ell${mono && value ? ' mono' : ''}`}>
+              <span className="f12 t2 grow ell">
                 {value ?? t('ob.tn.probe.empty')}
+                {value && from ? ` · ${from}` : null}
               </span>
             </div>
           ))}
         </div>
-        {r.probe.notes.length ? (
-          <div className="row g6 f12 t3" style={{ marginTop: 4 }}>
-            <FileIcon width={13} height={13} style={{ flex: 'none' }} />
-            <span
-              className="grow ell"
-              title={r.probe.notes.map((n) => t(n.code, n.params)).join('\n')}
-            >
-              {r.probe.notes.map((n) => t(n.code, n.params)).join(' · ')}
-            </span>
-          </div>
-        ) : null}
         {at ? (
           <div className="f11 t3" style={{ marginTop: 2 }}>
             {probeSec !== null
