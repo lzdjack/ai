@@ -1543,15 +1543,17 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
     policy: { type: string; users?: string[] };
   }>(sql`
     select m.ticket_id, m.project_id, t.created_by,
-           case when m.direction = 'to_main' then rc.main_branch_reviewers
-                else rc.test_branch_reviewers end as policy
+           case when m.direction = 'to_main' then rt.main_reviewers
+                else rt.test_reviewers end as policy
       from merge_requests m
       join tickets t on t.id = m.ticket_id
       join node_runs nr on nr.flow_instance_id = m.flow_instance_id
-       and nr.status = 'waiting_human' and nr.node_key like '%\_mr\_review'
+       and nr.status = 'waiting_human'
+       -- a bundle reviews its repos' MRs one after another: the one waiting now
+       and split_part(nr.node_key, '@', 1) like '%\_mr\_review'
+       and split_part(nr.node_key, '@', 2) in ('', m.repo_id::text)
       join repo_targets rt on rt.repo_id = m.repo_id and rt.project_id = m.project_id
        and rt.deleted_at is null
-      join release_configs rc on rc.repo_target_id = rt.id and rc.deleted_at is null
      where m.state = 'open' and m.deleted_at is null`);
   for (const r of mrs.rows) {
     const p = r.policy;

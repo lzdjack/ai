@@ -1,8 +1,9 @@
 // 配置下发与锁定 in /admin (docs/06 §2.3 scoped_configs, 01 §10.7): non-secret settings the workspace
 // hands down to its projects.
 //
-// A release key is one policy column of every repository's release settings, read in many places, so
-// the workspace value is written through to the rows rather than resolved when read. A row follows the
+// A release key is one policy column of every repository of a project (repo_targets, released or not),
+// read in many places, so the workspace value is written through to the rows rather than resolved when
+// read; a repository joining a project starts with the workspace values. A row follows the
 // workspace while it holds the workspace value (the default while none is set): changing the value
 // moves the rows that held the old one. Locking first keeps each row's own value in `saved`, then sets
 // the workspace value; the release settings refuse to change a locked field. Unlocking writes the kept
@@ -29,7 +30,6 @@ import { Value } from 'typebox/value';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   projects,
-  releaseConfigs,
   repoTargets,
   repos,
   scopedConfigs,
@@ -42,7 +42,7 @@ import { checkPolicy } from './release-config-service.ts';
 import { actorPerms } from './role-service.ts';
 
 type Row = typeof scopedConfigs.$inferSelect;
-type Rc = typeof releaseConfigs.$inferSelect;
+type Target = typeof repoTargets.$inferSelect;
 
 const MANAGE = 'core:projects:manage';
 const UNIFORM: ReadonlySet<string> = new Set([
@@ -54,30 +54,30 @@ const UNIFORM: ReadonlySet<string> = new Set([
 /** written through by /admin: not something a project member rewinds from the operation log */
 const SYNC = { revertMode: 'non_revertible' } as const;
 
-/** Each release key as one column of release_configs. */
-const COLUMN: Record<
-  ReleaseConfigKey,
-  { get: (c: Rc) => ActorPolicy; set: (c: Rc, v: ActorPolicy) => Partial<Rc> }
-> = {
-  'release.test_reviewers': {
-    get: (c) => c.testBranchReviewers,
-    set: (_, v) => ({ testBranchReviewers: v }),
-  },
-  'release.main_reviewers': {
-    get: (c) => c.mainBranchReviewers,
-    set: (_, v) => ({ mainBranchReviewers: v }),
-  },
-  'release.retest': { get: (c) => c.retestPolicy, set: (_, v) => ({ retestPolicy: v }) },
-  'release.test_deployers': {
-    get: (c) => c.envDeployerRules.test_gate ?? SCOPED_CONFIG_DEFAULTS['release.test_deployers'],
-    set: (c, v) => ({ envDeployerRules: { ...c.envDeployerRules, test_gate: v } }),
-  },
-  'release.prod_deployers': {
-    get: (c) => c.envDeployerRules.production ?? SCOPED_CONFIG_DEFAULTS['release.prod_deployers'],
-    set: (c, v) => ({ envDeployerRules: { ...c.envDeployerRules, production: v } }),
-  },
-};
-const RELEASE_KEYS = Object.keys(COLUMN) as ReleaseConfigKey[];
+/** Each policy of a repository by its ReleaseConfigRequest name, as its column of repo_targets. */
+export const POLICY_COLUMN = {
+  test_reviewers: 'testReviewers',
+  main_reviewers: 'mainReviewers',
+  test_deployers: 'testDeployers',
+  prod_deployers: 'prodDeployers',
+  retest_policy: 'retestPolicy',
+} as const satisfies Record<ReleasePolicyField, keyof Target>;
+export const POLICY_FIELDS = Object.keys(POLICY_COLUMN) as ReleasePolicyField[];
+const RELEASE_KEYS = Object.keys(RELEASE_CONFIG_FIELDS) as ReleaseConfigKey[];
+const columnOf = (k: ReleaseConfigKey) => POLICY_COLUMN[RELEASE_CONFIG_FIELDS[k]];
+
+/** Policies by field name → the columns to write. */
+export const policyPatch = (p: Partial<Record<ReleasePolicyField, ActorPolicy>>) =>
+  Object.fromEntries(
+    POLICY_FIELDS.flatMap((f) => (p[f] ? [[POLICY_COLUMN[f], p[f]] as const] : [])),
+  ) as Partial<Target>;
+
+/** A repository's policies by field name. */
+export const policiesOf = (t: Target) =>
+  Object.fromEntries(POLICY_FIELDS.map((f) => [f, t[POLICY_COLUMN[f]]])) as Record<
+    ReleasePolicyField,
+    ActorPolicy
+  >;
 
 /** The same people: order and repeats do not count. */
 export function samePolicy(a: ActorPolicy, b: ActorPolicy) {
@@ -105,7 +105,7 @@ const valueOf = (row: Row | null, key: ScopedConfigKey): unknown =>
   row?.values[key] ?? SCOPED_CONFIG_DEFAULTS[key];
 const lockedIn = (row: Row | null, key: string) => !!row?.lockedKeys.includes(key);
 
-/** For the release settings: what a new repository starts with and what the project may not change. */
+/** What a repository joining a project starts with, and what the project may not change. */
 export async function releaseDefaults(tx: Tx) {
   const row = await workspaceRow(tx);
   const defaults = {} as Record<ReleasePolicyField, ActorPolicy>;
@@ -118,11 +118,17 @@ export async function releaseDefaults(tx: Tx) {
   return { defaults, locked };
 }
 
+/** The locked fields as the workspace sets them: what a repository brought back takes. */
+export async function lockedPolicies(tx: Tx): Promise<Partial<Target>> {
+  const { defaults, locked } = await releaseDefaults(tx);
+  return policyPatch(Object.fromEntries(locked.map((f) => [f, defaults[f]])));
+}
+
 /** A restore from the operation log may not take a locked field away from the workspace value. */
-export async function assertLockedKept(tx: Tx, before: Rc, after: Rc) {
+export async function assertLockedKept(tx: Tx, before: Target, after: Target) {
   const row = await workspaceRow(tx);
   for (const k of RELEASE_KEYS)
-    if (lockedIn(row, k) && !samePolicy(COLUMN[k].get(before), COLUMN[k].get(after)))
+    if (lockedIn(row, k) && !samePolicy(before[columnOf(k)], after[columnOf(k)]))
       throw new ApiFailure(409, 'release_config.locked', { field: RELEASE_CONFIG_FIELDS[k] });
 }
 
@@ -167,24 +173,22 @@ export async function handOverConfigs(tx: Tx, ctx: ActorCtx, from: string, to: s
   });
 }
 
-async function releaseRows(tx: Tx) {
+/** Every repository of a project, read-only ones too: one made writable later keeps the lock. */
+async function targetRows(tx: Tx) {
   return tx
-    .select({ c: releaseConfigs, project: projects.name, repo: repos.path })
-    .from(releaseConfigs)
-    .innerJoin(projects, eq(projects.id, releaseConfigs.projectId))
-    .innerJoin(repoTargets, eq(repoTargets.id, releaseConfigs.repoTargetId))
+    .select({ c: repoTargets, project: projects.name, repo: repos.path, access: repos.accessMode })
+    .from(repoTargets)
+    .innerJoin(projects, eq(projects.id, repoTargets.projectId))
     .innerJoin(repos, eq(repos.id, repoTargets.repoId))
-    .where(
-      and(
-        isNull(releaseConfigs.deletedAt),
-        isNull(projects.deletedAt),
-        isNull(repoTargets.deletedAt),
-      ),
-    )
+    .where(and(isNull(projects.deletedAt), isNull(repoTargets.deletedAt), isNull(repos.deletedAt)))
     .orderBy(asc(projects.name), asc(repos.path));
 }
 
-function toWire(row: Row | null, key: ScopedConfigKey, rows: { c: Rc }[]): ScopedConfig {
+/** Those whose policies matter: the repositories the project may change. */
+const writableRows = async (tx: Tx) =>
+  (await targetRows(tx)).filter((x) => x.access === 'read_write');
+
+function toWire(row: Row | null, key: ScopedConfigKey, rows: { c: Target }[]): ScopedConfig {
   const value = valueOf(row, key);
   return {
     key,
@@ -193,7 +197,7 @@ function toWire(row: Row | null, key: ScopedConfigKey, rows: { c: Rc }[]): Scope
     locked: lockedIn(row, key),
     uniform: UNIFORM.has(key),
     changed: isReleaseConfigKey(key)
-      ? rows.filter(({ c }) => !samePolicy(COLUMN[key].get(c), value as ActorPolicy)).length
+      ? rows.filter(({ c }) => !samePolicy(c[columnOf(key)], value as ActorPolicy)).length
       : 0,
     rev: revOf(row),
   };
@@ -202,7 +206,7 @@ function toWire(row: Row | null, key: ScopedConfigKey, rows: { c: Rc }[]): Scope
 export function listConfigs(db: Db, actorId: string, wsId: string): Promise<ScopedConfig[]> {
   return asAdmin(db, actorId, wsId, async (tx) => {
     const row = await workspaceRow(tx);
-    const rows = await releaseRows(tx);
+    const rows = await writableRows(tx);
     return SCOPED_CONFIG_KEYS.map((k) => toWire(row, k, rows));
   });
 }
@@ -226,12 +230,12 @@ export function listConfigProjects(
     const row = await workspaceRow(tx);
     const value = valueOf(row, k) as ActorPolicy;
     const locked = lockedIn(row, k);
-    return (await releaseRows(tx)).map(({ c, project, repo }) => ({
+    return (await writableRows(tx)).map(({ c, project, repo }) => ({
       project_id: c.projectId,
       project_name: project,
       repo_path: repo,
-      value: COLUMN[k].get(c),
-      source: locked ? 'locked' : samePolicy(COLUMN[k].get(c), value) ? 'follow' : 'own',
+      value: c[columnOf(k)],
+      source: locked ? 'locked' : samePolicy(c[columnOf(k)], value) ? 'follow' : 'own',
       saved: locked ? (row?.saved[k]?.[c.id] ?? null) : null,
     }));
   });
@@ -273,8 +277,8 @@ async function checkValue(tx: Tx, row: Row | null, key: ScopedConfigKey, v: unkn
 }
 
 /**
- * Sets a key's workspace value and lock. Release settings that followed the old value take the new
- * one; locking keeps the others' own values and sets the workspace value, unlocking writes them back.
+ * Sets a key's workspace value and lock. Repositories that followed the old value take the new one;
+ * locking keeps the others' own values and sets the workspace value, unlocking writes them back.
  */
 export function updateConfig(
   db: Db,
@@ -299,12 +303,12 @@ export function updateConfig(
     const saved = { ...(row?.saved ?? {}) };
     let moved = 0;
     if (isReleaseConfigKey(k)) {
-      const col = COLUMN[k];
+      const col = columnOf(k);
       const old = valueOf(row, k) as ActorPolicy;
       const next = (value ?? SCOPED_CONFIG_DEFAULTS[k]) as ActorPolicy;
       const kept = { ...(saved[k] ?? {}) } as Record<string, ActorPolicy>;
-      for (const { c } of await releaseRows(tx)) {
-        const own = col.get(c);
+      for (const { c } of await targetRows(tx)) {
+        const own = c[col];
         let to: ActorPolicy = own;
         if (wasLocked && !req.locked) to = kept[c.id] ?? next;
         else if (wasLocked || samePolicy(own, old)) to = next;
@@ -313,7 +317,7 @@ export function updateConfig(
           to = next;
         }
         if (samePolicy(to, own)) continue;
-        await updateRow(tx, ctx, releaseConfigs, c.id, col.set(c, to) as never, SYNC);
+        await updateRow(tx, ctx, repoTargets, c.id, { [col]: to } as never, SYNC);
         moved++;
       }
       if (req.locked) saved[k] = kept;
@@ -337,6 +341,6 @@ export function updateConfig(
       before,
       after: { key: k, value: r.values[k] ?? null, locked: req.locked, settings_changed: moved },
     });
-    return toWire(r, k, await releaseRows(tx));
+    return toWire(r, k, await writableRows(tx));
   });
 }

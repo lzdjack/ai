@@ -327,6 +327,9 @@ async function usePreset(preset: string) {
   expect(pub.status).toBe(200);
 }
 
+let relConn = '';
+let repoId = '';
+
 beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl);
@@ -348,7 +351,7 @@ beforeAll(async () => {
     checker: createDb(t.checkerUrl, { max: 2 }),
   });
 
-  // 连接器 + 仓库 + 环境 + 个人凭据 + 发布配置
+  // 连接器 + 仓库 + 环境 + 个人凭据；发布配置先不填，只合回主分支的流程用不到
   const codeConn = (
     await call('POST', `${ws()}/connectors`, {
       plugin_id: 'connector-code',
@@ -357,7 +360,7 @@ beforeAll(async () => {
       credential: { token: 'tok-bot' },
     })
   ).body.id as string;
-  const relConn = (
+  relConn = (
     await call('POST', `${ws()}/connectors`, {
       plugin_id: 'connector-release',
       name: 'Release',
@@ -370,7 +373,7 @@ beforeAll(async () => {
     remote_ids: ['31'],
   });
   expect(att.status).toBe(201);
-  const repoId = (att.body.items as { id: string }[])[0]!.id;
+  repoId = (att.body.items as { id: string }[])[0]!.id;
   await call('PATCH', `${ws()}/repos/${repoId}`, {
     access_mode: 'read_write',
     project_id: A.projectId,
@@ -392,13 +395,6 @@ beforeAll(async () => {
       })
     ).status,
   ).toBe(200);
-  const cfg = await call('PUT', `${ws()}/projects/${A.projectId}/release-config`, {
-    repo_id: repoId,
-    provider_connector_id: relConn,
-    target_ref: { app_id: 'demo-web-prod', env_map: { prod: 'PRO' } },
-    test_branch: 'dev',
-  });
-  expect(cfg.status).toBe(200);
 
   // 注意：一开始只登记修单执行器，不登记发布执行器，用于验证 wait_reason=no_release_runner
   ({ auth: botAuth } = await enroll(['bot']));
@@ -413,14 +409,26 @@ afterAll(async () => {
 });
 
 describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 第 4、6 条）', () => {
-  it('无发布执行器时 wait_reason=no_release_runner，上线后自动继续；无正式段合入主分支后 delivered=true 且不自动结单', async () => {
-    // 先切到 single_trunk，再去掉 prod_release、只保留 main_merge（无正式发布段）
-    await usePreset('single_trunk');
-    await publishWorkflow((graph) => ({
-      ...graph,
-      nodes: graph.nodes.filter((n) => n.key !== 'prod_release'),
-      edges: graph.edges.filter((e) => e.from !== 'prod_release' && e.to !== 'prod_release'),
-    }));
+  it('无发布执行器时 wait_reason=no_release_runner，上线后自动继续；只合回主分支、没填发布配置也能合入，合入后 delivered=true 且不自动结单', async () => {
+    // 「只合回主分支」模板，项目里没有任何发布配置
+    await usePreset('main_only');
+    const settingsOf = await call('GET', `${ws()}/projects/${A.projectId}/release-config`);
+    expect(settingsOf.body).toMatchObject({
+      stages: { test: false, production: false },
+      items: [{ repo_id: repoId, config: null, release_missing: false }],
+    });
+    // 「我能做什么」：没填发布配置的仓库能合回主分支，发布两项没有
+    const mine = await call('GET', `${ws()}/me/capabilities`);
+    expect(mine.body.items).toMatchObject([
+      {
+        can: {
+          merge_test: 'none',
+          merge_main: 'own',
+          release_test: 'none',
+          release_production: 'none',
+        },
+      },
+    ]);
 
     const { id, head } = await approvedTicket('单主干文案修正');
     // 还没开始交付：阶段按这一轮的流程版本给，项目登记了测试环境也不算有测试段（06 §17.1 第 5 条）
@@ -511,9 +519,71 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     expect((done.body as unknown as TicketDetail).status).toBe('done');
   }, 40_000);
 
+  it('这一轮按条件跳过正式发布：和只合回主分支一样，不要求发布配置', async () => {
+    await usePreset('single_trunk');
+    await publishWorkflow((graph) => ({
+      ...graph,
+      nodes: graph.nodes.map((n) =>
+        n.key === 'prod_release'
+          ? {
+              ...n,
+              run_when: {
+                match: 'all' as const,
+                rules: [
+                  { field: 'ticket.source_type' as const, op: 'neq' as const, value: 'manual' },
+                ],
+              },
+            }
+          : n,
+      ),
+    }));
+    const { id, head } = await approvedTicket('手动建的单不发正式');
+    expect((await deliveryOf(id)).stages).toEqual({ test: false, production: false });
+    const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(started.status).toBe(200);
+    const flowId = started.body.flow_id as string;
+    await completeStep(botAuth, await take(botAuth, flowId), { conflict: false, head_sha: head });
+    await until(
+      async () =>
+        (await deliveryOf(id)).nodes.find((n) => n.key === 'main_mr_review')?.status ===
+        'waiting_human',
+      'main_mr_review',
+    );
+    const ok = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+    expect(ok.status).toBe(200);
+    await finishMergeOnReleaseRunner(flowId);
+    // merged is the end: the release steps are passed over, and the ticket can be closed
+    await until(async () => (await deliveryOf(id)).flow?.status === 'done', 'delivery done');
+    const v = await deliveryOf(id);
+    expect(v.nodes.find((n) => n.key === 'prod_request')?.status).toBe('skipped');
+    expect((await call('POST', `${ws()}/tickets/${id}/complete`, {})).status).toBe(200);
+  }, 40_000);
+
   it('有正式发布段的流程合入主分支后 delivered 仍为 false，不带 confirm_unfinished 仍回 409', async () => {
     await usePreset('single_trunk');
     const { id, head } = await approvedTicket('带正式段的改动');
+    // 要发正式：没填发布配置时拦住，写明缺哪个仓库
+    const settingsOf = await call('GET', `${ws()}/projects/${A.projectId}/release-config`);
+    expect(settingsOf.body).toMatchObject({
+      stages: { test: false, production: true },
+      items: [{ repo_id: repoId, config: null, release_missing: true }],
+    });
+    const refused = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      code: 'delivery.no_release_config',
+      data: { repo: 'demo/demo-web' },
+    });
+    const cfg = await call('PUT', `${ws()}/projects/${A.projectId}/release-config`, {
+      repo_id: repoId,
+      provider_connector_id: relConn,
+      target_ref: { app_id: 'demo-web-prod', env_map: { prod: 'PRO' } },
+      test_branch: 'dev',
+    });
+    expect(cfg.status).toBe(200);
     expect((await deliveryOf(id)).stages).toEqual({ test: false, production: true });
     expect(await listed(id)).toEqual([['production', 'before', null, 0, 'waiting']]);
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });

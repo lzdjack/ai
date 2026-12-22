@@ -4,43 +4,71 @@ import {
   deliveryStepKey,
   isProdRelease,
   isTestRelease,
+  runWhenMatches,
   workflowChain,
   type DeliveryStages,
+  type WorkflowNode,
 } from '@cloudcraft/core-protocol';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
-import { rounds, tickets } from '../db/schema/index.ts';
+import { repoTargets, rounds, tickets } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { effective } from './source-service.ts';
+import { roundConditions } from './workflow-compile.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
 /** The plan runs this step, for some unit (it is there and not skipped). */
 export const inPlan = (plan: Plan, step: string) =>
   plan.nodes.some((n) => deliveryStepKey(n.key) === step && !n.skip);
 
+type RoundOf = Pick<typeof rounds.$inferSelect, 'workflowTemplateVersionId' | 'cause'>;
+type TicketOf = Pick<typeof tickets.$inferSelect, 'projectId' | 'sourceType' | 'priority'>;
+
 /**
- * The stages one round of the ticket would deliver through, read from its workflow version
- * before anything started (06 §17.1 item 5: no stage is assumed when there is no flow).
+ * The stages one round of the ticket delivers through, before anything started (06 §17.1 item 5: no
+ * stage is assumed when there is no flow): the release steps of its workflow version whose condition
+ * holds for this round, as compiling it will decide. `seen`: versions read already.
  */
+export async function stagesOf(
+  tx: Tx | Orm,
+  t: TicketOf,
+  round: RoundOf,
+  seen = new Map<string, WorkflowNode[]>(),
+): Promise<DeliveryStages> {
+  const version = round.workflowTemplateVersionId;
+  if (!version) return { test: false, production: false };
+  let releases = seen.get(version);
+  if (!releases) {
+    releases = (workflowChain(await graphOfVersion(tx, version)) ?? []).filter(
+      (n) => isTestRelease(n) || isProdRelease(n),
+    );
+    seen.set(version, releases);
+  }
+  if (releases.some((n) => n.run_when?.rules.length)) {
+    const repos = (
+      await tx
+        .select()
+        .from(repoTargets)
+        .where(and(eq(repoTargets.projectId, t.projectId), isNull(repoTargets.deletedAt)))
+    ).map((x) => ({ verify_strategy: effective(x)?.verify_strategy }));
+    const facts = roundConditions(repos as Plan['repos'], t, round.cause);
+    releases = releases.filter((n) => runWhenMatches(n.run_when, facts));
+  }
+  return { test: releases.some(isTestRelease), production: releases.some(isProdRelease) };
+}
+
+/** The same by the round's number. */
 export async function roundStages(
   tx: Tx | Orm,
   ticketId: string,
   roundNo: number,
 ): Promise<DeliveryStages> {
-  const [round] = await tx
-    .select({ version: rounds.workflowTemplateVersionId })
+  const [x] = await tx
+    .select({ round: rounds, t: tickets })
     .from(rounds)
+    .innerJoin(tickets, eq(tickets.id, rounds.ticketId))
     .where(and(eq(rounds.ticketId, ticketId), eq(rounds.roundNo, roundNo)));
-  return versionStages(tx, round?.version ?? null);
-}
-
-/** The stages a workflow version delivers through. */
-export async function versionStages(
-  tx: Tx | Orm,
-  versionId: string | null,
-): Promise<DeliveryStages> {
-  if (!versionId) return { test: false, production: false };
-  const chain = workflowChain(await graphOfVersion(tx, versionId)) ?? [];
-  return { test: chain.some(isTestRelease), production: chain.some(isProdRelease) };
+  return x ? stagesOf(tx, x.t, x.round) : { test: false, production: false };
 }
 
 /** The same for the round the ticket is on now. */

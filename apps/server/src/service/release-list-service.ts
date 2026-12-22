@@ -11,6 +11,7 @@ import {
   type ReleaseRow,
   type ReleaseRowState,
   type ReleaseStage,
+  type WorkflowNode,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
@@ -20,8 +21,8 @@ import {
   flowInstances,
   mergeRequests,
   nodeRuns,
-  releaseConfigs,
   releaseTasks,
+  repoTargets,
   repos,
   reviews,
   rollbacks,
@@ -33,8 +34,8 @@ import {
   type ActorPolicy,
 } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
-import { allowed, cfgOf, starters } from './delivery-service.ts';
-import { planStages, versionStages } from './delivery-stages.ts';
+import { allowed, cfgOf, deliveryTarget, mrReviewers, starters } from './delivery-service.ts';
+import { planStages, stagesOf } from './delivery-stages.ts';
 import { inWorkspace } from './iam-service.ts';
 import { conflictOf } from './merge-cleanup.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -258,8 +259,12 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
         .where(and(inArray(bundles.flowInstanceId, flowIds), isNull(bundles.deletedAt)))
     : [];
   const projectIds = [...new Set([...flows, ...notStarted].map((x) => x.t.projectId))];
-  const configs = projectIds.length
-    ? await tx.select().from(releaseConfigs).where(inArray(releaseConfigs.projectId, projectIds))
+  const targets = projectIds.length
+    ? await tx
+        .select()
+        .from(repoTargets)
+        .where(inArray(repoTargets.projectId, projectIds))
+        .orderBy(sql`${repoTargets.deletedAt} desc nulls first`)
     : [];
   const envs = projectIds.length
     ? await tx
@@ -370,13 +375,22 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
         taskStatus: task?.rt.status ?? null,
         approval: gateStage === stage,
       });
-      const rc = configs.find((c) => c.id === node.release_config_id);
-      const reviewers =
-        s.state === 'merge_review' && rc
-          ? stage === 'test'
-            ? rc.testBranchReviewers
-            : rc.mainBranchReviewers
-          : null;
+      const targetOf = (repoId: string | undefined) =>
+        targets.find((x) => x.projectId === t.projectId && x.repoId === repoId);
+      // each repo's MR waits on its own reviewers; a bundle reviews them one after another
+      const reviewing = cfgOf(
+        plan.nodes.find(
+          (n) =>
+            deliveryStepKey(n.key) === `${mr}_mr_review` &&
+            runs.some(
+              (r) =>
+                r.flowInstanceId === f.id && r.nodeKey === n.key && r.status === 'waiting_human',
+            ),
+        ),
+      );
+      const reviewed = s.state === 'merge_review' ? targetOf(reviewing.repo_id) : undefined;
+      const reviewers = reviewed ? mrReviewers(reviewed, reviewing.direction) : null;
+      const releaser = targetOf(configOf('prod_request').repo_id)?.prodDeployers;
       let waiting = false;
       if (reviewers)
         // like the ticket list: a review open to "anyone" waits on nobody in particular
@@ -391,21 +405,17 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
           t,
           cfgOf(gate).step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
         );
-      else if (s.state === 'release_ready' && rc)
-        waiting = await theirs(
-          rc.envDeployerRules.production ?? { type: 'anyone' },
-          t,
-          'core:releases:run',
-        );
+      else if (s.state === 'release_ready' && releaser)
+        waiting = await theirs(releaser, t, 'core:releases:run');
       const mine = assigned || waiting || task?.rt.triggeredBy === userId || testerId === userId;
-      const moved = DELIVERY_STEPS[stage]
+      const steps = DELIVERY_STEPS[stage]
         .flat()
         .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
-        .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
-        .flatMap((k) => {
-          const r = latest.get(k);
-          return [r?.startedAt, r?.finishedAt];
-        })
+        .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : []);
+      // a bundle runs a step once per repo: the last one tells when the row moved
+      const moved = runs
+        .filter((r) => r.flowInstanceId === f.id && steps.includes(deliveryStepKey(r.nodeKey)))
+        .flatMap((r) => [r.startedAt, r.finishedAt])
         .filter((x): x is Date => !!x)
         .map((x) => x.getTime());
       const started = task?.rt.createdAt ?? f.createdAt;
@@ -441,17 +451,18 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
   }
 
   // approved and not released yet: the release record appears as soon as the review passes
-  const byVersion = new Map<string | null, DeliveryStages>();
-  for (const v of new Set(notStarted.map((x) => x.versionId)))
-    byVersion.set(v, await versionStages(tx, v));
-  for (const { t, roundNo, approvedAt, versionId } of notStarted) {
-    const stages = byVersion.get(versionId)!;
+  const versions = new Map<string, WorkflowNode[]>();
+  for (const { t, round, approvedAt } of notStarted) {
+    const roundNo = round.roundNo;
+    const stages = await stagesOf(tx, t, round, versions);
     // the environment it goes to first; none when the flow ends at the merge into main
     const tier = stages.test ? 'test_gate' : stages.production ? 'production' : null;
-    const rc = configs.find((c) => c.projectId === t.projectId && !c.deletedAt);
-    // the same pick as the release tab's facts: one release setting per project in M1
     const assigned = assigneesOf(t.id).includes(userId);
-    const waiting = rc ? await theirs(starters(rc, stages.test), t, 'core:releases:run') : assigned;
+    // the same repo as the release tab goes by; with no test stage it is the assignees whichever it is
+    const about = stages.test ? await deliveryTarget(tx, t, stages) : null;
+    const waiting = about
+      ? await theirs(starters(about.target, true), t, 'core:releases:run')
+      : await theirs({ type: 'assignee' }, t, 'core:releases:run');
     items.push({
       ...base(t, roundNo, stages.test ? 'test' : 'production', stages),
       environment_name:
@@ -504,8 +515,7 @@ async function approvedNotStarted(tx: Tx, within?: string[]) {
   return tx
     .select({
       t: tickets,
-      roundNo: rounds.roundNo,
-      versionId: rounds.workflowTemplateVersionId,
+      round: rounds,
       approvedAt: reviews.createdAt,
     })
     .from(tickets)

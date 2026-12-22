@@ -1,5 +1,5 @@
-// The four factory presets (docs/06 §5.1): standard frontend bug fix, backend / SDK unit tests,
-// single-trunk MR and high-compliance. The execution segment of each has one free-looping AI step.
+// The five factory presets (docs/06 §5.1): standard frontend bug fix, backend / SDK unit tests,
+// single-trunk MR, merge to main only and high-compliance. The execution segment of each has one free-looping AI step.
 // Titles are data once a project uses a preset (people rename them), so they are written in the
 // workspace's language when the preset is copied.
 import {
@@ -72,6 +72,12 @@ const testRelease: NodeSpec = {
   fanout_mode: 'per_repo',
   config: { stage: 'test', retest: true },
 };
+const mainMerge: NodeSpec = {
+  key: 'main_merge',
+  phase: 'delivery',
+  node_kind: 'cr_merge',
+  config: { direction: 'to_main' },
+};
 const prodRelease: NodeSpec = {
   key: 'prod_release',
   phase: 'delivery',
@@ -102,18 +108,21 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
-    {
-      key: 'main_merge',
-      phase: 'delivery',
-      node_kind: 'cr_merge',
-      config: { direction: 'to_main' },
-    },
+    mainMerge,
     {
       ...prodRelease,
       key: 'prod_release',
       text: 'prod_release_trunk',
       config: { stage: 'production', merge_main: false },
     },
+  ],
+  // nothing is released from here (a library, or a project released elsewhere): done once merged
+  main_only: [
+    prepare,
+    fix(FRONTEND_TOOLS),
+    verify(['build', 'typecheck', 'unit', 'replay']),
+    review,
+    mainMerge,
   ],
   // a person in charge approves before production; retests are done by another tester
   high_compliance: [

@@ -21348,7 +21348,8 @@
             ],
             "properties": {
               "provider_connector_id": {
-                "type": "string"
+                "type": "string",
+                "nullable": true
               },
               "code_connector_id": {
                 "type": "string",
@@ -23191,7 +23192,7 @@
           "retests",
           "approvals",
           "org_units",
-          "release_configs",
+          "repo_policies",
           "runners",
           "templates",
           "reported"
@@ -23296,18 +23297,18 @@
               }
             }
           },
-          "release_configs": {
+          "repo_policies": {
             "type": "array",
             "items": {
               "type": "object",
               "required": [
-                "release_config_id",
+                "repo_target_id",
                 "project_id",
                 "repo_id",
                 "fields"
               ],
               "properties": {
-                "release_config_id": {
+                "repo_target_id": {
                   "type": "string",
                   "format": "uuid"
                 },
@@ -23317,8 +23318,7 @@
                 },
                 "repo_id": {
                   "type": "string",
-                  "format": "uuid",
-                  "nullable": true
+                  "format": "uuid"
                 },
                 "fields": {
                   "type": "array",
@@ -25995,10 +25995,7 @@
       "ReleaseConfigRequest": {
         "type": "object",
         "required": [
-          "repo_id",
-          "provider_connector_id",
-          "target_ref",
-          "test_branch"
+          "repo_id"
         ],
         "properties": {
           "repo_id": {
@@ -26007,7 +26004,8 @@
           },
           "provider_connector_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
           },
           "target_ref": {
             "type": "object",
@@ -32861,6 +32859,7 @@
               "standard_frontend",
               "backend_unit",
               "single_trunk",
+              "main_only",
               "high_compliance"
             ],
             "type": "string"

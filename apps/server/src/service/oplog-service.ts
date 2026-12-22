@@ -41,7 +41,6 @@ import {
   flowInstances,
   operationReverts,
   projectSkills,
-  releaseConfigs,
   credentialEnvelopes,
   secretItems,
   skillVersions,
@@ -56,7 +55,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
-import { assertLockedKept } from './scoped-config-service.ts';
+import { assertLockedKept, lockedPolicies } from './scoped-config-service.ts';
 
 export interface OplogSettings {
   /** a delete can be restored for this many days */
@@ -76,7 +75,6 @@ type Ev = typeof events.$inferSelect;
 const TABLES: Record<string, TenantTable> = {
   ...SOFT_DELETABLE_TABLES,
   project_skills: projectSkills,
-  release_configs: releaseConfigs,
   ai_settings: aiSettings,
 };
 
@@ -488,14 +486,14 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
   const table = TABLES[ev.entityType]!;
   const current = p.a.current!;
   if (ev.revertMode === 'soft_undelete') {
-    const patch = undeletePatch(ev.entityType, p.secret);
+    const patch = await undeletePatch(tx, ev.entityType, p.secret);
     const batch = (current.deleteBatchId as string | null) ?? null;
     await restore(tx, ctx, table, ev.entityId, { revertOf: ev.id, batchId: batch, patch });
     for (const c of p.children)
       await restore(tx, ctx, TABLES[c.type]!, c.row.id as string, {
         batchId: batch,
         revertOf: ev.id,
-        patch: undeletePatch(c.type, await secretState(tx, c.row)),
+        patch: await undeletePatch(tx, c.type, await secretState(tx, c.row)),
       });
     return p.children.length;
   }
@@ -507,7 +505,7 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
     if (!prop) throw new ApiFailure(422, 'oplog.snapshot_incompatible', { field: f });
     patch[prop] = before[f];
   }
-  if (ev.entityType === 'release_configs')
+  if (ev.entityType === 'repo_targets')
     await assertLockedKept(tx, current as never, { ...current, ...patch } as never);
   await updateRow(tx, ctx, table, ev.entityId, patch as never, {
     action: ev.revertMode === 'version_pointer' ? 'version_switch' : 'revert_patch',
@@ -519,11 +517,13 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
 
 /**
  * What else changes when a deleted row comes back: a connector whose secret is not clean stays
- * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed.
+ * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed; a
+ * repository takes what the workspace locked meanwhile.
  */
-function undeletePatch(type: string, secret: string | null): Row {
+async function undeletePatch(tx: Tx, type: string, secret: string | null): Promise<Row> {
   if (type === 'connectors' && secret && secret !== 'clean') return { status: 'disabled' };
   if (type === 'triggers') return { collectSince: sql`now()` };
+  if (type === 'repo_targets') return await lockedPolicies(tx);
   return {};
 }
 

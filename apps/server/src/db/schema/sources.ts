@@ -255,9 +255,20 @@ export const repos = workspaceTable(
 );
 
 /**
+ * Who may do a delivery action (06 §2.4 unified policy): the ticket's assignee, anyone holding the
+ * permission in scope, named people, or the reporter (retest default). Stored as JSON, checked by
+ * the delivery service through ActionGate, never by role name.
+ */
+export interface ActorPolicy {
+  type: 'assignee' | 'anyone' | 'users' | 'reporter';
+  users?: string[];
+}
+
+/**
  * A buildable target of a repository inside a project (06 §2.4). The probe's guess lives in
  * auto_detected_meta; values a person set live in manual_overrides (field → value) and win; the
- * effective settings are merged on read, never stored twice.
+ * effective settings are merged on read, never stored twice. Who does each delivery step is set here,
+ * released or not; a new target starts from the workspace's values (scoped_configs).
  */
 export const repoTargets = projectTable(
   'repo_targets',
@@ -267,6 +278,12 @@ export const repoTargets = projectTable(
     packageDir: text().notNull().default('.'),
     /** the environment branch merged into before releasing to test (06 §2.4); null: single trunk */
     testBranch: text(),
+    testReviewers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'assignee' }),
+    mainReviewers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'assignee' }),
+    testDeployers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'assignee' }),
+    prodDeployers: jsonb().$type<ActorPolicy>().notNull().default({ type: 'anyone' }),
+    /** who retests by default: one person, never "anyone" */
+    retestPolicy: jsonb().$type<ActorPolicy>().notNull().default({ type: 'reporter' }),
     autoDetectedMeta: jsonb(),
     manualOverrides: jsonb().notNull().default({}),
     probeState: text().notNull().default('pending'),

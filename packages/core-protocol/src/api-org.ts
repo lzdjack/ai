@@ -133,14 +133,14 @@ export const MemberHandover = Type.Object({
   /** departments they lead (org_units.lead_user_id) */
   org_units: Type.Array(Type.Object({ org_unit_id: Uuid, name: Type.String() })),
   /**
-   * release settings naming them: fixed MR reviewers, who releases, who retests; `fields` are the
-   * ReleaseConfigRequest policy names (test_reviewers, main_reviewers, test_deployers, …)
+   * repositories naming them, released or not: fixed MR reviewers, who releases, who retests;
+   * `fields` are the ReleaseConfigRequest policy names (test_reviewers, main_reviewers, …)
    */
-  release_configs: Type.Array(
+  repo_policies: Type.Array(
     Type.Object({
-      release_config_id: Uuid,
+      repo_target_id: Uuid,
       project_id: Uuid,
-      repo_id: Nullable(Uuid),
+      repo_id: Uuid,
       fields: Type.Array(Type.String()),
     }),
   ),

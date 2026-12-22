@@ -750,6 +750,13 @@
       "when": 1797931152576,
       "tag": "0106_opposite_wraith",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797938609370,
+      "tag": "0107_daily_psynapse",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,7 @@
 // release to test, retest, merge back to main, release to production. One delivery flow per approved
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
+import type { ReleasePolicyField } from './api-admin.ts';
 import { RollbackVerification } from './api-rollback.ts';
 import { DELIVERY_WAIT_REASONS, RestartChoices, RestartFrom } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
@@ -259,13 +260,15 @@ export const ActorPolicy = Type.Object({
 /**
  * 设置 → 项目 → 发布配置 (01 PC-设置-项目-发布配置), one repository of the project. `target_ref` is
  * what the release connector's `targetSchema` asks for, plus `env_map` (project env_code → the
- * provider's environment). Policies left out keep what is stored (or the defaults).
+ * provider's environment). No provider: the repository is not released, only merged. Policies belong
+ * to the repository, released or not; those left out keep what is stored.
  */
 export const ReleaseConfigRequest = Type.Object({
   repo_id: Type.String({ format: 'uuid' }),
-  provider_connector_id: Type.String({ format: 'uuid' }),
-  target_ref: Type.Record(Type.String(), Type.Unknown()),
-  test_branch: Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()]),
+  /** null: not released, only merged (its release settings are taken off); left out: as it is */
+  provider_connector_id: Type.Optional(Nullable(Type.String({ format: 'uuid' }))),
+  target_ref: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  test_branch: Type.Optional(Nullable(Type.String({ minLength: 1, maxLength: 200 }))),
   test_reviewers: Type.Optional(ActorPolicy),
   main_reviewers: Type.Optional(ActorPolicy),
   test_deployers: Type.Optional(ActorPolicy),
@@ -285,28 +288,26 @@ export interface ReleaseSettingsView {
     test_branch: string | null;
     /** the repository's build command (a command release builds with it) */
     build_command: string | null;
+    /** who does each step of a delivery, released or not */
+    policies: Record<ReleasePolicyField, ActorPolicyView>;
+    /** where it is released; null: not released, only merged */
     config: {
       id: string;
       provider_connector_id: string;
       target_ref: Record<string, unknown>;
-      test_reviewers: ActorPolicyView;
-      main_reviewers: ActorPolicyView;
-      test_deployers: ActorPolicyView;
-      prod_deployers: ActorPolicyView;
-      retest_policy: ActorPolicyView;
     } | null;
+    /**
+     * no release settings although the workflow releases and no other repository of the project
+     * builds on this one: a ticket changing it cannot be delivered
+     */
+    release_missing: boolean;
   }[];
+  /** what the project's workflow releases to: with neither, only the merge settings matter */
+  stages: DeliveryStages;
   /** the caller may change them (core:projects:manage) */
   can_manage: boolean;
-  /** what a new repository starts with: the workspace's values (配置下发) */
-  defaults: Record<
-    'test_reviewers' | 'main_reviewers' | 'test_deployers' | 'prod_deployers' | 'retest_policy',
-    ActorPolicyView
-  >;
   /** set by the workspace for every project: shown, not changed */
-  locked: (
-    'test_reviewers' | 'main_reviewers' | 'test_deployers' | 'prod_deployers' | 'retest_policy'
-  )[];
+  locked: ReleasePolicyField[];
 }
 
 export interface PersonalAccountRow {
@@ -362,7 +363,10 @@ export const DeliveryNodeView = Type.Object({
   repo: Nullable(Type.String()),
   /** an MR's trial merge or merge that ran into the target branch */
   conflict: Nullable(DeliveryConflict),
-  /** approval steps (stage approval): who may decide; names of `users` are in DeliveryView.people */
+  /**
+   * who may decide an approval step (stage approval), or review an MR (step review): its own
+   * repository's reviewers; names of `users` are in DeliveryView.people
+   */
   approvers: Nullable(ActorPolicyView),
   /** approval steps: the template step's description */
   description: Nullable(Type.String()),
@@ -512,10 +516,14 @@ export const DeliveryView = Type.Object({
       rolled_back: Nullable(EnvRollback),
     }),
   ),
-  /** the release settings of the ticket's target; null when the project has none yet */
+  /**
+   * the settings of the repository the delivery is about: the last released one, or — nothing
+   * released — the last changed one; null when the project has no repository to change
+   */
   config: Nullable(
     Type.Object({
-      provider_connector_id: Type.String(),
+      /** null: it has no release settings */
+      provider_connector_id: Nullable(Type.String()),
       /** the code source the MRs go through (the reviewer's own account merges) */
       code_connector_id: Nullable(Type.String()),
       test_branch: Nullable(Type.String()),

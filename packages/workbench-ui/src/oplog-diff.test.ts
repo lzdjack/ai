@@ -31,9 +31,9 @@ describe('恢复预览：设置展开成一行一项', () => {
   });
 
   it('人写名字，令牌不露值，插件字段用插件自己的叫法，不认识的写「其他设置」', () => {
-    expect(
-      rows('test_branch_reviewers', { type: 'assignee' }, { type: 'users', users: [LIN] }),
-    ).toEqual(['*测试分支审核人|修复人|林某']);
+    expect(rows('test_reviewers', { type: 'assignee' }, { type: 'users', users: [LIN] })).toEqual([
+      '*测试分支审核人|修复人|林某',
+    ]);
     expect(
       rows(
         'config_json',

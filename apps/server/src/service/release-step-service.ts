@@ -312,7 +312,7 @@ export async function prepareDeliveryStep(
       return null;
     }
     const rc = (
-      await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
+      await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id!))
     )[0]!;
     const [env] = await tx
       .select()
@@ -590,6 +590,7 @@ async function deliveryAccount(tx: Tx, runnerId: string, req: HeldLease) {
     const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
     return { connectorId: repo!.connectorId!, userId: mr?.mergedBy ?? null };
   }
+  if (!c.release_config_id) throw new ApiFailure(403, 'runner.credential_not_in_step');
   const rc = (
     await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
   )[0]!;
