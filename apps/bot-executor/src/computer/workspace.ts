@@ -203,6 +203,9 @@ export function computerWorkspace(o: {
     if (o.isolation === 'host') return { ...(process.env as Record<string, string>) };
     if (o.runAs)
       return {
+        // without it `sh` still finds commands, but does not pass its own default on: a script that
+        // looks up its interpreter (`#!/usr/bin/env node`, as npm's is) fails
+        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
         ...BASE_ENV,
         ...o.runEnv,
         HOME: o.runAs.home,

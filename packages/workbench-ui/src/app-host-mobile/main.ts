@@ -11,7 +11,7 @@
 // the tokens the standard's style variables are read from (styleVariables); nothing else of the kit
 import '../../../../tokens/theme.css';
 import type { AppHostContext } from '@cloudcraft/core-protocol';
-import { openAppHost } from '../app-host.ts';
+import { openAppHost, type AppHostState } from '../app-host.ts';
 
 interface Look {
   dark: boolean;
@@ -26,10 +26,10 @@ interface OpenParams extends Look {
   html: string;
   context: AppHostContext;
   /** words of the App's language the page shows */
-  texts: { no_project: string };
+  texts: { no_project: string; timeout: string };
 }
 type Out =
-  | { type: 'state'; state: 'ready' | { error: string } }
+  | { type: 'state'; state: AppHostState }
   | {
       type: 'call';
       id: number;
@@ -114,6 +114,7 @@ window.ccAppHost = {
         return true;
       },
       noProjectText: p.texts.no_project,
+      timeoutText: p.texts.timeout,
       onState: (state) => send({ type: 'state', state }),
       log: (data) => send({ type: 'log', data }),
     });
