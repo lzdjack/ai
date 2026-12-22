@@ -2,7 +2,6 @@
 // a plugin's own interface (MCP Apps), the one the tab bar's extension slot shows, what an interface is opened
 // with and its tool calls. The same calls as the computer's frame (packages/workbench-ui/src/plugin-app-frame.tsx);
 // the interface itself runs in the host page the server serves (app-host-mobile, see ui/plugin_web_view.dart).
-import 'dart:async' as async;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -65,8 +64,6 @@ final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
             },
           ),
     ];
-  } on ParallelWaitError<dynamic, dynamic> catch (e) {
-    throw ApiFailure.from(_first(e));
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
@@ -147,8 +144,6 @@ final pluginOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, P
         'skin': null,
       },
     );
-  } on ParallelWaitError<dynamic, dynamic> catch (e) {
-    throw ApiFailure.from(_first(e));
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
@@ -197,10 +192,4 @@ PluginRefusal refusalOf(ApiFailure f) {
   if (said is! String) return PluginRefusal(f.message.isEmpty ? f.code : f.message, f.code);
   final m = RegExp(r'^([a-z_]+\.[a-z_]+): ([\s\S]*)$').firstMatch(said);
   return m == null ? PluginRefusal(said, null) : PluginRefusal(m.group(2)!, m.group(1));
-}
-
-Object _first(ParallelWaitError<dynamic, dynamic> e) {
-  // the ones of dart:async: `AsyncError` alone is Riverpod's here, and the cast would fail with its own error
-  final (a, b) = e.errors as (async.AsyncError?, async.AsyncError?);
-  return (a ?? b)!.error;
 }

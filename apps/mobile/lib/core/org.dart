@@ -75,9 +75,6 @@ class OrgNotifier extends AsyncNotifier<OrgView> {
         connectors: connectors.items,
         canManage: detail.actions.manageMembers.allowed,
       );
-    } on ParallelWaitError<dynamic, dynamic> catch (e) {
-      final first = (e.errors as List).whereType<AsyncError>().firstOrNull?.error ?? e;
-      throw ApiFailure.from(first);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }

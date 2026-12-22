@@ -35,8 +35,8 @@ final onboardingProvider = FutureProvider.autoDispose<OnboardingView>((ref) asyn
       api.projects.getWorkspacesProjects(ws: ws),
     ).wait;
     return OnboardingView(connectors: c.items, projects: p.items);
-  } on ParallelWaitError<dynamic, dynamic> catch (e) {
-    throw ApiFailure.from((e.errors as List).whereType<AsyncError>().firstOrNull?.error ?? e);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
   }
 });
 

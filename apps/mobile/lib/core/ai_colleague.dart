@@ -774,8 +774,6 @@ final aiMemoryBookProvider = FutureProvider.autoDispose<AiMemoryBook>((ref) asyn
   try {
     final (m, r) = await (ai.getWorkspacesAiMemories(ws: ws), ai.getWorkspacesAiConstraints(ws: ws)).wait;
     return (memories: m, rules: r.items);
-  } on ParallelWaitError<(AiMemoryList?, AiConstraintList?), (AsyncError?, AsyncError?)> catch (e) {
-    throw ApiFailure.from(e.errors.$1?.error ?? e.errors.$2!.error);
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }

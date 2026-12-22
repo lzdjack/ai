@@ -5,6 +5,8 @@
 // Without network a remembered sign-in still opens, with who they are from the phone's copy (core/local_store.dart);
 // the token is refreshed once the server answers again (07 M3h).
 import 'dart:async';
+// Riverpod has an AsyncError of its own, which hides this one
+import 'dart:async' as async show AsyncError;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -70,8 +72,13 @@ class ApiFailure implements Exception {
   /// No answer from the server at all.
   bool get offline => code == 'net.unreachable';
 
+  /// Of requests made together, `(a, b).wait`, it is the first refused one that is told.
   static ApiFailure from(Object e) {
     if (e is ApiFailure) return e;
+    if (e is ParallelWaitError<Object?, Object?>) {
+      final first = _each(e.errors).whereType<async.AsyncError>().firstOrNull;
+      if (first != null) return from(first.error);
+    }
     if (e is DioException) {
       final data = e.response?.data;
       if (data is Map && data['code'] is String) {
@@ -82,6 +89,21 @@ class ApiFailure implements Exception {
     }
     return ApiFailure('app.error', e.toString());
   }
+
+  /// [ParallelWaitError.errors]: a list when a list was waited for, otherwise a record of 2 to 9, which cannot be
+  /// walked through
+  static List<Object?> _each(Object? errors) => switch (errors) {
+    final List<Object?> all => all,
+    (final a, final b) => [a, b],
+    (final a, final b, final c) => [a, b, c],
+    (final a, final b, final c, final d) => [a, b, c, d],
+    (final a, final b, final c, final d, final e) => [a, b, c, d, e],
+    (final a, final b, final c, final d, final e, final f) => [a, b, c, d, e, f],
+    (final a, final b, final c, final d, final e, final f, final g) => [a, b, c, d, e, f, g],
+    (final a, final b, final c, final d, final e, final f, final g, final h) => [a, b, c, d, e, f, g, h],
+    (final a, final b, final c, final d, final e, final f, final g, final h, final i) => [a, b, c, d, e, f, g, h, i],
+    _ => const [],
+  };
 }
 
 /// The change stream's socket (core/live.dart): what it says, what the phone says on it (the AI colleague's
