@@ -3508,7 +3508,7 @@
   "org.off.to_ph": "选择接替人",
   "org.off.steps": "确认后一次完成以下动作（任何一步失败都会全部撤销）",
   "org.off.step1": "将 {n} 项在途事项移交给 {name}",
-  "org.off.step1_sub": "包括负责的工单、待复测和待确认，以及部门负责人和发布设置里的点名",
+  "org.off.step1_sub": "包括负责的工单、待复测和待确认，以及部门负责人、合入和发布设置里的点名",
   "org.off.step2": "立即让{name}在所有设备上退出登录，并停用他的个人执行器",
   "org.off.step2_sub": "断开 {runners}",
   "org.off.step2_none": "他没有在线的个人执行器",

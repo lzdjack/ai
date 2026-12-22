@@ -3272,7 +3272,7 @@
   "org.off.to_ph": "Choose a replacement",
   "org.off.steps": "Confirm to apply all changes at once. If any step fails, all changes are rolled back.",
   "org.off.step1": "Transfer {n} open items to {name}",
-  "org.off.step1_sub": "Includes assigned tickets, pending retests and confirmations, department ownership, and release settings that name them",
+  "org.off.step1_sub": "Includes assigned tickets, pending retests and confirmations, department ownership, and merge and release settings that name them",
   "org.off.step2": "Sign {name} out on all devices and disable their personal executors immediately",
   "org.off.step2_sub": "Disconnect {runners}",
   "org.off.step2_none": "They have no personal executors online",
