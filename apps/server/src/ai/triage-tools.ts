@@ -26,7 +26,7 @@ import {
   suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
-import { fence } from '../service/ticket-material.ts';
+import { fence, triageFiles } from '../service/ticket-material.ts';
 import { ticketNo } from '../service/ticket-service.ts';
 import {
   FIND_SIMILAR_TOOL,
@@ -203,7 +203,7 @@ const readTicketTool = (d: TriageToolDeps) =>
               source: x.source,
             })),
             unmatched_fixers: openIssues.map((x) => x.externalDisplay ?? x.externalId ?? null),
-            attachments: (snap?.attachments ?? []).map((x) => ({ name: x.name, size: x.size })),
+            attachments: triageFiles(target),
             comments: (snap?.comments ?? []).slice(-READ_COMMENTS_MAX).map((c) => ({
               author: c.author,
               at: c.at,

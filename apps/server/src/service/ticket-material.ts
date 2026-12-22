@@ -8,6 +8,7 @@ import {
   diffName,
   EVIDENCE_TYPES,
   evidenceFileName,
+  type IntakeSnapshot,
   STEP_LOG_NAME,
   type StepLog,
   type TicketAttachment,
@@ -75,6 +76,18 @@ export const filesText = (files: TicketFile[]) =>
         .map((f) => `- ${f.name}`)
         .join('\n')}`
     : '';
+
+/**
+ * The files a ticket came with, for intake triage: those uploaded when it was made here and those its
+ * source lists. Names and sizes only: triage opens none of them.
+ */
+export const triageFiles = (t: typeof tickets.$inferSelect) => [
+  ...t.attachments.map((f) => ({ name: f.name, size: f.size_bytes })),
+  ...((t.sourceSnapshot as IntakeSnapshot | null)?.attachments ?? []).map((f) => ({
+    name: f.name,
+    size: f.size,
+  })),
+];
 
 /**
  * Every file people gave with a ticket: those it was made with, then the pictures of its send-backs. The
