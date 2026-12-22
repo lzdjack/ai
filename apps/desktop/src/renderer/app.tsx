@@ -21,7 +21,7 @@ import type {
   TicketTriageView,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
-import { SEND_TO_PC, aiSessionLink, ticketLink } from '@cloudcraft/core-protocol';
+import { SEND_TO_PC, aiSessionLink, isRecording, ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -89,6 +89,8 @@ import {
   SmallDialog,
   type TakeoverCalls,
   type ThisComputer,
+  FileViewer,
+  type OpenFile,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -656,12 +658,15 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     const first = groups[0]?.items[0]?.id ?? null;
     if (!selected || !items.some((x) => x.id === selected)) setSelected(first);
   }, [groups, items, selected, wanted]);
-  // projects (for the new-ticket dialog and the meta line) and their test environments
+  // projects (for the new-ticket dialog and the meta line) and their environments
   useEffect(() => {
     void Promise.all([setup.projects(), setup.repos()]).then(async ([ps, rs]) => {
+      const all: Record<string, EnvironmentRow[]> = {};
       const e: Record<string, EnvironmentRow | null> = {};
-      for (const x of ps)
-        e[x.id] = (await setup.environments(x.id)).find((v) => v.env_tier === 'test_gate') ?? null;
+      for (const x of ps) {
+        all[x.id] = await setup.environments(x.id);
+        e[x.id] = all[x.id]!.find((v) => v.env_tier === 'test_gate') ?? null;
+      }
       setEnvs(e);
       setAllProjects(ps);
       setProjects(
@@ -669,7 +674,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           id: x.id,
           name: x.name,
           ready: rs.some((r) => r.project_id === x.id && r.access_mode === 'read_write'),
-          env: e[x.id] ? { name: e[x.id]!.name, url: e[x.id]!.entry_url } : null,
+          envs: all[x.id]!.map((v) => ({
+            code: v.env_code,
+            name: v.name,
+            url: v.entry_url,
+            tier: v.env_tier,
+          })),
         })),
       );
     });
@@ -689,12 +699,19 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       live = false;
     };
   }, [dock, projects, settings]);
+  const [openFile, setOpenFile] = useState<OpenFile | null>(null);
+  const closeFile = useCallback(() => setOpenFile(null), []);
   // evidence images of the open ticket, fetched once each
   useEffect(() => {
     const ids = (detail?.rounds ?? [])
       .flatMap((r) => r.delivery?.screenshots ?? [])
       .map((s) => s.evidence_id)
       .concat((detail?.rounds ?? []).flatMap((r) => r.review?.attachments.map((a) => a.id) ?? []))
+      .concat(
+        (detail && !detail.source ? detail.attachments : [])
+          .filter((a) => !isRecording(a.content_type))
+          .map((a) => a.id),
+      )
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)
       calls.image(id).then(
@@ -1259,6 +1276,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onAsk={topic.ask}
+            onOpenFile={setOpenFile}
             onDecide={async (id, decision) => {
               try {
                 return await topic.model.decide(id, decision);
@@ -1457,21 +1475,18 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           }}
         />
       ) : null}
+      {openFile ? <FileViewer file={openFile} image={calls.image} onClose={closeFile} /> : null}
       {dialog === 'new' ? (
         <NewTicketDialog
           projects={projects}
           me={me.display_name}
           meId={me.id}
           loadFixers={calls.fixers}
+          onUpload={calls.upload}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
-            const created = await calls.create(v.project_id, {
-              title: v.title,
-              body: v.body,
-              priority: v.priority,
-              kind: v.kind,
-              ...(v.assignee_user_id ? { assignee_user_id: v.assignee_user_id } : {}),
-            });
+            const { project_id, ...ticket } = v;
+            const created = await calls.create(project_id, ticket);
             setDialog(null);
             await loadList();
             setSelected(created.id);

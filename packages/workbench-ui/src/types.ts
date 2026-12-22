@@ -141,10 +141,12 @@ export type FlowItemVM =
       kind: 'user';
       text: string;
       note: string;
+      /** what a ticket made by hand was made with: the triage comes after it */
+      opening?: true;
       /** still waiting for the AI to read it: it may be taken back */
       withdraw?: string;
-      /** pictures sent back with the comment (M3d-3, from the phone) */
-      shots?: { id: string; label: string; image?: string }[];
+      /** what came with it: pictures of a send-back (M3d-3), files the ticket was made with */
+      shots?: { id: string; label: string; image?: string; video?: boolean }[];
     }
   /** a note sent to the Bot while it works, and what became of it (PC-工单-修复中) */
   | {
@@ -277,6 +279,8 @@ export interface TicketDetailVM {
     /** 本轮采用: what the round works with */
     used?: {
       material: string;
+      /** where it reproduces the problem; a warning when the one asked for is gone */
+      env: { text: string; warn: string | null };
       mine: { text: string; tone: 'ok' | 'muted' };
       rules: string | null;
     };

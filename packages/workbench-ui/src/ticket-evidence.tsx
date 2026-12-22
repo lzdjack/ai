@@ -1,6 +1,13 @@
 // The ticket's 证据 tab (design PC-证据): what was reported, the screenshots before and after the fix,
 // and what the verification really ran. What has been looked at is the caller's own note.
-import type { RoundImage, RoundRecord, RoundVideo, TicketDetail } from '@cloudcraft/core-protocol';
+import {
+  isRecording,
+  type RoundImage,
+  type RoundRecord,
+  type RoundVideo,
+  type TicketDetail,
+  type TicketFile,
+} from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
   CheckIcon,
@@ -16,10 +23,11 @@ import {
   useT,
   WarnIcon,
 } from '@cloudcraft/ui-kit';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { clock, imageLabel, verifyRows, videoName, type Verdict } from './round-map.ts';
 import { shortTime } from './ticket-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
+import { FileViewer, type OpenFile } from './ticket-files.tsx';
 
 type Filter = 'all' | 'source' | 'before' | 'after';
 
@@ -168,10 +176,14 @@ export function TicketEvidence(p: {
   const t = useT();
   const r = p.record;
   const [filter, setFilter] = useState<Filter>('all');
+  const [open, setOpen] = useState<OpenFile | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const files = p.detail.attachments;
   const urls = useFiles(
     [
       ...r.images.map((x) => (x.purged ? null : x.evidence_id)),
       ...r.videos.map((x) => (x.purged ? null : x.video_id)),
+      ...files.map((x) => (isRecording(x.content_type) ? null : x.id)),
     ],
     p.calls.image,
   );
@@ -212,8 +224,11 @@ export function TicketEvidence(p: {
             value={filter}
             onChange={setFilter}
             items={[
-              { key: 'all', label: t('rv.ev.all', { n: r.images.length + r.videos.length + 1 }) },
-              { key: 'source', label: t('rv.ev.source', { n: 1 }) },
+              {
+                key: 'all',
+                label: t('rv.ev.all', { n: r.images.length + r.videos.length + files.length + 1 }),
+              },
+              { key: 'source', label: t('rv.ev.source', { n: files.length + 1 }) },
               { key: 'before', label: t('rv.ev.before', { n: of('before') }) },
               { key: 'after', label: t('rv.ev.after', { n: of('after') }) },
             ]}
@@ -242,6 +257,18 @@ export function TicketEvidence(p: {
               </div>
             </div>
           ) : null}
+          {filter === 'all' || filter === 'source'
+            ? files.map((x) => (
+                <FileCard
+                  key={x.id}
+                  file={x}
+                  url={urls[x.id]}
+                  onOpen={() =>
+                    setOpen({ id: x.id, name: x.name, video: isRecording(x.content_type) })
+                  }
+                />
+              ))
+            : null}
           {videos.map((x) => (
             <VideoCard
               key={`video:${x.side}`}
@@ -367,7 +394,34 @@ export function TicketEvidence(p: {
           {t('rv.ev.note')}
         </div>
       </div>
+      {open ? <FileViewer file={open} image={p.calls.image} onClose={close} /> : null}
     </ScrollArea>
+  );
+}
+
+function FileCard(p: { file: TicketFile; url: string | undefined; onOpen: () => void }) {
+  const t = useT();
+  const video = isRecording(p.file.content_type);
+  return (
+    <div className="col g8 rv-card">
+      <button
+        type="button"
+        className="shot rv-shot rv-plain"
+        aria-label={t('rv.ev.open_file', { name: p.file.name })}
+        onClick={p.onOpen}
+      >
+        {p.url && p.url !== 'loading' && p.url !== 'failed' ? <img src={p.url} alt="" /> : null}
+        {video ? (
+          <span className="wb-shot-play">
+            <PlayIcon width={12} height={12} />
+          </span>
+        ) : null}
+      </button>
+      <div className="row g6">
+        <span className="wb-tag is-gray">{t('rv.ev.tag_source')}</span>
+        <span className="f12 ell grow">{p.file.name}</span>
+      </div>
+    </div>
   );
 }
 
