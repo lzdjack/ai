@@ -280,6 +280,13 @@ describe('确认卡', () => {
     );
     await idle(s);
     expect(await decide(second.id, 'approved')).toMatchObject({ ok: false, reason: 'expired' });
+    // 两张卡各出一次、各处理一次（不同意、过期），主人的各个端都要知道
+    expect(
+      await rows(
+        "select 1 from user_changes where ref_id = $1 and kind = 'card_count'",
+        s.sessionId,
+      ),
+    ).toHaveLength(4);
     expect(await effects(s)).toEqual([]);
     const read = lastAsked(script).join('\n');
     expect(read).toContain('the user declined this action');

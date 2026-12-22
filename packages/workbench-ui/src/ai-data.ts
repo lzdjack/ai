@@ -477,15 +477,28 @@ export function useAiSession(
 export function useAiSessions(calls: AiCalls) {
   const [items, setItems] = useState<AiSessionSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const reload = useCallback(async () => {
-    try {
-      // 一次读完：话题不多，列表要能搜
-      const all = await allSessions(calls);
-      setItems(all);
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
+  const reload = useMemo(() => {
+    let reading: Promise<void> | null = null;
+    let again = false;
+    const read = async () => {
+      do {
+        again = false;
+        try {
+          // 一次读完：话题不多，列表要能搜
+          const all = await allSessions(calls);
+          setItems(all);
+          setFailed(false);
+        } catch {
+          setFailed(true);
+        }
+      } while (again);
+      reading = null;
+    };
+    // 正在读时又变了：读完再读一遍。回合开始和结束可能挨着到，各读各的话，先发的后回来会盖掉新的
+    return () => {
+      if (reading) again = true;
+      return (reading ??= read());
+    };
   }, [calls]);
   useEffect(() => void reload(), [reload]);
   return { items, failed, reload };

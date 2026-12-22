@@ -1,7 +1,26 @@
 // What the AI steps cost today (docs/06 §2.4; 设置 → 全局 AI 「运行情况」), from the usage the model proxy
 // counted for each step (only AI steps report one).
-import { sql } from 'drizzle-orm';
+import type { UserChangeKind } from '@cloudcraft/core-protocol';
+import { eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
+import { aiSessions, userChanges } from '../db/schema/index.ts';
+
+/**
+ * 会话列表里的样子变了：在让它变的那个事务里告诉会话主人的各个端（06 §16.3 user_changes），提交后由中继推出去。
+ * 团队同事的会话没有主人，不推。
+ */
+export async function sessionChanged(tx: Tx | Orm, sessionId: string, ...kinds: UserChangeKind[]) {
+  if (!kinds.length) return;
+  const [s] = await tx
+    .select({ workspaceId: aiSessions.workspaceId, userId: aiSessions.ownerUserId })
+    .from(aiSessions)
+    .where(eq(aiSessions.id, sessionId));
+  const userId = s?.userId;
+  if (!userId) return;
+  await tx
+    .insert(userChanges)
+    .values(kinds.map((kind) => ({ workspaceId: s.workspaceId, userId, kind, refId: sessionId })));
+}
 
 export async function aiUsageToday(tx: Tx, timezone: string) {
   const r = await tx.execute<{ requests: number; failed: number; ms: number; timed: number }>(sql`

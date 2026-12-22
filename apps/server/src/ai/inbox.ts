@@ -10,6 +10,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { aiApprovals, aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { sessionChanged } from '../repo/ai-repo.ts';
 
 type AnyTx = Tx | Orm;
 
@@ -67,6 +68,7 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
         .where(and(eq(aiApprovals.sessionId, m.sessionId), eq(aiApprovals.status, 'pending')))
         .returning({ callKey: aiApprovals.callKey })
     : [];
+  if (voided.length) await sessionChanged(tx, m.sessionId, 'card_count');
   const [row] = await tx
     .insert(aiInbox)
     .values({
