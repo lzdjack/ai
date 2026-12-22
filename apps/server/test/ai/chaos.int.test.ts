@@ -1,6 +1,6 @@
-// 故障注入（docs/06 §16.17）：在会话推进的每个步骤边界把工作进程杀掉或冻住再放醒，同时跑着一批会话。要求：
+// 故障注入（docs/06 §16.17）：在会话推进的每个步骤边界把工作进程杀掉、冻住再放醒或发版换掉，同时跑着一批会话。要求：
 // 会话都跑完，同一个不可逆调用外面只执行一次，没有会话同时在两处写，旧进程醒来后过不了出口。
-// 每个故障点杀一次、冻一次；CC_CHAOS_ROUNDS=<n> 把整轮重复 n 遍。
+// 每个故障点杀一次、冻一次、发一次版；CC_CHAOS_ROUNDS=<n> 把整轮重复 n 遍。
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import pg from 'pg';
@@ -176,11 +176,11 @@ describe('旧进程醒来', () => {
 });
 
 it(
-  '每一步都杀一次、冻一次：会话全部跑完，不可逆调用 0 重复，没有两处同时写',
+  '每一步都杀一次、冻一次、发一次版：会话全部跑完，不可逆调用 0 重复，没有两处同时写',
   async () => {
     const faults = Array.from({ length: ROUNDS }, () =>
       FAULT_POINTS.flatMap((p) =>
-        ['kill', 'stop'].map((a) => `${p}@${1 + Math.floor(Math.random() * 6)}:${a}`),
+        ['kill', 'stop', 'drain'].map((a) => `${p}@${1 + Math.floor(Math.random() * 6)}:${a}`),
       ),
     )
       .flat()
@@ -212,6 +212,13 @@ it(
       await wait(100);
     }
     await Promise.all(thawing);
+    // 发版换下来的都交完班自己退出了，不是被杀掉的
+    const drained = workers.filter((w) => w.output().includes(`${FAULT_MARK} drain`));
+    expect(drained).toHaveLength(FAULT_POINTS.length * ROUNDS);
+    await until('the replaced workers to leave', () =>
+      drained.every((w) => w.proc.exitCode !== null || w.proc.signalCode !== null),
+    );
+    expect(drained.filter((w) => w.proc.exitCode !== 0)).toEqual([]);
 
     const [charges] = await rows<{ calls: number; runs: number }>(
       `select count(distinct call_key)::int calls, count(*)::int runs

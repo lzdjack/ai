@@ -324,16 +324,29 @@ export function computerWorkspace(o: {
     }
   }
 
-  function signal(p: ProcessSignalParams): { sent: boolean } {
-    const runDir = path.join(runs, keyOf(p.call_id));
+  /** to the run's whole process group; false: nothing there to signal */
+  function kill(runDir: string, name: 'SIGTERM' | 'SIGKILL'): boolean {
     const pid = readJson<{ pid: number }>(path.join(runDir, 'pid.json'))?.pid;
-    if (!pid || exitOf(runDir)) return { sent: false };
+    if (!pid || exitOf(runDir)) return false;
     try {
-      process.kill(-pid, p.signal === 'KILL' ? 'SIGKILL' : 'SIGTERM');
-      return { sent: true };
+      process.kill(-pid, name);
+      return true;
     } catch {
-      return { sent: false };
+      return false;
     }
+  }
+
+  async function signal(p: ProcessSignalParams): Promise<{ sent: boolean }> {
+    const runDir = path.join(runs, keyOf(p.call_id));
+    // started a moment ago: its watcher has not written down the pid yet
+    for (let i = 0; i < 40 && fs.existsSync(runDir); i++) {
+      if (fs.existsSync(path.join(runDir, 'pid.json')) || exitOf(runDir)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const sent = kill(runDir, p.signal === 'KILL' ? 'SIGKILL' : 'SIGTERM');
+    if (sent && p.kill_after_ms !== undefined)
+      setTimeout(() => kill(runDir, 'SIGKILL'), p.kill_after_ms).unref();
+    return { sent };
   }
 
   function readFile(p: { path: string }, b: Base): FsReadResult {

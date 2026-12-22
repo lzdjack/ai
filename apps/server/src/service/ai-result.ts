@@ -16,8 +16,9 @@ import {
   type SecondReview,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
+import type { Db, Orm, Tx } from '../db/client.ts';
 import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
 import type { Who } from './ai-colleague-service.ts';
 import {
   acceptanceChecks,
@@ -381,7 +382,7 @@ export async function confirmAcceptance(
   id: string,
   version: number,
 ): Promise<void> {
-  await withWorkspaceTx(db, who, async (tx) => {
+  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [a] = await tx
       .select()
       .from(acceptanceChecks)

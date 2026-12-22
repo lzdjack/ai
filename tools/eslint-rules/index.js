@@ -53,7 +53,7 @@ function loadWorkspace() {
 
 const WORKSPACE = loadWorkspace();
 
-/** 插件 ID：plugins/ 目录名及其去掉 runtime- / connector- 前缀后的部分，加 06 §11.4 列出的引擎名 */
+/** 插件 ID：plugins/ 目录名及其去掉 runtime- / connector- 前缀后的部分，加几个引擎名（06 §11.4） */
 function loadPluginIds() {
   const ids = new Set(['pi', 'acp', 'claude-code', 'codex', 'apollo']);
   const abs = path.join(ROOT, 'plugins');
@@ -184,7 +184,7 @@ const noPluginIdBranch = {
     docs: { description: '核心代码不按插件名分支（06 §11.4）' },
     schema: [],
     messages: {
-      branch: '不要按插件名「{{id}}」分支；改读 AdapterCapabilities 能力位或插件声明（06 §11.4）',
+      branch: '不要按插件名「{{id}}」分支；改读插件清单里的声明（06 §11.4）',
     },
   },
   create(context) {

@@ -5,7 +5,7 @@
 // 浏览器里开网页、看、操作；主人看得到画面，接手时 AI 的工具停在那一步，交还后等着的操作不照原样做、让 AI 先重看。
 // 隔离工作区出网（AC5-4c）：命令和浏览器只能经执行器的本机出口、网关到出口代理，照个人电脑的出网规则放行或拦下，
 // 带密钥的规则在请求里换成真值，出网记录记成个人电脑；直连、连本机别的套接字都不通。
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -25,13 +25,11 @@ import { computerTarget } from '../src/service/computer-service.ts';
 import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.ts';
 import { egressCa } from '../src/service/egress-tls.ts';
 import { relayFrame } from '../src/service/runner-relay.ts';
+import { SANDBOX, startExecutor as computerProcess, type Computer } from './computer-process.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { claimOnly, newAiSession, type AiSession } from './ai/seed.ts';
 
-const REPO = path.resolve(import.meta.dirname, '../../..');
-const MAIN = path.join(REPO, 'apps/bot-executor/src/computer/main.ts');
-const SANDBOX = process.platform === 'darwin';
 /** 本机有浏览器才测浏览器（执行器按同样的地方找） */
 const HAS_BROWSER =
   !!process.env.CC_BROWSER_EXECUTABLE ||
@@ -97,42 +95,10 @@ async function until<T>(
   }
 }
 
-/** 一台电脑：它自己的目录、工作目录，和正在跑的执行器进程 */
-interface Computer {
-  dir: string;
-  root: string;
-  proc: ChildProcess;
-  exited: Promise<number | null>;
-  /** 登记时用的码 */
-  code?: string;
-  log: () => string;
-}
-
 function startExecutor(c: { dir: string; root: string }, code?: string): Computer {
-  const proc = spawn(process.execPath, ['--import', 'tsx', MAIN], {
-    cwd: REPO,
-    env: {
-      ...process.env,
-      CC_COMPUTER_SERVER: base,
-      CC_DATA_DIR: tmp,
-      CC_COMPUTER_DIR: c.dir,
-      CC_COMPUTER_ROOT: c.root,
-      CC_COMPUTER_ISOLATION: SANDBOX ? 'sandbox' : 'host',
-      ...(code ? { CC_COMPUTER_CODE: code } : {}),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let log = '';
-  proc.stdout!.on('data', (b: Buffer) => (log += b.toString()));
-  proc.stderr!.on('data', (b: Buffer) => (log += b.toString()));
-  children.push(proc);
-  const exited = new Promise<number | null>((r) =>
-    proc.on('exit', (code) => {
-      if (code && code !== 2) console.error(log);
-      r(code);
-    }),
-  );
-  return { ...c, proc, exited, log: () => log };
+  const x = computerProcess(c, { server: base, dataDir: tmp, ...(code ? { code } : {}) });
+  children.push(x.proc);
+  return x;
 }
 
 const stateOf = async (s: Space) => {
@@ -149,7 +115,7 @@ async function connect(s: Space, name: string): Promise<Computer> {
   await until(`${name} online`, async () => (await stateOf(s))?.state === 'online').catch((e) => {
     throw new Error(`${(e as Error).message}\n${c.log()}`);
   });
-  return { ...c, code: code.code };
+  return c;
 }
 
 /** AI 的一次工具调用，和 toolRegistration 走的一样：先问用哪台电脑，出口认领时记下它，再带着认领去跑 */

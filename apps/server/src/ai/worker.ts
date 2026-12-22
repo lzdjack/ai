@@ -70,8 +70,10 @@ export async function startAiWorker(d: AiWorkerDeps): Promise<AiWorker> {
   };
   await onAiWake(d.notifications, (id) => {
     const mine = drives.get(id);
-    if (mine) mine.poke();
-    else look();
+    if (mine) return mine.poke();
+    look();
+    // 别人手上的会话被点了停止而那边冻住了：到了能接手的时候马上再看一次，不等下一次轮询
+    setTimeout(look, s.stopAnswerMs + 20).unref();
   });
   look();
 

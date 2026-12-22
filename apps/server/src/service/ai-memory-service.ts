@@ -8,12 +8,13 @@ import type {
   UpdateAiMemoryRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import type { Db, Tx } from '../db/client.ts';
 import { aiSessions, memoryItems, users } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { AI_WORKER_DEFAULTS } from '../ai/settings.ts';
 import { canEdit } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
 
 interface Who {
   userId: string;
@@ -60,7 +61,7 @@ const dto = (who: Who, x: { m: Row; author: string | null; title: string | null 
 
 /** 我的记忆和团队知识；keeps 是每次回答带上的个人记忆条数 */
 export async function listMemories(db: Db, who: Who): Promise<AiMemoryList> {
-  return withWorkspaceTx(db, who, async (tx) => ({
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => ({
     items: (await rows(tx, who)).map((x) => dto(who, x)),
     can_approve: await canEdit(tx, who.userId),
     keeps: AI_WORKER_DEFAULTS.memoryItems,
@@ -75,7 +76,7 @@ export async function createMemory(
 ): Promise<AiMemory> {
   const text = body.text.trim();
   if (!text) throw new ApiFailure(422, 'ai.memory.empty');
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const space = body.scope === 'space';
     const [m] = await tx
       .insert(memoryItems)
@@ -115,7 +116,7 @@ export async function updateMemory(
 ): Promise<AiMemory> {
   const text = body.text.trim();
   if (!text) throw new ApiFailure(422, 'ai.memory.empty');
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const x = await mayChange(tx, who, id);
     await tx
       .update(memoryItems)
@@ -135,7 +136,7 @@ export async function updateMemory(
 
 /** 确认：待确认的个人记忆由本人确认，团队知识由能批准的人批准 */
 export async function confirmMemory(db: Db, who: Who, id: string): Promise<AiMemory> {
-  return withWorkspaceTx(db, who, async (tx) => {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const x = await mayChange(tx, who, id);
     if (x.m.status !== 'pending_confirm') return dto(who, x);
     if (x.m.scope === 'space' && !(await canEdit(tx, who.userId)))
@@ -151,7 +152,7 @@ export async function confirmMemory(db: Db, who: Who, id: string): Promise<AiMem
 
 /** 删一条：下一轮起不再带上 */
 export async function deleteMemory(db: Db, who: Who, id: string): Promise<void> {
-  await withWorkspaceTx(db, who, async (tx) => {
+  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     await mayChange(tx, who, id);
     await tx
       .update(memoryItems)

@@ -28,12 +28,12 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
-import { asReader } from '../ai/read.ts';
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
 import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
+import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 
@@ -380,7 +380,7 @@ const repoOf = (path: string) => {
 
 /** 任务详情右栏：来源、代码改动、验收检查、这个任务的电脑、子任务 */
 export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<AiTaskDetail> {
-  return asReader(db, who, async (r) => {
+  return readInWorkspace(db, who, async (r) => {
     const [raw] = await factsOf(r.orm, eq(aiSessions.id, sessionId));
     if (!raw) throw new NotFoundError();
     // 和会话头上的回合状态一样，以确认卡表为准

@@ -293,6 +293,8 @@ export interface ProcessReadResult {
 export interface ProcessSignalParams {
   call_id: string;
   signal: 'TERM' | 'KILL';
+  /** TERM 之后过了这么久还没结束就强行结束；不写就只发这一次 */
+  kill_after_ms?: number;
 }
 
 export interface FsEntry {

@@ -44,12 +44,12 @@ import {
 } from './guard.ts';
 import { routineScope } from '../service/ai-routine-service.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
-import { OutletRefusedError, throughOutlet } from './outlet.ts';
+import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { StepDoor } from './step-door.ts';
-import { entriesSince } from './turn-end.ts';
+import { entriesSince, type Unfinished } from './turn-end.ts';
 
 export interface AiToolWho {
   sessionId: string;
@@ -110,16 +110,19 @@ export interface AiTool {
     args: object,
     call: AiToolCall,
   ): Promise<{ text: string; images?: FittedImage[]; resultRef?: string; cards?: ToolCards }>;
+  /** 回合停下时这次调用还没有结果：让正替它跑着的东西也停下。不写就是没有东西在别处跑着 */
+  halt?(args: object, call: AiToolCall): Promise<void>;
 }
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
 export const defineAiTool = <P extends object>(
-  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'classify' | 'fields'> & {
+  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'halt' | 'classify' | 'fields'> & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
     fields?(args: ToolArgs<P>): AiCardField[];
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     run(args: ToolArgs<P>, call: AiToolCall): ReturnType<AiTool['run']>;
+    halt?(args: ToolArgs<P>, call: AiToolCall): Promise<void>;
   },
 ): AiTool => t as unknown as AiTool;
 
@@ -320,6 +323,30 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         leave();
       }
     },
+  });
+}
+
+/** 让一次停下时还没有结果的调用在别处也停下（`AiTool.halt`）；`ms` 内没办成就算了，它自己的时限照旧管着 */
+export async function haltCall(
+  tools: readonly AiTool[],
+  d: { db: Db; lease: AiSessionLease },
+  ownerUserId: string | null,
+  { claim, args }: Unfinished,
+  ms: number,
+): Promise<void> {
+  const tool = tools.find((t) => t.name === claim.tool.name);
+  if (!tool?.halt) return;
+  const idempotencyKey = await resumeClaim(d.db, d.lease, claim);
+  if (!idempotencyKey) return;
+  const { workspaceId, durableSessionId, token } = d.lease;
+  await tool.halt(args, {
+    sessionId: claim.sessionId,
+    userId: ownerUserId,
+    workspaceId,
+    idempotencyKey,
+    outlet: { durableSessionId, token, callKey: claim.callKey },
+    ...(claim.envId ? { envId: claim.envId } : {}),
+    signal: AbortSignal.timeout(ms),
   });
 }
 
