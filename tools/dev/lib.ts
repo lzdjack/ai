@@ -165,11 +165,16 @@ export interface RunResult {
   out: string;
 }
 
-export function compose(c: Config, args: string[], file = COMPOSE_FILE): RunResult {
+export function compose(
+  c: Config,
+  args: string[],
+  file = COMPOSE_FILE,
+  extra: Record<string, string> = {},
+): RunResult {
   const r = spawnSync('docker', ['compose', '-f', file, ...args], {
     cwd: ROOT,
     encoding: 'utf8',
-    env: composeEnv(c),
+    env: { ...composeEnv(c), ...extra },
   });
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
