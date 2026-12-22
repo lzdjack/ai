@@ -11,7 +11,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { chromium } from 'playwright-core';
+import { pathToFileURL } from 'node:url';
+
+// by path: on Windows this file and the driver are on drives of their own, with no node_modules above
+const driver = path.join(process.env.CC_PW_DRIVER, 'index.mjs');
+const { chromium } = await import(pathToFileURL(driver).href);
 
 const ACTION_MS = 5000;
 const VIEW = { width: 1280, height: 800 };
