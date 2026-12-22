@@ -140,6 +140,9 @@ export function buildApp(o: {
     // a file route asked for a folder or a hidden file: not there, and nothing for the error log
     if (err.statusCode === 403 || err.statusCode === 404)
       return send(404, { code: 'common.not_found', message: 'not found' });
+    // the framework's own 4xx (broken JSON, a content type nobody reads): the caller's mistake, not ours
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500)
+      return send(err.statusCode, { code: 'common.invalid_request', message: err.message });
     req.log.error(err);
     return send(500, { code: 'common.internal', message: 'internal error' });
   });
