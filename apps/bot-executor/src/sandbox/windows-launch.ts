@@ -49,6 +49,7 @@ function run(): number {
     const sid = win.containerSid(c.name);
     for (const [letter, dir] of Object.entries(c.drives))
       win.defineDevice(`${letter}:`, `\\??\\${dir}`);
+    win.openPipes();
     return win.waitFor(
       win.startInJob(l, win.createJob(l.limits), {
         sid: sid.ptr,

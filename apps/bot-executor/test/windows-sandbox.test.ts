@@ -177,9 +177,28 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
 `,
     );
     execFileSync('git', ['init', '-q', path.join(work, 'g')]);
-    const r = await sandbox().run(
-      code([workMount()], ['node "$CC_WORK/tools.mjs"', 'echo a | sed s/a/b/', 'pnpm --version']),
+    // a pipe of this computer's from before the run: its name must still lead there during and after
+    const name = `\\\\.\\pipe\\cc-win-test-${process.pid}`;
+    const host = net.createServer((c) => c.end('host')).listen(name);
+    await new Promise((done) => host.once('listening', done));
+    const reach = () =>
+      new Promise<string>((done) => {
+        const c = net.connect(name, () => c.resume());
+        c.once('error', (e) => done(e.message)).once('data', (d) => done(d.toString()));
+      });
+    const running = sandbox().run(
+      code(
+        [workMount()],
+        ['node "$CC_WORK/tools.mjs"', 'echo a | sed s/a/b/', 'pnpm --version', 'sleep 1'],
+      ),
     );
+    const during: string[] = [];
+    const watch = setInterval(() => void reach().then((x) => during.push(x)), 200);
+    const r = await running;
+    clearInterval(watch);
+    expect(new Set([...during, await reach()])).toEqual(new Set(['host']));
+    expect(during.length).toBeGreaterThan(3);
+    host.close();
     expect(r.ok, r.output).toBe(true);
     expect(r.output.trim().split(/\r?\n/).slice(0, 5)).toEqual(['linked', 'true', '2', 'one', 'b']);
   });

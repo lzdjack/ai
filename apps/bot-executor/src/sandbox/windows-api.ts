@@ -17,6 +17,7 @@ function load() {
   const advapi32 = koffi.load('advapi32.dll');
   const userenv = koffi.load('userenv.dll');
   const user32 = koffi.load('user32.dll');
+  const ntdll = koffi.load('ntdll.dll');
 
   const STARTUPINFO = koffi.struct('CC_STARTUPINFO', {
     cb: 'uint32_t',
@@ -55,6 +56,15 @@ function load() {
     count: 'uint32_t',
     reserved: 'uint32_t',
   });
+  koffi.struct('CC_UNICODE', { length: 'uint16_t', max: 'uint16_t', text: 'const char16_t *' });
+  const OBJECT_ATTRIBUTES = koffi.struct('CC_OBJECT', {
+    length: 'uint32_t',
+    root: 'void *',
+    name: 'CC_UNICODE *',
+    attributes: 'uint32_t',
+    descriptor: 'void *',
+    quality: 'void *',
+  });
   const JOB_LIMITS = koffi.struct('CC_JOB_LIMITS', {
     processTime: 'int64_t',
     jobTime: 'int64_t',
@@ -79,6 +89,10 @@ function load() {
     SID_AND_ATTRIBUTES,
     SECURITY_CAPABILITIES,
     JOB_LIMITS,
+    OBJECT_ATTRIBUTES,
+    CreateSymbolicLink: ntdll.func(
+      'int32_t __stdcall NtCreateSymbolicLinkObject(_Out_ void **link, uint32_t access, CC_OBJECT *object, CC_UNICODE *target)',
+    ),
     GetLastError: kernel32.func('uint32_t __stdcall GetLastError()'),
     LocalFree: kernel32.func('void * __stdcall LocalFree(void *p)'),
     CloseHandle: kernel32.func('bool __stdcall CloseHandle(void *h)'),
@@ -274,6 +288,52 @@ export function userSid(): string {
 export function defineDevice(name: string, target: string): void {
   if (!/^[A-Z]:$/.test(name)) throw new Error(`not a drive letter: ${name}`);
   check(api().DefineDosDevice(1, name, target), `cannot map ${name}`); // DDD_RAW_TARGET_PATH
+}
+
+const unicode = (text: string) => ({ length: text.length * 2, max: text.length * 2 + 2, text });
+
+/**
+ * `\\.\pipe\` of this logon session is where an AppContainer may make pipes: Node makes one for every
+ * child process, under a name Windows refuses there. The link is made in the session's own directory,
+ * by its full path, never through DefineDosDevice: that changes the whole computer's. It goes with
+ * this process.
+ */
+export function openPipes(): void {
+  const a = api();
+  const token: Ptr[] = [null];
+  check(a.OpenProcessToken(a.GetCurrentProcess(), 8, token), 'token');
+  const info = Buffer.alloc(56); // TOKEN_STATISTICS: the token's id, then the logon session's
+  try {
+    check(a.GetTokenInformation(token[0], 10, info, info.length, [0]), 'logon session');
+  } finally {
+    a.CloseHandle(token[0]);
+  }
+  const hex = (n: number) => n.toString(16).padStart(8, '0');
+  const session = `${hex(info.readUInt32LE(12))}-${hex(info.readUInt32LE(8))}`;
+  // 3e7, 3e5, 3e4: the system's own sessions; theirs are not a run's
+  if (info.readUInt32LE(12) === 0 && info.readUInt32LE(8) < 0x1000)
+    throw new Error('not in a logon session of its own');
+  const sd: Ptr[] = [null];
+  // everyone, and every AppContainer (AC), may follow it
+  check(
+    a.StringToDescriptor(`D:(A;;1;;;WD)(A;;1;;;AC)(A;;GA;;;${userSid()})`, 1, sd, null),
+    'pipes',
+  );
+  const status = a.CreateSymbolicLink(
+    [null],
+    0xf0001,
+    {
+      length: a.koffi.sizeof(a.OBJECT_ATTRIBUTES),
+      root: null,
+      name: unicode(`\\Sessions\\0\\DosDevices\\${session}\\pipe`),
+      attributes: 0x40, // case-insensitive
+      descriptor: sd[0],
+      quality: null,
+    },
+    unicode('\\Device\\NamedPipe\\LOCAL'),
+  ) as number;
+  a.LocalFree(sd[0]);
+  if (status) throw new Error(`cannot open pipes to the run: ${(status >>> 0).toString(16)}`);
 }
 
 /**
