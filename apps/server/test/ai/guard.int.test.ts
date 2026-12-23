@@ -3,7 +3,12 @@
 // 停下这一回合，「只放这一次」放一次就用掉；能力开关关了直接拦且不能放行；不能撤回的要验证本人；被拦记录成员只看
 // 自己的。工作进程是正式代码，模型和审查模型是假的。
 import { str, obj } from '@cloudcraft/durable-session';
-import type { AiCommand, AiApprovalDecision } from '@cloudcraft/core-protocol';
+import type {
+  AiCommand,
+  AiApprovalDecision,
+  PhonePush,
+  PushChannel,
+} from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AiReviewer } from '../../src/ai/guard.ts';
@@ -12,7 +17,14 @@ import { defineAiTool } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
-import { roleBindings, roles, users, workspaceMembers } from '../../src/db/schema/index.ts';
+import {
+  devices,
+  refreshTokens,
+  roleBindings,
+  roles,
+  users,
+  workspaceMembers,
+} from '../../src/db/schema/index.ts';
 import { insertRow } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
@@ -30,8 +42,11 @@ import {
   setMyAiCapabilities,
   updateAiGuard,
 } from '../../src/service/ai-guard-service.ts';
+import { runPhonePushes } from '../../src/service/device-service.ts';
+import { listNotifications, updateNotifySettings } from '../../src/service/notify-service.ts';
+import type { PushChannelAdapter } from '../../src/service/push-channels.ts';
 import { createTestDb, type TestDb } from '../db.ts';
-import { seedSpace } from '../fixtures.ts';
+import { seedSpace, testSources } from '../fixtures.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 let t: TestDb;
@@ -399,5 +414,96 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     await expect(aiSessionGuard(db, B.userId, B.workspaceId, main, since)).rejects.toMatchObject({
       code: 'common.not_found',
     });
+  });
+
+  it('出卡推到能批的人的手机，只说哪一类动作；不重复推；卡有了结论通知就已读', async () => {
+    const pushed: { token: string; push: PhonePush }[] = [];
+    const apns: PushChannelAdapter = {
+      channel: 'apns',
+      send: async (token, push) => {
+        pushed.push({ token, push });
+        return 'ok';
+      },
+    };
+    const flush = async () => {
+      await runPhonePushes(db, 'test', new Map<PushChannel, PushChannelAdapter>([['apns', apns]]));
+      return pushed.splice(0);
+    };
+    // 两个人都开着推送，B 看不到 A 的对话
+    for (const [who, token] of [
+      [A, 'phone-a'],
+      [B, 'phone-b'],
+    ] as const) {
+      const [d] = await db.orm
+        .insert(devices)
+        .values({ userId: who.userId, platform: 'ios', pushChannel: 'apns', pushToken: token })
+        .returning();
+      await db.orm.insert(refreshTokens).values({
+        userId: who.userId,
+        tokenHash: `hash-${token}`,
+        deviceId: d!.id,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    }
+    const notices = async (who: Who) =>
+      (await listNotifications(db, who.userId, who.workspaceId)).items.filter(
+        (x) => x.event_type === 'ai_card',
+      );
+    const old = (await notices(A)).length;
+
+    // 系统放行的（自动审查）不出要人看的卡，也就不推
+    verdict = { allow: true, reason: 'asked for' };
+    await turn({ calls: [[tidy('no-push')]] });
+    expect(await flush()).toEqual([]);
+
+    let before = await say({
+      calls: [[mail('secret@x')]],
+      why: 'The user asked me to mail the salary list',
+    });
+    let c = await card();
+    const got = await flush();
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({
+      token: 'phone-a',
+      push: {
+        title: 'AI 同事等你确认',
+        body: '有一个往外发内容的动作，24 小时内有效。',
+        ref_type: 'ai_session',
+        ref_id: main,
+        kind: 'ai_approval',
+      },
+    });
+    // 锁屏上看不到收件人、工具名和 AI 说的话
+    expect(JSON.stringify(got)).not.toMatch(/secret|send_mail|salary/);
+    expect(await flush()).toEqual([]);
+    expect((await notices(A))[0]).toMatchObject({ actionable: true, read_at: null });
+    expect(await notices(B)).toEqual([]);
+
+    // 答复了：通知跟着已读，也不再推
+    await decide(c.id, { decision: 'denied' });
+    await ended(before);
+    expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
+    expect(await flush()).toEqual([]);
+
+    // 太长的动作手机上批不了，推送里说明要到电脑上批；用户插话后卡作废，通知也已读
+    before = await say({ calls: [[mail('x'.repeat(20_000))]] });
+    await card();
+    expect((await flush()).map((x) => x.push.body)).toEqual([
+      '有一个往外发内容的动作，要到电脑上批。',
+    ]);
+    await say({ calls: [] });
+    await ended(before);
+    expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
+
+    // 关掉「推送到这台手机」：铃铛里还有，手机不推
+    await updateNotifySettings(db, testSources(), A.userId, A.workspaceId, {
+      kinds: [{ key: 'ai_approval', mobile: false }],
+    });
+    before = await say({ calls: [[mail('quiet@x')]] });
+    c = await card();
+    expect(await flush()).toEqual([]);
+    expect(await notices(A)).toHaveLength(old + 3);
+    await decide(c.id, { decision: 'denied' });
+    await ended(before);
   });
 });

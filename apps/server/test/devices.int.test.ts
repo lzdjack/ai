@@ -117,7 +117,8 @@ describe('锁屏推送（M3e）', () => {
     expect(sent[0]).toMatchObject({
       token: 'tok-a',
       push: {
-        ticket_id: ticket,
+        ref_type: 'ticket',
+        ref_id: ticket,
         kind: 'review',
         workspace_id: u.workspaceId,
         title: 'TK-7 需要你审核',

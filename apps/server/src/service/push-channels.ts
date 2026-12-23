@@ -108,7 +108,12 @@ function apns(s: PushSettings, base: string): PushChannelAdapter {
             sound: 'default',
             ...(p.critical ? { 'interruption-level': 'time-sensitive' } : {}),
           },
-          cc: { ticket_id: p.ticket_id, kind: p.kind, workspace_id: p.workspace_id },
+          cc: {
+            ref_type: p.ref_type,
+            ref_id: p.ref_id,
+            kind: p.kind,
+            workspace_id: p.workspace_id,
+          },
         },
         s.timeoutMs,
       );
@@ -131,7 +136,8 @@ function fcm(s: PushSettings, base: string): PushChannelAdapter {
             token,
             notification: { title: p.title, body: p.body },
             data: {
-              ticket_id: p.ticket_id ?? '',
+              ref_type: p.ref_type ?? '',
+              ref_id: p.ref_id ?? '',
               kind: p.kind ?? '',
               workspace_id: p.workspace_id,
             },
