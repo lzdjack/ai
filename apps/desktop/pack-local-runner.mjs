@@ -109,7 +109,10 @@ function toolsFor(platform, arch) {
         dir: 'rg',
         url: gh('BurntSushi/ripgrep', RG_VERSION, rgFile),
         sha256: async () =>
-          (await text(gh('BurntSushi/ripgrep', RG_VERSION, `${rgFile}.sha256`))).split(/\s/)[0],
+          // a line of sha256sum, or for Windows what certutil prints around the hash
+          /\b[0-9a-f]{64}\b/.exec(
+            await text(gh('BurntSushi/ripgrep', RG_VERSION, `${rgFile}.sha256`)),
+          )?.[0],
         strip: 1,
       },
       win
