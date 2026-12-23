@@ -624,7 +624,7 @@ function DiffTable(p: { t: Translate; rows: DiffRow[]; changed: number }) {
 }
 
 /**
- * Shown right after a delete: 「刚才删除了… 撤销 ›」 for five seconds. Undo goes through the same
+ * Shown right after a delete: 「刚才删除了… 撤销 ›」 for five seconds (or `seconds`). Undo goes through the same
  * preview + restore as the drawer, so it is recorded like any restore.
  */
 export function UndoBar(p: {
@@ -634,14 +634,19 @@ export function UndoBar(p: {
   what: ReactNode;
   /** in place of 刚才删除了 (刚才移出了仓库) */
   pre?: string;
+  /** in place of ，30 天内可以恢复: the change was not a delete */
+  post?: string;
+  /** how long it stays; 5 when left out */
+  seconds?: number;
   onDone: (undone: boolean) => void;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keep, setKeep] = useState<number | null>(null);
-  const { onDone } = p;
+  const { onDone, post, seconds = 5 } = p;
   useEffect(() => {
+    if (post !== undefined) return;
     let live = true;
     p.calls.operationLogs({ segment: 'deleted', limit: 1 }).then(
       (r) => live && setKeep(r.recycle_keep_days),
@@ -650,12 +655,12 @@ export function UndoBar(p: {
     return () => {
       live = false;
     };
-  }, [p.calls]);
+  }, [p.calls, post]);
   useEffect(() => {
     if (busy) return;
-    const h = setTimeout(() => onDone(false), 5000);
+    const h = setTimeout(() => onDone(false), seconds * 1000);
     return () => clearTimeout(h);
-  }, [busy, error, onDone]);
+  }, [busy, error, seconds, onDone]);
   const undo = async () => {
     setBusy(true);
     setError(null);
@@ -676,7 +681,7 @@ export function UndoBar(p: {
           <>
             {p.pre ?? t('ol.undo.pre')}
             <span className="w6">{p.what}</span>
-            {keep === null ? null : t('ol.undo.post', { n: keep })}
+            {post ?? (keep === null ? null : t('ol.undo.post', { n: keep }))}
           </>
         )}
       </span>

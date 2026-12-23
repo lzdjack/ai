@@ -1,11 +1,11 @@
 /* AC9d 团队同事收单分诊与设置样式（01 §10.17；颜色全用 tokens/theme.css 变量，不写死色值） */
 
-/* 工单列表筛选条（按类型 / 标签） */
+/* 工单列表筛选条：「筛选」按钮和每项一个可点掉的标签 */
 .wb-list-filter {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 4px;
+  padding: 8px 8px 2px;
   flex-wrap: wrap;
 }
 .wb-chip {
@@ -32,24 +32,39 @@
   color: var(--ink-blue);
   font-weight: 600;
 }
-.wb-list-select.cc-select {
-  height: 22px;
-  padding: 0 20px 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--hair);
-  background-color: var(--fill);
-  background-position: right 6px center;
-  box-shadow: none;
-  color: var(--text-2);
-  font-size: 11.5px;
-  cursor: pointer;
-  max-width: 110px;
+.wb-list-filter > .ik-mchip {
+  min-width: 0;
+  max-width: 100%;
 }
-.wb-list-select.cc-select.is-on {
-  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
-  background-color: color-mix(in srgb, var(--blue) 12%, transparent);
-  color: var(--ink-blue);
-  font-weight: 600;
+/* 筛选弹层：贴着列表右侧，挂在页面最外层 */
+.cc-menu.wb-fpop {
+  position: fixed;
+  z-index: calc(var(--z-popover) + 1);
+  width: 262px;
+}
+.wb-fpop-bd {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wb-fpop-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: left;
+  cursor: pointer;
+}
+.wb-fpop-h:hover {
+  color: var(--text-2);
+}
+.wb-fpop-now {
+  max-width: 130px;
 }
 
 /* 工单页分诊流 */

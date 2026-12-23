@@ -52,10 +52,6 @@ html.dark .ik-sec {
   cursor: pointer;
   text-align: left;
 }
-.ik-mute:hover {
-  color: var(--ink-red);
-}
-
 /* 远端项目多选 */
 .ik-mtags {
   display: flex;
@@ -242,4 +238,172 @@ html.dark .ik-sec {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--red) 40%, transparent),
     0 14px 30px -18px color-mix(in srgb, var(--red) 45%, transparent);
+}
+
+/* —— 自定义字段（定稿图 PC-连接器-自定义字段、PC-连接器-添加字段、PC-自定义字段-各种状态） —— */
+.ik-sec-t {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ik-sec-t > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.ik-more {
+  border-top: 1px solid var(--hair);
+  padding-top: 9px;
+}
+.ik-mtags.is-wrap {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--ctl-md);
+  padding-block: 5px;
+}
+.ik-keep {
+  margin-top: 10px;
+  text-align: left;
+}
+.ik-dry-r {
+  flex: none;
+  max-width: 55%;
+}
+/* .ob-lnk takes the font around it; the links of the rules and the fields are smaller than it */
+.ik-lnk {
+  font-size: 11px;
+  font-weight: 600;
+}
+.ik-lnk.is-12 {
+  font-size: 12px;
+}
+.ik-lnk.is-mute {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.ik-lnk.is-mute:hover {
+  color: var(--ink-red);
+}
+.sf-table {
+  border-radius: 12px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.sf-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1.35fr) 52px;
+  gap: 12px;
+  align-items: center;
+  min-height: 40px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+.sf-row + .sf-row {
+  border-top: 1px solid var(--hair);
+}
+.sf-row.is-head {
+  min-height: 28px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.sf-row > * {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sf-rm.ik-lnk {
+  justify-self: end;
+  font-size: 12px;
+}
+.sf-gone {
+  justify-self: end;
+  padding: 0 6px;
+}
+.sf-act {
+  flex: none;
+  white-space: nowrap;
+}
+.sf-warn {
+  color: var(--ink-orange);
+  line-height: 1.55;
+  align-items: flex-start;
+}
+.sf-warn > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.sf-empty {
+  padding: 18px;
+}
+.sf-undo .ol-undo {
+  margin: 0;
+}
+.sf-opts {
+  min-width: 180px;
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.sf-dlg-hd {
+  padding: 18px 22px 12px;
+}
+.sf-dlg-t {
+  font-size: 17px;
+  line-height: 1.35;
+}
+.sf-dlg-bd {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 0 22px 14px;
+}
+.sf-inuse .sf-dlg-hd {
+  padding: 0 0 8px;
+}
+.sf-inuse .f13 {
+  margin-bottom: 12px;
+}
+.sf-list {
+  max-height: min(46vh, 334px);
+}
+.sf-card {
+  padding: 14px 16px;
+  border-radius: 15px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+}
+.sf-pick {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 84px minmax(0, 1.3fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 46px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sf-pick > * {
+  min-width: 0;
+}
+.sf-pick:hover {
+  background: var(--hover-tint);
+}
+.sf-pick.is-on {
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.sf-pick:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: none;
 }

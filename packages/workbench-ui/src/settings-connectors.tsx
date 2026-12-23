@@ -31,6 +31,8 @@ export function SettingsConnectors(p: {
   nav: SettingsNav;
   /** the first-run wizard, at its connectors step */
   onOpenWizard: () => void;
+  /** the plugin market, where a newer version of a connector's plugin is */
+  onMarket?: () => void;
   onChanged?: () => void;
 }) {
   const t = useT();
@@ -382,6 +384,8 @@ export function SettingsConnectors(p: {
           }
           connector={editing}
           onClose={() => setDrawer(null)}
+          onTouched={changed}
+          onMarket={p.onMarket}
           onSaved={() => {
             setDrawer(null);
             changed();

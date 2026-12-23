@@ -32,6 +32,7 @@ import {
   type ResolveIdentityIssueRequest,
   type ResolveUnmatchedRequest,
   type PreviewTriggerRequest,
+  SOURCE_FIELD_LIMITS,
   type SaveTriggerRequest,
   type SourceState,
   type TicketField,
@@ -100,8 +101,6 @@ const PULL_LIMIT = 200;
 /** reports one states() call asks about at most */
 const STATES_CHUNK = 50;
 const PREVIEW_LIMIT = 5;
-/** the latest reports a preview looks for values no rule takes in (06 §4.8 item 13) */
-const PREVIEW_UNMATCHED = 50;
 /** waiting reports a saved rule is tried on at most, the newest first (06 §4.8 item 9) */
 const REPLAY_LIMIT = 200;
 const LEASE_SECONDS = 120;
@@ -334,58 +333,60 @@ export async function previewTrigger(
       : (saved?.fieldConditions ?? []),
   };
   const fields = askedFields(o.plugin, o.picked);
+  const rules = [draft, ...o.rules.filter((t) => t !== saved)];
+  // with field conditions which rule takes a report is decided over all of them, on the latest reports
+  const byField = !!fields && rules.some((t) => t.fieldConditions.length > 0);
   try {
     const r = await o.plugin.collect(o.config, o.credential, {
-      conditions: [{ id: 'preview', condition }],
+      conditions: (byField ? rules : [draft]).map((t) => ({
+        id: t.id,
+        condition: t.condition as Record<string, unknown>,
+      })),
       since: null,
-      limit: PREVIEW_LIMIT,
+      limit: byField ? SOURCE_FIELD_LIMITS.preview : PREVIEW_LIMIT,
       ...(fields ? { fields } : {}),
     });
+    const items = r.items.map((i) => withFields(i, o.picked));
+    const found = byField ? byRule(items, rules, draft, o.picked) : { taken: items, unmatched: [] };
     return {
-      total: r.total,
+      total: byField ? found.taken.length : r.total,
       query_text: await o.plugin.queryText(condition),
-      items: r.items.map((i) => ({
-        fields: withFields(i, o.picked).fields ?? [],
+      items: found.taken.slice(0, PREVIEW_LIMIT).map((i) => ({
+        fields: i.fields ?? [],
         key: i.key,
         title: i.title,
         url: i.url,
         fixers: i.fixers.map((p) => p.display),
         testers: i.testers.map((p) => p.display),
       })),
-      unmatched: await untaken(o, [draft, ...o.rules.filter((t) => t !== saved)], fields),
+      unmatched: found.unmatched,
     };
   } catch (e) {
     throw new ApiFailure(502, 'trigger.preview_failed', { error_raw: (e as Error).message });
   }
 }
 
-/** The values no rule takes among the latest reports the rules find (06 §4.8 item 13). */
-async function untaken(
-  o: Awaited<ReturnType<typeof openedSource>>,
-  rules: { id: string; projectId: string; condition: unknown; fieldConditions: FieldCondition[] }[],
-  fields: string[] | undefined,
-): Promise<TriggerPreview['unmatched']> {
-  if (!fields || !rules.some((t) => t.fieldConditions.length)) return [];
-  const { items } = await o.plugin.collect(o.config, o.credential, {
-    conditions: rules.map((t) => ({
-      id: t.id,
-      condition: t.condition as Record<string, unknown>,
-    })),
-    since: null,
-    limit: PREVIEW_UNMATCHED,
-    fields,
-  });
+/** Of the latest reports: those the draft takes, and the values no rule takes (06 §4.8 item 13). */
+function byRule<R extends { id: string; projectId: string; fieldConditions: FieldCondition[] }>(
+  items: IntakeItem[],
+  rules: R[],
+  draft: R,
+  picked: TicketField[],
+) {
+  const taken: IntakeItem[] = [];
   const by = new Map<string, TriggerPreview['unmatched'][number]>();
-  for (const raw of items) {
-    const item = withFields(raw, o.picked);
+  for (const item of items) {
     const hit = rules.filter((t) => item.matched.includes(t.id));
-    if (!hit.length || rulesTaking(hit, item, o.picked).length) continue;
-    for (const v of uncovered(hit, item, o.picked)) {
+    if (!hit.length) continue;
+    const takers = rulesTaking(hit, item, picked);
+    if (takers.includes(draft)) taken.push(item);
+    if (takers.length) continue;
+    for (const v of uncovered(hit, item, picked)) {
       const k = JSON.stringify([v.key, v.id]);
       by.set(k, { ...v, count: (by.get(k)?.count ?? 0) + 1 });
     }
   }
-  return [...by.values()].sort((a, b) => b.count - a.count);
+  return { taken, unmatched: [...by.values()].sort((a, b) => b.count - a.count) };
 }
 
 /** Projects / queues the connector's account can see, for the trigger's multi-select. */

@@ -743,13 +743,17 @@ describe('custom fields (06 §4.8)', () => {
         ...(field_conditions ? { field_conditions } : {}),
       })) as TriggerPreview;
     const pv = await preview([when(MODULE, 'm1')]);
-    expect(pv.items[0]!.fields).toEqual([val(MODULE, 'm1')]);
+    // only what this rule takes; m2 goes to the other one
+    expect(pv.total).toBe(1);
+    expect(pv.items.map((x) => x.fields)).toEqual([[val(MODULE, 'm1')]]);
     expect(pv.unmatched).toEqual([
       { key: MODULE.key, name: MODULE.name, id: 'm3', text: 'm3', count: 2 },
       { key: MODULE.key, name: MODULE.name, id: '', text: '', count: 1 },
     ]);
     // without field conditions this rule takes the rest
-    expect((await preview()).unmatched).toEqual([]);
+    const rest = await preview();
+    expect(rest.unmatched).toEqual([]);
+    expect(rest.total).toBe(4);
   });
 
   it('列表筛选：同字段是或，不同字段是且；没有固定选项的不能筛；张数只数看得到的单', async () => {

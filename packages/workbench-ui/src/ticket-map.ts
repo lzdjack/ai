@@ -1033,6 +1033,22 @@ export function ticketVM(
             },
           }
         : {}),
+      ...(d.source_fields && o.source
+        ? {
+            sourceFields: {
+              from: t('wb.rail.source_from', { name: o.source.name }),
+              items: d.source_fields.items.map((f) => ({
+                name: f.name,
+                value: f.values.map((v) => v.text).join(t('ik.sep')) || null,
+              })),
+              // a finished ticket no longer follows its report
+              note: t(d.status === 'done' ? 'wb.rail.source_at_done' : 'wb.rail.source_at', {
+                at: shortTime(d.source_fields.updated_at, t),
+                platform: o.source.platform,
+              }),
+            },
+          }
+        : {}),
       ...(nofixer ? { fixerTip: true } : {}),
       ...(latestTriage?.status === 'done' ? { triageTip: true } : {}),
       timeline,

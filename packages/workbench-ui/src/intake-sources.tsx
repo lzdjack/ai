@@ -22,9 +22,11 @@ import {
   triggerFields,
   type IntakeCalls,
 } from './intake-parts.tsx';
+import { AssignDialog, uncoveredText } from './intake-assign.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
 import { useOpLog } from './oplog.tsx';
+import { valueText } from './source-fields.tsx';
 import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -42,6 +44,8 @@ export function IntakeSources(p: {
   nav: SettingsNav;
   /** no ticket source yet: open the first-run wizard at its connectors step */
   onAddSource: () => void;
+  /** the plugin market, where a newer version of a connector's plugin is */
+  onMarket?: () => void;
   /** something was resolved here (the menu badges follow) */
   onChanged?: () => void;
 }) {
@@ -130,12 +134,18 @@ export function IntakeSources(p: {
       setError(errText(e));
     }
   };
-  const resolve = async (u: UnmatchedItemRow, projectId: string | null) => {
+  const resolve = async (
+    u: UnmatchedItemRow,
+    projectId: string | null,
+    remember?: { key: string; id: string },
+  ) => {
     setMenu(null);
     try {
       await intake.resolveUnmatched(
         u.id,
-        projectId ? { action: 'assign', project_id: projectId } : { action: 'archive' },
+        projectId
+          ? { action: 'assign', project_id: projectId, ...(remember ? { remember } : {}) }
+          : { action: 'archive' },
       );
       await load();
       p.onChanged?.();
@@ -322,6 +332,8 @@ export function IntakeSources(p: {
             names: u.candidate_project_ids.map(projectName).filter(Boolean).join(t('ik.sep')),
           }),
         ];
+      if (u.status === 'field_unmatched' && u.uncovered.length)
+        return ['o', t('ik.res.no_field_rule', { what: uncoveredText(t, u.uncovered) })];
       if (u.status === 'skipped_transient') return ['r', t('ik.res.transient')];
       return ['r', t('ik.res.unmatched')];
     }
@@ -378,6 +390,10 @@ export function IntakeSources(p: {
     );
   };
 
+  // a value no rule takes is settled in a dialog: it can be remembered in the project's rule
+  const byField = (u: UnmatchedItemRow) => u.status === 'field_unmatched' && u.uncovered.length > 0;
+  const assigning = unmatched.find((u) => u.id === menu && byField(u));
+
   const action = (r: RecentIntake) => {
     if (!needsAction(r)) return null;
     if (r.result !== 'unmatched')
@@ -396,13 +412,22 @@ export function IntakeSources(p: {
         >
           {t('ik.recent.assign')}
         </button>
-        {menu === u.id ? assignMenu(u) : null}
+        {menu === u.id && !byField(u) ? assignMenu(u) : null}
       </span>
     );
   };
 
   const today = new Date().toDateString();
   const day = recent.filter((r) => new Date(r.at).toDateString() === today);
+  /** how many of today's reports wait for the same value */
+  const waitingToday = (u: UnmatchedItemRow) =>
+    unmatched.filter(
+      (x) =>
+        x.connector_id === u.connector_id &&
+        x.status === 'field_unmatched' &&
+        new Date(x.created_at).toDateString() === today &&
+        x.uncovered.some((v) => v.key === u.uncovered[0]!.key && v.id === u.uncovered[0]!.id),
+    ).length;
   const stat = (n: number, label: string, color?: string) => (
     <div className="col grow">
       <span className="w7" style={{ fontSize: 24, lineHeight: 1.2, color }}>
@@ -420,7 +445,17 @@ export function IntakeSources(p: {
     const env = r.env_field_mapping.default;
     return t('ik.rules.line', {
       name: c.name,
-      cond: conditionSummary(t, fields, r.condition),
+      cond: [
+        conditionSummary(t, fields, r.condition),
+        ...r.field_conditions.map((x) =>
+          t('ik.rules.field', {
+            field: c.ticket_fields.find((f) => f.key === x.key)?.name ?? x.key,
+            values: x.values.map((v) => valueText(t, v)).join(t('ik.sep')),
+          }),
+        ),
+      ]
+        .filter(Boolean)
+        .join(' · '),
       env: env
         ? (envs[projectId]?.find((e) => e.env_code === env)?.name ?? env)
         : t('ik.cd.env.first'),
@@ -599,11 +634,24 @@ export function IntakeSources(p: {
           connector={editing}
           focusProject={drawer?.project}
           onClose={() => setDrawer(null)}
+          onTouched={() => void load()}
+          onMarket={p.onMarket}
           onSaved={() => {
             setDrawer(null);
             void load();
             p.onChanged?.();
           }}
+        />
+      ) : null}
+      {assigning ? (
+        <AssignDialog
+          item={assigning}
+          projects={projects}
+          rules={(rules ?? []).filter((r) => r.connector_id === assigning.connector_id)}
+          today={waitingToday(assigning)}
+          onAssign={(projectId, remember) => void resolve(assigning, projectId, remember)}
+          onArchive={() => void resolve(assigning, null)}
+          onClose={() => setMenu(null)}
         />
       ) : null}
       {opLog.drawer}

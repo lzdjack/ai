@@ -28,7 +28,7 @@ import {
   SparkleOutlineIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Mark,
   errText,
@@ -38,6 +38,7 @@ import {
   type OnboardingCalls,
 } from './onboarding-parts.tsx';
 import { RunnerNote, SealedNote, useSealed } from './sealed.tsx';
+import { SourceFieldsSection, useSourceFields } from './source-fields.tsx';
 import { useTriggerRules } from './trigger-rules.tsx';
 
 export interface FieldSchema {
@@ -135,6 +136,9 @@ export function ConnectorDrawer(p: {
   onSaved: (c: ConnectorRow) => void;
   /** eventId: the delete's record, for the 5-second undo; without it the drawer offers no delete */
   onDeleted?: (id: string, eventId: string) => void;
+  /** closed without a save, but its fields were changed: they are saved at once */
+  onTouched?: () => void;
+  onMarket?: () => void;
 }) {
   const t = useT();
   const edit = p.connector;
@@ -158,13 +162,31 @@ export function ConnectorDrawer(p: {
         : 'code';
   // editing a ticket source adds its rules (design PC-步骤器-1-工单鉴权与触发条件)
   const ticketEdit = !!edit && kind === 'ticket';
+  const src = useSourceFields({
+    calls: p.calls,
+    connector: ticketEdit ? edit : undefined,
+  });
+  const fieldsBox = useRef<HTMLDivElement>(null);
+  const [adding, setAdding] = useState(false);
+  // a verified connection is one line; it opens by itself when the credential no longer works
+  const [s1, setS1] = useState(!!edit?.auth_failed);
   const rules = useTriggerRules({
     calls: p.calls,
     connector: ticketEdit ? edit : undefined,
     plugin: ticketEdit ? plugin : undefined,
     focusProject: p.focusProject,
+    picked: src.picked,
+    noFields: src.list.state === 'unsupported',
+    onAddField: () => fieldsBox.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }),
   });
   const [manage, setManage] = useState(false);
+  const close = () => {
+    p.onClose();
+    void src.row().then(
+      (r) => r && p.onTouched?.(),
+      () => p.onTouched?.(),
+    );
+  };
   const label = (key: string, f: FieldSchema) => {
     const k = `plugin.${pluginId}.${key}`;
     const v = t(k);
@@ -196,6 +218,7 @@ export function ConnectorDrawer(p: {
     try {
       const r = await p.calls.verify(body());
       setCheck(r);
+      if (r.ok && ticketEdit) setS1(false);
       if (r.ok && r.normalized_url && plugin) {
         const urlField = fieldsOf(plugin.config_schema).find(
           ([k, f]) => k === 'url' || k === 'base_url' || f.pattern?.startsWith('^https?'),
@@ -229,13 +252,19 @@ export function ConnectorDrawer(p: {
           const same =
             !Object.keys(credential).length &&
             JSON.stringify(trimmed(config)) === JSON.stringify(trimmed(stringsOf(edit.config)));
-          if (same) return p.onSaved(edit);
+          if (same) {
+            await src.save();
+            return p.onSaved((await src.row()) ?? edit);
+          }
         }
+        // the fields first: their save moves the connector's `rev`
+        if (ticketEdit) await src.save();
+        const { rev } = (await src.row()) ?? edit;
         const row = await p.calls.updateConnector(edit.id, {
           name: name.trim() || edit.name,
           config: trimmed(config),
           ...(Object.keys(credential).length ? { credential } : {}),
-          rev: edit.rev,
+          rev,
         });
         p.onSaved(row);
       } else
@@ -255,7 +284,8 @@ export function ConnectorDrawer(p: {
     setBusy('status');
     setError(null);
     try {
-      p.onSaved(await p.calls.updateConnector(edit.id, { status, rev: edit.rev }));
+      const { rev } = (await src.row()) ?? edit;
+      p.onSaved(await p.calls.updateConnector(edit.id, { status, rev }));
     } catch (e) {
       setError(inUseText(t, e));
       setBusy(null);
@@ -357,6 +387,10 @@ export function ConnectorDrawer(p: {
         </label>
       </div>
     );
+    // who connects and what it sees: from the check just made, else the saved token and its projects
+    const who =
+      (check?.ok && check.identity) || t('ik.cd.s1.token', { hint: edit!.credential_hint });
+    const seen = (check?.ok && check.visible_repo_count) || rules.remote?.length || 0;
     return (
       <Drawer
         z={p.z}
@@ -374,7 +408,7 @@ export function ConnectorDrawer(p: {
         }
         sub={t('ik.cd.sub')}
         gap={11}
-        onClose={p.onClose}
+        onClose={close}
         footer={
           <>
             <span style={{ position: 'relative' }}>
@@ -423,7 +457,7 @@ export function ConnectorDrawer(p: {
               ) : null}
             </span>
             <span className="grow" />
-            <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+            <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={close}>
               {t('ob.cancel')}
             </button>
             <button
@@ -447,51 +481,72 @@ export function ConnectorDrawer(p: {
         }
       >
         <div className="ik-sec">
-          <div className="ik-sec-h">
-            <span>{t('ik.cd.s1')}</span>
-            {check?.ok ? (
-              <span className="ob-okpill" style={{ marginLeft: 'auto' }}>
+          <button
+            type="button"
+            className="ik-sec-h ik-sec-t"
+            aria-expanded={s1}
+            onClick={() => setS1(!s1)}
+          >
+            <span className="grow">{t('ik.cd.s1')}</span>
+            {check?.ok || (!check && !edit!.auth_failed) ? (
+              <span className="ob-okpill f12">
                 <CheckIcon width={12} height={12} strokeWidth={3} />
-                {t('ik.cd.s1.ok', {
-                  identity: check.identity ?? '',
-                  n: check.visible_repo_count ?? 0,
-                  platform: plugin.name,
-                  ms: check.latency_ms,
-                })}
+                {seen ? t('ik.cd.s1.ok', { who, n: seen, platform: plugin.name }) : who}
               </span>
             ) : check ? (
-              <span className="ob-badpill" style={{ marginLeft: 'auto', color: 'var(--ink-red)' }}>
+              <span className="ob-badpill" style={{ color: 'var(--ink-red)' }}>
                 {t('ik.cd.s1.bad', { ms: check.latency_ms })}
               </span>
             ) : null}
-          </div>
-          <div className="row g10">
-            {cfg.map(([k, f]) => field(k, f, false, { flex: 1 }))}
-            {auth.map(([k, f]) => field(k, f, true, { width: 212, flex: 'none' }))}
-            <div style={{ alignSelf: 'flex-end' }}>
-              <button
-                type="button"
-                className="cc-btn cc-btn-glass"
-                style={{ height: 'var(--ctl-md)' }}
-                disabled={!ready || !credFilled || !!busy}
-                title={credFilled ? undefined : t('ik.cd.test.hint')}
-                onClick={verify}
-              >
-                <BoltIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />
-                {sealed ? t('e2e.try_on_runner') : t('ik.cd.test')}
-              </button>
-            </div>
-          </div>
-          {auth.length ? <SealedNote runner /> : null}
-          {check && !check.ok ? (
-            <div className="f12 t2 mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-              {check.error_raw}
-            </div>
+            <ChevronDownIcon style={s1 ? { transform: 'rotate(180deg)' } : undefined} />
+          </button>
+          {s1 ? (
+            <>
+              <div className="row g10">
+                {cfg.map(([k, f]) => field(k, f, false, { flex: 1 }))}
+                {auth.map(([k, f]) => field(k, f, true, { width: 212, flex: 'none' }))}
+                <div style={{ alignSelf: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-glass"
+                    style={{ height: 'var(--ctl-md)' }}
+                    disabled={!ready || !credFilled || !!busy}
+                    title={credFilled ? undefined : t('ik.cd.test.hint')}
+                    onClick={verify}
+                  >
+                    <BoltIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />
+                    {sealed ? t('e2e.try_on_runner') : t('ik.cd.test')}
+                  </button>
+                </div>
+              </div>
+              {auth.length ? <SealedNote runner /> : null}
+              {check && !check.ok ? (
+                <div
+                  className="f12 t2 mono"
+                  style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
+                >
+                  {check.error_raw}
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
         {rules.section}
         {rules.error ? <div className="ob-err">{rules.error}</div> : null}
         {rules.dry}
+        <SourceFieldsSection
+          calls={p.calls}
+          connector={edit!}
+          platform={plugin.name}
+          src={src}
+          usedBy={rules.usedBy}
+          unsavedRules={rules.unsaved}
+          onEditRule={rules.openUsing}
+          adding={adding}
+          onAdding={setAdding}
+          onMarket={p.onMarket}
+          sectionRef={fieldsBox}
+        />
         {edit!.status === 'disabled' ? (
           <div className="ob-vbox is-bad f12 t2">{t('ob.cd.disabled_note')}</div>
         ) : null}

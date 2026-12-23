@@ -544,6 +544,15 @@ export const PencilIcon = line(
     <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
   </>,
 );
+export const FilterIcon = line(12, 1.8, <path d="M22 3H2l8 9.46V19l4 2v-8.54z" />);
+export const PackageIcon = line(
+  15,
+  1.8,
+  <>
+    <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" />
+    <path d="M3.3 7L12 12l8.7-5M12 22V12" />
+  </>,
+);
 export const ChevronRightIcon = line(16, 2.4, <path d="M9 18l6-6-6-6" />);
 export const ChevronLeftIcon = line(16, 2.4, <path d="M15 18l-6-6 6-6" />);
 export const ChevronDownIcon = line(13, 1.8, <path d="M6 9l6 6 6-6" />);
