@@ -609,6 +609,12 @@ export function FieldConditions(p: {
   const t = useT();
   const { picked, value } = p;
   const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [open]);
   const fieldOf = (key: string) => picked.find((f) => f.key === key);
   const free = picked.filter((f) => usable(f) && !value.some((c) => c.key === f.key));
   const set = (i: number, c: FieldCondition) => p.onChange(value.map((x, j) => (j === i ? c : x)));
