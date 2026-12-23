@@ -79,8 +79,48 @@ export const REJECT_CHIPS = [
 
 export interface RejectDraft {
   comment: string;
-  category?: (typeof REJECT_CHIPS)[number];
+  category?: (typeof REJECT_CHIPS)[number] | undefined;
   restart_from?: string;
+}
+
+/** What is still wrong, in the reviewer's words, and the quick reasons under it. */
+export function ReasonField(p: {
+  comment: string;
+  category: RejectDraft['category'];
+  rows?: number;
+  onComment: (v: string) => void;
+  onCategory: (v: RejectDraft['category']) => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      <textarea
+        className="wb-field"
+        rows={p.rows ?? 4}
+        autoFocus
+        value={p.comment}
+        maxLength={5000}
+        onChange={(e) => p.onComment(e.target.value)}
+        placeholder={t('wb.reject.placeholder')}
+      />
+      <div className="row g6 wrap" style={{ marginTop: 7 }}>
+        <span className="f12 t3">{t('wb.reject.common')}</span>
+        {REJECT_CHIPS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`wb-chip${p.category === c ? ' is-on' : ''}`}
+            onClick={() => {
+              p.onCategory(p.category === c ? undefined : c);
+              if (!p.comment.trim()) p.onComment(t(`wb.reject.cat.${c}`));
+            }}
+          >
+            {t(`wb.reject.cat.${c}`)}
+          </button>
+        ))}
+      </div>
+    </>
+  );
 }
 
 export function RejectDialog(p: {
@@ -189,31 +229,12 @@ export function RejectDialog(p: {
       <div className="wb-flabel" style={{ marginTop: 14 }}>
         {t('wb.reject.reason')}
       </div>
-      <textarea
-        className="wb-field"
-        rows={4}
-        autoFocus
-        value={comment}
-        maxLength={5000}
-        onChange={(e) => setComment(e.target.value)}
-        placeholder={t('wb.reject.placeholder')}
+      <ReasonField
+        comment={comment}
+        category={category}
+        onComment={setComment}
+        onCategory={setCategory}
       />
-      <div className="row g6 wrap" style={{ marginTop: 7 }}>
-        <span className="f12 t3">{t('wb.reject.common')}</span>
-        {REJECT_CHIPS.map((c) => (
-          <button
-            key={c}
-            type="button"
-            className={`wb-chip${category === c ? ' is-on' : ''}`}
-            onClick={() => {
-              setCategory(category === c ? undefined : c);
-              if (!comment.trim()) setComment(t(`wb.reject.cat.${c}`));
-            }}
-          >
-            {t(`wb.reject.cat.${c}`)}
-          </button>
-        ))}
-      </div>
       {p.location ? (
         <>
           <div className="wb-flabel" style={{ marginTop: 12 }}>

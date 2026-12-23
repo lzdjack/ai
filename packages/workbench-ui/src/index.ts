@@ -9,6 +9,7 @@ export * from './takeover-card.tsx';
 export * from './types.ts';
 export * from './onboarding.tsx';
 export * from './review-dialogs.tsx';
+export * from './round-reopen.tsx';
 export * from './ticket-map.ts';
 export * from './release-map.ts';
 export * from './release-view.tsx';

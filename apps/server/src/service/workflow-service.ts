@@ -183,9 +183,19 @@ export async function ensureTemplate(tx: Tx, ctx: ActorCtx, projectId: string): 
  * The graph a new round would bind, read-only: the current version, or the default preset the
  * project gets on first use (ensureTemplate) when it has no template yet.
  */
-export async function currentGraph(tx: Tx, projectId: string): Promise<WorkflowGraph> {
-  const t = await findTemplate(tx, projectId);
-  return t?.currentVersionId ? graphOfVersion(tx, t.currentVersionId) : presetGraph(DEFAULT_PRESET);
+export const currentGraph = async (tx: Tx, projectId: string): Promise<WorkflowGraph> =>
+  (await currentVersion(tx, projectId)).graph;
+
+/** The same with the version's id; null while the project has no template yet. */
+export async function currentVersion(
+  tx: Tx,
+  projectId: string,
+): Promise<{ versionId: string | null; graph: WorkflowGraph }> {
+  const versionId = (await findTemplate(tx, projectId))?.currentVersionId ?? null;
+  return {
+    versionId,
+    graph: versionId ? await graphOfVersion(tx, versionId) : presetGraph(DEFAULT_PRESET),
+  };
 }
 
 /** What a new round binds: the template's current version (06 §5.9 next_round). */

@@ -286,6 +286,8 @@ export interface TicketDetailVM {
       mine: { text: string; tone: 'ok' | 'muted' };
       rules: string | null;
     };
+    /** 重新开一轮: approved, delivery not started; outdated: the project's workflow changed since */
+    reopen?: { outdated: boolean };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
     /** 接下来: what happens next */
     next?: {

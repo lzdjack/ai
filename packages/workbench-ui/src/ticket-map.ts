@@ -497,11 +497,15 @@ export function ticketVM(
       text: t('wb.flow.round', {
         round: r.round_no,
         at: shortTime(r.started_at, t),
-        // started again after 「停止本轮」, not after a takeover was given back
+        // started again after 「停止本轮」 or 「重新开一轮」, not after a takeover was given back
         cause:
-          r.cause === 'manual_restart' && prev?.status === 'stopped' && !prev.takeover
-            ? 'stopped_restart'
-            : r.cause,
+          r.cause !== 'manual_restart'
+            ? r.cause
+            : prev?.review?.result === 'approved'
+              ? 'reopened_keep'
+              : prev?.status === 'stopped' && !prev.takeover
+                ? 'stopped_restart'
+                : r.cause,
       }),
     });
     // a ticket made by hand opens with what its maker wrote: nothing else shows it before the delivery
@@ -1106,6 +1110,7 @@ export function ticketVM(
         : stopped && d.is_assignee
           ? { next: { round: last.round_no, now: 'stopped' as const } }
           : {}),
+      ...(d.reopen ? { reopen: { outdated: d.reopen.outdated } } : {}),
       ...(recalled && d.is_assignee ? { recallTip: true } : {}),
       ...(lastSecond?.state === 'found' && lastSecond.canAct && lastSecond.open
         ? { doubtTip: true }

@@ -441,6 +441,9 @@ ReleaseVM releaseVM(
   final testEnv = d.environments.where((e) => e.tier == 'test_gate').firstOrNull;
   final prodEnv = d.environments.where((e) => e.tier == 'production').firstOrNull;
   final cfg = d.config;
+  // a project without a release configuration: say so where the name would stand, never leave a gap
+  final testBranch = (cfg?.testBranch ?? '').ifEmpty(l.relBranchTestUnset);
+  final mainBranch = (cfg?.mainBranch ?? '').ifEmpty(l.relBranchMainUnset);
   final people = d.people;
   final round = d.flow?.roundNo ?? ticket.currentRound;
   final rd = ticket.rounds.where((r) => r.roundNo == round).firstOrNull;
@@ -543,7 +546,7 @@ ReleaseVM releaseVM(
       sub = switch (tone) {
         StepTone.ok => l.relSubReviewed(plain(mr?.reviewerId)),
         StepTone.you => l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(reviewers, people, l)),
-        _ => l.relSubMrBy(policyText(reviewers, people, l)),
+        _ => reviewers == null ? 'MR' : l.relSubMrBy(policyText(reviewers, people, l)),
       };
     } else if (i == 1) {
       sub = switch (tone) {
@@ -633,12 +636,14 @@ ReleaseVM releaseVM(
   // —— environment cards ——
   String liveOf(Environments? e) => e?.liveVersion ?? l.relEnvNone;
   EnvCard card(Environments? e, bool primary) {
-    final nm = e?.name ?? (e == prodEnv ? l.relEnvProd : l.relEnvTest);
-    final tk = e == testEnv ? testTask : prodTask;
-    if (e == prodEnv && rolled != null) return rolledCard(nm);
+    // by the stage it stands for: with neither environment set, both are null
+    final isProd = primary != test;
+    final nm = e?.name ?? (isProd ? l.relEnvProd : l.relEnvTest);
+    final tk = isProd ? prodTask : testTask;
+    if (isProd && rolled != null) return rolledCard(nm);
     if (!primary) {
       // the other environment: what has to happen before it moves
-      if (e == prodEnv && prodTask?.status == ReleaseTaskViewStatus.effective) {
+      if (isProd && prodTask?.status == ReleaseTaskViewStatus.effective) {
         return EnvCard(
           name: nm,
           on: true,
@@ -647,7 +652,7 @@ ReleaseVM releaseVM(
           note: shortTime(prodTask.createdAt, l, at),
         );
       }
-      if (e == prodEnv) {
+      if (isProd) {
         return EnvCard(
           name: nm,
           on: false,
@@ -677,6 +682,15 @@ ReleaseVM releaseVM(
         note: l.relEnvAfterApproval,
       );
     }
+    if (e == null && tk == null && !cancelled) {
+      return EnvCard(
+        name: nm,
+        on: true,
+        tag: Tagged(TagTone.orange, l.relEnvTagNotSet),
+        from: liveOf(e),
+        note: isProd ? l.relEnvNotSetProd : l.relEnvNotSet,
+      );
+    }
     if (d.flow == null || tk == null) {
       return EnvCard(
         name: nm,
@@ -693,7 +707,7 @@ ReleaseVM releaseVM(
         ),
         from: liveOf(e),
         to: (text: l.relEnvAfterBuild, mono: false, struck: false),
-        note: !test ? l.relEnvOnMain(cfg?.mainBranch ?? '') : '',
+        note: !test ? l.relEnvOnMain(mainBranch) : '',
       );
     }
     if (failedStep != null) {
@@ -741,7 +755,7 @@ ReleaseVM releaseVM(
         tag: Tagged(TagTone.orange, l.relEnvTagWaitRelease),
         from: liveOf(e),
         to: (text: l.relEnvAfterBuild, mono: false, struck: false),
-        note: l.relEnvOnMain(cfg?.mainBranch ?? ''),
+        note: l.relEnvOnMain(mainBranch),
       );
     }
     final verifying = steps[3].tone == StepTone.run;
@@ -811,7 +825,7 @@ ReleaseVM releaseVM(
     pkg = PkgRows(
       title: l.relPkgVsTest,
       ref: prodTask?.buildCommit != null
-          ? '${cfg?.mainBranch ?? ''}@${sha7(prodTask!.buildCommit)}'
+          ? '$mainBranch@${sha7(prodTask!.buildCommit)}'
           : toMainMr != null
           ? '${toMainMr.sourceBranch} → ${toMainMr.targetBranch}'
           : '',
@@ -830,9 +844,7 @@ ReleaseVM releaseVM(
     final merged = toEnvMr?.state == MergeRequestViewState.merged || steps[0].tone == StepTone.ok;
     pkg = PkgRows(
       title: merged ? l.relPkgSent : l.relPkgWillSend,
-      ref: testTask?.buildCommit != null
-          ? '${cfg?.testBranch ?? ''}@${sha7(testTask!.buildCommit)}'
-          : (cfg?.testBranch ?? ''),
+      ref: testTask?.buildCommit != null ? '$testBranch@${sha7(testTask!.buildCommit)}' : testBranch,
       rows: [
         merged
             ? (
@@ -845,8 +857,12 @@ ReleaseVM releaseVM(
               )
             : (
                 ok: false,
-                title: l.relPkgWillMr(cfg?.testBranch ?? ''),
-                sub: l.relPkgWillMrSub(files, sha7(fix?.headSha), policyText(cfg?.testReviewers, people, l)),
+                title: l.relPkgWillMr(testBranch),
+                sub: l.relPkgWillMrSub(
+                  files,
+                  sha7(fix?.headSha),
+                  policyText(cfg?.testReviewers, people, l).ifEmpty(l.relEnvTagNotSet),
+                ),
                 change: false,
               ),
       ],
@@ -893,7 +909,7 @@ ReleaseVM releaseVM(
       start: before
           ? (
               label: l.relStart(testEnv?.name ?? l.relEnvTest),
-              who: l.relStartWho(policyText(cfg?.testDeployers, people, l)),
+              who: l.relStartWho(policyText(cfg?.testDeployers, people, l).ifEmpty(l.relEnvTagNotSet)),
               enabled: d.can.startTest,
             )
           : null,
@@ -1027,7 +1043,7 @@ ReleaseVM releaseVM(
       : null;
 
   // —— single-trunk view (01 §10.18, 06 §17.1 #5) ——
-  final mainBranch = (cfg?.mainBranch ?? '').ifEmpty('main');
+  final trunkBranch = (cfg?.mainBranch ?? '').ifEmpty('main');
   TrunkVM? trunk;
   var effectivePill = pill;
   var effectiveTitle = title;
@@ -1074,7 +1090,7 @@ ReleaseVM releaseVM(
 
     final mrBranch = mainMr != null
         ? '${mainMr.sourceBranch} → ${mainMr.targetBranch}'
-        : (fix != null && fix.branch.isNotEmpty ? '${fix.branch} → $mainBranch' : null);
+        : (fix != null && fix.branch.isNotEmpty ? '${fix.branch} → $trunkBranch' : null);
     final trunkSteps = <TrunkStepVM>[];
 
     if (d.flow == null || trial?.status != DeliveryNodeViewStatus.skipped) {
@@ -1139,7 +1155,7 @@ ReleaseVM releaseVM(
           ? l.releaseWaitQueueSub
           : l.relTrunkStepMergeIdle;
       trunkSteps.add(
-        TrunkStepVM(name: l.relTrunkStepMerge(mainBranch), tone: mTone, sub: mSub, tag: tagOf(merge, mTone)),
+        TrunkStepVM(name: l.relTrunkStepMerge(trunkBranch), tone: mTone, sub: mSub, tag: tagOf(merge, mTone)),
       );
     }
 
@@ -1153,7 +1169,7 @@ ReleaseVM releaseVM(
     final completed = ticket.status == TicketDetailStatus.done;
     final canComplete = merged && !completed && (ticket.completion?.can ?? ticket.isAssignee);
 
-    effectiveTitle = l.relTrunkTitle(mainBranch, round);
+    effectiveTitle = l.relTrunkTitle(trunkBranch, round);
     if (merged) {
       effectivePill = Tagged(TagTone.green, l.relTrunkPillMerged);
     } else if (waitBanner != null && waitBanner.noRunner) {
@@ -1206,7 +1222,7 @@ ReleaseVM releaseVM(
     trunk = TrunkVM(
       title: effectiveTitle,
       subtitle: l.relTrunkSubtitle,
-      branch: mainBranch,
+      branch: trunkBranch,
       steps: trunkSteps,
       merged: merged,
       canComplete: canComplete,
@@ -1245,7 +1261,7 @@ ReleaseVM releaseVM(
         : null,
     prod: (
       enabled: hasProd && d.can.releaseProd,
-      who: hasProd ? l.relProdWho(policyText(cfg?.prodDeployers, people, l)) : '',
+      who: hasProd ? l.relProdWho(policyText(cfg?.prodDeployers, people, l).ifEmpty(l.relEnvTagNotSet)) : '',
     ),
     bundle: _bundleVM(
       d,
@@ -1253,7 +1269,7 @@ ReleaseVM releaseVM(
       stage: st,
       env: env,
       envName: envName,
-      branch: test ? (cfg?.testBranch ?? '') : (cfg?.mainBranch ?? ''),
+      branch: test ? testBranch : mainBranch,
       tasks: flowTasks,
       ticketNo: ticket.no,
       round: round,

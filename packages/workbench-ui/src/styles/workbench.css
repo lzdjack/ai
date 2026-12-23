@@ -1169,3 +1169,42 @@
   max-height: calc(100vh - 180px);
   border-radius: 12px;
 }
+
+/* 重新开一轮 (DP16, PC-工单-审核通过后重新开一轮) */
+.wb-reopen-note {
+  margin-top: 10px;
+  align-items: flex-start;
+  line-height: 1.55;
+}
+.wb-choice {
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: var(--glass-2);
+}
+.wb-choice.is-on {
+  border-color: color-mix(in srgb, var(--blue) 60%, transparent);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.wb-choice-head {
+  display: flex;
+  gap: 11px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-choice.is-off .wb-choice-head {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.wb-choice-head .cc-radio {
+  flex: none;
+  margin-top: 1px;
+}
+.wb-choice-body {
+  padding: 0 14px 12px 43px;
+}

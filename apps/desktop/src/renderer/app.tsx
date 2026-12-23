@@ -49,6 +49,7 @@ import {
   type NotifyDevice,
   ApproveDialog,
   RejectDialog,
+  ReopenDialog,
   checksOf,
   SettingsAccounts,
   SettingsAi,
@@ -329,7 +330,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
   const [tab, setTab] = useState<TicketTab>('chat');
-  const [dialog, setDialog] = useState<'approve' | 'reject' | 'new' | null>(null);
+  const [dialog, setDialog] = useState<'approve' | 'reject' | 'reopen' | 'new' | null>(null);
   // what the send-back dialog opens with
   const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -899,6 +900,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     onOpenChange: () => setTab('code'),
     onComplete: complete,
     onOpenExecutors: openExecutors,
+    onReopen: () => setDialog('reopen'),
     onChanged: () => {
       void loadList();
       void loadReleases();
@@ -1354,6 +1356,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
               onTakeover={askTakeover}
               onStop={stopRound}
               onRestart={restartRound}
+              onReopen={() => setDialog('reopen')}
             />
           )}
         </>
@@ -1453,6 +1456,33 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             reviewTabs.setAttached(null);
             setDraft(null);
             setDialog(null);
+          }}
+        />
+      ) : null}
+      {dialog === 'reopen' && detail?.reopen ? (
+        <ReopenDialog
+          ticketNo={detail.no}
+          round={detail.current_round}
+          reopen={detail.reopen}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            setDetail(
+              await calls.reopenRound(detail.id, {
+                round_no: detail.current_round,
+                mode: v.mode,
+                ...(v.mode === 'redo'
+                  ? {
+                      comment: v.comment,
+                      ...(v.category ? { reject_category: v.category } : {}),
+                      ...(v.restart_from ? { restart_from: v.restart_from } : {}),
+                    }
+                  : {}),
+              }),
+            );
+            setDialog(null);
+            setTab('chat');
+            void loadList();
+            void loadReleases();
           }}
         />
       ) : null}

@@ -14054,6 +14054,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/tickets/{id}/reopen": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdReopen",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenRoundRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/tickets/{id}/restart": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdRestart",
@@ -26515,6 +26575,43 @@
           }
         }
       },
+      "ReopenRoundRequest": {
+        "type": "object",
+        "required": [
+          "round_no",
+          "mode"
+        ],
+        "properties": {
+          "round_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "redo"
+            ]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "reject_category": {
+            "enum": [
+              "still_broken",
+              "regression",
+              "insufficient_verification",
+              "approach_rejected"
+            ],
+            "type": "string"
+          },
+          "restart_from": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          }
+        }
+      },
       "ReplayFile": {
         "type": "object",
         "required": [
@@ -30541,6 +30638,7 @@
           "missing_fixer",
           "assignees",
           "restart",
+          "reopen",
           "completion",
           "platform_confirm",
           "source_recall",
@@ -30652,6 +30750,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/RestartChoices"
+              }
+            ],
+            "nullable": true
+          },
+          "reopen": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketReopen"
               }
             ],
             "nullable": true
@@ -30776,6 +30882,64 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "TicketReopen": {
+        "type": "object",
+        "required": [
+          "outdated",
+          "restart",
+          "keep",
+          "keep_blocked"
+        ],
+        "properties": {
+          "outdated": {
+            "type": "boolean"
+          },
+          "restart": {
+            "$ref": "#/components/schemas/RestartChoices"
+          },
+          "keep": {
+            "type": "object",
+            "required": [
+              "from",
+              "title"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "keep_blocked": {
+            "type": "object",
+            "required": [
+              "reason",
+              "steps"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "new_ai_step",
+                  "human_delivery",
+                  "fresh_run",
+                  "no_check"
+                ],
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "nullable": true
           }
         }
       },
