@@ -47,6 +47,7 @@ import { type ComputerEgressSettings, computerRoutes } from './routes/computer-r
 import { gitProxyRoutes } from './routes/git-proxy-routes.ts';
 import type { GitProxySettings } from './service/git-proxy.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
+import { pageFiles } from './routes/static-pages.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import type { AccountSettings } from './service/account-service.ts';
 import { localeOf } from './service/i18n.ts';
@@ -169,6 +170,7 @@ export function buildApp(o: {
   adminRoutes(app, o.db, o.accounts);
   ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });
   encryptionRoutes(app, o.db, o.accounts, o.sources.masterKey);
+  pageFiles(app);
   if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))
     app.log.warn(
       { dir: o.adminWebDir },

@@ -1,9 +1,12 @@
 // The desktop → /admin handoff and the /admin session (docs/06 §10.1): a 60-second one-time code,
 // traded once for an HttpOnly cookie; /admin never takes a Bearer token, writes need the CSRF token,
 // and the permission to manage the workspace is checked again on every request.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -28,6 +31,10 @@ const webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-admin-web-'));
 const deskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-web-'));
 const updDir = path.join(deskDir, 'updates');
 const bundleDir = path.join(deskDir, 'runner-bundles');
+const hostFile = path.join(deskDir, 'host', 'app-host-mobile.html');
+// big enough for the build to compress; the small files above stay as they are
+const BIG_JS = `export const words = '${'cloudcraft '.repeat(400)}';`;
+const BIG_HTML = `<!doctype html><title>host</title><p>${'cloudcraft '.repeat(400)}</p>`;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -41,8 +48,17 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(deskDir, 'web', 'assets'), { recursive: true });
   fs.writeFileSync(path.join(deskDir, 'web', 'index.html'), '<!doctype html><title>desk</title>');
   fs.writeFileSync(path.join(deskDir, 'web', 'assets', 'main-9z.js'), 'export {};');
+  fs.writeFileSync(path.join(webDir, 'assets', 'big-3c.js'), BIG_JS);
+  fs.writeFileSync(path.join(deskDir, 'web', 'assets', 'big-4d.js'), BIG_JS);
+  fs.mkdirSync(path.dirname(hostFile));
+  fs.writeFileSync(hostFile, BIG_HTML);
+  // the last step of each page's build
+  const precompress = fileURLToPath(new URL('../../../tools/web/precompress.mjs', import.meta.url));
+  for (const dir of [webDir, path.join(deskDir, 'web'), path.dirname(hostFile)])
+    execFileSync(process.execPath, [precompress, dir]);
   server = buildApp({
     adminWebDir: webDir,
+    mobileHostFile: hostFile,
     desktopWebDir: path.join(deskDir, 'web'),
     desktopUpdatesDir: updDir,
     runnerBundleDir: bundleDir,
@@ -304,6 +320,56 @@ describe('/admin page served by cc-app (06 §10.1)', () => {
     expect(api.statusCode).toBe(404);
     expect(api.headers['content-type']).toMatch(/json/);
     expect((await server.inject({ url: '/admin/api/session' })).statusCode).toBe(401);
+  });
+});
+
+describe('built pages are sent compressed (07 §4.7)', () => {
+  // what browsers send over https, and over plain http
+  const BR = 'gzip, deflate, br, zstd';
+  const GZIP = 'gzip, deflate';
+  const get = (url: string, accept?: string) =>
+    server.inject({ url, headers: accept ? { 'accept-encoding': accept } : {} });
+
+  it.each([
+    ['/assets/big-4d.js', BIG_JS, 'public, max-age=31536000, immutable', /javascript/],
+    ['/admin/assets/big-3c.js', BIG_JS, 'public, max-age=31536000, immutable', /javascript/],
+    ['/app-host/mobile.html', BIG_HTML, 'no-cache', /^text\/html/],
+  ])(
+    '%s: br first, then gzip, else as it is; other headers the same',
+    async (url, text, cache, type) => {
+      const plain = await get(url);
+      expect(plain.headers['content-encoding']).toBeUndefined();
+      expect(plain.body).toBe(text);
+      const br = await get(url, BR);
+      expect(br.headers['content-encoding']).toBe('br');
+      expect(zlib.brotliDecompressSync(br.rawPayload).toString()).toBe(text);
+      const gz = await get(url, GZIP);
+      expect(gz.headers['content-encoding']).toBe('gzip');
+      expect(zlib.gunzipSync(gz.rawPayload).toString()).toBe(text);
+      for (const r of [plain, br, gz]) {
+        expect(r.statusCode).toBe(200);
+        expect(r.headers.vary).toBe('accept-encoding');
+        expect(r.headers['content-type']).toMatch(type);
+        expect(r.headers['cache-control']).toBe(cache);
+        expect(r.headers['x-content-type-options']).toBe('nosniff');
+        expect(r.headers['content-security-policy']).toBe(plain.headers['content-security-policy']);
+        expect(r.headers['content-length']).toBe(String(r.rawPayload.length));
+      }
+    },
+  );
+
+  it('sends a file without compressed copies as it is; the copies have no address; the API is untouched', async () => {
+    for (const url of ['/assets/main-9z.js', '/', '/admin/org']) {
+      const r = await get(url, BR);
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['content-encoding']).toBeUndefined();
+    }
+    expect((await get('/', BR)).headers['x-frame-options']).toBe('DENY');
+    expect((await get('/assets/big-4d.js.br')).statusCode).toBe(404);
+    expect((await get('/admin/assets/big-3c.js.gz')).statusCode).toBe(404);
+    const api = await get('/v1/nope', BR);
+    expect(api.headers['content-encoding']).toBeUndefined();
+    expect(api.headers.vary).toBeUndefined();
   });
 });
 

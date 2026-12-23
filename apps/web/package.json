@@ -6,7 +6,7 @@
   "description": "企业管理后台 /admin（浏览器打开，Vite + React），视图来自 packages/admin-ui",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build && node ../../tools/web/precompress.mjs dist"
   },
   "dependencies": {
     "@cloudcraft/admin-ui": "workspace:*",

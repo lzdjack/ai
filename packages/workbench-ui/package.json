@@ -9,7 +9,7 @@
     "./styles.css": "./src/styles/workbench.css"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node ../../tools/web/precompress.mjs dist",
     "dev": "vite build --watch"
   },
   "dependencies": {
