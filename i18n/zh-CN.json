@@ -7267,7 +7267,7 @@
   "error.runner.computer_team_bot_only": "只有团队修单执行器能开启「AI 同事电脑」",
   "error.runner.computer_unavailable": "这台机器没有可用的隔离运行环境，暂时不能开启「AI 同事电脑」",
   "notify.kind.ai_proactive.name": "AI 主动检查",
-  "notify.kind.ai_proactive.hint": "主动检查有新发现、没写成卡或自动暂停时（默认关）",
+  "notify.kind.ai_proactive.hint": "主动检查有新发现、没写成卡或自动暂停时；主动检查要先在「动态」里打开",
   "notify.proactive.paused": "主动检查已自动暂停",
   "notify.proactive.paused_body": "连续 {count} 条主动检查动态未查看，已自动暂停；随时可在「动态」里重新打开",
   "notify.proactive.open": "点开看这次发现了什么",
