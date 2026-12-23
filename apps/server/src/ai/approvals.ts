@@ -20,6 +20,7 @@ import {
 } from '../db/schema/index.ts';
 import { sameActionOf } from './guard.ts';
 import { NotFoundError } from '../db/write.ts';
+import { sessionChanged } from '../repo/ai-repo.ts';
 import { postAiInbox } from './inbox.ts';
 import { argsDigest } from './outlet.ts';
 import type { AiSessionLease } from './sessions.ts';
@@ -98,11 +99,14 @@ export async function passGate(
   if (waiting.some((x) => x.turn === null || o.turn.includes(x.turn)))
     return { kind: 'interjected' };
   const id = approvalIdOf(lease.durableSessionId, o.call.callKey);
-  if (o.expired)
-    await tx
+  if (o.expired) {
+    const late = await tx
       .update(aiApprovals)
       .set({ status: 'expired', updatedAt: sql`now()` })
-      .where(and(eq(aiApprovals.id, id), eq(aiApprovals.status, 'pending')));
+      .where(and(eq(aiApprovals.id, id), eq(aiApprovals.status, 'pending')))
+      .returning({ id: aiApprovals.id });
+    if (late.length) await sessionChanged(tx, o.call.sessionId, 'card_count');
+  }
   const read = async () => {
     const [x] = await tx
       .select({
@@ -227,6 +231,7 @@ export async function decideAiApproval(
       workspaceId: aiApprovals.workspaceId,
     });
   if (decided) {
+    await sessionChanged(tx, at.sessionId, 'card_count');
     if (d.remember && d.decision === 'approved' && decided.canRemember)
       await tx
         .insert(aiAllowRules)

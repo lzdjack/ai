@@ -267,15 +267,19 @@ export const CLAIM_CITE_KINDS: Record<AiClaimCite, readonly string[]> = {
 /** 一句说明为什么没核实：没引用、这次提交没有这项检查、引用的检查没过（和检查结果对不上） */
 export const AI_CLAIM_UNVERIFIED = ['no_cite', 'not_this_commit', 'conflict'] as const;
 
+/** 用户级变更（06 §16.3 user_changes）；`card_count` 是待答的确认卡多了或少了 */
 export const USER_CHANGE_KINDS = [
   'session_created',
   'session_deleted',
+  'turn_started',
+  'turn_ended',
   'inbox_item',
   'card_count',
   'task_updated',
   'routine_updated',
   'feed_updated',
 ] as const;
+export type UserChangeKind = (typeof USER_CHANGE_KINDS)[number];
 
 export const AI_SCHEDULE_STATUSES = ['active', 'paused'] as const;
 /**

@@ -757,6 +757,13 @@
       "when": 1797938609370,
       "tag": "0107_daily_psynapse",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1797959642599,
+      "tag": "0108_clear_dragon_man",
+      "breakpoints": true
     }
   ]
 }
