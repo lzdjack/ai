@@ -18,6 +18,7 @@ import type { Db, Tx, ActorCtx } from '../db/client.ts';
 import {
   adminSessions,
   organizationAdmins,
+  organizations,
   users,
   workspaces,
   wsTickets,
@@ -309,13 +310,14 @@ export async function sessionView(db: Db, s: AccountSettings, a: AdminCtx): Prom
       throw new ApiFailure(403, 'group.forbidden');
     return inWorkspace(db, a.userId, a.workspaceId, async (tx) => {
       const [w] = await tx.select().from(workspaces).where(eq(workspaces.id, a.workspaceId));
+      const [o] = await tx.select().from(organizations).where(eq(organizations.id, orgId));
       return {
         user,
         workspace: { id: w!.id, name: w!.name, slug: w!.slug },
         csrf_token: csrfToken(s, a.sessionId),
         expires_at: a.expiresAt,
         can_audit: false,
-        organization: { id: orgId, name: await groupName(tx, orgId) },
+        organization: { id: orgId, name: o!.name, rev: o!.rev },
         enterprise: true,
       };
     });

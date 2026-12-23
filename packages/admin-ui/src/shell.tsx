@@ -10,6 +10,7 @@ import {
   LayersIcon,
   LinkIcon,
   LockIcon,
+  PencilIcon,
   ShieldIcon,
   UsersIcon,
   VaultIcon,
@@ -56,6 +57,8 @@ export function AdminShell(p: {
   counts?: Partial<Record<AdminSection, number>>;
   onSection: (s: AdminSection) => void;
   onLogout: () => void;
+  /** 改集团名称, on a group session (design PC-企业管理后台-改集团名称) */
+  onRename?: () => void;
   children: ReactNode;
 }) {
   const t = useT();
@@ -80,7 +83,7 @@ export function AdminShell(p: {
                 <ShieldIcon width={16} height={16} strokeWidth={2} />
               )}
             </span>
-            <div className="col" style={{ minWidth: 0 }}>
+            <div className="col grow" style={{ minWidth: 0 }}>
               <span className="f13 w7 ell">
                 {organization ? organization.name : workspace.name}
               </span>
@@ -88,6 +91,17 @@ export function AdminShell(p: {
                 {t(organization ? 'adm.brand.group_sub' : 'adm.brand.sub')}
               </span>
             </div>
+            {organization && p.onRename ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-ghost adm-rename"
+                aria-label={t('adm.grp.ren.title')}
+                title={t('adm.grp.ren.title')}
+                onClick={p.onRename}
+              >
+                <PencilIcon width={13} height={13} strokeWidth={2.2} />
+              </button>
+            ) : null}
           </div>
           <nav className="col g4">
             {nav.map((n) => (

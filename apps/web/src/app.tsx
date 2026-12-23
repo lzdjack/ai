@@ -7,6 +7,7 @@ import {
   AdminGroupAdminsPage,
   AdminGroupConfirm,
   AdminGroupMembershipPage,
+  AdminGroupRenameDialog,
   AdminGroupSummaryPage,
   AdminNotice,
   AdminOrgPage,
@@ -254,17 +255,6 @@ const auditCalls: AuditCalls = {
   exportFile: adminApi.exportAudit,
 };
 
-const summaryCalls: GroupSummaryCalls = {
-  invite: adminApi.inviteWorkspace,
-  resend: adminApi.resendInvite,
-  withdraw: adminApi.withdrawInvite,
-};
-
-const groupAdminCalls: GroupAdminCalls = {
-  add: adminApi.addGroupAdmin,
-  remove: adminApi.removeGroupAdmin,
-};
-
 const membershipCalls: GroupMembershipCalls = {
   create: adminApi.createGroup,
   decide: adminApi.decideGroupInvite,
@@ -455,22 +445,58 @@ function GroupSigned(p: {
   const [period, setPeriod] = useState<GroupPeriod>('30d');
   const [summary, setSummary] = useState<GroupSummary | null>(null);
   const [admins, setAdmins] = useState<GroupAdmin[] | null>(null);
+  /** the group's name now: another group admin may rename it while this page is open */
+  const [organization, setOrganization] = useState(p.session.organization!);
+  const [renaming, setRenaming] = useState(false);
   const reload = async (at: GroupPeriod) => {
     try {
-      const [s, a] = await Promise.all([adminApi.groupSummary(at), adminApi.groupAdmins()]);
+      const [me, s, a] = await Promise.all([
+        adminApi.session(),
+        adminApi.groupSummary(at),
+        adminApi.groupAdmins(),
+      ]);
+      if (me.organization) setOrganization(me.organization);
       setSummary(s);
       setAdmins(a);
     } catch (e) {
       if (noticeOf(e)) p.onRefused(e);
     }
   };
+  /** a change refused because the person is no group admin any more leads to that page, not a line in a dialog */
+  const guarded =
+    <A extends unknown[]>(f: (...a: A) => Promise<unknown>) =>
+    (...a: A) =>
+      f(...a).catch((e: unknown) => {
+        if (noticeOf(e)) p.onRefused(e);
+        throw e;
+      });
+  const summaryCalls: GroupSummaryCalls = {
+    invite: guarded(adminApi.inviteWorkspace),
+    resend: guarded(adminApi.resendInvite),
+    withdraw: guarded(adminApi.withdrawInvite),
+  };
+  const groupAdminCalls: GroupAdminCalls = {
+    add: guarded(adminApi.addGroupAdmin),
+    remove: guarded(adminApi.removeGroupAdmin),
+  };
+  const rename = guarded(async (name: string) => {
+    try {
+      await adminApi.renameGroup({ name, rev: organization.rev });
+    } catch (e) {
+      // someone else renamed it: the dialog says so, and saving again goes over that name
+      if (e instanceof AdminApiError && e.code === 'group.name_changed')
+        setOrganization((o) => ({ ...o, name: String(e.data?.name), rev: Number(e.data?.rev) }));
+      throw e;
+    }
+    await reload(period);
+  });
   useEffect(() => {
     void reload(period);
   }, [period]);
   const changed = () => void reload(period);
   return (
     <AdminShell
-      session={p.session}
+      session={{ ...p.session, organization }}
       section={section}
       counts={
         summary && admins
@@ -482,10 +508,11 @@ function GroupSigned(p: {
       }
       onSection={setSection}
       onLogout={p.onLogout}
+      onRename={() => setRenaming(true)}
     >
       {summary && section === 'group_sum' ? (
         <AdminGroupSummaryPage
-          groupName={p.session.organization?.name ?? ''}
+          groupName={organization.name}
           summary={summary}
           period={period}
           onPeriod={setPeriod}
@@ -499,6 +526,13 @@ function GroupSigned(p: {
           selfId={p.session.user.id}
           calls={groupAdminCalls}
           onChanged={changed}
+        />
+      ) : null}
+      {renaming ? (
+        <AdminGroupRenameDialog
+          groupName={organization.name}
+          onSave={rename}
+          onClose={() => setRenaming(false)}
         />
       ) : null}
     </AdminShell>
