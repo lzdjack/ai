@@ -16,7 +16,6 @@ import type {
   ProjectRow,
   ReleaseList,
   TicketDetail,
-  TicketKind,
   TicketSummary,
   TicketTriageView,
   WorkspaceKey,
@@ -60,7 +59,11 @@ import {
   SkillsPage,
   platformOf,
   type PasswordCalls,
+  NO_FILTER,
+  TicketFilter,
   TicketList,
+  fieldParams,
+  type TicketFilterValue,
   LayoutBoard,
   LayoutSlot,
   LayoutHistory,
@@ -318,8 +321,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
-  const [kindFilter, setKindFilter] = useState<TicketKind | ''>('');
-  const [labelFilter, setLabelFilter] = useState('');
+  const [filter, setFilter] = useState<TicketFilterValue>(NO_FILTER);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
@@ -488,11 +490,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     () =>
       calls
         .list({
-          ...(kindFilter ? { kind: kindFilter } : {}),
-          ...(labelFilter ? { label: labelFilter } : {}),
+          ...(filter.kind ? { kind: filter.kind } : {}),
+          ...(filter.label ? { label: filter.label } : {}),
+          ...(filter.fields.length ? { field: fieldParams(filter.fields) } : {}),
         })
         .then(setItems),
-    [calls, kindFilter, labelFilter],
+    [calls, filter],
   );
   const loadDetail = useCallback(
     (id: string) =>
@@ -1044,6 +1047,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             intake={intake}
             nav={nav}
             onAddSource={() => onOpenWizard(0, null)}
+            onMarket={() => setDock('market')}
             onChanged={changed}
           />
         ) : settingsSection === 'ai' ? (
@@ -1081,6 +1085,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             intake={intake}
             nav={nav}
             onOpenWizard={() => onOpenWizard(0, null)}
+            onMarket={() => setDock('market')}
             onChanged={changed}
           />
         ) : settingsSection === 'accounts' ? (
@@ -1256,11 +1261,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           setSelected(id);
         }}
         onNew={() => setDialog('new')}
-        kindFilter={kindFilter}
-        onKindFilter={setKindFilter}
-        labelFilter={labelFilter}
-        onLabelFilter={setLabelFilter}
-        availableLabels={availableLabels}
+        filter={
+          <TicketFilter
+            value={filter}
+            onChange={setFilter}
+            labels={availableLabels}
+            loadFields={calls.fieldFilters}
+          />
+        }
       />
       {page?.page === 'board' ? (
         <LayoutBoard host={layoutHost} state={board} />

@@ -112,6 +112,32 @@ export function TicketRail({
               ) : null}
             </Card>
           ) : null}
+          {rail.sourceFields ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="row g8">
+                <span className="wb-mini grow" style={{ marginBottom: 0 }}>
+                  {t('wb.rail.source_fields')}
+                </span>
+                <span className="f11 t3 ell">{rail.sourceFields.from}</span>
+              </div>
+              {rail.sourceFields.items.map((f) => (
+                <div key={f.name} className="wb-kv">
+                  <span className="t2 ell" title={f.name}>
+                    {f.name}
+                  </span>
+                  <span
+                    className={`f12 ell wb-kv-v${f.value === null ? ' t3' : ''}`}
+                    title={f.value ?? undefined}
+                  >
+                    {f.value ?? t('sf.not_filled')}
+                  </span>
+                </div>
+              ))}
+              <div className="f11 t3" style={{ marginTop: 6, lineHeight: 1.6 }}>
+                {rail.sourceFields.note}
+              </div>
+            </Card>
+          ) : null}
           <Card style={{ padding: '12px 14px' }}>
             <div className="wb-mini">{t('wb.rail.history')}</div>
             {rail.timeline.map((e, i) => (

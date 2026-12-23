@@ -12,13 +12,17 @@ import type {
   ModuleRow,
   RecommendedModule,
   PluginInfo,
+  PreviewTriggerRequest,
   ProjectReadiness,
   ProjectRow,
   RemoteBranch,
   RemoteProject,
   RemoteRepo,
   RepoRow,
+  SaveTicketFieldsRequest,
+  SaveTicketFieldsResponse,
   SaveTriggerRequest,
+  SourceFieldList,
   TriggerPreview,
   TriggerRow,
   UpdateConnectorRequest,
@@ -93,7 +97,15 @@ export interface OnboardingCalls extends OpLogCalls {
   saveTrigger(connectorId: string, body: SaveTriggerRequest): Promise<TriggerRow>;
   deleteTrigger(id: string): Promise<unknown>;
   /** 试采: runs the query, creates nothing */
-  previewTrigger(connectorId: string, condition: Record<string, unknown>): Promise<TriggerPreview>;
+  previewTrigger(connectorId: string, body: PreviewTriggerRequest): Promise<TriggerPreview>;
+  /** 自定义字段 (06 §4.8): what the platform has, asked now */
+  sourceFields(connectorId: string): Promise<SourceFieldList>;
+  saveTicketFields(
+    connectorId: string,
+    body: SaveTicketFieldsRequest,
+  ): Promise<SaveTicketFieldsResponse>;
+  /** whether the caller may add and remove them */
+  mayManageConnectors(): Promise<boolean>;
   remoteProjects(connectorId: string): Promise<RemoteProject[]>;
   /** the plugins of the workspace: which connector types of plugins are installed (06 §12.6 第 3 条) */
   modules(): Promise<ModuleRow[]>;

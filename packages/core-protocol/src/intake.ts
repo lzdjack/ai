@@ -125,6 +125,8 @@ export const TRIGGER_DEFAULTS = { poll_interval_sec: 120, retry_count: 3, stale_
 export const SOURCE_FIELD_LIMITS = {
   /** fields picked on one connector */
   fields: 20,
+  /** the latest reports a preview looks at to tell which rule takes them */
+  preview: 50,
   /** options kept of one field */
   options: 200,
   /** values kept of one field of a report, and the length of each */

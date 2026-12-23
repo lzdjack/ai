@@ -2,6 +2,7 @@
 // Styles: import '@cloudcraft/workbench-ui/styles.css'.
 export * from './auth.tsx';
 export * from './ticket-list.tsx';
+export * from './ticket-filter.tsx';
 export * from './ticket-rail.tsx';
 export * from './ticket-view.tsx';
 export * from './second-review.tsx';

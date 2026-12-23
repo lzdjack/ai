@@ -799,6 +799,11 @@
   font-size: 13px;
   min-height: 34px;
 }
+.wb-kv-v {
+  flex: none;
+  max-width: 150px;
+  margin-left: 12px;
+}
 .wb-kv + .wb-kv {
   border-top: 1px solid var(--hair);
 }

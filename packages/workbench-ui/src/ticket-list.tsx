@@ -1,6 +1,5 @@
 // Ticket list (01 §3.3): grouped by what waits on you, reporter avatar with a status dot, selected row
 // in the blue gradient.
-import type { TicketKind } from '@cloudcraft/core-protocol';
 import { Avatar, PlusIcon, ScrollArea, Seg, useT } from '@cloudcraft/ui-kit';
 import type { TicketGroupVM } from './types.ts';
 
@@ -22,15 +21,10 @@ export function TicketList(p: {
   selected?: string;
   onSelect: (id: string) => void;
   onNew: () => void;
-  /** AC9d：按工单类型（bug / requirement）和标签筛选 */
-  kindFilter?: TicketKind | '';
-  onKindFilter?: (k: TicketKind | '') => void;
-  labelFilter?: string;
-  onLabelFilter?: (l: string) => void;
-  availableLabels?: string[];
+  /** the filter under the head (TicketFilter) */
+  filter?: React.ReactNode;
 }) {
   const t = useT();
-  const hasFilters = !!(p.onKindFilter || p.onLabelFilter);
   return (
     <section className="glass panel col wb-list">
       <div className="row g8" style={{ padding: '0 8px 2px' }}>
@@ -56,50 +50,7 @@ export function TicketList(p: {
           ]}
         />
       </div>
-      {hasFilters ? (
-        <div className="wb-list-filter">
-          {p.onKindFilter ? (
-            <>
-              <button
-                type="button"
-                className={`wb-chip${!p.kindFilter ? ' is-on' : ''}`}
-                onClick={() => p.onKindFilter!('')}
-              >
-                {t('wb.list.filter_all')}
-              </button>
-              <button
-                type="button"
-                className={`wb-chip${p.kindFilter === 'bug' ? ' is-on' : ''}`}
-                onClick={() => p.onKindFilter!(p.kindFilter === 'bug' ? '' : 'bug')}
-              >
-                {t('triage.kind.bug')}
-              </button>
-              <button
-                type="button"
-                className={`wb-chip${p.kindFilter === 'requirement' ? ' is-on' : ''}`}
-                onClick={() => p.onKindFilter!(p.kindFilter === 'requirement' ? '' : 'requirement')}
-              >
-                {t('triage.kind.requirement')}
-              </button>
-            </>
-          ) : null}
-          {p.onLabelFilter && (p.availableLabels?.length || p.labelFilter) ? (
-            <select
-              className={`cc-select wb-list-select${p.labelFilter ? ' is-on' : ''}`}
-              aria-label={t('wb.list.filter_label')}
-              value={p.labelFilter ?? ''}
-              onChange={(e) => p.onLabelFilter!(e.target.value)}
-            >
-              <option value="">{t('wb.list.filter_label_all')}</option>
-              {(p.availableLabels ?? []).map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          ) : null}
-        </div>
-      ) : null}
+      {p.filter}
       {p.board}
       <ScrollArea className="grow">
         {p.groups

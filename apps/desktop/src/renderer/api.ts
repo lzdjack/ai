@@ -2,6 +2,7 @@
 // refresh token. The tokens are kept through HostPlatformAdapter.secureStorage: in the desktop client
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
+import { grants } from '@cloudcraft/core-protocol';
 import type {
   AiTaskDetail,
   ReleaseRunnerKeyList,
@@ -96,6 +97,9 @@ import type {
   OrgUnitRow,
   RoleRow,
   WorkspaceDetail,
+  SourceFieldList,
+  SaveTicketFieldsResponse,
+  TicketFieldFilters,
   AdminHandoff,
   MyGroupList,
   NotificationList,
@@ -537,8 +541,15 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<Page<TriggerRow>>('GET', `${w}/connectors/${id}/triggers`).then((r) => r.items),
     saveTrigger: (id, body) => call<TriggerRow>('PUT', `${w}/connectors/${id}/triggers`, body),
     deleteTrigger: (id) => call<unknown>('DELETE', `${w}/triggers/${id}`),
-    previewTrigger: (id, condition) =>
-      call<TriggerPreview>('POST', `${w}/connectors/${id}/triggers/preview`, { condition }),
+    previewTrigger: (id, body) =>
+      call<TriggerPreview>('POST', `${w}/connectors/${id}/triggers/preview`, body),
+    sourceFields: (id) => call<SourceFieldList>('GET', `${w}/connectors/${id}/source-fields`),
+    saveTicketFields: (id, body) =>
+      call<SaveTicketFieldsResponse>('PUT', `${w}/connectors/${id}/ticket-fields`, body),
+    mayManageConnectors: () =>
+      call<WorkspaceDetail>('GET', w).then((d) =>
+        grants(new Set(d.permissions), 'core:connectors:manage'),
+      ),
     remoteProjects: (id) =>
       call<Page<RemoteProject>>('GET', `${w}/connectors/${id}/remote-projects`).then(
         (r) => r.items,
@@ -897,11 +908,15 @@ export function ticketCalls(ws: string) {
       const p = new URLSearchParams();
       if (q?.kind) p.set('kind', q.kind);
       if (q?.label) p.set('label', q.label);
+      for (const f of [q?.field ?? []].flat()) p.append('field', f);
       const qs = p.toString();
       return call<Page<TicketSummary>>('GET', `${w}/tickets${qs ? `?${qs}` : ''}`).then(
         (r) => r.items,
       );
     },
+    /** the fields the list can be filtered by, with how many tickets each value has (06 §4.8) */
+    fieldFilters: () =>
+      call<TicketFieldFilters>('GET', `${w}/tickets/field-filters`).then((r) => r.items),
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
     review: (id: string, body: ReviewRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),

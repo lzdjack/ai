@@ -255,6 +255,8 @@ export interface TicketDetailVM {
     };
     /** collected tickets: who handles it (fixer, the report's owner on the platform) */
     who?: { fixer: string | null; owner?: string; suggested?: string };
+    /** the fields brought from the report (06 §4.8); value null: 没填 */
+    sourceFields?: { from: string; items: { name: string; value: string | null }[]; note: string };
     /** no fixer yet: the hint card on matching members takes the place of environments / progress */
     fixerTip?: boolean;
     /** 分得不对时: tip card shown when team agent has triaged this ticket */

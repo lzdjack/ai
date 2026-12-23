@@ -331,6 +331,7 @@ export function OnboardingScreen(p: {
             initialPlugin={connectorDrawer.pluginId}
             connector={editing}
             onClose={() => setConnectorDrawer(null)}
+            onTouched={() => void calls.connectors().then(setConnectors, () => {})}
             onSaved={(c) => {
               setConnectorDrawer(null);
               setConnectors((xs) =>

@@ -7,15 +7,18 @@ import {
   TRIGGER_DEFAULTS,
   type ConnectorRow,
   type EnvironmentRow,
+  type FieldCondition,
   type PluginInfo,
   type PriorityMapping,
   type ProjectRow,
   type RemoteProject,
+  SOURCE_FIELD_LIMITS,
+  type TicketField,
   type TriggerPreview,
   type TriggerRow,
 } from '@cloudcraft/core-protocol';
 import { CheckIcon, ChevronDownIcon, CloseIcon, LayersIcon, useT } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   dayTime,
   enteredState,
@@ -26,6 +29,7 @@ import {
   type TriggerField,
 } from './intake-parts.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
+import { FieldConditions, FieldNote, valueText } from './source-fields.tsx';
 
 const PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
 const POLL_MINUTES = [1, 2, 5, 10, 30];
@@ -36,6 +40,9 @@ interface Draft {
   rev?: number;
   project_id: string;
   condition: Record<string, unknown>;
+  /** 字段条件 (06 §4.8); condDirty: changed here, so they are sent */
+  conditions: FieldCondition[];
+  condDirty?: boolean;
   env: string | null;
   priority: PriorityMapping;
   collect_since?: string;
@@ -51,6 +58,7 @@ const fromRow = (r: TriggerRow, fields: TriggerField[]): Draft => ({
   rev: r.rev,
   project_id: r.project_id,
   condition: withDefaults(fields, r.condition),
+  conditions: r.field_conditions,
   env: r.env_field_mapping.default,
   priority: r.priority_mapping,
   collect_since: r.collect_since,
@@ -64,6 +72,12 @@ export function useTriggerRules(p: {
   connector: ConnectorRow | undefined;
   plugin: PluginInfo | undefined;
   focusProject?: string;
+  /** the platform's fields brought with the reports: what a condition can be on */
+  picked: TicketField[];
+  /** there is none yet: to the section that adds them */
+  onAddField: () => void;
+  /** the plugin cannot list the platform's fields: no conditions on them */
+  noFields: boolean;
 }) {
   const t = useT();
   const { calls, connector, plugin } = p;
@@ -81,6 +95,8 @@ export function useTriggerRules(p: {
   const [error, setError] = useState<string | null>(null);
   const [pop, setPop] = useState<'remote' | 'priority' | 'poll' | null>(null);
   const [manual, setManual] = useState<Record<string, boolean>>({});
+  const [more, setMore] = useState<Record<string, boolean>>({});
+  const box = useRef<HTMLDivElement>(null);
 
   const connectorId = connector?.id;
   useEffect(() => {
@@ -106,12 +122,18 @@ export function useTriggerRules(p: {
     calls.remoteProjects(connectorId).then(setRemote, () => setRemote([]));
   }, [calls, connectorId, fields]);
 
-  const addDraft = (projectId: string, base?: Draft[]) => {
+  const addDraft = (
+    projectId: string,
+    base?: Draft[],
+    from?: Pick<Draft, 'condition' | 'conditions'>,
+  ) => {
     const d: Draft = {
       key: `new-${++seq}`,
       id: null,
       project_id: projectId,
-      condition: withDefaults(fields, {}),
+      condition: withDefaults(fields, from?.condition ?? {}),
+      conditions: from?.conditions ?? [],
+      ...(from ? { condDirty: true } : {}),
       env: DEFAULT_ENV_MAPPING.default,
       priority: DEFAULT_PRIORITY_MAPPING,
       dirty: true,
@@ -150,19 +172,32 @@ export function useTriggerRules(p: {
     if (dry?.key === draft.key) setDry(null);
   };
 
-  const preview = useCallback(async () => {
+  /** What keeps a rule from being saved or tried: a required field or a condition's options missing. */
+  const incomplete = (d: Draft) => {
+    const miss = missingField(fields, d.condition);
+    const empty = d.conditions.find((c) => !c.values.length);
+    if (!miss && !empty) return null;
+    if (miss && moreFields.includes(miss)) setMore((m) => ({ ...m, [d.key]: true }));
+    return t('ik.cd.incomplete', {
+      project: projectName(d.project_id),
+      field: miss
+        ? label(miss)
+        : (p.picked.find((f) => f.key === empty!.key)?.name ?? t('sf.cond')),
+    });
+  };
+
+  const preview = async () => {
     if (!draft) return;
-    const miss = missingField(fields, draft.condition);
-    if (miss) {
-      setError(
-        t('ik.cd.incomplete', { project: projectName(draft.project_id), field: label(miss) }),
-      );
-      return;
-    }
+    const miss = incomplete(draft);
+    if (miss) return setError(miss);
     setBusy('preview');
     setError(null);
     try {
-      const r = await calls.previewTrigger(connectorId!, draft.condition);
+      const r = await calls.previewTrigger(connectorId!, {
+        condition: draft.condition,
+        project_id: draft.project_id,
+        ...(draft.condDirty ? { field_conditions: draft.conditions } : {}),
+      });
       setDry({ key: draft.key, r });
       setDrafts((ds) =>
         ds!.map((d) =>
@@ -176,19 +211,16 @@ export function useTriggerRules(p: {
     } finally {
       setBusy(null);
     }
-  }, [draft, calls, connectorId, fields]);
+  };
 
   /** Saves what changed; throws (and shows why) when a rule is incomplete or a call fails. */
   const save = async () => {
     const ds = drafts ?? [];
     for (const d of ds) {
-      const miss = missingField(fields, d.condition);
-      if (miss && (d.dirty || pollDirty)) {
+      if (!d.dirty && !pollDirty) continue;
+      const msg = incomplete(d);
+      if (msg) {
         setCur(d.key);
-        const msg = t('ik.cd.incomplete', {
-          project: projectName(d.project_id),
-          field: label(miss),
-        });
         setError(msg);
         throw new Error(msg);
       }
@@ -203,6 +235,8 @@ export function useTriggerRules(p: {
           const row = await calls.saveTrigger(connectorId!, {
             project_id: d.project_id,
             condition: d.condition,
+            // left out when untouched: a condition on a field the platform lost stays as it is
+            ...(d.condDirty ? { field_conditions: d.conditions } : {}),
             priority_mapping: d.priority,
             env_field_mapping: { default: d.env, values: {} },
             poll_interval_sec: pollSec,
@@ -227,6 +261,9 @@ export function useTriggerRules(p: {
   const selectFields = fields.filter((f) => f.kind === 'select');
   const remoteFields = fields.filter((f) => f.kind === 'remote');
   const queryField = fields.find((f) => f.kind === 'query');
+  // the state a report enters stands beside the project; the rest is seldom changed and starts closed
+  const firstText = textFields.find((f) => f.required);
+  const moreFields = [...textFields.filter((f) => f !== firstText), ...selectFields];
   const envList = projectId ? (envs[projectId] ?? []) : [];
 
   const select = (
@@ -266,22 +303,20 @@ export function useTriggerRules(p: {
       : t('ik.cd.priority.sum', { raw, p: pr, n: es.length });
   };
 
+  const textInput = (f: TriggerField) => (
+    <label className="ob-dinp is-md ob-dsel">
+      {f === firstText ? <span className="ik-dot" style={{ background: 'var(--blue)' }} /> : null}
+      <input
+        value={String(draft!.condition[f.key] ?? '')}
+        onChange={(e) => setCond(f.key, e.target.value)}
+      />
+    </label>
+  );
   const fieldsGrid = draft
     ? [
-        ...textFields.map((f, i) =>
-          fieldBox(
-            label(f),
-            hint(f),
-            <label className="ob-dinp is-md ob-dsel">
-              {i === 0 ? <span className="ik-dot" style={{ background: 'var(--blue)' }} /> : null}
-              <input
-                value={String(draft.condition[f.key] ?? '')}
-                onChange={(e) => setCond(f.key, e.target.value)}
-              />
-            </label>,
-            f.key,
-          ),
-        ),
+        ...textFields
+          .filter((f) => f !== firstText)
+          .map((f) => fieldBox(label(f), hint(f), textInput(f), f.key)),
         fieldBox(
           t('ik.cd.env'),
           '',
@@ -334,6 +369,14 @@ export function useTriggerRules(p: {
       ]
     : [];
 
+  const moreLabels = [
+    ...textFields.filter((f) => f !== firstText).map(label),
+    t('ik.cd.env'),
+    ...selectFields.map(label),
+    t('ik.cd.priority'),
+  ];
+  const moreOpen = !!(draft && more[draft.key]);
+
   const manualOn = !!(
     draft &&
     queryField &&
@@ -344,7 +387,7 @@ export function useTriggerRules(p: {
   const state = draft ? enteredState(fields, draft.condition) : null;
 
   const section = (
-    <div className="ik-sec">
+    <div className="ik-sec" ref={box}>
       <div className="ik-sec-h">
         <span>{t('ik.cd.s2')}</span>
         <span className="f11 t3" style={{ fontWeight: 400 }}>
@@ -414,13 +457,13 @@ export function useTriggerRules(p: {
               </div>
             ) : null}
             {free.length ? (
-              <button type="button" className="ob-lnk f11 w6" onClick={() => addDraft(free[0]!.id)}>
+              <button type="button" className="ob-lnk ik-lnk" onClick={() => addDraft(free[0]!.id)}>
                 {t('ik.cd.add_rule')}
               </button>
             ) : null}
             <span className="grow" />
             {draft ? (
-              <button type="button" className="ob-lnk f11 t3 ik-mute" onClick={removeDraft}>
+              <button type="button" className="ob-lnk ik-lnk is-mute" onClick={removeDraft}>
                 {t('ik.cd.del_rule')}
               </button>
             ) : null}
@@ -467,7 +510,7 @@ export function useTriggerRules(p: {
                       <span style={{ position: 'relative' }}>
                         <button
                           type="button"
-                          className="ob-lnk f11 w6"
+                          className="ob-lnk ik-lnk"
                           onClick={() => setPop(pop === 'remote' ? null : 'remote')}
                         >
                           {t('ik.cd.add')}
@@ -506,56 +549,96 @@ export function useTriggerRules(p: {
                     f.key,
                   );
                 })}
+                {firstText ? (
+                  <div style={{ width: 150, flex: 'none' }}>
+                    <div className="ik-flab">
+                      <span className="ell ik-flab-t" title={hint(firstText) || undefined}>
+                        {label(firstText)}
+                      </span>
+                    </div>
+                    {textInput(firstText)}
+                  </div>
+                ) : null}
               </div>
-              <div className="ik-grid3">{fieldsGrid}</div>
-              {queryField || queryKnown ? (
-                <div className="ik-qbar">
-                  <span className="cc-tag cc-tag-p">
-                    {manualOn
-                      ? pluginText(t, pid, queryField!.key, t('ik.cd.query.manual'))
-                      : pluginText(
-                          t,
-                          pid,
-                          `${queryField?.key ?? 'query'}.generated`,
-                          t('ik.cd.query.generated'),
-                        )}
-                  </span>
-                  {manualOn ? (
-                    <input
-                      className="mono grow ik-qinput"
-                      value={String(draft.condition[queryField!.key] ?? '')}
-                      placeholder={queryKnown ?? ''}
-                      onChange={(e) => setCond(queryField!.key, e.target.value)}
-                    />
-                  ) : (
-                    <span className={`mono ell grow ${queryKnown ? 't2' : 't3'}`}>
-                      {queryKnown ?? t('ik.cd.query.unknown')}
-                    </span>
-                  )}
-                  {queryField ? (
-                    <button
-                      type="button"
-                      className="ob-lnk f11 w6"
-                      style={{ whiteSpace: 'nowrap' }}
-                      onClick={() => {
-                        if (manualOn) setCond(queryField.key, '');
-                        setManual((m) => ({ ...m, [draft.key]: !manualOn }));
-                      }}
-                    >
-                      {manualOn
-                        ? t('ik.cd.query.auto')
-                        : pluginText(t, pid, `${queryField.key}.toggle`, t('ik.cd.query.toggle'))}
-                    </button>
+              {p.noFields && !draft.conditions.length ? null : (
+                <FieldConditions
+                  project={projectName(draft.project_id)}
+                  picked={p.picked}
+                  value={draft.conditions}
+                  onChange={(conditions) => patch({ conditions, condDirty: true })}
+                  onAddField={p.onAddField}
+                />
+              )}
+              <div className="row g8 f11 t3 ik-more">
+                <span className="grow ell">{moreLabels.join(t('ik.sep'))}</span>
+                <button
+                  type="button"
+                  className="ob-lnk ik-lnk"
+                  style={{ whiteSpace: 'nowrap' }}
+                  aria-expanded={moreOpen}
+                  onClick={() => setMore((m) => ({ ...m, [draft.key]: !moreOpen }))}
+                >
+                  {t(moreOpen ? 'ik.cd.less' : 'ik.cd.more', { n: moreLabels.length })}
+                </button>
+              </div>
+              {moreOpen ? (
+                <>
+                  <div className="ik-grid3">{fieldsGrid}</div>
+                  {queryField || queryKnown ? (
+                    <div className="ik-qbar">
+                      <span className="cc-tag cc-tag-p">
+                        {manualOn
+                          ? pluginText(t, pid, queryField!.key, t('ik.cd.query.manual'))
+                          : pluginText(
+                              t,
+                              pid,
+                              `${queryField?.key ?? 'query'}.generated`,
+                              t('ik.cd.query.generated'),
+                            )}
+                      </span>
+                      {manualOn ? (
+                        <input
+                          className="mono grow ik-qinput"
+                          value={String(draft.condition[queryField!.key] ?? '')}
+                          placeholder={queryKnown ?? ''}
+                          onChange={(e) => setCond(queryField!.key, e.target.value)}
+                        />
+                      ) : (
+                        <span className={`mono ell grow ${queryKnown ? 't2' : 't3'}`}>
+                          {queryKnown ?? t('ik.cd.query.unknown')}
+                        </span>
+                      )}
+                      {queryField ? (
+                        <button
+                          type="button"
+                          className="ob-lnk ik-lnk"
+                          style={{ whiteSpace: 'nowrap' }}
+                          onClick={() => {
+                            if (manualOn) setCond(queryField.key, '');
+                            setManual((m) => ({ ...m, [draft.key]: !manualOn }));
+                          }}
+                        >
+                          {manualOn
+                            ? t('ik.cd.query.auto')
+                            : pluginText(
+                                t,
+                                pid,
+                                `${queryField.key}.toggle`,
+                                t('ik.cd.query.toggle'),
+                              )}
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
+                  <div className="f11 t3">
+                    {draft.collect_since
+                      ? t('ik.cd.since.saved', { at: dayTime(draft.collect_since) })
+                      : state
+                        ? t('ik.cd.since.new', { state })
+                        : t('ik.cd.since.new_plain')}
+                  </div>
+                </>
               ) : null}
-              <div className="f11 t3">
-                {draft.collect_since
-                  ? t('ik.cd.since.saved', { at: dayTime(draft.collect_since) })
-                  : state
-                    ? t('ik.cd.since.new', { state })
-                    : t('ik.cd.since.new_plain')}
-              </div>
             </>
           ) : null}
         </>
@@ -564,47 +647,104 @@ export function useTriggerRules(p: {
   );
 
   const shown = dry && dry.key === cur ? dry.r : null;
+  // the fields the rule goes by; without any, the first two
+  const fieldsText = (x: TriggerPreview['items'][number]) => {
+    const used = x.fields.filter((f) => draft?.conditions.some((c) => c.key === f.key));
+    return (used.length ? used : x.fields.slice(0, 2))
+      .map((f) =>
+        t('ik.dry.field', {
+          field: f.name,
+          value: f.values.map((v) => v.text).join(t('ik.sep')) || t('sf.not_filled'),
+        }),
+      )
+      .join(' · ');
+  };
+  // the values no rule takes, and a rule for them: the same reports, those options of the first field
+  const untaken = shown?.unmatched ?? [];
+  const ruleForUntaken = () => {
+    const key = untaken[0]!.key;
+    addDraft(free[0]!.id, undefined, {
+      condition: draft!.condition,
+      conditions: [
+        {
+          key,
+          values: untaken.filter((u) => u.key === key).map((u) => ({ id: u.id, text: u.text })),
+        },
+      ],
+    });
+  };
   const dryBox =
     shown && draft ? (
-      <div className="ik-dry">
-        <div className="row g8">
-          <span className="ob-okpill" style={{ fontSize: 12.5 }}>
-            <CheckIcon width={13} height={13} strokeWidth={3} />
-            {shown.total
-              ? t('ik.dry.title', { project: projectName(draft.project_id), n: shown.total })
-              : t('ik.dry.empty', { project: projectName(draft.project_id) })}
-          </span>
-          <span className="f11 t3">{t('ik.dry.preview_only')}</span>
-          <button
-            type="button"
-            className="ob-lnk f11 w6"
-            style={{ marginLeft: 'auto' }}
-            disabled={!!busy}
-            onClick={preview}
-          >
-            {t('ik.dry.again')}
-          </button>
-        </div>
-        {shown.items.map((x) => (
-          <div key={x.key} className="ik-dryit">
-            <span className="wb-src is-outline">{x.key}</span>
-            <span className="w6 grow ell">{x.title}</span>
-            <span className="f11 t3" style={{ whiteSpace: 'nowrap' }}>
-              {t('ik.dry.people', {
-                fixers: x.fixers.join(t('ik.sep')) || t('ik.dry.nobody'),
-                testers: x.testers.join(t('ik.sep')) || t('ik.dry.nobody'),
-              })}
+      <>
+        <div className="ik-sec">
+          <div className="ik-sec-h">
+            <span>
+              {shown.total
+                ? t('ik.dry.title', { project: projectName(draft.project_id), n: shown.total })
+                : t('ik.dry.empty', { project: projectName(draft.project_id) })}
+            </span>
+            <span className="grow" />
+            <span className="f11 t3" style={{ fontWeight: 400 }}>
+              {t('ik.dry.preview_only')}
             </span>
           </div>
-        ))}
-        {shown.total > shown.items.length ? (
-          <div className="f11 t3">{t('ik.dry.more', { n: shown.total - shown.items.length })}</div>
-        ) : null}
-        <div className="f11 t3" style={{ lineHeight: 1.5 }}>
-          {t('ik.dry.note')}
+          {shown.items.map((x) => (
+            <div key={x.key} className="ik-dryit">
+              <span className="wb-src is-outline">{x.key}</span>
+              <span className="f12 w6 grow ell">{x.title}</span>
+              <span className="f12 t3 ell ik-dry-r">
+                {x.fields.length
+                  ? fieldsText(x)
+                  : t('ik.dry.people', {
+                      fixers: x.fixers.join(t('ik.sep')) || t('ik.dry.nobody'),
+                      testers: x.testers.join(t('ik.sep')) || t('ik.dry.nobody'),
+                    })}
+              </span>
+            </div>
+          ))}
+          {shown.total > shown.items.length ? (
+            <div className="f11 t3">
+              {t('ik.dry.more', { n: shown.total - shown.items.length })}
+            </div>
+          ) : null}
+          {shown.items.some((x) => !x.fixers.length) ? (
+            <div className="f11 t3" style={{ lineHeight: 1.5 }}>
+              {t('ik.dry.note')}
+            </div>
+          ) : null}
         </div>
-      </div>
+        {untaken.length ? (
+          <FieldNote
+            action={
+              free.length ? (
+                <button
+                  type="button"
+                  className="ob-lnk ik-lnk is-12 sf-act"
+                  onClick={ruleForUntaken}
+                >
+                  {t('ik.dry.untaken.add')}
+                </button>
+              ) : null
+            }
+          >
+            {t(untaken.length > 6 ? 'ik.dry.untaken.more' : 'ik.dry.untaken', {
+              max: SOURCE_FIELD_LIMITS.preview,
+              list: untaken
+                .slice(0, 6)
+                .map((u) =>
+                  u.id
+                    ? t('ik.dry.untaken.value', { n: u.count, v: valueText(t, u) })
+                    : t('ik.dry.untaken.empty', { n: u.count, field: u.name }),
+                )
+                .join(t('ik.sep')),
+            })}
+          </FieldNote>
+        ) : null}
+      </>
     ) : null;
+
+  const using = (key: string) =>
+    (drafts ?? []).filter((d) => d.conditions.some((c) => c.key === key));
 
   return {
     section,
@@ -614,6 +754,17 @@ export function useTriggerRules(p: {
     canPreview: !!draft,
     preview,
     save,
+    /** the projects the connector's account sees; null while they are read */
+    remote,
+    /** the projects whose rules, as edited here, have a condition on the field */
+    usedBy: (key: string) => using(key).map((d) => projectName(d.project_id)),
+    unsaved: removed.length > 0 || !!drafts?.some((d) => d.id && d.dirty),
+    /** opens the first of those rules */
+    openUsing: (key: string) => {
+      const d = using(key)[0];
+      if (d) setCur(d.key);
+      box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    },
   };
 }
 
@@ -671,7 +822,7 @@ function PriorityEditor(p: {
         ))}
         <button
           type="button"
-          className="ob-lnk f12 w6"
+          className="ob-lnk ik-lnk is-12"
           style={{ alignSelf: 'flex-start' }}
           onClick={() => setRows([...rows, ['', 'P2']])}
         >
