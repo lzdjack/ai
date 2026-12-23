@@ -235,6 +235,8 @@ class _SkillRow extends StatelessWidget {
         // 出卡的不按项目启用，发布了就能在建定时的时候点名 (skills-page.tsx useText)
         : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout)
         ? l.skUseCard(s.latest.versionNo)
+        : s.kind == SkillListItemKind.triage
+        ? l.skUseTriage(s.latest.versionNo)
         : using.isEmpty
         ? l.skUseNone
         : l.mSkUsing(using.join(' · '));
@@ -497,7 +499,10 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     }
   }
 
-  /// 出卡的 Skill：不按项目启用，发布了就能在建定时的时候点名
+  /// 出卡、搭界面、分诊的 Skill 不按项目启用，发布了就能选用 (skills-page.tsx `card`; the server refuses projects)
+  static bool _publishOnly(SkillDetailKind? k) =>
+      k == SkillDetailKind.card || k == SkillDetailKind.layout || k == SkillDetailKind.triage;
+
   Future<void> _publish(SkillDetail d) async {
     final l = L.of(context);
     if (_dirty(d) && await _save() == null) return;
@@ -642,7 +647,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                   ? CcDock(
                       child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
                     )
-                  : d?.kind == SkillDetailKind.card
+                  : _publishOnly(d?.kind)
                   ? Builder(
                       builder: (_) {
                         // a draft or unsaved text goes out as the next version; a copy not yet published

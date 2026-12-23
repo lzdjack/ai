@@ -3005,6 +3005,8 @@
   "sk.filter.coding": "编码 {n}",
   "sk.filter.verify": "验证 {n}",
   "sk.filter.card": "出卡 {n}",
+  "sk.filter.layout": "搭界面 {n}",
+  "sk.filter.triage": "分诊 {n}",
   "sk.group.mine": "我的",
   "sk.group.builtin": "平台内置",
   "sk.kind.coding": "编码",
