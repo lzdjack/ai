@@ -47,10 +47,8 @@ function run(): number {
   const c = l.container;
   if (inside && c) {
     const sid = win.containerSid(c.name);
-    win.openDesktop([sid.text]);
     for (const [letter, dir] of Object.entries(c.drives))
       win.defineDevice(`${letter}:`, `\\??\\${dir}`);
-    win.defineDevice('pipe', '\\Device\\NamedPipe\\LOCAL');
     return win.waitFor(
       win.startInJob(l, win.createJob(l.limits), {
         sid: sid.ptr,
@@ -63,7 +61,7 @@ function run(): number {
   grant(c);
   win.createContainer(c.name);
   const all = win.createJob();
-  win.openDesktop([win.userSid()]);
+  win.openDesktop();
   const second = win.startInOwnSession({
     argv: [process.execPath, fileURLToPath(import.meta.url), file, 'inside'],
     cwd: process.cwd(),

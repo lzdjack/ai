@@ -267,17 +267,23 @@ export function userSid(): string {
   }
 }
 
-/** A name for this logon session only: a drive letter, or `pipe`. */
+/**
+ * A drive letter for this logon session only. Never another name: Windows keeps only letters to the
+ * session, anything else (`pipe`) is changed for the whole computer.
+ */
 export function defineDevice(name: string, target: string): void {
+  if (!/^[A-Z]:$/.test(name)) throw new Error(`not a drive letter: ${name}`);
   check(api().DefineDosDevice(1, name, target), `cannot map ${name}`); // DDD_RAW_TARGET_PATH
 }
 
 /**
- * Lets `sids` use the window station and desktop this process has. The signed-in user's own (WinSta0)
- * already lets apps in and is left alone; a service's, a scheduled task's or an SSH session's does
- * not, and a program that loads user32 would not start there.
+ * Lets the user's other logon sessions and apps use the window station and desktop this process has.
+ * The signed-in user's own (WinSta0) already lets them in and is left alone; a service's, a scheduled
+ * task's or an SSH session's does not, and a program that loads user32 would not start there. Always
+ * the same two entries, written together: runs that start at once write the same, and a long-lived
+ * service's list does not grow with every run.
  */
-export function openDesktop(sids: string[]): void {
+export function openDesktop(): void {
   const a = api();
   const station = a.GetProcessWindowStation() as Ptr;
   const name = Buffer.alloc(512);
@@ -288,7 +294,10 @@ export function openDesktop(sids: string[]): void {
     const sd = Buffer.alloc(16 * 1024);
     check(a.GetUserObjectSecurity(h, info, sd, sd.length, [0]), 'desktop access');
     const had = describe(sd);
-    const more = sids.filter((s) => !had.includes(s)).map((s) => `(A;;GA;;;${s})`);
+    // AC: every AppContainer
+    const more = [userSid(), 'AC']
+      .filter((s) => !had.includes(`;;;${s})`))
+      .map((s) => `(A;;GA;;;${s})`);
     if (!more.length) continue;
     const next: Ptr[] = [null];
     check(a.StringToDescriptor(had + more.join(''), 1, next, null), 'desktop access');
