@@ -7029,7 +7029,7 @@
   "error.runner.computer_team_bot_only": "Only team fix executors can host AI colleague computers",
   "error.runner.computer_unavailable": "This machine has no usable isolation runtime and cannot host AI colleague computers",
   "notify.kind.ai_proactive.name": "AI proactive checks",
-  "notify.kind.ai_proactive.hint": "When a proactive check finds something new, cannot write its card, or pauses itself (off by default)",
+  "notify.kind.ai_proactive.hint": "When a proactive check finds something new, cannot write its card, or pauses itself. Turn proactive checks on in Feed first",
   "notify.proactive.paused": "Proactive checks paused",
   "notify.proactive.paused_body": "{count} proactive updates in a row went unread, so checks paused automatically; reopen them anytime in Feed",
   "notify.proactive.open": "Open to see what it found",
