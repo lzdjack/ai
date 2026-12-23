@@ -12456,7 +12456,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillLinkFile"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -29988,6 +29995,25 @@
           "saved_by": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "SkillLinkFile": {
+        "type": "object",
+        "required": [
+          "file_name",
+          "path",
+          "text"
+        ],
+        "properties": {
+          "file_name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
           }
         }
       },

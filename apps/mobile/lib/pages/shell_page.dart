@@ -166,7 +166,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                       : tab == CcTab.release
                       ? ReleasesPage(onTicket: openTicket, onUnbuilt: _soon)
                       : tab == CcTab.skills
-                      ? SkillsPage(onUnbuilt: _soon)
+                      ? const SkillsPage()
                       : tab == CcTab.plugin
                       // the interface ends above the tab bar, so nothing of it is covered
                       ? Padding(
