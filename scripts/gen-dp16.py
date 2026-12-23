@@ -71,7 +71,7 @@ def pc():
     def sep(t):
         return f'<div class="row g10" style="padding:4px 0"><span style="flex:1;height:1px;background:var(--hair)"></span><span class="f12 t3">{t}</span><span style="flex:1;height:1px;background:var(--hair)"></span></div>'
     s5 = f'''<div class="col g10">{sep("14:02 · 第 1 轮 · 审核通过")}
-  {sep("16:20 · 第 2 轮 · 按项目现在的流程重新开始，沿用第 1 轮的改动")}
+  {sep("16:20 · 第 2 轮 · 按项目现在的流程重新开始，沿用上一轮的改动")}
   <div class="card" style="padding:12px 14px"><div class="stg">{CK()}<span class="f13 w6" style="width:96px;flex:none">AI 修复</span><span class="f12 t2 grow">沿用第 1 轮的结果</span></div><div class="stg"><span class="ck" style="background:var(--btn-pri-bg)">{I("loader",11,2.6)}</span><span class="f13 w6" style="width:96px;flex:none">修后检查</span><span class="f12 t2 grow">重跑测试和构建</span></div></div>
   <span class="f12 t3" style="padding:0 4px;line-height:1.6">选「让 Bot 再改」时，第 1 轮改成「你打回了第 1 轮」，下面是你写的原因，和审核时打回一样。</span></div>'''
     dot = '<span class="ck" style="background:var(--fill)"></span>'
