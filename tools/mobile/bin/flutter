@@ -7,4 +7,6 @@ if [ ! -x "$SDK/bin/flutter" ]; then
   echo "找不到 Flutter SDK：$SDK（git clone --depth 1 --branch $(cat "$DIR/apps/mobile/.flutter-version") https://github.com/flutter/flutter.git $SDK）" >&2
   exit 1
 fi
+# Flutter 用 git 查自己的版本。推送钩子里 git 会带上 GIT_DIR，不清掉就查成了本仓库，SDK 版本变成 0.0.0-unknown
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 exec "$SDK/bin/flutter" "$@"
