@@ -577,6 +577,10 @@ describe('custom fields (06 §4.8)', () => {
     const both = report(b, [val(MODULE, 'm2')]);
     await collect(src);
     expect((await waiting(both))!.status).toBe('field_unmatched');
+    // nothing more from the platform: a pull between the next two steps would rightly give the report to
+    // the hidden project, the only one taking m2 at that moment
+    b.reports = [];
+    await collect(src);
     // the hidden project's rule takes m2 as well now, before the manager saves theirs
     await su.query(
       `update triggers set field_conditions = $2 where connector_id = $1 and project_id = $3`,
