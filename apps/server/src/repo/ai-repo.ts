@@ -1,5 +1,5 @@
-// What the AI steps cost today (docs/06 §2.4; 设置 → 全局 AI 「运行情况」), from the usage the model proxy
-// counted for each step (only AI steps report one).
+// AI 会话和用量的库读写：会话列表变了时写用户级变更（docs/06 §16.3）；AI 步骤用了多少（docs/06 §2.4，
+// 设置 → 全局 AI「运行情况」），按模型代理给每一步计的数算，只有 AI 步骤有。
 import type { UserChangeKind } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';

@@ -473,33 +473,38 @@ export function useAiSession(
   }, [calls, id, detail, failed, streaming, sent]);
 }
 
+/**
+ * 每次叫都读一遍，结果比已显示的那次发得晚才用。回合开始和结束可能挨着到，先发的后回来不会盖掉新的；某一次一直没有
+ * 回应，也不耽误后面的。不能只认最后一次：叫的人等完，自己那次或更新的结果要已经显示了。
+ */
+export function newestRead<T>(read: () => Promise<T>, show: (result: T) => void) {
+  let sent = 0;
+  let shown = 0;
+  return async () => {
+    const me = ++sent;
+    const result = await read();
+    if (me <= shown) return;
+    shown = me;
+    show(result);
+  };
+}
+
 /** 会话列表：主对话在最前；`reload` 在列表可能变了时叫 */
 export function useAiSessions(calls: AiCalls) {
   const [items, setItems] = useState<AiSessionSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const reload = useMemo(() => {
-    let reading: Promise<void> | null = null;
-    let again = false;
-    const read = async () => {
-      do {
-        again = false;
-        try {
-          // 一次读完：话题不多，列表要能搜
-          const all = await allSessions(calls);
-          setItems(all);
-          setFailed(false);
-        } catch {
-          setFailed(true);
-        }
-      } while (again);
-      reading = null;
-    };
-    // 正在读时又变了：读完再读一遍。回合开始和结束可能挨着到，各读各的话，先发的后回来会盖掉新的
-    return () => {
-      if (reading) again = true;
-      return (reading ??= read());
-    };
-  }, [calls]);
+  const reload = useMemo(
+    () =>
+      newestRead(
+        // 一次读完：话题不多，列表要能搜
+        () => allSessions(calls).catch(() => null),
+        (all) => {
+          if (all) setItems(all);
+          setFailed(!all);
+        },
+      ),
+    [calls],
+  );
   useEffect(() => void reload(), [reload]);
   return { items, failed, reload };
 }
