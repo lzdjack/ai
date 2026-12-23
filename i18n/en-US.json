@@ -2769,6 +2769,8 @@
   "sk.filter.coding": "Coding {n}",
   "sk.filter.verify": "Verification {n}",
   "sk.filter.card": "Cards {n}",
+  "sk.filter.layout": "Layouts {n}",
+  "sk.filter.triage": "Triage {n}",
   "sk.group.mine": "Mine",
   "sk.group.builtin": "Built-in",
   "sk.kind.coding": "Coding",
