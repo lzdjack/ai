@@ -73,7 +73,7 @@ beforeAll(async () => {
   await app.listen({ host: '127.0.0.1', port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   close = () => app.close();
-  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 30 });
+  sys = startSysLoop(db, { stepIntervalMs: 50, reapIntervalMs: 60_000, streamIntervalMs: 30 });
 
   await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
     const roleId = async (key: string) =>

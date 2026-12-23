@@ -570,6 +570,7 @@ describe('插件收到事件', () => {
       ),
     ).toMatchObject({ key: `ext:${PROBE}:scan`, name: '检查结果', locked: false });
     sys = startSysLoop(db, {
+      stepIntervalMs: 50,
       reapIntervalMs: 60_000,
       streamIntervalMs: 50,
       sources,

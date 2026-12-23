@@ -31,7 +31,7 @@ beforeAll(async () => {
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
-  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 30 });
+  sys = startSysLoop(db, { stepIntervalMs: 50, reapIntervalMs: 60_000, streamIntervalMs: 30 });
   close = () => app.close();
 });
 afterAll(async () => {
