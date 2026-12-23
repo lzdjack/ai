@@ -122,7 +122,14 @@ function linked(repoDir: string): string[] {
 export function cloneDepsForRound(prepared: PreparedDeps, roundDir: string): Mount {
   const host = path.join(roundDir, 'deps', prepared.key);
   fs.mkdirSync(path.dirname(host), { recursive: true });
-  fs.cpSync(prepared.dir, host, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+  // without pnpm's own list of who uses the store (store/v11/projects): links to directories long gone,
+  // and on Windows Node's cpSync ends the whole process on one it cannot read
+  const users = path.join(prepared.dir, 'store') + path.sep;
+  fs.cpSync(prepared.dir, host, {
+    recursive: true,
+    mode: fs.constants.COPYFILE_FICLONE,
+    filter: (from) => !(from.startsWith(users) && path.basename(from) === 'projects'),
+  });
   return depsMount(prepared.key, host);
 }
 
