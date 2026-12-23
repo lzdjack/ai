@@ -8,8 +8,8 @@ import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ADMIN_PAGE_HEADERS } from './admin-web.ts';
+import { PAGE, builtAssets, sendPage } from './static-pages.ts';
 
-const PAGE = 'index.html';
 export const DESKTOP_UPDATES_PREFIX = '/desktop/updates/';
 
 /**
@@ -32,16 +32,16 @@ export const sandboxSource = (sandboxUrl: string) =>
  */
 export function mobileHostRoutes(app: FastifyInstance, file: string, sandboxUrl: string): boolean {
   if (!fs.existsSync(file)) return false;
-  app.get('/app-host/mobile.html', async (_req, reply) =>
-    reply
-      .headers({
+  app.get('/app-host/mobile.html', (_req, reply) =>
+    sendPage(
+      reply.headers({
         'cache-control': 'no-cache',
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'origin',
         'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src ${sandboxSource(sandboxUrl)}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-      })
-      .type('text/html; charset=utf-8')
-      .send(await fs.promises.readFile(file)),
+      }),
+      file,
+    ),
   );
   return true;
 }
@@ -51,24 +51,10 @@ export function desktopWebRoutes(app: FastifyInstance, dir: string, sandboxUrl: 
   const page = path.join(dir, PAGE);
   if (!fs.existsSync(page)) return false;
   const PAGE_HEADERS = pageHeaders(sandboxUrl);
-  void app.register(fastifyStatic, {
-    root: dir,
-    prefix: '/',
-    // only the files there at start-up, so the page's own paths below are not shadowed
-    wildcard: false,
-    index: false,
-    globIgnore: [PAGE],
-    decorateReply: false,
-    maxAge: '365d',
-    immutable: true,
-    setHeaders: (reply) => void reply.header('x-content-type-options', 'nosniff'),
-  });
+  builtAssets(app, '/', dir);
   // the page's own paths: the workbench, an invitation link, a password reset link
-  const send = async (_req: unknown, reply: FastifyReply) =>
-    reply
-      .headers({ ...PAGE_HEADERS, 'cache-control': 'no-cache' })
-      .type('text/html; charset=utf-8')
-      .send(await fs.promises.readFile(page));
+  const send = (_req: unknown, reply: FastifyReply) =>
+    sendPage(reply.headers({ ...PAGE_HEADERS, 'cache-control': 'no-cache' }), page);
   app.get('/', send);
   app.get('/join/*', send);
   app.get('/reset/*', send);

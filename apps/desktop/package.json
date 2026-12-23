@@ -10,7 +10,7 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node ../../tools/web/precompress.mjs dist",
     "electron": "node build-electron.mjs && electron .",
     "package": "node package.mjs"
   },

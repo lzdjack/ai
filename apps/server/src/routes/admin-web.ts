@@ -5,10 +5,8 @@
 // confirmation button must not be clickjacked) and loads scripts only from its own origin.
 import fs from 'node:fs';
 import path from 'node:path';
-import fastifyStatic from '@fastify/static';
 import type { FastifyInstance } from 'fastify';
-
-const PAGE = 'index.html';
+import { PAGE, builtAssets, sendPage } from './static-pages.ts';
 
 /** The page's own headers; themes add a <style>, so inline styles are allowed, inline scripts not. */
 export const ADMIN_PAGE_HEADERS: Record<string, string> = {
@@ -31,24 +29,18 @@ export const ADMIN_PAGE_HEADERS: Record<string, string> = {
 
 /** Serves `dir` (apps/web's build) under /admin/; false when it has not been built. */
 export function adminWebRoutes(app: FastifyInstance, dir: string): boolean {
-  if (!fs.existsSync(path.join(dir, PAGE))) return false;
-  void app.register(fastifyStatic, {
-    root: dir,
-    prefix: '/admin/',
-    // only the files there at start-up, so the fallback below sees every other path
-    wildcard: false,
-    index: false,
-    globIgnore: [PAGE],
-    maxAge: '365d',
-    immutable: true,
-    setHeaders: (reply) => void reply.header('x-content-type-options', 'nosniff'),
-  });
+  const page = path.join(dir, PAGE);
+  if (!fs.existsSync(page)) return false;
+  builtAssets(app, '/admin/', dir);
   app.get('/admin', (_req, reply) => reply.redirect('/admin/', 301));
   // the page's own paths all load the page; a missing file or API path is a plain 404
   app.get('/admin/*', (req, reply) => {
     const rest = (req.params as { '*': string })['*'];
     if (rest.startsWith('api/') || path.extname(rest)) return reply.callNotFound();
-    return reply.headers(ADMIN_PAGE_HEADERS).sendFile(PAGE, { maxAge: 0, immutable: false });
+    return sendPage(
+      reply.headers({ ...ADMIN_PAGE_HEADERS, 'cache-control': 'public, max-age=0' }),
+      page,
+    );
   });
   return true;
 }
