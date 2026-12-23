@@ -1,6 +1,6 @@
 // 账号与空间 (定稿图 `移动端-剪贴板识别邀请` screen 3, 07 M3g): who is signed in, the workspaces to switch
-// between, 输入邀请口令 (a short code or link typed or pasted: its card opens, pages/invite_sheet.dart) and
-// 退出登录. PC: packages/workbench-ui/src/invite.tsx AccountMenu.
+// between, 输入邀请口令 (a short code or link typed or pasted: its card opens, pages/invite_sheet.dart),
+// 界面语言 (定稿图 `移动端-界面语言`) and 退出登录. PC: packages/workbench-ui/src/invite.tsx AccountMenu.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -120,6 +120,14 @@ class AccountPage extends ConsumerWidget {
                       label: l.invMenuType,
                       onTap: () => _type(context, ref),
                     ),
+                    CcIconRow(
+                      icon: CupertinoIcons.globe,
+                      color: c.blue,
+                      label: l.mAccLang,
+                      value: _languageName(l, UpdatePreferencesRequestLocale.fromJson(me.locale)),
+                      onTap: () =>
+                          showCupertinoModalPopup<void>(context: context, builder: (_) => const _LanguageSheet()),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -148,6 +156,97 @@ class AccountPage extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+String _languageName(L l, UpdatePreferencesRequestLocale v) => switch (v) {
+  UpdatePreferencesRequestLocale.zhCn => l.acLangZhCN,
+  UpdatePreferencesRequestLocale.enUs => l.acLangEnUS,
+  _ => l.acLangSystem,
+};
+
+/// 界面语言: a tap changes it and closes the sheet; when the server does not take it, why, and the sheet stays.
+class _LanguageSheet extends ConsumerStatefulWidget {
+  const _LanguageSheet();
+
+  @override
+  ConsumerState<_LanguageSheet> createState() => _LanguageSheetState();
+}
+
+class _LanguageSheetState extends ConsumerState<_LanguageSheet> {
+  var _busy = false;
+  String? _error;
+
+  Future<void> _pick(UpdatePreferencesRequestLocale v) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(authProvider.notifier).setLanguage(v);
+      if (mounted) Navigator.of(context).pop();
+    } on ApiFailure catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.offline ? L.of(context).mLoginServerDown : e.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final now = UpdatePreferencesRequestLocale.fromJson(
+      ref.watch(authProvider.select((a) => a.me?.locale)) ?? 'system',
+    );
+    return CcSheet(
+      children: [
+        Text(
+          l.mAccLang,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
+        ),
+        const SizedBox(height: 3),
+        Text(l.mAccLangNote, style: TextStyle(fontSize: 13, color: c.text3)),
+        const SizedBox(height: 10),
+        for (final v in UpdatePreferencesRequestLocale.$valuesDefined)
+          Semantics(
+            button: true,
+            selected: v == now,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _pick(v),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 52),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: c.hair)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _languageName(l, v),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: v == now ? FontWeight.w600 : FontWeight.w400,
+                          color: c.text,
+                        ),
+                      ),
+                    ),
+                    if (v == now) Icon(CupertinoIcons.checkmark_alt, size: 20, color: c.inkBlue),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(_error!, style: TextStyle(fontSize: 13, color: c.inkRed, height: 1.5)),
+        ],
+      ],
     );
   }
 }

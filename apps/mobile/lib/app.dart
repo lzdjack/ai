@@ -1,5 +1,5 @@
-// The app root: language and light / dark follow the system (06 §9.1, 01 §5); the sign-in page until a
-// session exists.
+// The app root: signed in, the account's language (06 §9.1); before that, and for 跟随系统, the phone's. Light /
+// dark follow the system (01 §5). The sign-in page until a session exists.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +37,11 @@ class CcApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
       ],
       supportedLocales: L.supportedLocales,
+      locale: switch (auth.me?.locale) {
+        'zh-CN' => const Locale('zh'),
+        'en-US' => const Locale('en'),
+        _ => null,
+      },
       builder: (context, child) {
         final locale = Localizations.localeOf(context);
         ref.read(authProvider.notifier).locale = locale.languageCode == 'zh' ? 'zh-CN' : 'en-US';

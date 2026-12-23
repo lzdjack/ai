@@ -349,6 +349,12 @@ class AuthNotifier extends Notifier<Auth> {
     await _loadMe();
   }
 
+  /// 界面语言, saved on the account: the phone and the computer both change.
+  Future<void> setLanguage(UpdatePreferencesRequestLocale language) async {
+    final me = await _call(() => api.me.patchMePreferences(body: UpdatePreferencesRequest(locale: language)));
+    state = Auth(state.status, me: me, workspaceId: state.workspaceId);
+  }
+
   /// 退出登录: the session ends on the server too, so its phone gets no more pushes.
   Future<void> logout() async {
     final r = _refresh;

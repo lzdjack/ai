@@ -71,6 +71,7 @@ GENERATORS = [
     ("gen-phase2.py",),
     ("gen-flow.py",),
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
+    ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
     ("gen-missing-gaps.py",),       # 依赖 onboard-pc-4 / onboard-pc-prod / pc-code / pc-evidence
 ]
 
@@ -315,6 +316,7 @@ RENDERS = [
     ("v5/m-code-ask.html", "", "pages/移动端-代码改动-选中几行问AI", 1440, 1000),
     ("v5/m-code-ask2.html", "", "pages/移动端-代码改动-问AI的其他状态", 1440, 1000),
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
+    ("v5/m-language.html", "", "pages/移动端-界面语言", 1880, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-approval.html", "", "pages/移动端-发布-负责人审批", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),

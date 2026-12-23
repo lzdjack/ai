@@ -32,7 +32,9 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = L.of(context);
     final c = context.cc;
-    final me = ref.watch(authProvider).me!;
+    final me = ref.watch(authProvider).me;
+    // signing out: this page is still under the one that did it
+    if (me == null) return const CcPushedPage(child: SizedBox.shrink());
     final installed = ref.watch(marketProvider).value?.where(isInstalled).length;
     final sources = ref.watch(intakeSourcesProvider).value ?? const <CollectStatus>[];
     final connectors = ref.watch(connectorsProvider).value;
