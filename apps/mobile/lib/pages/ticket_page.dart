@@ -151,7 +151,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final opening = flow.indexWhere((x) => x is FlowUser && x.opening);
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
-    final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm);
+    final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm, reopen: d.reopen);
     final releasing = release != null && release.has;
     return DefaultTabSwitch(
       onTab: (v) => setState(() => _tab = v),

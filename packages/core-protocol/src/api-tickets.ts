@@ -182,6 +182,40 @@ export const ReviewLocation = Type.Object({
 });
 export type ReviewLocation = Static<typeof ReviewLocation>;
 
+/**
+ * 「重新开一轮」 of an approved ticket whose delivery has not started (06 §5.1a): the new round binds the
+ * project's workflow of now. null when there is nothing to open again, or the caller is not its fixer.
+ */
+export const TicketReopen = Type.Object({
+  /** the project's workflow was published again since this round started */
+  outdated: Type.Boolean(),
+  /** 「让 Bot 再改一次」: where it may start, by the project's workflow of now */
+  restart: RestartChoices,
+  /** 「沿用这次改动」: the step it starts from; null when it cannot be kept, or outdated is false */
+  keep: Nullable(Type.Object({ from: Type.String(), title: Type.String() })),
+  /** why the change cannot be kept although the workflow changed */
+  keep_blocked: Nullable(
+    Type.Object({
+      reason: Type.Enum(['new_ai_step', 'human_delivery', 'fresh_run', 'no_check']),
+      /** new_ai_step: the titles of the steps without a result */
+      steps: Type.Array(Type.String()),
+    }),
+  ),
+});
+export type TicketReopen = Static<typeof TicketReopen>;
+
+/** POST …/tickets/:id/reopen */
+export const ReopenRoundRequest = Type.Object({
+  round_no: Type.Integer({ minimum: 1 }),
+  /** keep: the same change through the new workflow; redo: the bot works on it again */
+  mode: Type.Union([Type.Literal('keep'), Type.Literal('redo')]),
+  /** redo: required, handed to the bot as is */
+  comment: Type.Optional(Type.String({ maxLength: 5000 })),
+  reject_category: Type.Optional(Type.Enum(REJECT_CATEGORIES)),
+  restart_from: Type.Optional(RestartFrom),
+});
+export type ReopenRoundRequest = Static<typeof ReopenRoundRequest>;
+
 export const ReviewRequest = Type.Object({
   decision: Type.Union([Type.Literal('approve'), Type.Literal('reject')]),
   round_no: Type.Integer({ minimum: 1 }),
@@ -655,6 +689,8 @@ export const TicketDetail = Type.Object({
   assignees: Type.Array(Type.Object({ user_id: Type.String(), display_name: Type.String() })),
   /** where sending back the round under review may start again; null when nothing is in review */
   restart: Nullable(RestartChoices),
+  /** an approved ticket not being delivered yet may get a new round */
+  reopen: Nullable(TicketReopen),
   /** an approved ticket: what 「修复完成」 shows before the click (05 step 14); null otherwise */
   completion: Nullable(
     Type.Object({

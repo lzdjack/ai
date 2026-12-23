@@ -69,6 +69,7 @@ import type {
   RepoRow,
   MySessions,
   ResetPasswordRequest,
+  ReopenRoundRequest,
   ReviewRequest,
   RoundRecord,
   SelfDeliveryRequest,
@@ -935,6 +936,9 @@ export function ticketCalls(ws: string) {
     stopRound: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/stop`),
     /** 「重新开始」 after a stop: the next round starts */
     restartRound: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/restart`),
+    /** 「重新开一轮」 of an approved ticket whose delivery has not started */
+    reopenRound: (id: string, body: ReopenRoundRequest) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/reopen`, body),
     selfDeliver: (id: string, body: SelfDeliveryRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
     fixers: (projectId: string) =>

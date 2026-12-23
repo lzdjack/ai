@@ -33,6 +33,7 @@ import {
   type ProjectFixerList,
   type ReproEnv,
   type RestartChoices,
+  type ReopenRoundRequest,
   type ReviewRequest,
   type TaskDelivery,
   type TicketAttachment,
@@ -109,12 +110,8 @@ import { connectorOf } from './plugins.ts';
 import { filesText, ticketFiles } from './ticket-material.ts';
 import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import {
-  compileRound,
-  restartChoices,
-  roundConditions,
-  type InheritedRun,
-} from './workflow-compile.ts';
+import { compileRound, restartChoices, roundConditions } from './workflow-compile.ts';
+import { finishedRuns, reopenFacts } from './round-reopen.ts';
 import {
   queueSecondReview,
   secondReviewView,
@@ -438,25 +435,6 @@ async function ratchetTests(
     }
   }
   return out.slice(-RATCHET_MAX);
-}
-
-/** The latest finished run of each step of a flow: what a later round may keep (skipped_inherited). */
-async function finishedRuns(tx: Tx, flowId: string | null) {
-  if (!flowId) return {};
-  const runs = await tx
-    .select()
-    .from(nodeRuns)
-    .where(eq(nodeRuns.flowInstanceId, flowId))
-    .orderBy(asc(nodeRuns.attemptNo));
-  const out: Record<string, InheritedRun> = {};
-  const last = new Map(runs.map((r) => [r.nodeKey, r]));
-  for (const [key, r] of last)
-    if (r.status === 'done' || r.status === 'skipped_inherited')
-      out[key] = {
-        id: r.id,
-        output: (r.structuredOutput as Record<string, unknown> | null) ?? null,
-      };
-  return out;
 }
 
 /** 在项目里能当修复人（审核这张单的人）：看得到项目，有 core:tickets:review（拒绝规则已扣掉） */
@@ -1729,6 +1707,9 @@ export function ticketDetail(
         attachments: t.attachments,
         created_by_name: creator?.name ?? null,
         restart,
+        reopen: assignees.some((a) => a.user_id === userId)
+          ? await reopenFacts(tx, t, latest)
+          : null,
         priority: t.priority,
         kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
         labels: [...(t.labels ?? [])],
@@ -1800,7 +1781,8 @@ export function ticketDetail(
                   reject_category: rv.rejectCategory,
                   location: (rv.location as ReviewRequest['location'] | null) ?? null,
                   attachments: (rv.attachments as TicketAttachment[] | null) ?? [],
-                  at: rv.createdAt.toISOString(),
+                  // an approval turned into a send-back (reopenRound) is told at that moment
+                  at: rv.updatedAt.toISOString(),
                 }
               : null,
           };
@@ -2001,6 +1983,77 @@ export async function reviewIn(
   });
 }
 
+/**
+ * 「重新开一轮」 (06 §5.1a): an approved ticket whose delivery has not started gets a new round, which
+ * binds the project's workflow of now. keep: the Bot does not work again, the checks replay what the
+ * round delivered, and it is reviewed anew. redo: the approval becomes a send-back with the reason,
+ * as if it had been sent back in review. The ticket lock is the one starting a delivery takes.
+ */
+export async function reopenRound(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: ReopenRoundRequest,
+): Promise<TicketDetail> {
+  await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
+    if (!mine) throw new ApiFailure(403, 'ticket.reopen_not_assignee');
+    const [round] = await tx
+      .select()
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, t.currentRound)));
+    const facts = await reopenFacts(tx, t, round);
+    if (!facts || round!.roundNo !== req.round_no)
+      throw new ApiFailure(409, 'ticket.reopen_not_here');
+    if (req.mode === 'keep') {
+      if (!facts.keep) throw new ApiFailure(409, 'ticket.reopen_keep_blocked');
+      await restartRound(tx, ctx, t, {
+        cause: 'manual_restart',
+        roundId: round!.id,
+        restartFrom: facts.keep.from,
+      });
+      return;
+    }
+    const comment = req.comment?.trim() ?? '';
+    if (!comment) throw new ApiFailure(400, 'review.comment_required');
+    const restartFrom = pickRestart(facts.restart, req.restart_from);
+    const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, round!.id));
+    if (!rv) throw new ApiFailure(409, 'ticket.reopen_not_here');
+    await updateRow(
+      tx,
+      ctx,
+      reviews,
+      rv.id,
+      {
+        result: 'rejected',
+        reviewerId: userId,
+        comment,
+        rejectCategory: req.reject_category ?? null,
+        textSnapshot: comment,
+      } as never,
+      { revertMode: 'non_revertible' },
+    );
+    await restartRound(tx, ctx, t, {
+      cause: 'code_rejected',
+      comment,
+      roundId: round!.id,
+      restartFrom,
+      category: req.reject_category ?? null,
+    });
+  });
+  return ticketDetail(db, userId, ws, id);
+}
+
 /** What every event about a ticket says of it. */
 export const eventSubject = (t: typeof tickets.$inferSelect) => ({
   project_id: t.projectId,
@@ -2092,15 +2145,17 @@ const hasDelivery = (g: WorkflowGraph) => {
 
 /**
  * 打回重修 (06 §3.1): the next round starts at once on the branch the sent-back round delivered, with
- * the comment handed to the bot — after a code review, an MR review or a retest. Publishes the ticket.
+ * the comment handed to the bot — after a code review, an MR review or a retest. manual_restart: nobody
+ * sent it back, the change goes through the project's new workflow (reopenRound). Publishes the ticket.
  */
 export async function restartRound(
   tx: Tx,
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
   o: {
-    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'main_conflict';
-    comment: string;
+    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'main_conflict' | 'manual_restart';
+    /** left out with manual_restart only: there is nothing to tell the bot */
+    comment?: string;
     roundId: string;
     /** main_conflict: what the next round merges in first (06 §6.5) */
     merge?: Material['merge'];
@@ -2113,20 +2168,22 @@ export async function restartRound(
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
   // the round a person sent back is a negative sample of the eval set (06 §8 item 6); a conflict
   // with main is nobody's verdict on the fix
-  if (!ctx.moduleId && o.cause !== 'main_conflict')
+  const sentBack = o.cause !== 'manual_restart';
+  if (!ctx.moduleId && o.cause !== 'manual_restart' && o.cause !== 'main_conflict')
     await freezeEvalCase(tx, ctx, o.roundId, {
       label: 'rejected',
       cause: o.cause,
-      comment: o.comment,
+      comment: o.comment ?? '',
       category: o.category ?? null,
       location: o.location ?? null,
     });
-  await emitEvent(tx, ctx, 'ticket.reworked', {
-    ...eventSubject(t),
-    round_no: round?.roundNo ?? t.currentRound,
-    repos: reposOf((round?.deliveryPayload as DeliveryCard | null) ?? null),
-    reason_code: o.cause,
-  });
+  if (sentBack)
+    await emitEvent(tx, ctx, 'ticket.reworked', {
+      ...eventSubject(t),
+      round_no: round?.roundNo ?? t.currentRound,
+      repos: reposOf((round?.deliveryPayload as DeliveryCard | null) ?? null),
+      reason_code: o.cause,
+    });
   const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
   const repoSpecs = await projectRepoSpecs(tx, t.projectId);
   if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
@@ -2155,13 +2212,17 @@ export async function restartRound(
     cause: o.cause,
     branch,
     ...(round?.deliveryMode === 'no_code_fix' && !branch ? { fresh: true } : {}),
-    review: {
-      round_no: round?.roundNo ?? t.currentRound,
-      comment: o.comment,
-      category: o.category ?? (o.cause === 'code_rejected' ? null : o.cause),
-      location: o.location ?? null,
-      ...(pictures.length ? { pictures } : {}),
-    },
+    ...(sentBack
+      ? {
+          review: {
+            round_no: round?.roundNo ?? t.currentRound,
+            comment: o.comment ?? '',
+            category: o.category ?? (o.cause === 'code_rejected' ? null : o.cause),
+            location: o.location ?? null,
+            ...(pictures.length ? { pictures } : {}),
+          },
+        }
+      : {}),
     ...(o.restartFrom && round ? { restart: { from: o.restartFrom, round } } : {}),
     ...(o.merge ? { merge: o.merge } : {}),
   });

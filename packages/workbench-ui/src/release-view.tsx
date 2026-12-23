@@ -32,6 +32,7 @@ import { useState, type ReactNode } from 'react';
 import { BundleGraph } from './bundle-view.tsx';
 import { fieldsOf } from './onboarding-drawers.tsx';
 import type { ReleaseVM, ResolutionFile, StepTone, TagTone } from './release-map.ts';
+import { ReopenCard } from './round-reopen.tsx';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 const Tag = (p: { tone: TagTone; children: ReactNode }) => (
@@ -114,6 +115,8 @@ export interface ReleaseActions {
   onOpenTicket?: () => void;
   /** closes the approved ticket from the single-trunk delivery rail */
   onComplete?: (confirmed: boolean) => Promise<void>;
+  /** 重新开一轮, while this round's delivery has not started */
+  reopen?: { outdated: boolean; onOpen: () => void };
   /** 去设置 · 执行器 ›: opens Settings → Executors when waiting for a release executor */
   onOpenExecutors?: () => void;
 }
@@ -838,6 +841,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             {tr.hint}
           </div>
         </Card>
+        {a.reopen ? <ReopenCard {...a.reopen} /> : null}
         <Card style={{ padding: '12px 14px' }}>
           <div className="wb-mini">{t(r.log.length ? 'rel.log.title' : 'rel.log.title_empty')}</div>
           {r.log.length ? (
@@ -962,6 +966,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
           </>
         ) : null}
       </Card>
+      {a.reopen ? <ReopenCard {...a.reopen} /> : null}
       <Card style={{ padding: '12px 14px' }}>
         <div className="wb-mini">{t(r.log.length ? 'rel.log.title' : 'rel.log.title_empty')}</div>
         {r.log.length ? (

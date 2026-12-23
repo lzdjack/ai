@@ -15,6 +15,7 @@ import {
   CompleteTicketRequest,
   ProjectFixerList,
   EnvironmentList,
+  ReopenRoundRequest,
   ReviewRequest,
   UploadAttachmentQuery,
   TICKET_FILE_TYPES,
@@ -461,6 +462,15 @@ export function sourceRoutes(
         s,
         req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
       );
+    },
+  );
+  // 重新开一轮: approved, delivery not started (06 §5.1a)
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/reopen',
+    { schema: { params: Item, body: ReopenRoundRequest, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.reopenRound(db, user(req), ws, id, req.body as ReopenRoundRequest);
     },
   );
   // a person's files: the body is the file, read as it comes onto the disk, never whole in memory

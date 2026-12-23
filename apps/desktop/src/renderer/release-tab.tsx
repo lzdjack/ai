@@ -50,6 +50,8 @@ export function useReleaseTab(o: {
   connectors?: { id: string; name: string }[];
   /** closes the approved ticket from the single-trunk delivery rail */
   onComplete?: ((confirmed: boolean) => Promise<void>) | null;
+  /** 重新开一轮: opens its dialog */
+  onReopen?: (() => void) | null;
   /** 去设置 · 执行器 ›: opens Settings → Executors */
   onOpenExecutors?: (() => void) | null;
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
@@ -164,6 +166,9 @@ export function useReleaseTab(o: {
     ...(o.onOpenTicket ? { onOpenTicket: o.onOpenTicket } : {}),
     ...(o.onOpenChange ? { onOpenChange: o.onOpenChange } : {}),
     ...(o.onComplete ? { onComplete: o.onComplete } : {}),
+    ...(o.onReopen && o.detail?.reopen
+      ? { reopen: { outdated: o.detail.reopen.outdated, onOpen: o.onReopen } }
+      : {}),
     ...(o.onOpenExecutors ? { onOpenExecutors: o.onOpenExecutors } : {}),
     onAccount: (which) => {
       const c =

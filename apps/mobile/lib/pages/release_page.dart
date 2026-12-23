@@ -20,6 +20,7 @@ import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart' show StepDot, Nothing;
+import 'round_reopen.dart';
 import 'review_dock.dart' show TintButton, showFailure, showTicketMenu;
 import 'shell_page.dart' show shellTabProvider;
 
@@ -278,7 +279,7 @@ class ReleasePage extends ConsumerWidget {
     final t = ref.watch(ticketProvider(ticketId)).value;
     final failed = ref.watch(deliveryProvider(ticketId)).hasError || ref.watch(ticketProvider(ticketId)).hasError;
     final vm = watchReleaseVM(ref, ticketId, l, stage);
-    final dock = vm == null ? null : ReleaseDock(id: ticketId, vm: vm);
+    final dock = vm == null ? null : ReleaseDock(id: ticketId, vm: vm, reopen: t?.reopen);
     final running = vm != null && vm.pill.tone == TagTone.teal;
     final meta = vm == null
         ? ''
@@ -521,11 +522,19 @@ class ReleaseBody extends ConsumerWidget {
     final ap = vm.approval;
     final trunk = vm.trunk;
     final wb = vm.waitBanner;
+    final outdated = ref.watch(ticketProvider(id).select((t) => t.value?.reopen?.outdated ?? false));
+    final notice = [
+      if (outdated) ...[
+        CcNotice(icon: CupertinoIcons.exclamationmark_triangle, blue: true, title: l.wbReopenOutdated, sub: l.wbReopenHint),
+        const SizedBox(height: 12),
+      ],
+    ];
 
     if (trunk != null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ...notice,
           if (wb != null) ...[
             CcNotice(
               icon: CupertinoIcons.clock_fill,
@@ -681,6 +690,7 @@ class ReleaseBody extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ...notice,
         if (wb != null) ...[
           CcNotice(
             icon: CupertinoIcons.clock_fill,
@@ -1335,12 +1345,16 @@ class _PersonCard extends StatelessWidget {
 /// What the caller may do with this release, at the bottom: 复测, an approval step, the MR's review, a retry, 发布到测试, 合回主分支
 /// or 发布到正式环境 — one of them, in that order, as the computer's rail and side card offer them.
 class ReleaseDock extends ConsumerStatefulWidget {
-  const ReleaseDock({super.key, required this.id, required this.vm});
+  const ReleaseDock({super.key, required this.id, required this.vm, this.reopen});
   final String id;
   final ReleaseVM vm;
 
+  /// 重新开一轮, beside the button that starts the delivery
+  final TicketReopen? reopen;
+
   /// false: nothing to do here (the ticket's tab keeps 本单 AI at the bottom)
   bool get has =>
+      reopen != null ||
       vm.retest != null ||
       (vm.approval?.canAct ?? false) ||
       (vm.side is SideReview && (vm.side as SideReview).canAct && vm.reviewHead != null) ||
@@ -1478,27 +1492,36 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
       under = retry?.note;
     } else if (side is SideTester && side.start != null) {
       final s = side.start!;
-      body = CcPrimaryButton(
-        icon: CupertinoIcons.rocket,
-        label: s.label,
-        busy: _busy,
-        onPressed: s.enabled ? () => _run(() => _n.startTest(vm.round)) : null,
+      body = _beside(
+        l,
+        CcPrimaryButton(
+          icon: CupertinoIcons.rocket,
+          label: s.label,
+          busy: _busy,
+          onPressed: s.enabled ? () => _run(() => _n.startTest(vm.round)) : null,
+        ),
       );
       under = s.who;
     } else if (vm.trunk?.start case final s?) {
-      body = CcPrimaryButton(
-        icon: CupertinoIcons.arrow_merge,
-        label: s.label,
-        busy: _busy,
-        onPressed: () => _run(() => _n.startTest(vm.round)),
+      body = _beside(
+        l,
+        CcPrimaryButton(
+          icon: CupertinoIcons.arrow_merge,
+          label: s.label,
+          busy: _busy,
+          onPressed: () => _run(() => _n.startTest(vm.round)),
+        ),
       );
       under = s.note;
     } else if (vm.mainRequest case final m?) {
-      body = CcPrimaryButton(
-        icon: CupertinoIcons.arrow_merge,
-        label: m.label,
-        busy: _busy,
-        onPressed: () => _run(_n.requestMain),
+      body = _beside(
+        l,
+        CcPrimaryButton(
+          icon: CupertinoIcons.arrow_merge,
+          label: m.label,
+          busy: _busy,
+          onPressed: () => _run(_n.requestMain),
+        ),
       );
       under = m.note;
     } else if (vm.prod.enabled) {
@@ -1521,6 +1544,8 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           ),
         ],
       );
+    } else if (widget.reopen != null) {
+      body = _reopen(l)!;
     } else {
       return const SizedBox.shrink();
     }
@@ -1546,6 +1571,36 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget? _reopen(L l) {
+    final r = widget.reopen;
+    if (r == null) return null;
+    return CcPrimaryButton(
+      secondary: true,
+      icon: CupertinoIcons.arrow_2_circlepath,
+      label: l.wbReopenBtn,
+      onPressed: _busy
+          ? null
+          : () async {
+              if (await showReopenSheet(context, widget.id, widget.vm.round, r)) {
+                ref.invalidate(deliveryProvider(widget.id));
+              }
+            },
+    );
+  }
+
+  /// the main button, with 重新开一轮 at its left while the delivery has not started
+  Widget _beside(L l, Widget main) {
+    final reopen = _reopen(l);
+    if (reopen == null) return main;
+    return Row(
+      children: [
+        Expanded(flex: 5, child: reopen),
+        const SizedBox(width: 10),
+        Expanded(flex: 6, child: main),
+      ],
     );
   }
 

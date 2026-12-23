@@ -15,6 +15,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import { Dialog } from './review-dialogs.tsx';
+import { ReopenCard } from './round-reopen.tsx';
 import { shortTime } from './ticket-map.ts';
 import type { TicketDetailVM } from './types.ts';
 
@@ -35,6 +36,7 @@ export function TicketRail({
   onTakeover,
   onStop,
   onRestart,
+  onReopen,
   cards,
 }: {
   rail: TicketDetailVM['rail'];
@@ -51,6 +53,8 @@ export function TicketRail({
   /** 停止本轮 (asks once more on the same button), 重新开始 after it (06 §3.1) */
   onStop?: (() => Promise<void>) | undefined;
   onRestart?: (() => Promise<void>) | undefined;
+  /** 重新开一轮 (opens the dialog) */
+  onReopen?: (() => void) | undefined;
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
@@ -295,6 +299,9 @@ export function TicketRail({
               onStop={onStop}
               onRestart={onRestart}
             />
+          ) : null}
+          {rail.reopen && onReopen ? (
+            <ReopenCard outdated={rail.reopen.outdated} onOpen={onReopen} />
           ) : null}
           {rail.recallTip ? (
             <Card style={{ padding: '12px 14px' }}>

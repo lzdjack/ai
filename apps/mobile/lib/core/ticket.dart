@@ -131,6 +131,28 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     ),
   );
 
+  /// 「重新开一轮」 of the approved [round], whose delivery has not started (06 §5.1a). With a [comment] the round is
+  /// sent back and the Bot works again from [restartFrom]; without, the same change goes through the new workflow.
+  Future<void> reopen(int round, {String? comment, String? restartFrom}) async {
+    try {
+      await _took(
+        (api) => api.tickets.postWorkspacesTicketsByIdReopen(
+          ws: _ws,
+          id: id,
+          body: ReopenRoundRequest(
+            roundNo: round,
+            mode: comment == null ? ReopenRoundRequestMode.keep : ReopenRoundRequestMode.redo,
+            comment: comment,
+            restartFrom: restartFrom,
+          ),
+        ),
+      );
+    } on ApiFailure catch (f) {
+      if (!f.offline) unawaited(reload());
+      rethrow;
+    }
+  }
+
   /// Confirms the current round's acceptance check (01 §10.15, 06 §16.12), then refreshes the ticket detail.
   Future<void> confirmAcceptance(String checkId, int version) async {
     final api = ref.read(apiProvider);
@@ -334,7 +356,9 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
   String at(String iso) => shortTime(iso, l, now);
   for (final (i, r) in d.rounds.indexed) {
     final prev = i > 0 ? d.rounds[i - 1] : null;
-    out.add(FlowDivider(l.wbFlowRound(at(r.startedAt), r.cause, r.roundNo)));
+    // 「重新开一轮」 with the same change: the round before stays approved
+    final kept = r.cause == 'manual_restart' && prev?.review?.result == Result.approved;
+    out.add(FlowDivider(l.wbFlowRound(at(r.startedAt), kept ? 'reopened_keep' : r.cause, r.roundNo)));
     // a ticket made by hand opens with what its maker wrote: nothing else shows it before the delivery
     if (i == 0 && d.source == null) {
       final env = r.reproEnv.name;

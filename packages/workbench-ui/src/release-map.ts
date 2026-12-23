@@ -373,6 +373,11 @@ export function releaseVM(
   const testEnv = d.environments.find((e) => e.tier === 'test_gate');
   const prodEnv = d.environments.find((e) => e.tier === 'production');
   const cfg = d.config;
+  // a project without a release configuration: say so where the name would stand, never leave a gap
+  const testBranch = cfg?.test_branch || t('rel.branch.test_unset');
+  const mainBranch = cfg?.main_branch || t('rel.branch.main_unset');
+  const unset = t('rel.env.tag.not_set');
+  const stageBranch = (st: string) => (st === 'test' ? testBranch : mainBranch);
   const people = d.people;
   const account = (connectorId: string | null | undefined) => {
     const a = o.accounts.find((x) => x.connector_id === connectorId);
@@ -553,9 +558,11 @@ export function releaseVM(
               })
             : ns.some((n) => n.key.includes('_mr_trial') && n.status === 'running')
               ? t('rel.sub.trial', {
-                  branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+                  branch: stageBranch(stage),
                 })
-              : t('rel.sub.mr_by', { who: policyText(reviewers, people, t) });
+              : reviewers
+                ? t('rel.sub.mr_by', { who: policyText(reviewers, people, t) })
+                : 'MR';
     else if (i === 1) {
       const b = stepOf('build');
       sub =
@@ -704,12 +711,14 @@ export function releaseVM(
   // —— environment cards ——
   const liveOf = (e: typeof env) => e?.live_version ?? t('rel.env.none');
   const card = (e: typeof env, primary: boolean): ReleaseVM['envs'][number] => {
-    const nm = e?.name ?? t(e === prodEnv ? 'rel.env.prod' : 'rel.env.test');
-    const tk = e === testEnv ? testTask : prodTask;
-    if (e === prodEnv && rolled) return rolledCard(nm);
+    // by the stage it stands for: with neither environment set, both are undefined
+    const isProd = (stage === 'production') === primary;
+    const nm = e?.name ?? t(isProd ? 'rel.env.prod' : 'rel.env.test');
+    const tk = isProd ? prodTask : testTask;
+    if (isProd && rolled) return rolledCard(nm);
     if (!primary) {
       // the other environment: what has to happen before it moves
-      if (e === prodEnv && prodTask?.status === 'effective')
+      if (isProd && prodTask?.status === 'effective')
         return {
           name: nm,
           on: true,
@@ -717,7 +726,7 @@ export function releaseVM(
           from: prodTask.version ?? liveOf(e),
           note: shortTime(prodTask.created_at, t),
         };
-      if (e === prodEnv)
+      if (isProd)
         return {
           name: nm,
           on: false,
@@ -755,6 +764,14 @@ export function releaseVM(
         },
         note: t('rel.env.after_approval'),
       };
+    if (!e && !tk && !cancelled)
+      return {
+        name: nm,
+        on: true,
+        tag: { tone: 'orange', text: t('rel.env.tag.not_set') },
+        from: liveOf(e),
+        note: t(isProd ? 'rel.env.not_set_prod' : 'rel.env.not_set'),
+      };
     if (!d.flow || !tk)
       return {
         name: nm,
@@ -773,8 +790,7 @@ export function releaseVM(
         },
         from: liveOf(e),
         to: { text: t('rel.env.after_build'), mono: false },
-        note:
-          stage === 'production' ? t('rel.env.on_main', { branch: cfg?.main_branch ?? '' }) : '',
+        note: stage === 'production' ? t('rel.env.on_main', { branch: mainBranch }) : '',
       };
     if (failedStep)
       return {
@@ -818,7 +834,7 @@ export function releaseVM(
         tag: { tone: 'orange', text: t('rel.env.tag.wait_release') },
         from: liveOf(e),
         to: { text: t('rel.env.after_build'), mono: false },
-        note: t('rel.env.on_main', { branch: cfg?.main_branch ?? '' }),
+        note: t('rel.env.on_main', { branch: mainBranch }),
       };
     const verifying = steps[3]!.tone === 'run';
     const merging = steps[0]!.tone !== 'ok';
@@ -854,8 +870,6 @@ export function releaseVM(
     : null;
   const failedRunStep =
     failed && failedTask ? failedTask.steps.find((s) => s.status === 'failed') : null;
-  const testBranch = cfg?.test_branch ?? '';
-  const mainBranch = cfg?.main_branch ?? '';
   const sides = (files: string[]) => files.join(' · ');
   if (mainConflict) {
     pkg = {
@@ -964,7 +978,7 @@ export function releaseVM(
       kind: 'rows',
       title: t('rel.pkg.vs_test'),
       ref: prodTask?.build_commit
-        ? `${cfg?.main_branch ?? ''}@${sha7(prodTask.build_commit)}`
+        ? `${mainBranch}@${sha7(prodTask.build_commit)}`
         : toMainMr
           ? `${toMainMr.source_branch} → ${toMainMr.target_branch}`
           : '',
@@ -988,9 +1002,7 @@ export function releaseVM(
     pkg = {
       kind: 'rows',
       title: t(merged ? 'rel.pkg.sent' : 'rel.pkg.will_send'),
-      ref: testTask?.build_commit
-        ? `${cfg?.test_branch ?? ''}@${sha7(testTask.build_commit)}`
-        : (cfg?.test_branch ?? ''),
+      ref: testTask?.build_commit ? `${testBranch}@${sha7(testTask.build_commit)}` : testBranch,
       rows: [
         merged
           ? {
@@ -998,18 +1010,18 @@ export function releaseVM(
               title: t('rel.pkg.in'),
               sub: t('rel.pkg.in_sub_branch', {
                 src: toEnvMr?.source_branch ?? fix?.branch ?? '',
-                branch: toEnvMr?.target_branch ?? cfg?.test_branch ?? '',
+                branch: toEnvMr?.target_branch ?? testBranch,
                 n: files,
                 sha: sha7(fix?.head_sha),
               }),
             }
           : {
               tone: 'blue',
-              title: t('rel.pkg.will_mr', { branch: cfg?.test_branch ?? '' }),
+              title: t('rel.pkg.will_mr', { branch: testBranch }),
               sub: t('rel.pkg.will_mr_sub', {
                 sha: sha7(fix?.head_sha),
                 n: files,
-                who: policyText(reviewersOf('test'), people, t),
+                who: policyText(reviewersOf('test'), people, t) || unset,
               }),
             },
       ],
@@ -1142,7 +1154,7 @@ export function releaseVM(
             start: {
               label: t('rel.start', { env: testEnv?.name ?? t('rel.env.test') }),
               account: account(cfg?.provider_connector_id),
-              who: t('rel.start_who', { who: policyText(cfg?.test_deployers, people, t) }),
+              who: t('rel.start_who', { who: policyText(cfg?.test_deployers, people, t) || unset }),
               enabled: d.can.start_test && (!barred || !!testerId),
             },
           }
@@ -1188,7 +1200,7 @@ export function releaseVM(
     const m = prefix === 'test' ? toEnvMr : toMainMr;
     const n = mrNode(prefix);
     const label = t(prefix === 'test' ? 'rel.step.merge_test' : 'rel.step.merge_main');
-    const branch = prefix === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? '');
+    const branch = stageBranch(prefix);
     const what = m
       ? m.state === 'merged' || node(`${prefix}_mr_merge`)?.status === 'done'
         ? t('rel.what.mr_merged_branch', {
@@ -1202,11 +1214,13 @@ export function releaseVM(
             branch: m.target_branch || branch,
             who: policyText(reviewersOf(prefix), people, t),
           })
-      : t('rel.what.mr_will', {
-          sha: sha7(fix?.head_sha),
-          branch,
-          who: policyText(reviewersOf(prefix), people, t),
-        });
+      : reviewersOf(prefix)
+        ? t('rel.what.mr_will', {
+            sha: sha7(fix?.head_sha),
+            branch,
+            who: policyText(reviewersOf(prefix), people, t),
+          })
+        : `MR ${sha7(fix?.head_sha)} → ${branch}`;
     if (mainConflict) {
       const row = rowOf(conflictNode!.key, label, '');
       row.what = t('rel.what.main_conflict_branch', { branch, n: nextNo });
@@ -1241,7 +1255,7 @@ export function releaseVM(
       : build?.status === 'failed'
         ? t('rel.what.build_failed', { cmd: build.command ?? '', code: build.exit_code ?? '' })
         : t('rel.what.build', {
-            branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+            branch: stageBranch(stage),
           }),
     'build',
   );
@@ -1426,10 +1440,10 @@ export function releaseVM(
           at: conflictNode.started_at,
           text: conflict!.files.length
             ? t('rel.log.trial', {
-                branch: stage === 'test' ? testBranch : mainBranch,
+                branch: stageBranch(stage),
                 n: conflict!.files.length,
               })
-            : t('rel.log.merge_conflict', { branch: stage === 'test' ? testBranch : mainBranch }),
+            : t('rel.log.merge_conflict', { branch: stageBranch(stage) }),
         },
         ...(port
           ? [
@@ -1493,14 +1507,14 @@ export function releaseVM(
     prod: {
       enabled: d.can.release_prod,
       ...(d.can.release_prod ? { account: account(cfg?.provider_connector_id) } : {}),
-      who: t('rel.prod_who', { who: policyText(cfg?.prod_deployers, people, t) }),
+      who: t('rel.prod_who', { who: policyText(cfg?.prod_deployers, people, t) || unset }),
     },
     highlightProd: d.can.request_main || (hasProd && d.can.release_prod),
     log,
   };
 
   // —— single-trunk view (no test env, no prod env; 01 §10.18, 06 §17.1 #5/#6) ——
-  const trunkBranch = mainBranch || toMainMr?.target_branch || 'main';
+  const trunkBranch = cfg?.main_branch || toMainMr?.target_branch || 'main';
   const trunk: TrunkVM | null = trunkOnly
     ? (() => {
         // several repositories go in one after another: the steps are those of the one it stands at
@@ -1740,7 +1754,7 @@ export function releaseVM(
     stage,
     env,
     envName,
-    branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+    branch: stageBranch(stage),
     tasks: flowTasks,
     ticketNo: o.ticket.no,
     round,
@@ -1777,7 +1791,7 @@ export function releaseVM(
     bundle,
     retryKey: failed ? d.can.retry : null,
     reviewHead: d.can.review_mr ? (mr?.head_sha ?? null) : null,
-    conflictTheirs: stage === 'test' ? testBranch : mainBranch,
+    conflictTheirs: stageBranch(stage),
   };
 }
 

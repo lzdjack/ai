@@ -1412,6 +1412,116 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect((await detail(id)).status).toBe('approved');
   }, 60_000);
 
+  it('审核通过、没开始交付时重新开一轮（DP16）：沿用改动换成新流程，或打回再改；交付一开始就不能了', async () => {
+    type Reopen = {
+      outdated: boolean;
+      restart: { default: string; nodes: { key: string; selectable: boolean }[] };
+      keep: { from: string } | null;
+      keep_blocked: { reason: string; steps: string[] } | null;
+    } | null;
+    const reopenOf = async (id: string, auth?: string) =>
+      (await call('GET', `${ws()}/tickets/${id}`, undefined, auth)).body.reopen as Reopen;
+    const reopen = (id: string, body: object, auth?: string) =>
+      call('POST', `${ws()}/tickets/${id}/reopen`, body, auth);
+    const evalCases = async (id: string) =>
+      (
+        await su.query<{ n: string }>(
+          `select count(*) n from eval_cases e join rounds r on r.id = e.round_id
+            where r.ticket_id = $1`,
+          [id],
+        )
+      ).rows[0]!.n;
+    const keep = { round_no: 1, mode: 'keep' };
+
+    const kept = await approvedTicket('流程换了的单');
+    const redone = await approvedTicket('想再改一次的单');
+    const blocked = await approvedTicket('流程多了一步的单');
+    // the workflow is still the one the round ran: nothing to change over to
+    expect(await reopenOf(kept.id)).toMatchObject({
+      outdated: false,
+      keep: null,
+      keep_blocked: null,
+    });
+    expect((await reopen(kept.id, keep)).body.code).toBe('ticket.reopen_keep_blocked');
+
+    await usePreset('main_only');
+    expect(await reopenOf(kept.id)).toMatchObject({ outdated: true, keep: { from: 'verify' } });
+    // only the fixer: another member neither sees it nor gets through
+    const member = await invitedMember('dl-reopen-member', [A.projectId]);
+    expect(await reopenOf(kept.id, member)).toBeNull();
+    expect((await reopen(kept.id, keep, member)).status).toBe(403);
+    expect((await reopen(kept.id, { ...keep, round_no: 2 })).status).toBe(409);
+
+    // keep: the AI step is inherited, the check replays the change, and it is reviewed anew
+    expect((await reopen(kept.id, keep)).status).toBe(200);
+    let d = await detail(kept.id);
+    expect(d).toMatchObject({ status: 'fixing', current_round: 2, reopen: null });
+    type Round = { cause: string; flow_id: string; review: { result: string; comment: string } };
+    let rs = d.rounds as Round[];
+    expect(rs[0]!.review.result).toBe('approved');
+    expect(rs[1]!.cause).toBe('manual_restart');
+    expect(await evalCases(kept.id)).toBe('0');
+    const prep = await take(botAuth, rs[1]!.flow_id);
+    expect(prep.node_key).toBe('prepare');
+    const next = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(prep),
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
+    const check =
+      (next.body.next as StepAssignment | undefined) ?? (await take(botAuth, rs[1]!.flow_id));
+    expect(check.node_key).toBe('verify');
+    await finishRound(check, kept.branch, kept.head);
+    expect(await stepStatus(rs[1]!.flow_id)).toMatchObject({
+      fix: 'skipped_inherited',
+      verify: 'done',
+    });
+    await approve(kept.id, 2);
+    expect(await reopenOf(kept.id)).toMatchObject({ outdated: false });
+    // the delivery follows the new workflow; once started there is no new round any more
+    const start = await call('POST', `${ws()}/tickets/${kept.id}/delivery/test`, { round_no: 2 });
+    expect(start.status).toBe(200);
+    expect((await view(kept.id)).nodes.every((n) => n.stage === 'main')).toBe(true);
+    expect(await reopenOf(kept.id)).toBeNull();
+    const late = await reopen(kept.id, { round_no: 2, mode: 'redo', comment: 'x' });
+    expect([late.status, late.body.code]).toEqual([409, 'ticket.reopen_not_here']);
+
+    // redo: a reason is needed; the approval becomes a send-back and the Bot gets the words
+    expect((await reopen(redone.id, { round_no: 1, mode: 'redo' })).body.code).toBe(
+      'review.comment_required',
+    );
+    const words = '空列表的时候说明文字还是会闪一下';
+    const again = await reopen(redone.id, { round_no: 1, mode: 'redo', comment: words });
+    expect(again.status).toBe(200);
+    d = await detail(redone.id);
+    expect(d).toMatchObject({ status: 'fixing', current_round: 2 });
+    rs = d.rounds as Round[];
+    expect(rs[0]!.review).toMatchObject({ result: 'rejected', comment: words });
+    expect(rs[1]!.cause).toBe('code_rejected');
+    expect(await evalCases(redone.id)).toBe('1');
+
+    // the workflow gets one more AI step: the change has no result of it
+    const wfUrl = `${ws()}/projects/${A.projectId}/workflow`;
+    const w = (await call('GET', wfUrl)).body as unknown as { rev: number; graph: WorkflowGraph };
+    const g = structuredClone(w.graph);
+    const fix = g.nodes.find((n) => n.key === 'fix')!;
+    g.nodes.push({ ...structuredClone(fix), key: 'polish', title: '整理代码' });
+    const edge = g.edges.find((e) => e.from === 'fix' && e.to === 'verify')!;
+    g.edges.push({ ...edge, from: 'polish' });
+    edge.to = 'polish';
+    const draft = await call('PUT', `${wfUrl}/draft`, { graph: g, rev: w.rev });
+    expect(draft.body.draft_issues).toEqual([]);
+    expect((await call('POST', `${wfUrl}/publish`, { rev: draft.body.rev })).status).toBe(200);
+    expect(await reopenOf(blocked.id)).toMatchObject({
+      outdated: true,
+      keep: null,
+      keep_blocked: { reason: 'new_ai_step', steps: ['整理代码'] },
+    });
+    expect((await reopen(blocked.id, keep)).body.code).toBe('ticket.reopen_keep_blocked');
+    await usePreset('standard_frontend');
+  }, 60_000);
+
   it('复测不通过选「发测试」：不开新一轮，同一流程重新构建发布，再等复测', async () => {
     const { id, head } = await approvedTicket('导入后列表不刷新');
     const { flowId, testMerge } = await toTestBranch(id, head);
