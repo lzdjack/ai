@@ -67,6 +67,8 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     mobile: true,
     events: ['routine_done', 'routine_failed', 'routine_paused'],
   },
+  /** AI 同事的确认卡（06 §16.10）：出卡时告诉能批的人；卡有了结论，这条通知跟着已读 */
+  { key: 'ai_approval', actionable: true, desktop: true, mobile: true, events: ['ai_card'] },
   /**
    * AI 同事的主动检查（AC7d）：默认关，有新发现、没写成卡（额度、模型出错）或连续未看自动暂停时通知；免打扰时段只进
    * 动态不推送，结束时汇总一条
@@ -250,12 +252,13 @@ export type DeviceRow = Static<typeof DeviceRow>;
 export const DeviceList = Type.Object({ items: Type.Array(DeviceRow) });
 export type DeviceList = Static<typeof DeviceList>;
 
-/** What a phone push carries besides its words: the phone opens the ticket it is about. */
+/** What a phone push carries besides its words: the phone opens the thing it is about. */
 export interface PhonePush {
   title: string;
   body: string;
-  /** opened on tap; null when the notice is about no ticket */
-  ticket_id: string | null;
+  /** opened on tap (`ticket`, `ai_session` …, as in the notice); null when it is about nothing */
+  ref_type: string | null;
+  ref_id: string | null;
   /** the notice's kind (NOTIFY_KINDS key, or the plugin event): the phone opens 发布 for retest / release_failed */
   kind: string | null;
   workspace_id: string;

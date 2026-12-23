@@ -275,7 +275,7 @@ Future<void> _pushes(WidgetTester tester) async {
   await messenger.handlePlatformMessage(
     'cc/push',
     const StandardMethodCodec().encodeMethodCall(
-      const MethodCall('tapped', {'ticket_id': 't9', 'workspace_id': 'ws1', 'kind': 'review'}),
+      const MethodCall('tapped', {'ref_type': 'ticket', 'ref_id': 't9', 'workspace_id': 'ws1', 'kind': 'review'}),
     ),
     (_) {},
   );

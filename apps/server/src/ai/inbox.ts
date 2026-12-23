@@ -11,6 +11,7 @@ import type { Orm, Tx } from '../db/client.ts';
 import { aiApprovals, aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { sessionChanged } from '../repo/ai-repo.ts';
+import { settleCardNotices } from './card-notice.ts';
 
 type AnyTx = Tx | Orm;
 
@@ -66,9 +67,16 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
         .update(aiApprovals)
         .set({ status: 'voided', voidReason: reason, updatedAt: sql`now()` })
         .where(and(eq(aiApprovals.sessionId, m.sessionId), eq(aiApprovals.status, 'pending')))
-        .returning({ callKey: aiApprovals.callKey })
+        .returning({ id: aiApprovals.id, callKey: aiApprovals.callKey })
     : [];
-  if (voided.length) await sessionChanged(tx, m.sessionId, 'card_count');
+  if (voided.length) {
+    await sessionChanged(tx, m.sessionId, 'card_count');
+    await settleCardNotices(
+      tx,
+      session.workspaceId,
+      voided.map((x) => x.id),
+    );
+  }
   const [row] = await tx
     .insert(aiInbox)
     .values({

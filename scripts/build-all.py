@@ -347,6 +347,7 @@ RENDERS = [
     ("v5/m-evidence.html", "", "pages/移动端-证据报错发布", 1440, 1000),
     ("v5/m-runtime-extra.html", "", "pages/移动端-运行态与异常补齐", 1440, 1000),
     ("v5/m-notify.html", "", "pages/移动端-通知", 1440, 1000),
+    ("v5/m-notices.html", "", "pages/移动端-通知列表", 1880, 1000),
     ("v5/m-auth-extra.html", "", "pages/移动端-重设密码与邀请", 1440, 1000),
     ("v5/onboard-m.html", "", "pages/移动端-首次使用步骤器", 1880, 1000),
     ("v5/flow.html", "", "flow/链路总图", 2400, 1300),

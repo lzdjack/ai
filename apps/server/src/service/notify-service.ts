@@ -21,7 +21,7 @@ import {
   type UpdateNotifySettings,
   SEND_TO_PC,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
 import { withLeaseTx } from '../db/client.ts';
 import { connectors, notifications, notifySettings, users, workItems } from '../db/schema/index.ts';
@@ -381,6 +381,15 @@ export async function readNoticesAbout(tx: Tx, ctx: ActorCtx, userId: string, re
     .from(notifications)
     .where(and(eq(notifications.refId, refId), isNull(notifications.deletedAt)));
   await markRead(tx, ctx, userId, rows);
+}
+
+/** The notices written under these keys, read: what they asked for is settled. */
+export async function readNoticesByKey(tx: Tx, ctx: ActorCtx, keys: string[]) {
+  const rows = await tx
+    .select()
+    .from(notifications)
+    .where(and(inArray(notifications.dedupeKey, keys), isNull(notifications.deletedAt)));
+  for (const n of rows) await markRead(tx, ctx, n.userId, [n]);
 }
 
 export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {

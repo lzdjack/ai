@@ -1,8 +1,8 @@
 // Lock-screen pushes on this phone (06 §2.8 devices, §3.7 D10, §13.6 item 4; 07 M3e), as `pushProvider`.
 // Signed in, the phone asks the system for notifications and signs itself up under an id of its own
 // (`PUT /v1/me/devices/{id}`) with the session it is signed in with: the server pushes to it only while that
-// session lives, so 退出登录 (core/session.dart) is what stops them. A push carries the ticket it is about;
-// tapping it opens that ticket (pages/shell_page.dart), signing in first when the session has run out.
+// session lives, so 退出登录 (core/session.dart) is what stops them. A push carries what it is about (a ticket, a
+// conversation with the AI colleague …); tapping it opens that (pages/open_about.dart), signing in first when the session has run out.
 // The system side is ios/Runner/AppDelegate.swift (channel `cc/push`); Android has no push channel yet and
 // signs up without a token, so it shows in 「已登录的设备」 as 没开推送.
 import 'dart:math';
@@ -13,30 +13,33 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/export.dart';
+import 'notices.dart';
 import 'session.dart';
 
 const _channel = MethodChannel('cc/push');
 
-/// A push the person opened: the ticket, in which workspace.
+/// A push the person opened: what it is about, in which workspace.
 @immutable
 class PushTap {
-  const PushTap({required this.ticketId, required this.workspaceId, this.kind});
-  final String ticketId;
+  const PushTap({required this.target, required this.workspaceId});
+  final NoticeTarget target;
   final String workspaceId;
-
-  /// the notice's kind (core-protocol NOTIFY_KINDS)
-  final String? kind;
-
-  /// 可以复测 and 发布失败 open the ticket's 发布
-  bool get release => kind == 'retest' || kind == 'release_failed';
 
   static PushTap? from(Object? raw) {
     if (raw is! Map) return null;
-    final t = raw['ticket_id'];
-    final w = raw['workspace_id'];
-    return t is String && t.isNotEmpty && w is String && w.isNotEmpty
-        ? PushTap(ticketId: t, workspaceId: w, kind: raw['kind'] as String?)
-        : null;
+    // FCM data has '' for what is not there
+    String? at(String k) => switch (raw[k]) {
+      final String s when s.isNotEmpty => s,
+      _ => null,
+    };
+    final w = at('workspace_id');
+    final type = at('ref_type');
+    return w == null || type == null
+        ? null
+        : PushTap(
+            workspaceId: w,
+            target: NoticeTarget(refType: type, refId: at('ref_id'), kind: at('kind')),
+          );
   }
 }
 
