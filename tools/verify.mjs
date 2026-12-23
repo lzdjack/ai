@@ -15,6 +15,17 @@ const TAIL = 60;
 const ALL = process.argv.includes('--all');
 /** 代码、测试和生成器都不读的文件；要加目录先确认没有测试读它（docs/07 §3.3） */
 const DOCS_ONLY = /^(docs|reference|scripts|\.claude)\/|^(index\.html|CLAUDE\.md)$/;
+/** 手机端的代码和它生成物的来源（tools/mobile/gen.ts），说明文档不算 */
+const MOBILE =
+  /^(apps\/mobile|packages\/core-protocol|packages\/ui-kit\/src\/assets|i18n|tokens|tools\/mobile)\/(?!.*\.md$)|^openapi\.json$/;
+/** 本项目用的 Flutter SDK，位置和 tools/mobile/bin/flutter 找的一样 */
+const FLUTTER_SDK =
+  process.env.CC_FLUTTER_SDK ||
+  path.join(
+    os.homedir(),
+    `development/flutter-${fs.readFileSync(path.join(ROOT, 'apps/mobile/.flutter-version'), 'utf8').trim()}`,
+  );
+const hasFlutter = fs.existsSync(path.join(FLUTTER_SDK, 'bin/flutter'));
 /** 全部通过过的内容，一行一个，只留最近几份 */
 const PASSED = path.join(ROOT, 'node_modules/.cache/verify/passed');
 const KEEP = 20;
@@ -30,9 +41,9 @@ function run(cmd, args, opts = {}) {
 }
 
 /** 和 `run` 一样，不等它跑完：互不影响的几步可以同时跑 */
-function start(cmd, args) {
+function start(cmd, args, cwd = ROOT) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, FORCE_COLOR: '0' } });
+    const p = spawn(cmd, args, { cwd, env: { ...process.env, FORCE_COLOR: '0' } });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
@@ -79,7 +90,8 @@ const git = (args, opts) => run('git', ['-c', 'core.quotepath=off', ...args], op
 const bin = (name) => path.join(ROOT, 'node_modules', '.bin', name);
 
 /**
- * 当前内容的指纹：全部文件（含未提交的）、和 origin/main 的分叉点、Node 版本、装好的依赖。
+ * 当前内容的指纹：全部文件（含未提交的）、和 origin/main 的分叉点、Node 版本、装好的依赖、有没有 Flutter
+ * （没装时手机端是跳过的，装上以后要重新跑）。
  * 用临时索引算，不动真的索引，所以提交前跑过、提交后推送也认得。算不出来返回 null，照常全跑。
  */
 function contentKey() {
@@ -96,7 +108,7 @@ function contentKey() {
     const deps = fs.readFileSync(path.join(ROOT, 'node_modules/.pnpm/lock.yaml'));
     return crypto
       .createHash('sha256')
-      .update([tree.out, base.out, process.version].join('\n'))
+      .update([tree.out, base.out, process.version, hasFlutter].join('\n'))
       .update(deps)
       .digest('hex');
   } catch {
@@ -163,11 +175,31 @@ const generated = async () => {
     : { ok: true };
 };
 
-// 三步互不影响，同时跑；测试要读生成物，等它们都过了再开始
+/** 手机端：重新生成（生成物不进仓库），再同时跑静态分析和测试 */
+const mobile = async () => {
+  if (!ALL && base.ok && !changed.some((f) => MOBILE.test(f))) return { skip: '没有改到手机端' };
+  if (!hasFlutter)
+    return {
+      skip: `没有检查！改到了手机端，但这台机器没装 Flutter SDK（${FLUTTER_SDK}），装法见 apps/mobile/AGENTS.md §1`,
+    };
+  const gen = await start(bin('tsx'), ['tools/mobile/gen.ts']);
+  if (!gen.ok) return gen;
+  const flutter = (...args) =>
+    start(path.join(ROOT, 'tools/mobile/bin/flutter'), args, path.join(ROOT, 'apps/mobile'));
+  const failed = (
+    await Promise.all([
+      flutter('analyze'),
+      flutter('test', '--reporter=failures-only', '--timeout', '60s'),
+    ])
+  ).filter((r) => !r.ok);
+  return { ok: failed.length === 0, out: failed.map((r) => r.out).join('\n\n') };
+};
+
+// 互不影响，同时跑；测试要读生成物，等它们都过了再开始。手机端的生成要读 openapi.json，排在它重新生成之后
 await Promise.all([
   codeStep('类型检查', typecheck),
   codeStep('代码检查与依赖边界', lint),
-  codeStep('生成物是否最新', generated),
+  codeStep('生成物是否最新', generated).then(() => step('手机端', mobile)),
 ]);
 
 /**
