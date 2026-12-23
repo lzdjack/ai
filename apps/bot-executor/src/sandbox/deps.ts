@@ -35,15 +35,18 @@ export function depsKey(repoDir: string, cacheTag: string): string {
     .slice(0, 16);
 }
 
+/** In capitals: BusyBox's sh on Windows takes every variable by its name in capitals. */
+const depsVar = (key: string) => `CC_DEPS_${key.toUpperCase()}`;
+
 /** The dependency cache's mount, the same in both phases. */
 const depsMount = (key: string, host: string): Mount => ({
   host,
   container: `/deps/${key}`,
-  env: `CC_DEPS_${key}`,
+  env: depsVar(key),
 });
 
 const pnpmDirs = (key: string) =>
-  `--store-dir "$CC_DEPS_${key}/store" --cache-dir "$CC_DEPS_${key}/cache"`;
+  `--store-dir "$${depsVar(key)}/store" --cache-dir "$${depsVar(key)}/cache"`;
 
 export interface PreparedDeps {
   key: string;
@@ -85,6 +88,8 @@ export async function prepareDeps(opts: {
       'mkdir -p "$prepare"',
       `cp "$CC_SRC/package.json" "$CC_SRC/${LOCKFILE}" "$prepare/"`,
       'cd "$prepare"',
+      // pnpm 12 overflows its stack on Windows when what a link: leads to is not there
+      ...linked(opts.repoDir).map((to) => `mkdir -p ${sh(to)} || true`),
       `pnpm install --frozen-lockfile --ignore-scripts --ignore-workspace --reporter=append-only ${pnpmDirs(key)}`,
     ].join('\n'),
     limits: opts.limits,
@@ -99,6 +104,18 @@ export async function prepareDeps(opts: {
   fs.renameSync(tmp, dir);
   fs.writeFileSync(path.join(dir, '.ready'), new Date().toISOString());
   return { key, dir, cached: false, result };
+}
+
+/** Where the repo's link: dependencies lead, from the repo. */
+function linked(repoDir: string): string[] {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8')) as Record<
+    string,
+    Record<string, string> | undefined
+  >;
+  return ['dependencies', 'devDependencies', 'optionalDependencies']
+    .flatMap((k) => Object.values(pkg[k] ?? {}))
+    .filter((v) => v.startsWith('link:'))
+    .map((v) => v.slice('link:'.length));
 }
 
 /** Per-round writable clone of a prepared cache; returns the mount for the execute phase. */
