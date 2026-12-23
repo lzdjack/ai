@@ -48,7 +48,7 @@ const root = (seatbelt: boolean) => path.join(dir, seatbelt ? 'sb' : 'plain');
 const sandboxOf = (seatbelt: boolean, shared: string[] = []) =>
   processSandbox({
     root: root(seatbelt),
-    seatbelt,
+    osSandbox: seatbelt,
     denyRead: [secret],
     shared,
   });

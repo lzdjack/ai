@@ -5,7 +5,10 @@
 // mounted inside another mount (a frozen test) is laid over its place for the run and put back after,
 // also after a crash. On macOS each run can be wrapped in sandbox-exec: the user's keys and the
 // executor's own identity unreadable, writes in the user's home only to the run's own directories,
-// read-only mounts unwritable, and the network shut unless the phase allows it.
+// read-only mounts unwritable, and the network shut unless the phase allows it. On Windows each run can
+// go into an AppContainer (windows.ts, windows-launch.ts), which may touch only what it is given: its own
+// directories and mounts, each on a drive letter of the run's own, and the tools. There every run, in a
+// container or not, is in a job that ends with the executor and keeps to its memory and process limits.
 // Honest boundary (D11): same user, no container — this keeps steps off the host's keys and cookies
 // by mistake; it does not stop a script that sets out to do harm. Untrusted repos go to a container
 // executor.
@@ -17,6 +20,7 @@ import path from 'node:path';
 import { OWNER_LABEL, ownerGone, parseOwner } from './orphans.ts';
 import {
   DEFAULT_LIMITS,
+  REMOVE,
   WORK,
   mountEnv,
   type Mount,
@@ -25,12 +29,21 @@ import {
   type Sandbox,
   type StartedContainer,
 } from './sandbox.ts';
+import {
+  bytesOf,
+  findShell,
+  forScript,
+  planContainer,
+  type ContainerDir,
+  type Launch,
+} from './windows.ts';
+import { deleteContainer } from './windows-api.ts';
 
 export interface ProcessSandboxOptions {
   /** where each run's own HOME and temp dir live, with one record per running run */
   root: string;
-  /** wrap every run in macOS sandbox-exec (ignored elsewhere) */
-  seatbelt: boolean;
+  /** wrap every run in the system's own sandbox: sandbox-exec on macOS, an AppContainer on Windows */
+  osSandbox: boolean;
   /** files and directories a run must not read besides the built-in list: the executor's identity, … */
   denyRead: string[];
   /**
@@ -43,6 +56,9 @@ export interface ProcessSandboxOptions {
 }
 
 const MAX_OUTPUT = 1024 * 1024;
+const WINDOWS = process.platform === 'win32';
+const REALPATH = path.join(import.meta.dirname, 'windows-realpath.cjs');
+const LAUNCHER = path.join(import.meta.dirname, 'windows-launch.ts');
 
 /** What the code image sets for every run (infra/sandbox/Dockerfile), engines aside. */
 export const BASE_ENV = {
@@ -61,6 +77,15 @@ export const KEEP_ENV = [
   'SystemRoot',
   'COMSPEC',
   'PATHEXT',
+  'SystemDrive',
+  'windir',
+  'OS',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'CommonProgramFiles',
+  'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE',
 ];
 
 /** The user's own keys and logins (under HOME) a run never reads. */
@@ -118,7 +143,7 @@ function outerMounts(mounts: readonly Mount[]): Mount[] {
 /** Where container path `p` is on the host, through the outermost mount holding it. */
 function hostPath(mounts: readonly Mount[], p: string): string | null {
   const m = outerMounts(mounts).find((o) => inside(p, o));
-  return m ? m.host + p.slice(m.container.length) : null;
+  return m ? path.join(m.host, p.slice(m.container.length)) : null;
 }
 
 const sbString = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -190,6 +215,8 @@ interface RunRecord {
   pid?: number;
   labels: Record<string, string>;
   overlays: Overlay[];
+  /** Windows: it has an AppContainer registered under its name */
+  container?: boolean;
 }
 
 function restore(overlays: Overlay[]) {
@@ -201,18 +228,22 @@ function restore(overlays: Overlay[]) {
     } catch {
       // gone already
     }
-    fs.rmSync(o.dest, { recursive: true, force: true });
+    fs.rmSync(o.dest, REMOVE);
     if (o.saved && fs.existsSync(o.saved)) fs.renameSync(o.saved, o.dest);
   }
 }
 
-/** kills a run's whole process tree (it leads its own group) */
+/** launchers of this process's runs, on Windows */
+const launchers = new Set<number>();
+
+/**
+ * Kills a run's whole process tree: it leads its own group; on Windows it is in its launcher's job. A
+ * launcher of an executor that is gone went with it, and its pid may be another program's by now.
+ */
 export function killTree(pid: number | undefined) {
-  if (!pid) return;
+  if (!pid || (WINDOWS && !launchers.has(pid))) return;
   try {
-    if (process.platform === 'win32')
-      spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore' });
-    else process.kill(-pid, 'SIGKILL');
+    process.kill(WINDOWS ? pid : -pid, 'SIGKILL');
   } catch {
     // already gone
   }
@@ -220,16 +251,88 @@ export function killTree(pid: number | undefined) {
 
 /** Commands steps call on the host when there is no image to bring them; the missing ones. */
 export function missingTools(tools: string[]): string[] {
-  const which = process.platform === 'win32' ? 'where' : 'which';
-  return tools.filter((t) => spawnSync(which, [t], { stdio: 'ignore' }).status !== 0);
+  if (WINDOWS)
+    return [...tools.filter((t) => !windowsProgram(t)), ...(windowsShell() ? [] : ['sh'])];
+  return tools.filter((t) => spawnSync('which', [t], { stdio: 'ignore' }).status !== 0);
+}
+
+/** Where a command is, as Windows looks it up. */
+function windowsProgram(name: string): string | null {
+  const exts = (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';');
+  for (const dir of (process.env.PATH ?? '').split(';').filter(Boolean))
+    for (const ext of exts) {
+      const file = path.join(dir, name + ext.toLowerCase());
+      if (fs.existsSync(file)) return realOr(file);
+    }
+  return null;
+}
+
+const windowsShell = () => findShell(windowsProgram('git'), windowsProgram('sh'), fs.existsSync);
+
+const launcherEnv = () =>
+  Object.fromEntries(
+    [...KEEP_ENV, 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA'].flatMap((k) =>
+      process.env[k] ? [[k, process.env[k]]] : [],
+    ),
+  );
+
+/** What a run in an AppContainer is given: its own directory, its mounts, the tools, a browser. */
+function containerPlan(
+  name: string,
+  runDir: string,
+  run: Pick<RunOptions, 'image' | 'network'>,
+  outer: Mount[],
+  locks: string[],
+  browser?: string,
+) {
+  const env = process.env;
+  const system = ['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432'].flatMap((k) =>
+    env[k] ? [env[k]] : [],
+  );
+  const dirs: ContainerDir[] = [{ id: 'run', host: runDir, writable: true }];
+  for (const m of outer) {
+    // a drive is a directory: a file comes with the one it is in
+    const file = fs.existsSync(m.host) && fs.statSync(m.host).isFile();
+    dirs.push({
+      id: m.container,
+      host: file ? path.dirname(m.host) : m.host,
+      writable: !m.readonly,
+    });
+  }
+  // the prepare phase (network on) may fetch the repo's package manager; others only use it
+  if (fs.existsSync(corepackHome()))
+    dirs.push({ id: 'corepack', host: corepackHome(), writable: run.network === 'bridge' });
+  if (run.image === 'browser' && fs.existsSync(playwrightBrowsers()))
+    dirs.push({ id: 'browsers', host: playwrightBrowsers(), writable: false });
+  return planContainer({
+    name,
+    dirs,
+    programs: [
+      process.execPath,
+      ...['git', 'pnpm', 'rg'].flatMap((t) => windowsProgram(t) ?? []),
+      windowsShell()![0]!,
+      ...(browser ? [browser] : []),
+    ],
+    system,
+    home: os.homedir(),
+    path: [
+      ...(env.PATH ?? '').split(';').filter(Boolean).map(realOr),
+      path.dirname(process.execPath),
+    ].join(';'),
+    locks,
+    network: run.network === 'bridge',
+  });
 }
 
 export function processSandbox(o: ProcessSandboxOptions): Sandbox {
   fs.mkdirSync(o.root, { recursive: true });
-  const seatbelt = o.seatbelt && process.platform === 'darwin';
+  const seatbelt = o.osSandbox && process.platform === 'darwin';
+  const container = o.osSandbox && WINDOWS;
   const denyRead = [...HOME_SECRETS.map((s) => path.join(os.homedir(), s)), ...o.denyRead];
 
   const recordFile = (name: string) => path.join(o.root, `${name}.json`);
+  /** what windows-launch.ts reads; the run's environment is in it, and no run may read it */
+  const launchFile = (name: string) => path.join(o.root, `${name}.launch`);
   const writeRecord = (name: string, r: RunRecord) =>
     fs.writeFileSync(recordFile(name), JSON.stringify(r));
 
@@ -237,8 +340,12 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
   const clear = (name: string, r: RunRecord) => {
     killTree(r.pid);
     restore(r.overlays ?? []);
-    fs.rmSync(path.join(o.root, name), { recursive: true, force: true });
-    fs.rmSync(recordFile(name), { force: true });
+    fs.rmSync(path.join(o.root, name), REMOVE);
+    if (WINDOWS) {
+      fs.rmSync(launchFile(name), REMOVE);
+      if (r.container) deleteContainer(name);
+    }
+    fs.rmSync(recordFile(name), REMOVE);
   };
 
   const records = (): Array<[string, RunRecord]> =>
@@ -260,6 +367,9 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
     const tmp = path.join(runDir, 'tmp');
     for (const d of [home, tmp, path.join(home, '.config'), path.join(home, '.cache')])
       fs.mkdirSync(d, { recursive: true });
+    if (WINDOWS)
+      for (const d of ['Roaming', 'Local'])
+        fs.mkdirSync(path.join(home, 'AppData', d), { recursive: true });
     const gitConfig = path.join(home, '.gitconfig');
     const npmrc = path.join(home, '.npmrc');
     fs.writeFileSync(gitConfig, '');
@@ -272,7 +382,11 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
       const dest = hostPath(opts.mounts, m.container)!;
       return { dest, saved: fs.existsSync(dest) ? path.join(runDir, `saved-${i}`) : null };
     });
-    const record: RunRecord = { labels: opts.labels ?? {}, overlays };
+    const record: RunRecord = {
+      labels: opts.labels ?? {},
+      overlays,
+      ...(container ? { container } : {}),
+    };
     writeRecord(name, record);
     nested.forEach((m, i) => {
       const ov = overlays[i]!;
@@ -286,28 +400,67 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
     const where = (p: string) =>
       p === '/tmp' || p.startsWith('/tmp/') ? tmp + p.slice(4) : hostPath(opts.mounts, p);
     const limits = { ...DEFAULT_LIMITS, ...opts.limits };
+    const lockedNested = nested
+      .filter((m) => m.readonly)
+      .map((m) => hostPath(opts.mounts, m.container)!);
+    const plan = container
+      ? containerPlan(name, runDir, opts, outer, lockedNested, o.browserExecutable)
+      : null;
+    /** a path of the host as the run sees it */
+    const seen = (h: string) => {
+      const p = plan ? plan.at(h) : h;
+      if (p === null) throw new Error(`${h} is not given to the run`);
+      return p;
+    };
+    const inScript = (h: string) => (WINDOWS ? forScript(seen(h)) : h);
+    const realpathShim = path.join(runDir, 'realpath.cjs');
+    if (plan) {
+      fs.copyFileSync(REALPATH, realpathShim);
+      fs.writeFileSync(path.join(runDir, 'drives.json'), JSON.stringify(plan.container.drives));
+      // where Windows points an AppContainer's TEMP, whatever it is given
+      fs.mkdirSync(path.join(home, 'AppData', 'Local', 'Packages', name, 'AC', 'Temp'), {
+        recursive: true,
+      });
+    }
     const env: Record<string, string> = {
       ...Object.fromEntries(KEEP_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
       ...BASE_ENV,
-      HOME: home,
-      USERPROFILE: home,
-      TMPDIR: tmp,
-      TMP: tmp,
-      TEMP: tmp,
-      XDG_CONFIG_HOME: path.join(home, '.config'),
-      XDG_CACHE_HOME: path.join(home, '.cache'),
-      GIT_CONFIG_GLOBAL: gitConfig,
+      HOME: inScript(home),
+      USERPROFILE: seen(home),
+      TMPDIR: inScript(tmp),
+      TMP: seen(tmp),
+      TEMP: seen(tmp),
+      XDG_CONFIG_HOME: inScript(path.join(home, '.config')),
+      XDG_CACHE_HOME: inScript(path.join(home, '.cache')),
+      GIT_CONFIG_GLOBAL: inScript(gitConfig),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_TERMINAL_PROMPT: '0',
-      NPM_CONFIG_USERCONFIG: npmrc,
-      NPM_CONFIG_GLOBALCONFIG: npmrc,
-      PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsers(),
-      ...(o.browserExecutable ? { CC_BROWSER_EXECUTABLE: o.browserExecutable } : {}),
-      COREPACK_HOME: corepackHome(),
+      NPM_CONFIG_USERCONFIG: seen(npmrc),
+      NPM_CONFIG_GLOBALCONFIG: seen(npmrc),
+      PLAYWRIGHT_BROWSERS_PATH: plan?.at(playwrightBrowsers()) ?? playwrightBrowsers(),
+      ...(o.browserExecutable ? { CC_BROWSER_EXECUTABLE: seen(o.browserExecutable) } : {}),
+      COREPACK_HOME: plan?.at(corepackHome()) ?? corepackHome(),
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
       NODE_OPTIONS: `--max-old-space-size=${limits.nodeMaxOldSpaceMb}`,
+      ...(WINDOWS
+        ? {
+            APPDATA: seen(path.join(home, 'AppData', 'Roaming')),
+            LOCALAPPDATA: seen(path.join(home, 'AppData', 'Local')),
+          }
+        : {}),
+      ...(plan
+        ? {
+            NODE_OPTIONS: `--max-old-space-size=${limits.nodeMaxOldSpaceMb} --require=${inScript(realpathShim)}`,
+            // Windows rewrites the target of a junction made in an AppContainer to a form Node does not
+            // take for a link, so what pnpm installs there must not depend on links
+            pnpm_config_node_linker: 'hoisted',
+            // nor does a browser there answer on the pipes it is started with (browser-sandbox runner.mjs)
+            CC_BROWSER_CONNECT: 'port',
+          }
+        : {}),
+      ...(plan ? { PATH: plan.path } : {}),
       ...opts.env,
-      ...mountEnv(opts.mounts, (m) => where(m.container) ?? m.host),
+      ...mountEnv(opts.mounts, (m) => inScript(where(m.container) ?? m.host)),
     };
     const workdir = opts.workdir ?? WORK.container;
     const cwd = where(workdir) ?? (opts.workdir ? null : tmp);
@@ -316,8 +469,22 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
       throw new Error(`working directory ${workdir} is not in a mount`);
     }
 
-    const shell = process.platform === 'win32' ? ['cmd', '/d', '/s', '/c'] : ['sh', '-c'];
-    let argv = [...shell, opts.script];
+    let argv = ['sh', '-c', opts.script];
+    if (WINDOWS) {
+      // in a file: a Windows command line is short, and every program reads its quotes its own way
+      const script = path.join(runDir, 'run.sh');
+      fs.writeFileSync(script, `${opts.script}\n`);
+      const [program, ...rest] = windowsShell()!;
+      const launch: Launch = {
+        argv: [seen(program!), ...rest, inScript(script)],
+        cwd: seen(cwd),
+        env,
+        limits: { memoryBytes: bytesOf(limits.memory), processes: limits.pids },
+        container: plan?.container ?? null,
+      };
+      fs.writeFileSync(launchFile(name), JSON.stringify(launch));
+      argv = [process.execPath, LAUNCHER, launchFile(name)];
+    }
     if (seatbelt) {
       const profile = seatbeltProfile({
         denyRead,
@@ -329,22 +496,22 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
           // the prepare phase (network on) may fetch the repo's package manager; others only use it
           ...(opts.network === 'bridge' ? [corepackHome()] : []),
         ],
-        readonly: [
-          ...outer.filter((m) => m.readonly).map((m) => m.host),
-          ...nested.filter((m) => m.readonly).map((m) => hostPath(opts.mounts, m.container)!),
-        ],
+        readonly: [...outer.filter((m) => m.readonly).map((m) => m.host), ...lockedNested],
         network: opts.network,
       });
       argv = ['sandbox-exec', '-p', profile, ...argv];
     }
     const [command, ...args] = argv as [string, ...string[]];
     const child = spawn(command, args, {
-      cwd,
-      env,
-      detached: process.platform !== 'win32',
+      cwd: WINDOWS ? o.root : cwd,
+      // on Windows the run's is in the launch file; the launcher keeps the system's few
+      env: WINDOWS ? launcherEnv() : env,
+      detached: !WINDOWS,
+      windowsHide: true,
       stdio: [stdin, 'pipe', 'pipe'],
     });
     record.pid = child.pid;
+    if (WINDOWS && child.pid) launchers.add(child.pid);
     writeRecord(name, record);
 
     const started = Date.now();
@@ -369,6 +536,7 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', kill);
         // what the script left in the background goes with it, as with a container
+        if (WINDOWS && child.pid) launchers.delete(child.pid);
         clear(name, record);
         resolve({
           ok: code === 0 && !timedOut,
@@ -388,13 +556,15 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
   };
 
   return {
-    isolation: seatbelt ? 'process_sandboxed' : 'process',
+    isolation: seatbelt || container ? 'process_sandboxed' : 'process',
     // installed packages depend on the system, the CPU and node
     cacheTag: `host-${process.platform}-${process.arch}-node${process.versions.node}`,
     at(mounts, p) {
       const h = hostPath(mounts, p);
       if (!h) throw new Error(`${p} is not in a mount`);
-      return h;
+      if (!container) return h;
+      const outer = outerMounts(mounts);
+      return containerPlan('at', o.root, { image: 'code', network: 'none' }, outer, []).at(h)!;
     },
     run(opts) {
       const r = launch(opts, 'ignore');

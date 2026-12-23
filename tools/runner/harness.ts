@@ -286,11 +286,11 @@ async function awaitPreset(db: Db, sources: SourceSettings) {
 
 /**
  * How the executor isolates its runs (06 §5.3), as the drills pass it on: CC_EXECUTOR_ISOLATION=process
- * runs the drill without Docker (CC_EXECUTOR_SEATBELT, CC_EXECUTOR_DENY_READ as for the executor).
+ * runs the drill without Docker (CC_EXECUTOR_OS_SANDBOX, CC_EXECUTOR_DENY_READ as for the executor).
  */
 export const ISOLATION_ENV = [
   'CC_EXECUTOR_ISOLATION',
-  'CC_EXECUTOR_SEATBELT',
+  'CC_EXECUTOR_OS_SANDBOX',
   'CC_EXECUTOR_DENY_READ',
 ] as const;
 
@@ -300,7 +300,7 @@ export function drillSandbox(c: Config): Promise<Sandbox> {
   return openSandbox(
     {
       isolation: e.CC_EXECUTOR_ISOLATION === 'process' ? 'process' : 'docker',
-      seatbelt: e.CC_EXECUTOR_SEATBELT !== 'false',
+      osSandbox: e.CC_EXECUTOR_OS_SANDBOX !== 'false',
       denyRead: [
         path.join(c.CC_DATA_DIR, '.env'),
         ...(e.CC_EXECUTOR_DENY_READ ?? '').split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),

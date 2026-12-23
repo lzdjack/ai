@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Sandbox } from './sandbox.ts';
+import { REMOVE, type Sandbox } from './sandbox.ts';
+import { processStarted } from './windows-api.ts';
 
 export const RUNNER_LABEL = 'cloudcraft.runner';
 export const OWNER_LABEL = 'cloudcraft.owner';
@@ -22,6 +23,7 @@ export interface Owner {
 
 /** When a process of this machine started; null when that cannot be told. */
 function startedAt(pid: number): number | null {
+  if (process.platform === 'win32') return processStarted(pid);
   const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
     encoding: 'utf8',
     env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
@@ -87,7 +89,7 @@ export function sweepOrphans(
     const file = path.join(dir, OWNER_FILE);
     if (!name.startsWith('runner-') || !fs.existsSync(file)) continue;
     if (!ownerGone(parseOwner(fs.readFileSync(file, 'utf8')))) continue;
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, REMOVE);
     dirs += 1;
   }
   return { runs, dirs };

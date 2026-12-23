@@ -48,7 +48,7 @@ import { releaseBuild } from './steps/release-build.ts';
 import { replayStep } from './steps/replay.ts';
 import { packLog } from './steps/step-log.ts';
 import { depUpgrade, npmRegistry, packagePublish } from './steps/npm-package.ts';
-import { allowLocalClones } from './steps/git.ts';
+import { allowLocalClones, trustServerCa } from './steps/git.ts';
 import { trialBuild } from './steps/trial-build.ts';
 import { trialMerge } from './steps/trial-merge.ts';
 import { Workspaces } from './steps/workspace.ts';
@@ -110,11 +110,12 @@ const Env = Type.Object({
     default: 'docker',
   }),
   /**
-   * process mode on macOS: also wrap each run in sandbox-exec — the user's keys unreadable, writes
-   * in the user's home only to the run's own directories, the network shut unless the phase needs
-   * it. Without it a run's network is not fenced at all.
+   * process mode: also wrap each run in the system's own sandbox, sandbox-exec on macOS and an
+   * AppContainer on Windows — the user's keys unreadable, writes in the user's home only to the run's
+   * own directories, the network shut unless the phase needs it. Without it a run's network is not
+   * fenced at all.
    */
-  CC_EXECUTOR_SEATBELT: Type.Boolean({ default: true }),
+  CC_EXECUTOR_OS_SANDBOX: Type.Boolean({ default: true }),
   /**
    * process mode with sandbox-exec: more files or directories no run may read, comma-separated, on
    * top of the user's keys and logins (~/.ssh, ~/.aws, …), this executor's identity and the dev
@@ -142,6 +143,7 @@ const log = (m: string) => console.log(`[runner] ${m}`);
 const localAllowed = () => allowedFolders(dir);
 const localRepos = localFolders({ allowed: localAllowed });
 allowLocalClones(localAllowed);
+trustServerCa(env.CC_RUNNER_SERVER, env.CC_RUNNER_CA_FILE);
 
 // unbound (解绑) or no longer recognised: nothing it does would be accepted
 let shutdown: (code: number) => void = (code) => process.exit(code);
@@ -219,7 +221,7 @@ try {
   sandbox = await openSandbox(
     {
       isolation: env.CC_EXECUTOR_ISOLATION,
-      seatbelt: env.CC_EXECUTOR_SEATBELT,
+      osSandbox: env.CC_EXECUTOR_OS_SANDBOX,
       denyRead,
       shared,
       ...(env.CC_BROWSER_EXECUTABLE ? { browserExecutable: env.CC_BROWSER_EXECUTABLE } : {}),
@@ -238,8 +240,11 @@ if (
   log(
     'no Playwright browsers on this machine: browser steps fail until `npx playwright install chromium`',
   );
+if (sandbox.weaker) log(`this computer's sandbox does not work here: ${sandbox.weaker}`);
 if (sandbox.isolation === 'process')
-  log('steps run as processes on this machine without sandbox-exec: their network is not fenced');
+  log(
+    'steps run as processes on this machine without a sandbox: the network is not fenced, and they can read and write what this user can',
+  );
 log(`isolation: ${sandbox.isolation}`);
 const pluginsAt = pluginHost({
   dir: path.join(env.CC_DATA_DIR, 'plugins', creds.runnerId),

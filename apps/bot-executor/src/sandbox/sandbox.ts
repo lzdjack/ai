@@ -84,6 +84,8 @@ export type { IsolationTier };
 
 export interface Sandbox {
   readonly isolation: IsolationTier;
+  /** why runs are kept apart less than was asked for; logged when the executor starts */
+  readonly weaker?: string;
   /** part of every dependency cache key: what installed packages were built against */
   readonly cacheTag: string;
   /** where container path `p` of these mounts is, as a run sees it */
@@ -113,6 +115,9 @@ export function mountOf(mounts: readonly Mount[], p: string): [Mount, string] | 
       best = m;
   return best ? [best, p.slice(best.container.length)] : null;
 }
+
+/** a file a program still has open cannot be removed on Windows: it lets go a moment after it ended */
+export const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 
 /** Single-quotes a value for sh. */
 export const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
