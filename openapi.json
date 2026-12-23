@@ -6961,6 +6961,55 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "installed",
+                "mine"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "by_executor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
           }
         ],
         "responses": {
@@ -6988,6 +7037,55 @@
       }
     },
     "/v1/workspaces/{ws}/modules/{id}": {
+      "get": {
+        "operationId": "getWorkspacesModulesById",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "operationId": "deleteWorkspacesModulesById",
         "tags": [
@@ -23922,12 +24020,48 @@
           }
         }
       },
+      "ModuleGroup": {
+        "type": "object",
+        "required": [
+          "key",
+          "market",
+          "count"
+        ],
+        "properties": {
+          "key": {
+            "enum": [
+              "executor",
+              "official",
+              "here",
+              "shared",
+              "community",
+              "market"
+            ],
+            "type": "string"
+          },
+          "market": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketAttachment"
+              }
+            ],
+            "nullable": true
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
       "ModuleList": {
         "type": "object",
         "required": [
           "items",
           "next_cursor",
-          "has_more"
+          "has_more",
+          "total",
+          "groups",
+          "counts",
+          "manage"
         ],
         "properties": {
           "items": {
@@ -23937,10 +24071,42 @@
             }
           },
           "next_cursor": {
+            "type": "string",
             "nullable": true
           },
           "has_more": {
             "type": "boolean"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleGroup"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "all",
+              "installed",
+              "mine"
+            ],
+            "properties": {
+              "all": {
+                "type": "integer"
+              },
+              "installed": {
+                "type": "integer"
+              },
+              "mine": {
+                "type": "integer"
+              }
+            }
+          },
+          "manage": {
+            "$ref": "#/components/schemas/ActionGate"
           }
         }
       },

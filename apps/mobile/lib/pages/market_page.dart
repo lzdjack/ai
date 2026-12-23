@@ -1,6 +1,9 @@
 // 插件市场 (定稿图 `移动端-插件市场-按来源` screen 1; 06 §12.6 第 2 条): 全部 / 已安装 / 我发布的, then the plugins
 // grouped by where they come from — 官方认证, 本空间, 分享给我, 社区, each external market. A group's 「全部 ›」 page
-// is not built (nor on the computer); every plugin of a group is listed in it.
+// is not built (nor on the computer). The list is read a page at a time with 加载更多 at its end (定稿图
+// `移动端-插件市场-分页加载`); search and segments are the server's, over every plugin.
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,8 +16,6 @@ import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'market_detail_page.dart';
 
-enum _Filter { all, installed, mine }
-
 class MarketPage extends ConsumerStatefulWidget {
   const MarketPage({super.key});
 
@@ -23,19 +24,28 @@ class MarketPage extends ConsumerStatefulWidget {
 }
 
 class _MarketPageState extends ConsumerState<MarketPage> {
-  var _filter = _Filter.all;
+  var _filter = Filter2.all;
+  var _word = '';
+  Timer? _typing;
+  Counts3? _counts;
   final _search = TextEditingController();
+  final _scroll = ScrollController();
   var _searching = false;
 
   @override
   void initState() {
     super.initState();
-    _search.addListener(() => setState(() {}));
+    _search.addListener(() {
+      _typing?.cancel();
+      _typing = Timer(const Duration(milliseconds: 250), () => setState(() => _word = _search.text.trim()));
+    });
   }
 
   @override
   void dispose() {
+    _typing?.cancel();
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -49,16 +59,14 @@ class _MarketPageState extends ConsumerState<MarketPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final market = ref.watch(marketProvider);
-    final all = market.value ?? const <ModuleRow>[];
-    final word = _search.text.trim().toLowerCase();
-    final shown = [
-      for (final m in all)
-        if ((_filter == _Filter.all || (_filter == _Filter.installed ? isInstalled(m) : (m.package?.byMe ?? false))) &&
-            (word.isEmpty || '${m.name} ${m.id} ${kindsOf(m, l)}'.toLowerCase().contains(word)))
-          m,
-    ];
-    final groups = groupMarket(shown, l, byExecutor: _filter == _Filter.installed);
+    final query = (filter: _filter, q: _word);
+    final market = ref.watch(marketProvider(query));
+    final list = market.value;
+    // the segments' counts are the same whatever is searched: they stay while another list is read
+    final counts = _counts = list?.last.counts ?? _counts;
+    final groups = list == null
+        ? const <MarketGroup>[]
+        : groupMarket(list, l, byExecutor: _filter == Filter2.installed);
     final onExec = groups.any((g) => g.key == 'executor');
     return CcPushedPage(
       child: Column(
@@ -68,17 +76,20 @@ class _MarketPageState extends ConsumerState<MarketPage> {
             title: l.mkTitle,
             trailing: CcNavButton(
               icon: CupertinoIcons.search,
-              onTap: () => setState(() {
-                _searching = !_searching;
+              onTap: () {
+                setState(() => _searching = !_searching);
                 if (!_searching) _search.clear();
-              }),
+                // the box is at the top of the list, out of sight from further down
+                if (_searching && _scroll.hasClients) _scroll.jumpTo(0);
+              },
             ),
           ),
           Expanded(
             child: CustomScrollView(
+              controller: _scroll,
               physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
               slivers: [
-                CupertinoSliverRefreshControl(onRefresh: ref.read(marketProvider.notifier).reload),
+                CupertinoSliverRefreshControl(onRefresh: ref.read(marketProvider(query).notifier).reload),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
                   sliver: SliverList.list(
@@ -87,13 +98,13 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                         CcInput(controller: _search, icon: CupertinoIcons.search, placeholder: l.mkSearch),
                         const SizedBox(height: 10),
                       ],
-                      CcSegmented<_Filter>(
+                      CcSegmented<Filter2>(
                         value: _filter,
                         onChanged: (f) => setState(() => _filter = f),
                         items: [
-                          (_Filter.all, Text(l.wbListAll)),
-                          (_Filter.installed, Text(l.mkFilterInstalled(all.where(isInstalled).length))),
-                          (_Filter.mine, Text(l.mkFilterMine(all.where((m) => m.package?.byMe ?? false).length))),
+                          (Filter2.all, Text(l.wbListAll)),
+                          (Filter2.installed, Text(l.mkFilterInstalled(counts?.installed ?? 0))),
+                          (Filter2.mine, Text(l.mkFilterMine(counts?.mine ?? 0))),
                         ],
                       ),
                       if (!market.hasValue && !market.hasError)
@@ -103,10 +114,10 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                           padding: const EdgeInsets.only(top: 40),
                           child: Column(
                             children: [
-                              Text(failText(market.error!, l), style: TextStyle(color: c.text2, fontSize: 15)),
+                              Text(l.mkPageFailedAll, style: TextStyle(color: c.inkRed, fontSize: 15)),
                               CupertinoButton(
-                                onPressed: ref.read(marketProvider.notifier).reload,
-                                child: Text(l.mHomeRetry, style: TextStyle(color: c.inkBlue)),
+                                onPressed: () => ref.invalidate(marketProvider(query)),
+                                child: Text(l.mkPageRetry, style: TextStyle(color: c.inkBlue)),
                               ),
                             ],
                           ),
@@ -115,9 +126,9 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                         Padding(
                           padding: const EdgeInsets.only(top: 40),
                           child: Text(
-                            word.isNotEmpty
+                            _word.isNotEmpty
                                 ? l.mkNoneSearch
-                                : _filter == _Filter.mine
+                                : _filter == Filter2.mine
                                 ? l.mkNoneMine
                                 : l.mkNoneAll,
                             textAlign: TextAlign.center,
@@ -134,7 +145,7 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
                               ),
                               const SizedBox(width: 6),
-                              CcCount(g.items.length),
+                              CcCount(g.count),
                             ],
                           ),
                         ),
@@ -156,8 +167,10 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                           ),
                         ),
                       ],
+                      if (list != null && list.last.hasMore)
+                        _More(list: list, onMore: ref.read(marketProvider(query).notifier).more),
                       // the phone shows these states; acting on them is the computer's (02 手机端和 PC 端的一致口径)
-                      if (_filter == _Filter.installed && groups.isNotEmpty)
+                      if (_filter == Filter2.installed && groups.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
                           child: Text(
@@ -170,6 +183,44 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The end of the rows read so far: how many of how many, and 加载更多 / 正在加载 / 重试.
+class _More extends StatelessWidget {
+  const _More({required this.list, required this.onMore});
+  final MarketList list;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final failed = list.more == MarketMore.failed;
+    final busy = list.more == MarketMore.busy;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        children: [
+          Text(
+            failed ? l.mkPageFailed : l.mkPageShown(list.rows.length, list.last.total),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: failed ? c.inkRed : c.text3),
+          ),
+          const SizedBox(height: 8),
+          CcPrimaryButton(
+            secondary: true,
+            leading: busy ? const CupertinoActivityIndicator(radius: 8) : null,
+            label: busy
+                ? l.mkPageLoading
+                : failed
+                ? l.mkPageRetry
+                : l.mkPageMore,
+            onPressed: onMore,
           ),
         ],
       ),

@@ -687,12 +687,71 @@ export const ModuleExecutorList = Type.Object({
 });
 export type ModuleExecutorList = Static<typeof ModuleExecutorList>;
 
+/** 全部 / 已安装 / 我发布的 */
+export const MODULE_FILTERS = ['all', 'installed', 'mine'] as const;
+export type ModuleFilter = (typeof MODULE_FILTERS)[number];
+/** The market's groups in order; the external markets come last, one group each. */
+export const MODULE_GROUPS = [
+  'executor',
+  'official',
+  'here',
+  'shared',
+  'community',
+  'market',
+] as const;
+
+/** The market a page at a time: search and filter hold for every plugin the caller sees, not a page. */
+export const ModuleListQuery = Type.Object({
+  /** in the name, the id or the line saying what it adds (`moduleKinds`), in the caller's language */
+  q: Type.Optional(Type.String({ maxLength: 100 })),
+  filter: Type.Optional(Type.Enum(MODULE_FILTERS)),
+  /** the installed ones the workspace's executors run come first, in the group `executor` */
+  by_executor: Type.Optional(Type.Boolean()),
+  cursor: Type.Optional(Type.String({ maxLength: 1000 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type ModuleListQuery = Static<typeof ModuleListQuery>;
+
+/** One group as the search and filter leave it, however much of it was read. */
+export const ModuleGroup = Type.Object({
+  key: Type.Enum(MODULE_GROUPS),
+  /** key market: which one */
+  market: Type.Union([Type.Object({ id: Type.String(), name: Type.String() }), Type.Null()]),
+  count: Type.Integer(),
+});
+export type ModuleGroup = Static<typeof ModuleGroup>;
+
+/** A page, in the order of `groups`; the counts are of everything, not of the page. */
 export const ModuleList = Type.Object({
   items: Type.Array(ModuleRow),
-  next_cursor: Type.Null(),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
   has_more: Type.Boolean(),
+  /** how many the search and filter leave */
+  total: Type.Integer(),
+  groups: Type.Array(ModuleGroup),
+  /** how many each filter holds, without the search */
+  counts: Type.Object({ all: Type.Integer(), installed: Type.Integer(), mine: Type.Integer() }),
+  /** whether the caller manages plugins at all */
+  manage: ActionGate,
 });
 export type ModuleList = Static<typeof ModuleList>;
+
+/** What a plugin adds, as one line: a manifest has no written description. Shown, and searched in. */
+export function moduleKinds(
+  m: Pick<ModuleRow, 'contributes' | 'custom'>,
+  t: (key: string, values?: Record<string, number>) => string,
+): string {
+  const c = m.contributes;
+  const caps = (c.capabilities ?? []).filter((x) => x.kind !== 'event').length;
+  return [
+    ...(m.custom ? [t(`mk.own.kind.${m.custom.kind}`)] : []),
+    ...(c.connectors ?? []).map((x) => t(`mk.kind.connector.${x.category}`)),
+    ...(c.runtimes?.length ? [t('mk.kind.runtime')] : []),
+    ...(c.themes?.length ? [t('mk.kind.theme')] : []),
+    ...(c.views?.length ? [t('mk.kind.views', { n: c.views.length })] : []),
+    ...(caps ? [t('mk.kind.caps', { n: caps })] : []),
+  ].join(' · ');
+}
 
 /** Uninstalling, upgrading and installing again name the revision they were decided on. */
 export const ModuleRevQuery = Type.Object({ rev: Type.Optional(Type.Integer()) });

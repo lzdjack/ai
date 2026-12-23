@@ -11,7 +11,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "reference" / "src" / "v5"
 sys.path.insert(0, str(ROOT / "scripts"))
-from shell_pc import page, I  # noqa: E402
+from shell_pc import board_page, page, I  # noqa: E402
 
 
 def load(fn):
@@ -389,6 +389,68 @@ foot1 = (f'<span class="stat-pill sp-g">{I("check",13,2.8)}代码源 2 个已连
          '<button class="bigb pri">下一步：授权项目与代码<i data-i="chevr" data-s="16" data-w="2.4"></i></button>')
 html = OB.page(1, "先接通代码来源，再挑要装的插件", "代码来源至少接一个；插件按你们的情况推荐，一键装上，跳过也能开工", s1, foot=foot1, chip="该装哪些？问 AI")
 (OUT / "onboard-pc-1-plugins.html").write_text(html, encoding="utf-8")
+# ============ PC：市场列表分页的几种状态（展示板，只画左栏） ============
+def pager(state, shown=50, total=142):
+    """列表末尾一行：左边写已显示几个，右边「加载更多」；加载中按钮转圈，失败写原因和「重试」。"""
+    if state == "busy":
+        r = '<span class="cc-btn cc-btn-sm cc-btn-sec is-loading"><span class="cc-spinner cc-spinner-sm"></span>正在加载</span>'
+    elif state == "fail":
+        r = '<span class="cc-btn cc-btn-sm cc-btn-sec">重试</span>'
+    else:
+        r = '<span class="cc-btn cc-btn-sm cc-btn-sec">加载更多</span>'
+    t = '<span class="grow" style="color:var(--ink-red)">后面的没加载出来</span>' if state == "fail" else f'<span class="t3 grow">已显示 {shown} 个，共 {total} 个</span>'
+    return f'<div class="mk-more row g8 f12">{t}{r}</div>'
+
+
+PAGED_CSS = CSS + '''
+<style>
+.mk-more{padding:12px 10px 4px}
+.mk-center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.pg-cols{display:flex;gap:22px;justify-content:center;align-items:flex-start;padding:52px 40px 0}
+.pg-lbl{font-size:13px;font-weight:700;text-align:center;margin-top:14px}
+.pg-lbl em{display:block;font-style:normal;font-weight:500;font-size:12px;color:var(--text-3);margin-top:3px}
+.pg-cols .mk-list{-webkit-mask-image:none;mask-image:none}
+</style>'''
+
+PAGED_ROWS = [
+    ("Sentry 报错收单", "3 个能力", "alert", "violet"), ("值班日历", "1 处界面入口", "list", "purple"),
+    ("接口文档同步", "2 个能力", "book", "teal"), ("压测报告", "4 个能力", "zap", "pink"),
+    ("依赖漏洞巡检", "2 个能力", "shield", "blue"), ("灰度观察", "2 处界面入口", "check", "orange"),
+    ("访问密钥轮换", "1 个能力", "key", "slate"), ("分支清理", "2 个能力", "git", "indigo"),
+]
+
+
+def paged_list(body, q="", counts=(142, 12, 1)):
+    box = (f'<span class="f12" style="color:var(--text)">{q}</span>' if q else '<span class="f12">搜索插件、连接器、主题…</span>')
+    return f'''<section class="glass pn" style="width:304px;height:700px;flex:none;padding:16px 10px 10px;display:flex;flex-direction:column">
+  <div class="row" style="padding:0 8px 8px"><span class="f18 w7 grow">插件市场</span>
+    <span class="btn2 sm" style="background:var(--fill);color:var(--text)">{I("plus",13,2.3)}新建插件</span></div>
+  <div class="row g8" style="margin:0 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",14)}{box}</div>
+  <div class="cc-seg cc-seg-sm" style="margin:10px 6px 2px;display:flex"><span class="on" style="flex:1">全部 {counts[0]}</span><span style="flex:1">已安装 {counts[1]}</span><span style="flex:1">我发布的 {counts[2]}</span></div>
+  <div class="mk-list" style="display:flex;flex-direction:column">{body}</div>
+</section>'''
+
+
+def paged_rows(n, frm=0, on=-1):
+    return "".join(row(a, b, ic(c), GR[d], "社区", "tg-n", on=(i == on)) for i, (a, b, c, d) in enumerate(PAGED_ROWS[frm:frm + n]))
+
+
+def paged_col(inner, t, d):
+    return f'<div>{inner}<div class="pg-lbl">{t}<em>{d}</em></div></div>'
+
+
+_tail = head("社区", 128) + paged_rows(7)
+_none = ('<div class="mk-center"><span class="f12" style="color:var(--ink-red)">插件没加载出来</span>'
+         '<span class="cc-btn cc-btn-sm cc-btn-sec">重试</span></div>')
+html = board_page("插件市场 · 分页加载 · PC", PAGED_CSS + '<div class="pg-cols">'
+    + paged_col(paged_list(_tail + pager("more")), "加载更多", "组头写整组有几个，不是已加载几个")
+    + paged_col(paged_list(_tail + pager("busy")), "正在加载", "已加载的照常能看能点")
+    + paged_col(paged_list(_tail + pager("fail")), "没加载出来", "已加载的都留着，点重试接着来")
+    + paged_col(paged_list(_none), "第一页就没加载出来", "搜索、切换分段失败时也这样")
+    + "</div>")
+(OUT / "pc-market-paging.html").write_text(html, encoding="utf-8")
+
+
 print("ok: pc-market-sources / publish / install, onboard-pc-1-plugins")
 
 
@@ -810,6 +872,33 @@ def m_egress_rule():
     return mphone(inner)
 
 
+MP_ROWS = [("Sentry 报错收单", "3 个能力", "alert", "violet"), ("值班日历", "1 处界面入口", "list", "purple"),
+           ("接口文档同步", "2 个能力", "book", "teal"), ("压测报告", "4 个能力", "zap", "pink"),
+           ("依赖漏洞巡检", "2 个能力", "shield", "blue"), ("灰度观察", "2 处界面入口", "check", "orange"),
+           ("访问密钥轮换", "1 个能力", "key", "slate")]
+
+
+def m_paged(state):
+    """市场列表翻到已加载的末尾：加载更多 / 正在加载 / 没加载出来。"""
+    def fn():
+        srch = f'<span class="nb2 glass">{I("search", 17)}</span>'
+        btn = 'class="bigbtn" style="margin-top:8px;background:var(--fill);color:var(--text)"'
+        foot = {
+            "more": f'<div class="f12 t3" style="text-align:center">已显示 50 个，共 142 个</div><button {btn}>加载更多</button>',
+            "busy": f'<div class="f12 t3" style="text-align:center">已显示 50 个，共 142 个</div><button {btn}><span class="cc-spinner"></span>正在加载</button>',
+            "fail": f'<div class="f12" style="text-align:center;color:var(--ink-red)">后面的没加载出来</div><button {btn}>重试</button>',
+        }[state]
+        rows = "".join(mrow(a, b, c, d, "社区", CHEV) for a, b, c, d in MP_ROWS)
+        return mphone(f'''{mnav("设置", "插件市场", srch)}
+<div class="pad" style="height:700px;overflow:hidden">
+  <div class="cc-m-seg" style="margin-top:4px"><span class="on">全部</span><span>已安装 12</span><span>我发布的 1</span></div>
+  {gh("社区", 128)}
+  <div class="grp glass">{rows}</div>
+  <div style="padding:14px 0 0">{foot}</div>
+</div>''')
+    return fn
+
+
 def mboard(title, phones):
     cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
@@ -825,6 +914,7 @@ MB = {
     "m-plugin-dist2.html": ("移动端 · 插件推荐、发布与安装策略", [(m_onboard, "首次使用 · 推荐插件", "一键装，可跳过"), (m_publish, "发布", "谁看得见：四档"), (m_policy, "谁能用上", "管理员按角色或部门装好")]),
     "m-plugin-dist3.html": ("移动端 · 插件状态与部署说明", [(m_states, "已安装的状态", "可升级、待批准、已停用"), (m_detail_states, "详情里的状态", "处理到电脑上，部署说明能看"), (m_deploy, "部署说明", "只读，内容同电脑")]),
     "m-egress.html": ("移动端 · AI 同事出网", [(m_egress, "设置 · 全局 AI · AI 同事出网", "四种电脑各放什么，规则只看不改"), (m_egress_log, "出网记录", "换上密钥和拦下的，写原因"), (m_egress_rule, "一条规则", "带哪个密钥，改到电脑上")]),
+    "m-market-paging.html": ("移动端 · 插件市场分页加载", [(m_paged("more"), "加载更多", "组头写整组有几个"), (m_paged("busy"), "正在加载", "已加载的照常能点"), (m_paged("fail"), "没加载出来", "已加载的留着，点重试接着来")]),
     "m-plugin-dist4.html": ("移动端 · 插件跑在我们的执行器上", [(m_install_exec, "安装 · 跑在执行器上", "选执行器，填启动值"), (m_states_exec, "已安装的服务状态", "运行中、启动中、启动失败、执行器离线"), (m_detail_exec, "详情 · 执行器离线", "连上后自动恢复，换执行器到电脑上")]),
 }
 for fn, (t, ph) in MB.items():

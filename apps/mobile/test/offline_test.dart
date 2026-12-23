@@ -190,7 +190,15 @@ class _Server implements HttpClientAdapter {
         'themes': <Object>[],
         'app_sandbox_url': 'http://apps.cc.test/',
       }),
-      'GET /v1/workspaces/ws1/modules' => _json(200, {'items': <Object>[], 'next_cursor': null, 'has_more': false}),
+      'GET /v1/workspaces/ws1/modules' => _json(200, {
+        'items': <Object>[],
+        'next_cursor': null,
+        'has_more': false,
+        'total': 0,
+        'groups': const <Object>[],
+        'counts': {'all': 0, 'installed': 0, 'mine': 0},
+        'manage': {'visible': true, 'allowed': true, 'reason_code': null},
+      }),
       'POST /v1/ws-ticket' => _json(200, {'ticket': 't-${calls.length}', 'expires_in': 15}),
       _ => _json(404, {'code': 'http.not_found', 'message': route}),
     };

@@ -4,6 +4,7 @@
 // export formats hold exactly what the database holds for the filter, nothing of another workspace;
 // a spreadsheet formula in a cell is defused; an export is recorded itself (and never counts
 // itself); over the limit nothing is exported nor recorded.
+import { AUDIT_TYPES } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +13,7 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { tr } from '../src/service/i18n.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -130,6 +132,17 @@ async function dbCount(ws: string, from: string, to: string, types: string[] = [
   );
   return r.rows[0].n as number;
 }
+
+describe('审计类型的名字', () => {
+  // the list itself is kept complete by the types: recordEvent takes no type outside AUDIT_TYPES
+  it('会记进安全审计的每一种类型都有中文名和英文名', () => {
+    for (const type of AUDIT_TYPES) {
+      const key = `adm.aud.type.${type}`;
+      expect(tr(key), key).toMatch(/\p{Script=Han}/u);
+      expect(tr(key, undefined, 'en-US'), key).not.toMatch(/\p{Script=Han}|^adm\./u);
+    }
+  });
+});
 
 describe('安全审计（M2p-5，06 §2.11）', () => {
   it('只有有审计权限的人看得到；条数、翻页和两种导出都和库里一致；导出本身记一条', async () => {

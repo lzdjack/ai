@@ -47,7 +47,7 @@ export function SettingsAccounts(p: {
   platform: PlatformCalls;
   plugins: () => Promise<PluginInfo[]>;
   password: PasswordCalls;
-  market: Pick<MarketCalls, 'modules' | 'settings' | 'saveSettings'>;
+  market: Pick<MarketCalls, 'installed' | 'settings' | 'saveSettings'>;
   /** reads again whenever a plugin is installed, switched or removed */
   follow?: (read: () => Promise<unknown>) => () => void;
   me: Me;

@@ -1112,7 +1112,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             nav={nav}
             meId={me.id}
             follow={followOrg}
-            modules={market.modules}
+            modules={market.installed}
             onMarket={() => setDock('market')}
             onChanged={changed}
           />

@@ -726,7 +726,15 @@ class TicketServer implements HttpClientAdapter {
       });
     }
     if (route == 'GET /v1/workspaces/ws1/modules') {
-      return _json(200, {'items': const <Object>[], 'next_cursor': null, 'has_more': false});
+      return _json(200, {
+        'items': const <Object>[],
+        'next_cursor': null,
+        'has_more': false,
+        'total': 0,
+        'groups': const <Object>[],
+        'counts': {'all': 0, 'installed': 0, 'mine': 0},
+        'manage': {'visible': true, 'allowed': true, 'reason_code': null},
+      });
     }
     if (route.startsWith('GET /v1/workspaces/ws1/evidence/att')) {
       return ResponseBody.fromBytes(
