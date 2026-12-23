@@ -184,6 +184,27 @@ describe('外部市场（M2v-5）', () => {
     expect(listed.import.allowed).toBe(true);
   });
 
+  it('一次一个往后翻：市场的插件跨页也不重不漏，组头是整组的数', async () => {
+    type Page = {
+      items: ModuleRow[];
+      next_cursor: string | null;
+      groups: { key: string; count: number }[];
+    };
+    const all = await list('b');
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const at: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+      const page: Page = await ok<Page>('b', 'GET', `/modules?limit=1${at}`);
+      seen.push(...page.items.map((m) => m.id));
+      expect(page.groups.find((g) => g.key === 'market')?.count).toBe(
+        all.filter((m) => m.origin === 'market').length,
+      );
+      cursor = page.next_cursor;
+    } while (cursor && seen.length <= all.length);
+    expect(seen).toEqual(all.map((m) => m.id));
+  });
+
   it('装上就能用', async () => {
     const id = (await fromMarket('b')).find((r) => r.name === '集团看板')!.id;
     expect(

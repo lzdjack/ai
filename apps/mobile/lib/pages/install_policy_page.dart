@@ -91,7 +91,7 @@ class _InstallPolicyPageState extends ConsumerState<InstallPolicyPage> {
       _error = null;
     });
     try {
-      await ref.read(marketProvider.notifier).setPolicy(m, v);
+      await ref.read(marketRowProvider(widget.id).notifier).setPolicy(m, v);
       if (mounted) Navigator.of(context).pop();
     } on Object catch (e) {
       if (mounted) setState(() => _error = failText(e, L.of(context)));
@@ -104,7 +104,7 @@ class _InstallPolicyPageState extends ConsumerState<InstallPolicyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final m = ref.watch(marketRowProvider(widget.id));
+    final m = ref.watch(marketRowProvider(widget.id)).value;
     final a = ref.watch(audienceProvider).value ?? const Audience(roles: [], departments: []);
     final back = widget.back ?? l.mMkDetail;
     if (m == null) {

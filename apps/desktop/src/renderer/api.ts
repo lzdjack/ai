@@ -47,6 +47,7 @@ import type {
   PluginInfo,
   ModuleExecutorList,
   ModuleList,
+  ModuleListQuery,
   ModuleRow,
   RecommendedModuleList,
   ProjectSkillList,
@@ -450,6 +451,24 @@ interface Page<T> {
   has_more: boolean;
 }
 
+/** A page of the plugin market: its search and filter hold for every plugin the caller sees. */
+function modulePage(ws: string, q: ModuleListQuery): Promise<ModuleList> {
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') query.set(k, String(v));
+  return call<ModuleList>('GET', `/v1/workspaces/${ws}/modules?${query.toString()}`);
+}
+/** Every installed plugin, page by page. */
+async function installedModules(ws: string): Promise<ModuleRow[]> {
+  const rows: ModuleRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const r = await modulePage(ws, { filter: 'installed', limit: 200, cursor });
+    rows.push(...r.items);
+    cursor = r.next_cursor ?? undefined;
+  } while (cursor);
+  return rows;
+}
+
 /** The first-run wizard's calls in one workspace (06 §10.3; all paths under /v1/workspaces/:ws). */
 export function onboardingCalls(ws: string): OnboardingCalls {
   const w = `/v1/workspaces/${ws}`;
@@ -554,7 +573,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<Page<RemoteProject>>('GET', `${w}/connectors/${id}/remote-projects`).then(
         (r) => r.items,
       ),
-    modules: () => call<ModuleList>('GET', `${w}/modules`).then((r) => r.items),
+    modules: () => installedModules(ws),
     recommendations: () =>
       call<RecommendedModuleList>('GET', `${w}/module-recommendations`).then((r) => r.items),
     installModule: (id, host_scopes) =>
@@ -810,7 +829,9 @@ export function marketCalls(ws: string): MarketCalls {
         ),
       people: () => intakeCalls(ws).people(),
     },
-    modules: () => call<ModuleList>('GET', w),
+    modules: (q) => modulePage(ws, q),
+    installed: () => installedModules(ws),
+    module: (id) => call<ModuleRow>('GET', of(id)),
     install: async (id, body) =>
       call<ModuleRow>('POST', `${of(id)}/install`, await sealedDeployEnv(ws, id, body)),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),

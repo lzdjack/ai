@@ -8,6 +8,8 @@ import {
   extKey,
   isReadKey,
   manifestKeys,
+  moduleKinds,
+  MODULE_GROUPS,
   reviewOf,
   secretFieldsOf,
   settingFilled,
@@ -18,7 +20,10 @@ import {
   type HostScope,
   type InstallModuleRequest,
   type ModuleExecutorList,
+  type ModuleFilter,
+  type ModuleGroup,
   type ModuleList,
+  type ModuleListQuery,
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
@@ -56,6 +61,7 @@ import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { sha256 } from './auth-crypto.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
+import { tr, type Locale } from './i18n.ts';
 import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
 import {
   approvedOf,
@@ -262,6 +268,22 @@ function originOf(official: boolean, p: CustomEntity | null, v: Viewer): ModuleO
   return p.visibility === 'people' && p.ownerUserId !== v.userId ? 'shared' : 'here';
 }
 
+/** what is in force here once installed, else what is on offer */
+const shownOf = (m: Module) =>
+  installedHere(m) && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
+
+const marketOf = (p: CustomEntity | null, markets: Seen['markets']) =>
+  p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null;
+
+const madeByMe = (p: CustomEntity | null, v: Viewer) =>
+  !!p && p.workspaceId === v.workspaceId && p.ownerUserId === v.userId;
+
+/** its makers edit it in the workspace it was made in, if they see it */
+const customOf = (p: CustomEntity | null, v: Viewer): ModuleRow['custom'] =>
+  p && p.kind !== 'declarative' && p.workspaceId === v.workspaceId && !p.marketId && visibleTo(p, v)
+    ? { kind: p.kind, place: placeOf(p) }
+    : null;
+
 function toWire(
   s: SourceSettings,
   m: Module,
@@ -269,9 +291,8 @@ function toWire(
 ): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
-  const installed = m.state === 'enabled' || m.state === 'disabled';
-  // what is in force here once installed, else what is on offer
-  const shown = installed && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
+  const installed = installedHere(m);
+  const shown = shownOf(m);
   const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
   const expires =
     m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
@@ -285,7 +306,7 @@ function toWire(
     state: m.state,
     official,
     origin: originOf(official, p, v),
-    market: p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null,
+    market: marketOf(p, markets),
     contributes: shown.contributes ?? {},
     permissions: (shown.permissions ?? []).map((p) => {
       const key = extKey(m.id, p.action);
@@ -310,15 +331,11 @@ function toWire(
     manage: gate(perms, MANAGE),
     install_policy: installed && m.row ? policyOf(m.row) : null,
     for_me: installed && m.row ? forMe(m.row, who) : null,
-    // its makers edit it in the workspace it was made in, if they see it
-    custom:
-      p && p.kind !== 'declarative' && fromHere && !p.marketId && visibleTo(p, v)
-        ? { kind: p.kind, place: placeOf(p) }
-        : null,
+    custom: customOf(p, v),
     package: p && {
       visibility: p.visibility,
       from_here: fromHere,
-      by_me: fromHere && p.ownerUserId === v.userId,
+      by_me: madeByMe(p, v),
     },
     service:
       p && remoteElsewhere(p, v.workspaceId)
@@ -490,7 +507,6 @@ async function deployEnvOf(
 export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
   (await moduleOf(tx, s, id)).state;
 
-/** Every member sees the list; what they may do is in the gates. */
 /** The executors a plugin's service may be run on (M3t), for whoever manages plugins. */
 export function listModuleExecutors(
   db: Db,
@@ -504,18 +520,153 @@ export function listModuleExecutors(
   });
 }
 
+const PAGE = 50;
+/** one order for everybody, whatever the server's own language */
+const byName = new Intl.Collator('zh-CN');
+
+/** Extensions first, then connectors, engines, themes. */
+const rankOf = (c: NonNullable<PluginManifest['contributes']>) =>
+  c.views?.length || c.capabilities?.length
+    ? 0
+    : c.connectors?.length
+      ? 1
+      : c.runtimes?.length
+        ? 2
+        : 3;
+
+/**
+ * Where a plugin stands in the list: its group, the external market's name and id, what it is, its name
+ * and its id, so no two stand alike. A cursor is the last row's: the next page is what stands after it,
+ * whether or not that row is still there.
+ */
+type Standing = [
+  group: number,
+  market: string,
+  marketId: string,
+  rank: number,
+  name: string,
+  id: string,
+];
+const byStanding = (a: Standing, b: Standing): number => {
+  for (const [i, x] of a.entries()) {
+    const y = b[i]!;
+    const d =
+      typeof x === 'number'
+        ? x - (y as number)
+        : byName.compare(x, y as string) || (x < (y as string) ? -1 : x > (y as string) ? 1 : 0);
+    if (d) return d;
+  }
+  return 0;
+};
+const cursorOf = (at: Standing) => Buffer.from(JSON.stringify(at)).toString('base64url');
+function standingOf(cursor: string): Standing {
+  try {
+    const at = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as unknown;
+    if (
+      Array.isArray(at) &&
+      at.length === 6 &&
+      at.every((x, i) => typeof x === (i === 0 || i === 3 ? 'number' : 'string'))
+    )
+      return at as Standing;
+  } catch {
+    // not one of ours
+  }
+  throw new ApiFailure(400, 'common.invalid_request');
+}
+
+/** The market, a page at a time. Every member sees it; what they may do is in the gates. */
 export function listModules(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
+  q: ModuleListQuery = {},
+  locale: Locale = 'zh-CN',
 ): Promise<ModuleList> {
+  const after = q.cursor ? standingOf(q.cursor) : null;
+  const word = q.q?.trim().toLowerCase();
   return inWorkspace(db, userId, ws, async (tx) => {
     const seen = await seenBy(tx, userId);
-    const items = [...(await modulesOf(tx, s)).values()]
-      .filter((m) => listedFor(m, seen.v))
-      .map((m) => toWire(s, m, seen));
-    return { items, next_cursor: null, has_more: false };
+    const { v } = seen;
+    const all = [...(await modulesOf(tx, s)).values()].filter((m) => listedFor(m, v));
+    const holds: Record<ModuleFilter, (m: Module) => boolean> = {
+      all: () => true,
+      installed: installedHere,
+      mine: (m) => madeByMe(m.pkg, v),
+    };
+    const matches = (m: Module) => {
+      if (!word) return true;
+      const c = shownOf(m);
+      const kinds = moduleKinds(
+        { contributes: c.contributes ?? {}, custom: customOf(m.pkg, v) },
+        (key, values) => tr(key, values, locale),
+      );
+      return `${c.name} ${m.id} ${kinds}`.toLowerCase().includes(word);
+    };
+    const onExecutor = (m: Module) =>
+      !!q.by_executor &&
+      installedHere(m) &&
+      !!m.pkg &&
+      remoteElsewhere(m.pkg, v.workspaceId) &&
+      m.row?.runBy === 'executor' &&
+      !!m.row.runnerId;
+    const found = all
+      .filter((m) => holds[q.filter ?? 'all'](m) && matches(m))
+      .map((m) => {
+        const c = shownOf(m);
+        const key: ModuleGroup['key'] = onExecutor(m)
+          ? 'executor'
+          : originOf(!!m.pkg?.verified, m.pkg, v);
+        const market = key === 'market' ? marketOf(m.pkg, seen.markets) : null;
+        const at: Standing = [
+          MODULE_GROUPS.indexOf(key),
+          market?.name ?? '',
+          market?.id ?? '',
+          rankOf(c.contributes ?? {}),
+          c.name,
+          m.id,
+        ];
+        return { m, key, market, at };
+      })
+      .sort((a, b) => byStanding(a.at, b.at));
+    const groups: ModuleGroup[] = [];
+    for (const { key, market } of found) {
+      const g = groups.at(-1);
+      if (g?.key === key && g.market?.id === market?.id) g.count++;
+      else groups.push({ key, market, count: 1 });
+    }
+    const rest = after ? found.filter((x) => byStanding(x.at, after) > 0) : found;
+    const page = rest.slice(0, q.limit ?? PAGE);
+    const more = rest.length > page.length;
+    return {
+      items: page.map((x) => toWire(s, x.m, seen)),
+      next_cursor: more ? cursorOf(page.at(-1)!.at) : null,
+      has_more: more,
+      total: found.length,
+      groups,
+      counts: {
+        all: all.length,
+        installed: all.filter(holds.installed).length,
+        mine: all.filter(holds.mine).length,
+      },
+      manage: gate(seen.perms, MANAGE),
+    };
+  });
+}
+
+/** One plugin as the list would show it: the open one, whichever page it is on. */
+export function getModule(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<ModuleRow> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const seen = await seenBy(tx, userId);
+    const m = await moduleOf(tx, s, id);
+    if (!listedFor(m, seen.v)) throw new ApiFailure(404, 'module.not_found');
+    return toWire(s, m, seen);
   });
 }
 

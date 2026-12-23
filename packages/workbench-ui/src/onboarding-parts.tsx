@@ -107,7 +107,7 @@ export interface OnboardingCalls extends OpLogCalls {
   /** whether the caller may add and remove them */
   mayManageConnectors(): Promise<boolean>;
   remoteProjects(connectorId: string): Promise<RemoteProject[]>;
-  /** the plugins of the workspace: which connector types of plugins are installed (06 §12.6 第 3 条) */
+  /** the workspace's installed plugins: which connector types of plugins there are (06 §12.6 第 3 条) */
   modules(): Promise<ModuleRow[]>;
   /** official plugins suggested by what the team filled in */
   recommendations(): Promise<RecommendedModule[]>;

@@ -9,7 +9,10 @@ import {
   type CustomKind,
   type HostScope,
   type InstallModuleRequest,
+  moduleKinds,
+  type ModuleFilter,
   type ModuleList,
+  type ModuleListQuery,
   type ModuleExecutor,
   type ModuleRow,
   type SetModuleRuntimeRequest,
@@ -33,9 +36,8 @@ import {
   SearchIcon,
   Seg,
   useT,
-  type Translate,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { Drawer } from './onboarding-drawers.tsx';
 import { KindMark, OwnPluginDrawer, type OwnPluginCalls } from './own-plugin-drawers.tsx';
@@ -62,7 +64,12 @@ export interface MarketCalls extends PluginSettingsCalls {
   own: OwnPluginCalls;
   /** 发布: who sees one of the workspace's own (06 §12.6 第 2 条) */
   publish: PublishCalls;
-  modules(): Promise<ModuleList>;
+  /** a page of the market (06 §12.6 第 2 条) */
+  modules(q: ModuleListQuery): Promise<ModuleList>;
+  /** every installed one */
+  installed(): Promise<ModuleRow[]>;
+  /** one plugin, whichever page it is on */
+  module(id: string): Promise<ModuleRow>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
   /** the executors that may run a plugin's service (M3t, 06 §12.6 第 4 条) */
@@ -87,12 +94,6 @@ export interface MarketCalls extends PluginSettingsCalls {
   removeMarket(id: string, rev: number): Promise<void>;
 }
 
-type Filter = 'all' | 'installed' | 'mine';
-
-/** the market's groups, in order (06 §12.6 第 2 条); the external markets come last, one group each */
-const ORIGINS = ['official', 'here', 'shared', 'community'] as const;
-const mine = (m: ModuleRow) => !!m.package?.by_me;
-
 const installed = (m: ModuleRow) => m.state === 'enabled' || m.state === 'disabled';
 const markOf = (m: ModuleRow) => ({ module_id: m.id, module_name: m.name, icon: m.icon });
 /** what it may be allowed yet: scopes left out so far and permissions an upgrade added or raised */
@@ -105,25 +106,81 @@ const waitingCount = (m: ModuleRow) => waiting(m).scopes.length + waiting(m).key
 const capsOf = (m: ModuleRow) =>
   (m.contributes.capabilities ?? []).filter((c) => c.kind !== 'event');
 
-/** What it adds, as one line: there is no written description in a manifest. */
-function kindsOf(m: ModuleRow, t: Translate) {
-  const c = m.contributes;
-  const caps = capsOf(m).length;
-  return [
-    ...(m.custom ? [t(`mk.own.kind.${m.custom.kind}`)] : []),
-    ...(c.connectors ?? []).map((x) => t(`mk.kind.connector.${x.category}`)),
-    ...(c.runtimes?.length ? [t('mk.kind.runtime')] : []),
-    ...(c.themes?.length ? [t('mk.kind.theme')] : []),
-    ...(c.views?.length ? [t('mk.kind.views', { n: c.views.length })] : []),
-    ...(caps ? [t('mk.kind.caps', { n: caps })] : []),
-  ].join(' · ');
-}
+/** the external market of a group, null for the platform's own */
+const groupKey = (g: { key: string; market: { id: string } | null }) =>
+  g.market ? `market:${g.market.id}` : g.key;
+const keyOf = (m: ModuleRow) => (m.market ? `market:${m.market.id}` : m.origin);
 
-/** The installed ones stay together by what they are: extensions, connectors, engines, themes. */
-const rank = (m: ModuleRow) => {
-  const c = m.contributes;
-  if (c.views?.length || c.capabilities?.length) return 0;
-  return c.connectors?.length ? 1 : c.runtimes?.length ? 2 : 3;
+const PAGE = 50;
+
+/**
+ * The list as far as it was read. A search or filter starts over; a live change reads as many again as
+ * were shown, so nobody loses their place.
+ */
+function useModulePages(
+  calls: Pick<MarketCalls, 'modules'>,
+  follow: (read: () => Promise<unknown>) => () => void,
+  filter: ModuleFilter,
+  q: string,
+) {
+  const [list, setList] = useState<ModuleList | null>(null);
+  /** what did not load: the list itself, or what comes after the rows shown */
+  const [failed, setFailed] = useState<'list' | 'more' | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** the read whose answer counts, and how many rows it is for */
+  const turn = useRef(0);
+  const want = useRef(PAGE);
+  const key = `${filter}:${q}`;
+  const shownKey = useRef('');
+
+  const load = useCallback(async () => {
+    const mine = ++turn.current;
+    if (shownKey.current !== key) want.current = PAGE;
+    try {
+      let r = await calls.modules({ filter, q, limit: PAGE });
+      let items = r.items;
+      while (r.next_cursor && items.length < want.current && mine === turn.current) {
+        r = await calls.modules({ filter, q, limit: PAGE, cursor: r.next_cursor });
+        items = joined(items, r.items);
+      }
+      if (mine !== turn.current) return;
+      shownKey.current = key;
+      setList({ ...r, items });
+      setFailed(null);
+      setBusy(false);
+    } catch {
+      if (mine !== turn.current) return;
+      setBusy(false);
+      // rows already shown for this search stay
+      if (shownKey.current !== key) setFailed('list');
+      else if (want.current > PAGE) setFailed('more');
+    }
+  }, [calls, filter, q, key]);
+  useEffect(() => follow(load), [follow, load]);
+
+  const more = async () => {
+    if (!list?.next_cursor) return;
+    const mine = ++turn.current;
+    want.current = list.items.length + PAGE;
+    setBusy(true);
+    setFailed(null);
+    try {
+      const r = await calls.modules({ filter, q, limit: PAGE, cursor: list.next_cursor });
+      if (mine !== turn.current) return;
+      setList({ ...r, items: joined(list.items, r.items) });
+      setBusy(false);
+    } catch {
+      if (mine !== turn.current) return;
+      setBusy(false);
+      setFailed('more');
+    }
+  };
+  return { list, setList, failed, busy, load, more };
+}
+/** a plugin that moved while the list was read shows once */
+const joined = (a: ModuleRow[], b: ModuleRow[]) => {
+  const had = new Set(a.map((m) => m.id));
+  return [...a, ...b.filter((m) => !had.has(m.id))];
 };
 
 export function PluginMarket(p: {
@@ -135,13 +192,12 @@ export function PluginMarket(p: {
 }) {
   const t = useT();
   const { calls, follow } = p;
-  const [items, setItems] = useState<ModuleRow[] | null>(null);
   const [markets, setMarkets] = useState<PluginMarketList | null>(null);
   /** 导入外部市场 (null) or the one managed */
   const [market, setMarket] = useState<{ id: string | null } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<ModuleFilter>('all');
   const [q, setQ] = useState('');
+  const [word, setWord] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
   /** a plugin of the workspace's own that is made or changed */
@@ -149,63 +205,64 @@ export function PluginMarket(p: {
   /** the plugin whose 发布 drawer is open */
   const [publishing, setPublishing] = useState<string | null>(null);
 
-  const load = useCallback(
-    () =>
-      Promise.all([
-        calls.modules(),
-        // without the market list the plugins still show, grouped by what their rows say
-        calls.markets().catch(() => null),
-      ]).then(
-        ([r, ms]) => {
-          setItems(r.items);
-          setMarkets(ms);
-          setError(null);
-        },
-        (e: unknown) => setError(errText(e)),
-      ),
+  useEffect(() => {
+    const id = setTimeout(() => setWord(q.trim()), 250);
+    return () => clearTimeout(id);
+  }, [q]);
+  const pages = useModulePages(calls, follow, filter, word);
+  const { list, setList } = pages;
+  const items = list?.items ?? [];
+
+  // the open plugin stays open when the rows read so far do not hold it
+  const [kept, setKept] = useState<ModuleRow | null>(null);
+  const keptIs = (id: string | null) => (id && kept?.id === id ? kept : null);
+  const open = picked
+    ? (items.find((m) => m.id === picked) ?? keptIs(picked) ?? items[0] ?? null)
+    : (items[0] ?? (word ? null : kept));
+  useEffect(() => {
+    if (open) setKept(open);
+  }, [open]);
+  const beyond = list && open && !items.some((m) => m.id === open.id) ? open.id : null;
+  useEffect(() => {
+    if (!beyond) return;
+    return follow(() =>
+      calls.module(beyond).then(setKept, (e: unknown) => {
+        if ((e as { status?: number }).status === 404) {
+          setKept(null);
+          setPicked(null);
+        }
+      }),
+    );
+  }, [beyond, calls, follow]);
+
+  const loadMarkets = useCallback(
+    // without the market list the plugins still show, grouped by what their rows say
+    () => calls.markets().then(setMarkets, () => {}),
     [calls],
   );
-  useEffect(() => follow(load), [follow, load]);
+  useEffect(() => follow(loadMarkets), [follow, loadMarkets]);
+  const load = () => Promise.all([pages.load(), loadMarkets()]);
 
-  const all = useMemo(
-    () => [...(items ?? [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)),
-    [items],
-  );
-  const word = q.trim().toLowerCase();
-  const shown = all.filter(
-    (m) =>
-      (filter === 'all' || (filter === 'installed' ? installed(m) : mine(m))) &&
-      (!word || `${m.name} ${m.id} ${kindsOf(m, t)}`.toLowerCase().includes(word)),
-  );
-  const repos = new Map<string, string>();
-  for (const x of markets?.items ?? []) repos.set(x.id, x.name);
-  for (const m of all)
-    if (m.market && !repos.has(m.market.id)) repos.set(m.market.id, m.market.name);
-  const groups = [
-    ...ORIGINS.map((o) => ({
-      key: o,
-      label: t(`mk.group.${o}`),
-      market: null as string | null,
-      items: shown.filter((m) => m.origin === o),
-    })),
-    ...[...repos].map(([id, name]) => ({
-      key: `market:${id}`,
-      label: t('mk.group.market', { name }),
-      market: id,
-      items: shown.filter((m) => m.origin === 'market' && m.market?.id === id),
-    })),
-  ].filter((g) => g.items.length);
+  const groups = (list?.groups ?? [])
+    .map((g) => ({
+      key: groupKey(g),
+      label: g.market ? t('mk.group.market', { name: g.market.name }) : t(`mk.group.${g.key}`),
+      market: g.market?.id ?? null,
+      count: g.count,
+      items: items.filter((m) => keyOf(m) === groupKey(g)),
+    }))
+    .filter((g) => g.items.length);
   const canImport = !!markets?.import.allowed;
   const managed = market?.id ? markets?.items.find((x) => x.id === market.id) : undefined;
-  const open =
-    all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
-  const canMake = all.some((m) => m.manage.allowed);
-  const acting = act ? all.find((m) => m.id === act.id) : undefined;
+  const failedFirst = pages.failed === 'list';
+  const canMake = !!list?.manage.allowed;
+  const acting = act ? (items.find((m) => m.id === act.id) ?? keptIs(act.id)) : undefined;
   const audience = useAudience(calls.audience);
 
   /** what came back takes the row's place; the live event reads the list again after it */
   const done = (m: ModuleRow) => {
-    setItems((xs) => xs?.map((x) => (x.id === m.id ? m : x)) ?? null);
+    setList((l) => l && { ...l, items: l.items.map((x) => (x.id === m.id ? m : x)) });
+    setKept(m);
     setPicked(m.id);
     setAct(null);
   };
@@ -239,22 +296,18 @@ export function PluginMarket(p: {
             size="sm"
             value={filter}
             onChange={setFilter}
-            items={[
-              { key: 'all', label: t('mk.filter.all', { n: all.length }) },
-              {
-                key: 'installed',
-                label: t('mk.filter.installed', { n: all.filter(installed).length }),
-              },
-              { key: 'mine', label: t('mk.filter.mine', { n: all.filter(mine).length }) },
-            ]}
+            items={(['all', 'installed', 'mine'] as const).map((key) => ({
+              key,
+              label: t(`mk.filter.${key}`, { n: list?.counts[key] ?? 0 }),
+            }))}
           />
         </div>
         <ScrollArea className="grow">
-          {groups.map((g) => (
+          {(failedFirst ? [] : groups).map((g) => (
             <div key={g.key}>
               <div className="wb-group mk-group">
                 {g.label}
-                <span>{g.items.length}</span>
+                <span>{g.count}</span>
                 {g.market ? <SyncLink id={g.market} markets={markets} onOpen={setMarket} /> : null}
               </div>
               {g.items.map((m) => (
@@ -268,13 +321,45 @@ export function PluginMarket(p: {
               ))}
             </div>
           ))}
-          {!items ? (
-            <div className="f12 t3 mk-none">{error ?? t('set.loading')}</div>
-          ) : groups.length ? null : (
+          {failedFirst ? (
+            <div className="mk-failed">
+              <span className="f12 mk-failed-text">{t('mk.page.failed_all')}</span>
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                onClick={() => void pages.load()}
+              >
+                {t('mk.page.retry')}
+              </button>
+            </div>
+          ) : !list ? (
+            <div className="f12 t3 mk-none">{t('set.loading')}</div>
+          ) : !groups.length ? (
             <div className="f12 t3 mk-none">
               {t(word ? 'mk.none.search' : filter === 'mine' ? 'mk.none.mine' : 'mk.none.all')}
             </div>
-          )}
+          ) : list.has_more ? (
+            <div className="mk-more row g8 f12">
+              {pages.failed ? (
+                <span className="grow mk-failed-text">{t('mk.page.failed')}</span>
+              ) : (
+                <span className="t3 grow">
+                  {t('mk.page.shown', { n: items.length, total: list.total })}
+                </span>
+              )}
+              <button
+                type="button"
+                className={`cc-btn cc-btn-sm cc-btn-sec${pages.busy ? ' is-loading' : ''}`}
+                disabled={pages.busy}
+                onClick={() => void pages.more()}
+              >
+                {pages.busy ? <span className="cc-spinner cc-spinner-sm" /> : null}
+                {t(
+                  pages.busy ? 'mk.page.loading' : pages.failed ? 'mk.page.retry' : 'mk.page.more',
+                )}
+              </button>
+            </div>
+          ) : null}
         </ScrollArea>
       </section>
       {open ? (
@@ -310,8 +395,10 @@ export function PluginMarket(p: {
           onDone={done}
           onFailed={load}
           onGone={() => {
-            setItems((xs) => xs?.filter((x) => x.id !== acting.id) ?? null);
+            setList((l) => l && { ...l, items: l.items.filter((x) => x.id !== acting.id) });
+            setKept(null);
             setPicked(null);
+            void load();
             setAct(null);
           }}
           onClose={() => setAct(null)}
@@ -502,7 +589,7 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
           ) : null}
         </div>
         <div className="f12 t3 ell mk-sub">
-          {exec ? t('mk.svc.on_exec', { name: exec.name }) : kindsOf(m, t)}
+          {exec ? t('mk.svc.on_exec', { name: exec.name }) : moduleKinds(m, t)}
         </div>
       </div>
     </div>
@@ -650,7 +737,7 @@ function Detail(p: {
           </div>
           <div className="f12 t2" style={{ lineHeight: 1.5 }}>
             {[
-              kindsOf(m, t),
+              moduleKinds(m, t),
               note,
               onExec ? t('mk.svc.on_exec', { name: onExec.name }) : null,
               can ? null : t('mk.read_only'),

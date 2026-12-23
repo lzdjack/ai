@@ -1,6 +1,6 @@
 // The plugin market on the phone (06 §12.6 第 2、3 条; 定稿图 `移动端-插件市场-按来源`, `移动端-插件推荐发布与安装策略`
-// screen 3): the plugins by where they come from, installing one, and 谁能用上. The same calls and the same
-// grouping as the computer's market (packages/workbench-ui/src/plugin-market.tsx, plugin-install.tsx).
+// screen 3): the plugins by where they come from, a page at a time, installing one, and 谁能用上. The same calls
+// as the computer's market (packages/workbench-ui/src/plugin-market.tsx, plugin-install.tsx).
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,14 +9,6 @@ import '../l10n/app_localizations.dart';
 import 'plugins.dart';
 import 'session.dart';
 
-/// The market's groups, in order; the external markets come last, one group each.
-const marketOrigins = [
-  ModuleRowOrigin.official,
-  ModuleRowOrigin.here,
-  ModuleRowOrigin.shared,
-  ModuleRowOrigin.community,
-];
-
 bool isInstalled(ModuleRow m) => m.state == ModuleRowState.enabled || m.state == ModuleRowState.disabled;
 
 /// Nobody named: on for everybody, as a workspace that set nothing.
@@ -24,18 +16,13 @@ const everybody = InstallPolicy(mode: InstallPolicyMode.auto, roleIds: [], depar
 
 @immutable
 class MarketGroup {
-  const MarketGroup({required this.key, required this.label, required this.items});
+  const MarketGroup({required this.key, required this.label, required this.count, required this.items});
   final String key;
   final String label;
-  final List<ModuleRow> items;
-}
 
-/// The installed ones stay together by what they are: extensions, connectors, engines, themes.
-int _rank(ModuleRow m) {
-  final c = m.contributes;
-  if ((c.views?.isNotEmpty ?? false) || (c.capabilities?.isNotEmpty ?? false)) return 0;
-  if (c.connectors?.isNotEmpty ?? false) return 1;
-  return (c.runtimes?.isNotEmpty ?? false) ? 2 : 3;
+  /// all of it, not only what was read
+  final int count;
+  final List<ModuleRow> items;
 }
 
 /// 跑在我们的执行器上 is on offer when the deploy notes give the port the service listens on (core-protocol
@@ -46,31 +33,28 @@ bool executorDeployable(McpDeploy? d) => (d?.port ?? 0) > 0;
 ModuleServiceExecutor? executorOf(ModuleRow m) =>
     isInstalled(m) && m.service?.runBy == ModuleServiceRunBy.executor ? m.service!.executor : null;
 
-/// The market's groups; with `byExecutor` (已安装) the plugins running on the workspace's executors come first, in a
-/// group of their own (定稿图 `移动端-插件跑在执行器上` screen 2).
-List<MarketGroup> groupMarket(List<ModuleRow> all, L l, {bool byExecutor = false}) {
-  final onExec = byExecutor ? all.where((m) => executorOf(m) != null).toList() : const <ModuleRow>[];
-  final shown = byExecutor ? all.where((m) => executorOf(m) == null).toList() : all;
-  final markets = <String, String>{};
-  for (final m in shown) {
-    final mk = m.market;
-    if (mk != null) markets.putIfAbsent(mk.id, () => mk.name);
-  }
-  String label(ModuleRowOrigin o) => switch (o) {
-    ModuleRowOrigin.official => l.mkGroupOfficial,
-    ModuleRowOrigin.here => l.mkGroupHere,
-    ModuleRowOrigin.shared => l.mkGroupShared,
-    _ => l.mkGroupCommunity,
-  };
+/// A group's name, as the server keys it.
+String groupLabel(ModuleGroup g, L l) => switch (g.key) {
+  ModuleGroupKey.executor => l.mkSvcExecutor,
+  ModuleGroupKey.official => l.mkGroupOfficial,
+  ModuleGroupKey.here => l.mkGroupHere,
+  ModuleGroupKey.shared => l.mkGroupShared,
+  ModuleGroupKey.market => l.mkGroupMarket(g.market?.name ?? ''),
+  _ => l.mkGroupCommunity,
+};
+
+/// The rows read so far under their groups, with how many each group has in all. The server's order is the groups'
+/// order; with `byExecutor` (已安装) the plugins running on the workspace's executors have a group of their own
+/// (定稿图 `移动端-插件跑在执行器上` screen 2).
+List<MarketGroup> groupMarket(MarketList m, L l, {bool byExecutor = false}) {
+  String keyOf(ModuleRow r) => byExecutor && executorOf(r) != null ? 'executor' : r.market?.id ?? r.origin.json!;
   return [
-    MarketGroup(key: 'executor', label: l.mkSvcExecutor, items: onExec),
-    for (final o in marketOrigins)
-      MarketGroup(key: o.json!, label: label(o), items: shown.where((m) => m.origin == o).toList()),
-    for (final e in markets.entries)
+    for (final g in m.last.groups)
       MarketGroup(
-        key: 'market:${e.key}',
-        label: l.mkGroupMarket(e.value),
-        items: shown.where((m) => m.origin == ModuleRowOrigin.market && m.market?.id == e.key).toList(),
+        key: g.market?.id ?? g.key.json!,
+        label: groupLabel(g, l),
+        count: g.count,
+        items: m.rows.where((r) => keyOf(r) == (g.market?.id ?? g.key.json!)).toList(),
       ),
   ].where((g) => g.items.isNotEmpty).toList();
 }
@@ -262,22 +246,64 @@ String seenAt(DateTime at, L l) {
   return l.mMkSeenDate('${t.month}', '${t.day}', time);
 }
 
-/// Every plugin the caller may see, as the computer's market reads them.
-final marketProvider = AsyncNotifierProvider<MarketNotifier, List<ModuleRow>>(MarketNotifier.new);
+/// What the market shows: 全部, 已安装 or 我发布的, and the search.
+typedef MarketQuery = ({Filter2 filter, String q});
+const MarketQuery wholeMarket = (filter: Filter2.all, q: '');
 
-class MarketNotifier extends AsyncNotifier<List<ModuleRow>> {
-  String get _ws => ref.read(authProvider).workspaceId!;
+enum MarketMore { idle, busy, failed }
+
+/// The market as far as it was read.
+@immutable
+class MarketList {
+  const MarketList({required this.rows, required this.last, this.more = MarketMore.idle});
+  final List<ModuleRow> rows;
+
+  /// the newest page: its counts, groups and cursor
+  final ModuleList last;
+
+  /// how 加载更多 is doing
+  final MarketMore more;
+}
+
+/// The plugins the caller may see that a search and filter leave, a page at a time (06 §12.6 第 2 条).
+final marketProvider = AsyncNotifierProvider.autoDispose.family<MarketNotifier, MarketList, MarketQuery>(
+  MarketNotifier.new,
+);
+
+class MarketNotifier extends AsyncNotifier<MarketList> {
+  MarketNotifier(this.query);
+  final MarketQuery query;
+
+  Future<ModuleList> _page(String ws, {String? cursor}) => ref
+      .read(apiProvider)
+      .modules
+      .getWorkspacesModules(
+        ws: ws,
+        filter: query.filter,
+        q: query.q.isEmpty ? null : query.q,
+        byExecutor: query.filter == Filter2.installed ? true : null,
+        cursor: cursor,
+      );
+
+  /// a plugin that moved while the list was read shows once
+  static List<ModuleRow> _joined(List<ModuleRow> a, List<ModuleRow> b) {
+    final had = {for (final m in a) m.id};
+    return [...a, ...b.where((m) => !had.contains(m.id))];
+  }
 
   @override
-  Future<List<ModuleRow>> build() async {
-    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-    if (ws == null) return const [];
+  Future<MarketList> build() async {
+    // read again, it goes as far as it had, so nobody loses their place
+    final want = state.value?.rows.length ?? 0;
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId))!;
     try {
-      final r = await ref.read(apiProvider).modules.getWorkspacesModules(ws: ws);
-      return [...r.items]..sort((a, b) {
-        final d = _rank(a) - _rank(b);
-        return d != 0 ? d : a.name.compareTo(b.name);
-      });
+      var last = await _page(ws);
+      var rows = last.items;
+      while (last.nextCursor != null && rows.length < want) {
+        last = await _page(ws, cursor: last.nextCursor);
+        rows = _joined(rows, last.items);
+      }
+      return MarketList(rows: rows, last: last);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
@@ -288,41 +314,75 @@ class MarketNotifier extends AsyncNotifier<List<ModuleRow>> {
     await future;
   }
 
-  /// What came back takes the row's place; the tab bar's plugin pages are read again.
-  ModuleRow _took(ModuleRow m) {
-    state = AsyncData([for (final x in state.value ?? const <ModuleRow>[]) x.id == m.id ? m : x]);
-    ref.invalidate(pluginPagesProvider);
-    return m;
-  }
-
-  Future<ModuleRow> _do(Future<ModuleRow> Function(CcApi api) call) async {
+  /// 加载更多, and 重试 after it failed: what was read stays.
+  Future<void> more() async {
+    final at = state.value;
+    if (at == null || at.last.nextCursor == null || at.more == MarketMore.busy) return;
+    final busy = MarketList(rows: at.rows, last: at.last, more: MarketMore.busy);
+    state = AsyncData(busy);
+    MarketList next;
     try {
-      return _took(await call(ref.read(apiProvider)));
+      final page = await _page(ref.read(authProvider).workspaceId!, cursor: at.last.nextCursor);
+      next = MarketList(rows: _joined(at.rows, page.items), last: page);
+    } on Object {
+      next = MarketList(rows: at.rows, last: at.last, more: MarketMore.failed);
+    }
+    // read again in between: that answer is the newer one
+    if (ref.mounted && identical(state.value, busy)) state = AsyncData(next);
+  }
+}
+
+/// One plugin, whichever page of the market it is on, kept current as it is changed here.
+final marketRowProvider = AsyncNotifierProvider.autoDispose.family<MarketRowNotifier, ModuleRow, String>(
+  MarketRowNotifier.new,
+);
+
+class MarketRowNotifier extends AsyncNotifier<ModuleRow> {
+  MarketRowNotifier(this.id);
+  final String id;
+
+  String get _ws => ref.read(authProvider).workspaceId!;
+
+  @override
+  Future<ModuleRow> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId))!;
+    try {
+      return await ref.read(apiProvider).modules.getWorkspacesModulesById(ws: ws, id: id);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
   }
 
-  Future<ModuleRow> install(ModuleRow m, InstallModuleRequest body) =>
-      _do((api) => api.modules.postWorkspacesModulesByIdInstall(ws: _ws, id: m.id, body: body));
+  /// What came back takes the row's place; the lists and the tab bar's plugin pages are read again.
+  Future<ModuleRow> _do(Future<ModuleRow> Function(CcApi api) call) async {
+    try {
+      final m = await call(ref.read(apiProvider));
+      if (ref.mounted) {
+        state = AsyncData(m);
+        ref.invalidate(marketProvider);
+        ref.invalidate(pluginPagesProvider);
+      }
+      return m;
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  Future<ModuleRow> install(InstallModuleRequest body) =>
+      _do((api) => api.modules.postWorkspacesModulesByIdInstall(ws: _ws, id: id, body: body));
 
   Future<ModuleRow> setPolicy(ModuleRow m, InstallPolicy policy) => _do(
     (api) => api.modules.putWorkspacesModulesByIdInstallPolicy(
       ws: _ws,
-      id: m.id,
+      id: id,
       body: SetInstallPolicyRequest(policy: policy, rev: m.rev),
     ),
   );
 
   /// 可安装: the caller installs it for themselves, or takes it off.
-  Future<ModuleRow> selfInstall(ModuleRow m, bool on) => _do(
+  Future<ModuleRow> selfInstall(bool on) => _do(
     (api) => on
-        ? api.modules.postWorkspacesModulesByIdSelfInstall(ws: _ws, id: m.id)
-        : api.modules.deleteWorkspacesModulesByIdSelfInstall(ws: _ws, id: m.id),
+        ? api.modules.postWorkspacesModulesByIdSelfInstall(ws: _ws, id: id)
+        : api.modules.deleteWorkspacesModulesByIdSelfInstall(ws: _ws, id: id),
   );
 }
-
-/// One plugin of the market, kept current as it changes.
-final marketRowProvider = Provider.autoDispose.family<ModuleRow?, String>(
-  (ref, id) => ref.watch(marketProvider).value?.where((m) => m.id == id).firstOrNull,
-);

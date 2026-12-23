@@ -50,9 +50,14 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
     if (widget.installNow) WidgetsBinding.instance.addPostFrameCallback((_) => _install());
   }
 
-  void _install() {
-    final m = ref.read(marketRowProvider(widget.id));
-    if (m == null) return;
+  Future<void> _install() async {
+    final ModuleRow m;
+    try {
+      m = await ref.read(marketRowProvider(widget.id).future);
+    } on Object {
+      return; // the page says so
+    }
+    if (!mounted) return;
     showCupertinoModalPopup<void>(
       context: context,
       builder: (_) => InstallSheet(m: m),
@@ -65,7 +70,7 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
       _error = null;
     });
     try {
-      await ref.read(marketProvider.notifier).selfInstall(m, on);
+      await ref.read(marketRowProvider(widget.id).notifier).selfInstall(on);
     } on Object catch (e) {
       if (mounted) setState(() => _error = failText(e, L.of(context)));
     } finally {
@@ -77,14 +82,30 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final m = ref.watch(marketRowProvider(widget.id));
+    final row = ref.watch(marketRowProvider(widget.id));
+    final m = row.value;
     final audience = ref.watch(audienceProvider).value;
     if (m == null) {
       return CcPushedPage(
         child: Column(
           children: [
             CcNavBar(back: l.mkTitle, title: l.mMkDetail),
-            const Expanded(child: Center(child: CupertinoActivityIndicator())),
+            Expanded(
+              child: Center(
+                child: row.hasError
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(failText(row.error!, l), style: TextStyle(color: c.text2, fontSize: 15)),
+                          CupertinoButton(
+                            onPressed: () => ref.invalidate(marketRowProvider(widget.id)),
+                            child: Text(l.mkPageRetry, style: TextStyle(color: c.inkBlue)),
+                          ),
+                        ],
+                      )
+                    : const CupertinoActivityIndicator(),
+              ),
+            ),
           ],
         ),
       );
@@ -570,9 +591,8 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
                 if (f.secret) f.key,
             });
       await ref
-          .read(marketProvider.notifier)
+          .read(marketRowProvider(m.id).notifier)
           .install(
-            m,
             InstallModuleRequest(
               hostScopes: [for (final x in m.hostScopes) x.scope],
               policy: _policy,
