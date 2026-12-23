@@ -1,14 +1,22 @@
 // pnpm verify：唯一检查入口，本地即 CI（docs/07 §3.3）。
 // 全绿时每步只打一行；失败时打印该步输出的末尾并退出 1，省 token。
+// 只改了文档和设计文件时不跑代码检查；内容和上次全部通过时一样就不再跑。`pnpm verify --all` 两条都不管，全跑。
 import './node-version.mjs';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { GENERATORS } from './gen.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TAIL = 60;
+const ALL = process.argv.includes('--all');
+/** 代码、测试和生成器都不读的文件；要加目录先确认没有测试读它（docs/07 §3.3） */
+const DOCS_ONLY = /^(docs|reference|scripts|\.claude)\/|^(index\.html|CLAUDE\.md)$/;
+/** 全部通过过的内容，一行一个，只留最近几份 */
+const PASSED = path.join(ROOT, 'node_modules/.cache/verify/passed');
+const KEEP = 20;
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, {
@@ -39,12 +47,11 @@ function step(name, fn) {
   process.exit(1);
 }
 
-/** 相对 origin/main 改动过的文件（含未提交的） */
+/** 相对 origin/main 改动过的文件（含未提交的）；改名的两个名字都算 */
 function changedFiles() {
-  const base = git(['merge-base', 'HEAD', 'origin/main']);
   const files = new Set();
   if (base.ok)
-    git(['diff', '--name-only', base.out])
+    git(['diff', '--name-only', '--no-renames', base.out])
       .out.split('\n')
       .forEach((f) => f && files.add(f));
   git(['ls-files', '--others', '--exclude-standard'])
@@ -54,13 +61,57 @@ function changedFiles() {
 }
 
 /** git 命令统一关掉路径转义，中文文件名才能按原样匹配 */
-const git = (args) => run('git', ['-c', 'core.quotepath=off', ...args]);
+const git = (args, opts) => run('git', ['-c', 'core.quotepath=off', ...args], opts);
 
 const bin = (name) => path.join(ROOT, 'node_modules', '.bin', name);
 
-step('类型检查', () => run(bin('tsc'), ['-p', 'tsconfig.json', '--pretty', 'false']));
+/**
+ * 当前内容的指纹：全部文件（含未提交的）、和 origin/main 的分叉点、Node 版本、装好的依赖。
+ * 用临时索引算，不动真的索引，所以提交前跑过、提交后推送也认得。算不出来返回 null，照常全跑。
+ */
+function contentKey() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-verify-'));
+  try {
+    const index = path.join(dir, 'index');
+    const real = git(['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    if (!real.ok || !base.ok) return null;
+    fs.copyFileSync(real.out, index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    if (!git(['add', '-A'], { env }).ok) return null;
+    const tree = git(['write-tree'], { env });
+    if (!tree.ok) return null;
+    const deps = fs.readFileSync(path.join(ROOT, 'node_modules/.pnpm/lock.yaml'));
+    return crypto
+      .createHash('sha256')
+      .update([tree.out, base.out, process.version].join('\n'))
+      .update(deps)
+      .digest('hex');
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
-step('代码检查与依赖边界', () =>
+const passed = () =>
+  fs.existsSync(PASSED) ? fs.readFileSync(PASSED, 'utf8').split('\n').filter(Boolean) : [];
+
+const base = git(['merge-base', 'HEAD', 'origin/main']);
+const key = contentKey();
+if (!ALL && key && passed().includes(key)) {
+  console.log('✓ 内容和上次全部通过时一样，不再跑（要重跑用 pnpm verify --all）');
+  process.exit(0);
+}
+
+const changed = changedFiles();
+const docsOnly = !ALL && base.ok && changed.length > 0 && changed.every((f) => DOCS_ONLY.test(f));
+
+/** 只和代码有关的步骤 */
+const codeStep = (name, fn) => step(name, docsOnly ? () => ({ skip: '只改了文档和设计文件' }) : fn);
+
+codeStep('类型检查', () => run(bin('tsc'), ['-p', 'tsconfig.json', '--pretty', 'false']));
+
+codeStep('代码检查与依赖边界', () =>
   run(bin('eslint'), [
     '.',
     '--max-warnings',
@@ -85,7 +136,7 @@ function fingerprint(outputs) {
   return out;
 }
 
-step('生成物是否最新', () => {
+codeStep('生成物是否最新', () => {
   if (GENERATORS.length === 0) return { skip: '暂无生成器' };
   const outputs = GENERATORS.flatMap((g) => g.outputs);
   const before = fingerprint(outputs);
@@ -100,11 +151,9 @@ step('生成物是否最新', () => {
     : { ok: true };
 });
 
-step('测试', () => run(bin('vitest'), ['run', '--reporter=dot']));
+codeStep('测试', () => run(bin('vitest'), ['run', '--reporter=dot']));
 
-step('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
-
-const changed = changedFiles();
+codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
 
 step('设计对照表', () => {
   const design = changed.some((f) => /^(docs|reference|scripts|tokens)\//.test(f));
@@ -134,3 +183,10 @@ step('新增依赖', () => {
     note: `${added.length} 个新增依赖，PR 里要写明理由：\n  ${added.join('\n  ')}`,
   };
 });
+
+// 跑的过程中内容变了，就说不清通过的是哪一份，不记
+if (key && contentKey() === key) {
+  fs.mkdirSync(path.dirname(PASSED), { recursive: true });
+  const keys = [key, ...passed().filter((k) => k !== key)].slice(0, KEEP);
+  fs.writeFileSync(PASSED, `${keys.join('\n')}\n`);
+}
