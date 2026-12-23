@@ -771,6 +771,13 @@
       "when": 1797994375773,
       "tag": "0109_loud_living_mummy",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798006886169,
+      "tag": "0110_powerful_karma",
+      "breakpoints": true
     }
   ]
 }

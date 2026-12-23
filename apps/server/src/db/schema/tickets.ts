@@ -26,6 +26,7 @@ import {
   ROUND_STATUSES,
   type ReproEnv,
   type SecondReview,
+  type SourceFieldValue,
   TICKET_KINDS,
   TICKET_STATUSES,
   type SupplementStatus,
@@ -123,6 +124,10 @@ export const tickets = projectTable(
     sourceRecallKind: text(),
     sourceRecallKeptAt: timestamp({ withTimezone: true }),
     sourceRecallKeptBy: uuid().references(() => users.id),
+    /** the custom fields its report had (06 §4.8), and when they last changed; shown and read only while
+     * the connector still has them picked */
+    sourceFields: jsonb().$type<SourceFieldValue[]>().notNull().default([]),
+    sourceFieldsAt: timestamp({ withTimezone: true }),
     /** M-<seq_no>, from workspace_counters */
     seqNo: integer(),
     title: text().notNull(),
@@ -159,6 +164,7 @@ export const tickets = projectTable(
     uniqueIndex('tickets_external_key')
       .on(t.workspaceId, t.connectorId, t.externalId, t.deliveryKey)
       .where(sql`external_id is not null`),
+    index('tickets_source_fields_idx').using('gin', t.sourceFields.op('jsonb_path_ops')),
     index('tickets_parent_idx')
       .on(t.workspaceId, t.parentRefType, t.parentRefId)
       .where(sql`parent_ref_id is not null`),

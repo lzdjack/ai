@@ -58,7 +58,10 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'condition',
     'env_field_mapping',
     'priority_mapping',
+    'field_conditions',
   ],
+  // which custom fields come with its reports (06 §4.8); settings and credentials are not rewound
+  connectors: ['ticket_fields', 'field_unmatched'],
 };
 
 /** Track B: versioned things go back by pointing at an earlier, unchangeable version. */

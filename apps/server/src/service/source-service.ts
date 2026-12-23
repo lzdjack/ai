@@ -129,6 +129,8 @@ const connectorRow = (c: typeof connectors.$inferSelect, hint: string) => ({
   credential_hint: hint ? `•••• ${hint}` : '••••',
   status: c.status,
   rev: c.rev,
+  ticket_fields: c.ticketFields,
+  field_unmatched: c.fieldUnmatched,
 });
 
 function throwVerifyFailure(check: VerifyResult): never {

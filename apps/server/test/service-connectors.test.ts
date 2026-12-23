@@ -95,12 +95,13 @@ const slots: [string, string][] = [
   ['connector-release', 'release.snapshot@1'],
   ['connector-release', 'release.rollback@1'],
 ];
+const slotTool = ([type, slot]: [string, string]) => ({
+  name: `${type}__${slot.replace(/@\d+$/, '').replace('.', '_')}`,
+  inputSchema: { type: 'object' },
+  _meta: { [SLOT_META]: slot, [CONNECTOR_META]: type },
+});
 const tools = [
-  ...slots.map(([type, slot]) => ({
-    name: `${type}__${slot.replace(/@\d+$/, '').replace('.', '_')}`,
-    inputSchema: { type: 'object' },
-    _meta: { [SLOT_META]: slot, [CONNECTOR_META]: type },
-  })),
+  ...slots.map(slotTool),
   {
     name: 'module-cost__summary',
     inputSchema: { type: 'object' },
@@ -266,6 +267,90 @@ describe('插件声明的连接器类型（M2u-3a、M2w-3）', () => {
 
     answers.set('connector-tickets__tickets_query_text', { text: 'status = "AI修复"' });
     expect(await tickets.queryText({ status: 'AI修复' })).toBe('status = "AI修复"');
+  });
+});
+
+describe('自定义字段的契约（2.3.0，CF1a）', () => {
+  const item = {
+    external_id: '10001',
+    key: 'DEMO-1',
+    url: 'http://jira.test/browse/DEMO-1',
+    title: 'Report',
+    delivery_key: 'h-1',
+    entered_at: '2026-12-22T08:00:00.000Z',
+    still_in_target: true,
+    priority_raw: null,
+    env_raw: null,
+    fixers: [],
+    testers: [],
+    snapshot: {
+      body: 'body',
+      environment: null,
+      affected_version: null,
+      comments: [],
+      attachments: [],
+    },
+    matched: ['t1'],
+  };
+  const ask = {
+    conditions: [{ id: 't1', condition: { jql: 'x' } }],
+    since: null,
+    limit: 50,
+  };
+  const ticketsOf = (...has: string[]) => {
+    const more = has.map((slot) => slotTool(['connector-tickets', slot]));
+    const at = () => ({ url, token: TOKEN });
+    const c = typeConnectors(types, toolsOf([...tools, ...more]), at, 5000)[1]!;
+    if (!isTicketSource(c)) throw new Error('kinds');
+    return c;
+  };
+
+  it('2.2.0 的插件没有列字段的槽：照常收单，回的报文没有 fields 也收，不带 fields 去问', async () => {
+    const old = ticketsOf('tickets.pull@1', 'tickets.states@1');
+    expect(old.fields).toBeUndefined();
+    answers.set('connector-tickets__tickets_pull', { items: [item], total: 1 });
+    answers.set('connector-tickets__tickets_states', {
+      items: [{ external_id: '10001', state: 'open' }],
+    });
+    calls.length = 0;
+    expect(await old.collect({}, {}, ask)).toEqual({ items: [item], total: 1 });
+    expect(await old.states!({}, {}, ['10001'])).toEqual([{ external_id: '10001', state: 'open' }]);
+    expect(calls.map((c) => c.args)).toEqual([ask, { external_ids: ['10001'] }]);
+  });
+
+  it('2.3.0 的插件：列字段、按选中的取值、报告对方没有了的字段；形状不对报错', async () => {
+    const now = ticketsOf('tickets.pull@1', 'tickets.states@1', 'tickets.fields@1');
+    const def = {
+      key: 'f1',
+      name: '所属模块',
+      type_label: '单选',
+      options: [{ id: '1', text: '支付' }],
+    };
+    const fields = [{ key: 'f1', name: '所属模块', values: [{ id: '1', text: '支付' }] }];
+    answers.set('connector-tickets__tickets_fields', { items: [def] });
+    answers.set('connector-tickets__tickets_pull', {
+      items: [{ ...item, fields }],
+      total: 1,
+      missing_fields: ['f2'],
+    });
+    answers.set('connector-tickets__tickets_states', {
+      items: [{ external_id: '10001', state: 'open', fields }],
+    });
+    calls.length = 0;
+    expect(await now.fields!({ a: 1 }, { token: 'k' })).toEqual([def]);
+    const got = await now.collect({}, {}, { ...ask, fields: ['f1', 'f2'] });
+    expect(got.items[0]!.fields).toEqual(fields);
+    expect(got.missing_fields).toEqual(['f2']);
+    expect((await now.states!({}, {}, ['10001'], ['f1']))[0]!.fields).toEqual(fields);
+    expect(calls.map((c) => c.args)).toEqual([
+      {},
+      { ...ask, fields: ['f1', 'f2'] },
+      { external_ids: ['10001'], fields: ['f1'] },
+    ]);
+    expect(calls[0]!.meta[CONNECTION_META]).toMatchObject({ config: { a: 1 } });
+
+    answers.set('connector-tickets__tickets_fields', { items: [{ key: 'f1' }] });
+    await expect(now.fields!({}, {})).rejects.toThrow();
   });
 });
 

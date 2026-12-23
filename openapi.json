@@ -4403,6 +4403,116 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/connectors/{id}/source-fields": {
+      "get": {
+        "operationId": "getWorkspacesConnectorsByIdSourceFields",
+        "tags": [
+          "connectors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceFieldList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/connectors/{id}/ticket-fields": {
+      "put": {
+        "operationId": "putWorkspacesConnectorsByIdTicketFields",
+        "tags": [
+          "connectors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTicketFieldsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveTicketFieldsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/connectors/{id}/triggers": {
       "get": {
         "operationId": "getWorkspacesConnectorsByIdTriggers",
@@ -13086,6 +13196,29 @@
               "minLength": 1,
               "maxLength": 40
             }
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 5000,
+                  "pattern": "^[^:]+:[^:]+:[^:]*$"
+                },
+                {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 5000,
+                    "pattern": "^[^:]+:[^:]+:[^:]*$"
+                  }
+                }
+              ]
+            }
           }
         ],
         "responses": {
@@ -13095,6 +13228,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/field-filters": {
+      "get": {
+        "operationId": "getWorkspacesTicketsFieldFilters",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketFieldFilters"
                 }
               }
             }
@@ -20101,7 +20275,9 @@
           "config",
           "credential_hint",
           "status",
-          "rev"
+          "rev",
+          "ticket_fields",
+          "field_unmatched"
         ],
         "properties": {
           "id": {
@@ -20154,6 +20330,19 @@
           },
           "auth_failed": {
             "type": "boolean"
+          },
+          "ticket_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketField"
+            }
+          },
+          "field_unmatched": {
+            "enum": [
+              "queue",
+              "skip"
+            ],
+            "type": "string"
           }
         }
       },
@@ -22048,6 +22237,43 @@
             "nullable": true
           }
         }
+      },
+      "FieldCondition": {
+        "type": "object",
+        "required": [
+          "key",
+          "values"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 201,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "text"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "FlowStatus": {
         "type": "object",
@@ -25477,6 +25703,17 @@
           "condition": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "field_conditions": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/FieldCondition"
+            }
           }
         }
       },
@@ -26899,6 +27136,21 @@
           "project_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "remember": {
+            "type": "object",
+            "required": [
+              "key",
+              "id"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            }
           }
         }
       },
@@ -28628,6 +28880,60 @@
         },
         "additionalProperties": false
       },
+      "SaveTicketFieldsRequest": {
+        "type": "object",
+        "required": [
+          "keys",
+          "field_unmatched"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "maxItems": 500,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "field_unmatched": {
+            "enum": [
+              "queue",
+              "skip"
+            ],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveTicketFieldsResponse": {
+        "type": "object",
+        "required": [
+          "ticket_fields",
+          "field_unmatched",
+          "event_id"
+        ],
+        "properties": {
+          "ticket_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketField"
+            }
+          },
+          "field_unmatched": {
+            "enum": [
+              "queue",
+              "skip"
+            ],
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "SaveTriggerRequest": {
         "type": "object",
         "required": [
@@ -28670,6 +28976,13 @@
           },
           "env_field_mapping": {
             "$ref": "#/components/schemas/EnvFieldMapping"
+          },
+          "field_conditions": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/FieldCondition"
+            }
           },
           "rev": {
             "type": "integer"
@@ -29929,6 +30242,95 @@
           }
         }
       },
+      "SourceFieldDef": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "type_label",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "type_label": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldOption"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "SourceFieldList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldDef"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SourceFieldOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceFieldValue": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "values"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldOption"
+            }
+          }
+        }
+      },
       "SourceRecallRequest": {
         "type": "object",
         "required": [
@@ -30635,6 +31037,7 @@
           "is_assignee",
           "mobile_l2_approve",
           "source",
+          "source_fields",
           "missing_fixer",
           "assignees",
           "restart",
@@ -30721,6 +31124,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/TicketSource"
+              }
+            ],
+            "nullable": true
+          },
+          "source_fields": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketSourceFields"
               }
             ],
             "nullable": true
@@ -30836,6 +31247,107 @@
             "items": {
               "$ref": "#/components/schemas/TicketRound"
             }
+          }
+        }
+      },
+      "TicketField": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "type_label",
+          "options",
+          "missing"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "type_label": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldOption"
+            },
+            "nullable": true
+          },
+          "missing": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TicketFieldFilterOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "TicketFieldFilters": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "connector_id",
+                "connector_name",
+                "key",
+                "name",
+                "options"
+              ],
+              "properties": {
+                "connector_id": {
+                  "type": "string"
+                },
+                "connector_name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TicketFieldFilterOption"
+                  }
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
           }
         }
       },
@@ -31254,6 +31766,24 @@
           "url": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "TicketSourceFields": {
+        "type": "object",
+        "required": [
+          "items",
+          "updated_at"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldValue"
+            }
+          },
+          "updated_at": {
+            "type": "string"
           }
         }
       },

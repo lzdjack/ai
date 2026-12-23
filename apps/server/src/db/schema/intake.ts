@@ -15,6 +15,7 @@ import {
   IDENTITY_ISSUE_STATUSES,
   TRIGGER_DEFAULTS,
   UNMATCHED_STATUSES,
+  type FieldCondition,
 } from '@cloudcraft/core-protocol';
 import { connectors, secretItems } from './sources.ts';
 import { enumCheck, projectTable, users, workspaceTable, deletion } from './tenant.ts';
@@ -41,6 +42,8 @@ export const triggers = projectTable(
     condition: jsonb().notNull().default({}),
     envFieldMapping: jsonb().notNull().default({}),
     priorityMapping: jsonb().notNull().default({}),
+    /** 「字段 · 是其中之一 · 选项」, all of them (06 §4.8) */
+    fieldConditions: jsonb().$type<FieldCondition[]>().notNull().default([]),
   },
   (t) => [
     foreignKey({

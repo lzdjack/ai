@@ -56,6 +56,7 @@ import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertLockedKept, lockedPolicies } from './scoped-config-service.ts';
+import { assertNotInUse, lockConnector } from './source-field-service.ts';
 
 export interface OplogSettings {
   /** a delete can be restored for this many days */
@@ -507,6 +508,9 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
   }
   if (ev.entityType === 'repo_targets')
     await assertLockedKept(tx, current as never, { ...current, ...patch } as never);
+  // a field a rule has started to use since is not taken away by going back (06 §4.8)
+  if (ev.entityType === 'connectors' && patch.ticketFields)
+    await assertNotInUse(tx, await lockConnector(tx, ev.entityId), patch.ticketFields as never);
   await updateRow(tx, ctx, table, ev.entityId, patch as never, {
     action: ev.revertMode === 'version_pointer' ? 'version_switch' : 'revert_patch',
     revertMode: 'non_revertible',
@@ -746,11 +750,15 @@ export function restoreOperation(
 }
 
 /** The delete just written for `entityId` in this transaction, for the 5-second undo. */
-export async function deleteEventOf(tx: Tx, entityId: string): Promise<string> {
+export const deleteEventOf = (tx: Tx, entityId: string) =>
+  lastChangeOf(tx, entityId, 'soft_delete');
+
+/** The latest change of a row, just made in this transaction: what the undo names. */
+export async function lastChangeOf(tx: Tx, entityId: string, kind = 'update'): Promise<string> {
   const [r] = await tx
     .select({ id: events.id })
     .from(events)
-    .where(and(eq(events.entityId, entityId), eq(events.actionKind, 'soft_delete')))
+    .where(and(eq(events.entityId, entityId), eq(events.actionKind, kind)))
     .orderBy(desc(events.seq))
     .limit(1);
   return r!.id;

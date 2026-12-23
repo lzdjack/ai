@@ -23,7 +23,7 @@ export type {
   VerifyResult,
 } from '@cloudcraft/slot-contract';
 import type { RollbackMethod } from './api-rollback.ts';
-import type { TicketSourceConnector } from './intake.ts';
+import { FIELD_UNMATCHED, TicketField, type TicketSourceConnector } from './intake.ts';
 import { Page } from './schema-kit.ts';
 import type { PluginNotifyKind } from './notify.ts';
 import type { PluginRecommend } from '@cloudcraft/slot-contract';
@@ -368,6 +368,9 @@ export const ConnectorRow = Type.Object({
   ),
   /** the last collection was refused by the system: the credential has to be replaced */
   auth_failed: Type.Optional(Type.Boolean()),
+  /** the platform's custom fields brought with its reports (06 §4.8) */
+  ticket_fields: Type.Array(TicketField),
+  field_unmatched: Type.Enum(FIELD_UNMATCHED),
 });
 export type ConnectorRow = Static<typeof ConnectorRow>;
 export const ConnectorList = Type.Object({

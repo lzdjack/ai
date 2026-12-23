@@ -682,6 +682,20 @@ begin
   return ws;
 end $$;
 
+-- For the rest of the transaction every project of the workspace it entered is visible; what was visible
+-- comes back as the answer, for the caller to set again. Which project a collected report belongs to is
+-- decided over the rules of all projects, also when the person who set it off sees only some (06 §4.8).
+create or replace function app_see_all_projects() returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  was text := coalesce(current_setting('app.visible_project_ids', true), '{}');
+  ws uuid := nullif(current_setting('app.current_workspace_id', true), '')::uuid;
+begin
+  perform set_config('app.visible_project_ids',
+    (select coalesce(array_agg(p.id), '{}') from projects p where p.workspace_id = ws)::text, true);
+  return was;
+end $$;
+
 -- ---------- event partitions ----------
 
 -- Monthly partitions from last month to p_months ahead; the runtime account never touches them directly.
@@ -1083,6 +1097,7 @@ revoke all on function sys_purge_evidence(text, int, int) from public;
 revoke all on function sys_purge_project_evidence(int) from public;
 revoke all on function sys_purge_unused_attachments(int, int) from public;
 revoke all on function app_enter_lease(uuid, uuid) from public;
+revoke all on function app_see_all_projects() from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
@@ -1129,6 +1144,7 @@ grant execute on function sys_purge_evidence(text, int, int) to cc_app;
 grant execute on function sys_purge_project_evidence(int) to cc_app;
 grant execute on function sys_purge_unused_attachments(int, int) to cc_app;
 grant execute on function app_enter_lease(uuid, uuid) to cc_app;
+grant execute on function app_see_all_projects() to cc_app;
 grant execute on function cc_events_ensure_partitions(int) to cc_app;
 
 revoke all on function app_workspace_admins(uuid) from public;

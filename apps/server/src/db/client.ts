@@ -133,6 +133,18 @@ export async function readAs<T>(tx: Tx, userId: string, read: () => Promise<T>):
   return out;
 }
 
+/**
+ * Runs `fn` with every project of the workspace visible: which project a collected report belongs to is
+ * decided over all rules, also those of projects the person who set it off does not see (06 §4.8). What
+ * it returns must not name those projects. What `fn` throws ends the transaction.
+ */
+export async function withAllProjects<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
+  const { rows } = await tx.execute<{ was: string }>(sql`select app_see_all_projects() as was`);
+  const out = await fn();
+  await tx.execute(sql`select set_config('app.visible_project_ids', ${rows[0]!.was}, true)`);
+  return out;
+}
+
 /** The runner's long-term secret did not match (or the runner was revoked). */
 export class RunnerAuthError extends Error {
   readonly code = 'runner.unauthorized';
