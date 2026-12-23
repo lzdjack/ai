@@ -70,8 +70,8 @@ async function containerProblem(sandbox: Sandbox, root: string): Promise<string 
         'set -e',
         `if cat ${sh(outside.replaceAll('\\', '/'))} >/dev/null 2>&1; then echo 'it reads files it was not given'; exit 1; fi`,
         'echo x > "$TMPDIR/x"',
-        `node -e "require('node:crypto').randomBytes(8); console.log(require('node:fs').readFileSync(process.env.TMPDIR + '/x', 'utf8'))"`,
-        'git --version',
+        `node -e "require('node:crypto').randomBytes(8); require('node:fs').readFileSync(process.env.TMPDIR + '/x')" || { echo 'node does not work there'; exit 1; }`,
+        "git --version || { echo 'git does not work there'; exit 1; }",
       ].join('\n'),
       limits: { timeoutMs: 60_000 },
     });
