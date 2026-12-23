@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
+import { TicketSourceFields } from './intake.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
@@ -475,11 +476,19 @@ export const TicketSource = Type.Object({
 });
 export type TicketSource = Static<typeof TicketSource>;
 
+const TicketFieldFilter = Type.String({ pattern: '^[^:]+:[^:]+:[^:]*$', maxLength: 5000 });
 /** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
 export const TicketListQuery = Type.Object(
   {
     kind: Type.Optional(Type.Enum(TICKET_KINDS)),
     label: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+    /**
+     * 原单字段（06 §4.8）：`<连接器 id>:<key>:<值 id>`，各段先 encodeURIComponent，可重复；值 id 为空是「没填」。
+     * 同一字段的几个值是「或」，不同字段是「且」。
+     */
+    field: Type.Optional(
+      Type.Union([TicketFieldFilter, Type.Array(TicketFieldFilter, { maxItems: 100 })]),
+    ),
   },
   { additionalProperties: false },
 );
@@ -684,6 +693,8 @@ export const TicketDetail = Type.Object({
    */
   mobile_l2_approve: Type.Boolean(),
   source: Nullable(TicketSource),
+  /** 原单字段: null when its connector has none picked, and for tickets made by hand */
+  source_fields: Nullable(TicketSourceFields),
   missing_fixer: Type.Boolean(),
   /** who fixes it (ticket_assignees) */
   assignees: Type.Array(Type.Object({ user_id: Type.String(), display_name: Type.String() })),

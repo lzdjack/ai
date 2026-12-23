@@ -8,7 +8,11 @@ import {
   IdentityIssueList,
   IdentityIssueRow,
   ResolveUnmatchedRequest,
+  SaveTicketFieldsRequest,
+  SaveTicketFieldsResponse,
   SaveTriggerRequest,
+  SourceFieldList,
+  TicketFieldFilters,
   DeleteConfigQuery,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -18,6 +22,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as ik from '../service/intake-service.ts';
+import * as sf from '../service/source-field-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
@@ -62,8 +67,38 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
         user(req),
         p<ItemP>(req).ws,
         p<ItemP>(req).id,
-        (req.body as Static<typeof PreviewTriggerRequest>).condition,
+        req.body as PreviewTriggerRequest,
       ),
+  );
+  // the platform's custom fields brought with its reports (06 §4.8)
+  app.get(
+    '/v1/workspaces/:ws/connectors/:id/source-fields',
+    { schema: { params: Item, response: { 200: SourceFieldList } } },
+    async (req) => sf.listSourceFields(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
+  );
+  app.put(
+    '/v1/workspaces/:ws/connectors/:id/ticket-fields',
+    {
+      schema: {
+        params: Item,
+        body: SaveTicketFieldsRequest,
+        response: { 200: SaveTicketFieldsResponse },
+      },
+    },
+    async (req) =>
+      sf.saveTicketFields(
+        db,
+        s,
+        user(req),
+        p<ItemP>(req).ws,
+        p<ItemP>(req).id,
+        req.body as SaveTicketFieldsRequest,
+      ),
+  );
+  app.get(
+    '/v1/workspaces/:ws/tickets/field-filters',
+    { schema: { params: Ws, response: { 200: TicketFieldFilters } } },
+    async (req) => sf.ticketFieldFilters(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.get(
     '/v1/workspaces/:ws/connectors/:id/remote-projects',

@@ -104,6 +104,8 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { fieldFilters } from './source-field-service.ts';
+import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
@@ -674,6 +676,8 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
     sourceUrl: c.item.url,
     sourceSnapshot: c.item.snapshot,
     snapshotHash: snapshotHash(c.item),
+    sourceFields: c.item.fields ?? [],
+    sourceFieldsAt: c.item.fields?.length ? new Date() : null,
     reproEnvCode: c.envCode,
     seqNo: seq,
     title: c.item.title.slice(0, 120),
@@ -1333,6 +1337,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
       const filters = [isNull(tickets.deletedAt)];
       if (query?.kind) filters.push(eq(tickets.kind, query.kind));
       if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
+      filters.push(...(await fieldFilters(tx, query?.field)));
       const rows = await tx
         .select({
           t: tickets,
@@ -1721,6 +1726,7 @@ export function ticketDetail(
         is_assignee: assignees.some((a) => a.user_id === userId),
         mobile_l2_approve: await mobileL2Approve(tx, t.projectId),
         source: sourceOf(t),
+        source_fields: await sourceFieldsOf(tx, t),
         missing_fixer: missing.has(id),
         assignees,
         completion:

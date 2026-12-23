@@ -1,5 +1,10 @@
 // Connectors, secrets and repositories (docs/06 §2.3 secret tables, §2.4, §2.10, §10.3).
-import type { ProbeNote } from '@cloudcraft/core-protocol';
+import {
+  FIELD_UNMATCHED,
+  type FieldUnmatched,
+  type ProbeNote,
+  type TicketField,
+} from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -191,6 +196,10 @@ export const connectors = workspaceTable(
      * account on: merging with your GitLab token, releasing with your Apollo account (06 §2.3 Plane B).
      */
     parentConnectorId: uuid(),
+    /** ticket sources: the platform's custom fields brought with its reports, and what becomes of a
+     * report no rule's field conditions hold for (06 §4.8) */
+    ticketFields: jsonb().$type<TicketField[]>().notNull().default([]),
+    fieldUnmatched: text().$type<FieldUnmatched>().notNull().default('queue'),
   },
   (t) => [
     foreignKey({
@@ -208,6 +217,7 @@ export const connectors = workspaceTable(
     }),
     enumCheck('connectors_scope_check', 'scope', ['workspace', 'user']),
     enumCheck('connectors_status_check', 'status', ['enabled', 'disabled']),
+    enumCheck('connectors_field_unmatched_check', 'field_unmatched', FIELD_UNMATCHED),
     checkNot(
       'connectors_personal_only_user',
       "credential_class = 'personal_exec' and scope <> 'user'",

@@ -29,7 +29,12 @@ import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 type Filter = 'all' | 'todo' | 'dup';
-const PENDING: UnmatchedItemRow['status'][] = ['unassigned', 'multi_matched', 'skipped_transient'];
+const PENDING: UnmatchedItemRow['status'][] = [
+  'unassigned',
+  'multi_matched',
+  'field_unmatched',
+  'skipped_transient',
+];
 
 export function IntakeSources(p: {
   calls: SettingsCalls;

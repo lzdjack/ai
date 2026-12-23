@@ -17,7 +17,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '2.2.0';
+export const CONTRACT_VERSION = '2.3.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -146,6 +146,30 @@ export const IntakeSnapshot = Type.Object({
 });
 export type IntakeSnapshot = Static<typeof IntakeSnapshot>;
 
+/** One value of a custom field; a value without an id of its own uses its text as the id. */
+export const SourceFieldOption = Type.Object({ id: Type.String(), text: Type.String() });
+export type SourceFieldOption = Static<typeof SourceFieldOption>;
+
+/**
+ * A field customers added on the platform (since 2.3.0, 06 §4.8). `type_label` is only shown to people;
+ * `options` null: the field has no fixed options.
+ */
+export const SourceFieldDef = Type.Object({
+  key: Type.String({ minLength: 1 }),
+  name: Type.String(),
+  type_label: Type.String(),
+  options: Nullable(Type.Array(SourceFieldOption)),
+});
+export type SourceFieldDef = Static<typeof SourceFieldDef>;
+
+/** What a report has in one of those fields; nothing filled in: `values` is empty. */
+export const SourceFieldValue = Type.Object({
+  key: Type.String({ minLength: 1 }),
+  name: Type.String(),
+  values: Type.Array(SourceFieldOption),
+});
+export type SourceFieldValue = Static<typeof SourceFieldValue>;
+
 /** One report as the service normalised it. */
 export const IntakeItem = Type.Object({
   external_id: Type.String(),
@@ -166,6 +190,8 @@ export const IntakeItem = Type.Object({
   snapshot: IntakeSnapshot,
   /** ids of the conditions this report matches */
   matched: Type.Array(Type.String()),
+  /** the custom fields asked for (since 2.3.0) */
+  fields: Type.Optional(Type.Array(SourceFieldValue)),
 });
 export type IntakeItem = Static<typeof IntakeItem>;
 
@@ -178,6 +204,8 @@ export type RemoteProject = Static<typeof RemoteProject>;
 export const SourceState = Type.Object({
   external_id: Type.String(),
   state: Type.Union([Type.Literal('open'), Type.Literal('recalled'), Type.Literal('closed')]),
+  /** the custom fields asked for, as they are now (since 2.3.0) */
+  fields: Type.Optional(Type.Array(SourceFieldValue)),
 });
 export type SourceState = Static<typeof SourceState>;
 
@@ -322,12 +350,25 @@ export const SLOT_SCHEMAS = {
       conditions: Type.Array(IntakeCondition),
       since: Nullable(Type.String()),
       limit: Type.Integer({ minimum: 1 }),
+      /** keys of the custom fields to bring with each report (since 2.3.0) */
+      fields: Type.Optional(Type.Array(Type.String())),
     }),
-    Type.Object({ items: Type.Array(IntakeItem), total: Type.Integer() }),
+    Type.Object({
+      items: Type.Array(IntakeItem),
+      total: Type.Integer(),
+      /** the fields asked for that the platform no longer has (since 2.3.0) */
+      missing_fields: Type.Optional(Type.Array(Type.String())),
+    }),
   ],
+  /** the fields customers added on the platform, without those the core has itself (optional, since 2.3.0) */
+  'tickets.fields@1': [Empty, Type.Object({ items: Type.Array(SourceFieldDef) })],
   /** where reports the core still works on stand now; one left out is taken as open */
   'tickets.states@1': [
-    Type.Object({ external_ids: Type.Array(Type.String()) }),
+    Type.Object({
+      external_ids: Type.Array(Type.String()),
+      /** keys of the custom fields to bring with each report still open (since 2.3.0) */
+      fields: Type.Optional(Type.Array(Type.String())),
+    }),
     Type.Object({ items: Type.Array(SourceState) }),
   ],
   /** posts one plain-text comment on a source report (optional, since 2.2.0, 06 §16.18.8) */

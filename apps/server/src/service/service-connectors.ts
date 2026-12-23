@@ -210,8 +210,20 @@ function ticketSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boo
     collect: (config, credential, q) => call('tickets.pull@1', { config, credential }, q),
     ...(has('tickets.states@1')
       ? {
-          states: async (config: Obj, credential: Obj, ids: string[]) =>
-            (await call('tickets.states@1', { config, credential }, { external_ids: ids })).items,
+          states: async (config: Obj, credential: Obj, ids: string[], fields?: string[]) =>
+            (
+              await call(
+                'tickets.states@1',
+                { config, credential },
+                { external_ids: ids, ...(fields?.length ? { fields } : {}) },
+              )
+            ).items,
+        }
+      : {}),
+    ...(has('tickets.fields@1')
+      ? {
+          fields: async (config: Obj, credential: Obj) =>
+            (await call('tickets.fields@1', { config, credential }, {})).items,
         }
       : {}),
     ...(has('tickets.comment@1')

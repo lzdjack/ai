@@ -2,6 +2,7 @@
 // (docs/06 §4). A ticket-source plugin only reads its platform and normalises what it finds; dedup,
 // project matching, people and ticket creation are the core's, the same for every platform.
 import { Type, type Static, type TSchema } from 'typebox';
+import { SourceFieldDef, SourceFieldOption, SourceFieldValue } from '@cloudcraft/slot-contract';
 import type {
   CommentErrorCode,
   IntakeCondition,
@@ -18,7 +19,12 @@ export type {
   SourceState,
   TriggerWidget,
 } from '@cloudcraft/slot-contract';
-export { TRIGGER_WIDGET } from '@cloudcraft/slot-contract';
+export {
+  SourceFieldDef,
+  SourceFieldOption,
+  SourceFieldValue,
+  TRIGGER_WIDGET,
+} from '@cloudcraft/slot-contract';
 import type { ConnectorManifest, VerifyResult } from './connectors.ts';
 
 /** Why posting a comment on a source report failed (06 §16.18.8). */
@@ -56,8 +62,13 @@ export interface TicketSourceConnector {
   collect(
     config: Record<string, unknown>,
     credential: Record<string, unknown>,
-    q: { conditions: IntakeCondition[]; since: string | null; limit: number },
-  ): Promise<{ items: IntakeItem[]; total: number }>;
+    q: { conditions: IntakeCondition[]; since: string | null; limit: number; fields?: string[] },
+  ): Promise<{ items: IntakeItem[]; total: number; missing_fields?: string[] }>;
+  /** The fields customers added on the platform (optional, 06 §4.8). Without it none can be picked. */
+  fields?(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+  ): Promise<SourceFieldDef[]>;
   /**
    * Where reports the core still works on stand now (M2k-1): withdrawn (gone, or the platform's own
    * 撤回) or closed on the platform. Asked once per collection for open tickets only; a report left
@@ -67,6 +78,7 @@ export interface TicketSourceConnector {
     config: Record<string, unknown>,
     credential: Record<string, unknown>,
     externalIds: string[],
+    fields?: string[],
   ): Promise<SourceState[]>;
   /**
    * Posts one plain-text comment on a source report (optional, 06 §16.18.8). Without it, info
@@ -108,6 +120,108 @@ export const DEFAULT_ENV_MAPPING: EnvFieldMapping = { default: null, values: {} 
 /** 06 §4.1 recommended defaults: poll every 2 minutes, retry 3 times, stale after 15 minutes */
 export const TRIGGER_DEFAULTS = { poll_interval_sec: 120, retry_count: 3, stale_after_sec: 900 };
 
+// ---------- custom fields (06 §4.8) ----------
+
+export const SOURCE_FIELD_LIMITS = {
+  /** fields picked on one connector */
+  fields: 20,
+  /** options kept of one field */
+  options: 200,
+  /** values kept of one field of a report, and the length of each */
+  values: 20,
+  text: 500,
+} as const;
+
+/** A field picked on a connector; missing: the platform no longer has it. */
+export const TicketField = Type.Object({
+  ...SourceFieldDef.properties,
+  missing: Type.Boolean(),
+});
+export type TicketField = Static<typeof TicketField>;
+
+/** Reports no rule's field conditions hold for: wait for a person (需处理), or are not collected. */
+export const FIELD_UNMATCHED = ['queue', 'skip'] as const;
+export type FieldUnmatched = (typeof FIELD_UNMATCHED)[number];
+
+/** GET …/connectors/:id/source-fields: asked of the platform now. */
+export const SourceFieldList = Type.Object({
+  items: Type.Array(SourceFieldDef),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type SourceFieldList = Static<typeof SourceFieldList>;
+
+/** PUT …/connectors/:id/ticket-fields: the fields picked, in the order they are shown. */
+export const SaveTicketFieldsRequest = Type.Object(
+  {
+    keys: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+      maxItems: 500,
+      uniqueItems: true,
+    }),
+    field_unmatched: Type.Enum(FIELD_UNMATCHED),
+  },
+  { additionalProperties: false },
+);
+export type SaveTicketFieldsRequest = Static<typeof SaveTicketFieldsRequest>;
+
+/** event_id: the change just made, for the undo; null when nothing changed. */
+export const SaveTicketFieldsResponse = Type.Object({
+  ticket_fields: Type.Array(TicketField),
+  field_unmatched: Type.Enum(FIELD_UNMATCHED),
+  event_id: Type.Union([Type.String(), Type.Null()]),
+});
+export type SaveTicketFieldsResponse = Static<typeof SaveTicketFieldsResponse>;
+
+/** 「字段 · 是其中之一 · 选项」; the value with an empty id is 「没填」. */
+export const FieldCondition = Type.Object(
+  {
+    key: Type.String({ minLength: 1, maxLength: 200 }),
+    values: Type.Array(
+      Type.Object({
+        id: Type.String({ maxLength: SOURCE_FIELD_LIMITS.text }),
+        text: Type.String({ maxLength: SOURCE_FIELD_LIMITS.text }),
+      }),
+      { minItems: 1, maxItems: SOURCE_FIELD_LIMITS.options + 1 },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type FieldCondition = Static<typeof FieldCondition>;
+const FieldConditions = Type.Array(FieldCondition, { maxItems: SOURCE_FIELD_LIMITS.fields });
+
+/** A value of a report that no rule takes; id and text empty: 「没填」. */
+export interface UncoveredValue {
+  key: string;
+  /** the field's name */
+  name: string;
+  id: string;
+  text: string;
+}
+
+/** What a ticket has in the fields picked on its connector, and when that last changed. */
+export const TicketSourceFields = Type.Object({
+  items: Type.Array(SourceFieldValue),
+  updated_at: Type.String(),
+});
+export type TicketSourceFields = Static<typeof TicketSourceFields>;
+
+/** GET …/tickets/field-filters: the fields with fixed options and how many tickets each value has. */
+export const TicketFieldFilters = Type.Object({
+  items: Type.Array(
+    Type.Object({
+      connector_id: Type.String(),
+      connector_name: Type.String(),
+      key: Type.String(),
+      name: Type.String(),
+      /** the option with an empty id is 「没填」 */
+      options: Type.Array(Type.Object({ ...SourceFieldOption.properties, count: Type.Integer() })),
+    }),
+  ),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type TicketFieldFilters = Static<typeof TicketFieldFilters>;
+
 /** One project's trigger on one ticket-source connector (06 §2 triggers). */
 export const SaveTriggerRequest = Type.Object(
   {
@@ -119,6 +233,8 @@ export const SaveTriggerRequest = Type.Object(
     condition: Json,
     priority_mapping: Type.Optional(PriorityMapping),
     env_field_mapping: Type.Optional(EnvFieldMapping),
+    /** all of them have to hold; left out: what the rule had stays */
+    field_conditions: Type.Optional(FieldConditions),
     rev: Type.Optional(Type.Integer()),
   },
   { additionalProperties: false },
@@ -138,13 +254,20 @@ export interface TriggerRow {
   query_text: string;
   priority_mapping: PriorityMapping;
   env_field_mapping: EnvFieldMapping;
+  field_conditions: FieldCondition[];
   /** reports that entered the target state before this are never collected */
   collect_since: string;
   rev: number;
 }
 
 /** 试采预览 (06 §10.3): runs the query, creates nothing. */
-export const PreviewTriggerRequest = Type.Object({ condition: Json });
+export const PreviewTriggerRequest = Type.Object({
+  condition: Json,
+  /** the rule being edited: its saved version does not count next to this one */
+  project_id: Type.Optional(Type.String({ format: 'uuid' })),
+  field_conditions: Type.Optional(FieldConditions),
+});
+export type PreviewTriggerRequest = Static<typeof PreviewTriggerRequest>;
 export interface TriggerPreview {
   total: number;
   query_text: string;
@@ -154,7 +277,10 @@ export interface TriggerPreview {
     url: string | null;
     fixers: string[];
     testers: string[];
+    fields: SourceFieldValue[];
   }[];
+  /** what no rule takes among the latest reports this condition finds */
+  unmatched: (UncoveredValue & { count: number })[];
 }
 
 /** What happened to one collected report (01 §10.6 最近收单). */
@@ -165,6 +291,8 @@ export const INTAKE_RESULTS = [
   'reentered',
   'updated',
   'unmatched',
+  /** no rule's field conditions hold, and the connector leaves those out */
+  'no_rule',
 ] as const;
 export type IntakeResult = (typeof INTAKE_RESULTS)[number];
 
@@ -217,6 +345,8 @@ export interface RecentIntake extends CollectRunItem {
 export const UNMATCHED_STATUSES = [
   'unassigned',
   'multi_matched',
+  /** no rule's field conditions hold (06 §4.8) */
+  'field_unmatched',
   'skipped_transient',
   'resolved',
   'archived',
@@ -232,6 +362,8 @@ export interface UnmatchedItemRow {
   url: string | null;
   status: UnmatchedStatus;
   candidate_project_ids: string[];
+  /** field_unmatched: the values no rule takes */
+  uncovered: UncoveredValue[];
   ticket_id: string | null;
   created_at: string;
   rev: number;
@@ -239,7 +371,12 @@ export interface UnmatchedItemRow {
 
 /** 去指定项目: create the ticket in this project; or archive. */
 export const ResolveUnmatchedRequest = Type.Union([
-  Type.Object({ action: Type.Literal('assign'), project_id: Type.String({ format: 'uuid' }) }),
+  Type.Object({
+    action: Type.Literal('assign'),
+    project_id: Type.String({ format: 'uuid' }),
+    /** 「以后都收进这个项目」: this value joins the project's condition on the field */
+    remember: Type.Optional(Type.Object({ key: Type.String(), id: Type.String() })),
+  }),
   Type.Object({ action: Type.Literal('archive') }),
 ]);
 export type ResolveUnmatchedRequest = Static<typeof ResolveUnmatchedRequest>;

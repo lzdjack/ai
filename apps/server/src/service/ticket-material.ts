@@ -27,6 +27,7 @@ import {
 import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
+import { sourceFieldsText } from './source-fields.ts';
 
 const PATCH_CHARS = 8_000;
 const LOG_CHARS = 4_000;
@@ -137,6 +138,9 @@ export async function ticketMaterial(
       .filter(Boolean)
       .join('\n\n'),
   );
+  // what its source's custom fields say (06 §4.8 item 15): the platform's words, fenced like its report
+  const fields = await sourceFieldsText(tx, t);
+  if (fields) add('ticket_fields', `${tr('ticket.source_fields')}\n${fields}`);
   const given = await ticketFiles(tx, t);
 
   const rs = await tx
