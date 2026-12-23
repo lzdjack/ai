@@ -192,12 +192,21 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
         const c = net.connect(name, () => c.resume());
         c.once('error', (e) => done(e.message)).once('data', (d) => done(d.toString()));
       });
-    const running = sandbox().run(
-      code(
+    // a variable reaches the program as it was given, whatever is in it
+    const given = 'a\\nb "c\\d" /e';
+    const running = sandbox().run({
+      ...code(
         [workMount()],
-        ['node "$CC_WORK/tools.mjs"', 'echo a | sed s/a/b/', 'pnpm --version', 'sleep 1'],
+        [
+          'node "$CC_WORK/tools.mjs"',
+          'echo a | sed s/a/b/',
+          'node -p "JSON.stringify(process.env.CC_GIVEN)"',
+          'pnpm --version',
+          'sleep 1',
+        ],
       ),
-    );
+      env: { CC_GIVEN: given },
+    });
     const during: string[] = [];
     const watch = setInterval(() => void reach().then((x) => during.push(x)), 200);
     const r = await running;
@@ -206,7 +215,14 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
     expect(during.length).toBeGreaterThan(3);
     host.close();
     expect(r.ok, r.output).toBe(true);
-    expect(r.output.trim().split(/\r?\n/).slice(0, 5)).toEqual(['linked', 'true', '2', 'one', 'b']);
+    expect(r.output.trim().split(/\r?\n/).slice(0, 6)).toEqual([
+      'linked',
+      'true',
+      '2',
+      'one',
+      'b',
+      JSON.stringify(given),
+    ]);
   });
 
   it('Node started where the files really are, as pnpm does, finds its modules', async () => {

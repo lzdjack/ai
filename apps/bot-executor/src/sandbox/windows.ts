@@ -206,7 +206,8 @@ export function findShell(
         w.join(root, 'usr', 'bin', 'busybox.exe'),
       ].find(exists)
     : undefined;
-  if (busybox) return [busybox, 'sh'];
+  // -X: the variables it was started with keep their backslashes, which it would turn into slashes
+  if (busybox) return [busybox, 'sh', '-X'];
   const plain = [
     ...(sh ? [sh] : []),
     ...(root ? [w.join(root, 'usr', 'bin', 'sh.exe'), w.join(root, 'bin', 'sh.exe')] : []),

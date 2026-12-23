@@ -134,7 +134,11 @@ describe('the tools', () => {
       (p: string) =>
         have.includes(p);
     const busybox = 'D:\\git\\ucrt64\\bin\\busybox.exe';
-    expect(findShell(git, 'E:\\sh.exe', only(busybox, 'E:\\sh.exe'))).toEqual([busybox, 'sh']);
+    expect(findShell(git, 'E:\\sh.exe', only(busybox, 'E:\\sh.exe'))).toEqual([
+      busybox,
+      'sh',
+      '-X',
+    ]);
     expect(findShell(git, 'E:\\sh.exe', only('E:\\sh.exe'))).toEqual(['E:\\sh.exe']);
     expect(findShell(git, null, only('D:\\git\\usr\\bin\\sh.exe'))).toEqual([
       'D:\\git\\usr\\bin\\sh.exe',
