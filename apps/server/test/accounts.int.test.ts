@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects } from '../src/db/schema/index.ts';
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
+import { endRefreshTokens } from '../src/repo/account-repo.ts';
 import { initInstanceAdmin } from '../src/service/account-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -484,16 +485,91 @@ describe('账号与空间（P2）', () => {
     });
     expect([late.status, late.body.code]).toEqual([400, 'auth.code_invalid']);
 
-    const r1 = await call('POST', '/v1/auth/refresh', { refresh_token: B.refresh });
-    expect(r1.status).toBe(200);
-    expect((await call('POST', '/v1/auth/refresh', { refresh_token: B.refresh })).status).toBe(401);
-    expect(
-      (await call('POST', '/v1/auth/refresh', { refresh_token: r1.body.refresh_token })).status,
-    ).toBe(401);
     expect(
       (await call('POST', '/v1/auth/login', { email: 'b@test.local', password: 'wrong' })).body
         .code,
     ).toBe('auth.login_failed');
+  });
+
+  // the database as its owner: moves a token's end into the past
+  const spentLongAgo = async (token: string) => {
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    const r = await su.query(
+      `update refresh_tokens set revoked_at = revoked_at - interval '11 seconds'
+       where token_hash = encode(sha256($1::bytea), 'hex') and revoked_at is not null`,
+      [token],
+    );
+    await su.end();
+    expect(r.rowCount).toBe(1);
+  };
+  const refresh = async (refresh_token: string) => {
+    const r = await call('POST', '/v1/auth/refresh', { refresh_token });
+    return { status: r.status, token: r.body.refresh_token as string };
+  };
+  const signIn = async (email: string, password = 'correct horse battery 9') =>
+    (await call('POST', '/v1/auth/login', { email, password })).body.refresh_token as string;
+
+  it('续期的应答丢了：马上用旧凭据再试仍能登录，同时来几次也行，别的登录不受影响', async () => {
+    const email = 'refresh1@test.local';
+    const u = await signUp(email, 'Ivy');
+    const other = await signIn(email);
+
+    const lost = await refresh(u.refresh);
+    const again = await refresh(u.refresh);
+    expect([lost.status, again.status]).toEqual([200, 200]);
+    expect(again.token).not.toBe(lost.token);
+    // still one sign-in, however many tokens it was given
+    expect((await call('GET', '/v1/me/sessions', undefined, u.token)).body).toEqual({ others: 1 });
+
+    const both = await Promise.all([refresh(again.token), refresh(again.token)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    for (const token of [lost.token, both[0]!.token, both[1]!.token, other])
+      expect((await refresh(token)).status).toBe(200);
+  });
+
+  it('换掉很久的旧凭据再来：吊销全部登录；被连带作废的再来只拒绝它自己，不影响之后的新登录', async () => {
+    const email = 'refresh2@test.local';
+    const u = await signUp(email, 'Joy');
+    const other = await signIn(email);
+    const first = await refresh(u.refresh);
+    const second = await refresh(first.token);
+    await spentLongAgo(u.refresh);
+    await spentLongAgo(first.token);
+
+    expect((await refresh(u.refresh)).status).toBe(401);
+    // signed in again; everything from before is refused, and the new sign-in lives on
+    const fresh = await signIn(email);
+    for (const token of [second.token, other, first.token, u.refresh])
+      expect((await refresh(token)).status).toBe(401);
+    expect((await refresh(fresh)).status).toBe(200);
+  });
+
+  it('已退出的凭据再来：只拒绝它自己；同一处登录换过的几份一起失效，刚换掉的也不行', async () => {
+    const email = 'refresh3@test.local';
+    const u = await signUp(email, 'Kai');
+    const other = await signIn(email);
+    const lost = await refresh(u.refresh);
+    const kept = await refresh(u.refresh);
+    expect((await call('POST', '/v1/auth/logout', { refresh_token: kept.token })).status).toBe(204);
+    for (const token of [kept.token, lost.token, u.refresh])
+      expect((await refresh(token)).status).toBe(401);
+    expect((await refresh(other)).status).toBe(200);
+  });
+
+  it('改密码的事务还没提交时来续期：等它提交，然后被拒，不会多出一份能用的', async () => {
+    const u = await signUp('refresh4@test.local', 'Lea');
+    const userId = (await call('GET', '/v1/me', undefined, u.token)).body.id as string;
+    expect(userId).toBeTruthy();
+    let racing: ReturnType<typeof refresh> | undefined;
+    await db.orm.transaction(async (tx) => {
+      await endRefreshTokens(tx, userId);
+      racing = refresh(u.refresh);
+      // long enough for the refresh to reach the database
+      const early = await Promise.race([racing, new Promise((r) => setTimeout(r, 500, 'waits'))]);
+      expect(early).toBe('waits');
+    });
+    expect((await racing!).status).toBe(401);
   });
 
   it('忘记密码：验证码错、过期、用过、别的用途都不收；弱密码不耗验证码；停用的账号不能重置', async () => {

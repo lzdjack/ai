@@ -159,13 +159,28 @@ export const refreshTokens = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id),
+    /** one sign-in: the tokens it is refreshed into keep it, so signing out ends all of them */
+    sessionId: uuid().notNull().defaultRandom(),
     deviceId: text(),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     revokedAt: ts(),
+    /**
+     * why it stopped working. rotated: refreshed into a new one; signed_out; ended: password reset or
+     * change, member deactivated; replayed: ended with all others after a rotated one came back
+     */
+    endReason: text(),
     createdAt: ts().notNull().defaultNow(),
   },
-  (t) => [index('refresh_tokens_user_idx').on(t.userId)],
+  (t) => [
+    index('refresh_tokens_user_idx').on(t.userId),
+    enumCheck('refresh_tokens_end_reason_check', 'end_reason', [
+      'rotated',
+      'signed_out',
+      'ended',
+      'replayed',
+    ]),
+  ],
 );
 
 /**
