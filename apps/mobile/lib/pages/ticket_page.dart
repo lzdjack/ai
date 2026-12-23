@@ -32,6 +32,7 @@ import 'evidence_parts.dart';
 import 'release_page.dart';
 import 'review_dock.dart';
 import 'no_access_view.dart';
+import 'ticket_info_page.dart';
 import 'ticket_triage_parts.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
@@ -403,11 +404,28 @@ class _Header extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  d.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text, height: 1.3),
+                // the title opens 工单信息 (定稿图 `移动端-工单自定义字段` screen 4)
+                Semantics(
+                  button: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TicketInfoPage(id: d.id))),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            d.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text, height: 1.3),
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(

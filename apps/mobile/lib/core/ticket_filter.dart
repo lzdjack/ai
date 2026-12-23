@@ -1,0 +1,134 @@
+// The ticket list's filter (06 §4.8 item 11, 01 §10.19): kind and label, one each, and the fields brought from the
+// platforms, any of the values chosen. The same rules as the computer's (packages/workbench-ui/src/ticket-filter.tsx).
+import 'package:flutter/foundation.dart' show immutable, listEquals;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'session.dart';
+import 'tickets.dart';
+
+/// A field the list can be filtered by, with its options and how many tickets have each.
+typedef FilterField = Items2;
+
+/// The values asked for in one field; the names are kept, so the chip reads without the field list.
+@immutable
+class FieldChoice {
+  const FieldChoice({required this.connectorId, required this.key, required this.name, required this.values});
+  final String connectorId;
+  final String key;
+  final String name;
+
+  /// id → what it says; the empty id is 没填
+  final Map<String, String> values;
+
+  String get id => '$connectorId:$key';
+}
+
+@immutable
+class TicketFilter {
+  const TicketFilter({this.kind, this.label, this.fields = const []});
+  final Kind2? kind;
+  final String? label;
+  final List<FieldChoice> fields;
+
+  int get count => (kind == null ? 0 : 1) + (label == null ? 0 : 1) + fields.length;
+  bool get any => count > 0;
+
+  /// the `field` parameters of the ticket list
+  List<String> get params => [
+    for (final f in fields)
+      for (final v in f.values.keys) [f.connectorId, f.key, v].map(Uri.encodeComponent).join(':'),
+  ];
+
+  TicketFilter withKind(Kind2? k) => TicketFilter(kind: k, label: label, fields: fields);
+  TicketFilter withLabel(String? l) => TicketFilter(kind: kind, label: l, fields: fields);
+  TicketFilter without(FieldChoice f) => TicketFilter(
+    kind: kind,
+    label: label,
+    fields: [
+      for (final x in fields)
+        if (x.id != f.id) x,
+    ],
+  );
+
+  Map<String, String> chosen(FilterField f) =>
+      fields.where((x) => x.connectorId == f.connectorId && x.key == f.key).firstOrNull?.values ?? const {};
+
+  /// The value on or off; a field with none left is no longer asked for.
+  TicketFilter toggle(FilterField f, TicketFieldFilterOption o) {
+    final values = {...chosen(f)};
+    if (values.remove(o.id) == null) values[o.id] = o.text;
+    final next = FieldChoice(connectorId: f.connectorId, key: f.key, name: f.name, values: values);
+    final had = fields.any((x) => x.id == next.id);
+    return TicketFilter(
+      kind: kind,
+      label: label,
+      fields: [
+        for (final x in fields)
+          if (x.id != next.id) x else if (values.isNotEmpty) next,
+        if (!had) next,
+      ],
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TicketFilter && other.kind == kind && other.label == label && listEquals(other.params, params);
+
+  @override
+  int get hashCode => Object.hash(kind, label, Object.hashAll(params));
+}
+
+String kindText(L l, Kind2 k) => k == Kind2.requirement ? l.triageKindRequirement : l.triageKindBug;
+
+/// What values say: 支付、退款; the empty one is 没填.
+String valuesText(L l, Iterable<String> texts) => texts.map((x) => x.isEmpty ? l.sfNotFilled : x).join(l.ikSep);
+
+/// What the list is filtered by now; another workspace starts with none.
+final ticketFilterProvider = NotifierProvider<TicketFilterNotifier, TicketFilter>(TicketFilterNotifier.new);
+
+class TicketFilterNotifier extends Notifier<TicketFilter> {
+  @override
+  TicketFilter build() {
+    ref.watch(authProvider.select((a) => a.workspaceId));
+    return const TicketFilter();
+  }
+
+  void set(TicketFilter f) => state = f;
+}
+
+/// The tickets a filter leaves, read again whenever the list is. Apart from [ticketsProvider]: the badge and the
+/// phone's own copy are of the whole list.
+final _filteredProvider = FutureProvider.autoDispose.family<List<TicketSummary>, TicketFilter>((ref, f) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  await ref.watch(ticketsProvider.future);
+  if (ws == null) return const [];
+  try {
+    final params = f.params;
+    return (await ref
+            .read(apiProvider)
+            .tickets
+            .getWorkspacesTickets(ws: ws, kind: f.kind, label: f.label, field: params.isEmpty ? null : params))
+        .items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// What the list shows: every ticket, or those the filter leaves.
+final shownTicketsProvider = Provider.autoDispose<AsyncValue<List<TicketSummary>>>((ref) {
+  final f = ref.watch(ticketFilterProvider);
+  return f.any ? ref.watch(_filteredProvider(f)) : ref.watch(ticketsProvider);
+});
+
+/// The fields with their options, read each time the sheet opens: the counts move.
+final filterFieldsProvider = FutureProvider.autoDispose<List<FilterField>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return const [];
+  try {
+    return (await ref.read(apiProvider).tickets.getWorkspacesTicketsFieldFilters(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});

@@ -451,10 +451,12 @@ class CcNotice extends StatelessWidget {
   }
 }
 
-/// The bottom sheet's glass: a grabber on top, its lines under it, scrolling when they do not fit.
+/// The bottom sheet's glass: a grabber on top, its lines under it, scrolling when they do not fit; [footer] stays
+/// under them.
 class CcSheet extends StatelessWidget {
-  const CcSheet({super.key, required this.children});
+  const CcSheet({super.key, required this.children, this.footer});
   final List<Widget> children;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -475,23 +477,36 @@ class CcSheet extends StatelessWidget {
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),
                   border: Border(top: BorderSide(color: c.stroke)),
                 ),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, CcSize.mSafeB),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 38,
-                          height: 5,
-                          margin: const EdgeInsets.only(bottom: 10),
-                          decoration: BoxDecoration(color: tint(c.text3, .4), borderRadius: BorderRadius.circular(3)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, footer == null ? CcSize.mSafeB : 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 38,
+                                height: 5,
+                                margin: const EdgeInsets.only(bottom: 10),
+                                decoration: BoxDecoration(
+                                  color: tint(c.text3, .4),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            ),
+                            ...children,
+                          ],
                         ),
                       ),
-                      ...children,
-                    ],
-                  ),
+                    ),
+                    if (footer != null)
+                      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, CcSize.mSafeB), child: footer),
+                  ],
                 ),
               ),
             ),

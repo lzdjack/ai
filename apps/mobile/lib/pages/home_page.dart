@@ -1,6 +1,7 @@
 import 'layout_page.dart';
 
-// 工单 (定稿图 `移动端` screen 1, 01 §5): date and the big title, bell and avatar; search; three count cards;
+// 工单 (定稿图 `移动端` screen 1, 01 §5): date and the big title, bell and avatar; search with 筛选 beside it
+// (定稿图 `移动端-工单自定义字段` screen 3); three count cards;
 // the 「我的」 tickets grouped by what waits on whom, as iOS inset groups.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,12 +10,14 @@ import 'package:intl/intl.dart';
 import '../api/export.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../core/ticket_filter.dart';
 import '../core/tickets.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 import 'home_empty.dart';
 import 'new_ticket_page.dart';
+import 'ticket_filter_sheet.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
@@ -57,7 +60,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     final auth = ref.watch(authProvider);
     final me = auth.me!;
     final unread = (auth.workspace?.unreadNotifications ?? 0) > 0;
-    final tickets = ref.watch(ticketsProvider);
+    final filter = ref.watch(ticketFilterProvider);
+    final tickets = ref.watch(shownTicketsProvider);
     // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
     final online = ref.watch(onlineProvider);
     final readAt = ref.watch(ticketsReadAtProvider);
@@ -66,18 +70,20 @@ class _HomePageState extends ConsumerState<HomePage> {
     return Builder(
       builder: (context) {
         final q = _search.text.trim().toLowerCase();
-        final items = (tickets.value ?? const <TicketSummary>[])
-            .where((x) => q.isEmpty || x.title.toLowerCase().contains(q) || x.no.toLowerCase().contains(q))
-            .toList();
-        final groups = groupTickets(items, l, now);
-        int count(List<TicketGroup> gs) => gs.fold(0, (n, g) => n + (groups[g]?.length ?? 0));
-        final shown = _filter == null
+        List<TicketSummary> searched(List<TicketSummary> all) =>
+            all.where((x) => q.isEmpty || x.title.toLowerCase().contains(q) || x.no.toLowerCase().contains(q)).toList();
+        Map<TicketGroup, List<TicketRow>> inCard(Map<TicketGroup, List<TicketRow>> groups) => _filter == null
             ? groups
             : {
                 for (final e in groups.entries)
                   if (e.key == _filter || (_filter == TicketGroup.waitingYou && e.key == TicketGroup.needAction))
                     e.key: e.value,
               };
+        final all = tickets.value ?? const <TicketSummary>[];
+        final items = searched(all);
+        final groups = groupTickets(items, l, now);
+        int count(List<TicketGroup> gs) => gs.fold(0, (n, g) => n + (groups[g]?.length ?? 0));
+        final shown = inCard(groups);
 
         return CustomScrollView(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -133,7 +139,30 @@ class _HomePageState extends ConsumerState<HomePage> {
                     const SizedBox(height: 10),
                   ] else
                     const SizedBox(height: 16),
-                  _SearchField(controller: _search, placeholder: online ? l.mHomeSearch : l.mOfflineSearch),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SearchField(
+                          controller: _search,
+                          placeholder: online ? l.mHomeSearch : l.mOfflineSearch,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilterButton(
+                        count: filter.count,
+                        // the server filters
+                        onTap: online
+                            ? () => showTicketFilter(
+                                context,
+                                shown: (xs) =>
+                                    inCard(groupTickets(searched(xs), l, now)).values
+                                        .fold(0, (n, rows) => n + rows.length),
+                              )
+                            : null,
+                      ),
+                    ],
+                  ),
+                  if (filter.any) ...[const SizedBox(height: 10), const FilterChips()],
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -172,6 +201,11 @@ class _HomePageState extends ConsumerState<HomePage> {
                       where: _filter == null ? null : groupTitle(l, _filter!),
                       inAll: items.length,
                       onAll: () => setState(() => _filter = null),
+                    )
+                  else if (groups.isEmpty && filter.any)
+                    _FilterNone(
+                      text: all.isEmpty ? l.mFltNone : l.mFltNoneMine(all.length),
+                      onClear: () => ref.read(ticketFilterProvider.notifier).set(const TicketFilter()),
                     )
                   else if (shown.isEmpty && (tickets.value?.isEmpty ?? false))
                     BotWaiting(onSources: widget.onOpen)
@@ -441,6 +475,34 @@ class _Bell extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Nothing left by the filter: no such ticket, or none that waits on the caller.
+class _FilterNone extends StatelessWidget {
+  const _FilterNone({required this.text, required this.onClear});
+  final String text;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
+      child: Column(
+        children: [
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: c.text2, fontSize: 15, height: 1.5),
+          ),
+          CupertinoButton(
+            onPressed: onClear,
+            child: Text(L.of(context).wbFilterClear, style: TextStyle(color: c.inkBlue)),
+          ),
+        ],
       ),
     );
   }
