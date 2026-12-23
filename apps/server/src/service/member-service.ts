@@ -17,7 +17,6 @@ import {
   flowInstances,
   nodeRuns,
   orgUnits,
-  refreshTokens,
   releaseTasks,
   repoTargets,
   runners,
@@ -31,6 +30,7 @@ import {
   adminSessions,
 } from '../db/schema/index.ts';
 import { recordEvent, updateRow } from '../db/write.ts';
+import { endRefreshTokens } from '../repo/account-repo.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { createResetLink, resetLinksAllowed, type AccountSettings } from './account-service.ts';
 import { publish } from './changes.ts';
@@ -316,15 +316,7 @@ export function deactivateMember(
           isNull(adminSessions.revokedAt),
         ),
       );
-    // expired as well, as on a password reset: an old device refreshing later must not count as a
-    // replayed token, which would also end a session the person opens after signing in again
-    await tx
-      .update(refreshTokens)
-      .set({
-        revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
-        expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
-      })
-      .where(eq(refreshTokens.userId, userId));
+    await endRefreshTokens(tx, userId);
     for (const r of held.personal)
       await updateRow(tx, ctx, runners, r.id, { status: 'revoked' } as never);
     return toWire(userId, held);
