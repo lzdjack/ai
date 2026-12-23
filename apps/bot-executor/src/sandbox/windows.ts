@@ -102,14 +102,14 @@ const lettersOf = (dirs: string[]) =>
 
 /**
  * The directory a command's own files are in, from where its program is: `…\bin`, `…\cmd` and Git's
- * `…\mingw64\bin` belong to the directory above. Never the user's home or anything above it: then
+ * `…\ucrt64\bin` belong to the directory above. Never the user's home or anything above it: then
  * only the program's directory.
  */
 export function toolDir(program: string, home: string): string {
   const dir = w.dirname(program);
   let root = dir;
   if (/^(bin|cmd)$/i.test(w.basename(root))) root = w.dirname(root);
-  if (/^(mingw64|clangarm64|usr)$/i.test(w.basename(root))) root = w.dirname(root);
+  if (/^(ucrt64|mingw64|clangarm64|usr)$/i.test(w.basename(root))) root = w.dirname(root);
   return within(home, root) || w.dirname(root) === root ? dir : root;
 }
 
@@ -200,6 +200,7 @@ export function findShell(
   const root = git ? toolDir(git, w.parse(git).root) : null;
   const busybox = root
     ? [
+        w.join(root, 'ucrt64', 'bin', 'busybox.exe'),
         w.join(root, 'mingw64', 'bin', 'busybox.exe'),
         w.join(root, 'clangarm64', 'bin', 'busybox.exe'),
         w.join(root, 'usr', 'bin', 'busybox.exe'),

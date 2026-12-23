@@ -24,7 +24,7 @@ const plan = (o: Partial<Parameters<typeof planContainer>[0]> = {}) =>
     programs: [
       'C:\\Program Files\\nodejs\\node.exe',
       `${HOME}\\tools\\git\\cmd\\git.exe`,
-      `${HOME}\\tools\\git\\mingw64\\bin\\busybox.exe`,
+      `${HOME}\\tools\\git\\ucrt64\\bin\\busybox.exe`,
       `${HOME}\\AppData\\Roaming\\npm\\pnpm.cmd`,
     ],
     system: ['C:\\WINDOWS', 'C:\\Program Files'],
@@ -133,7 +133,7 @@ describe('the tools', () => {
       (...have: string[]) =>
       (p: string) =>
         have.includes(p);
-    const busybox = 'D:\\git\\mingw64\\bin\\busybox.exe';
+    const busybox = 'D:\\git\\ucrt64\\bin\\busybox.exe';
     expect(findShell(git, 'E:\\sh.exe', only(busybox, 'E:\\sh.exe'))).toEqual([busybox, 'sh']);
     expect(findShell(git, 'E:\\sh.exe', only('E:\\sh.exe'))).toEqual(['E:\\sh.exe']);
     expect(findShell(git, null, only('D:\\git\\usr\\bin\\sh.exe'))).toEqual([
