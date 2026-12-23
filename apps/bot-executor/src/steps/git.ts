@@ -33,6 +33,19 @@ export interface GitOptions {
   signal?: AbortSignal;
 }
 
+/** the server's certificate (CC_RUNNER_CA_FILE), for the Git proxy; asked of no other address */
+let serverCa: [string, string][] = [];
+export function trustServerCa(server: string, caFile: string | undefined) {
+  const at = `http.${new URL(server).origin}/`;
+  serverCa = caFile
+    ? [
+        [`${at}.sslCAInfo`, path.resolve(caFile)],
+        // Git for Windows checks with the system's own list unless told otherwise
+        [`${at}.schannelUseSSLCAInfo`, 'true'],
+      ]
+    : [];
+}
+
 function env(o: GitOptions): NodeJS.ProcessEnv {
   const line =
     o.header ??
@@ -40,6 +53,7 @@ function env(o: GitOptions): NodeJS.ProcessEnv {
   const config: [string, string][] = [
     ...(line ? [['http.extraHeader', line] as [string, string]] : []),
     ...(o.via ? [[`url.${o.via.proxy}.insteadOf`, o.via.url] as [string, string]] : []),
+    ...serverCa,
   ];
   return {
     PATH: process.env.PATH,

@@ -48,7 +48,7 @@ import { releaseBuild } from './steps/release-build.ts';
 import { replayStep } from './steps/replay.ts';
 import { packLog } from './steps/step-log.ts';
 import { depUpgrade, npmRegistry, packagePublish } from './steps/npm-package.ts';
-import { allowLocalClones } from './steps/git.ts';
+import { allowLocalClones, trustServerCa } from './steps/git.ts';
 import { trialBuild } from './steps/trial-build.ts';
 import { trialMerge } from './steps/trial-merge.ts';
 import { Workspaces } from './steps/workspace.ts';
@@ -143,6 +143,7 @@ const log = (m: string) => console.log(`[runner] ${m}`);
 const localAllowed = () => allowedFolders(dir);
 const localRepos = localFolders({ allowed: localAllowed });
 allowLocalClones(localAllowed);
+trustServerCa(env.CC_RUNNER_SERVER, env.CC_RUNNER_CA_FILE);
 
 // unbound (解绑) or no longer recognised: nothing it does would be accepted
 let shutdown: (code: number) => void = (code) => process.exit(code);

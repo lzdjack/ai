@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { useServerNetwork } from '../src/runner/network.ts';
+import { git, trustServerCa } from '../src/steps/git.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-net-'));
 const f = (n: string) => path.join(dir, n);
@@ -94,4 +95,14 @@ it('CA 文件里是中间证书：别家的中间证书连不上；换成入口�
   useServerNetwork({ caFile: f('mid.pem') });
   expect((await fetch(url)).status).toBe(200);
   expect(await viaHttps(url)).toBe(200);
+});
+
+it('git through the server takes the same certificate, and no other', async () => {
+  const ask = () => git(dir, ['ls-remote', `${url}x.git`]);
+  trustServerCa(url, f('other-mid.pem'));
+  await expect(ask()).rejects.toThrow(/certificate|SSL|schannel/i);
+  // past the certificate: what this site answers reads as a repository with nothing in it
+  trustServerCa(url, f('mid.pem'));
+  expect(await ask()).toBe('');
+  trustServerCa(url, undefined);
 });
