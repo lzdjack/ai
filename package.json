@@ -16,6 +16,7 @@
     "i18n:sync": "tsx tools/i18n/sync.ts",
     "i18n:check": "tsx tools/i18n/check.ts",
     "mobile:gen": "tsx tools/mobile/gen.ts",
+    "mobile:icons": "tsx tools/mobile/icons.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint . --max-warnings 0 --cache --cache-location node_modules/.cache/eslint/",
     "format": "prettier --write .",
