@@ -7,6 +7,7 @@ import pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "reference" / "src" / "v5"
 sys.path.insert(0, str(ROOT / "scripts"))
+import shell_m  # noqa: E402
 from shell_m import status, tabbar, row  # noqa: E402
 
 
@@ -530,15 +531,13 @@ def _ntf(title, body, when, go):
       <div class="f11 t3" style="margin-top:4px">{go}</div></div></div></div>'''
 
 
-def m_lock():
+def _lock(ntfs):
     inner = f'''<div class="pad" style="padding-top:10px">
   <div style="text-align:center;margin-top:6px">{I("lock",18,st="color:var(--text-2)")}</div>
   <div style="text-align:center;font-size:17px;font-weight:600;color:var(--text-2);margin-top:6px">11月20日 星期四</div>
   <div style="text-align:center;font-size:84px;font-weight:700;letter-spacing:1px;line-height:1;margin-top:2px">9:41</div>
   <div style="margin-top:36px">
-  {_ntf("发布失败 · OKR-412 测试环境", "打包上传失败，退出码 1。测试环境没变，没通知测试人。", "1 分钟前", "点开 → 发布详情里失败的那一步")}
-  {_ntf("待你审核 · TK-20871 第 2 轮", "点击分组后界面卡住 · 已修复，验证 4/4", "8 分钟前", "点开 → 这张单的对话和代码改动")}
-  {_ntf("Bot 在问你 · TK-20862", "复现要用哪个角色？管理员没复现出来。", "34 分钟前", "点开 → 这张单，直接回答")}
+  {ntfs}
   <div class="glass" style="border-radius:18px;height:16px;margin:-6px 14px 0;opacity:.6"></div>
   <div class="glass" style="border-radius:16px;height:12px;margin:-6px 28px 0;opacity:.4"></div>
   </div>
@@ -547,6 +546,87 @@ def m_lock():
   <span class="glass" style="width:50px;height:50px;border-radius:50%;display:flex;align-items:center;justify-content:center">{I("flash",20)}</span>
   <span class="glass" style="width:50px;height:50px;border-radius:50%;display:flex;align-items:center;justify-content:center">{I("camera",20)}</span></div>'''
     return phone(inner)
+
+
+def m_lock():
+    return _lock(_ntf("发布失败 · OKR-412 测试环境", "打包上传失败，退出码 1。测试环境没变，没通知测试人。", "1 分钟前", "点开 → 发布详情里失败的那一步")
+                 + _ntf("待你审核 · TK-20871 第 2 轮", "点击分组后界面卡住 · 已修复，验证 4/4", "8 分钟前", "点开 → 这张单的对话和代码改动")
+                 + _ntf("Bot 在问你 · TK-20862", "复现要用哪个角色？管理员没复现出来。", "34 分钟前", "点开 → 这张单，直接回答"))
+
+
+# ============ 板：通知列表（铃铛浮层 · 待我处理 · 空状态 · 确认卡推送） ============
+_NT_AI = ("ai", shell_m.ai)
+_NT_CHAT = ("chat", shell_m.chat(91))
+_NT_PUB = ("pub", shell_m.pub)
+
+
+def _nrow(src, title, body, when, unread=True, tags="", foot="", crit=False):
+    k, svg = src
+    dot = '<span style="width:8px;height:8px;border-radius:50%;background:var(--blue);flex:none"></span>' if unread else ""
+    ttl = "" if unread else "color:var(--text-2);"
+    bg = "background:color-mix(in srgb,var(--red) 8%,transparent);" if crit else ""
+    return f'''<div class="row g10" style="align-items:flex-start;padding:11px 12px;border-top:1px solid var(--hair);{bg}">
+  <span style="width:32px;height:32px;flex:none;display:flex;align-items:center;justify-content:center"><span class="ap ap-{k}" style="transform:scale(.76);flex:none">{svg}</span></span>
+  <div class="grow" style="min-width:0"><div class="row g6"><span class="f14 w7 grow ell" style="{ttl}">{title}</span><span class="f12 t3" style="flex:none">{when}</span>{dot}</div>
+    <div class="f13 t2" style="margin-top:2px;line-height:1.45">{body}</div>{tags}{foot}</div></div>'''
+
+
+def _ntag(t, c="orange"):
+    return f'<div class="row" style="margin-top:5px"><span class="tg" style="color:var(--ink-{c});background:color-mix(in srgb,var(--{c}) 14%,transparent)">{t}</span></div>'
+
+
+def _nsheet(on, n1, n2, body, read=True):
+    seg = "".join(f'<span class="{"on" if on == i else ""}" style="flex:1">{x}{f" {n}" if n else ""}</span>' for i, (x, n) in enumerate((("全部", n1), ("待我处理", n2))))
+    rd = '<span class="f14 lnk w6" style="padding:10px 0">全部已读</span>' if read else ""
+    return f'''<div class="scrim"></div><div class="sheet"><div class="grab"></div>
+  <div class="row" style="height:44px"><span class="grow" style="font-size:20px;font-weight:700">通知</span>{rd}</div>
+  <div class="cc-m-seg" style="display:flex;margin:4px 0 12px">{seg}</div>
+  {body}</div>'''
+
+
+def _nlist(*rows):
+    return '<div class="grp glass" style="overflow:hidden;padding:0">' + "".join(rows).replace("border-top:1px solid var(--hair);", "", 1) + "</div>"
+
+
+def m_ntc_all():
+    done = f'<div class="row g6 f12" style="margin-top:6px;color:var(--ink-green);font-weight:600">{I("check",12,2.4)}林可 已经同意，这条自动移除</div>'
+    return phone(_home_bg(), _nsheet(0, 3, 2, _nlist(
+        _nrow(_NT_PUB, "发布失败 · OKR-412 测试环境", "打包上传失败，退出码 1。测试环境没变。", "1 分钟前", tags=_ntag("免打扰也提醒", "red"), crit=True),
+        _nrow(_NT_AI, "AI 同事等你确认", "有一个往外发内容的动作，24 小时内有效。", "3 分钟前"),
+        _nrow(_NT_CHAT, "待你审核 · TK-20871 第 2 轮", "点击分组后界面卡住 · 已修复，验证 4/4", "8 分钟前"),
+        _nrow(_NT_CHAT, "Bot 在问你 · TK-20862", "复现要用哪个角色？管理员没复现出来。", "34 分钟前", False, _ntag("合并了 3 条", "blue")),
+        _nrow(_NT_AI, "定时跑完了 · 早报", "3 张单等你决定，1 张卡住。", "09:00", False),
+        _nrow(("rb", shell_m.rb), "<s>确认回滚 · 测试环境</s>", "退回上一版配置，影响 1 个应用。", "昨天", False, foot=done))))
+
+
+def m_ntc_todo():
+    gb = lambda t, st: f'<span class="cc-m-btn" style="flex:1;height:44px;border-radius:14px;{st}">{t}</span>'
+    btns = f'<div class="row g8" style="margin-top:10px">{gb("不同意", "background:var(--fill)")}{gb("确认", "background:var(--btn-pri-bg);color:#fff")}</div>'
+    return phone(_home_bg(), _nsheet(1, 4, 3, _nlist(
+        _nrow(_NT_AI, "AI 同事等你确认", "有一个往外发内容的动作，24 小时内有效。", "3 分钟前"),
+        _nrow(_NT_CHAT, "待你审核 · TK-20871 第 2 轮", "点击分组后界面卡住 · 已修复，验证 4/4", "8 分钟前"),
+        _nrow(("rb", shell_m.rb), "确认回滚 · 正式环境", "退回上一版配置，影响 1 个应用。", "12 分钟前", foot=btns))))
+
+
+def m_ntc_empty():
+    body = f'''<div class="col" style="align-items:center;text-align:center;padding:54px 20px 64px;gap:6px">
+  <span style="width:56px;height:56px;border-radius:18px;background:var(--fill);display:flex;align-items:center;justify-content:center;color:var(--text-3)">{I("bell",26)}</span>
+  <div style="font-size:16px;font-weight:700;margin-top:8px">没有等你处理的事</div>
+  <div class="f13 t2" style="line-height:1.55">要你审核、回答或确认的事会出现在这里。</div></div>'''
+    return phone(_home_bg(False), _nsheet(1, 0, 0, body, False))
+
+
+def m_ntc_lock():
+    return _lock(_ntf("AI 同事等你确认", "有一个往外发内容的动作，24 小时内有效。", "现在", "点开 → 那个话题里的确认卡")
+                 + _ntf("AI 同事等你确认", "有一个不能撤回的动作，要到电脑上批。", "12 分钟前", "点开 → 那个话题里的确认卡"))
+
+
+def _home_bg(dot=True):
+    d = '<span style="position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--red)"></span>' if dot else ""
+    return f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">11月20日 周四</div><div class="lgt">工单</div></div><span class="nb2 glass" style="margin-right:8px">{I("bell",17)}{d}</span><span class="me">林</span></div>
+  <div class="search glass" style="margin-top:10px">{I("search",17)}<span>搜索工单</span></div>
+</div>{tabbar("chat", 92)}'''
 
 
 def m_notify():
@@ -562,7 +642,7 @@ def m_notify():
     <div class="col grow"><span class="f15 w7">这台手机推送已开启</span><span class="f12 t3">iPhone 15 · 只影响你自己</span></div><span class="f13 lnk">试一条</span></div>
   <div class="gh">什么事推送到这台手机</div>
   <div class="grp glass">{rows}</div>
-  <div class="f12 t3" style="padding:10px 6px 0;line-height:1.55">电脑的桌面提醒在 PC 上单独开关。错过的通知，都能在工单列表的待办里找到。</div>
+  <div class="f12 t3" style="padding:10px 6px 0;line-height:1.55">电脑的桌面提醒在 PC 上单独开关。错过的通知，点工单列表右上角的铃铛都能看到。</div>
   <div class="grp glass" style="margin-top:12px"><div class="ir"><span class="ii" style="background:linear-gradient(160deg,#8E8CF5,#5856D6)">{I("moon",15,2)}</span><span class="grow">免打扰</span><em>22:00 – 08:00{I("chevr",14)}</em></div></div>
 </div>'''
     return phone(inner)
@@ -2084,6 +2164,7 @@ def m_ly_noperm():
 
 
 BOARDS = {
+    "notices": ("移动端 · 通知列表", [(m_ntc_all, "点工单列表右上角的铃铛", "点一条就到那张单、那个话题；合并的写清几条"), (m_ntc_todo, "待我处理", "只留要你动手的；插件的确认直接在这里点"), (m_ntc_empty, "没有要处理的", "铃铛上的红点也一起消失"), (m_ntc_lock, "锁屏 · AI 同事的确认卡", "只说是哪一类动作，具体内容解锁后在卡上看")]),
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 最上面进动态，要你管的任务排前，最下面进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
