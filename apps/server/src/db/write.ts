@@ -12,6 +12,7 @@ import {
   BUILTIN_ROLES,
   DEFAULT_TRIAGE_LABEL_KEYS,
   defaultTeamAgentSettings,
+  type AuditType,
 } from '@cloudcraft/core-protocol';
 import { tr } from '../service/i18n.ts';
 import {
@@ -72,21 +73,25 @@ function snapshot(table: PgTable, row: Row): Row {
 
 const IGNORED_FIELDS = new Set(['rev', 'updated_at']);
 
-export interface EventSpec {
+interface EventBase {
   action: ActionKind;
-  entityType: string;
   entityId: string;
   projectId?: string | null;
   display?: string | null;
   before?: Row | null;
   after?: Row | null;
   revertMode?: RevertMode;
-  category?: 'workflow' | 'security_audit';
   /** the recorded change this one restores (06 §2.11) */
   revertOf?: string | null;
   /** one delete or restore that took several rows */
   batchOpId?: string | null;
 }
+/** What the security audit records is of a known type, so its page and export have a name for it. */
+export type EventSpec = EventBase &
+  (
+    | { category?: 'workflow'; entityType: string }
+    | { category: 'security_audit'; entityType: AuditType }
+  );
 
 const changedFields = (before: Row, after: Row) =>
   Object.keys({ ...before, ...after }).filter(

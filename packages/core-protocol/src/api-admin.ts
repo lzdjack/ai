@@ -393,6 +393,32 @@ export type ApprovedAll = Static<typeof ApprovedAll>;
 export const AUDIT_PERMISSION = 'core:audit:read';
 /** An export is itself recorded under this type. */
 export const AUDIT_EXPORT_TYPE = 'audit_exports';
+/**
+ * Every type the security audit records. The server can record no other (`EventSpec` in
+ * apps/server/src/db/write.ts), and a test asks each for its name (`adm.aud.type.*`): a new type is
+ * added here and named in i18n/zh-CN.json.
+ */
+export const AUDIT_TYPES = [
+  'admin_sessions',
+  'password_reset_links',
+  'roles',
+  'role_bindings',
+  'scoped_configs',
+  'workspaces',
+  'workspace_members',
+  'workspace_domains',
+  'workspace_domain_joins',
+  'workspace_sso_providers',
+  'workspace_modules',
+  'organizations',
+  'organization_invites',
+  'recovery_keys',
+  'ai_agent_profiles',
+  'layout.preview_as',
+  'rollbacks',
+  AUDIT_EXPORT_TYPE,
+] as const;
+export type AuditType = (typeof AUDIT_TYPES)[number];
 export const AUDIT_EXPORT_FORMATS = ['csv', 'json'] as const;
 export type AuditExportFormat = (typeof AUDIT_EXPORT_FORMATS)[number];
 
