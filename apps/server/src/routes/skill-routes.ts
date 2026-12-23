@@ -8,6 +8,7 @@ import {
   SkillVersionRequest,
   ProjectSkillList,
   SkillDetail,
+  SkillLinkFile,
   SkillList,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -57,7 +58,13 @@ export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s:
   );
   app.post(
     '/v1/workspaces/:ws/skills/read-link',
-    { schema: { params: Workspace, body: ImportSkillLinkRequest } },
+    {
+      schema: {
+        params: Workspace,
+        body: ImportSkillLinkRequest,
+        response: { 200: SkillLinkFile },
+      },
+    },
     async (req) => assist.readSkillLink(db, s, user(req), p(req).ws, req.body as never),
   );
   app.put(
