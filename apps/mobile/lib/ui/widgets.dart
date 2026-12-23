@@ -448,17 +448,7 @@ class CcCheckbox extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AnimatedContainer(
-              duration: CcDur.fast,
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: value ? c.btnPriBg : c.glass2,
-                borderRadius: BorderRadius.circular(6),
-                border: value ? null : Border.all(color: c.borderCtlHover, width: 1.5),
-              ),
-              child: value ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Color(0xFFFFFFFF)) : null,
-            ),
+            CcCheckMark(on: value),
             const SizedBox(width: 9),
             Flexible(
               child: Text(
@@ -471,6 +461,28 @@ class CcCheckbox extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// `.cc-m-checkbox`: the box alone, for a row that has its words elsewhere.
+class CcCheckMark extends StatelessWidget {
+  const CcCheckMark({super.key, required this.on});
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return AnimatedContainer(
+      duration: CcDur.fast,
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: on ? c.btnPriBg : c.glass2,
+        borderRadius: BorderRadius.circular(6),
+        border: on ? null : Border.all(color: c.borderCtlHover, width: 1.5),
+      ),
+      child: on ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Color(0xFFFFFFFF)) : null,
     );
   }
 }
@@ -624,23 +636,32 @@ class CcToast extends StatelessWidget {
   }
 }
 
-/// The key of 用单点登录: ui-kit's `KeyIcon` (packages/ui-kit/src/icons.tsx), which the icon font lacks.
+/// The key of 用单点登录: ui-kit's `KeyIcon`.
+class CcKeyIcon extends _LineIcon {
+  const CcKeyIcon({super.key, super.size, super.color})
+    : super('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2"/>');
+}
+
+/// The funnel of 筛选: ui-kit's `FilterIcon`.
+class CcFilterIcon extends _LineIcon {
+  const CcFilterIcon({super.key, super.size, super.color}) : super('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>');
+}
+
+/// An icon of packages/ui-kit/src/icons.tsx which the icon font lacks.
 /// Size and colour from [size]/[color], else the surrounding [IconTheme].
-class CcKeyIcon extends StatelessWidget {
-  const CcKeyIcon({super.key, this.size, this.color});
+abstract class _LineIcon extends StatelessWidget {
+  const _LineIcon(this.shape, {super.key, this.size, this.color});
+  final String shape;
   final double? size;
   final Color? color;
-
-  static const _svg =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" '
-      'stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2"/></svg>';
 
   @override
   Widget build(BuildContext context) {
     final t = IconTheme.of(context);
     final s = size ?? t.size ?? 17;
     return SvgPicture.string(
-      _svg,
+      '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" '
+      'stroke-linejoin="round">$shape</svg>',
       width: s,
       height: s,
       colorFilter: ColorFilter.mode(color ?? t.color ?? context.cc.text, BlendMode.srcIn),

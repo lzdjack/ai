@@ -199,7 +199,7 @@ RENDERS = [
     ("v5/pc-cf-add.html", "", "pages/PC-连接器-添加字段"),
     ("v5/pc-cf-ticket.html", "", "pages/PC-工单-原单字段和筛选"),
     ("v5/pc-cf-states.html", "", "pages/PC-自定义字段-各种状态", 1440, 1340),
-    ("v5/m-cf.html", "", "pages/移动端-工单自定义字段", 960, 1000),
+    ("v5/m-cf.html", "", "pages/移动端-工单自定义字段", 1880, 1000),
     ("v5/pc-recalled.html", "", "pages/PC-工单-原单已撤回"),
     ("v5/pc-myacct-pwd.html", "", "pages/PC-设置-我的账号-改密码"),
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),

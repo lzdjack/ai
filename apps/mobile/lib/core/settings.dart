@@ -25,6 +25,15 @@ final connectorsProvider = FutureProvider.autoDispose<List<ConnectorRow>>(
   (ref) async => (await _get(ref, (api, ws) => api.connectors.getWorkspacesConnectors(ws: ws))).items,
 );
 
+/// What the platform of a connector is called (公司 Jira → Jira), by plugin id: PC's `platformOf`. The answer
+/// carries each plugin's form schemas, so the contract leaves it untyped; the names are all that is read.
+final platformNamesProvider = FutureProvider.autoDispose<Map<String, String>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return const {};
+  final r = await ref.read(authProvider.notifier).dio.get<Map<String, dynamic>>('/v1/workspaces/$ws/plugins');
+  return {for (final Map<String, dynamic> x in r.data!['items'] as List) x['id'] as String: x['name'] as String};
+});
+
 final runnersProvider = FutureProvider.autoDispose<List<RunnerSummary>>(
   (ref) async => (await _get(ref, (api, ws) => api.runners.getWorkspacesRunners(ws: ws))).items,
 );

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CF1 工单自定义字段（06 §4.8、01 §10.19）：把对方平台上的字段带进云匠。
 PC 四张：连接器抽屉里的「自定义字段」和收单规则的字段条件；「添加字段」弹窗；工单页显示和筛选；各种状态。
-手机一板两屏：工单信息、按字段筛选。
+手机一板四屏：工单信息、按字段筛选、筛选后的列表、从工单标题进去。
 外壳复用 shell_pc.py、gen-pages 出的 pc-connectors.html（所以排在它后面）和 shell_m.py，控件用组件库 .cc-*。
 用法：python3 scripts/gen-custom-fields.py
 """
@@ -11,7 +11,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "reference" / "src" / "v5"
 sys.path.insert(0, str(ROOT / "scripts"))
-from shell_m import status  # noqa: E402
+from shell_m import row as lrow, status, tabbar  # noqa: E402
 from shell_pc import I, board_page, composer, page, ticket_head, ticket_list  # noqa: E402
 
 CHEV = f'<span class="cc-sel-caret">{I("chevd",13)}</span>'
@@ -272,13 +272,41 @@ def m_filter():
 <button class="cc-m-btn cc-m-btn-lg cc-m-btn-pri" style="width:100%;margin-top:12px">看 3 张单</button>''')
 
 
+def m_list():
+    """筛选后的列表：搜索框右边的「筛选」变蓝、带个数，条件一项一个，点掉就去掉；张数和底部按钮说的一致"""
+    chip = lambda t: f'<span class="row" style="height:28px;padding:0 10px;border-radius:14px;gap:5px;font-size:12px;font-weight:600;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)">{t} {I("x",11,2.4)}</span>'
+    r = lambda n, g, st, t, s, tm, on="": lrow(n, g, st, t, "", f'<span class="ls ell">{s}</span>', f'<span class="tm">{tm}</span>')
+    stat = lambda n, t, c="": f'<div class="stat glass"><b style="{c}">{n}</b><span>{t}</span></div>'
+    return phone(f'''<div class="pad"><div class="row" style="margin-top:6px"><div class="grow"><div class="cap">12月22日 周二</div><div class="lgt">工单</div></div><span class="nb2 glass" style="color:var(--ink-blue)">{I("plus",18,2.2)}</span><span class="nb2 glass" style="margin:0 8px">{I("bell",17)}</span><span class="me">林</span></div>
+<div class="row g8" style="margin-top:12px"><div class="search glass grow" style="margin-top:0">{I("search",17)}<span>搜索工单、MR、发布</span></div>
+<span style="height:var(--m-input-h);padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:5px;flex:none">{I("filter",15)}2</span></div>
+<div class="row g6" style="margin-top:10px;flex-wrap:wrap">{chip("类型：Bug")}{chip("所属模块：支付、退款")}</div>
+<div class="stats">{stat(2,"等你决定")}{stat(0,"Bot 在问你","color:var(--ink-orange)")}{stat(1,"修复中")}</div>
+<div class="gh">等你决定<span>2</span></div>
+<div class="grp glass">{r("周","#7FB2FF,#4C7DF0","blue","付款后订单一直显示未付","SHOP-3320 · 待我审核 · 第 1 轮","14:58")}{r("吴","#FFC9A8,#F08F7A","blue","退款成功后余额没更新","SHOP-3307 · 待我审核 · 第 2 轮","昨天 16:20")}</div>
+<div class="gh">Bot 修复中<span>1</span></div>
+<div class="grp glass">{r("陈","#8BE0C8,#2FB59A","teal","扫码支付偶尔重复扣款","SHOP-3311 · Bot 修复中 · 第 1 轮","11:06")}</div></div>''', tabbar("chat", 41))
+
+
+def m_entry():
+    """工单页：标题后面有个小箭头，点标题打开「工单信息」"""
+    seg = "".join(f'<span class="row{" on" if i == 0 else ""}" style="flex:1">{t}</span>' for i, t in enumerate(["对话", "改动 2", "证据 2", "日志", "发布"]))
+    return phone(nav("工单", "SHOP-3320", f'<span class="nb2 glass" style="justify-self:end;font-weight:700;letter-spacing:1px">···</span>') + f'''<div class="pad"><div class="row g10" style="align-items:flex-start;margin-top:4px">
+<span style="width:48px;height:48px;border-radius:14px;background:linear-gradient(155deg,#4FA3FF,#1D6FE0);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none">JIRA</span>
+<div class="grow"><div style="font-size:20px;font-weight:700;line-height:1.3">付款后订单一直显示未付<span style="display:inline-block;vertical-align:-2px;margin-left:3px;color:var(--text-3)">{I("chevr",15,2.4)}</span></div>
+<div class="row g6" style="margin-top:6px"><span class="tag tg-b">第 1 轮待审核</span><span class="tag" style="background:var(--fill);color:var(--text-2)">P1 · 收银</span></div></div></div>
+<div class="seg row" style="margin-top:12px">{seg}</div>
+<div class="dcard" style="border-radius:18px"><div style="font-size:15px;font-weight:600">Bot 交付了这次改动</div><div class="f13 t2" style="margin-top:4px;line-height:1.6">付款回调先于下单写入时，订单状态没有刷新。改成写入后再读一次。</div></div></div>''')
+
+
 def m_board():
-    ph = [(m_info, "工单信息", "点标题打开；原单字段只读，和电脑上同一份"), (m_filter, "按字段筛选", "有固定选项的字段才能筛")]
+    ph = [(m_info, "工单信息", "点标题打开；原单字段只读，和电脑上同一份"), (m_filter, "按字段筛选", "有固定选项的字段才能筛"),
+          (m_list, "筛选后的列表", "点条件就去掉；没有筛选时按钮是灰的"), (m_entry, "从工单进去", "标题后面的箭头，点标题打开工单信息")]
     cols = "".join(f'<div class="col3">{f()}<div class="lbl">{t}<em>{d}</em></div></div>' for f, t, d in ph)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 工单自定义字段</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:960px">{cols}</div>
+</head><body><div class="board" style="width:1880px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
