@@ -583,9 +583,10 @@ export function listModules(
   q: ModuleListQuery = {},
   locale: Locale = 'zh-CN',
 ): Promise<ModuleList> {
-  const after = q.cursor ? standingOf(q.cursor) : null;
   const word = q.q?.trim().toLowerCase();
   return inWorkspace(db, userId, ws, async (tx) => {
+    // read after the membership check: someone else's workspace is not found, whatever the cursor
+    const after = q.cursor ? standingOf(q.cursor) : null;
     const seen = await seenBy(tx, userId);
     const { v } = seen;
     const all = [...(await modulesOf(tx, s)).values()].filter((m) => listedFor(m, v));
