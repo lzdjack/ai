@@ -742,15 +742,15 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（173 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（175 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含手动建单 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>173</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>175</em></button>
       <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>54</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>17</em></button>
-      <button class="chip-btn" data-cat="settings">设置 <em>76</em></button>
+      <button class="chip-btn" data-cat="settings">设置 <em>78</em></button>
       <button class="chip-btn" data-cat="state">排队与边界状态 <em>6</em></button>
     </div>
     <div class="gal" id="pc-gal">
@@ -919,6 +919,8 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-数据加密-填账号和令牌-亮色.png" alt="填账号和令牌（3 格） 亮色"><img class="img-d" src="reference/images/pages/PC-数据加密-填账号和令牌-暗色.png" alt="填账号和令牌（3 格） 暗色"><figcaption><b>[M3 · 端到端加密] 填账号和令牌（3 格）</b> · 连接器令牌在这台电脑上加密后才发出，试连接交给执行器做；个人执行账号只给本人核对过的发布执行器；带密钥的插件只能跑在自己的执行器上</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-安全审计-亮色.png" alt="企业管理后台 · 安全审计 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-安全审计-暗色.png" alt="企业管理后台 · 安全审计 暗色"><figcaption><b>[M2 · Web 管理后台] 安全审计</b> · 按时间段和类型筛选，列时间、操作人、类型、动作、对象，右上角按当前筛选导出 CSV / JSON</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-集团汇总-亮色.png" alt="集团 · 各空间汇总 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-集团汇总-暗色.png" alt="集团 · 各空间汇总 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 各空间汇总</b> · 集团管理员看各空间的成员数、修好的单、平均用时和执行器在线情况，不能点进单；可以邀请空间加入</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-改集团名称-亮色.png" alt="集团 · 改集团名称（弹窗） 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-改集团名称-暗色.png" alt="集团 · 改集团名称（弹窗） 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 改集团名称（弹窗）</b> · 点左上角集团名旁边的铅笔，名称 1～60 个字；改完各处都显示新名称，记进安全审计并通知其他集团管理员（M3q）</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-集团改名冲突与没有权限-亮色.png" alt="集团 · 改名冲突与没有权限（说明板） 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-集团改名冲突与没有权限-暗色.png" alt="集团 · 改名冲突与没有权限（说明板） 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 改名冲突与没有权限（说明板）</b> · 两人同时改名时，后保存的人先看到对方刚改成的名称，再点保存才覆盖；没有集团管理权限的人只看到提示页，不出现集团名称和空间，可以回桌面工作台（M3q）</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-邀请空间加入-亮色.png" alt="集团 · 邀请空间加入（弹窗） 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-邀请空间加入-暗色.png" alt="集团 · 邀请空间加入（弹窗） 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 邀请空间加入（弹窗）</b> · 空间名称和对方一位管理员的邮箱都对得上才发出，对不上不说是哪一项；要对方管理员同意</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-集团管理员-亮色.png" alt="集团 · 集团管理员 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-集团管理员-暗色.png" alt="集团 · 集团管理员 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 集团管理员</b> · 列出集团管理员和等对方接受的人，右栏写能做和不能做的事；只剩一位时不能移除</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-企业管理后台-添加集团管理员-亮色.png" alt="集团 · 添加集团管理员（弹窗） 亮色"><img class="img-d" src="reference/images/pages/PC-企业管理后台-添加集团管理员-暗色.png" alt="集团 · 添加集团管理员（弹窗） 暗色"><figcaption><b>[M3 · Web 管理后台] 集团 · 添加集团管理员（弹窗）</b> · 填集团下任一空间成员的邮箱，对方接受才算</figcaption></figure>

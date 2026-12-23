@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>集团管理后台 · 改名冲突与没有权限</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+</style></head><body><div class="root"><div class="eb"><div class="et"><div class="el"><span class="no">1</span><b>名称刚被别人改过</b><em>两位集团管理员同时改时，后保存的人看到</em></div><section class="glass ep"><div class="cc-dialog" style="position:static;transform:none;text-align:left;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);width:520px">
+  <div class="cc-drawer-hd">
+    <div class="col grow"><div class="f17 w7">改集团名称</div><div class="f12 t3" style="margin-top:2px">每位集团管理员都能改</div></div>
+    <span class="cc-close"><i data-i="x" data-s="15" data-w="2.2"></i></span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:14px">
+    <div class="cc-field"><div class="cc-field-hd"><span>集团名称</span><span class="cc-field-hint">最多 60 个字</span></div><label class="cc-input"><span class="grow">云匠科技集团</span></label></div>
+    <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+      <i data-i="lock" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none"></i>
+      <div class="f12 t2" style="line-height:1.55">保存后，这里、各空间的「所属集团」和头像菜单都显示新名称，其他集团管理员会收到通知。</div>
+    </div>
+    <div class="f12" style="color:var(--ink-red);line-height:1.55">集团名称刚被改成「云匠控股」。确认要用你填的名称，再点一次保存。</div>
+  </div>
+  <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="check" data-s="13" data-w="2.6"></i>保存</button>
+  </div>
+</div></section></div><div class="et"><div class="el"><span class="no">2</span><b>不是集团管理员</b><em>没有权限的人打开，或进入后被移除</em></div><section class="glass ep"><span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FFC54D,#FF7A00)"><i data-i="layers" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">你不是集团管理员</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">集团管理后台只有集团管理员能进。需要进入，请找集团管理员添加你；<br>管理自己的空间，从桌面端头像菜单进「企业管理后台」。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="ext" data-s="14"></i>打开桌面工作台</button></div></section></div></div></div>
+<script src="icons.js"></script></body></html>
