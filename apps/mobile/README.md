@@ -36,6 +36,20 @@ cd apps/mobile && ../../tools/mobile/bin/flutter run -d macos
 
 默认连 `http://127.0.0.1:4100`（本机 cc-app），换地址用 `--dart-define=CC_SERVER=<地址>`。Android 模拟器里本机是 `10.0.2.2`。Mac 桌面版只用来预览：窗口按 iPhone 大小打开，语言和亮暗跟系统（`--args -AppleLanguages "(zh-Hans)"` 可临时切中文）。
 
+## 打安卓包、装到手机
+
+先 `pnpm mobile:gen`，再带上手机要连的服务端地址打包；不带就连手机自己的 `127.0.0.1`，打不开：
+
+```bash
+cd apps/mobile && ../../tools/mobile/bin/flutter build apk --release --target-platform android-arm64 --dart-define=CC_SERVER=https://cloudcraft.taila1df34.ts.net
+```
+
+包在 `build/app/outputs/flutter-apk/app-release.apk`。手机打开 USB 调试后用 `adb install -r <包>` 装；小米手机还要在开发者选项里打开「USB 安装」，并在手机弹出的确认框里点安装。
+
+- 第一次要下载 Gradle 和安卓依赖。断线（`Remote host terminated the handshake`）时直接重跑，下好的有缓存；Gradle 不认 `HTTPS_PROXY`，要走代理就设 `GRADLE_OPTS="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=<端口>"`。
+- 构建工具的版本（Gradle、安卓构建插件、Kotlin）跟 Flutter 自带的模板走，换 Flutter 版本时一起换，不然打不出包。
+- 正式包现在用打包这台电脑的调试密钥签名，只给自己人试用；换一台电脑打的包要先卸载旧的才能装。
+
 ## 测试
 
 ```bash

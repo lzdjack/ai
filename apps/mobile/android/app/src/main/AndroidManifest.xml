@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 正式包也要联网（debug、profile 的清单里各有一份） -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="cloudcraft"
         android:name="${applicationName}"
