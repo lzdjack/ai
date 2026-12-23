@@ -52,6 +52,8 @@ export async function verifyPassword(password: string, stored: string | null): P
 
 export const ACCESS_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_DAYS = 30;
+/** a refresh token just traded in still works this long: the answer with the new one may be lost */
+export const REFRESH_GRACE_SECONDS = 10;
 
 /** cc1.<payload>.<sig>: user id, issue time (ms) and expiry, signed; nothing secret inside. */
 export function signAccessToken(s: AuthSecrets, userId: string, now = Date.now()): string {

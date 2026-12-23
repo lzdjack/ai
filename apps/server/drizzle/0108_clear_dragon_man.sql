@@ -1,0 +1,2 @@
+ALTER TABLE "user_changes" DROP CONSTRAINT "user_changes_kind_check";--> statement-breakpoint
+ALTER TABLE "user_changes" ADD CONSTRAINT "user_changes_kind_check" CHECK (kind in ('session_created', 'session_deleted', 'turn_started', 'turn_ended', 'inbox_item', 'card_count', 'task_updated', 'routine_updated', 'feed_updated'));

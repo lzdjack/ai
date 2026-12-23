@@ -236,8 +236,27 @@ export async function announceSignOut(db: Exec, userId: string, at: number): Pro
 }
 
 /**
+ * One change at a time to a user's sign-ins, until the transaction ends. Without it a refresh running
+ * alongside a password change could add a token the change does not see.
+ */
+export async function lockSessions(tx: Tx, userId: string): Promise<void> {
+  await tx.execute(sql`select 1 from users where id = ${userId} for no key update`);
+}
+
+/**
+ * Ends every refresh token of the user for good, the ones already traded in as well: a device that
+ * tries one later is turned away, and that does not count as a replay.
+ */
+export async function endRefreshTokens(tx: Tx, userId: string): Promise<void> {
+  await lockSessions(tx, userId);
+  await tx.execute(sql`
+    update refresh_tokens set revoked_at = coalesce(revoked_at, now()), end_reason = 'ended'
+    where user_id = ${userId}`);
+}
+
+/**
  * Password resets and changes whose older access tokens may still be unexpired, for a process that
- * just started. A sign-in ended by either has a refresh token that expired when it was created.
+ * just started. A sign-in ended by either has a refresh token that says so.
  * `at` is on this process's clock, like the issue time in the tokens: the database's clock may run
  * ahead by more than the reset takes, which would end the session the reset itself opened.
  */
@@ -251,7 +270,7 @@ export async function recentSignOuts(db: Exec, withinSeconds: number) {
         and used_at > now() - make_interval(secs => ${withinSeconds})
       union all
       select user_id, revoked_at from refresh_tokens
-      where expires_at <= created_at and revoked_at > now() - make_interval(secs => ${withinSeconds})
+      where end_reason = 'ended' and revoked_at > now() - make_interval(secs => ${withinSeconds})
     ) t
     group by user_id`);
   return r.rows.map((x) => ({ user_id: x.user_id, at: asked - Number(x.ago) }));

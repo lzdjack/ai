@@ -19,6 +19,7 @@ import { users, workspaceMembers } from '../../src/db/schema/index.ts';
 import { insertRow, NotFoundError } from '../../src/db/write.ts';
 import { startAiStream, type AiConn } from '../../src/realtime/ai-stream.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
+import { startSysLoop } from '../../src/sys.ts';
 import {
   aiCommand,
   createAiTopic,
@@ -114,8 +115,8 @@ const ended = (who: Who, id: string, k: number) =>
     const answers = d.items.filter((x) => x.kind === 'assistant' && !x.aborted).length;
     return !d.turn && !d.queued.length && answers >= k && d;
   });
-/** 扣款会出确认卡：等卡出来批准 */
-const approve = async (who: Who, id: string) => {
+/** 扣款会出确认卡：等卡出来答复 */
+const approve = async (who: Who, id: string, decision: 'approved' | 'denied' = 'approved') => {
   const card = await until('a card', async () => {
     const { rows } = await su.query<{ view: AiSessionView }>(
       'select view from ai_session_views where session_id = $1',
@@ -127,7 +128,7 @@ const approve = async (who: Who, id: string) => {
   await withWorkspaceTx(db, who, (tx) =>
     decideAiApproval(tx, {
       approvalId: card.id,
-      decision: 'approved',
+      decision,
       userId: who.userId,
       via: 'pc',
     }),
@@ -334,4 +335,74 @@ describe('推送', () => {
       await apiDb.close();
     }
   });
+
+  it('回合开始和结束、出卡、卡被处理：没在看这个会话的另一端也收到，照着重读列表就是新的', async () => {
+    const apiDb = createDb(t.appUrl);
+    const apiNotes = notifications(apiDb);
+    const got: { kind: string; ref: string | null }[] = [];
+    const c: AiConn = {
+      ...A,
+      socket: {
+        send: (x: string) => {
+          const e = JSON.parse(x) as AiWsEvent;
+          if (e.op === 'ai.user') got.push({ kind: e.data.kind, ref: e.data.ref_id });
+        },
+      },
+    };
+    const stream = await startAiStream(apiDb, apiNotes, () => [c]);
+    const sys = startSysLoop(apiDb, { reapIntervalMs: 60_000, streamIntervalMs: 20 });
+    try {
+      const s = await newTopic(A);
+      await stream.watch(c, { op: 'ai.watch', sessions: [] });
+      const kinds = () =>
+        got
+          .filter((x) => x.ref === s.id && x.kind !== 'session_created')
+          .map((x) => x.kind)
+          .sort();
+      /** 等到推来这些（不多不少），马上读一次列表 */
+      const pushed = async (...want: string[]) => {
+        await until(want.join(), async () => kinds().length >= want.length);
+        expect(kinds()).toEqual(want.sort());
+        got.length = 0;
+        const { turn_state, pending_cards } = (await listAiSessions(db, A)).items.find(
+          (x) => x.id === s.id,
+        )!;
+        return { turn_state, pending_cards };
+      };
+      const answering = { turn_state: 'running', pending_cards: 0 };
+      const waiting = { turn_state: 'waiting', pending_cards: 1 };
+      const done = { turn_state: 'idle', pending_cards: 0 };
+
+      await say(A, s.id, { calls: [['slow']] });
+      expect(await pushed('turn_started')).toEqual(answering);
+      expect(await pushed('turn_ended')).toEqual(done);
+
+      // 批准、不批准：卡在答复的那个事务里就没了，后面接着跑的慢工具保证读列表时回合还没完
+      for (const decision of ['approved', 'denied'] as const) {
+        await say(A, s.id, { calls: [['charge'], ['slow']], note: decision });
+        expect(await pushed('turn_started', 'card_count')).toEqual(waiting);
+        await approve(A, s.id, decision);
+        expect(await pushed('card_count')).toEqual(answering);
+        expect(await pushed('turn_ended')).toEqual(done);
+      }
+
+      // 等确认时来了新消息：卡作废
+      await say(A, s.id, { calls: [['charge']], note: 'void' });
+      expect(await pushed('turn_started', 'card_count')).toEqual(waiting);
+      await say(A, s.id, { calls: [['slow']] });
+      expect(await pushed('card_count')).toEqual(answering);
+      expect(await pushed('turn_ended')).toEqual(done);
+
+      // 同空间的别人不知道
+      const { rows } = await su.query(
+        'select count(*)::int as n from user_changes where ref_id = $1 and user_id <> $2',
+        [s.id, A.userId],
+      );
+      expect(rows[0].n).toBe(0);
+    } finally {
+      await sys.stop();
+      await apiNotes.close();
+      await apiDb.close();
+    }
+  }, 40_000);
 });

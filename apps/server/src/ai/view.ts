@@ -7,6 +7,7 @@ import {
   type AiCardField,
   type AiTaintSource,
   type AiTurnEnd,
+  type UserChangeKind,
 } from '@cloudcraft/core-protocol';
 import {
   InboxDoc,
@@ -26,6 +27,7 @@ import {
   aiSessionViews,
   aiTasks,
 } from '../db/schema/index.ts';
+import { sessionChanged } from '../repo/ai-repo.ts';
 import type { AiSessionLease } from './sessions.ts';
 import { endReason } from './turn-end.ts';
 
@@ -63,6 +65,22 @@ function watched({ docs, entries }: ConversationView) {
     queued: (inbox?.items ?? []).filter((x) => x.mode !== 'write').map((x) => x.id),
     tools: (live?.tools ?? []).map((t) => `${t.callId}:${t.status}`),
   };
+}
+
+/**
+ * 会话列表跟着变的几种时刻：回合开始、结束，出了新的确认卡。列表读的就是这份快照，所以和写它同一事务，收到推送再读
+ * 一定读到新的。卡被处理不在这里：列表以确认卡表为准，由改卡的那个事务推（approvals.ts、inbox.ts）。和库里上一份
+ * 比，换了进程接手也不会重复推。
+ */
+function changes(before: AiSessionView | undefined, now: AiSessionView): UserChangeKind[] {
+  const old = before?.turn?.id;
+  const turn = now.turn?.id;
+  const known = new Set(before?.approvals.map((c) => c.id));
+  return [
+    ...(old !== undefined && old !== turn ? (['turn_ended'] as const) : []),
+    ...(turn !== undefined && turn !== old ? (['turn_started'] as const) : []),
+    ...(now.approvals.some((c) => !known.has(c.id)) ? (['card_count'] as const) : []),
+  ];
 }
 
 export class SessionView {
@@ -181,6 +199,10 @@ export class SessionView {
           ),
         );
       if (!bound) return;
+      const [before] = await tx
+        .select({ view: aiSessionViews.view })
+        .from(aiSessionViews)
+        .where(eq(aiSessionViews.sessionId, sessionId));
       const through = sql`(select next_seq - 1 from ${aiDurableSessions} where id = ${lease.durableSessionId}::uuid)`;
       await tx
         .insert(aiSessionViews)
@@ -189,6 +211,11 @@ export class SessionView {
           target: aiSessionViews.sessionId,
           set: { throughSeq: through, view, updatedAt: sql`now()` },
         });
+      await sessionChanged(
+        tx,
+        sessionId,
+        ...changes(before?.view as AiSessionView | undefined, view),
+      );
       this.#written = text;
     });
   }

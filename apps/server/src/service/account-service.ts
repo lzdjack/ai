@@ -19,7 +19,7 @@ import {
   type ResetPasswordRequest,
   type TokenPair,
 } from '@cloudcraft/core-protocol';
-import { and, count, eq, getTableColumns, gt, isNull, sql } from 'drizzle-orm';
+import { and, countDistinct, eq, getTableColumns, gt, isNull, or, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
 import {
   adminSessions,
@@ -33,7 +33,9 @@ import {
   announceSignOut,
   clearLoginFailures,
   countLoginFailure,
+  endRefreshTokens,
   hitRateLimit,
+  lockSessions,
   loginLockedSeconds,
   myWorkspaces,
   previewInvitation,
@@ -41,6 +43,7 @@ import {
 } from '../repo/account-repo.ts';
 import {
   ACCESS_TTL_SECONDS,
+  REFRESH_GRACE_SECONDS,
   REFRESH_TTL_DAYS,
   emailHmac,
   hashPassword,
@@ -192,16 +195,29 @@ async function checkOtp(db: Db, s: AccountSettings, email: string, purpose: stri
     .where(eq(userAuthTokens.id, row.id));
 }
 
-export async function issueTokens(
+/** live, or spent on a refresh: a token that would still do something when it comes back */
+const stillUsable = or(isNull(refreshTokens.endReason), eq(refreshTokens.endReason, 'rotated'));
+
+/** Opens a new sign-in. */
+export const issueTokens = (
   db: Db,
   s: AccountSettings,
   userId: string,
   deviceId?: string,
+): Promise<TokenPair> => addTokens(db.orm, s, userId, deviceId ?? null, crypto.randomUUID());
+
+async function addTokens(
+  q: Db['orm'] | Tx,
+  s: AccountSettings,
+  userId: string,
+  deviceId: string | null,
+  sessionId: string,
 ): Promise<TokenPair> {
   const refresh = randomToken(32);
-  await db.orm.insert(refreshTokens).values({
+  await q.insert(refreshTokens).values({
     userId,
-    deviceId: deviceId ?? null,
+    sessionId,
+    deviceId,
     tokenHash: sha256(refresh),
     expiresAt: sql`now() + make_interval(days => ${REFRESH_TTL_DAYS})`,
   });
@@ -334,15 +350,7 @@ export async function resetPassword(
  * sessions, live connections, access tokens.
  */
 async function endSessions(tx: Tx, userId: string): Promise<void> {
-  // expired as well: the other devices will still try to refresh, and that must not count as a
-  // replayed token, which would end the session opened right after too
-  await tx
-    .update(refreshTokens)
-    .set({
-      revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
-      expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
-    })
-    .where(eq(refreshTokens.userId, userId));
+  await endRefreshTokens(tx, userId);
   await tx
     .update(wsTickets)
     .set({ usedAt: sql`now()` })
@@ -396,7 +404,7 @@ export async function changePassword(
 /** My sign-ins that are still live, without the one asking (it always holds exactly one). */
 export async function mySessions(db: Db, userId: string): Promise<MySessions> {
   const [r] = await db.orm
-    .select({ n: count() })
+    .select({ n: countDistinct(refreshTokens.sessionId) })
     .from(refreshTokens)
     .where(
       and(
@@ -692,40 +700,79 @@ export async function useResetLink(
   return issueTokens(db, s, userId);
 }
 
-/** Rotates: the old refresh token is spent; reusing a spent one revokes the user's other sessions. */
+/**
+ * Rotates: the old refresh token is spent. Spent only moments ago, it still gets a new pair, as the
+ * answer may never have arrived (a page reloaded meanwhile). Later it counts as stolen and ends every
+ * sign-in of the user. One that ended any other way is refused, and nothing else happens.
+ */
 export async function refresh(db: Db, s: AccountSettings, token: string): Promise<TokenPair> {
-  const hash = sha256(token);
-  // expiry on the database's clock: endSessions sets it from created_at there, and a host clock
-  // even a little behind would read an ended session as a replayed token
-  const [row] = await db.orm
-    .select({
-      ...getTableColumns(refreshTokens),
-      expired: sql<boolean>`${refreshTokens.expiresAt} <= now()`,
-    })
-    .from(refreshTokens)
-    .where(eq(refreshTokens.tokenHash, hash));
-  if (!row || row.expired) throw new ApiFailure(401, 'auth.session_expired');
-  if (row.revokedAt) {
-    await db.orm
-      .update(refreshTokens)
-      .set({ revokedAt: sql`now()` })
-      .where(and(eq(refreshTokens.userId, row.userId), isNull(refreshTokens.revokedAt)));
-    throw new ApiFailure(401, 'auth.session_expired');
-  }
-  const spent = await db.orm
-    .update(refreshTokens)
-    .set({ revokedAt: sql`now()` })
-    .where(and(eq(refreshTokens.id, row.id), isNull(refreshTokens.revokedAt)))
-    .returning();
-  if (!spent.length) throw new ApiFailure(401, 'auth.session_expired');
-  return issueTokens(db, s, row.userId, row.deviceId ?? undefined);
+  const tokenHash = sha256(token);
+  const pair = await db.orm.transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ userId: refreshTokens.userId })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash));
+    if (!owner) return null;
+    await lockSessions(tx, owner.userId);
+    // read under the lock, on the database's clock
+    const [row] = await tx
+      .select({
+        ...getTableColumns(refreshTokens),
+        expired: sql<boolean>`${refreshTokens.expiresAt} <= now()`,
+        justSpent: sql<boolean>`${refreshTokens.revokedAt} > now() - make_interval(secs => ${REFRESH_GRACE_SECONDS})`,
+      })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash));
+    if (!row || row.expired) return null;
+    if (row.revokedAt) {
+      if (row.endReason !== 'rotated') return null;
+      if (!row.justSpent) {
+        // the other spent ones too: brought back later, they must not end a sign-in opened since
+        await tx
+          .update(refreshTokens)
+          .set({
+            revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
+            endReason: 'replayed',
+          })
+          .where(and(eq(refreshTokens.userId, row.userId), stillUsable));
+        return null;
+      }
+    } else {
+      await tx
+        .update(refreshTokens)
+        .set({ revokedAt: sql`now()`, endReason: 'rotated' })
+        .where(eq(refreshTokens.id, row.id));
+    }
+    return addTokens(tx, s, row.userId, row.deviceId, row.sessionId);
+  });
+  // thrown out here: inside, it would undo ending the sign-ins
+  if (!pair) throw new ApiFailure(401, 'auth.session_expired');
+  return pair;
 }
 
+/** Ends the sign-in the token belongs to, with every token it was refreshed from or into. */
 export async function logout(db: Db, token: string) {
-  await db.orm
-    .update(refreshTokens)
-    .set({ revokedAt: sql`now()` })
-    .where(and(eq(refreshTokens.tokenHash, sha256(token)), isNull(refreshTokens.revokedAt)));
+  await db.orm.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ userId: refreshTokens.userId, sessionId: refreshTokens.sessionId })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, sha256(token)));
+    if (!row) return;
+    await lockSessions(tx, row.userId);
+    await tx
+      .update(refreshTokens)
+      .set({
+        revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
+        endReason: 'signed_out',
+      })
+      .where(
+        and(
+          eq(refreshTokens.userId, row.userId),
+          eq(refreshTokens.sessionId, row.sessionId),
+          stillUsable,
+        ),
+      );
+  });
 }
 
 /** 「我的账号」 language and skin (06 §9.1, §12.2 themes); a skin no longer installed falls back on the client */
