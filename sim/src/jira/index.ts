@@ -1,6 +1,7 @@
 // 模拟 Jira（07 §5.1）。依据：Jira Server / Data Center REST API v2
 //   https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/ 。只做收单连接器用到的子集：
-//   当前账号、项目列表、JQL 搜索（带变更历史）、单个工单、状态流转；控制台另有建单、改状态、加用户。
+//   当前账号、项目列表、JQL 搜索（带变更历史）、单个工单、状态流转、字段列表和建单元数据（自定义字段及其选项）；
+//   控制台另有建单、改状态、加用户、加改删自定义字段。
 // 认证、状态译名和查询时区照真实的 Server 8.3.2 做（06 §4）：认证用个人访问令牌（Authorization: Bearer <PAT>，Jira 8.14 起支持）
 //   或用户名加密码（Authorization: Basic，更早的版本只有这种）；
 //   假设：工作流不限制流转（任意状态之间都能转）；状态、类型、优先级取值是种子数据里的这几种。
@@ -27,6 +28,32 @@ export interface JiraProject {
   name: string;
 }
 
+/** 自定义字段的几种类型：接口报文里 schema.type / schema.custom 的写法和值的形状都不一样 */
+const FIELD_KINDS = {
+  select: { type: 'option', custom: 'select' },
+  multiselect: { type: 'array', items: 'option', custom: 'multiselect' },
+  cascading: { type: 'option-with-child', custom: 'cascadingselect' },
+  text: { type: 'string', custom: 'textfield' },
+  number: { type: 'number', custom: 'float' },
+  date: { type: 'date', custom: 'datepicker' },
+  user: { type: 'user', custom: 'userpicker' },
+} as const;
+type FieldKind = keyof typeof FIELD_KINDS;
+
+export interface JiraOption {
+  id: string;
+  value: string;
+  children?: JiraOption[];
+}
+
+export interface JiraField {
+  /** customfield_10001 */
+  id: string;
+  name: string;
+  kind: FieldKind;
+  options: JiraOption[];
+}
+
 export interface JiraHistory {
   id: string;
   author: string;
@@ -50,6 +77,11 @@ export interface JiraIssue {
   versions: string[];
   comments: { id: string; author: string; body: string; created: string }[];
   attachments: { id: string; filename: string; size: number }[];
+  /**
+   * 自定义字段的值，按字段编号存：单选是选项编号，多选是编号数组，级联是 [父, 子] 编号，人员是账号 key，
+   * 文字、数字、日期是值本身；没填就没有这一项
+   */
+  custom?: Record<string, string | number | string[]>;
   created: string;
   updated: string;
   histories: JiraHistory[];
@@ -60,6 +92,8 @@ export interface JiraState {
   users: JiraUser[];
   projects: JiraProject[];
   issues: JiraIssue[];
+  /** 管理员加的自定义字段 */
+  fields?: JiraField[];
 }
 
 export const emptyJira = (): JiraState => ({ seq: 10000, users: [], projects: [], issues: [] });
@@ -100,6 +134,22 @@ export const JiraIssueInput = Type.Object({
   reporter: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   environment: Type.Optional(Type.String()),
   status: Type.Optional(Type.String()),
+  /** 自定义字段的值，写法同 JiraIssue.custom；null 是清空 */
+  custom: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+});
+
+export const JiraFieldInput = Type.Object({
+  name: Type.String({ minLength: 1 }),
+  kind: Type.Enum(Object.keys(FIELD_KINDS) as FieldKind[]),
+  /** 单选、多选、级联的选项；级联的子选项写在 children 里 */
+  options: Type.Optional(
+    Type.Array(
+      Type.Object({
+        value: Type.String({ minLength: 1 }),
+        children: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+      }),
+    ),
+  ),
 });
 
 export const JiraUserInput = Type.Object({
@@ -188,6 +238,78 @@ export class JiraSim {
       : null;
   }
 
+  private get fields(): JiraField[] {
+    return (this.s.fields ??= []);
+  }
+
+  private field(id: string): JiraField {
+    const f = this.fields.find((x) => x.id === id);
+    if (!f) throw new HttpError(404, [`字段 ${id} 不存在`]);
+    return f;
+  }
+
+  private option(value: string, children?: string[]): JiraOption {
+    return {
+      id: this.id(),
+      value,
+      ...(children ? { children: children.map((c) => this.option(c)) } : {}),
+    };
+  }
+
+  private fieldSchema(f: JiraField) {
+    const k = FIELD_KINDS[f.kind];
+    return {
+      ...k,
+      custom: `com.atlassian.jira.plugin.system.customfieldtypes:${k.custom}`,
+      customId: Number(f.id.slice(f.id.indexOf('_') + 1)),
+    };
+  }
+
+  /** 改一张单的自定义字段；null 是清空 */
+  private setCustom(i: JiraIssue, values: Record<string, unknown>) {
+    const next = { ...i.custom };
+    for (const [id, v] of Object.entries(values)) {
+      const f = this.field(id);
+      if (v === null) delete next[id];
+      else {
+        const known = [f.options, f.options.flatMap((o) => o.children ?? [])].flat();
+        const ids = f.options.length ? [v as string | string[]].flat() : [];
+        for (const o of ids)
+          if (!known.some((x) => x.id === o)) throw new HttpError(400, [`选项 ${o} 不存在`]);
+        next[id] = v as string | number | string[];
+      }
+    }
+    i.custom = next;
+  }
+
+  /** 接口里的值：没填是 null，每种类型的形状照真实 Jira；字段删掉后报文里就没有它了 */
+  private customJson(i: JiraIssue, base: string) {
+    const show = (o: JiraOption | undefined) =>
+      o && { self: `${base}/rest/api/2/customFieldOption/${o.id}`, value: o.value, id: o.id };
+    return Object.fromEntries(
+      this.fields.map((f) => {
+        const v = i.custom?.[f.id];
+        const at = (id: unknown) => f.options.find((o) => o.id === id);
+        const value = () => {
+          if (v === undefined) return null;
+          if (f.kind === 'select') return show(at(v)) ?? null;
+          if (f.kind === 'multiselect') {
+            const all = (v as string[]).flatMap((id) => show(at(id)) ?? []);
+            return all.length ? all : null;
+          }
+          if (f.kind === 'cascading') {
+            const [parent, child] = v as string[];
+            const p = at(parent);
+            const c = show(p?.children?.find((o) => o.id === child));
+            return p ? { ...show(p), ...(c ? { child: c } : {}) } : null;
+          }
+          return f.kind === 'user' ? this.person(String(v)) : v;
+        };
+        return [f.id, value()];
+      }),
+    );
+  }
+
   private issueJson(i: JiraIssue, base: string, expandChangelog: boolean) {
     const project = this.s.projects.find((p) => p.key === i.project)!;
     return {
@@ -222,6 +344,7 @@ export class JiraSim {
         })),
         created: i.created,
         updated: i.updated,
+        ...this.customJson(i, base),
       },
       ...(expandChangelog
         ? {
@@ -278,6 +401,7 @@ export class JiraSim {
       updated: at,
       histories: [],
     };
+    if (input.custom) this.setCustom(issue, input.custom);
     this.s.issues.push(issue);
     if (input.status && input.status !== issue.status) this.transition(issue, input.status, author);
     this.store.save();
@@ -401,6 +525,69 @@ export class JiraSim {
         return STATUSES.map(statusJson);
       }),
     );
+    // 系统字段和自定义字段一起列；自定义字段没有选项，选项在建单元数据里
+    app.get(
+      '/rest/api/2/field',
+      handle((req) => {
+        this.auth(req);
+        const system = [
+          ['summary', '主题', 'string'],
+          ['priority', '优先级', 'priority'],
+          ['environment', '环境', 'string'],
+        ].map(([id, name, type]) => ({ id, name, custom: false, schema: { type, system: id } }));
+        return [
+          ...system,
+          ...this.fields.map((f) => ({
+            id: f.id,
+            name: f.name,
+            custom: true,
+            schema: this.fieldSchema(f),
+          })),
+        ];
+      }),
+    );
+    // Server 8.x 的建单元数据：带 expand=projects.issuetypes.fields 才有字段和可选值
+    app.get(
+      '/rest/api/2/issue/createmeta',
+      handle((req) => {
+        this.auth(req);
+        const b = base(req);
+        const keys = req.query.projectKeys?.split(',');
+        const show = (o: JiraOption): object => ({
+          self: `${b}/rest/api/2/customFieldOption/${o.id}`,
+          value: o.value,
+          id: o.id,
+          ...(o.children ? { children: o.children.map(show) } : {}),
+        });
+        const fields = Object.fromEntries(
+          this.fields.map((f) => [
+            f.id,
+            {
+              required: false,
+              schema: this.fieldSchema(f),
+              name: f.name,
+              fieldId: f.id,
+              ...(f.options.length ? { allowedValues: f.options.map(show) } : {}),
+            },
+          ]),
+        );
+        const expand = (req.query.expand ?? '').includes('projects.issuetypes.fields');
+        return {
+          projects: this.s.projects
+            .filter((p) => !keys || keys.includes(p.key))
+            .map((p) => ({
+              id: p.id,
+              key: p.key,
+              name: p.name,
+              issuetypes: ISSUE_TYPES.map((name, n) => ({
+                id: String(n + 1),
+                name,
+                ...(expand ? { fields } : {}),
+              })),
+            })),
+        };
+      }),
+    );
     app.get(
       '/rest/api/2/search',
       handle((req) => {
@@ -521,11 +708,61 @@ export class JiraSim {
       handle((req) => {
         const i = this.find(req.params.key!);
         const b = (req.body ?? {}) as Partial<JiraIssue>;
+        if (b.custom) this.setCustom(i, b.custom);
         for (const k of ['summary', 'description', 'priority', 'assignee', 'environment'] as const)
           if (k in b) (i as unknown as Record<string, unknown>)[k] = b[k];
         i.updated = now();
         this.store.save();
         return this.issueJson(i, base(req), true);
+      }),
+    );
+    // 自定义字段：加字段、加选项、给选项改名、删字段（删掉后所有单的报文里都没有它）
+    app.post(
+      '/__sim/jira/fields',
+      { schema: { body: JiraFieldInput } },
+      handle((req) => {
+        const b = req.body as Static<typeof JiraFieldInput>;
+        const f: JiraField = {
+          id: `customfield_${this.id()}`,
+          name: b.name,
+          kind: b.kind,
+          options: (b.options ?? []).map((o) => this.option(o.value, o.children)),
+        };
+        this.fields.push(f);
+        this.store.save();
+        return f;
+      }),
+    );
+    app.post(
+      '/__sim/jira/fields/:id/options',
+      handle((req) => {
+        const f = this.field(req.params.id!);
+        const value = String((req.body as { value?: unknown })?.value ?? '').trim();
+        if (!value) throw new HttpError(400, ['选项不能为空']);
+        const o = this.option(value);
+        f.options.push(o);
+        this.store.save();
+        return o;
+      }),
+    );
+    app.patch(
+      '/__sim/jira/fields/:id/options/:option',
+      handle((req) => {
+        const o = this.field(req.params.id!).options.find((x) => x.id === req.params.option);
+        const value = String((req.body as { value?: unknown })?.value ?? '').trim();
+        if (!o || !value) throw new HttpError(o ? 400 : 404, [o ? '选项不能为空' : '选项不存在']);
+        o.value = value;
+        this.store.save();
+        return o;
+      }),
+    );
+    app.delete(
+      '/__sim/jira/fields/:id',
+      handle((req) => {
+        const f = this.field(req.params.id!);
+        this.s.fields = this.fields.filter((x) => x !== f);
+        this.store.save();
+        return { deleted: f.id };
       }),
     );
     app.post(

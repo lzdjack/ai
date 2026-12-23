@@ -179,4 +179,75 @@ describe('模拟 Jira', () => {
     const got = await req('GET', `/rest/api/2/issue/${issue.id}`);
     expect(got.body.fields.comment.total).toBe(2);
   });
+
+  it('自定义字段：列字段和选项、每种类型的值、没填、改值、改选项名、删字段', async () => {
+    const add = async (name: string, kind: string, options?: object[]) =>
+      (await req('POST', '/__sim/jira/fields', { name, kind, ...(options ? { options } : {}) }))
+        .body as { id: string; options: { id: string; children?: { id: string }[] }[] };
+    const module = await add('所属模块', 'select', [{ value: '支付' }, { value: '营销' }]);
+    const tags = await add('影响端', 'multiselect', [{ value: '安卓' }, { value: '苹果' }]);
+    const area = await add('地区', 'cascading', [{ value: '华东', children: ['上海', '杭州'] }]);
+    const count = await add('影响人数', 'number');
+    const owner = await add('业务负责人', 'user');
+
+    const fields = (await req('GET', '/rest/api/2/field')).body as {
+      id: string;
+      custom: boolean;
+      schema: { type: string; custom?: string };
+    }[];
+    expect(fields.find((f) => f.id === 'summary')!.custom).toBe(false);
+    expect(fields.find((f) => f.id === module.id)).toMatchObject({
+      name: '所属模块',
+      custom: true,
+      schema: {
+        type: 'option',
+        custom: 'com.atlassian.jira.plugin.system.customfieldtypes:select',
+      },
+    });
+    const meta = (
+      await req(
+        'GET',
+        '/rest/api/2/issue/createmeta?projectKeys=DEMO&expand=projects.issuetypes.fields',
+      )
+    ).body.projects;
+    expect(meta).toHaveLength(1);
+    expect(meta[0].issuetypes[0].fields[area.id].allowedValues[0]).toMatchObject({
+      value: '华东',
+      children: [{ value: '上海' }, { value: '杭州' }],
+    });
+    expect(meta[0].issuetypes[0].fields[count.id].allowedValues).toBeUndefined();
+
+    const made = await req('POST', '/__sim/jira/issues', {
+      project: 'DEMO',
+      summary: '带自定义字段的单',
+      custom: {
+        [module.id]: module.options[0]!.id,
+        [tags.id]: tags.options.map((o) => o.id),
+        [area.id]: [area.options[0]!.id, area.options[0]!.children![1]!.id],
+        [count.id]: 12,
+        [owner.id]: 'li.na',
+      },
+    });
+    const get = async () =>
+      (await req('GET', `/rest/api/2/issue/${made.body.key}`)).body.fields as Record<string, never>;
+    expect(await get()).toMatchObject({
+      [module.id]: { value: '支付', id: module.options[0]!.id },
+      [tags.id]: [{ value: '安卓' }, { value: '苹果' }],
+      [area.id]: { value: '华东', child: { value: '杭州' } },
+      [count.id]: 12,
+      [owner.id]: { key: 'li.na', displayName: '李娜' },
+    });
+    const patch = (custom: object) =>
+      req('PATCH', `/__sim/jira/issues/${made.body.key}`, { custom });
+    expect((await patch({ [module.id]: 'nope' })).status).toBe(400);
+    await patch({ [module.id]: null, [tags.id]: [tags.options[1]!.id] });
+    await req('PATCH', `/__sim/jira/fields/${tags.id}/options/${tags.options[1]!.id}`, {
+      value: 'iOS',
+    });
+    const after = await get();
+    expect(after[module.id]).toBeNull();
+    expect(after[tags.id]).toEqual([expect.objectContaining({ value: 'iOS' })]);
+    await req('DELETE', `/__sim/jira/fields/${count.id}`);
+    expect(count.id in (await get())).toBe(false);
+  });
 });
