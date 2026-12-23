@@ -5694,6 +5694,8 @@
   "m.set.runner_off": "不在线",
   "m.set.src_retrying": "失败 · 重试中",
   "m.acc.switch_note": "{n} 个 · 点一下就切换",
+  "m.acc.lang": "界面语言",
+  "m.acc.lang_note": "记在账号上，电脑和手机一起换",
   "m.auth.to_login": "去登录",
   "m.auth.confirm": "确认密码",
   "m.auth.from_clip": "已从剪贴板识别邀请，免找入口直接入驻",

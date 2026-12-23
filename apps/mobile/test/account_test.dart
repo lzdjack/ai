@@ -52,6 +52,10 @@ class AccountServer implements HttpClientAdapter {
   /// signed in as ws1's owner, who holds core:* (no code connector yet: the first-run steps open)
   var owner = false;
 
+  /// 界面语言 saved on the account; [down]: the server does not answer a change of it
+  var language = 'zh-CN';
+  var down = false;
+
   /// how this instance lets people sign up (06 §10.1)
   var registerMode = 'open';
 
@@ -79,12 +83,16 @@ class AccountServer implements HttpClientAdapter {
         return _json(204, '');
       case 'GET /v1/bootstrap':
         return _json(200, {'deploy_mode': 'self_hosted', 'register_mode': registerMode, 'smtp_enabled': true});
-      case 'GET /v1/me':
+      case 'GET /v1/me' || 'PATCH /v1/me/preferences':
+        if (o.method == 'PATCH') {
+          if (down) throw DioException.connectionError(requestOptions: o, reason: 'no network');
+          language = body['locale']! as String;
+        }
         return _json(200, {
           'id': 'u1',
           'email': 'me@demo.test',
           'display_name': '小刘',
-          'locale': 'zh-CN',
+          'locale': language,
           'theme_id': null,
           'workspaces': [_ws('ws1', 'organization', '演示团队'), if (joined) _ws('ws2', 'organization', '星辰研发中心')],
         });
@@ -361,6 +369,54 @@ void main() {
     await _settle(tester);
     expect(find.text(l.obTitle), findsOneWidget);
     expect(server.routes, isNot(contains('POST /v1/workspaces/ws1/onboarding/health-check')));
+  });
+
+  testWidgets('界面语言: the account\'s wins over the phone\'s, a pick changes the page in place, sign-out goes back', (
+    tester,
+  ) async {
+    final server = AccountServer();
+    final zh = await _start(tester, server);
+    final en = lookupL(const Locale('en'));
+    // the test font draws a latin letter as wide as a Chinese one, twice its real width
+    tester.platformDispatcher.textScaleFactorTestValue = .5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // the phone speaks English, the account Chinese
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'US')];
+    await _settle(tester);
+    await tester.tap(find.byType(CcAvatar).first);
+    await _settle(tester);
+    await tester.tap(find.text('me@demo.test'));
+    await _settle(tester);
+    expect(find.text(zh.invMenuAria), findsOneWidget);
+
+    await tester.tap(find.text(zh.mAccLang));
+    await _settle(tester);
+    // no network: nothing changes, the sheet says why and stays
+    server.down = true;
+    await tester.tap(find.text(zh.acLangEnUS));
+    await _settle(tester);
+    expect(find.text(zh.mLoginServerDown), findsOneWidget);
+    expect(find.text(zh.invMenuAria), findsOneWidget);
+
+    server.down = false;
+    await tester.tap(find.text(zh.acLangEnUS));
+    await _settle(tester);
+    expect(server.language, 'en-US');
+    expect(find.text(en.mAccLangNote), findsNothing);
+    expect(find.text(en.invMenuAria), findsOneWidget);
+    expect(find.text(en.acLangEnUS), findsOneWidget);
+    // the server is asked in it from now on
+    expect(_container(tester).read(authProvider.notifier).locale, 'en-US');
+
+    await tester.tap(find.text(en.mAccLang));
+    await _settle(tester);
+    await tester.tap(find.text(en.acLangZhCN));
+    await _settle(tester);
+    expect(find.text(zh.invMenuAria), findsOneWidget);
+    // signed out: the phone's own again
+    await tester.tap(find.text(zh.invMenuLogout));
+    await _settle(tester);
+    expect(find.text(en.authForgot), findsOneWidget);
   });
 
   testWidgets('停用并交接 on the phone: the handover, a successor, the member deactivated', (tester) async {

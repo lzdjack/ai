@@ -52,9 +52,14 @@ class CcNavBar extends StatelessWidget {
                       children: [
                         Icon(CupertinoIcons.chevron_left, size: 20, color: c.inkBlue),
                         const SizedBox(width: 2),
-                        Text(
-                          back,
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: c.inkBlue),
+                        // a long one (English) gives way to the title
+                        Flexible(
+                          child: Text(
+                            back,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: c.inkBlue),
+                          ),
                         ),
                       ],
                     ),
@@ -62,9 +67,14 @@ class CcNavBar extends StatelessWidget {
                 ),
               ),
             ),
-            Text(
-              title,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .6),
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+              ),
             ),
             Expanded(
               child: Align(alignment: Alignment.centerRight, child: trailing ?? const SizedBox.shrink()),

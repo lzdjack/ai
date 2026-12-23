@@ -5456,6 +5456,8 @@
   "m.set.runner_off": "Offline",
   "m.set.src_retrying": "Failed · retrying",
   "m.acc.switch_note": "{n} · tap to switch",
+  "m.acc.lang": "Display language",
+  "m.acc.lang_note": "Saved on your account, so your computer and phone both change",
   "m.auth.to_login": "Sign in",
   "m.auth.confirm": "Confirm password",
   "m.auth.from_clip": "Invite found on your clipboard: join straight from here",
