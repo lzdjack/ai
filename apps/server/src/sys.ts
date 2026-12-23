@@ -51,6 +51,8 @@ export function startSysLoop(
   o: {
     reapIntervalMs: number;
     streamIntervalMs?: number;
+    /** how often cc-sys looks for flow steps, delivery checks, second reviews and plugin steps to do */
+    stepIntervalMs?: number;
     /** how often cc-sys looks for due collections (each connector has its own period) */
     collectIntervalMs?: number;
     /** needed to check deliveries against the code platforms (round_deliver) */
@@ -94,6 +96,7 @@ export function startSysLoop(
   },
 ): SysLoop {
   const owner = `cc-sys:${os.hostname()}:${process.pid}`;
+  const stepIntervalMs = o.stepIntervalMs ?? 500;
   // plugin steps and events may call services on executors, whose tunnels cc-app holds (M3t)
   const unrelay = relayFrom(db);
   let running: Promise<unknown> = Promise.resolve();
@@ -120,7 +123,7 @@ export function startSysLoop(
           // delivery segment steps cc-sys runs: opening MRs, notifications (06 §3.3)
           await runDeliveryNodes(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e));
         });
-      }, 1000)
+      }, stepIntervalMs)
     : null;
   // a round's AI steps (06 §16.2 D6): open the task that does one, or stop it; quick, a few at a time
   let noding: Promise<unknown> = Promise.resolve();
@@ -134,7 +137,7 @@ export function startSysLoop(
         o.onError?.(e);
       }
     });
-  }, 500);
+  }, stepIntervalMs);
   // the second look at deliveries (06 §5.7 item 6): slow, so nothing above waits for it
   let looking: Promise<unknown> = Promise.resolve();
   const look = o.second
@@ -142,7 +145,7 @@ export function startSysLoop(
         looking = looking.then(() =>
           runSecondReviews(db, o.second!, owner).catch((e: unknown) => o.onError?.(e)),
         );
-      }, 1000)
+      }, stepIntervalMs)
     : null;
   // ticket collection (06 §4.1): each connector's pull is a work item that queues its next one
   let collecting: Promise<unknown> = Promise.resolve();
@@ -296,7 +299,7 @@ export function startSysLoop(
               o.onError?.(e);
             }
           });
-        }, 500)
+        }, stepIntervalMs)
       : null;
   let relaying: Promise<unknown> = Promise.resolve();
   const relay = setInterval(() => {

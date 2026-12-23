@@ -251,7 +251,7 @@ describe('执行器协议（RunnerTransport）', () => {
     const [step1] = (await heartbeat(r1, 1)).assigned;
     expect(step1).toBeDefined();
     // r1 goes silent; cc-sys reaps the expired lease (no external change in flight: back to the queue)
-    const sys = startSysLoop(db, { reapIntervalMs: 200 });
+    const sys = startSysLoop(db, { stepIntervalMs: 50, reapIntervalMs: 200 });
     const step2 = await waitFor(
       'the step to be handed out again',
       async () => (await heartbeat(r2, 1)).assigned[0],
@@ -271,7 +271,7 @@ describe('执行器协议（RunnerTransport）', () => {
 
   it('执行器失联到了上限：没到就回队列从检查点续跑，到了就失败、停住等人；没编上限的步骤照旧一直回队列', async () => {
     const r = await enroll(A, 'keeps-dying');
-    const sys = startSysLoop(db, { reapIntervalMs: 200 });
+    const sys = startSysLoop(db, { stepIntervalMs: 50, reapIntervalMs: 200 });
     const take = () =>
       waitFor('the step to be handed out', async () => (await heartbeat(r, 1)).assigned[0]);
     const plan = (auto_retry?: number): Plan => ({

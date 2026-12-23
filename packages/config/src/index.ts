@@ -104,6 +104,8 @@ export const ConfigSchema = Type.Object({
   // 执行器密钥用多少天就换（06 §2.10）：到期后不再派新活，空闲时执行器换一套新密钥，旧的当场作废
   CC_RUNNER_KEY_DAYS: Type.Integer({ minimum: 1, default: 90 }),
   CC_SYS_REAP_INTERVAL_MS: Type.Integer({ minimum: 200, default: 15000 }),
+  // 后台多久看一次有没有要做的流程步骤（交付检查、开 MR、开 AI 步、第二模型复核、插件步骤，06 §3.3）
+  CC_SYS_STEP_INTERVAL_MS: Type.Integer({ minimum: 50, default: 500 }),
   // AI 会话的工作进程（06 §16.4，`main.ts ai`）：开几个进程（0 = 按 CPU 核数）、每个进程同时带几个会话、会话
   // 租约时长、停止登记多少毫秒没人处理就换一个进程接手
   CC_AI_WORKERS: Type.Integer({ minimum: 0, default: 0 }),

@@ -144,6 +144,7 @@ beforeAll(async () => {
   });
   await server.ready();
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,

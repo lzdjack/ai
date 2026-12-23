@@ -110,6 +110,7 @@ beforeAll(async () => {
   base = await server.listen({ port: 0, host: '127.0.0.1' });
   // deliveries are checked against the platform here
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,

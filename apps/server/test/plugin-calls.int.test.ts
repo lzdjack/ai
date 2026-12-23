@@ -200,6 +200,7 @@ const confirmStep = async (who: Who, approve = true, meanwhile?: () => Promise<v
 };
 const startSys = () => {
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,

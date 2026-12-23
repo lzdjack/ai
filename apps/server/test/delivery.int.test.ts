@@ -313,6 +313,7 @@ beforeAll(async () => {
   // plugins run in their own threads and call back over the network
   plugins.hostUrl = `${await server.listen({ port: 0, host: '127.0.0.1' })}/v1/host`;
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,
@@ -3441,6 +3442,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
 
     // a step of a flow has nobody's click behind it
     const runsPlugins = startSysLoop(db, {
+      stepIntervalMs: 50,
       reapIntervalMs: 60_000,
       streamIntervalMs: 50,
       sources,

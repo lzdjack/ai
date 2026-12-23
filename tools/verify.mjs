@@ -2,9 +2,10 @@
 // 全绿时每步只打一行；失败时打印该步输出的末尾并退出 1，省 token。
 // 只改了文档和设计文件时不跑代码检查；内容和上次全部通过时一样就不再跑。`pnpm verify --all` 两条都不管，全跑。
 import './node-version.mjs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { GENERATORS } from './gen.mjs';
@@ -28,9 +29,21 @@ function run(cmd, args, opts = {}) {
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
 
-function step(name, fn) {
+/** 和 `run` 一样，不等它跑完：互不影响的几步可以同时跑 */
+function start(cmd, args) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, FORCE_COLOR: '0' } });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    p.on('error', (e) => resolve({ ok: false, out: String(e) }));
+    p.on('close', (status) => resolve({ ok: status === 0, out: out.trim() }));
+  });
+}
+
+async function step(name, fn) {
   const t = Date.now();
-  const r = fn();
+  const r = await fn();
   const sec = ((Date.now() - t) / 1000).toFixed(1);
   if (r.skip) {
     console.log(`- ${name}：${r.skip}`);
@@ -109,18 +122,17 @@ const docsOnly = !ALL && base.ok && changed.length > 0 && changed.every((f) => D
 /** 只和代码有关的步骤 */
 const codeStep = (name, fn) => step(name, docsOnly ? () => ({ skip: '只改了文档和设计文件' }) : fn);
 
-codeStep('类型检查', () => run(bin('tsc'), ['-p', 'tsconfig.json', '--pretty', 'false']));
+const typecheck = () => start(bin('tsc'), ['-p', 'tsconfig.json', '--pretty', 'false']);
 
-codeStep('代码检查与依赖边界', () =>
-  run(bin('eslint'), [
+const lint = () =>
+  start(bin('eslint'), [
     '.',
     '--max-warnings',
     '0',
     '--cache',
     '--cache-location',
     'node_modules/.cache/eslint/',
-  ]),
-);
+  ]);
 
 /** 生成物当前内容的指纹：路径 → 内容哈希（目录递归展开） */
 function fingerprint(outputs) {
@@ -136,11 +148,11 @@ function fingerprint(outputs) {
   return out;
 }
 
-codeStep('生成物是否最新', () => {
+const generated = async () => {
   if (GENERATORS.length === 0) return { skip: '暂无生成器' };
   const outputs = GENERATORS.flatMap((g) => g.outputs);
   const before = fingerprint(outputs);
-  const r = run('node', ['tools/gen.mjs']);
+  const r = await start('node', ['tools/gen.mjs']);
   if (!r.ok) return r;
   const after = fingerprint(outputs);
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
@@ -149,19 +161,74 @@ codeStep('生成物是否最新', () => {
   return changed.length
     ? { ok: false, out: `生成物和源不一致，已重新生成，检查后提交：\n${changed.join('\n')}` }
     : { ok: true };
-});
+};
 
-codeStep('测试', () => run(bin('vitest'), ['run', '--reporter=dot']));
+// 三步互不影响，同时跑；测试要读生成物，等它们都过了再开始
+await Promise.all([
+  codeStep('类型检查', typecheck),
+  codeStep('代码检查与依赖边界', lint),
+  codeStep('生成物是否最新', generated),
+]);
 
-codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
+/**
+ * 本机同一时间只跑一套全量测试（几个工作目录可能同时推送）：两套一起跑都会慢很多，还会把 PostgreSQL 的
+ * 连接用满、让看时间的用例偶发失败。占住一个本机端口当锁：系统保证只有一个占得到，进程没了自动放开。
+ * 连上去会得到占着的工作目录；答的不是这句，说明端口被别的程序用了，不等它。
+ */
+const LOCK_PORT = 47913;
+const LOCK_HELLO = 'cloudcraft-verify ';
+const listen = () =>
+  new Promise((resolve, reject) => {
+    const server = net.createServer((s) => {
+      s.on('error', () => {});
+      s.end(`${LOCK_HELLO}${ROOT}`);
+    });
+    server.once('error', (e) => (e.code === 'EADDRINUSE' ? resolve(null) : reject(e)));
+    server.listen(LOCK_PORT, '127.0.0.1', () => resolve(server));
+  });
+/** 占着锁的工作目录；`''` 是正好放开了，null 是别的程序 */
+const lockHolder = () =>
+  new Promise((resolve) => {
+    let said = '';
+    const s = net.connect(LOCK_PORT, '127.0.0.1');
+    s.setTimeout(3000, () => s.destroy());
+    s.on('data', (d) => (said += d));
+    s.on('error', (e) => resolve(e.code === 'ECONNREFUSED' ? '' : null));
+    s.on('close', () =>
+      resolve(said.startsWith(LOCK_HELLO) ? said.slice(LOCK_HELLO.length) : null),
+    );
+  });
+async function withTestLock(fn) {
+  let server;
+  for (let told = false; !(server = await listen());) {
+    const dir = await lockHolder();
+    if (dir === null) {
+      console.log(`- 端口 ${LOCK_PORT} 被别的程序占着，这次不排队`);
+      return fn();
+    }
+    if (dir && !told) console.log(`… 等另一套测试跑完：${dir}`);
+    told ||= !!dir;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  try {
+    return await fn();
+  } finally {
+    server.close();
+  }
+}
 
-step('设计对照表', () => {
+if (docsOnly) await codeStep('测试');
+else await withTestLock(() => step('测试', () => start(bin('vitest'), ['run', '--reporter=dot'])));
+
+await codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
+
+await step('设计对照表', () => {
   const design = changed.some((f) => /^(docs|reference|scripts|tokens)\//.test(f));
   if (!design) return { skip: '没有改设计文件' };
   return run('python3', ['scripts/build-all.py', '--check']);
 });
 
-step('新增依赖', () => {
+await step('新增依赖', () => {
   const pjs = changed.filter(
     (f) => f.endsWith('package.json') && fs.existsSync(path.join(ROOT, f)),
   );

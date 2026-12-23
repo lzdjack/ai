@@ -313,6 +313,7 @@ beforeAll(async () => {
 
   server = buildApp({ db, runner: { leaseSeconds: 30, pollMs: 100 }, accounts: settings, sources });
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     collectIntervalMs: 50,

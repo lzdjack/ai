@@ -350,7 +350,11 @@ describe('推送', () => {
       },
     };
     const stream = await startAiStream(apiDb, apiNotes, () => [c]);
-    const sys = startSysLoop(apiDb, { reapIntervalMs: 60_000, streamIntervalMs: 20 });
+    const sys = startSysLoop(apiDb, {
+      stepIntervalMs: 50,
+      reapIntervalMs: 60_000,
+      streamIntervalMs: 20,
+    });
     try {
       const s = await newTopic(A);
       await stream.watch(c, { op: 'ai.watch', sessions: [] });

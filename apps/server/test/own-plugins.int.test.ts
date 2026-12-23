@@ -185,6 +185,7 @@ beforeAll(async () => {
   for (const who of ['owner', 'ops', 'qa', 'other'] as const)
     token[who] = signAccessToken(settings, userId[who]);
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,

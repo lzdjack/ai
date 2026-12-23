@@ -239,6 +239,7 @@ beforeAll(async () => {
     modelProxy: proxy,
   });
   sys = startSysLoop(db, {
+    stepIntervalMs: 50,
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,

@@ -128,6 +128,7 @@ if (role === 'app' || role === 'all') {
 if (role === 'sys' || role === 'all')
   startSysLoop(db, {
     reapIntervalMs: c.CC_SYS_REAP_INTERVAL_MS,
+    stepIntervalMs: c.CC_SYS_STEP_INTERVAL_MS,
     sources: sources!,
     // the check runner judges deliveries as its own database account (06 §16.12)
     checker: createDb(databaseUrls(c).checker, { max: 2 }),
