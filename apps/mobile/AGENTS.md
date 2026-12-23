@@ -6,6 +6,7 @@
 
 - **本机 PATH 上的 `flutter`（`~/development/flutter`，3.38）别的项目在用，不升级、不 `flutter upgrade`、不改它的任何东西。**
 - 本项目用 `.flutter-version` 里的版本（3.50.2），装在 `~/development/flutter-<版本>`。所有命令都走包装脚本：`tools/mobile/bin/flutter`、`tools/mobile/bin/dart`（在 `apps/mobile` 里就是 `../../tools/mobile/bin/flutter`）。直接敲 `flutter` 会用到旧版，生成和编译都会出错。
+- 没装时：`git clone --depth 1 --branch 3.50.2 https://github.com/flutter/flutter.git ~/development/flutter-3.50.2`；装在别处用 `CC_FLUTTER_SDK` 指过去。没装的机器上 `pnpm verify` 会跳过手机端检查并写明。
 - 升级版本：另 clone 一个新目录，改 `.flutter-version`，跑一遍生成和测试，旧目录留着。
 
 ## 2. 先生成，再编译
@@ -46,7 +47,7 @@
 - 文案断言用 `lookupL(const Locale('zh'))` 取词条，不在测试里写死中文（服务端返回的报错除外）；设 `tester.platformDispatcher.localesTestValue` 切语言，`tester.view.physicalSize` 设成手机尺寸，不然长列表下半截不渲染。
 - 有转圈动画时 `pumpAndSettle` 会卡死，用几次 `pump(Duration(milliseconds: 50))`。
 - 格式化只格式化改过的文件，并且带 `-l 120`（`../../tools/mobile/bin/dart format -l 120 <文件>`）：不带就按 80 列把整个文件重排。
-- 先 `flutter analyze`（零警告）再提交；`pnpm verify` 不含手机端，推送前自己跑 analyze 和 test。
+- 先 `flutter analyze`（零警告）再提交；`pnpm verify` 在改到手机端或它的生成来源时会重新生成并跑 analyze 和 test（`docs/07` §3.3）。
 
 ## 6. 交付
 
