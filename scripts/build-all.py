@@ -135,6 +135,8 @@ RENDERS = [
     ("v5/web-admin-group-invite-dialog.html", "", "pages/PC-企业管理后台-邀请空间加入"),
     ("v5/web-admin-group-admin-dialog.html", "", "pages/PC-企业管理后台-添加集团管理员"),
     ("v5/web-admin-group-entry.html", "", "pages/PC-企业管理后台-集团入口与确认"),
+    ("v5/web-admin-group-rename.html", "", "pages/PC-企业管理后台-改集团名称"),
+    ("v5/web-admin-group-edge.html", "", "pages/PC-企业管理后台-集团改名冲突与没有权限"),
     ("v5/domain-joined-pc.html", "", "pages/PC-同域自动加入"),
     ("v5/domain-join-wait-pc.html", "", "pages/PC-同域等管理员同意"),
     ("v5/m-domain-join.html", "", "pages/移动端-同域自动加入", 1440, 1000),

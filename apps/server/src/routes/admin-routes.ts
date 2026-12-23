@@ -17,6 +17,7 @@ import {
   GroupInviteRequest,
   GroupNameRequest,
   GroupSummaryQuery,
+  RenameGroupRequest,
   PolicyRuleRequest,
   ScopedConfigRequest,
   UpdatePolicyRuleRequest,
@@ -344,8 +345,8 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   app.get('/admin/api/group/summary', { schema: { querystring: GroupSummaryQuery } }, async (req) =>
     groups.summary(db, s, await groupAuth(req), (req.query as GroupSummaryQuery).period ?? '30d'),
   );
-  app.patch('/admin/api/group', { schema: { body: GroupNameRequest } }, async (req, reply) => {
-    await groups.rename(db, await groupAuth(req), (req.body as GroupNameRequest).name);
+  app.patch('/admin/api/group', { schema: { body: RenameGroupRequest } }, async (req, reply) => {
+    await groups.rename(db, await groupAuth(req), req.body as RenameGroupRequest);
     return reply.code(204).send();
   });
   app.post(

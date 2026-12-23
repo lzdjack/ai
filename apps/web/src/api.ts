@@ -40,6 +40,7 @@ import {
   type GroupMembership,
   type GroupPeriod,
   type GroupSummary,
+  type RenameGroupRequest,
   type AddSsoProviderRequest,
   type SsoConnection,
   type SsoProvider,
@@ -239,6 +240,7 @@ export const adminApi = {
     return Number(res.headers.get('x-audit-count') ?? 0);
   },
   // 集团管理后台 (M3q)
+  renameGroup: (r: RenameGroupRequest) => call<unknown>('PATCH', '/admin/api/group', r),
   groupSummary: (period: GroupPeriod) =>
     call<GroupSummary>('GET', `/admin/api/group/summary?period=${period}`),
   inviteWorkspace: (r: GroupInviteRequest) => call<unknown>('POST', '/admin/api/group/invites', r),

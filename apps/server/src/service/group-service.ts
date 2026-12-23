@@ -13,6 +13,7 @@ import type {
   GroupSummary,
   GroupWorkspace,
   MyGroup,
+  RenameGroupRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
@@ -24,7 +25,13 @@ import {
   workspaces,
 } from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
-import { activeAdmins, enterGroupWorkspace, groupName, isGroupAdmin } from '../repo/group-repo.ts';
+import {
+  activeAdmins,
+  enterGroupWorkspace,
+  groupName,
+  isGroupAdmin,
+  memberWorkspace,
+} from '../repo/group-repo.ts';
 import type { AccountSettings } from './account-service.ts';
 import { asAdmin, type AdminCtx } from './admin-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -327,13 +334,59 @@ export async function removeAdmin(db: Db, a: AdminCtx, id: string): Promise<Grou
   return listAdmins(db, a);
 }
 
-/** 改集团名称 */
-export async function rename(db: Db, a: AdminCtx, name: string): Promise<void> {
+/**
+ * 改集团名称: recorded in the security audit of the admin's own workspace in the group, and the other
+ * group admins hear. Renamed by someone else meanwhile: 409 with the name it has now and its rev.
+ */
+export async function rename(db: Db, a: AdminCtx, req: RenameGroupRequest): Promise<void> {
   const orgId = await groupOf(db, a);
-  await db.orm
-    .update(organizations)
-    .set({ name: name.trim(), rev: sql`rev + 1`, updatedAt: sql`now()` })
-    .where(eq(organizations.id, orgId));
+  const name = req.name.trim();
+  await db.orm.transaction(async (tx) => {
+    const [o] = await tx
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .for('update');
+    // again under the lock removeAdmin takes: removed meanwhile, no more renaming
+    const ws = await memberWorkspace(tx, orgId, a.userId);
+    if (!o || !ws || !(await isGroupAdmin(tx, orgId, a.userId)))
+      throw new ApiFailure(403, 'group.forbidden');
+    if (o.rev !== req.rev)
+      throw new ApiFailure(409, 'group.name_changed', { name: o.name, rev: o.rev });
+    if (o.name === name) return;
+    const [row] = await tx
+      .update(organizations)
+      .set({ name, rev: sql`rev + 1`, updatedAt: sql`now()` })
+      .where(eq(organizations.id, orgId))
+      .returning();
+    await enterGroupWorkspace(tx, orgId, a.userId, ws);
+    await recordEvent(
+      tx,
+      { workspaceId: ws, actorUserId: a.userId, clientSource: 'api' },
+      {
+        category: 'security_audit',
+        action: 'update',
+        entityType: 'organizations',
+        entityId: orgId,
+        display: name,
+        before: { name: o.name },
+        after: { name },
+        revertMode: 'non_revertible',
+      },
+    );
+    const [me] = await tx.select().from(users).where(eq(users.id, a.userId));
+    await tellGroupAdmins(tx, orgId, a.userId, [a.userId], {
+      eventType: 'group_renamed',
+      dedupeKey: `group_renamed:${orgId}:${row!.rev}`,
+      refType: 'organization',
+      refId: orgId,
+      title: tr('notify.group_renamed.title', {
+        name: me!.displayName,
+        before: o.name,
+        group: name,
+      }),
+    });
+  });
 }
 
 /** 集团管理后台 ↗ on the desktop: the groups the person looks after or is asked to. */

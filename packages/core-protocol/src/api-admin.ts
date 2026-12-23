@@ -54,7 +54,10 @@ export const AdminSession = Type.Object({
   /** may see and export the security audit: the 安全审计 section shows only then */
   can_audit: Type.Boolean(),
   /** set: a 集团管理后台 session (M3q), which opens only the group's pages */
-  organization: Type.Union([Type.Object({ id: Uuid, name: Type.String() }), Type.Null()]),
+  organization: Type.Union([
+    Type.Object({ id: Uuid, name: Type.String(), rev: Type.Integer() }),
+    Type.Null(),
+  ]),
   /** an enterprise workspace (not a personal one): 所属集团 shows, to make, join or leave a group */
   enterprise: Type.Boolean(),
 });
@@ -538,8 +541,18 @@ export const AddGroupAdminRequest = Type.Object({
 });
 export type AddGroupAdminRequest = Static<typeof AddGroupAdminRequest>;
 
-export const GroupNameRequest = Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) });
+export const GROUP_NAME_MAX = 60;
+/** not blank: at least one character that is no space */
+const GroupName = Type.String({ minLength: 1, maxLength: GROUP_NAME_MAX, pattern: '\\S' });
+export const GroupNameRequest = Type.Object({ name: GroupName });
 export type GroupNameRequest = Static<typeof GroupNameRequest>;
+
+/** 改集团名称: `rev` is the one the name was read with; behind it answers `group.name_changed`. */
+export const RenameGroupRequest = Type.Object({
+  name: GroupName,
+  rev: Type.Integer({ minimum: 0 }),
+});
+export type RenameGroupRequest = Static<typeof RenameGroupRequest>;
 
 /** 所属集团, as the workspace's admin sees it: the group it is in, or the invitations waiting. */
 export const GroupMembershipInvite = Type.Object({

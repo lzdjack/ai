@@ -1,13 +1,14 @@
 // 集团 (M3q, docs/06 §10.1): the 集团管理后台 pages (designs PC-企业管理后台-集团汇总, -集团管理员,
 // -邀请空间加入, -添加集团管理员) and a workspace's own 所属集团 (-所属集团, -所属集团-未加入,
 // -所属集团-已加入, the leave confirmation in -集团入口与确认). The group sees numbers and names only.
-import type {
-  GroupAdmin,
-  GroupInviteRequest,
-  GroupMembership,
-  GroupPeriod,
-  GroupSummary,
-  GroupWorkspace,
+import {
+  GROUP_NAME_MAX,
+  type GroupAdmin,
+  type GroupInviteRequest,
+  type GroupMembership,
+  type GroupPeriod,
+  type GroupSummary,
+  type GroupWorkspace,
 } from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
@@ -199,13 +200,46 @@ function Field(p: {
           className={p.mono ? 'mono' : undefined}
           type={p.type ?? 'text'}
           value={p.value}
-          maxLength={p.type === 'email' ? 254 : 60}
+          maxLength={p.type === 'email' ? 254 : GROUP_NAME_MAX}
           autoFocus={p.autoFocus}
           aria-label={p.label}
           onChange={(e) => p.onChange(e.target.value)}
         />
       </label>
     </div>
+  );
+}
+
+/** 改集团名称 (designs PC-企业管理后台-改集团名称, -集团改名冲突与没有权限 tile 1), from either page */
+export function AdminGroupRenameDialog(p: {
+  groupName: string;
+  onSave: (name: string) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { busy, error, run } = useRun(p.onClose);
+  const [name, setName] = useState(p.groupName);
+  const next = name.trim();
+  return (
+    <Dialog
+      title={t('adm.grp.ren.title')}
+      sub={t('adm.grp.ren.sub')}
+      note={t('adm.grp.ren.note')}
+      ok={t('adm.grp.ren.ok')}
+      okDisabled={!next || next === p.groupName}
+      busy={busy !== null}
+      error={error}
+      onClose={p.onClose}
+      onOk={() => void run('rename', () => p.onSave(next))}
+    >
+      <Field
+        label={t('adm.grp.mem.create_name')}
+        hint={t('adm.grp.ren.hint', { n: GROUP_NAME_MAX })}
+        value={name}
+        autoFocus
+        onChange={setName}
+      />
+    </Dialog>
   );
 }
 
