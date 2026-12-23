@@ -26,7 +26,7 @@ import UserNotifications
 
 /// Lock-screen pushes (07 M3e), channel `cc/push`; the Dart side is lib/core/push.dart.
 ///   register → asks to notify, then the APNs token (hex) or nil when not allowed or no token came
-///   takeTap  → the push that opened the app, once ({ticket_id, workspace_id} from its `cc` part)
+///   takeTap  → the push that opened the app, once ({ref_type, ref_id, workspace_id} from its `cc` part)
 ///   tapped   → sent to Dart when a push is opened while the app runs
 final class PushBridge: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel

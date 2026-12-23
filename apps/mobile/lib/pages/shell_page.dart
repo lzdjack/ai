@@ -1,13 +1,16 @@
 // The signed-in app: one root page per tab under the floating tab bar (01 §16.4 item 2: a root page always has
 // the bar, exactly one tab chosen). Built so far: 工单, 发布 (M3d-2), the plugin page in the extension slot (M3s;
 // the rollback page there while a rollback plugin is on, M3d-4), and from the avatar 设置 → 插件市场 (M2v-8); the
-// other tabs and the pages the bell opens say so and point to the computer.
+// pages not built yet say so and point to the computer.
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/plugins.dart';
 import '../core/invite.dart';
 import '../core/live.dart';
+import '../core/notices.dart';
 import '../core/outbox.dart';
 import '../core/onboarding.dart';
 import '../core/push.dart';
@@ -26,7 +29,9 @@ import 'ai_colleague_page.dart';
 import 'settings_page.dart';
 import 'skills_page.dart';
 import 'invite_sheet.dart';
+import 'notices_sheet.dart';
 import 'onboarding_page.dart';
+import 'open_about.dart';
 import 'ticket_page.dart';
 
 /// The chosen tab; a page deeper in may switch it (「看回滚详情」 opens the rollback page in the extension slot).
@@ -88,7 +93,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     }
   }
 
-  /// A push was opened: its ticket, on 发布 for a retest or a failed release (定稿图 `移动端-通知`「点开通知去哪」).
+  /// A push was opened: what it is about (定稿图 `移动端-通知`「点开通知去哪」).
   void _opened(PushTap? t) {
     if (t == null || !mounted) return;
     final auth = ref.read(authProvider);
@@ -98,12 +103,12 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       return;
     }
     ref.read(pushProvider.notifier).tapShown();
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    Navigator.of(context).push(
-      CupertinoPageRoute<void>(
-        builder: (_) => TicketPage(id: t.ticketId, onUnbuilt: _soon, tab: t.release ? 4 : 0),
-      ),
-    );
+    unawaited(openAbout(context, ref, t.target, onUnbuilt: _soon));
+  }
+
+  Future<void> _bell() async {
+    final n = await showNotices(context);
+    if (n != null && mounted) await openAbout(context, ref, n.target, onUnbuilt: _soon);
   }
 
   void _soon() => showCupertinoDialog<void>(
@@ -150,6 +155,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   child: tab == CcTab.chat
                       ? HomePage(
                           onOpen: _soon,
+                          onBell: _bell,
                           onTicket: openTicket,
                           onAvatar: () =>
                               Navigator.of(context)

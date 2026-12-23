@@ -19,6 +19,7 @@ import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'e2e.dart';
 import 'local_store.dart';
+import 'notices.dart';
 import 'plugins.dart';
 import 'session.dart';
 import 'ticket.dart';
@@ -156,6 +157,9 @@ class _Link {
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
         ref.invalidate(ticketTriageProvider(id));
+      case 'notification':
+        // the caller's own: a new one, or read on another device
+        ref.invalidate(noticesProvider);
       case 'encryption':
         // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
         ref.invalidate(encryptionProvider);
@@ -179,6 +183,7 @@ class _Link {
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
     ref.invalidate(pluginPagesProvider);
+    ref.invalidate(noticesProvider);
   }
 
   Future<void> _reloadMe() async {

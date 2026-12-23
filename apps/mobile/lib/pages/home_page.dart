@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
+import '../core/notices.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket_filter.dart';
@@ -20,10 +21,19 @@ import 'new_ticket_page.dart';
 import 'ticket_filter_sheet.dart';
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
+  const HomePage({
+    super.key,
+    required this.onOpen,
+    required this.onBell,
+    required this.onTicket,
+    required this.onAvatar,
+  });
 
-  /// a page the phone does not have yet (notifications)
+  /// a page the phone does not have yet
   final VoidCallback onOpen;
+
+  /// the bell: 通知
+  final VoidCallback onBell;
 
   /// a ticket of the list, by its id
   final ValueChanged<String> onTicket;
@@ -59,7 +69,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final now = DateTime.now();
     final auth = ref.watch(authProvider);
     final me = auth.me!;
-    final unread = (auth.workspace?.unreadNotifications ?? 0) > 0;
+    final unread = (ref.watch(noticesProvider).value?.unread ?? auth.workspace?.unreadNotifications ?? 0) > 0;
     final filter = ref.watch(ticketFilterProvider);
     final tickets = ref.watch(shownTicketsProvider);
     // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
@@ -114,14 +124,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ),
                       _PlusButton(
                         onTap: () async {
-                          final createdId = await Navigator.of(context).push<String>(
-                            CupertinoPageRoute<String>(builder: (_) => const NewTicketPage()),
-                          );
+                          final createdId = await Navigator.of(context)
+                              .push<String>(CupertinoPageRoute<String>(builder: (_) => const NewTicketPage()));
                           if (createdId != null && context.mounted) widget.onTicket(createdId);
                         },
                       ),
                       const SizedBox(width: 8),
-                      _Bell(dot: unread, onTap: widget.onOpen),
+                      _Bell(dot: unread, onTap: widget.onBell),
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: widget.onAvatar,
