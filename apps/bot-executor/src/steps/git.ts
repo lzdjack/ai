@@ -40,8 +40,14 @@ export function trustServerCa(server: string, caFile: string | undefined) {
   serverCa = caFile
     ? [
         [`${at}.sslCAInfo`, path.resolve(caFile)],
-        // Git for Windows checks with the system's own list unless told otherwise
-        [`${at}.schannelUseSSLCAInfo`, 'true'],
+        // Git for Windows: the system's TLS reads the file only when both are named, and then lets a
+        // company's own CA, which says nothing about revoked certificates, pass
+        ...(process.platform === 'win32'
+          ? ([
+              [`${at}.sslBackend`, 'schannel'],
+              [`${at}.schannelUseSSLCAInfo`, 'true'],
+            ] as [string, string][])
+          : []),
       ]
     : [];
 }
