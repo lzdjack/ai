@@ -57,6 +57,7 @@ export interface ProcessSandboxOptions {
 
 const MAX_OUTPUT = 1024 * 1024;
 const WINDOWS = process.platform === 'win32';
+const REALPATH = path.join(import.meta.dirname, 'windows-realpath.cjs');
 const LAUNCHER = path.join(import.meta.dirname, 'windows-launch.ts');
 
 /** What the code image sets for every run (infra/sandbox/Dockerfile), engines aside. */
@@ -412,6 +413,14 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
       return p;
     };
     const inScript = (h: string) => (WINDOWS ? forScript(seen(h)) : h);
+    const realpathShim = path.join(runDir, 'realpath.cjs');
+    if (plan) {
+      fs.copyFileSync(REALPATH, realpathShim);
+      // where Windows points an AppContainer's TEMP, whatever it is given
+      fs.mkdirSync(path.join(home, 'AppData', 'Local', 'Packages', name, 'AC', 'Temp'), {
+        recursive: true,
+      });
+    }
     const env: Record<string, string> = {
       ...Object.fromEntries(KEEP_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
       ...BASE_ENV,
@@ -436,6 +445,14 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
         ? {
             APPDATA: seen(path.join(home, 'AppData', 'Roaming')),
             LOCALAPPDATA: seen(path.join(home, 'AppData', 'Local')),
+          }
+        : {}),
+      ...(plan
+        ? {
+            NODE_OPTIONS: `--max-old-space-size=${limits.nodeMaxOldSpaceMb} --require=${inScript(realpathShim)}`,
+            // Windows rewrites the target of a junction made in an AppContainer to a form Node does not
+            // take for a link, so what pnpm installs there must not depend on links
+            pnpm_config_node_linker: 'hoisted',
           }
         : {}),
       ...(plan ? { PATH: plan.path } : {}),

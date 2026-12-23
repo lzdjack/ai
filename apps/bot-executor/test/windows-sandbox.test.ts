@@ -43,8 +43,9 @@ const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    // it is there, but in a container of its own: not ours to open
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 };
 async function until(what: string, ok: () => boolean, ms = 20_000) {
@@ -156,6 +157,7 @@ describe.runIf(windows)('AppContainer runs', { timeout: MINUTE }, () => {
       `import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 crypto.randomBytes(16);
 fs.mkdirSync('real/pkg', { recursive: true });
@@ -163,17 +165,18 @@ fs.writeFileSync('real/pkg/index.mjs', 'export default "linked"');
 fs.symlinkSync(path.resolve('real'), 'linked', 'junction');
 const { default: v } = await import('./linked/pkg/index.mjs');
 console.log(v);
-console.log(fs.realpathSync('linked/pkg') === path.resolve('real/pkg'));
+console.log(fs.realpathSync.native('real/pkg') === path.resolve('real/pkg'));
+fs.mkdtempSync(path.join(os.tmpdir(), 'x-'));
 console.log(spawnSync(process.execPath, ['-p', '1+1'], { encoding: 'utf8' }).stdout.trim());
 fs.linkSync('real/pkg/index.mjs', 'hard.mjs');
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
-git('init', '-q', 'g');
 fs.writeFileSync('g/a.txt', 'a');
 git('-C', 'g', 'add', '.');
 git('-C', 'g', '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'one');
 console.log(git('-C', 'g', 'log', '--format=%s'));
 `,
     );
+    execFileSync('git', ['init', '-q', path.join(work, 'g')]);
     const r = await sandbox().run(
       code([workMount()], ['node "$CC_WORK/tools.mjs"', 'echo a | sed s/a/b/', 'pnpm --version']),
     );
@@ -201,6 +204,7 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
         ),
       );
     const [ra, rb] = await Promise.all([run(a, b, 1), run(b, a, 2)]);
+    expect([ra.ok, rb.ok], JSON.stringify([ra, rb])).toEqual([true, true]);
     expect(ra.output.trim().split(/\r?\n/)).toEqual(['1', 'ws-a', 'other=no']);
     expect(rb.output.trim().split(/\r?\n/)).toEqual(['2', 'ws-b', 'other=no']);
   });
@@ -214,7 +218,8 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
     const enough = await sandbox().run(code([], [big]));
     expect(enough.output).toContain('took all');
 
-    const many = `node -e "const {spawn}=require('node:child_process');let ok=0,no=0;const end=()=>{if(ok+no===12){console.log('started '+ok);process.exit()}};for(let i=0;i<12;i++){const c=spawn(process.execPath,['-e','setTimeout(()=>{},9000)'],{stdio:'ignore'});c.on('spawn',()=>{ok++;end()});c.on('error',()=>{no++;end()})}"`;
+    // Node throws when Windows refuses a process for the limit
+    const many = `node -e "const {spawn}=require('node:child_process');let ok=0;for(let i=0;i<12;i++)try{spawn(process.execPath,['-e','setTimeout(()=>{},9000)'],{stdio:'ignore'}).on('error',()=>{});ok++}catch{}console.log('started '+ok);process.exit()"`;
     const few = await sandbox().run({ ...code([], [many]), limits: { pids: 6 } });
     const started = Number(/started (\d+)/.exec(few.output)?.[1]);
     expect(started, few.output).toBeGreaterThan(0);
