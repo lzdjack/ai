@@ -260,9 +260,14 @@ function sample(s: Shape | undefined, name = ''): unknown {
   if (s.format === 'uuid' || String(s.pattern).includes('{8}') || /_id$/.test(name))
     return crypto.randomUUID();
   if (s.format === 'date-time') return new Date().toISOString();
-  const known = ['https://accept.test', 'someone@accept.test', '08:00', '1'].find(
-    (x) => s.pattern && new RegExp(String(s.pattern)).test(x),
-  );
+  const known = [
+    'https://accept.test',
+    'someone@accept.test',
+    '08:00',
+    '1',
+    // 工单列表按原单字段筛选：连接器:字段:值
+    `${crypto.randomUUID()}:field:value`,
+  ].find((x) => s.pattern && new RegExp(String(s.pattern)).test(x));
   if (known) return known;
   const long = Number(s.minLength ?? /\{(\d+)\}\$$/.exec(String(s.pattern))?.[1] ?? 1);
   return 'a'.repeat(Math.max(1, long));
