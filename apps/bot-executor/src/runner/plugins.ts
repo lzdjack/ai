@@ -175,7 +175,8 @@ export function pluginHost(o: PluginHostOptions) {
     fs.mkdirSync(path.join(home, 'home'), { recursive: true });
     const kind = deployRunOf(r.deploy.run);
     const contained = kind === 'image' || o.isolation === 'container';
-    if (!contained && o.isolation !== 'process_sandboxed')
+    // a service lives on, on a port of its own: only sandbox-exec is made for that so far
+    if (!contained && !(o.isolation === 'process_sandboxed' && process.platform === 'darwin'))
       throw new Error(
         'this executor isolates nothing (no containers, no sandbox-exec): it starts no plugin service but an image',
       );

@@ -74,7 +74,7 @@ const replay = (id: string) =>
   replayStep({
     sandbox: processSandbox({
       root: path.join(root, 'runs'),
-      seatbelt: false,
+      osSandbox: false,
       denyRead: [],
       shared: [],
     }),

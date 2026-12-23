@@ -33,6 +33,25 @@ export interface GitOptions {
   signal?: AbortSignal;
 }
 
+/** the server's certificate (CC_RUNNER_CA_FILE), for the Git proxy; asked of no other address */
+let serverCa: [string, string][] = [];
+export function trustServerCa(server: string, caFile: string | undefined) {
+  const at = `http.${new URL(server).origin}/`;
+  serverCa = caFile
+    ? [
+        [`${at}.sslCAInfo`, path.resolve(caFile)],
+        // Git for Windows: the system's TLS reads the file only when both are named, and then lets a
+        // company's own CA, which says nothing about revoked certificates, pass
+        ...(process.platform === 'win32'
+          ? ([
+              [`${at}.sslBackend`, 'schannel'],
+              [`${at}.schannelUseSSLCAInfo`, 'true'],
+            ] as [string, string][])
+          : []),
+      ]
+    : [];
+}
+
 function env(o: GitOptions): NodeJS.ProcessEnv {
   const line =
     o.header ??
@@ -40,6 +59,7 @@ function env(o: GitOptions): NodeJS.ProcessEnv {
   const config: [string, string][] = [
     ...(line ? [['http.extraHeader', line] as [string, string]] : []),
     ...(o.via ? [[`url.${o.via.proxy}.insteadOf`, o.via.url] as [string, string]] : []),
+    ...serverCa,
   ];
   return {
     PATH: process.env.PATH,
@@ -59,7 +79,9 @@ function env(o: GitOptions): NodeJS.ProcessEnv {
 
 /** Runs git in `cwd`; credentials only for commands that talk to the remote. */
 export async function git(cwd: string, args: string[], o: GitOptions = {}): Promise<string> {
-  const r = await exec('git', ['-c', 'credential.helper=', ...args], {
+  // node_modules paths outgrow what Windows takes by default
+  const long = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  const r = await exec('git', ['-c', 'credential.helper=', ...long, ...args], {
     cwd,
     env: env(o),
     signal: o.signal,
