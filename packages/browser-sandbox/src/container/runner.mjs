@@ -7,6 +7,7 @@
 //   in  {t:'cmd', cid, op, ...}                          out {t:'done', cid, ok, data?, error?}
 //   out {t:'console', text} | {t:'pageerror', text} | {t:'crash'} | {t:'ready'}
 //   out {t:'frame', data}  a screencast frame (JPEG, base64) while recording; the host stamps the time
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,12 +33,48 @@ const ask = (m) =>
 const init = JSON.parse(process.env.CC_BROWSER_INIT ?? '{}');
 // a browser already on the executor's machine when it was given one (Chrome, Edge; M3j), with a
 // temporary profile of its own as every launch has
-const browser = await chromium.launch({
-  args: ['--disable-dev-shm-usage'],
-  ...(process.env.CC_BROWSER_EXECUTABLE
-    ? { executablePath: process.env.CC_BROWSER_EXECUTABLE }
-    : {}),
-});
+const executablePath = process.env.CC_BROWSER_EXECUTABLE;
+const args = ['--disable-dev-shm-usage'];
+
+/**
+ * In a Windows AppContainer (CC_BROWSER_CONNECT=port) the browser does not answer on the pipes
+ * Playwright launches it with, so it is started here and spoken to over its own port, which only
+ * this run can reach. The switches are the ones of Playwright's that a page or a screenshot shows.
+ */
+async function overPort() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-'));
+  const child = spawn(
+    executablePath ?? chromium.executablePath(),
+    [
+      ...['--headless', '--no-sandbox', '--no-first-run', '--no-startup-window', '--disable-sync'],
+      ...['--disable-extensions', '--disable-background-networking', '--disable-component-update'],
+      ...['--disable-default-apps', '--disable-popup-blocking', '--disable-prompt-on-repost'],
+      ...['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'],
+      ...['--disable-renderer-backgrounding', '--disable-ipc-flooding-protection'],
+      ...['--force-color-profile=srgb', '--hide-scrollbars', '--mute-audio'],
+      ...['--remote-debugging-port=0', `--user-data-dir=${profile}`, ...args],
+    ],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  const address = await new Promise((resolve, reject) => {
+    let log = '';
+    child.stderr.on('data', (d) => {
+      if (log === null) return;
+      log += d;
+      const at = /DevTools listening on (ws:\S+)/.exec(log)?.[1];
+      if (at) resolve(at);
+      if (at) log = null;
+    });
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`the browser ended (${code}): ${log ?? ''}`)));
+  });
+  process.once('exit', () => child.kill());
+  return chromium.connectOverCDP(address);
+}
+const browser =
+  process.env.CC_BROWSER_CONNECT === 'port'
+    ? await overPort()
+    : await chromium.launch({ args, ...(executablePath ? { executablePath } : {}) });
 const ctx = await browser.newContext({
   serviceWorkers: 'block',
   viewport: VIEW,

@@ -10,10 +10,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openBotBrowser } from '@cloudcraft/browser-sandbox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cachesDir, workspaceCaches } from '../src/sandbox/caches.ts';
 import { processSandbox } from '../src/sandbox/process.ts';
-import { OUT, WORK, type Mount } from '../src/sandbox/sandbox.ts';
+import { agentSandbox, OUT, WORK, type Mount } from '../src/sandbox/sandbox.ts';
 
 const windows = process.platform === 'win32';
 const MINUTE = 60_000;
@@ -55,14 +56,19 @@ async function until(what: string, ok: () => boolean, ms = 20_000) {
   }
   throw new Error(`still waiting: ${what}`);
 }
-/** the containers registered for this user under our names */
+/** another executor's on this computer, from before the tests */
+let others: string[] = [];
+/** the containers registered for this user under our names since the tests began */
 const registered = () => {
   const at = path.join(process.env.LOCALAPPDATA!, 'Packages');
-  return fs.existsSync(at) ? fs.readdirSync(at).filter((x) => x.startsWith('cc-proc-')) : [];
+  return (fs.existsSync(at) ? fs.readdirSync(at) : []).filter(
+    (x) => x.startsWith('cc-proc-') && !others.includes(x),
+  );
 };
 
 describe.runIf(windows)('AppContainer runs', { timeout: MINUTE }, () => {
   beforeAll(async () => {
+    others = registered();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-win-'));
     work = path.join(dir, 'round', 'work');
     fs.mkdirSync(path.join(work, 'repo'), { recursive: true });
@@ -201,6 +207,61 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
     host.close();
     expect(r.ok, r.output).toBe(true);
     expect(r.output.trim().split(/\r?\n/).slice(0, 5)).toEqual(['linked', 'true', '2', 'one', 'b']);
+  });
+
+  it('Node started where the files really are, as pnpm does, finds its modules', async () => {
+    const lib = path.join(work, 'app', 'lib');
+    fs.mkdirSync(lib, { recursive: true });
+    fs.writeFileSync(path.join(lib, 'esm.mjs'), 'export default process.cwd();');
+    fs.writeFileSync(path.join(lib, 'cjs.cjs'), "module.exports = 'cjs';");
+    fs.writeFileSync(
+      path.join(work, 'app', 'main.mjs'),
+      `import at from './lib/esm.mjs';
+import cjs from './lib/cjs.cjs';
+console.log(cjs, at === process.cwd(), /^[A-Z]:.app$/.test(at));
+`,
+    );
+    const app = path.join(work, 'app');
+    const start = `require('node:child_process').execFileSync(process.execPath,[process.argv[1]+'/main.mjs'],{cwd:process.argv[1],stdio:'inherit'})`;
+    const r = await sandbox().run(code([workMount()], [`node -e "${start}" '${slash(app)}'`]));
+    expect(r.output.trim()).toBe('cjs true true');
+  });
+
+  const edge = path.join(
+    process.env['PROGRAMFILES(X86)'] ?? '',
+    'Microsoft/Edge/Application/msedge.exe',
+  );
+  it.runIf(fs.existsSync(edge))('a browser there shows what the host answers', async () => {
+    const s = processSandbox({
+      root: root(),
+      osSandbox: true,
+      denyRead: [],
+      shared: [],
+      browserExecutable: path.normalize(edge),
+    });
+    const site = http
+      .createServer((_q, a) =>
+        a
+          .setHeader('content-type', 'text/html; charset=utf-8')
+          .end(`<h1>审批</h1><button onclick="this.textContent='点到了'">按钮</button>`),
+      )
+      .listen(0, '127.0.0.1');
+    await new Promise((done) => site.once('listening', done));
+    const b = openBotBrowser({
+      // the page is reached through the host: the run itself has no network
+      sandbox: agentSandbox(s, { image: 'browser', network: 'none', mounts: [] }),
+      envUrl: `http://127.0.0.1:${(site.address() as net.AddressInfo).port}/`,
+      readOnly: false,
+    });
+    try {
+      const opened = await b.open('/');
+      const ref = /button "按钮" \[ref=(\w+)\]/.exec(opened.text)?.[1];
+      expect(ref, opened.text).toBeTruthy();
+      expect((await b.act({ action: 'click', ref: ref! })).text).toContain('点到了');
+    } finally {
+      await b.close();
+      site.close();
+    }
   });
 
   it('two workspaces at once: each its own cache and temp files, never the other’s', async () => {

@@ -416,6 +416,7 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
     const realpathShim = path.join(runDir, 'realpath.cjs');
     if (plan) {
       fs.copyFileSync(REALPATH, realpathShim);
+      fs.writeFileSync(path.join(runDir, 'drives.json'), JSON.stringify(plan.container.drives));
       // where Windows points an AppContainer's TEMP, whatever it is given
       fs.mkdirSync(path.join(home, 'AppData', 'Local', 'Packages', name, 'AC', 'Temp'), {
         recursive: true,
@@ -453,6 +454,8 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
             // Windows rewrites the target of a junction made in an AppContainer to a form Node does not
             // take for a link, so what pnpm installs there must not depend on links
             pnpm_config_node_linker: 'hoisted',
+            // nor does a browser there answer on the pipes it is started with (browser-sandbox runner.mjs)
+            CC_BROWSER_CONNECT: 'port',
           }
         : {}),
       ...(plan ? { PATH: plan.path } : {}),
