@@ -31282,6 +31282,25 @@
           }
         }
       },
+      "TicketFieldFilterOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
       "TicketFieldFilters": {
         "type": "object",
         "required": [
@@ -31317,23 +31336,7 @@
                 "options": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "required": [
-                      "id",
-                      "text",
-                      "count"
-                    ],
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "text": {
-                        "type": "string"
-                      },
-                      "count": {
-                        "type": "integer"
-                      }
-                    }
+                    "$ref": "#/components/schemas/TicketFieldFilterOption"
                   }
                 }
               }

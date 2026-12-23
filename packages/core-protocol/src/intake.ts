@@ -205,6 +205,13 @@ export const TicketSourceFields = Type.Object({
 });
 export type TicketSourceFields = Static<typeof TicketSourceFields>;
 
+/** A value to filter by and how many tickets have it. */
+export const TicketFieldFilterOption = Type.Object({
+  ...SourceFieldOption.properties,
+  count: Type.Integer(),
+});
+export type TicketFieldFilterOption = Static<typeof TicketFieldFilterOption>;
+
 /** GET …/tickets/field-filters: the fields with fixed options and how many tickets each value has. */
 export const TicketFieldFilters = Type.Object({
   items: Type.Array(
@@ -214,7 +221,7 @@ export const TicketFieldFilters = Type.Object({
       key: Type.String(),
       name: Type.String(),
       /** the option with an empty id is 「没填」 */
-      options: Type.Array(Type.Object({ ...SourceFieldOption.properties, count: Type.Integer() })),
+      options: Type.Array(TicketFieldFilterOption),
     }),
   ),
   next_cursor: Type.Union([Type.String(), Type.Null()]),
