@@ -82,6 +82,24 @@ function fixSealedKeys(dir: string) {
   return fixed;
 }
 
+/** A query parameter that is one string or several (a repeatable one, like the ticket list's `field`) comes out as
+ *  `dynamic`, and retrofit then calls `.toJson()` on it — which throws even when it is left out: ask for a list. */
+function fixRepeatableQueries(dir: string) {
+  let fixed = 0;
+  for (const f of fs
+    .readdirSync(dir)
+    .filter((x) => x.endsWith('.dart') && !x.endsWith('.g.dart'))) {
+    const file = path.join(dir, f);
+    const src = fs.readFileSync(file, 'utf8');
+    const out = src.replace(/(@Query\('[^']+'\)) dynamic (\w+)/g, (_, q: string, name: string) => {
+      fixed++;
+      return `${q} List<String>? ${name}`;
+    });
+    if (out !== src) fs.writeFileSync(file, out);
+  }
+  return fixed;
+}
+
 /** `auth.email.placeholder` → `authEmailPlaceholder`; gen-l10n wants Dart identifiers. */
 export const arbKey = (k: string) =>
   k
@@ -125,6 +143,7 @@ const t0 = Date.now();
 sh('dart', ['run', 'swagger_parser']);
 const sealed = fixSealedRefs(path.join(APP, 'lib/api/models'));
 const sealedKeys = fixSealedKeys(path.join(APP, 'lib/api/models'));
+const queries = fixRepeatableQueries(path.join(APP, 'lib/api/clients'));
 const theme = readTheme(path.join(ROOT, 'tokens/theme.css'));
 fs.mkdirSync(path.join(APP, 'lib/gen'), { recursive: true });
 fs.writeFileSync(
@@ -137,5 +156,5 @@ for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])
   fs.copyFileSync(path.join(ROOT, 'packages/ui-kit/src/assets', f), path.join(APP, 'assets', f));
 sh('dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
 console.log(
-  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处、字段名 ${sealedKeys} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
+  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处、字段名 ${sealedKeys} 处、可重复的查询参数 ${queries} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
 );
