@@ -6,13 +6,14 @@ import path from 'node:path';
 const SECONDS = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, 'test-seconds.json'), 'utf8'),
 );
-const DEFAULT = 3;
+const DEFAULT = 2;
 
 /**
  * 一个文件就要跑很久的，拆成两份：标题以这些开头的段落单独一份，其余的留在另一份。
  * 每一份都要能单独跑通：靠前面段落留下数据的，和那一段放在同一份
  */
 const SPLIT = {
+  'apps/server/test/ai/chaos.int.test.ts': { titles: ['前一半故障点'], share: 0.45 },
   'apps/server/test/delivery.int.test.ts': { titles: ['回退与条件'], share: 0.45 },
   'apps/server/test/tickets.int.test.ts': {
     titles: ['我来接手', '修单失败自动重跑', '验证棘轮', '独立复核', 'AI 同事查单'],
@@ -20,14 +21,28 @@ const SPLIT = {
   },
 };
 
+/**
+ * 要沙箱镜像（infra/sandbox，约 2 GB）的，集中在前 IMAGE_SHARDS 份：只有这几台机器装它
+ * （.github/actions/setup 的 sandbox-image），别处要用就得现场构建约 50 秒
+ */
+const IMAGE = new Set([
+  'apps/bot-executor/test/page-recording.test.ts',
+  'apps/bot-executor/test/plugin-sandbox.test.ts',
+  'apps/server/test/runner-computer.int.test.ts',
+  'apps/server/test/runner-install.int.test.ts',
+  'apps/server/test/server-computer-docker.int.test.ts',
+]);
+export const IMAGE_SHARDS = 2;
+
 /** 一个文件拆成的几份，每份是传给 vitest 的「文件:行号」 */
 export function parts(file, source, titles) {
   const own = [];
   const rest = [];
   const missing = new Set(titles);
-  source.split('\n').forEach((line, i) => {
+  source.split('\n').forEach((line, i, lines) => {
     if (!/^(describe|it|test)\b/.test(line)) return;
-    const title = /^(?:describe|it|test)\(\s*['"`](.*)/.exec(line)?.[1];
+    // 标题可能换到下一行
+    const title = /^(?:describe|it|test)\(\s*['"`](.*)/.exec(`${line}${lines[i + 1] ?? ''}`)?.[1];
     if (title === undefined) throw new Error(`${file}:${i + 1} 拆不了：段落要写成 describe('标题'`);
     const hit = titles.find((t) => title.startsWith(t));
     if (hit) missing.delete(hit);
@@ -45,17 +60,20 @@ export function shard(files, index, count, read = (f) => fs.readFileSync(f, 'utf
   const units = files.flatMap((f) => {
     const s = SECONDS[f] ?? DEFAULT;
     const split = SPLIT[f];
-    if (!split) return [{ args: [f], s }];
+    if (!split) return [{ args: [f], s, image: IMAGE.has(f) }];
     const [own, rest] = parts(f, read(f), split.titles);
     return [
       { args: own, s: s * split.share },
       { args: rest, s: s * (1 - split.share) },
     ];
   });
-  units.sort((a, b) => b.s - a.s || (a.args[0] < b.args[0] ? -1 : 1));
+  // 要镜像的先放，其余的再往各份里补
+  units.sort((a, b) => !!b.image - !!a.image || b.s - a.s || (a.args[0] < b.args[0] ? -1 : 1));
   const shards = Array.from({ length: count }, () => ({ s: 0, args: [] }));
   for (const u of units) {
-    const least = shards.reduce((a, b) => (b.s < a.s ? b : a));
+    const least = (u.image ? shards.slice(0, IMAGE_SHARDS) : shards).reduce((a, b) =>
+      b.s < a.s ? b : a,
+    );
     least.s += u.s;
     least.args.push(...u.args);
   }

@@ -175,79 +175,93 @@ describe('旧进程醒来', () => {
   }, 60_000);
 });
 
-it(
-  '每一步都杀一次、冻一次、发一次版：会话全部跑完，不可逆调用 0 重复，没有两处同时写',
-  async () => {
-    const faults = Array.from({ length: ROUNDS }, () =>
-      FAULT_POINTS.flatMap((p) =>
-        ['kill', 'stop', 'drain'].map((a) => `${p}@${1 + Math.floor(Math.random() * 6)}:${a}`),
-      ),
-    )
-      .flat()
-      .sort(() => Math.random() - 0.5);
-    const total = faults.length;
-    let fired = 0;
-    const asked: string[] = [];
-    const thawing: Promise<void>[] = [];
-    let crew: Worker[] = [];
-    const next = () => startWorker({ faults: faults.pop() });
+/** 给这些故障点每个都杀一次、冻一次、发一次版，会话要全部跑完 */
+async function storm(points: readonly string[]) {
+  const faults = Array.from({ length: ROUNDS }, () =>
+    points.flatMap((p) =>
+      ['kill', 'stop', 'drain'].map((a) => `${p}@${1 + Math.floor(Math.random() * 6)}:${a}`),
+    ),
+  )
+    .flat()
+    .sort(() => Math.random() - 0.5);
+  const total = faults.length;
+  let fired = 0;
+  const asked: string[] = [];
+  const thawing: Promise<void>[] = [];
+  let crew: Worker[] = [];
+  const next = () => startWorker({ faults: faults.pop() });
 
-    const end = Date.now() + 120_000 * ROUNDS;
-    for (;;) {
-      for (const w of crew.filter((x) => x.hit())) {
-        fired++;
-        if (w.proc.signalCode === null && w.output().includes(`${FAULT_MARK} stop`))
-          thawing.push(thaw(w));
-      }
-      crew = crew.filter((w) => !w.hit());
-      while (crew.length < 3) crew.push(next());
-      const open = asked.length - (await finished()).filter((id) => asked.includes(id)).length;
-      if (fired < total)
-        for (let i = open; i < 10; i++) asked.push((await ask(6)).durableSessionId);
-      else if (open === 0) break;
-      if (Date.now() > end)
-        throw new Error(
-          `${fired}/${total} faults, ${open} of ${asked.length} sessions open\n${workers.map((w) => w.output().slice(-600)).join('\n')}`,
-        );
-      await wait(100);
+  const end = Date.now() + 120_000 * ROUNDS;
+  for (;;) {
+    for (const w of crew.filter((x) => x.hit())) {
+      fired++;
+      if (w.proc.signalCode === null && w.output().includes(`${FAULT_MARK} stop`))
+        thawing.push(thaw(w));
     }
-    await Promise.all(thawing);
-    // 发版换下来的都交完班自己退出了，不是被杀掉的
-    const drained = workers.filter((w) => w.output().includes(`${FAULT_MARK} drain`));
-    expect(drained).toHaveLength(FAULT_POINTS.length * ROUNDS);
-    await until('the replaced workers to leave', () =>
-      drained.every((w) => w.proc.exitCode !== null || w.proc.signalCode !== null),
-    );
-    expect(drained.filter((w) => w.proc.exitCode !== 0)).toEqual([]);
+    crew = crew.filter((w) => !w.hit());
+    while (crew.length < 3) crew.push(next());
+    const open = asked.length - (await finished()).filter((id) => asked.includes(id)).length;
+    if (fired < total) for (let i = open; i < 10; i++) asked.push((await ask(6)).durableSessionId);
+    else if (open === 0) break;
+    if (Date.now() > end)
+      throw new Error(
+        `${fired}/${total} faults, ${open} of ${asked.length} sessions open\n${workers.map((w) => w.output().slice(-600)).join('\n')}`,
+      );
+    await wait(100);
+  }
+  await Promise.all(thawing);
+  // 发版换下来的都交完班自己退出了，不是被杀掉的
+  const drained = workers.filter((w) => w.output().includes(`${FAULT_MARK} drain`));
+  expect(drained).toHaveLength(points.length * ROUNDS);
+  await until('the replaced workers to leave', () =>
+    drained.every((w) => w.proc.exitCode !== null || w.proc.signalCode !== null),
+  );
+  expect(drained.filter((w) => w.proc.exitCode !== 0)).toEqual([]);
 
-    const [charges] = await rows<{ calls: number; runs: number }>(
-      `select count(distinct call_key)::int calls, count(*)::int runs
-       from test_effects where tool = 'charge'`,
-    );
-    const [writes] = await rows<{ sessions: number; commits: number; takeovers: number }>(
-      `select count(distinct durable_session_id)::int sessions, count(*)::int commits,
-         count(distinct (durable_session_id, token))::int takeovers from test_commits`,
-    );
-    console.log('chaos', { faults: fired, sessions: asked.length, ...charges, ...writes });
-    expect(charges!.runs).toBe(charges!.calls);
-    expect(charges!.calls).toBeGreaterThan(asked.length);
-    // 提交顺序里令牌只增不减，一个令牌只属于一个进程：没有交错
-    expect(
-      await rows(`select * from (
-          select token, lag(token) over (partition by durable_session_id order by id) as before
-          from test_commits) x where token < before`),
-    ).toEqual([]);
-    expect(
-      await rows(`select durable_session_id, token from test_commits
-                  group by 1, 2 having count(distinct worker) > 1`),
-    ).toEqual([]);
-    const noise = workers.flatMap((w) =>
-      w
-        .output()
-        .split('\n')
-        .filter((l) => l.includes('UNHANDLED')),
-    );
-    expect(noise).toEqual([]);
+  const [charges] = await rows<{ calls: number; runs: number }>(
+    `select count(distinct call_key)::int calls, count(*)::int runs
+     from test_effects where tool = 'charge'`,
+  );
+  const [writes] = await rows<{ sessions: number; commits: number; takeovers: number }>(
+    `select count(distinct durable_session_id)::int sessions, count(*)::int commits,
+       count(distinct (durable_session_id, token))::int takeovers from test_commits`,
+  );
+  console.log('chaos', { faults: fired, sessions: asked.length, ...charges, ...writes });
+  expect(charges!.runs).toBe(charges!.calls);
+  expect(charges!.calls).toBeGreaterThan(asked.length);
+  // 提交顺序里令牌只增不减，一个令牌只属于一个进程：没有交错
+  expect(
+    await rows(`select * from (
+        select token, lag(token) over (partition by durable_session_id order by id) as before
+        from test_commits) x where token < before`),
+  ).toEqual([]);
+  expect(
+    await rows(`select durable_session_id, token from test_commits
+                group by 1, 2 having count(distinct worker) > 1`),
+  ).toEqual([]);
+  const noise = workers.flatMap((w) =>
+    w
+      .output()
+      .split('\n')
+      .filter((l) => l.includes('UNHANDLED')),
+  );
+  expect(noise).toEqual([]);
+}
+
+// 一条要跑一分钟左右，分成两条：GitHub 上几台机器同时跑（tools/ci/shard.mjs）
+const HALF = Math.ceil(FAULT_POINTS.length / 2);
+it(
+  '前一半故障点，每一步都杀一次、冻一次、发一次版：会话全部跑完，不可逆调用 0 重复，没有两处同时写',
+  async () => {
+    await storm(FAULT_POINTS.slice(0, HALF));
+  },
+  150_000 * ROUNDS,
+);
+
+it(
+  '后一半故障点，每一步都杀一次、冻一次、发一次版：会话全部跑完，不可逆调用 0 重复，没有两处同时写',
+  async () => {
+    await storm(FAULT_POINTS.slice(HALF));
   },
   150_000 * ROUNDS,
 );

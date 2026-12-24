@@ -281,10 +281,9 @@ async function tests() {
     return vitest('run');
   }
   if (!SHARD) return vitest('run');
-  const list = run(bin('vitest'), ['list', '--filesOnly', '--json']);
-  if (!list.ok) return list;
-  const files = JSON.parse(list.out.slice(list.out.indexOf('[')))
-    .map((x) => path.relative(ROOT, x.file))
+  const { default: config } = await import('../vitest.config.ts');
+  const files = fs
+    .globSync(config.test.include, { cwd: ROOT, exclude: (f) => f.endsWith('node_modules') })
     .sort();
   const report = path.join(os.tmpdir(), `cc-verify-${process.pid}.json`);
   const r = await vitest(

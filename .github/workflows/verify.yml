@@ -117,6 +117,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           database: 'true'
+          # 前两份跑要沙箱镜像的测试（tools/ci/shard.mjs 的 IMAGE_SHARDS）
+          sandbox-image: ${{ needs.scope.outputs.full == 'true' && matrix.shard <= 2 }}
       - run: pnpm verify --only=tests --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
 
   mobile:
@@ -151,7 +153,6 @@ jobs:
         run: |
           [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
           tools/mobile/bin/flutter precache --universal
-          cd apps/mobile && ../../tools/mobile/bin/flutter pub get
       - run: pnpm verify --only=mobile $VERIFY_ALL
 
   macos:
