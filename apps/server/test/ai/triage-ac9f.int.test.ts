@@ -66,6 +66,7 @@ import {
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from '../fixtures.ts';
+import { newTicket } from '../new-ticket.ts';
 
 const faux = fauxProvider({ tokensPerSecond: 2000 });
 type FauxResponse = Parameters<typeof faux.setResponses>[0][number];
@@ -507,12 +508,11 @@ describe('AC9f 收口：intake_status 分诊计数 + 早报 Skill + 注入与隔
     expect(patch.status).toBe(200);
 
     // 创建带提示词注入正文的工单（清空默认创建人指派，以同时测 suggest_assignees 候选校验与站内表单模板纯净度）
-    const created = await call('POST', `${wsA()}/projects/${A.projectId}/tickets`, A.userId, {
+    const created = await newTicket(db, A, {
       title: '列表导出异常',
       body: injectionText,
     });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const ticketId = created.body.id as string;
+    const ticketId = created.id as string;
     await su.query(`delete from ticket_assignees where ticket_id = $1`, [ticketId]);
 
     lastToolsSeen = [];

@@ -1,14 +1,9 @@
-// 指定项目 of a report whose field value no rule takes (06 §4.8 item 8; 01 §10.19; design
-// PC-自定义字段-各种状态, 3): take it into a project, and if wanted let that project's rule take the
-// value from now on.
-import type {
-  ProjectRow,
-  TriggerRow,
-  UncoveredValue,
-  UnmatchedItemRow,
-} from '@cloudcraft/core-protocol';
-import { CheckIcon, Pick, useT } from '@cloudcraft/ui-kit';
+// 去回答 of a collected report nobody knows the place of (06 §16.20.1 第 46 条; design PC-自定义字段-各种状态, 3).
+import type { RequestView, UncoveredValue } from '@cloudcraft/core-protocol';
+import { Pick, useT } from '@cloudcraft/ui-kit';
 import { useState } from 'react';
+import { errText } from './onboarding-parts.tsx';
+import { placesFor } from './request-dialog.tsx';
 import { FieldModal, FieldNote } from './source-fields.tsx';
 
 type Translate = ReturnType<typeof useT>;
@@ -23,89 +18,79 @@ export const uncoveredText = (t: Translate, vs: UncoveredValue[]) =>
     )
     .join(t('ik.sep'));
 
-export function AssignDialog(p: {
-  item: UnmatchedItemRow;
-  projects: ProjectRow[];
-  /** the connector's rules; empty when the caller may not see them */
-  rules: TriggerRow[];
+export function AnswerDialog(p: {
+  request: RequestView;
+  places: { id: string; name: string }[];
   /** how many of today's reports wait for the same value */
   today: number;
-  onAssign: (projectId: string, remember?: { key: string; id: string }) => void;
-  onArchive: () => void;
+  onAnswer: (projectId: string) => Promise<void>;
+  onDrop: () => Promise<void>;
   onClose: () => void;
 }) {
   const t = useT();
-  const { item, rules } = p;
-  // where the report's platform condition already leads first
-  const first = (x: ProjectRow) => (item.candidate_project_ids.includes(x.id) ? 0 : 1);
-  const projects = [...p.projects].sort((a, b) => first(a) - first(b));
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? '');
-  const [keep, setKeep] = useState(false);
-  const project = projects.find((x) => x.id === projectId);
-  // only a condition the rule already has can take one more value
-  const conditions = rules.find((r) => r.project_id === projectId)?.field_conditions ?? [];
-  const value = item.uncovered.find((v) =>
-    conditions.some((c) => c.key === v.key && !c.values.some((x) => x.id === v.id)),
-  );
+  const { request: r } = p;
+  const places = placesFor(r, p.places);
+  const [placeId, setPlaceId] = useState(places[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (what: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await what();
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
   return (
-    <FieldModal title={t('ik.assign.title')} onClose={p.onClose} className="wb-dlg sf-inuse">
-      <div className="f12 t2 ell" title={item.title}>
-        <span className="mono w6">{item.key}</span> {item.title}
+    <FieldModal title={t('request.where')} onClose={p.onClose} className="wb-dlg sf-inuse">
+      <div className="f12 t2 ell" title={r.title}>
+        <span className="mono w6">{r.source?.key}</span> {r.title}
       </div>
-      <div className="row g10" style={{ marginTop: 10 }}>
-        <Pick
-          style={{ flex: 1, minWidth: 0 }}
-          className=""
-          value={projectId}
-          label={t('ik.assign.title')}
-          options={projects.map((x) => [x.id, x.name] as const)}
-          onChange={setProjectId}
-        />
-        <button
-          type="button"
-          className="cc-btn cc-btn-pri"
-          disabled={!project}
-          onClick={() =>
-            p.onAssign(projectId, keep && value ? { key: value.key, id: value.id } : undefined)
-          }
-        >
-          {t('ik.assign.go')}
-        </button>
-      </div>
-      {value ? (
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={keep}
-          className="row g8 ob-lnk ik-keep"
-          onClick={() => setKeep(!keep)}
-        >
-          <span className={`cc-checkbox${keep ? ' is-checked' : ''}`}>
-            {keep ? <CheckIcon width={11} height={11} strokeWidth={3} /> : null}
-          </span>
-          <span className="f12 t2">
-            {value.id
-              ? t('ik.assign.keep', {
-                  field: value.name,
-                  v: value.text || value.id,
-                  project: project!.name,
-                })
-              : t('ik.assign.keep_empty', { field: value.name, project: project!.name })}
-          </span>
-        </button>
-      ) : null}
-      <div style={{ marginTop: 12 }}>
+      <div style={{ marginTop: 10 }}>
         <FieldNote>
-          {t('ik.assign.note', { what: uncoveredText(t, item.uncovered), n: p.today })}
+          {r.reason === 'skipped_transient'
+            ? t('request.wait.skipped_transient')
+            : r.uncovered.length
+              ? t('ik.answer.note', { what: uncoveredText(t, r.uncovered), n: p.today })
+              : t('request.wait.not_found')}
         </FieldNote>
       </div>
+      {places.length ? (
+        <div className="row g10" style={{ marginTop: 12 }}>
+          <Pick
+            style={{ flex: 1, minWidth: 0 }}
+            className=""
+            value={placeId}
+            label={t('request.where')}
+            options={places.map((x) => [x.id, x.name] as const)}
+            disabled={busy}
+            onChange={setPlaceId}
+          />
+          <button
+            type="button"
+            className="cc-btn cc-btn-pri"
+            disabled={busy}
+            onClick={() => void run(() => p.onAnswer(placeId))}
+          >
+            {t('request.start')}
+          </button>
+        </div>
+      ) : (
+        <div className="f12 t2" style={{ marginTop: 12 }}>
+          {t('request.no_place')}
+        </div>
+      )}
+      {error ? <div className="wb-err">{error}</div> : null}
       <button
         type="button"
-        className="ob-lnk f12 t3"
-        style={{ marginTop: 12 }}
-        onClick={p.onArchive}
+        className="rv-plain f12 t3"
+        style={{ marginTop: 12, alignSelf: 'flex-end' }}
+        disabled={busy}
+        onClick={() => void run(p.onDrop)}
       >
-        {t('ik.assign.archive')}
+        {t('request.drop')}
       </button>
     </FieldModal>
   );

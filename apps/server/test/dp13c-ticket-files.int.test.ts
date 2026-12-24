@@ -170,19 +170,21 @@ const MOV = Buffer.concat([
 async function upload(name: string, type: string, data: Buffer, auth = ownerAuth, id?: string) {
   const res = await server.inject({
     method: 'POST',
-    url: `${ws()}/projects/${A.projectId}/attachments?name=${encodeURIComponent(name)}${id ? `&file_id=${id}` : ''}`,
+    url: `${ws()}/request-files?name=${encodeURIComponent(name)}${id ? `&file_id=${id}` : ''}`,
     payload: data,
     headers: { authorization: auth, 'content-type': type },
   });
   return { status: res.statusCode, body: res.json() as Record<string, unknown> };
 }
-const create = (o: object, auth = ownerAuth) =>
-  call(
-    'POST',
-    `${ws()}/projects/${A.projectId}/tickets`,
-    { title: '导出文件名被截断', body: '', ...o },
-    auth,
-  );
+/** 交给 AI, the place named; `id`: the ticket it became */
+async function create(
+  o: { id?: unknown; text?: string; file_ids?: unknown[]; fields?: object },
+  auth = ownerAuth,
+) {
+  const fields = { project_id: A.projectId, title: '导出文件名被截断', ...o.fields };
+  const res = await call('POST', `${ws()}/requests`, { ...o, fields }, auth);
+  return { ...res, id: (res.body.ticket as { id: string } | null | undefined)?.id };
+}
 const detail = async (id: unknown) =>
   (await call('GET', `${ws()}/tickets/${id as string}`)).body as unknown as TicketDetail;
 /** the steps of the ticket's latest round, as they were frozen */
@@ -207,9 +209,9 @@ describe('DP13c1 建单带附件、选复现环境（06 §17.1 第 17 条）', (
 
     // 只有附件、没写正文也能建
     const ids = [mov.body.id, png.body.id];
-    const made = await create({ attachment_ids: ids });
+    const made = await create({ file_ids: ids });
     expect(made.status).toBe(201);
-    const d = await detail(made.body.id);
+    const d = await detail(made.id);
     expect(d.attachments).toEqual([
       { id: ids[0], name: '操作过程.mov', content_type: 'video/quicktime', size_bytes: MOV.length },
       { id: ids[1], name: '导出 bug.png', content_type: 'image/png', size_bytes: PNG.length },
@@ -222,56 +224,61 @@ describe('DP13c1 建单带附件、选复现环境（06 §17.1 第 17 条）', (
     });
     expect([got.statusCode, got.headers['content-type']]).toEqual([200, 'video/quicktime']);
     expect(got.rawPayload.equals(MOV)).toBe(true);
-    expect(await plan(made.body.id)).toContain('操作过程.mov');
+    expect(await plan(made.id)).toContain('操作过程.mov');
 
     const mate = await invite('dp13c-mate', 'member', [A.projectId]);
     const theirs = await upload('a.png', 'image/png', PNG, mate.auth);
     expect(theirs.status).toBe(200);
     for (const id of [theirs.body.id, ids[0]])
-      expect((await create({ attachment_ids: [id] })).body.code).toBe('attachment.not_found');
+      expect((await create({ file_ids: [id] })).body.code).toBe('attachment.not_found');
     const outsider = await invite('dp13c-out', 'member', []);
-    expect((await upload('a.png', 'image/png', PNG, outsider.auth)).status).toBe(404);
+    // a place they do not see reads as one that is not there
+    expect((await create({ text: 'x' }, outsider.auth)).body.code).toBe(
+      'request.place_unavailable',
+    );
 
     expect((await upload('a.png', 'image/png', MOV)).body.code).toBe('attachment.bad_file');
     expect((await upload('a.gif', 'image/gif', PNG)).body.code).toBe('attachment.bad_file');
     const big = await upload('a.png', 'image/png', Buffer.concat([PNG, Buffer.alloc(10 << 20)]));
     expect([big.status, big.body.code]).toEqual([413, 'attachment.too_large']);
-    expect((await create({ body: '  ' })).body.code).toBe('ticket.needs_body_or_attachment');
+    expect((await create({ text: '  ' })).body.code).toBe('request.empty');
     // nothing half-read stays on the disk
     expect(files().filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
   it('按选的环境复现；不选就不开浏览器；选的环境删了改用测试环境并写明', async () => {
-    const body = '导出后文件名只剩后半截';
-    const usual = await create({ body });
-    expect((await detail(usual.body.id)).rounds[0]!.repro_env).toEqual({
+    const text = '导出后文件名只剩后半截';
+    const usual = await create({ text });
+    expect((await detail(usual.id)).rounds[0]!.repro_env).toEqual({
       name: '测试环境',
       url: 'https://test.example.test/app',
       tier: 'test_gate',
       missing: null,
     });
-    const prod = await create({ body, repro_env_code: 'prod' });
-    expect((await detail(prod.body.id)).rounds[0]!.repro_env!.name).toBe('正式环境');
-    expect(await plan(prod.body.id)).toContain(
+    const prod = await create({ text, fields: { repro_env_code: 'prod' } });
+    expect((await detail(prod.id)).rounds[0]!.repro_env!.name).toBe('正式环境');
+    expect(await plan(prod.id)).toContain(
       '"browser":{"env_url":"https://prod.example.test/app","read_only":true}',
     );
-    const none = await create({ body, repro_without_env: true });
-    expect((await detail(none.body.id)).rounds[0]!.repro_env).toEqual({
+    const none = await create({ text, fields: { repro_env_code: null } });
+    expect((await detail(none.id)).rounds[0]!.repro_env).toEqual({
       name: null,
       url: null,
       tier: null,
       missing: null,
     });
-    expect(await plan(none.body.id)).not.toContain('env_url');
-    expect((await create({ body, repro_env_code: 'nope' })).body.code).toBe('ticket.env_not_found');
+    expect(await plan(none.id)).not.toContain('env_url');
+    expect((await create({ text, fields: { repro_env_code: 'nope' } })).body.code).toBe(
+      'ticket.env_not_found',
+    );
 
-    const pre = await create({ body, repro_env_code: 'pre' });
-    expect(await plan(pre.body.id)).toContain('https://pre.example.test/app');
+    const pre = await create({ text, fields: { repro_env_code: 'pre' } });
+    expect(await plan(pre.id)).toContain('https://pre.example.test/app');
     await sudo.query(`update environments set deleted_at = now() where env_code = 'pre'`);
-    expect((await call('POST', `${ws()}/tickets/${pre.body.id as string}/stop`)).status).toBe(200);
-    const again = await call('POST', `${ws()}/tickets/${pre.body.id as string}/restart`);
+    expect((await call('POST', `${ws()}/tickets/${pre.id!}/stop`)).status).toBe(200);
+    const again = await call('POST', `${ws()}/tickets/${pre.id!}/restart`);
     expect(again.status).toBe(200);
-    const d = await detail(pre.body.id);
+    const d = await detail(pre.id);
     // the round before keeps what it used
     expect(d.rounds.map((r) => [r.repro_env!.name, r.repro_env!.missing])).toEqual([
       ['预发', null],
@@ -291,51 +298,49 @@ describe('DP13c1 建单带附件、选复现环境（06 §17.1 第 17 条）', (
     ]);
     expect(files().filter((f) => f.endsWith('.tmp'))).toEqual([]);
 
-    const req = { id, title: '手机排队的单', attachment_ids: [fileId] };
+    const req = { id, file_ids: [fileId], fields: { title: '手机排队的单' } };
     const made = await Promise.all([create(req), create(req)]);
     // 单子已经建好了，附件和工单又各来一次
     expect((await send()).body.id).toBe(fileId);
     made.push(await create(req));
     expect(made.map((x) => [x.status, x.body.id])).toEqual(made.map(() => [201, id]));
-    expect(new Set(made.map((x) => `${String(x.body.no)} ${String(x.body.flow_id)}`)).size).toBe(1);
+    expect(new Set(made.map((x) => x.id)).size).toBe(1);
     const n = await sudo.query<{ t: number; r: number; e: number }>(
       `select (select count(*)::int from tickets where title = $1) as t,
               (select count(*)::int from rounds where ticket_id = $2) as r,
               (select count(*)::int from evidences where id = $3) as e`,
-      [req.title, id, fileId],
+      [req.fields.title, made[0]!.id, fileId],
     );
     expect(n.rows[0]).toEqual({ t: 1, r: 1, e: 1 });
 
     // 别人拿同一个编号来，得不到这张单
     const mate = await invite('dp13c-mate2', 'member', [A.projectId]);
-    const theirs = await create({ id, body: 'x' }, mate.auth);
+    const theirs = await create({ id, text: 'x' }, mate.auth);
     expect(theirs.status).toBeGreaterThanOrEqual(400);
-    expect(JSON.stringify(theirs.body)).not.toContain(req.title);
+    expect(JSON.stringify(theirs.body)).not.toContain(req.fields.title);
   });
 
   it('没建成单的文件一天后清掉，工单上的留着', async () => {
     const kept = await upload('留.png', 'image/png', Buffer.concat([PNG, Buffer.from('kept')]));
-    expect((await create({ attachment_ids: [kept.body.id] })).status).toBe(201);
+    expect((await create({ file_ids: [kept.body.id] })).status).toBe(201);
     const fresh = await upload('新.png', 'image/png', Buffer.concat([PNG, Buffer.from('fresh')]));
     const oldFile = Buffer.concat([PNG, Buffer.from('old')]);
     const old = await upload('旧.png', 'image/png', oldFile, ownerAuth, randomUUID());
     await sudo.query(
-      `update evidences set created_at = now() - interval '25 hours' where id = any($1)`,
+      `update request_files set created_at = now() - interval '25 hours' where id = any($1)`,
       [[kept.body.id, old.body.id]],
     );
     const before = files().length;
     await purgeExpiredEvidence(db, evidenceDir, { traceDays: 7 });
     expect(files()).toHaveLength(before - 1);
     const state = await sudo.query<{ id: string }>(
-      `select id from evidences where storage_state = 'purged_by_ttl'`,
+      `select id from request_files where deleted_at is not null`,
     );
     expect(state.rows.map((r) => r.id)).toEqual([old.body.id]);
-    expect((await create({ attachment_ids: [old.body.id] })).body.code).toBe(
-      'attachment.not_found',
-    );
+    expect((await create({ file_ids: [old.body.id] })).body.code).toBe('attachment.not_found');
     // 清掉的编号不能再用，要换一个重传
     const gone = await upload('旧.png', 'image/png', oldFile, ownerAuth, old.body.id as string);
     expect(gone.body.code).toBe('attachment.not_found');
-    expect((await create({ attachment_ids: [fresh.body.id] })).status).toBe(201);
+    expect((await create({ file_ids: [fresh.body.id] })).status).toBe(201);
   });
 });

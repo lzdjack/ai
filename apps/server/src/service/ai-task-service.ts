@@ -21,6 +21,7 @@ import {
   aiSessionViews,
   aiSettings,
   aiTasks,
+  projects,
   repos,
   repoTargets,
   tickets,
@@ -69,37 +70,52 @@ export interface NewTask {
 
 type RepoRow = typeof repos.$inferSelect;
 
-/** 任务在哪几个仓库：点了名的按路径找；没点名的用工作项所在项目的仓库，子任务沿用父任务的 */
+/**
+ * 任务在哪几个仓库：点了名的按路径找；没点名的沿用父任务的，再没有就用工作项所在项目的。哪条路来的都要负责人看得到
+ * 仓库所在的一个项目（§16.20.1 第 38 条），看不到的和不存在的说同一句话。
+ */
 async function reposOf(
   tx: AnyTx,
+  userId: string,
   n: NewTask,
   parent: { repos: string[] } | null,
 ): Promise<RepoRow[]> {
-  const live = isNull(repos.deletedAt);
-  if (n.repoPaths.length) {
-    const rows = await tx
-      .select()
-      .from(repos)
-      .where(and(live, inArray(repos.path, n.repoPaths)));
-    const unknown = n.repoPaths.filter((p) => !rows.some((r) => r.path === p));
-    if (unknown.length) throw new ApiFailure(404, 'task.repo_not_found', { repo: unknown[0]! });
-    return rows;
-  }
-  if (parent?.repos.length)
-    return tx
-      .select()
-      .from(repos)
-      .where(and(live, inArray(repos.id, parent.repos)));
-  if (n.ticket?.projectId)
-    return tx
-      .selectDistinct({ r: repos })
-      .from(repoTargets)
-      .innerJoin(repos, eq(repos.id, repoTargets.repoId))
-      .where(
-        and(live, isNull(repoTargets.deletedAt), eq(repoTargets.projectId, n.ticket.projectId)),
-      )
-      .then((x) => x.map((y) => y.r));
-  return [];
+  const by = n.repoPaths.length
+    ? inArray(repos.path, n.repoPaths)
+    : parent?.repos.length
+      ? inArray(repos.id, parent.repos)
+      : n.ticket?.projectId
+        ? sql`exists (
+            select 1 from ${repoTargets} where ${repoTargets.repoId} = ${repos.id}
+               and ${repoTargets.projectId} = ${n.ticket.projectId}::uuid
+               and ${repoTargets.deletedAt} is null)`
+        : null;
+  if (!by) return [];
+  const rows = await tx
+    .select()
+    .from(repos)
+    .where(and(isNull(repos.deletedAt), by));
+  const visible = await tx
+    .select({ id: repoTargets.repoId })
+    .from(repoTargets)
+    .innerJoin(projects, eq(projects.id, repoTargets.projectId))
+    .where(
+      and(
+        inArray(
+          repoTargets.repoId,
+          rows.map((r) => r.id),
+        ),
+        isNull(repoTargets.deletedAt),
+        isNull(projects.deletedAt),
+        sql`${repoTargets.projectId} = any(app_visible_to(${userId}::uuid))`,
+      ),
+    );
+  const seen = rows.filter((r) => visible.some((v) => v.id === r.id));
+  const unknown =
+    n.repoPaths.find((p) => !seen.some((r) => r.path === p)) ??
+    (n.repoPaths.length ? undefined : rows.find((r) => !seen.includes(r))?.path);
+  if (unknown) throw new ApiFailure(404, 'task.repo_not_found', { repo: unknown });
+  return seen;
 }
 
 /**
@@ -121,7 +137,7 @@ export async function createTask(
     ? await tx.select().from(aiTasks).where(eq(aiTasks.id, n.parentTaskId))
     : [];
   if (n.parentTaskId && !parent) throw new NotFoundError();
-  const rs = await reposOf(tx, n, parent ?? null);
+  const rs = await reposOf(tx, who.userId, n, parent ?? null);
   // 子任务的任务单也写上来源工作项
   const [t = null] = n.ticket
     ? [n.ticket]

@@ -9,6 +9,7 @@ import type {
   IdentityIssueRow,
   IntakeItem,
   RecentIntake,
+  RequestView,
   TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
 import http from 'node:http';
@@ -461,7 +462,7 @@ describe('intake (06 §4)', () => {
     expect(leaks.rows).toEqual([]);
   });
 
-  it('sends what no single project takes to the unmatched list, and assigns it later', async () => {
+  it('keeps what no single project takes as a request, and makes its ticket once a person says where', async () => {
     await call('PUT', `${ws()}/connectors/${src}/triggers`, {
       project_id: project2,
       condition: { tag: 'b' },
@@ -473,44 +474,93 @@ describe('intake (06 §4)', () => {
     await collect();
     expect(await ticketsOf(both.external_id)).toHaveLength(0);
     expect(await ticketsOf(gone.external_id)).toHaveLength(0);
-    const list = (await call('GET', `${ws()}/intake/unmatched`)).body.items as {
-      id: string;
-      key: string;
-      status: string;
-      candidate_project_ids: string[];
-    }[];
-    const multi = list.find((x) => x.key === both.key)!;
-    expect(multi.status).toBe('multi_matched');
+    const waiting = async () =>
+      (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[];
+    const list = await waiting();
+    const multi = list.find((x) => x.source?.key === both.key)!;
+    expect(multi).toMatchObject({ origin: 'collect', reason: 'not_found', ticket: null });
     expect(multi.candidate_project_ids.sort()).toEqual([A.projectId, project2].sort());
-    expect(list.find((x) => x.key === gone.key)?.status).toBe('skipped_transient');
+    const left = list.find((x) => x.source?.key === gone.key)!;
+    expect(left.reason).toBe('skipped_transient');
 
     // collected again: still one row each
     await collect();
-    expect(((await call('GET', `${ws()}/intake/unmatched`)).body.items as unknown[]).length).toBe(
-      list.length,
-    );
+    expect((await waiting()).map((x) => x.id).sort()).toEqual(list.map((x) => x.id).sort());
 
-    // 去指定项目: project 2 has no repository yet, so round 1 waits for it
-    const assigned = await call('POST', `${ws()}/intake/unmatched/${multi.id}/resolve`, {
-      action: 'assign',
-      project_id: project2,
-    });
-    expect(assigned.body).toMatchObject({ status: 'resolved' });
+    const answer = (r: RequestView, place: string) =>
+      call('POST', `${ws()}/requests/${r.id}/answer`, { place, rev: r.rev });
+    expect((await answer(multi, crypto.randomUUID())).body.code).toBe('request.place_unavailable');
+    // project 2 has no repository yet, so round 1 waits for it
+    const answered = await answer(multi, project2);
     const [tb] = await ticketsOf(both.external_id);
+    expect(answered.body).toMatchObject({
+      status: 'ticketed',
+      place: { project_id: project2, by: 'person' },
+      ticket: { id: tb!.id },
+    });
     expect(tb).toMatchObject({ project_id: project2, status: 'pending' });
     expect(
       (await su.query(`select status, queue_reason from rounds where ticket_id = $1`, [tb!.id]))
         .rows[0],
     ).toEqual({ status: 'queued', queue_reason: 'waiting_onboard' });
-    // and the report collected again is nothing new
+    expect((await answer(multi, A.projectId)).body.code).toBe('request.already_ticketed');
+
+    // 不修了; and collected again neither is anything new
+    expect((await call('DELETE', `${ws()}/requests/${left.id}?rev=${left.rev}`)).status).toBe(200);
     await collect();
     expect(await ticketsOf(both.external_id)).toHaveLength(1);
+    expect(await waiting()).toEqual([]);
+  });
 
-    const archived = list.find((x) => x.key === gone.key)!;
+  it('a rule that names no project: its reports wait while there are several, one that names a project goes first', async () => {
+    const saved = await call('PUT', `${ws()}/connectors/${src}/triggers`, {
+      project_id: null,
+      condition: { tag: 'any' },
+      retry_count: 0,
+    });
+    expect(saved.body).toMatchObject({ project_id: null });
+    const lost = report({ tags: ['any'] });
+    const known = report({ tags: ['any', 'a'] });
+    platform.reports.push(lost, known);
+    await collect();
+    expect((await ticketsOf(known.external_id))[0]).toMatchObject({ project_id: A.projectId });
+    // one project has a repository, so it is the only place there is
+    const [t1] = await ticketsOf(lost.external_id);
+    expect(t1).toMatchObject({ project_id: A.projectId });
     expect(
-      (await call('POST', `${ws()}/intake/unmatched/${archived.id}/resolve`, { action: 'archive' }))
-        .body,
-    ).toMatchObject({ status: 'archived' });
+      (await su.query(`select place from ticket_requests where ticket_id = $1`, [t1!.id])).rows,
+    ).toEqual([{ place: { project_id: A.projectId, by: 'only' } }]);
+
+    // a second place: nobody knows which one any more
+    await su.query(
+      `insert into repo_targets (workspace_id, project_id, repo_id, probe_state, auto_detected_meta)
+       select workspace_id, $1, repo_id, probe_state, auto_detected_meta from repo_targets where project_id = $2 limit 1`,
+      [project2, A.projectId],
+    );
+    const unsure = report({ tags: ['any'] });
+    platform.reports.push(unsure);
+    await collect();
+    await collect();
+    expect(await ticketsOf(unsure.external_id)).toEqual([]);
+    const rows = (
+      (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[]
+    ).filter((x) => x.source?.key === unsure.key);
+    expect(rows).toMatchObject([{ reason: 'not_found', candidate_project_ids: [] }]);
+
+    // nobody was named to fix it: once a person says where, the project picks someone and starts at once
+    await su.query(`update projects set no_owner_policy = 'auto' where id = $1`, [A.projectId]);
+    const said = await call('POST', `${ws()}/requests/${rows[0]!.id}/answer`, {
+      place: A.projectId,
+      rev: rows[0]!.rev,
+    });
+    expect(said.body).toMatchObject({ status: 'ticketed' });
+    const [t2] = await ticketsOf(unsure.external_id);
+    expect(t2).toMatchObject({ project_id: A.projectId, status: 'fixing' });
+    expect(
+      (await su.query(`select source from ticket_assignees where ticket_id = $1`, [t2!.id])).rows,
+    ).toEqual([{ source: 'likely' }]);
+    await su.query(`update projects set no_owner_policy = 'wait' where id = $1`, [A.projectId]);
+    await su.query(`delete from repo_targets where project_id = $1`, [project2]);
   });
 
   it('stops retrying a dead credential, retries a flaky platform, and catches up afterwards', async () => {

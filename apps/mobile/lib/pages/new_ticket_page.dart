@@ -2,8 +2,6 @@
 // `移动端-手动建单-环境与附件`).
 // Opened from the top-right 「+」 button on the ticket list. Returns the newly created ticket ID on success. Without
 // network (定稿图 `移动端-离线-新建工单`) the ticket waits on the phone with its files (core/outbox.dart).
-import 'dart:convert';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -55,8 +53,8 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   var _loadingFixers = false;
   String? _assigneeId;
 
-  var _kind = CreateTicketRequestKind.bug;
-  var _priority = CreateTicketRequestPriority.p1;
+  var _kind = RequestFieldsKind.bug;
+  var _priority = RequestFieldsPriority.p1;
   var _submitting = false;
   String? _error;
 
@@ -172,45 +170,38 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       _submitting = true;
       _error = null;
     });
-    final project = _projectId!;
     final env = _env;
-    final request = CreateTicketRequest(
+    final title = _title.text.trim();
+    final request = requestBody(
       id: _id,
-      title: _title.text.trim(),
-      body: _steps.text.trim(),
-      priority: _priority,
-      kind: _kind,
-      assigneeUserId: _assigneeId,
-      reproEnvCode: env?.envCode,
-      reproWithoutEnv: env == null && _projectEnvs.isNotEmpty ? true : null,
+      text: _steps.text.trim(),
+      fields: RequestFields(
+        projectId: _projectId,
+        title: title,
+        priority: _priority,
+        kind: _kind,
+        assigneeUserId: _assigneeId,
+        reproEnvCode: env?.envCode,
+      ),
+      withoutEnv: env == null && _projectEnvs.isNotEmpty,
     );
     try {
-      if (!ref.read(onlineProvider)) return await _keep(project, request);
-      final files = await ref.read(newFilesProvider.notifier).sendAll(project);
+      if (!ref.read(onlineProvider)) return await _keep(title, request);
+      final files = await ref.read(newFilesProvider.notifier).sendAll();
       if (!mounted) return;
       if (files == null) {
         // the network went as they were sent: the ticket waits with them; one the server turned down is shown
         final failed = ref.read(newFilesProvider).items.map((x) => x.failed).nonNulls;
-        if (failed.every((x) => x.offline)) await _keep(project, request);
+        if (failed.every((x) => x.offline)) await _keep(title, request);
         return;
       }
-      final res = await ref
-          .read(apiProvider)
-          .projects
-          .postWorkspacesProjectsByIdTickets(
-            ws: ws,
-            id: project,
-            body: CreateTicketRequest.fromJson({
-              ...jsonDecode(jsonEncode(request)) as Map<String, Object?>,
-              if (files.isNotEmpty) 'attachment_ids': files,
-            }),
-          );
+      final res = await ref.read(newTicketFormProvider).send(ws, request, files);
       ref.invalidate(ticketsProvider);
-      if (mounted) Navigator.of(context).pop(res.id);
+      if (mounted) Navigator.of(context).pop(res.ticket?.id);
     } on Object catch (e) {
       if (!mounted) return;
       final f = ApiFailure.from(e);
-      if (f.offline) return await _keep(project, request);
+      if (f.offline) return await _keep(title, request);
       setState(() => _error = L.of(context).ticketActionFailed(f.message));
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -218,9 +209,9 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   }
 
   /// Without network: it waits on the phone, files and all, and the list shows it (core/outbox.dart).
-  Future<void> _keep(String project, CreateTicketRequest request) async {
-    final files = ref.read(newFilesProvider.notifier).toKeep(project);
-    final refused = await ref.read(outboxProvider.notifier).putTicket(project, request, files);
+  Future<void> _keep(String title, Map<String, Object?> request) async {
+    final files = ref.read(newFilesProvider.notifier).toKeep();
+    final refused = await ref.read(outboxProvider.notifier).putTicket(title, request, files);
     if (!mounted) return;
     if (refused == null) return Navigator.of(context).pop();
     setState(() => _error = keepRefusal(L.of(context), refused));
@@ -323,13 +314,13 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                   children: [
                     _ChoicePill(
                       label: l.ticketCreateKindBugShort,
-                      selected: _kind == CreateTicketRequestKind.bug,
-                      onTap: () => setState(() => _kind = CreateTicketRequestKind.bug),
+                      selected: _kind == RequestFieldsKind.bug,
+                      onTap: () => setState(() => _kind = RequestFieldsKind.bug),
                     ),
                     _ChoicePill(
                       label: l.ticketCreateKindRequirementShort,
-                      selected: _kind == CreateTicketRequestKind.requirement,
-                      onTap: () => setState(() => _kind = CreateTicketRequestKind.requirement),
+                      selected: _kind == RequestFieldsKind.requirement,
+                      onTap: () => setState(() => _kind = RequestFieldsKind.requirement),
                     ),
                   ],
                 ),
@@ -340,9 +331,9 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                   runSpacing: 8,
                   children: [
                     for (final (p, label) in [
-                      (CreateTicketRequestPriority.p1, l.wbNewPriorityP1),
-                      (CreateTicketRequestPriority.p2, l.wbNewPriorityP2),
-                      (CreateTicketRequestPriority.p3, l.wbNewPriorityP3),
+                      (RequestFieldsPriority.p1, l.wbNewPriorityP1),
+                      (RequestFieldsPriority.p2, l.wbNewPriorityP2),
+                      (RequestFieldsPriority.p3, l.wbNewPriorityP3),
                     ])
                       _ChoicePill(label: label, selected: _priority == p, onTap: () => setState(() => _priority = p)),
                   ],
@@ -424,7 +415,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                 ),
                 const SizedBox(height: 16),
                 _FieldLabel(l.wbNewFiles, note: l.mNewFilesNote(attachmentsPerMessage, files.items.length)),
-                NewFilesField(projectId: _projectId, seen: _seeing.contains(_projectId), busy: _submitting),
+                NewFilesField(seen: _seeing.contains(_projectId), busy: _submitting),
                 const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),

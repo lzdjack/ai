@@ -39,7 +39,7 @@ import {
   withWorkspaceTx,
   type FrozenCase,
 } from '@cloudcraft/server';
-import { git, withSim } from '../fixtures/lib.ts';
+import { git, saidOf, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
 import { simGitlab } from '../runner/demo-project.ts';
 import { startDrillAi, type DrillSubject } from '../runner/drill-model.ts';
@@ -393,7 +393,8 @@ await withSim(c, async (simBase) => {
       }
 
       // ---- 照原单建单，走到待我审核或需要协助 ----
-      const ticket = await call('POST', `${ws}/projects/${project}/tickets`, rp.ticket);
+      const ticket = (await call('POST', `${ws}/requests`, saidOf(rp.ticket, project)))
+        .ticket as Json;
       res.no = ticket.no as string;
       let detail: Json | null = null;
       try {

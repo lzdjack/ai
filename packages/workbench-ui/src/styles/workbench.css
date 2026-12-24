@@ -916,23 +916,6 @@
   color: var(--ink-blue);
   font-weight: 600;
 }
-.wb-pillbtn {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  font-family: inherit;
-  cursor: pointer;
-}
-.wb-pillbtn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.wb-pill-on {
-  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
-}
-.wb-pill-on.is-red {
-  border-color: color-mix(in srgb, var(--red) 45%, transparent);
-}
 .wb-dlg-ft {
   margin-top: 16px;
   padding-top: 12px;
@@ -1091,57 +1074,136 @@
   flex: none;
   color: var(--ink-red);
 }
-.wb-fixer-sel {
-  gap: 8px;
+/* 说一句就行 (PC-新建工单-说一句) */
+.wb-req {
+  width: 600px;
+  top: 46%;
+  padding: 22px 24px 18px;
 }
-.wb-fixer-hint {
-  padding: 6px 10px 4px;
-  border-top: 1px solid var(--hair);
-  margin-top: 4px;
+.wb-req-box {
+  margin-top: 14px;
+  padding: 13px 15px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--hair);
+  background: var(--well);
 }
-/* the environment and the files of a ticket (PC-手动新建工单-环境与附件) */
-.wb-env-off {
-  border-top: 1px solid var(--hair);
-  border-radius: 0 0 9px 9px;
-  margin-top: 4px;
+.wb-req-box:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.wb-req-box textarea {
+  display: block;
+  width: 100%;
+  min-height: 78px;
+  max-height: 40vh;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.wb-req-box textarea::placeholder {
+  color: var(--text-3);
+}
+.wb-req-files {
+  max-height: 176px;
+  margin-top: 10px;
+}
+.wb-req-files .wb-file + .wb-file {
+  margin-top: 8px;
+}
+.wb-req-tools {
+  margin-top: 10px;
+}
+.wb-req-shot {
+  position: relative;
+  width: 104px;
+  height: 68px;
+  flex: none;
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.wb-req-shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wb-req-shot .cc-progress {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  height: 3px;
+}
+.wb-req-shot .cc-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  background: var(--glass-2);
+  opacity: 0;
+}
+.wb-req-shot:hover .cc-close,
+.wb-req-shot .cc-close:focus-visible {
+  opacity: 1;
+}
+.wb-req-clip {
+  display: inline-flex;
+  flex: none;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.wb-req-clip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.wb-req-more {
+  margin-top: 14px;
+}
+.wb-req-k {
+  width: 74px;
+  flex: none;
+}
+.wb-req-more .is-auto .cc-sel-val {
+  font-weight: 400;
+}
+.wb-req-pane {
+  padding: 18px 26px;
+}
+.wb-req-got {
+  width: 280px;
+}
+.wb-req-ask {
+  max-width: 560px;
 }
 .wb-env-warn {
   color: var(--ink-orange);
   line-height: 1.55;
   padding-bottom: 6px;
 }
-.wb-files {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-/* on a short window the form scrolls between the title and the buttons; room for the focus rings */
-.wb-new-scroll {
-  margin: 12px -8px 0;
-}
-.wb-new-view {
-  max-height: calc(100vh - 190px);
-  padding: 4px 8px;
-}
+/* the files of a ticket */
 .wb-file {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
+  gap: 8px;
   flex: none;
-  padding: 0 10px 0 8px;
+  padding: 7px 10px;
   border-radius: 11px;
   background: var(--fill);
 }
 .wb-file-ic {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
   flex: none;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--blue) 14%, transparent);
   color: var(--ink-blue);
 }
 .wb-file-sub {
@@ -1151,7 +1213,6 @@
   background: color-mix(in srgb, var(--red) 9%, transparent);
 }
 .wb-file.is-bad .wb-file-ic {
-  background: color-mix(in srgb, var(--red) 14%, transparent);
   color: var(--ink-red);
 }
 .wb-file.is-bad .wb-file-sub,

@@ -12,7 +12,7 @@ import type { TicketDetail } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { BUGS_DIR, drillTexts, loadBugs, withSim } from '../fixtures/lib.ts';
+import { BUGS_DIR, drillTexts, bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
@@ -153,13 +153,14 @@ await withSim(c, async (simBase) => {
       change = { ...change, patches: { 'demo-web': patch } };
     };
     h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('ratchet:try') });
-    const create = () =>
-      call<{ id: string; no: string }>('POST', `${ws}/projects/${project}/tickets`, {
-        title: bug.title,
-        body: bug.report.trim(),
-        repro_steps: bug.repro,
-        priority: 'P1',
-      });
+    const create = async () =>
+      (
+        await call<{ ticket: { id: string; no: string } }>(
+          'POST',
+          `${ws}/requests`,
+          bugSaid(bug, project),
+        )
+      ).ticket;
     const read = (id: string) => call<TicketDetail>('GET', `${ws}/tickets/${id}`);
     const until = (id: string, what: string, ok: (d: TicketDetail) => boolean) =>
       waitFor(

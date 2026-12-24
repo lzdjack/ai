@@ -31,7 +31,7 @@ import { loadConfig } from '@cloudcraft/config';
 import { remove } from '@cloudcraft/kernel-git/files';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
+import { ROOT, bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from '../runner/demo-project.ts';
 import { DRILL_NAMESPACE } from '../runner/drill-db.ts';
@@ -359,12 +359,7 @@ await withSim(c, async (simBase) => {
     }
 
     // ---------- 4. a ticket fixed by this computer ----------
-    const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: bug.title,
-      body: bug.report.trim(),
-      repro_steps: bug.repro,
-      priority: 'P1',
-    });
+    const ticket = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
     const t1 = Date.now();
     // 06 §13.2: the fixing starts on this computer within 20 seconds. The round and its steps open
     // as soon as the ticket is made; what tells is this computer's Bot executor taking a step.
@@ -391,12 +386,9 @@ await withSim(c, async (simBase) => {
     // ---------- 5. closing the client mid-step stops them; opening it starts them again ----------
     // a second ticket, so the client closes while the Bot executor is in a step: the executors do not
     // wait for it, and after reopening the step is taken again and the ticket still gets fixed
-    const second = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: `${bug.title}（关客户端重来）`,
-      body: bug.report.trim(),
-      repro_steps: bug.repro,
-      priority: 'P1',
-    });
+    const second = (
+      await call('POST', `${ws}/requests`, bugSaid(bug, project, `${bug.title}（关客户端重来）`))
+    ).ticket as Json;
     await waitFor(
       '本机 Bot 执行器领到第二张单的步骤',
       async () => (await runners()).some((r) => r.roles.includes('bot') && r.running_steps > 0),

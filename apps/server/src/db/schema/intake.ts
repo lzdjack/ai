@@ -1,7 +1,9 @@
-// Intake: triggers, collection runs, unmatched reports and finding people (docs/06 §2.9, §4).
+// Intake: triggers, collection runs, requests without a place yet (§16.20) and finding people
+// (docs/06 §2.9, §4).
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   foreignKey,
   index,
   integer,
@@ -13,25 +15,31 @@ import {
 } from 'drizzle-orm/pg-core';
 import {
   IDENTITY_ISSUE_STATUSES,
+  REQUEST_ORIGINS,
+  REQUEST_REASONS,
+  REQUEST_STATUSES,
   TRIGGER_DEFAULTS,
-  UNMATCHED_STATUSES,
   type FieldCondition,
+  type RequestFields,
+  type RequestPlace,
 } from '@cloudcraft/core-protocol';
 import { connectors, secretItems } from './sources.ts';
-import { enumCheck, projectTable, users, workspaceTable, deletion } from './tenant.ts';
+import { deletion, enumCheck, projects, projectTable, users, workspaceTable } from './tenant.ts';
 import { tickets } from './tickets.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
 /**
- * One project's trigger on one ticket-source connector (06 §4.1). `condition` is the plugin's
+ * A trigger on one ticket-source connector (06 §4.1): one per project, and at most one that names no
+ * project, whose reports the AI finds the code of (§16.20.1 第 46 条). `condition` is the plugin's
  * triggerSchema; the mappings turn raw values into the core's (06 §4.3). Reports that entered the
  * target state before collect_since are never collected (no flood of old tickets).
  */
-export const triggers = projectTable(
+export const triggers = workspaceTable(
   'triggers',
   {
     ...deletion(),
+    projectId: uuid(),
     connectorId: uuid().notNull(),
     mode: text().notNull().default('poll'),
     webhookSecretId: uuid(),
@@ -47,6 +55,11 @@ export const triggers = projectTable(
   },
   (t) => [
     foreignKey({
+      name: 'triggers_project_fk',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
       name: 'triggers_connector_fk',
       columns: [t.workspaceId, t.connectorId],
       foreignColumns: [connectors.workspaceId, connectors.id],
@@ -57,11 +70,12 @@ export const triggers = projectTable(
       foreignColumns: [secretItems.workspaceId, secretItems.id],
     }),
     uniqueIndex('triggers_project_connector_key')
-      .on(t.projectId, t.connectorId)
+      .on(t.connectorId, sql`coalesce(project_id, workspace_id)`)
       .where(sql`deleted_at is null`),
     index('triggers_connector_idx').on(t.connectorId),
     enumCheck('triggers_mode_check', 'mode', ['poll', 'webhook']),
   ],
+  { mixedProject: true },
 );
 
 /**
@@ -94,39 +108,101 @@ export const collectRuns = workspaceTable(
 );
 
 /**
- * A report no single project took (06 §4.1, §4.5): zero or several projects matched, or it entered
- * and left the target state while collection was down. Kept as the plugin normalised it, until
- * someone assigns a project (the ticket is created then) or archives it.
+ * A problem before anyone knows whose code it is (06 §16.20.1 第 30 条): written by a person, said to the AI
+ * colleague, or collected (`item`: the report as the plugin normalised it; the same hand-over is one
+ * row). The ticket is made once the place is known; the row stays as where it came from. Who may read
+ * one is decided in request-service.ts, not by RLS: its author, whoever was asked, who manages projects.
  */
-export const collectUnmatchedItems = workspaceTable(
-  'collect_unmatched_items',
+export const ticketRequests = workspaceTable(
+  'ticket_requests',
   {
-    connectorId: uuid().notNull(),
-    externalId: text().notNull(),
-    deliveryKey: text().notNull(),
+    ...deletion(),
+    origin: text().notNull(),
+    connectorId: uuid(),
+    externalId: text(),
+    deliveryKey: text(),
+    item: jsonb(),
+    text: text().notNull().default(''),
+    createdBy: uuid().references(() => users.id),
+    fields: jsonb().$type<RequestFields>().notNull().default({}),
     status: text().notNull(),
-    candidateProjectIds: uuid()
-      .array()
-      .notNull()
-      .default(sql`'{}'::uuid[]`),
-    item: jsonb().notNull(),
+    reason: text(),
+    place: jsonb().$type<RequestPlace>(),
+    /** what was asked and the places offered (SE3b) */
+    question: jsonb(),
+    askedUserId: uuid().references(() => users.id),
+    /** whose permissions the search runs with (第 38 条); null: collected, the whole workspace */
+    scopeUserId: uuid().references(() => users.id),
+    /** files, lines and quotes found, handed to the AI that fixes it (SE3b) */
+    leads: jsonb(),
+    /** 「不是这里」: the ticket this one replaces (第 37 条) */
+    movedFromTicketId: uuid(),
+    askedCount: integer().notNull().default(0),
     ticketId: uuid(),
-    resolvedBy: uuid().references(() => users.id),
+    decidedBy: uuid().references(() => users.id),
   },
   (t) => [
     foreignKey({
-      name: 'collect_unmatched_items_connector_fk',
+      name: 'ticket_requests_connector_fk',
       columns: [t.workspaceId, t.connectorId],
       foreignColumns: [connectors.workspaceId, connectors.id],
     }),
-    uniqueIndex('collect_unmatched_items_key').on(
+    foreignKey({
+      name: 'ticket_requests_ticket_fk',
+      columns: [t.workspaceId, t.ticketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    foreignKey({
+      name: 'ticket_requests_moved_from_fk',
+      columns: [t.workspaceId, t.movedFromTicketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    uniqueIndex('ticket_requests_delivery_key').on(
       t.workspaceId,
       t.connectorId,
       t.externalId,
       t.deliveryKey,
     ),
-    enumCheck('collect_unmatched_items_status_check', 'status', UNMATCHED_STATUSES),
+    index('ticket_requests_status_idx').on(t.workspaceId, t.status, t.createdAt),
+    enumCheck('ticket_requests_origin_check', 'origin', REQUEST_ORIGINS),
+    enumCheck('ticket_requests_status_check', 'status', REQUEST_STATUSES),
+    enumCheck('ticket_requests_reason_check', 'reason', REQUEST_REASONS),
+    check(
+      'ticket_requests_collected_check',
+      sql`(origin = 'collect') = (connector_id is not null and external_id is not null and delivery_key is not null and item is not null)`,
+    ),
+    check('ticket_requests_ticketed_check', sql`(status = 'ticketed') = (ticket_id is not null)`),
+    check('ticket_requests_waiting_check', sql`status <> 'waiting' or reason is not null`),
   ],
+);
+
+/**
+ * A screenshot or recording given with a request (第 31 条). Making the ticket writes the evidence row
+ * under the same id; both name the same file. One no request took is purged a day later.
+ */
+export const requestFiles = workspaceTable(
+  'request_files',
+  {
+    requestId: uuid(),
+    uploadedBy: uuid()
+      .notNull()
+      .references(() => users.id),
+    name: text().notNull(),
+    sha256: text().notNull(),
+    contentType: text().notNull(),
+    sizeBytes: integer().notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'request_files_request_fk',
+      columns: [t.workspaceId, t.requestId],
+      foreignColumns: [ticketRequests.workspaceId, ticketRequests.id],
+    }),
+    index('request_files_request_idx').on(t.requestId),
+    index('request_files_sha_idx').on(t.workspaceId, t.sha256),
+  ],
+  // definer: the purge of unused uploads and the check that a file is still used, across workspaces
+  { definerAccess: true },
 );
 
 /**

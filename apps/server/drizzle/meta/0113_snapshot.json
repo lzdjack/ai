@@ -1,5 +1,5 @@
 {
-  "id": "ab6630d9-9078-4699-88d8-61922bc28d16",
+  "id": "bcbcae1f-17ca-45b7-8593-b2fede2b864b",
   "prevId": "6e2b2ecb-b781-4ef4-a2ec-37a7c72b6c62",
   "version": "7",
   "dialect": "postgresql",
@@ -168,7 +168,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'auto'"
+          "default": "'wait'"
         },
         "fallback_owner_user_id": {
           "name": "fallback_owner_user_id",
@@ -281,7 +281,7 @@
         },
         "projects_no_owner_policy_check": {
           "name": "projects_no_owner_policy_check",
-          "value": "no_owner_policy in ('auto', 'wait', 'fallback')"
+          "value": "no_owner_policy in ('wait', 'fallback')"
         },
         "projects_fallback_owner_check": {
           "name": "projects_fallback_owner_check",
@@ -9239,7 +9239,7 @@
       "checkConstraints": {
         "ticket_assignees_source_check": {
           "name": "ticket_assignees_source_check",
-          "value": "source in ('auto', 'manual', 'temp_override', 'triage', 'likely')"
+          "value": "source in ('auto', 'manual', 'temp_override', 'triage')"
         }
       },
       "isRLSEnabled": false
@@ -11831,181 +11831,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.collect_unmatched_items": {
-      "name": "collect_unmatched_items",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connector_id": {
-          "name": "connector_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "external_id": {
-          "name": "external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "delivery_key": {
-          "name": "delivery_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "candidate_project_ids": {
-          "name": "candidate_project_ids",
-          "type": "uuid[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::uuid[]"
-        },
-        "item": {
-          "name": "item",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ticket_id": {
-          "name": "ticket_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolved_by": {
-          "name": "resolved_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rev": {
-          "name": "rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "collect_unmatched_items_key": {
-          "name": "collect_unmatched_items_key",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "connector_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "delivery_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "collect_unmatched_items_workspace_id_workspaces_id_fk": {
-          "name": "collect_unmatched_items_workspace_id_workspaces_id_fk",
-          "tableFrom": "collect_unmatched_items",
-          "tableTo": "workspaces",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "collect_unmatched_items_resolved_by_users_id_fk": {
-          "name": "collect_unmatched_items_resolved_by_users_id_fk",
-          "tableFrom": "collect_unmatched_items",
-          "tableTo": "users",
-          "columnsFrom": ["resolved_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "collect_unmatched_items_connector_fk": {
-          "name": "collect_unmatched_items_connector_fk",
-          "tableFrom": "collect_unmatched_items",
-          "tableTo": "connectors",
-          "columnsFrom": ["workspace_id", "connector_id"],
-          "columnsTo": ["workspace_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "collect_unmatched_items_ws_id_key": {
-          "name": "collect_unmatched_items_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": ["workspace_id", "id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "collect_unmatched_items_status_check": {
-          "name": "collect_unmatched_items_status_check",
-          "value": "status in ('unassigned', 'multi_matched', 'field_unmatched', 'skipped_transient', 'resolved', 'archived')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.identities": {
       "name": "identities",
       "schema": "",
@@ -12353,8 +12178,8 @@
       },
       "isRLSEnabled": false
     },
-    "public.triggers": {
-      "name": "triggers",
+    "public.request_files": {
+      "name": "request_files",
       "schema": "",
       "columns": {
         "id": {
@@ -12370,8 +12195,162 @@
           "primaryKey": false,
           "notNull": true
         },
-        "project_id": {
-          "name": "project_id",
+        "request_id": {
+          "name": "request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "uploaded_by": {
+          "name": "uploaded_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "request_files_request_idx": {
+          "name": "request_files_request_idx",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "request_files_sha_idx": {
+          "name": "request_files_sha_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "request_files_workspace_id_workspaces_id_fk": {
+          "name": "request_files_workspace_id_workspaces_id_fk",
+          "tableFrom": "request_files",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "request_files_uploaded_by_users_id_fk": {
+          "name": "request_files_uploaded_by_users_id_fk",
+          "tableFrom": "request_files",
+          "tableTo": "users",
+          "columnsFrom": ["uploaded_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "request_files_request_fk": {
+          "name": "request_files_request_fk",
+          "tableFrom": "request_files",
+          "tableTo": "ticket_requests",
+          "columnsFrom": ["workspace_id", "request_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "request_files_ws_id_key": {
+          "name": "request_files_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ticket_requests": {
+      "name": "ticket_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -12390,6 +12369,374 @@
         },
         "delete_batch_id": {
           "name": "delete_batch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "connector_id": {
+          "name": "connector_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "external_id": {
+          "name": "external_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delivery_key": {
+          "name": "delivery_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "item": {
+          "name": "item",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fields": {
+          "name": "fields",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "place": {
+          "name": "place",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "question": {
+          "name": "question",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_user_id": {
+          "name": "asked_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope_user_id": {
+          "name": "scope_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "leads": {
+          "name": "leads",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "moved_from_ticket_id": {
+          "name": "moved_from_ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_count": {
+          "name": "asked_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "ticket_requests_delivery_key": {
+          "name": "ticket_requests_delivery_key",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "connector_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "external_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "delivery_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ticket_requests_status_idx": {
+          "name": "ticket_requests_status_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ticket_requests_workspace_id_workspaces_id_fk": {
+          "name": "ticket_requests_workspace_id_workspaces_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_deleted_by_users_id_fk": {
+          "name": "ticket_requests_deleted_by_users_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "users",
+          "columnsFrom": ["deleted_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_created_by_users_id_fk": {
+          "name": "ticket_requests_created_by_users_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "users",
+          "columnsFrom": ["created_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_asked_user_id_users_id_fk": {
+          "name": "ticket_requests_asked_user_id_users_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "users",
+          "columnsFrom": ["asked_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_scope_user_id_users_id_fk": {
+          "name": "ticket_requests_scope_user_id_users_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "users",
+          "columnsFrom": ["scope_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_decided_by_users_id_fk": {
+          "name": "ticket_requests_decided_by_users_id_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "users",
+          "columnsFrom": ["decided_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_connector_fk": {
+          "name": "ticket_requests_connector_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "connectors",
+          "columnsFrom": ["workspace_id", "connector_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_ticket_fk": {
+          "name": "ticket_requests_ticket_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ticket_requests_moved_from_fk": {
+          "name": "ticket_requests_moved_from_fk",
+          "tableFrom": "ticket_requests",
+          "tableTo": "tickets",
+          "columnsFrom": ["workspace_id", "moved_from_ticket_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "ticket_requests_ws_id_key": {
+          "name": "ticket_requests_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ticket_requests_origin_check": {
+          "name": "ticket_requests_origin_check",
+          "value": "origin in ('manual', 'chat', 'collect')"
+        },
+        "ticket_requests_status_check": {
+          "name": "ticket_requests_status_check",
+          "value": "status in ('finding', 'asking', 'waiting', 'ticketed', 'archived')"
+        },
+        "ticket_requests_reason_check": {
+          "name": "ticket_requests_reason_check",
+          "value": "reason in ('not_found', 'handed_over', 'not_connected', 'no_model', 'quota', 'failed', 'field_unmatched', 'skipped_transient')"
+        },
+        "ticket_requests_collected_check": {
+          "name": "ticket_requests_collected_check",
+          "value": "(origin = 'collect') = (connector_id is not null and external_id is not null and delivery_key is not null and item is not null)"
+        },
+        "ticket_requests_ticketed_check": {
+          "name": "ticket_requests_ticketed_check",
+          "value": "(status = 'ticketed') = (ticket_id is not null)"
+        },
+        "ticket_requests_waiting_check": {
+          "name": "ticket_requests_waiting_check",
+          "value": "status <> 'waiting' or reason is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.triggers": {
+      "name": "triggers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delete_reason": {
+          "name": "delete_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delete_batch_id": {
+          "name": "delete_batch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -12502,15 +12849,15 @@
           "name": "triggers_project_connector_key",
           "columns": [
             {
-              "expression": "project_id",
+              "expression": "connector_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "connector_id",
-              "isExpression": false,
+              "expression": "coalesce(project_id, workspace_id)",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
@@ -15150,7 +15497,7 @@
       "checkConstraints": {
         "ai_blocked_actions_kind_check": {
           "name": "ai_blocked_actions_kind_check",
-          "value": "kind in ('capability', 'rule', 'auto_review', 'hard', 'later')"
+          "value": "kind in ('capability', 'rule', 'auto_review', 'hard')"
         },
         "ai_blocked_actions_tier_check": {
           "name": "ai_blocked_actions_tier_check",

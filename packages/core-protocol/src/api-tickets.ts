@@ -54,42 +54,6 @@ export const DELIVERY_WAIT_REASONS = [
 ] as const;
 export type DeliveryWaitReason = (typeof DELIVERY_WAIT_REASONS)[number];
 
-export const CreateTicketRequest = Type.Object({
-  /** made by the caller, who may send the same request again when no answer came: the ticket is made once and
-   * the second answer is the same ticket */
-  id: Type.Optional(Type.String({ format: 'uuid' })),
-  title: Type.String({ minLength: 1, maxLength: 120 }),
-  body: Type.String({ maxLength: 20000 }),
-  priority: Type.Optional(
-    Type.Union([Type.Literal('P0'), Type.Literal('P1'), Type.Literal('P2'), Type.Literal('P3')]),
-  ),
-  kind: Type.Optional(Type.Enum([...TICKET_KINDS])),
-  assignee_user_id: Type.Optional(Type.String({ format: 'uuid' })),
-  repro_steps: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 30 })),
-  /** the environment of the project the Bot reproduces it in; left out: the first test environment */
-  repro_env_code: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
-  /** no environment: the Bot opens no browser and reproduces it by tests only */
-  repro_without_env: Type.Optional(Type.Boolean()),
-  /** the caller's own uploads to this project (POST …/projects/:id/attachments); the ticket needs a body
-   * or one of these */
-  attachment_ids: Type.Optional(AttachmentIds),
-});
-export type CreateTicketRequest = Static<typeof CreateTicketRequest>;
-
-export const CreateTicketResponse = Type.Object({
-  id: Type.String(),
-  no: Type.String(),
-  title: Type.String(),
-  status: Type.Enum(TICKET_STATUSES),
-  close_reason: Nullable(Type.String()),
-  priority: Type.String(),
-  kind: Type.Enum(TICKET_KINDS),
-  labels: Type.Array(Type.String()),
-  current_round: Type.Integer(),
-  flow_id: Nullable(Type.String()),
-});
-export type CreateTicketResponse = Static<typeof CreateTicketResponse>;
-
 export const ProjectFixer = Type.Object({
   user_id: Type.String(),
   name: Type.String(),

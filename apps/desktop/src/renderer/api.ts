@@ -20,16 +20,13 @@ import type {
   ChangePasswordRequest,
   CollectStatus,
   ConnectorRow,
-  CreateTicketRequest,
   IdentityIssueRow,
   IdentityRow,
   RecentIntake,
   RemoteProject,
   ResolveIdentityIssueRequest,
-  ResolveUnmatchedRequest,
   TriggerPreview,
   TriggerRow,
-  UnmatchedItemRow,
   EnvAccountRow,
   HealthCheckResponse,
   RemoteBranch,
@@ -162,6 +159,9 @@ import type {
   ComputerView,
   RunAiProactiveResponse,
   UpdateAiProactiveConfigRequest,
+  CreateRequest,
+  RequestList,
+  RequestView,
   TicketAttachment,
 } from '@cloudcraft/core-protocol';
 import type {
@@ -586,17 +586,48 @@ export function onboardingCalls(ws: string): OnboardingCalls {
   };
 }
 
+/** 说一句就行 (06 §16.20.1): what was said or collected, before its ticket is made. */
+export function requestCalls(ws: string) {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    create: (body: CreateRequest) => call<RequestView>('POST', `${w}/requests`, body),
+    /** a screenshot or recording, kept until the report it goes with is sent */
+    upload: (id: string, file: File, onProgress: (share: number) => void) =>
+      sendFile<TicketAttachment>(
+        `${w}/request-files?file_id=${id}&name=${encodeURIComponent(file.name.slice(0, 200))}`,
+        file,
+        onProgress,
+      ),
+    /** every report that waits to be told where its code is */
+    waiting: async () => {
+      const all: RequestView[] = [];
+      for (let cursor: string | null = ''; cursor !== null;) {
+        const page: RequestList = await call<RequestList>(
+          'GET',
+          `${w}/requests?status=waiting&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
+        );
+        all.push(...page.items);
+        cursor = page.has_more ? page.next_cursor : null;
+      }
+      return all;
+    },
+    answer: (r: RequestView, projectId: string) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { place: projectId, rev: r.rev }),
+    drop: (r: RequestView) => call<unknown>('DELETE', `${w}/requests/${r.id}?rev=${r.rev}`),
+  };
+}
+
 /** 设置 → 来源采集 / 成员与身份 and a ticket's missing fixer (06 §4.4–§4.5). */
 export function intakeCalls(ws: string): IntakeCalls {
   const w = `/v1/workspaces/${ws}`;
+  const requests = requestCalls(ws);
   return {
     sources: () =>
       call<{ items: CollectStatus[] }>('GET', `${w}/intake/sources`).then((r) => r.items),
     recent: () => call<Page<RecentIntake>>('GET', `${w}/intake/recent`).then((r) => r.items),
-    unmatched: () =>
-      call<Page<UnmatchedItemRow>>('GET', `${w}/intake/unmatched`).then((r) => r.items),
-    resolveUnmatched: (id, body: ResolveUnmatchedRequest) =>
-      call<unknown>('POST', `${w}/intake/unmatched/${id}/resolve`, body),
+    waiting: requests.waiting,
+    answer: requests.answer,
+    drop: requests.drop,
     collect: (id) => call<unknown>('POST', `${w}/connectors/${id}/collect`),
     identities: () => call<Page<IdentityRow>>('GET', `${w}/identities`).then((r) => r.items),
     unbind: (id) => call<unknown>('DELETE', `${w}/identities/${id}`),
@@ -985,15 +1016,6 @@ export function ticketCalls(ws: string) {
       call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
     fixers: (projectId: string) =>
       call<ProjectFixerList>('GET', `${w}/projects/${projectId}/fixers`).then((r) => r.items),
-    /** a screenshot or recording for a ticket about to be made in the project */
-    upload: (projectId: string, file: File, onProgress: (share: number) => void) =>
-      sendFile<TicketAttachment>(
-        `${w}/projects/${projectId}/attachments?name=${encodeURIComponent(file.name.slice(0, 200))}`,
-        file,
-        onProgress,
-      ),
-    create: (projectId: string, body: CreateTicketRequest) =>
-      call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */
     round: (id: string, no: number) => call<RoundRecord>('GET', `${w}/tickets/${id}/rounds/${no}`),
     mark: (id: string, no: number, body: SetReviewMark) =>

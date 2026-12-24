@@ -6,16 +6,15 @@
 // made here once, so what is sent again after an answer that never came is taken once. What the server turns down
 // stays where it was, with the server's words, to be sent again or deleted.
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 
-import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'attachments.dart';
 import 'local_store.dart';
+import 'new_ticket.dart' show sendRequest;
 import 'push.dart' show newUuid;
 import 'session.dart';
 import 'tickets.dart';
@@ -77,19 +76,17 @@ class QueuedFile {
 
 /// A ticket to make: what the form says, and its files.
 class QueuedTicket {
-  const QueuedTicket({required this.project, required this.request, required this.files});
-  final String project;
+  const QueuedTicket({required this.request, required this.files});
 
   /// as it goes over the wire, without the files
   final Map<String, Object?> request;
   final List<QueuedFile> files;
 
-  QueuedTicket _with(List<QueuedFile> files) => QueuedTicket(project: project, request: request, files: files);
+  QueuedTicket _with(List<QueuedFile> files) => QueuedTicket(request: request, files: files);
 
-  Map<String, Object?> toJson() => {'project': project, 'request': request, 'files': files};
+  Map<String, Object?> toJson() => {'request': request, 'files': files};
 
   static QueuedTicket fromJson(Map<String, Object?> j) => QueuedTicket(
-    project: j['project']! as String,
     request: j['request']! as Map<String, Object?>,
     files: [for (final x in j['files']! as List) QueuedFile.fromJson(x as Map<String, Object?>)],
   );
@@ -107,7 +104,7 @@ class Queued {
     this.fileGone = false,
   });
 
-  /// the number it goes under: a question's client_msg_id, a new ticket's id
+  /// the number it goes under: a question's client_msg_id, the id a new ticket is handed over under
   final String id;
 
   /// the ticket a question is about; null: a new ticket, [draft]
@@ -258,10 +255,10 @@ class OutboxNotifier extends Notifier<List<Queued>> {
   Future<KeepRefusal?> put(String ticket, String text, {String? id}) =>
       _keep((_) async => Queued(id: id ?? newUuid(), ticket: ticket, text: text, at: DateTime.now()));
 
-  /// Keeps a new ticket with its files, copied into the app's own space, to make once there is network. The request
-  /// carries the id the ticket gets. Null when it is kept.
-  Future<KeepRefusal?> putTicket(String project, CreateTicketRequest request, List<NewFile> files) {
-    final id = request.id!;
+  /// Keeps a new ticket with its files, copied into the app's own space, to make once there is network. [request]
+  /// is what the form says ([requestBody]), [title] what the list shows. Null when it is kept.
+  Future<KeepRefusal?> putTicket(String title, Map<String, Object?> request, List<NewFile> files) {
+    final id = request['id']! as String;
     return _keep(
       (ws) async {
         if (files.isNotEmpty) {
@@ -283,15 +280,13 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         }
         return Queued(
           id: id,
-          text: request.title,
+          text: title,
           at: DateTime.now(),
           draft: QueuedTicket(
-            project: project,
-            // the generated toJson leaves enums as they are
-            request: jsonDecode(jsonEncode(request)) as Map<String, Object?>,
+            request: request,
             files: [
               for (final (i, x) in files.indexed)
-                QueuedFile(id: x.id!, file: '$i', name: x.name, type: x.type, size: x.size, uploaded: x.uploaded),
+                QueuedFile(id: x.id, file: '$i', name: x.name, type: x.type, size: x.size, uploaded: x.uploaded),
             ],
           ),
         );
@@ -474,10 +469,9 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         // told apart from the network failing, which reading it while sending would look like
         if (!from.existsSync() || from.lengthSync() != f.size) throw _FileGone();
         if (!_is(owner)) throw _Left();
-        await sendTicketFile(
+        await sendRequestFile(
           ref,
           ws: owner.ws,
-          project: draft.project,
           id: f.id,
           name: f.name,
           type: f.type,
@@ -487,17 +481,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         await files([for (final (j, y) in draft.files.indexed) j == i ? y._as(uploaded: true) : y]);
       }
       if (!_is(owner)) throw _Left();
-      await ref
-          .read(apiProvider)
-          .projects
-          .postWorkspacesProjectsByIdTickets(
-            ws: owner.ws,
-            id: draft.project,
-            body: CreateTicketRequest.fromJson({
-              ...draft.request,
-              if (draft.files.isNotEmpty) 'attachment_ids': [for (final f in draft.files) f.id],
-            }),
-          );
+      await sendRequest(ref, owner.ws, draft.request, [for (final f in draft.files) f.id]);
     }
 
     try {

@@ -45,6 +45,7 @@ import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { outsideWorld } from './ai/seed.ts';
+import { newTicket } from './new-ticket.ts';
 
 type Report = Omit<IntakeItem, 'matched'> & { tags: string[] };
 
@@ -637,11 +638,11 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       200,
     );
     const tVisible = (
-      await call('POST', `${wsA()}/projects/${A.projectId}/tickets`, A.userId, {
+      await newTicket(db, A, {
         title: 'Visible ticket',
         body: 'details',
       })
-    ).body.id as string;
+    ).id;
     const tHidden = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },

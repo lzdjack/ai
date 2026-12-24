@@ -22,6 +22,7 @@ import { insertRow } from '../src/db/write.ts';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { rpc, runnerKeys } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const TOKEN = 'glpat-super-secret-91d0';
 const FILES: Record<string, Record<string, string>> = {
@@ -814,11 +815,14 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       expect((await call('PATCH', `${ws()}/repos/${web}`, owner, same)).status).toBe(200);
       expect(await repoLogs()).toBe(once);
 
-      const tk = await call('POST', `${ws()}/projects/${project}/tickets`, owner, {
-        title: '列表页白屏',
-        body: '打开就白屏',
-      });
-      expect(tk.status).toBe(201);
+      await newTicket(
+        db,
+        { ...A, projectId: project },
+        {
+          title: '列表页白屏',
+          body: '打开就白屏',
+        },
+      );
       const mine = (await logs()).items.filter((x) =>
         ['tickets', 'rounds', 'reviews', 'release_tasks'].includes(x.entity_type),
       );

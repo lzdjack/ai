@@ -63,6 +63,7 @@ import type { TaskPlay } from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
 /** branch heads the platform reports: remote id + branch → sha */
@@ -474,18 +475,17 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
   });
 
   it('建单 → 执行器跑完三个节点 → 宿主机核对分支提交 → 待我审核，交付卡上的提交号就是代码平台上 fix/ 分支的头', async () => {
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '审批列表按提交时间排序反了',
       body: '最新的在最下面',
-      repro_steps: ['打开 /#/approvals'],
+      reproSteps: ['打开 /#/approvals'],
     });
-    expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ no: 'M-1', status: 'fixing', current_round: 1 });
+    expect(created).toMatchObject({ no: 'M-1', status: 'fixing', current_round: 1 });
     const head = sha();
     const base = sha();
     const branch = 'fix/main/M-1';
     const ACCEPT = 'demo-web/src/pages/approvals/newest-first.test.ts';
-    const seen = await playRound(created.body.flow_id as string, {
+    const seen = await playRound(created.flow_id as string, {
       fix: {
         // first a task that cannot see the change writes the acceptance check (06 §16.12 第 2 步)
         acceptance: { tests: [ACCEPT], expected_failure: 'expected 3 to be 1' },
@@ -567,7 +567,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     ];
     expect(seen[1]!.config.env_accounts).toEqual(accounts);
     const plan = (
-      await su.query('select plan from flow_instances where id = $1', [created.body.flow_id])
+      await su.query('select plan from flow_instances where id = $1', [created.flow_id])
     ).rows[0].plan;
     expect(JSON.stringify(plan)).not.toContain(ENV_PASSWORD);
     expect(seen[0]!.config.branch).toBe('fix/main/M-1');
@@ -581,7 +581,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         `select t.id, t.branch, t.status, t.created_at, i.payload
            from ai_tasks t join ai_inbox i on i.session_id = t.session_id
           where t.workflow_instance_id = $1 and t.kind = 'acceptance' order by i.order_no limit 1`,
-        [created.body.flow_id],
+        [created.flow_id],
       )
     ).rows[0];
     // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
@@ -595,7 +595,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       await su.query(
         `select id, kind, author_kind, branch, tests, expected_outcome from acceptance_checks
           where work_item_id = $1`,
-        [created.body.id],
+        [created.id],
       )
     ).rows;
     expect(check).toEqual([
@@ -621,7 +621,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         `select t.branch, t.status, t.owner_user_id, t.round_no, t.created_at, i.payload
            from ai_tasks t join ai_inbox i on i.session_id = t.session_id
           where t.workflow_instance_id = $1 and t.kind = 'code' order by i.order_no limit 1`,
-        [created.body.flow_id],
+        [created.flow_id],
       )
     ).rows[0];
     expect(task.created_at.getTime()).toBeGreaterThan(blind.created_at.getTime());
@@ -639,7 +639,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       repro_tests: ['demo-web/src/sort.test.ts'],
     });
 
-    const d = await waitStatus(created.body.id as string, 'in_review');
+    const d = await waitStatus(created.id as string, 'in_review');
     const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
     expect(card.repos).toEqual([
       {
@@ -679,7 +679,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       `select v.result, v.level, v.commit_sha, v.reasons, v.evidence_ids
          from gate_verdicts v join ai_tasks t on t.id = v.task_id
         where t.workflow_instance_id = $1`,
-      [created.body.flow_id],
+      [created.flow_id],
     );
     expect(judged.rows).toEqual([
       {
@@ -761,12 +761,12 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
   });
 
   it('事实对不上（平台上分支头不是执行器报的提交）就不进审核，转「需要协助」并写明原因', async () => {
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: 'second',
       body: 'x',
     });
     const head = sha();
-    await playRound(created.body.flow_id as string, {
+    await playRound(created.flow_id as string, {
       fix: {
         delivery: { root_cause: 'x', summary: 'y', verification: 'z' },
         changes: [
@@ -789,19 +789,19 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         };
       },
     });
-    const d = await waitStatus(created.body.id as string, 'needs_help');
+    const d = await waitStatus(created.id as string, 'needs_help');
     expect((d.rounds as { reason: string }[])[0]!.reason).toBe('facts.head_mismatch:demo-web');
   });
 
   it('AI 节点开不了任务（这张单已有人在做的改代码任务）：本轮「需要协助」，停掉那个任务后重试就在准备步的分支上开；改了已有测试的交付按门禁拦下', async () => {
-    const failed = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const failed = await newTicket(db, A, {
       title: 'third',
       body: 'x',
     });
     // the fixer already has a task changing this ticket's code (single writer, 06 §16.2 D6)
     const who = { userId: A.userId, workspaceId: A.workspaceId };
     const [row] = await su
-      .query('select * from tickets where id = $1', [failed.body.id])
+      .query('select * from tickets where id = $1', [failed.id])
       .then((r) => r.rows);
     const mine = await withWorkspaceTx(db, who, async (tx) => {
       const [tk] = await tx.select().from(tickets).where(eq(tickets.id, row.id));
@@ -818,8 +818,8 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       });
     });
     // the plan's branch was taken by another space: prepare moved to -2
-    const moved = `fix/main/${failed.body.no as string}-2`;
-    const first = await takeStep(failed.body.flow_id as string);
+    const moved = `fix/main/${failed.no as string}-2`;
+    const first = await takeStep(failed.flow_id as string);
     await rpc(server, runnerAuth, 'completeRoundStep', {
       work_item_id: first!.work_item_id,
       lease_token: first!.lease_token,
@@ -827,12 +827,12 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       outcome: 'done',
       output: { branch: moved },
     });
-    const d = await waitStatus(failed.body.id as string, 'needs_help');
+    const d = await waitStatus(failed.id as string, 'needs_help');
     expect((d.rounds as { reason: string }[])[0]!.reason).toBe('task.single_writer');
 
     // 「补充后让 Bot 重试」: only an assignee; the failed step runs again in the same round
     const retry = (body: Record<string, unknown>, auth?: string) =>
-      call('POST', `${ws()}/tickets/${failed.body.id as string}/retry`, body, auth);
+      call('POST', `${ws()}/tickets/${failed.id as string}/retry`, body, auth);
     const stranger = (
       await su.query<{ id: string }>(
         `insert into users (email, display_name) values ('tk-retry-other@test.local', 'other') returning id`,
@@ -855,7 +855,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     expect((retried.body.rounds as unknown[]).length).toBe(1);
     expect((await retry({})).status).toBe(409);
     // the task works on the branch prepare took, and is given the note
-    const task = await nodeTask(failed.body.flow_id as string);
+    const task = await nodeTask(failed.flow_id as string);
     expect(task.branch).toBe(moved);
     const said = await su.query<{ payload: { text?: string } }>(
       'select payload from ai_inbox where session_id = $1 order by order_no',
@@ -863,12 +863,12 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     );
     expect(said.rows.some((x) => x.payload.text?.includes('换账号 qa_prod01 再试'))).toBe(true);
 
-    const touched = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const touched = await newTicket(db, A, {
       title: 'fourth',
       body: 'x',
     });
     const head = sha();
-    await playRound(touched.body.flow_id as string, {
+    await playRound(touched.flow_id as string, {
       fix: {
         delivery: { root_cause: 'x', summary: 'y', verification: 'z' },
         changes: [
@@ -891,13 +891,13 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         };
       },
     });
-    const d2 = await waitStatus(touched.body.id as string, 'needs_help');
+    const d2 = await waitStatus(touched.id as string, 'needs_help');
     expect((d2.rounds as { reason: string }[])[0]!.reason).toBe('gate.touched_existing_tests');
     // a protected path: the check runner gives it to a person at the highest level (06 §16.12 第 6 步)
     const judged = await su.query(
       `select v.result, v.level, v.reasons from gate_verdicts v join ai_tasks t on t.id = v.task_id
         where t.workflow_instance_id = $1`,
-      [touched.body.flow_id],
+      [touched.flow_id],
     );
     expect(judged.rows).toEqual([
       {
@@ -910,9 +910,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
 
   it('AI 说明写「已通过」：检查没过，结果卡照样是不通过，那句话标成对不上；AI 改了已有的测试文件，结果卡只能是需人判断', async () => {
     const play = async (title: string, ok: boolean, touched: string[], want: string) => {
-      const { id, no, flow_id } = (
-        await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })
-      ).body as Record<string, string>;
+      const { id, no, flow_id } = await newTicket(db, A, { title });
       const head = sha();
       await playRound(flow_id!, {
         fix: {
@@ -957,12 +955,12 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
   });
 
   it('验收检查盲写在先、修复在后，下一轮还用它、不再盲写；修复碰了验收检查的文件，检查运行器交人且判 L2', async () => {
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '导出的表格少了最后一行',
       body: '导出 10 条只有 9 条',
     });
-    const id = created.body.id as string;
-    const no = created.body.no as string;
+    const id = created.id as string;
+    const no = created.no as string;
     const ACCEPT = 'demo-web/src/export/last-row.test.ts';
     const round = (acceptance: TaskPlay['acceptance'], files: string[]) => {
       const head = sha();
@@ -1012,7 +1010,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         )
       ).rows;
     await playRound(
-      created.body.flow_id as string,
+      created.flow_id as string,
       round({ tests: [ACCEPT], expected_failure: 'expected 9 to be 10' }, ['M src/export/rows.ts']),
     );
     let d = await waitStatus(id, 'in_review');
@@ -1132,12 +1130,12 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     );
     const otherAuth = `Bearer ${signAccessToken(settings, other)}`;
 
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '导出按钮没反应',
       body: '点了没下载',
     });
-    const id = created.body.id as string;
-    const branch = `fix/main/${created.body.no as string}`;
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
     const png = Buffer.from('89504e470d0a1a0a-not-really-a-png');
     const pngSha = crypto.createHash('sha256').update(png).digest('hex');
     const diffData = Buffer.from('{"schema":1,"files":[]}');
@@ -1219,7 +1217,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     const head1 = sha();
     const ACCEPT = 'demo-web/src/export.acceptance.test.ts';
     const first = round(head1);
-    await playRound(created.body.flow_id as string, {
+    await playRound(created.flow_id as string, {
       ...first,
       fix: { ...first.fix, acceptance: { tests: [ACCEPT], expected_failure: 'not called' } },
     });
@@ -1704,12 +1702,12 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     expect(w1).toMatchObject({ draft: null, can_edit: true });
 
     // T1 starts on v1
-    const t1 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const t1 = await newTicket(db, A, {
       title: 'wf one',
       body: 'x',
     });
-    const id1 = t1.body.id as string;
-    const branch1 = `fix/main/${t1.body.no as string}`;
+    const id1 = t1.id as string;
+    const branch1 = `fix/main/${t1.no as string}`;
     expect(await boundVersion(id1, 1)).toEqual({ v: w1.current.id, fv: w1.current.id });
 
     // a draft: the AI step gets a new title and extra instructions
@@ -1756,9 +1754,9 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     expect(w2.tickets_on_older).toBeGreaterThanOrEqual(1);
 
     // T1's round 1 still runs v1: no extra instructions
-    const seen1 = await playRound(t1.body.flow_id as string, deliver(branch1));
+    const seen1 = await playRound(t1.flow_id as string, deliver(branch1));
     expect(seen1.map((s) => s.node_key)).toEqual(['prepare', 'verify']);
-    expect((await nodeMaterial(t1.body.flow_id as string)).instructions).toBeUndefined();
+    expect((await nodeMaterial(t1.flow_id as string)).instructions).toBeUndefined();
     const d = await waitStatus(id1, 'in_review');
     const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
 
@@ -1779,21 +1777,20 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     await waitStatus(id1, 'in_review');
 
     // a new ticket binds v2 as well
-    const t2 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const t2 = await newTicket(db, A, {
       title: 'wf two',
       body: 'x',
     });
-    expect((await boundVersion(t2.body.id as string, 1)).v).toBe(w2.current.id);
-    const plan2 = (
-      await su.query(`select plan from flow_instances where id = $1`, [t2.body.flow_id])
-    ).rows[0].plan as { nodes: { key: string; title: string }[] };
+    expect((await boundVersion(t2.id as string, 1)).v).toBe(w2.current.id);
+    const plan2 = (await su.query(`select plan from flow_instances where id = $1`, [t2.flow_id]))
+      .rows[0].plan as { nodes: { key: string; title: string }[] };
     expect(plan2.nodes.map((n) => [n.key, n.title])).toEqual([
       ['prepare', '准备环境'],
       ['fix', 'AI 修复（先写测试）'],
       ['verify', '修后检查'],
       ['review', '代码审查'],
     ]);
-    const detail2 = await call('GET', `${ws()}/tickets/${t2.body.id as string}`);
+    const detail2 = await call('GET', `${ws()}/tickets/${t2.id as string}`);
     expect(
       (detail2.body.rounds as { steps: { title: string }[] }[])[0]!.steps.map((x) => x.title),
     ).toEqual(['准备环境', 'AI 修复（先写测试）', '修后检查']);
@@ -1837,11 +1834,11 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
       .body as unknown as Wf;
     expect(back.current.version_no).toBe(1);
     expect(back.draft).not.toBeNull();
-    const t3 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const t3 = await newTicket(db, A, {
       title: 'wf three',
       body: 'x',
     });
-    expect((await boundVersion(t3.body.id as string, 1)).v).toBe(w1.current.id);
+    expect((await boundVersion(t3.id as string, 1)).v).toBe(w1.current.id);
     const events = await su.query(
       `select count(*)::int as n from events where entity_type = 'workflow_templates' and action_kind = 'version_switch'`,
     );
@@ -1936,12 +1933,12 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     expect((await call('POST', `${wfUrl()}/publish`, { rev: good.rev })).status).toBe(200);
 
     // round 1 freezes the versions as it starts; editing the rule now reaches round 2 only
-    const t = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const t = await newTicket(db, A, {
       title: 'skills',
       body: 'x',
     });
-    const id = t.body.id as string;
-    const branch = `fix/main/${t.body.no as string}`;
+    const id = t.id as string;
+    const branch = `fix/main/${t.no as string}`;
     const v2 = await call('POST', `${ws()}/skills/${rule.body.id as string}/versions`, {
       body: '返回值保留旧字段（第 2 版）',
       note: '补充分页字段',
@@ -1949,8 +1946,8 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     expect(v2.status).toBe(201);
     expect((v2.body.versions as { version_no: number }[]).map((v) => v.version_no)).toEqual([2, 1]);
 
-    const seen1 = await playRound(t.body.flow_id as string, deliver(branch));
-    const s1 = (await nodeMaterial(t.body.flow_id as string)).skills as NodeSkills;
+    const seen1 = await playRound(t.flow_id as string, deliver(branch));
+    const s1 = (await nodeMaterial(t.flow_id as string)).skills as NodeSkills;
     expect(s1.rules.map((r) => [r.name, r.layer])).toEqual([
       ['页面交互回归', 'node'],
       ['接口兼容', 'project'],
@@ -2009,15 +2006,15 @@ describe('任务在问人与本单 AI（P11c，06 §16.2 D6）', () => {
     );
     const otherAuth = `Bearer ${signAccessToken(settings, other)}`;
 
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '下拉选部门后列表不刷新',
       body: '选了部门还是旧数据',
     });
-    const id = created.body.id as string;
-    const branch = `fix/main/${created.body.no as string}`;
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
     // the task doing the AI step reads its brief and hands the turn back to the owner with a question
     // (06 §16.2 D6 「在问你」): the ticket says the AI has a question, answered in the task
-    const flow = created.body.flow_id as string;
+    const flow = created.flow_id as string;
     expect((await playUntilTask(flow)).map((s) => s.node_key)).toEqual(['prepare']);
     const task = await nodeTask(flow);
     let d = (await call('GET', `${ws()}/tickets/${id}`)).body;
@@ -2135,7 +2132,7 @@ describe('任务在问人与本单 AI（P11c，06 §16.2 D6）', () => {
     expect((await waitStatus(id, 'in_review')).round_task).toBeNull();
 
     // ---- what the AI colleague reads of it, with the line numbers of the pages ----
-    const no = created.body.no as string;
+    const no = created.no as string;
     const about = { ticket: no, round: 1 };
     const whole = (await aiTool('read_ticket', { ticket: no })).text;
     expect(whole).toContain('<material ref="');
@@ -2188,12 +2185,12 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
        select $1, $2, id from roles where workspace_id = $1 and is_owner`,
       [A.workspaceId, reporter],
     );
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '考勤入口点不动',
       body: '员工账号点了没反应',
     });
-    const id = created.body.id as string;
-    const flow = created.body.flow_id as string;
+    const id = created.id as string;
+    const flow = created.flow_id as string;
     await playUntilTask(flow);
     const task = await nodeTask(flow);
 
@@ -2205,7 +2202,7 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
     const tell = (round: number, instruction: string, userId = A.userId) =>
       aiTool(
         'tell_bot',
-        { ticket: created.body.no, round, instruction },
+        { ticket: created.no, round, instruction },
         { userId, workspaceId: A.workspaceId },
       );
 
@@ -2224,7 +2221,7 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
     expect(said.rows[0]!.text).toContain(words);
 
     // ---- delivered: the same words send it back ----
-    const branch = `fix/main/${created.body.no as string}`;
+    const branch = `fix/main/${created.no as string}`;
     const head = sha();
     await playRound(flow, {
       fix: {
@@ -2407,12 +2404,11 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     ]);
 
     // a round started now freezes v2 of the imported Skill in A and lists it while it runs
-    const tk = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const tk = await newTicket(db, A, {
       title: 'p11d',
       body: 'x',
     });
-    expect(tk.status).toBe(201);
-    const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
+    const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
 
     // a card Skill is not turned on per project: publishing alone makes it usable for routines
@@ -2519,9 +2515,7 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     // a draft: a round started before it is enabled goes without it, the next one carries it
     let d = blank;
     expect(d).toMatchObject({ status: 'draft', provenance: 'ai_draft', trust_tier: 'T1' });
-    const round = async (title: string) =>
-      (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })).body
-        .no as string;
+    const round = async (title: string) => (await newTicket(db, A, { title })).no;
     const first = await round('m2k2 启用前');
     d = (
       await call('POST', `${sk(d.id)}/rollout`, {
@@ -2558,11 +2552,7 @@ describe('我来接手（M1b）', () => {
   const changed = (head: string, files = ['M src/sort.ts']) => [
     { repo: 'demo-web', base_sha: 'b'.repeat(40), head_sha: head, files, added: 2, deleted: 1 },
   ];
-  const create = async (title: string) => {
-    const r = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
-    expect(r.status).toBe(201);
-    return r.body as unknown as { id: string; no: string; flow_id: string };
-  };
+  const create = (title: string) => newTicket(db, A, { title });
   const at = (id: string, path: string, body?: unknown, auth?: string) =>
     call('POST', `${ws()}/tickets/${id}/${path}`, body, auth);
   const detail = async (id: string) =>
@@ -3057,11 +3047,7 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
       }[];
     }[];
   };
-  const create = async (title: string) => {
-    const r = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
-    expect(r.status).toBe(201);
-    return r.body as unknown as { id: string; no: string; flow_id: string };
-  };
+  const create = (title: string) => newTicket(db, A, { title });
   const detail = async (id: string) =>
     (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
   const take = takeStep;
@@ -3407,9 +3393,7 @@ describe('无代码结单（M1d，06 §3.1）', () => {
     completion: { can: boolean } | null;
     rounds: { flow_id: string; delivery: DeliveryCard }[];
   };
-  const create = async (title: string) =>
-    (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' }))
-      .body as unknown as { id: string; no: string; flow_id: string };
+  const create = async (title: string) => await newTicket(db, A, { title });
   const review = (id: string, body: Record<string, unknown>, auth?: string) =>
     call('POST', `${ws()}/tickets/${id}/review`, { review_rev: 0, ...body }, auth);
   const left = async (id: string) =>
@@ -3551,9 +3535,7 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
     rounds: { flow_id: string; delivery: DeliveryCard }[];
   };
   const setup = async (title: string) => {
-    const c = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
-    expect(c.status).toBe(201);
-    const { id, no, flow_id } = c.body as unknown as { id: string; no: string; flow_id: string };
+    const { id, no, flow_id } = await newTicket(db, A, { title });
     const branch = `fix/main/${no}`;
     const play = (flow: string, head: string, o: { tests?: string[]; touched?: string[] } = {}) =>
       playRound(flow, {
@@ -3715,11 +3697,10 @@ describe('独立复核（M2g，06 §5.7）', () => {
     expect(r.status).toBe(200);
   };
   const deliver = async (title: string) => {
-    const c = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const { id, no, flow_id } = await newTicket(db, A, {
       title,
       body: '合计少算了最后一行',
     });
-    const { id, no, flow_id } = c.body as unknown as { id: string; no: string; flow_id: string };
     const head = sha();
     await playRound(flow_id, {
       fix: {
@@ -3977,12 +3958,12 @@ describe('AI 同事查单、打回（AC3e）', () => {
        values ($1, $2, 99001, '机密项目的导出漏洞', 'in_review')`,
       [A.workspaceId, hidden.id],
     );
-    const made = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const made = await newTicket(db, A, {
       title: '导出按钮没反应',
       body: '点了没有下载',
     });
-    const [id, no] = [made.body.id as string, made.body.no as string];
-    await playRound(made.body.flow_id as string, deliver(`fix/main/${no}`));
+    const [id, no] = [made.id as string, made.no as string];
+    await playRound(made.flow_id as string, deliver(`fix/main/${no}`));
     await waitStatus(id, 'in_review');
     const found = (await aiTool('find_tickets', { text: '导出' }, member)).text;
     expect(found).toContain('导出按钮没反应');
@@ -4114,13 +4095,13 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     expect(cmp.command).toContain('--model route-new');
 
     // 停止本轮 (06 §3.1): only a fixer; the round stops, the task doing it is cancelled, nothing is handed out
-    const stopTk = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const stopTk = await newTicket(db, A, {
       title: '停止本轮',
       body: 'b',
     });
-    const sid = stopTk.body.id as string;
-    await playUntilTask(stopTk.body.flow_id as string);
-    const stopping = await nodeTask(stopTk.body.flow_id as string);
+    const sid = stopTk.id as string;
+    await playUntilTask(stopTk.flow_id as string);
+    const stopping = await nodeTask(stopTk.flow_id as string);
     const otherUser = (
       await su.query<{ id: string }>(`select id from users where email = 'tk-other@test.local'`)
     ).rows[0]!.id;
@@ -4151,7 +4132,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     const left = await su.query<{ n: number }>(
       `select count(*)::int as n from work_items w where w.status in ('queued', 'leased')
           and w.payload->>'flow_instance_id' = $1`,
-      [stopTk.body.flow_id],
+      [stopTk.flow_id],
     );
     expect(left.rows[0]!.n).toBe(0);
     expect((await call('POST', `${ws()}/tickets/${sid}/stop`)).body.code).toBe(
@@ -4167,12 +4148,12 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     });
 
     // the rule's model is the model of the task's session, and the card says it (06 §16.2 D6)
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '按单选模型',
       body: 'b',
     });
-    const id = created.body.id as string;
-    const flow = created.body.flow_id as string;
+    const id = created.id as string;
+    const flow = created.flow_id as string;
     const modelOf = async (flowId: string) => {
       const t = await nodeTask(flowId);
       const s = await su.query<{ d: string }>(
@@ -4181,7 +4162,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
       );
       return inA(async (tx) => (await sessionStep(tx, A.workspaceId, s.rows[0]!.d))?.model ?? null);
     };
-    const branch = `fix/main/${created.body.no as string}`;
+    const branch = `fix/main/${created.no as string}`;
     await playUntilTask(flow);
     expect(await modelOf(flow)).toBe('route-new');
     const head1 = sha();

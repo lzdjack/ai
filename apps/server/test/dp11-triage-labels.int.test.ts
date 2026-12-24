@@ -41,6 +41,7 @@ import {
 import { localVault } from '../src/service/vault.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { newTicket } from './new-ticket.ts';
 
 const faux = fauxProvider({ tokensPerSecond: 2000 });
 type FauxResponse = Parameters<typeof faux.setResponses>[0][number];
@@ -345,12 +346,11 @@ describe('DP11c 分诊标签目录、Skill v2 与模型/用量入库（06 §17.1
       return withUsage(fauxAssistantMessage([fauxText('已完成分诊。')]), 180, 20);
     };
 
-    const created = await call('POST', `${wsA()}/projects/${A.projectId}/tickets`, A.userId, {
+    const created = await newTicket(db, A, {
       title: '大数据量导出页面卡顿',
       body: '前端表格渲染 5000 行时明显掉帧',
     });
-    expect(created.status).toBe(201);
-    const ticketId = created.body.id as string;
+    const ticketId = created.id as string;
 
     const view = await pumpTriageUntil(ticketId, (v) => v.latest?.status === 'done');
     expect(seenCatalog).toEqual([

@@ -10,6 +10,8 @@ export const ATTACHMENT_TYPES = ['image/jpeg', 'image/png'] as const;
 export const ATTACHMENT_LIMIT = 10 * 1024 * 1024;
 /** at most this many pictures go with one send-back or question */
 export const ATTACHMENTS_PER_MESSAGE = 6;
+/** at most this many files go with one new request (06 §16.20.1 第 29 条) */
+export const ATTACHMENTS_PER_REQUEST = 10;
 
 /** a screen recording that goes with a new ticket (06 §17.1 第 17 条) */
 export const RECORDING_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
@@ -19,21 +21,11 @@ export const TICKET_FILE_TYPES = [...ATTACHMENT_TYPES, ...RECORDING_TYPES] as co
 export type TicketFileType = (typeof TICKET_FILE_TYPES)[number];
 export const isRecording = (type: string) => (RECORDING_TYPES as readonly string[]).includes(type);
 
-/**
- * POST …/tickets/:id/attachments (pictures) and …/projects/:id/attachments (for a ticket about to be
- * made): the file itself is the body, its type the content-type, its name here.
- */
+/** POST …/tickets/:id/attachments (pictures): the file itself is the body, its type the content-type. */
 export const UploadAttachmentQuery = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 200 }),
 });
 export type UploadAttachmentQuery = Static<typeof UploadAttachmentQuery>;
-
-/** …/projects/:id/attachments only: `file_id` is made by the caller, a file sent again under it is kept once */
-export const UploadTicketFileQuery = Type.Object({
-  ...UploadAttachmentQuery.properties,
-  file_id: Type.Optional(Type.String({ format: 'uuid' })),
-});
-export type UploadTicketFileQuery = Static<typeof UploadTicketFileQuery>;
 
 /** the upload's answer, and a picture that goes with a send-back or a question: the evidence to read and its name */
 export const TicketAttachment = Type.Object({

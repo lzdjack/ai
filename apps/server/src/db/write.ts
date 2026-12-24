@@ -215,6 +215,8 @@ export interface DeleteOptions {
   reason?: string | null;
   /** shared by a parent's delete and its live children (06 §2.11 track A) */
   batchId?: string | null;
+  /** written with it */
+  patch?: Row;
 }
 
 /** Tables with deleted_by / delete_reason / delete_batch_id (revert-policy.ts SOFT_DELETABLE). */
@@ -234,7 +236,7 @@ export function softDelete<T extends TenantTable>(
         deleteBatchId: o.batchId ?? null,
       }
     : {};
-  return updateRow(tx, ctx, table, id, { deletedAt: sql`now()`, ...who } as never, {
+  return updateRow(tx, ctx, table, id, { ...o.patch, deletedAt: sql`now()`, ...who } as never, {
     expectedRev: o.expectedRev,
     action: 'soft_delete',
     revertMode: 'soft_undelete',

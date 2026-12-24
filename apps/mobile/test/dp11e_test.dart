@@ -362,7 +362,7 @@ class _FakeServer implements HttpClientAdapter {
     if (p == '/v1/workspaces/ws1') return _json(200, _ws());
     if (options.method == 'PUT' && p.startsWith('/v1/me/devices/')) return _json(200, {'ok': true});
     if (p.startsWith('/v1/workspaces/ws1/evidence/')) return ResponseBody.fromBytes(_png, 200);
-    if (p.endsWith('/attachments')) {
+    if (p.endsWith('/request-files')) {
       final bytes = [await for (final x in requestStream!) ...x];
       uploads.add((options.queryParameters['name'], options.contentType, bytes));
       uploadIds.add(options.queryParameters['file_id']);
@@ -603,7 +603,7 @@ void main() {
           },
         );
       }
-      if (p == '/v1/workspaces/ws1/projects/p1/attachments') {
+      if (p == '/v1/workspaces/ws1/request-files') {
         final name = '${req.queryParameters['name']}'.split('.').last;
         // the server fails on the recording, once
         if (name == 'mov' && !dropped) {
@@ -613,9 +613,10 @@ void main() {
         // kept under the number the phone gave it
         return (201, {'id': req.queryParameters['file_id'], 'name': name});
       }
-      if (p == '/v1/workspaces/ws1/projects/p1/tickets' && req.method == 'POST') {
+      if (p == '/v1/workspaces/ws1/requests' && req.method == 'POST') {
         createdBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
-        final created = _ticketDetail(id: 't-new', no: 'M-9', title: createdBody!['title']! as String);
+        final title = (createdBody!['fields']! as Map)['title']! as String;
+        final created = _ticketDetail(id: 't-new', no: 'M-9', title: title);
         created['attachments'] = [
           {'id': 'att-shot.png', 'name': 'shot.png', 'content_type': 'image/png', 'size_bytes': 70},
           {'id': 'att-rec.mov', 'name': 'rec.mov', 'content_type': 'video/quicktime', 'size_bytes': 3},
@@ -624,16 +625,22 @@ void main() {
         return (
           201,
           {
-            'id': 't-new',
-            'no': 'M-9',
-            'title': createdBody!['title'],
-            'status': 'pending',
-            'close_reason': null,
-            'priority': createdBody!['priority'] ?? 'P1',
-            'kind': createdBody!['kind'] ?? 'bug',
-            'labels': <Object>[],
-            'current_round': 1,
-            'flow_id': null,
+            'id': createdBody!['id'],
+            'origin': 'manual',
+            'status': 'ticketed',
+            'reason': null,
+            'title': title,
+            'text': createdBody!['text'],
+            'masked': false,
+            'files': created['attachments'],
+            'source': null,
+            'place': {'project_id': 'p1', 'by': 'person'},
+            'candidate_project_ids': <Object>[],
+            'uncovered': <Object>[],
+            'ticket': {'id': 't-new', 'no': 'M-9', 'title': title, 'status': 'pending'},
+            'created_by': 'u1',
+            'created_at': '2026-12-23T08:00:00Z',
+            'rev': 1,
           },
         );
       }
@@ -723,13 +730,15 @@ void main() {
       ],
     );
     expect(server.uploads.last.$3, [1, 2, 3]);
-    expect(createdBody?['repro_env_code'], 'pre');
-    expect(createdBody?['attachment_ids'], [server.uploadIds.first, server.uploadIds.last]);
+    final said = createdBody!['fields']! as Map;
+    expect(said['repro_env_code'], 'pre');
+    expect(said['project_id'], 'p1');
+    expect(createdBody?['file_ids'], [server.uploadIds.first, server.uploadIds.last]);
     // the recording went again under its own number, so the server keeps it once
     expect(server.uploadIds[1], server.uploadIds[2]);
-    expect(createdBody?['title'], '下单页加优惠券说明');
-    expect(createdBody?['kind'], 'requirement');
-    expect(createdBody?['assignee_user_id'], 'u2');
+    expect(said['title'], '下单页加优惠券说明');
+    expect(said['kind'], 'requirement');
+    expect(said['assignee_user_id'], 'u2');
     expect(find.text('M-9'), findsOneWidget);
     // the conversation opens with what it was made with
     expect(find.byType(AttachedFiles), findsOneWidget);

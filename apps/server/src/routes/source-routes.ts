@@ -10,8 +10,6 @@ import {
   EnvAccountSaved,
   EnvLoginStarted,
   CreateEnvironmentRequest,
-  CreateTicketRequest,
-  CreateTicketResponse,
   CreateConnectorRequest,
   ConnectorList,
   DeleteConfigQuery,
@@ -24,8 +22,6 @@ import {
   ReopenRoundRequest,
   ReviewRequest,
   UploadAttachmentQuery,
-  UploadTicketFileQuery,
-  TICKET_FILE_TYPES,
   TicketAttachment,
   ATTACHMENT_TYPES,
   SelfDeliveryRequest,
@@ -63,12 +59,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { ApiFailure } from '../service/errors.ts';
-import {
-  evidenceFile,
-  uploadAttachment,
-  uploadTicketFile,
-  type Upload,
-} from '../service/evidence-service.ts';
+import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { getProjectReadiness } from '../service/project-readiness.ts';
@@ -460,26 +451,6 @@ export function sourceRoutes(
       return tk.listProjectFixers(db, user(req), ws, id);
     },
   );
-  app.post(
-    '/v1/workspaces/:ws/projects/:id/tickets',
-    {
-      schema: { params: Item, body: CreateTicketRequest, response: { 201: CreateTicketResponse } },
-    },
-    async (req, reply) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return reply
-        .code(201)
-        .send(
-          await tk.createTicket(
-            db,
-            user(req),
-            ws,
-            id,
-            req.body as Static<typeof CreateTicketRequest>,
-          ),
-        );
-    },
-  );
   app.get(
     '/v1/workspaces/:ws/tickets',
     { schema: { params: Ws, querystring: TicketListQuery, response: { 200: TicketList } } },
@@ -546,16 +517,6 @@ export function sourceRoutes(
       async (req) => {
         const { ws, id } = p<Static<typeof Item>>(req);
         return uploadAttachment(db, evidenceDir, user(req), ws, id, upload(req));
-      },
-    );
-    // screenshots and recordings for a ticket about to be made in the project (06 §17.1 第 17 条)
-    f.post(
-      '/v1/workspaces/:ws/projects/:id/attachments',
-      { schema: { ...schema(TICKET_FILE_TYPES), querystring: UploadTicketFileQuery } },
-      async (req) => {
-        const { ws, id } = p<Static<typeof Item>>(req);
-        const { file_id } = req.query as UploadTicketFileQuery;
-        return uploadTicketFile(db, evidenceDir, user(req), ws, id, upload(req), file_id);
       },
     );
   });

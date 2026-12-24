@@ -181,10 +181,9 @@ Future<void> pickAttachment(BuildContext context, WidgetRef ref, ({String id, St
 
 /// 截图和录屏 of a ticket about to be made: what is picked, small, and 拍照 / 截图 / 录屏 to add one.
 class NewFilesField extends ConsumerWidget {
-  const NewFilesField({super.key, required this.projectId, required this.seen, required this.busy});
-  final String? projectId;
+  const NewFilesField({super.key, required this.seen, required this.busy});
 
-  /// the project's Bot runs on a model that may see pictures
+  /// the Bot runs on a model that may see pictures
   final bool seen;
 
   /// the ticket is being created: nothing changes meanwhile
@@ -228,7 +227,7 @@ class NewFilesField extends ConsumerWidget {
                         else if (x.failed != null)
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: busy || projectId == null ? null : () => n.retry(x.key, projectId!),
+                            onTap: busy ? null : () => n.retry(x.key),
                             child: Container(
                               color: tint(c.btnDangerBg, .72),
                               child: Column(

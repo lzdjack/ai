@@ -9,8 +9,8 @@ import type {
   PluginInfo,
   ProjectRow,
   RecentIntake,
+  RequestView,
   TriggerRow,
-  UnmatchedItemRow,
 } from '@cloudcraft/core-protocol';
 import { Card, RefreshIcon, ScrollArea, useT } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -22,7 +22,7 @@ import {
   triggerFields,
   type IntakeCalls,
 } from './intake-parts.tsx';
-import { AssignDialog, uncoveredText } from './intake-assign.tsx';
+import { AnswerDialog, uncoveredText } from './intake-assign.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
 import { useOpLog } from './oplog.tsx';
@@ -31,12 +31,6 @@ import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 type Filter = 'all' | 'todo' | 'dup';
-const PENDING: UnmatchedItemRow['status'][] = [
-  'unassigned',
-  'multi_matched',
-  'field_unmatched',
-  'skipped_transient',
-];
 
 export function IntakeSources(p: {
   calls: SettingsCalls;
@@ -53,7 +47,9 @@ export function IntakeSources(p: {
   const { calls, intake } = p;
   const [sources, setSources] = useState<CollectStatus[] | null>(null);
   const [recent, setRecent] = useState<RecentIntake[]>([]);
-  const [unmatched, setUnmatched] = useState<UnmatchedItemRow[]>([]);
+  const [waiting, setWaiting] = useState<RequestView[]>([]);
+  /** the places a ticket can be made in */
+  const [places, setPlaces] = useState<ProjectRow[]>([]);
   const [issues, setIssues] = useState<IdentityIssueRow[]>([]);
   const [connectors, setConnectors] = useState<ConnectorRow[]>([]);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -61,26 +57,32 @@ export function IntakeSources(p: {
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow[]>>({});
   const [rules, setRules] = useState<TriggerRow[] | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const [menu, setMenu] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<string | null>(null);
   const [queued, setQueued] = useState<Record<string, boolean>>({});
-  const [drawer, setDrawer] = useState<{ id: string; project?: string } | null>(null);
+  const [drawer, setDrawer] = useState<{ id: string; project?: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [ss, rs, us, cs, pl, ps] = await Promise.all([
+      const [ss, rs, ws, cs, pl, ps, repos] = await Promise.all([
         intake.sources(),
         intake.recent(),
-        intake.unmatched(),
+        intake.waiting(),
         calls.connectors(),
         calls.plugins(),
         calls.projects(),
+        calls.repos(),
       ]);
       setRecent(rs);
-      setUnmatched(us);
+      setWaiting(ws);
       setConnectors(cs);
       setPlugins(pl);
       setProjects(ps);
+      setPlaces(
+        ps.filter((x) =>
+          repos.some((r) => r.project_id === x.id && r.access_mode === 'read_write'),
+        ),
+      );
       setSources(ss);
       intake.issues().then(setIssues, () => setIssues([]));
       const tickets = cs.filter((c) => c.category === 'ticket_source');
@@ -108,15 +110,11 @@ export function IntakeSources(p: {
     () => new Set(issues.filter((x) => x.status === 'open').map((x) => x.ticket_id)),
     [issues],
   );
-  const unmatchedOf = (r: RecentIntake) =>
-    unmatched.find((u) => u.connector_id === r.connector_id && u.external_id === r.external_id);
-  const needsAction = (r: RecentIntake) => {
-    if (r.result === 'unmatched') {
-      const u = unmatchedOf(r);
-      return !!u && PENDING.includes(u.status);
-    }
-    return r.missing_people && !!r.ticket_id && openIssue.has(r.ticket_id);
-  };
+  const waitingOf = (r: RecentIntake) => waiting.find((x) => x.id === r.request_id);
+  const needsAction = (r: RecentIntake) =>
+    r.result === 'waiting'
+      ? !!waitingOf(r)
+      : r.missing_people && !!r.ticket_id && openIssue.has(r.ticket_id);
   const todo = recent.filter(needsAction);
 
   const collect = async (id: string) => {
@@ -134,24 +132,10 @@ export function IntakeSources(p: {
       setError(errText(e));
     }
   };
-  const resolve = async (
-    u: UnmatchedItemRow,
-    projectId: string | null,
-    remember?: { key: string; id: string },
-  ) => {
-    setMenu(null);
-    try {
-      await intake.resolveUnmatched(
-        u.id,
-        projectId
-          ? { action: 'assign', project_id: projectId, ...(remember ? { remember } : {}) }
-          : { action: 'archive' },
-      );
-      await load();
-      p.onChanged?.();
-    } catch (e) {
-      setError(errText(e));
-    }
+  const settled = async () => {
+    setAnswering(null);
+    await load();
+    p.onChanged?.();
   };
 
   const left = <SettingsLeft nav={p.nav} />;
@@ -322,20 +306,19 @@ export function IntakeSources(p: {
   };
 
   const resultOf = (r: RecentIntake): [string, string] => {
-    if (r.result === 'unmatched') {
-      const u = unmatchedOf(r);
-      if (!u || !PENDING.includes(u.status)) return ['n', t('ik.res.settled')];
-      if (u.status === 'multi_matched')
-        return [
-          'r',
-          t('ik.res.multi', {
-            names: u.candidate_project_ids.map(projectName).filter(Boolean).join(t('ik.sep')),
-          }),
-        ];
-      if (u.status === 'field_unmatched' && u.uncovered.length)
-        return ['o', t('ik.res.no_field_rule', { what: uncoveredText(t, u.uncovered) })];
-      if (u.status === 'skipped_transient') return ['r', t('ik.res.transient')];
-      return ['r', t('ik.res.unmatched')];
+    if (r.result === 'waiting') {
+      const w = waitingOf(r);
+      if (!w) return ['n', t('ik.res.settled')];
+      if (w.reason === 'skipped_transient') return ['o', t('ik.res.transient')];
+      if (w.uncovered.length)
+        return ['o', t('ik.res.no_field_rule', { what: uncoveredText(t, w.uncovered) })];
+      const names = w.candidate_project_ids.map(projectName).filter(Boolean);
+      return [
+        'o',
+        names.length > 1
+          ? t('ik.res.multi', { names: names.join(t('ik.res.multi.or')) })
+          : t('ik.res.waiting'),
+      ];
     }
     if (r.missing_people && r.ticket_id && openIssue.has(r.ticket_id))
       return ['o', t('ik.res.created_missing')];
@@ -352,82 +335,35 @@ export function IntakeSources(p: {
     filter === 'todo' ? needsAction(r) : filter === 'dup' ? r.result === 'duplicate' : true,
   );
 
-  const assignMenu = (u: UnmatchedItemRow) => {
-    const cand = projects.filter((x) => u.candidate_project_ids.includes(x.id));
-    const others = projects.filter((x) => !u.candidate_project_ids.includes(x.id));
-    const item = (x: ProjectRow) => (
-      <button
-        key={x.id}
-        type="button"
-        className="cc-menu-item"
-        onClick={() => void resolve(u, x.id)}
-      >
-        {x.name}
-      </button>
-    );
-    return (
-      <>
-        <div className="ik-popscrim" onClick={() => setMenu(null)} />
-        <div className="cc-menu ik-pop" style={{ right: 0, minWidth: 180, textAlign: 'left' }}>
-          {cand.length ? (
-            <>
-              <div className="f11 t3 ik-pop-note">{t('ik.assign.candidates')}</div>
-              {cand.map(item)}
-            </>
-          ) : null}
-          {others.length ? (
-            <>
-              <div className="f11 t3 ik-pop-note">{t('ik.assign.others')}</div>
-              {others.map(item)}
-            </>
-          ) : null}
-          <div className="cc-menu-divider" />
-          <button type="button" className="cc-menu-item" onClick={() => void resolve(u, null)}>
-            {t('ik.assign.archive')}
-          </button>
-        </div>
-      </>
-    );
-  };
-
-  // a value no rule takes is settled in a dialog: it can be remembered in the project's rule
-  const byField = (u: UnmatchedItemRow) => u.status === 'field_unmatched' && u.uncovered.length > 0;
-  const assigning = unmatched.find((u) => u.id === menu && byField(u));
+  const asked = waiting.find((x) => x.id === answering);
 
   const action = (r: RecentIntake) => {
     if (!needsAction(r)) return null;
-    if (r.result !== 'unmatched')
+    if (r.result !== 'waiting')
       return (
         <button type="button" className="ob-lnk w6" onClick={() => p.nav.onNav?.('members')}>
           {t('ik.recent.go_bind')}
         </button>
       );
-    const u = unmatchedOf(r)!;
     return (
-      <span style={{ position: 'relative' }}>
-        <button
-          type="button"
-          className="ob-lnk w6"
-          onClick={() => setMenu(menu === u.id ? null : u.id)}
-        >
-          {t('ik.recent.assign')}
-        </button>
-        {menu === u.id && !byField(u) ? assignMenu(u) : null}
-      </span>
+      <button type="button" className="ob-lnk w6" onClick={() => setAnswering(r.request_id)}>
+        {t('ik.recent.answer')}
+      </button>
     );
   };
 
   const today = new Date().toDateString();
   const day = recent.filter((r) => new Date(r.at).toDateString() === today);
   /** how many of today's reports wait for the same value */
-  const waitingToday = (u: UnmatchedItemRow) =>
-    unmatched.filter(
+  const waitingToday = (r: RequestView) => {
+    const [v] = r.uncovered;
+    return waiting.filter(
       (x) =>
-        x.connector_id === u.connector_id &&
-        x.status === 'field_unmatched' &&
+        x.source?.connector_id === r.source?.connector_id &&
         new Date(x.created_at).toDateString() === today &&
-        x.uncovered.some((v) => v.key === u.uncovered[0]!.key && v.id === u.uncovered[0]!.id),
+        x.uncovered.some((u) => u.key === v?.key && u.id === v?.id),
     ).length;
+  };
   const stat = (n: number, label: string, color?: string) => (
     <div className="col grow">
       <span className="w7" style={{ fontSize: 24, lineHeight: 1.2, color }}>
@@ -437,8 +373,15 @@ export function IntakeSources(p: {
     </div>
   );
 
-  const ruleLine = (projectId: string, c: ConnectorRow) => {
-    const r = rules?.find((x) => x.project_id === projectId && x.connector_id === c.id);
+  const ruleOf = (projectId: string | null, c: ConnectorRow) =>
+    rules?.find((x) => x.project_id === projectId && x.connector_id === c.id);
+  // each project, then the rule that names none
+  const ruled: { id: string | null; name: string }[] = [
+    ...projects,
+    ...(ticketSources.some((c) => ruleOf(null, c)) ? [{ id: null, name: t('ik.cd.any') }] : []),
+  ];
+  const ruleLine = (projectId: string | null, c: ConnectorRow) => {
+    const r = ruleOf(projectId, c);
     if (!r) return t('ik.rules.none', { name: c.name });
     const plugin = plugins.find((x) => x.id === c.plugin_id);
     const fields = triggerFields(plugin?.trigger_schema);
@@ -457,11 +400,13 @@ export function IntakeSources(p: {
         .filter(Boolean)
         .join(' · '),
       env: env
-        ? (envs[projectId]?.find((e) => e.env_code === env)?.name ?? env)
+        ? ((projectId ? envs[projectId] : Object.values(envs).flat())?.find(
+            (e) => e.env_code === env,
+          )?.name ?? env)
         : t('ik.cd.env.first'),
     });
   };
-  const editRule = (projectId: string) => {
+  const editRule = (projectId: string | null) => {
     const c =
       ticketSources.find((x) =>
         rules?.some((r) => r.project_id === projectId && r.connector_id === x.id),
@@ -591,10 +536,10 @@ export function IntakeSources(p: {
             {rules ? (
               <Card style={{ padding: '12px 14px 4px' }}>
                 <div className="wb-mini">{t('ik.rules.title')}</div>
-                {projects.length ? (
-                  projects.map((x) => (
+                {ruled.length ? (
+                  ruled.map((x) => (
                     <div
-                      key={x.id}
+                      key={x.id ?? 'any'}
                       className="col g4"
                       style={{ padding: '8px 0', borderTop: '1px solid var(--hair)' }}
                     >
@@ -604,11 +549,13 @@ export function IntakeSources(p: {
                           {t('ik.rules.edit')}
                         </button>
                       </div>
-                      {ticketSources.map((c) => (
-                        <span key={c.id} className="f12 t2">
-                          {ruleLine(x.id, c)}
-                        </span>
-                      ))}
+                      {ticketSources
+                        .filter((c) => x.id || ruleOf(null, c))
+                        .map((c) => (
+                          <span key={c.id} className="f12 t2">
+                            {ruleLine(x.id, c)}
+                          </span>
+                        ))}
                     </div>
                   ))
                 ) : (
@@ -643,15 +590,20 @@ export function IntakeSources(p: {
           }}
         />
       ) : null}
-      {assigning ? (
-        <AssignDialog
-          item={assigning}
-          projects={projects}
-          rules={(rules ?? []).filter((r) => r.connector_id === assigning.connector_id)}
-          today={waitingToday(assigning)}
-          onAssign={(projectId, remember) => void resolve(assigning, projectId, remember)}
-          onArchive={() => void resolve(assigning, null)}
-          onClose={() => setMenu(null)}
+      {asked ? (
+        <AnswerDialog
+          request={asked}
+          places={places}
+          today={waitingToday(asked)}
+          onAnswer={async (id) => {
+            await intake.answer(asked, id);
+            await settled();
+          }}
+          onDrop={async () => {
+            await intake.drop(asked);
+            await settled();
+          }}
+          onClose={() => setAnswering(null)}
         />
       ) : null}
       {opLog.drawer}

@@ -577,34 +577,41 @@ begin
     where x.workspace_id = g.workspace_id and x.sha256 = g.sha256 and x.storage_state = 'active'
       -- the statement sees the rows as they were before the update above
       and x.id not in (select d.id from due d)
+  ) and not exists (
+    select 1 from request_files f
+    where f.workspace_id = g.workspace_id and f.sha256 = g.sha256 and f.deleted_at is null
   );
 end $$;
 
--- Files uploaded for a ticket that was never made (06 §17.1 第 17 条): attachments still without a round
--- after p_hours. Same marking and returned files as sys_purge_evidence.
-create or replace function sys_purge_unused_attachments(p_hours int, p_limit int)
+-- Files uploaded for a request nobody made (06 §16.20.1 第 31 条): request_files still without a request
+-- after p_hours. Marks them deleted and returns the files nothing else points at.
+create or replace function sys_purge_unused_request_files(p_hours int, p_limit int)
 returns table (workspace_id uuid, sha256 text, content_type text)
 language plpgsql security definer set search_path = public, pg_temp as $$
 #variable_conflict use_column
 begin
   return query
   with due as (
-    select e.id from evidences e
-    where e.kind = 'attachment' and e.round_id is null and e.storage_state = 'active'
-      and e.created_at < now() - make_interval(hours => p_hours)
-    order by e.created_at
+    select f.id from request_files f
+    where f.request_id is null and f.deleted_at is null
+      and f.created_at < now() - make_interval(hours => p_hours)
+    order by f.created_at
     limit p_limit
     for update skip locked
   ), gone as (
-    update evidences e set storage_state = 'purged_by_ttl', updated_at = now()
-    from due where e.id = due.id
-    returning e.workspace_id, e.sha256, e.content_type
+    update request_files f set deleted_at = now(), updated_at = now()
+    from due where f.id = due.id
+    returning f.workspace_id, f.sha256, f.content_type
   )
   select distinct g.workspace_id, g.sha256, g.content_type from gone g
   where not exists (
     select 1 from evidences x
     where x.workspace_id = g.workspace_id and x.sha256 = g.sha256 and x.storage_state = 'active'
-      and x.id not in (select d.id from due d)
+  ) and not exists (
+    select 1 from request_files f
+    where f.workspace_id = g.workspace_id and f.sha256 = g.sha256 and f.deleted_at is null
+      -- the statement sees the rows as they were before the update above
+      and f.id not in (select d.id from due d)
   );
 end $$;
 
@@ -642,6 +649,9 @@ begin
     select 1 from evidences x
     where x.workspace_id = g.workspace_id and x.sha256 = g.sha256 and x.storage_state = 'active'
       and x.id not in (select d.id from due d)
+  ) and not exists (
+    select 1 from request_files f
+    where f.workspace_id = g.workspace_id and f.sha256 = g.sha256 and f.deleted_at is null
   );
 end $$;
 
@@ -1095,7 +1105,7 @@ revoke all on function sys_renew_lease(uuid, uuid, int) from public;
 revoke all on function sys_claim_expired(int, text, int) from public;
 revoke all on function sys_purge_evidence(text, int, int) from public;
 revoke all on function sys_purge_project_evidence(int) from public;
-revoke all on function sys_purge_unused_attachments(int, int) from public;
+revoke all on function sys_purge_unused_request_files(int, int) from public;
 revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function app_see_all_projects() from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
@@ -1142,7 +1152,7 @@ grant execute on function sys_renew_lease(uuid, uuid, int) to cc_app;
 grant execute on function sys_claim_expired(int, text, int) to cc_app;
 grant execute on function sys_purge_evidence(text, int, int) to cc_app;
 grant execute on function sys_purge_project_evidence(int) to cc_app;
-grant execute on function sys_purge_unused_attachments(int, int) to cc_app;
+grant execute on function sys_purge_unused_request_files(int, int) to cc_app;
 grant execute on function app_enter_lease(uuid, uuid) to cc_app;
 grant execute on function app_see_all_projects() to cc_app;
 grant execute on function cc_events_ensure_partitions(int) to cc_app;

@@ -796,8 +796,15 @@
     {
       "idx": 113,
       "version": "7",
-      "when": 1798106777777,
-      "tag": "0113_minor_gamma_corps",
+      "when": 1798105947817,
+      "tag": "0113_parched_talon",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1798126531740,
+      "tag": "0114_powerful_richard_fisk",
       "breakpoints": true
     }
   ]

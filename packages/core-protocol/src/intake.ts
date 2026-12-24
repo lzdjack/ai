@@ -1,4 +1,4 @@
-// Intake: ticket-source connectors, triggers, collection runs, unmatched items and finding people
+// Intake: ticket-source connectors, triggers, collection runs and finding people
 // (docs/06 §4). A ticket-source plugin only reads its platform and normalises what it finds; dedup,
 // project matching, people and ticket creation are the core's, the same for every platform.
 import { Type, type Static, type TSchema } from 'typebox';
@@ -94,6 +94,7 @@ export interface TicketSourceConnector {
 // ---------- API ----------
 
 const Json = Type.Record(Type.String(), Type.Unknown());
+export const TICKET_PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
 const Priority = Type.Union([
   Type.Literal('P0'),
   Type.Literal('P1'),
@@ -192,13 +193,14 @@ export type FieldCondition = Static<typeof FieldCondition>;
 const FieldConditions = Type.Array(FieldCondition, { maxItems: SOURCE_FIELD_LIMITS.fields });
 
 /** A value of a report that no rule takes; id and text empty: 「没填」. */
-export interface UncoveredValue {
-  key: string;
+export const UncoveredValue = Type.Object({
+  key: Type.String(),
   /** the field's name */
-  name: string;
-  id: string;
-  text: string;
-}
+  name: Type.String(),
+  id: Type.String(),
+  text: Type.String(),
+});
+export type UncoveredValue = Static<typeof UncoveredValue>;
 
 /** What a ticket has in the fields picked on its connector, and when that last changed. */
 export const TicketSourceFields = Type.Object({
@@ -231,10 +233,13 @@ export const TicketFieldFilters = Type.Object({
 });
 export type TicketFieldFilters = Static<typeof TicketFieldFilters>;
 
-/** One project's trigger on one ticket-source connector (06 §2 triggers). */
+/** which project's rule; null: the rule that names none, whose reports the AI finds the code of */
+const RuleProject = Type.Union([Type.String({ format: 'uuid' }), Type.Null()]);
+
+/** One trigger on a ticket-source connector (06 §2 triggers): one per project, and one that names none. */
 export const SaveTriggerRequest = Type.Object(
   {
-    project_id: Type.String({ format: 'uuid' }),
+    project_id: RuleProject,
     mode: Type.Optional(Type.Union([Type.Literal('poll'), Type.Literal('webhook')])),
     poll_interval_sec: Type.Optional(Type.Integer({ minimum: 30, maximum: 3600 })),
     retry_count: Type.Optional(Type.Integer({ minimum: 0, maximum: 10 })),
@@ -252,7 +257,7 @@ export type SaveTriggerRequest = Static<typeof SaveTriggerRequest>;
 
 export const TriggerRow = Type.Object({
   id: Type.String(),
-  project_id: Type.String(),
+  project_id: Type.Union([Type.String(), Type.Null()]),
   connector_id: Type.String(),
   mode: Type.Enum(['poll', 'webhook']),
   poll_interval_sec: Type.Number(),
@@ -279,7 +284,7 @@ export const TriggerList = Type.Object({
 export const PreviewTriggerRequest = Type.Object({
   condition: Json,
   /** the rule being edited: its saved version does not count next to this one */
-  project_id: Type.Optional(Type.String({ format: 'uuid' })),
+  project_id: Type.Optional(RuleProject),
   field_conditions: Type.Optional(FieldConditions),
 });
 export type PreviewTriggerRequest = Static<typeof PreviewTriggerRequest>;
@@ -305,7 +310,8 @@ export const INTAKE_RESULTS = [
   'duplicate',
   'reentered',
   'updated',
-  'unmatched',
+  /** nobody knows yet where its code is: a request waits (api-requests.ts) */
+  'waiting',
   /** no rule's field conditions hold, and the connector leaves those out */
   'no_rule',
 ] as const;
@@ -318,6 +324,8 @@ export interface CollectRunItem {
   project_id: string | null;
   result: IntakeResult;
   ticket_id: string | null;
+  /** waiting: the request that waits */
+  request_id: string | null;
   /** created / reentered without every fixer found: identity_issues were written */
   missing_people: boolean;
 }
@@ -356,45 +364,6 @@ export interface RecentIntake extends CollectRunItem {
   at: string;
   connector_id: string;
 }
-
-export const UNMATCHED_STATUSES = [
-  'unassigned',
-  'multi_matched',
-  /** no rule's field conditions hold (06 §4.8) */
-  'field_unmatched',
-  'skipped_transient',
-  'resolved',
-  'archived',
-] as const;
-export type UnmatchedStatus = (typeof UNMATCHED_STATUSES)[number];
-
-export interface UnmatchedItemRow {
-  id: string;
-  connector_id: string;
-  external_id: string;
-  key: string;
-  title: string;
-  url: string | null;
-  status: UnmatchedStatus;
-  candidate_project_ids: string[];
-  /** field_unmatched: the values no rule takes */
-  uncovered: UncoveredValue[];
-  ticket_id: string | null;
-  created_at: string;
-  rev: number;
-}
-
-/** 去指定项目: create the ticket in this project; or archive. */
-export const ResolveUnmatchedRequest = Type.Union([
-  Type.Object({
-    action: Type.Literal('assign'),
-    project_id: Type.String({ format: 'uuid' }),
-    /** 「以后都收进这个项目」: this value joins the project's condition on the field */
-    remember: Type.Optional(Type.Object({ key: Type.String(), id: Type.String() })),
-  }),
-  Type.Object({ action: Type.Literal('archive') }),
-]);
-export type ResolveUnmatchedRequest = Static<typeof ResolveUnmatchedRequest>;
 
 // ---------- people (06 §4.4) ----------
 

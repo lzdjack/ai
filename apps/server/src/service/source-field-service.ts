@@ -192,14 +192,16 @@ export async function assertNotInUse(tx: Tx, c: Connector, next: readonly Ticket
       await tx
         .select({ id: projects.id, name: projects.name, conditions: triggers.fieldConditions })
         .from(triggers)
-        .innerJoin(projects, eq(projects.id, triggers.projectId))
+        .leftJoin(projects, eq(projects.id, triggers.projectId))
         .where(and(eq(triggers.connectorId, c.id), isNull(triggers.deletedAt)))
         .orderBy(asc(triggers.createdAt))
     ).filter((r) => r.conditions.some((x) => gone.some((f) => f.key === x.key))),
   );
   if (!using.length) return;
   // a project this person does not see is counted, not named
-  const names = using.filter((r) => visible.has(r.id)).map((r) => r.name);
+  const names = using
+    .filter((r) => !r.id || visible.has(r.id))
+    .map((r) => r.name ?? tr('source_field.rule_without_place'));
   const hidden = using.length - names.length;
   throw new ApiFailure(409, 'connector.field_in_use', {
     fields: gone.map((f) => f.name),

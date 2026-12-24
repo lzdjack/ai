@@ -2,7 +2,7 @@
 // a review or asked about with the ticket's AI. Each one is uploaded as soon as it is picked
 // (`POST …/tickets/:id/attachments`) and goes along by its id; a screenshot of the round (from the large preview)
 // goes along as it is, by its evidence id. The screenshots and recordings of a new ticket (06 §17.1 第 17 条) are
-// uploaded when it is created (`POST …/projects/:id/attachments`). A recording plays from a file: it is read once
+// uploaded when it is created (`POST …/request-files`). A recording plays from a file: it is read once
 // with the caller's token.
 import 'dart:io';
 import 'dart:typed_data';
@@ -90,25 +90,16 @@ Future<TicketAttachment> _send(
   return TicketAttachment.fromJson(res.data!);
 }
 
-/// Uploads one file of a ticket about to be made to its project, under [id]: sent again it is kept once.
-Future<void> sendTicketFile(
+/// Uploads one file of a ticket about to be made, under [id]: sent again it is kept once.
+Future<void> sendRequestFile(
   Ref ref, {
   required String ws,
-  required String project,
   required String id,
   required String name,
   required String type,
   required int size,
   required Stream<List<int>> Function() read,
-}) => _send(
-  ref,
-  '/v1/workspaces/$ws/projects/$project/attachments',
-  name: name,
-  type: type,
-  size: size,
-  read: read,
-  id: id,
-);
+}) => _send(ref, '/v1/workspaces/$ws/request-files', name: name, type: type, size: size, read: read, id: id);
 
 /// One picture that goes along: uploaded (its bytes are here) or a screenshot of the round (by its evidence id).
 class Attachment {
@@ -201,9 +192,8 @@ class NewFile {
     required this.type,
     required this.size,
     required this.read,
+    required this.id,
     this.bytes,
-    this.project,
-    this.id,
     this.uploaded = false,
     this.sending = false,
     this.failed,
@@ -217,10 +207,8 @@ class NewFile {
   /// to show it small; null: a recording
   final Uint8List? bytes;
 
-  /// the project it goes to, and its id there, made here so that sending it again keeps it once: changing the
-  /// project uploads it again
-  final String? project;
-  final String? id;
+  /// its id on the server, made here so that sending it again keeps it once
+  final String id;
   final bool uploaded;
   final bool sending;
 
@@ -229,23 +217,18 @@ class NewFile {
 
   bool get recording => bytes == null;
 
-  /// as it goes to [to]
-  NewFile _for(String to) => project == to ? this : _now(project: to, id: newUuid());
-
-  NewFile _now({String? project, String? id, bool uploaded = false, bool sending = false, ApiFailure? failed}) =>
-      NewFile(
-        key: key,
-        name: name,
-        type: type,
-        size: size,
-        read: read,
-        bytes: bytes,
-        project: project ?? this.project,
-        id: id ?? this.id,
-        uploaded: uploaded,
-        sending: sending,
-        failed: failed,
-      );
+  NewFile _now({bool uploaded = false, bool sending = false, ApiFailure? failed}) => NewFile(
+    key: key,
+    name: name,
+    type: type,
+    size: size,
+    read: read,
+    id: id,
+    bytes: bytes,
+    uploaded: uploaded,
+    sending: sending,
+    failed: failed,
+  );
 }
 
 /// why a file can't go on a ticket
@@ -301,6 +284,7 @@ class NewFilesNotifier extends Notifier<NewFiles> {
       NewFile(
         name: _name(label, p.name),
         key: _next++,
+        id: newUuid(),
         type: p.type,
         size: p.bytes.length,
         read: () => Stream.value(p.bytes),
@@ -314,7 +298,7 @@ class NewFilesNotifier extends Notifier<NewFiles> {
     final p = await _picked(ref.read(recordingPickerProvider));
     if (p == null || !ref.mounted) return;
     _add(
-      NewFile(name: _name(label, p.name), key: _next++, type: p.type, size: p.size, read: p.read),
+      NewFile(name: _name(label, p.name), key: _next++, id: newUuid(), type: p.type, size: p.size, read: p.read),
       !_recordingTypes.containsKey(p.type)
           ? FileRefusal.type
           : p.size > _recordingLimit
@@ -328,27 +312,25 @@ class NewFilesNotifier extends Notifier<NewFiles> {
 
   void remove(int key) => state = NewFiles(items: [...state.items.where((x) => x.key != key)]);
 
-  Future<void> retry(int key, String project) async {
+  Future<void> retry(int key) async {
     final x = state.items.where((x) => x.key == key).firstOrNull;
-    if (x != null && !x.sending) await _upload(x, project);
+    if (x != null && !x.sending) await _upload(x);
   }
 
   /// Uploads what is not there yet; null when one did not make it.
-  Future<List<String>?> sendAll(String project) async {
-    final ids = await Future.wait([for (final x in state.items) _upload(x, project)]);
+  Future<List<String>?> sendAll() async {
+    final ids = await Future.wait([for (final x in state.items) _upload(x)]);
     return ids.contains(null) ? null : ids.nonNulls.toList();
   }
 
-  Future<String?> _upload(NewFile file, String project) async {
-    final x = file._for(project);
+  Future<String?> _upload(NewFile x) async {
     if (x.uploaded) return x.id;
     _put(x._now(sending: true));
     try {
-      await sendTicketFile(
+      await sendRequestFile(
         ref,
         ws: ref.read(authProvider).workspaceId!,
-        project: project,
-        id: x.id!,
+        id: x.id,
         name: x.name,
         type: x.type,
         size: x.size,
@@ -365,9 +347,9 @@ class NewFilesNotifier extends Notifier<NewFiles> {
 
   /// The files as they wait for the network with the ticket (core/outbox.dart): one the network stopped has not
   /// failed, it waits too.
-  List<NewFile> toKeep(String project) {
+  List<NewFile> toKeep() {
     state = NewFiles(
-      items: [for (final x in state.items) x.failed?.offline ?? false ? x._for(project)._now() : x._for(project)],
+      items: [for (final x in state.items) x.failed?.offline ?? false ? x._now() : x],
       refused: state.refused,
     );
     return state.items;

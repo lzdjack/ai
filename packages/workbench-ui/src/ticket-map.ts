@@ -4,6 +4,7 @@ import type {
   DeliveryCard,
   EnvironmentRow,
   IdentityIssueRow,
+  RequestView,
   TicketDetail,
   TicketStatus,
   TicketSummary,
@@ -73,11 +74,20 @@ export function shortTime(iso: string, t: Translate, now = new Date()) {
 /** Connector names for the source pills, and whether a connector's pill is drawn outlined. */
 export type SourceNames = Record<string, { name: string; outline: boolean }>;
 
+/** Reports that wait to be told where their code is: rows beside the tickets (01 §10.21). */
+export interface WaitingReports {
+  items: RequestView[];
+  /** the caller */
+  me: string;
+  nameOf: (userId: string) => string;
+}
+
 export function groupTickets(
   items: TicketSummary[],
   scope: 'mine' | 'all',
   t: Translate,
   sources: SourceNames = {},
+  waiting: WaitingReports = { items: [], me: '', nameOf: () => '' },
 ): { groups: TicketGroupVM[]; total: number } {
   // "我的": assigned to me, or a delivery step waits on me as tester or MR reviewer; a collected ticket
   // with no fixer yet has nobody else to wait on, so it shows to whoever can see it
@@ -162,9 +172,31 @@ export function groupTickets(
     };
     by.set(key, [...(by.get(key) ?? []), row]);
   }
+  // one that was collected has nobody else to wait on, like a ticket with no fixer
+  const asked = waiting.items.filter(
+    (x) => scope === 'all' || !x.created_by || x.created_by === waiting.me,
+  );
+  if (asked.length)
+    by.set('waiting_you', [
+      ...asked.map((x): TicketRowVM => {
+        const src = x.source ? sources[x.source.connector_id] : undefined;
+        const by = (x.created_by ? waiting.nameOf(x.created_by) : src?.name) || x.title;
+        return {
+          id: x.id,
+          title: x.title,
+          reporter: { name: by, label: by.slice(0, 2) },
+          status: 'orange',
+          ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
+          note: t('request.row.waiting'),
+          noteTone: 'orange',
+          time: shortTime(x.created_at, t),
+        };
+      }),
+      ...(by.get('waiting_you') ?? []),
+    ]);
   return {
     groups: ORDER.filter((k) => by.has(k)).map((k) => ({ key: k, items: by.get(k)! })),
-    total: shown.length,
+    total: shown.length + asked.length,
   };
 }
 
