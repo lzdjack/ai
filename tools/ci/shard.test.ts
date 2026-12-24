@@ -20,7 +20,7 @@ const read = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 describe('测试分份', () => {
   it('每个文件、拆开的文件里每一段，都正好落在一份里', () => {
-    const all = Array.from({ length: 11 }, (_, i) => shard(files, i + 1, 11, read)).flat();
+    const all = Array.from({ length: 12 }, (_, i) => shard(files, i + 1, 12, read)).flat();
     expect(new Set(all).size).toBe(all.length);
     expect([...new Set(all.map((a) => a.replace(/:\d+$/, '')))].sort()).toEqual([...files].sort());
     const split = [...new Set(all.filter((a) => /:\d+$/.test(a)).map((a) => a.split(':')[0]!))];

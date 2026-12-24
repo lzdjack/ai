@@ -1,5 +1,5 @@
 // 改了哪些文件，决定要跑哪些检查（docs/07 §3.3）。tools/verify.mjs 和 .github/ 共用。
-// 命令行：从标准输入读改动的文件名，一行一个，打印 code / mobile / design / sandbox / full / shards；一个都没有时按全都改了算。
+// 命令行：从标准输入读改动的文件名，一行一个，打印 code / mobile / design / full / shards；一个都没有时按全都改了算。
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -16,14 +16,11 @@ export const UI_ONLY =
   /^(apps\/(web|desktop|mobile)|packages\/(admin-ui|ui-kit|ui-spec-react|workbench-ui))\/(?!.*package\.json$)/;
 /** 设计对照表（scripts/build-all.py --check）要核对的 */
 export const DESIGN = /^(docs|reference|scripts|tokens)\//;
-/** 会影响 macOS 系统沙箱的：GitHub 的 Mac 机器常常要排队，PR 上只在改到这些时跑，合入 main 后都跑 */
-const SANDBOX =
-  /^(apps\/bot-executor|packages\/(docker-sandbox|browser-sandbox|egress-net)|infra|tools\/ci|\.github)\/|^apps\/server\/test\/computer|^(pnpm-lock\.yaml|vitest\.config\.ts)$/;
 /** 改了检查本身，手机端那份也跑一遍 */
 export const CHECKS = /^(\.github|tools\/ci)\/|^tools\/verify\.mjs$/;
 
 /** 全量测试分成几份：一份跑完约半分钟到四十秒，再多就都花在准备环境上了 */
-const SHARDS = 11;
+const SHARDS = 12;
 
 // 不用 import.meta.main：GitHub 上这一步用机器自带的 Node，版本旧
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -38,7 +35,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       `code=${code}`,
       `mobile=${any(MOBILE, CHECKS)}`,
       `design=${any(DESIGN)}`,
-      `sandbox=${any(SANDBOX)}`,
       `full=${full}`,
       `shards=${JSON.stringify(shards)}`,
     ].join('\n'),

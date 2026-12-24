@@ -33,7 +33,6 @@ jobs:
     outputs:
       code: ${{ steps.scope.outputs.code }}
       mobile: ${{ steps.scope.outputs.mobile }}
-      sandbox: ${{ steps.scope.outputs.sandbox }}
       design: ${{ steps.scope.outputs.design }}
       full: ${{ steps.scope.outputs.full }}
       shards: ${{ steps.scope.outputs.shards }}
@@ -57,7 +56,7 @@ jobs:
           node tools/ci/scope.mjs < ~/changed | tee ~/scope
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> ~/scope
-          # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上多半没跑，照跑
+          # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上不跑，照跑
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             same=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
               --jq '[.artifacts[] | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
@@ -130,8 +129,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 第 1 份静态分析，其余分着跑测试（tools/verify.mjs）
-        shard: [1, 2, 3]
+        # 第 1 份静态分析，第 2 份测试（tools/verify.mjs）
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,18 +157,27 @@ jobs:
         run: |
           [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
           tools/mobile/bin/flutter precache --universal
-      # 生成代码的中间结果，源没变的部分不用重新算；每次仍会重新生成
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # 生成的代码连同中间结果：源头一字没变就直接用，变了接着上次的增量生成。
+      # key 要列全 tools/mobile/gen.ts 用到的源头
+      - id: generated
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile/.dart_tool
-          key: mobile-gen-${{ steps.flutter.outputs.version }}-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/**', 'tools/mobile/**', 'apps/mobile/pubspec.lock', 'packages/core-protocol/**') }}
-          restore-keys: mobile-gen-${{ steps.flutter.outputs.version }}-
+          path: |
+            apps/mobile/.dart_tool
+            apps/mobile/lib/api
+            apps/mobile/lib/gen
+            apps/mobile/lib/l10n
+            apps/mobile/assets
+          key: mobile-generated-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/theme.css', 'tools/mobile/**', 'packages/ui-kit/src/assets/**', 'apps/mobile/*.yaml', 'apps/mobile/pubspec.lock', 'apps/mobile/.flutter-version') }}
+          restore-keys: mobile-generated-
       - run: pnpm verify --only=mobile --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
+        env:
+          CC_MOBILE_GENERATED: ${{ steps.generated.outputs.cache-hit }}
 
   macos:
     name: macOS 隔离测试
-    needs: scope
-    if: needs.scope.outputs.sandbox == 'true'
+    # 排队可能要十几分钟，放在 PR 上会一直挂着、挡住自动合并，所以合入 main 后才跑
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -186,7 +194,7 @@ jobs:
       - name: 执行器和成员电脑的测试
         run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
 
-  # 只看这一个就知道能不能合。macOS 不算在里面：排队可能要十几分钟，它的结果单独看
+  # 只看这一个就知道能不能合
   result:
     name: 检查结果
     needs: [scope, static, design, tests, mobile]

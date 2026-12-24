@@ -202,8 +202,11 @@ const mobile = async () => {
       skip: `没有检查！改到了手机端，但这台机器没装 Flutter SDK（${FLUTTER_SDK}），装法见 apps/mobile/AGENTS.md §1`,
     };
   const t = Date.now();
-  const gen = await start(bin('tsx'), ['tools/mobile/gen.ts']);
-  if (!gen.ok) return gen;
+  // GitHub 上源头一字没变时，生成的代码从缓存拿（.github/workflows/verify.yml）
+  if (process.env.CC_MOBILE_GENERATED !== 'true') {
+    const gen = await start(bin('tsx'), ['tools/mobile/gen.ts']);
+    if (!gen.ok) return gen;
+  }
   const note = `其中生成 ${((Date.now() - t) / 1000).toFixed(1)}s`;
   const flutter = (...args) =>
     start(path.join(ROOT, 'tools/mobile/bin/flutter'), args, path.join(ROOT, 'apps/mobile'));
