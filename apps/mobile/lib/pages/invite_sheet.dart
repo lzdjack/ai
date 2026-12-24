@@ -1,6 +1,8 @@
 // 剪贴板识别邀请 (定稿图 `移动端-剪贴板识别邀请` screen 1, 07 M3g): the sheet over the home page when a copied
 // invitation is found, or one is typed in 账号与空间. A dead invitation and one for another address show
 // as the PC does (packages/workbench-ui/src/invite.tsx InviteDeadCard, InviteMismatchCard).
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -229,5 +231,58 @@ class InviteSheet extends ConsumerWidget {
         ),
       ),
     ];
+  }
+}
+
+/// 「已加入 X」 (定稿图 `移动端-加入提示与账号补充` screen 1): over the page at the top for a few seconds, or until tapped.
+class JoinedToast extends ConsumerStatefulWidget {
+  const JoinedToast({super.key});
+
+  @override
+  ConsumerState<JoinedToast> createState() => _JoinedToastState();
+}
+
+class _JoinedToastState extends ConsumerState<JoinedToast> {
+  Timer? _away;
+
+  @override
+  void dispose() {
+    _away?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(joinedProvider, (_, name) {
+      _away?.cancel();
+      if (name != null) _away = Timer(const Duration(seconds: 4), ref.read(joinedProvider.notifier).clear);
+    });
+    final name = ref.watch(joinedProvider);
+    if (name == null) return const SizedBox.shrink();
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: CcPhoneWidth(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: GestureDetector(
+              onTap: ref.read(joinedProvider.notifier).clear,
+              // above the navigator there is no page to give the text its style
+              child: DefaultTextStyle(
+                style: CupertinoTheme.of(context).textTheme.textStyle,
+                child: Semantics(
+                  liveRegion: true,
+                  child: CcToast(
+                    icon: CupertinoIcons.checkmark_circle_fill,
+                    iconColor: context.cc.inkGreen,
+                    text: L.of(context).mInvJoined(name),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

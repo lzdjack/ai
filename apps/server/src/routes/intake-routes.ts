@@ -13,6 +13,7 @@ import {
   SaveTriggerRequest,
   SourceFieldList,
   TicketFieldFilters,
+  TriggerList,
   DeleteConfigQuery,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -42,8 +43,10 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   const p = <T>(req: FastifyRequest) => req.params as T;
 
   // triggers of one ticket-source connector (connector drawer, section 2)
-  app.get('/v1/workspaces/:ws/connectors/:id/triggers', { schema: { params: Item } }, async (req) =>
-    ik.listTriggers(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
+  app.get(
+    '/v1/workspaces/:ws/connectors/:id/triggers',
+    { schema: { params: Item, response: { 200: TriggerList } } },
+    async (req) => ik.listTriggers(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
   );
   app.put(
     '/v1/workspaces/:ws/connectors/:id/triggers',

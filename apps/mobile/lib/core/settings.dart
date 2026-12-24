@@ -25,18 +25,94 @@ final connectorsProvider = FutureProvider.autoDispose<List<ConnectorRow>>(
   (ref) async => (await _get(ref, (api, ws) => api.connectors.getWorkspacesConnectors(ws: ws))).items,
 );
 
-/// What the platform of a connector is called (公司 Jira → Jira), by plugin id: PC's `platformOf`. The answer
-/// carries each plugin's form schemas, so the contract leaves it untyped; the names are all that is read.
-final platformNamesProvider = FutureProvider.autoDispose<Map<String, String>>((ref) async {
+/// The connector plugins. The answer carries each plugin's form schemas, so the contract leaves it untyped.
+final _pluginsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-  if (ws == null) return const {};
+  if (ws == null) return const [];
   final r = await ref.read(authProvider.notifier).dio.get<Map<String, dynamic>>('/v1/workspaces/$ws/plugins');
-  return {for (final Map<String, dynamic> x in r.data!['items'] as List) x['id'] as String: x['name'] as String};
+  return [for (final Map<String, dynamic> x in r.data!['items'] as List) x];
 });
+
+/// What the platform of a connector is called (公司 Jira → Jira), by plugin id: PC's `platformOf`.
+final platformNamesProvider = FutureProvider.autoDispose<Map<String, String>>(
+  (ref) async => {for (final x in await ref.watch(_pluginsProvider.future)) x['id'] as String: x['name'] as String},
+);
 
 final runnersProvider = FutureProvider.autoDispose<List<RunnerSummary>>(
   (ref) async => (await _get(ref, (api, ws) => api.runners.getWorkspacesRunners(ws: ws))).items,
 );
+
+/// One project's rule on a ticket platform, in the words of 「各项目收哪些单」 (packages/workbench-ui/src
+/// intake-sources.tsx `ruleLine`).
+class IntakeRule {
+  const IntakeRule({required this.lists, required this.fields});
+
+  /// the condition in the plugin's own field order: chosen projects, and states a report must enter
+  final List<(bool quoted, List<String> values)> lists;
+  final List<(String name, List<Values> values)> fields;
+
+  String text(L l) => [
+    lists.map((x) => x.$1 ? l.ikQuote(x.$2.first) : x.$2.join(l.ikSep)).join(),
+    for (final (name, values) in fields) l.ikRulesField(name, values.map((v) => _valueText(l, v)).join(l.ikSep)),
+  ].where((x) => x.isNotEmpty).join(' · ');
+}
+
+/// packages/workbench-ui/src/source-fields.tsx `valueText`
+String _valueText(L l, Values v) => v.id.isEmpty ? l.sfNotFilled : (v.text.isEmpty ? v.id : v.text);
+
+/// packages/workbench-ui/src/intake-parts.tsx `triggerFields`, `conditionSummary`
+List<(bool, List<String>)> conditionParts(Object? schema, Map<String, Object?> condition) {
+  final s = schema is Map ? schema : const {};
+  final required = s['required'] is List ? s['required'] as List : const [];
+  final props = s['properties'] is Map ? s['properties'] as Map : const {};
+  final out = <(bool, List<String>)>[];
+  for (final MapEntry(:key, value: f) in props.entries) {
+    if (f is! Map) continue;
+    final v = condition[key];
+    final widget = f['x-cc-widget'];
+    if (widget == 'remote-projects') {
+      if (v is List && v.isNotEmpty) out.add((false, [for (final x in v) '$x']));
+    } else if (widget != 'query' &&
+        !(f['anyOf'] is List && (f['anyOf'] as List).any((x) => x is Map && x['const'] is String)) &&
+        required.contains(key) &&
+        '${v ?? ''}'.trim().isNotEmpty) {
+      out.add((true, ['$v']));
+    }
+  }
+  return out;
+}
+
+/// 收单条件 by connector, for who may manage projects (the server refuses the others: only the state shows then).
+final intakeRulesProvider = FutureProvider.autoDispose<Map<String, List<IntakeRule>>>((ref) async {
+  final sources = await ref.watch(intakeSourcesProvider.future);
+  if (sources.isEmpty) return const {};
+  final connectors = {for (final c in await ref.watch(connectorsProvider.future)) c.id: c};
+  final plugins = await ref.watch(_pluginsProvider.future);
+  return _get(ref, (api, ws) async {
+    final lists = await sources
+        .map((s) => api.connectors.getWorkspacesConnectorsByIdTriggers(ws: ws, id: s.connectorId))
+        .wait;
+    return {
+      for (final (i, s) in sources.indexed)
+        s.connectorId: [
+          for (final t in lists[i].items)
+            IntakeRule(
+              lists: conditionParts(
+                plugins.where((p) => p['id'] == s.pluginId).firstOrNull?['trigger_schema'],
+                t.condition,
+              ),
+              fields: [
+                for (final f in t.fieldConditions)
+                  (
+                    connectors[s.connectorId]?.ticketFields.where((x) => x.key == f.key).firstOrNull?.name ?? f.key,
+                    f.values,
+                  ),
+              ],
+            ),
+        ],
+    };
+  });
+});
 
 enum SourceState { ok, failed, stale, never }
 

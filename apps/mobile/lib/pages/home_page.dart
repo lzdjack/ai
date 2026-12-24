@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
+import '../core/ai_colleague.dart';
 import '../core/notices.dart';
 import '../core/outbox.dart';
 import '../core/session.dart';
@@ -16,10 +17,13 @@ import '../core/ticket_filter.dart';
 import '../core/tickets.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
+import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'home_empty.dart';
 import 'new_ticket_page.dart';
 import 'outbox_parts.dart';
+import 'review_dock.dart' show showFailure;
+import 'shell_page.dart' show shellTabProvider;
 import 'ticket_filter_sheet.dart';
 
 class HomePage extends ConsumerStatefulWidget {
@@ -61,6 +65,19 @@ class _HomePageState extends ConsumerState<HomePage> {
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  /// 问 AI 同事 from a search with no result: the question waits in the main conversation's input.
+  Future<void> _ask(String question) async {
+    try {
+      final sessions = await ref.read(aiSessionsProvider.future);
+      if (!mounted) return;
+      final main = sessions.firstWhere((x) => x.kind == AiSessionSummaryKind.main);
+      ref.read(aiDraftProvider(main.id).notifier).put(question);
+      ref.read(shellTabProvider.notifier).select(CcTab.ai);
+    } on Object catch (e) {
+      if (mounted) await showFailure(context, ApiFailure.from(e));
+    }
   }
 
   @override
@@ -227,6 +244,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       where: _filter == null ? null : groupTitle(l, _filter!),
                       inAll: items.length,
                       onAll: () => setState(() => _filter = null),
+                      onAsk: _ask,
                     )
                   else if (groups.isEmpty && filter.any)
                     _FilterNone(

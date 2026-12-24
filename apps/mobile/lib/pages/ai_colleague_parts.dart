@@ -1286,6 +1286,20 @@ class _AicComposerState extends ConsumerState<AicComposer> {
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
+    // words left before this input was on screen (a search with no result, home_page.dart)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _take(ref.read(aiDraftProvider(widget.sessionId)));
+    });
+  }
+
+  void _take(String? t) {
+    if (t == null) return;
+    _text.value = TextEditingValue(
+      text: t,
+      selection: TextSelection.collapsed(offset: t.length),
+    );
+    _focus.requestFocus();
+    ref.read(aiDraftProvider(widget.sessionId).notifier).taken();
   }
 
   @override
@@ -1318,15 +1332,7 @@ class _AicComposerState extends ConsumerState<AicComposer> {
     final c = context.cc;
     final v = ref.watch(aiSessionProvider(widget.sessionId));
     final n = ref.read(aiSessionProvider(widget.sessionId).notifier);
-    ref.listen(aiDraftProvider(widget.sessionId), (_, t) {
-      if (t == null) return;
-      _text.value = TextEditingValue(
-        text: t,
-        selection: TextSelection.collapsed(offset: t.length),
-      );
-      _focus.requestFocus();
-      ref.read(aiDraftProvider(widget.sessionId).notifier).taken();
-    });
+    ref.listen(aiDraftProvider(widget.sessionId), (_, t) => _take(t));
     final running = v.running;
     final words = _text.text.trim();
     final canSend = !_busy && words.isNotEmpty && v.detail != null;

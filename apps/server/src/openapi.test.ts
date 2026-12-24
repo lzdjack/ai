@@ -131,9 +131,14 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/org-units',
   'GET /v1/workspaces/{ws}/invitations',
   'POST /v1/workspaces/{ws}/invitations',
+  // 发布：第一次用时填本人的账号；还没有发布时看发布参数填了没有
+  'GET /v1/workspaces/{ws}/me/accounts',
+  'PUT /v1/workspaces/{ws}/me/accounts/{id}',
+  'GET /v1/workspaces/{ws}/projects/{id}/release-config',
   // Skills 与设置
   'GET /v1/workspaces/{ws}/connectors',
   'GET /v1/workspaces/{ws}/intake/sources',
+  'GET /v1/workspaces/{ws}/connectors/{id}/triggers',
   'PUT /v1/workspaces/{ws}/skills/{sid}/draft',
   'POST /v1/workspaces/{ws}/skills',
   'POST /v1/workspaces/{ws}/skills/{sid}/copy',

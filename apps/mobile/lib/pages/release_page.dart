@@ -10,6 +10,7 @@ import '../api/export.dart';
 import '../core/evidence.dart' show LogTone;
 import '../core/plugins.dart';
 import '../core/release.dart';
+import '../core/release_account.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -18,8 +19,9 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
+import 'account_sheet.dart';
 import 'change_page.dart';
-import 'evidence_parts.dart' show StepDot, Nothing;
+import 'evidence_parts.dart' show StepDot;
 import 'round_reopen.dart';
 import 'review_dock.dart' show TintButton, showFailure, showTicketMenu;
 import 'shell_page.dart' show shellTabProvider;
@@ -80,6 +82,72 @@ LogTone _logTone(StepTone t) => switch (t) {
 
 // —— the Dock list ——
 
+/// 还没有发布 (定稿图 `移动端-空状态` screen 2; release-list.tsx `ReleaseEmpty`): the way a release goes, and which
+/// project's release settings are still to fill in on the computer.
+class _NoReleases extends ConsumerWidget {
+  const _NoReleases();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final c = context.cc;
+    final todo = ref.watch(releaseTodoProvider).value;
+    return Padding(
+      padding: const EdgeInsets.only(top: 34),
+      child: Column(
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(color: c.blue, borderRadius: BorderRadius.circular(18)),
+            child: const Icon(CupertinoIcons.rocket, size: 28, color: _white),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            l.relEmptyTitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: c.text),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            l.relEmptySub,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, height: 1.6, color: c.text2),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 5,
+            runSpacing: 8,
+            children: [
+              for (final (i, t) in [l.relEmptyApproved, l.relEmptyTest, l.relEmptyRetest, l.relEmptyProd].indexed) ...[
+                if (i > 0) Text('→', style: TextStyle(fontSize: 12, color: c.text3)),
+                Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(999)),
+                  child: Center(
+                    widthFactor: 1,
+                    child: Text(
+                      t,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (todo != null) ...[
+            const SizedBox(height: 12),
+            CcNotice(icon: CupertinoIcons.exclamationmark_triangle, title: l.mRelTodo(todo), sub: l.mRelTodoSub),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Dock「发布」: every ticket's releases in one list, in progress, waiting for you, finished.
 class ReleasesPage extends ConsumerWidget {
   const ReleasesPage({super.key, required this.onTicket, required this.onUnbuilt});
@@ -121,7 +189,7 @@ class ReleasesPage extends ConsumerWidget {
                   ),
                 )
               else if (groups.isEmpty)
-                Nothing(title: l.mRelEmptyTitle, hint: l.mRelEmptyHint),
+                const _NoReleases(),
               for (final (g, rows) in groups) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(6, 14, 4, 8),
@@ -486,10 +554,7 @@ class ReleaseTab extends ConsumerWidget {
               ),
               if (vm.trunk != null) ...[
                 const SizedBox(height: 4),
-                Text(
-                  vm.trunk!.subtitle,
-                  style: TextStyle(fontSize: 13, color: c.text2, height: 1.4),
-                ),
+                Text(vm.trunk!.subtitle, style: TextStyle(fontSize: 13, color: c.text2, height: 1.4)),
               ],
             ],
           ),
@@ -525,7 +590,12 @@ class ReleaseBody extends ConsumerWidget {
     final outdated = ref.watch(ticketProvider(id).select((t) => t.value?.reopen?.outdated ?? false));
     final notice = [
       if (outdated) ...[
-        CcNotice(icon: CupertinoIcons.exclamationmark_triangle, blue: true, title: l.wbReopenOutdated, sub: l.wbReopenHint),
+        CcNotice(
+          icon: CupertinoIcons.exclamationmark_triangle,
+          blue: true,
+          title: l.wbReopenOutdated,
+          sub: l.wbReopenHint,
+        ),
         const SizedBox(height: 12),
       ],
     ];
@@ -536,11 +606,7 @@ class ReleaseBody extends ConsumerWidget {
         children: [
           ...notice,
           if (wb != null) ...[
-            CcNotice(
-              icon: CupertinoIcons.clock_fill,
-              title: wb.title,
-              sub: wb.body,
-            ),
+            CcNotice(icon: CupertinoIcons.clock_fill, title: wb.title, sub: wb.body),
             const SizedBox(height: 12),
           ],
           if (ap != null) ...[
@@ -583,10 +649,7 @@ class ReleaseBody extends ConsumerWidget {
               sub: '${side.reviewer} · ${side.sub}',
             ),
           ],
-          if (trunk.merged) ...[
-            const SizedBox(height: 12),
-            _TrunkCompleteCard(id: id, trunk: trunk),
-          ],
+          if (trunk.merged) ...[const SizedBox(height: 12), _TrunkCompleteCard(id: id, trunk: trunk)],
         ],
       );
     }
@@ -692,11 +755,7 @@ class ReleaseBody extends ConsumerWidget {
       children: [
         ...notice,
         if (wb != null) ...[
-          CcNotice(
-            icon: CupertinoIcons.clock_fill,
-            title: wb.title,
-            sub: wb.body,
-          ),
+          CcNotice(icon: CupertinoIcons.clock_fill, title: wb.title, sub: wb.body),
           const SizedBox(height: 12),
         ],
         if (rb != null) ...[
@@ -824,10 +883,7 @@ class _TrunkStepsCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (s.tag != null) ...[
-                    const SizedBox(width: 8),
-                    RelTag(s.tag!),
-                  ],
+                  if (s.tag != null) ...[const SizedBox(width: 8), RelTag(s.tag!)],
                 ],
               ),
             ),
@@ -937,10 +993,7 @@ class _TrunkCompleteCardState extends ConsumerState<_TrunkCompleteCard> {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            l.relTrunkDoneBody,
-            style: TextStyle(fontSize: 13.5, color: c.text2, height: 1.5),
-          ),
+          Text(l.relTrunkDoneBody, style: TextStyle(fontSize: 13.5, color: c.text2, height: 1.5)),
           if (widget.trunk.canComplete) ...[
             const SizedBox(height: 14),
             CcPrimaryButton(
@@ -952,12 +1005,7 @@ class _TrunkCompleteCardState extends ConsumerState<_TrunkCompleteCard> {
           ],
           if (_error != null) ...[
             const SizedBox(height: 10),
-            CcToast(
-              icon: CupertinoIcons.exclamationmark_circle_fill,
-              iconColor: c.inkRed,
-              text: _error!,
-              danger: true,
-            ),
+            CcToast(icon: CupertinoIcons.exclamationmark_circle_fill, iconColor: c.inkRed, text: _error!, danger: true),
           ],
         ],
       ),
@@ -1376,12 +1424,21 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
 
   DeliveryNotifier get _n => ref.read(deliveryProvider(widget.id).notifier);
 
-  Future<void> _run(Future<void> Function() action) async {
+  /// [label]: the button's words. The action needs the caller's own account and there is none yet: it is asked for
+  /// here, then the action goes on (release-tab.tsx `act`).
+  Future<void> _run(String label, Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
-      await action();
-    } on ApiFailure catch (f) {
-      if (mounted) await showFailure(context, f);
+      while (true) {
+        try {
+          return await action();
+        } on ApiFailure catch (f) {
+          final connector = missingAccount(f);
+          if (!mounted) return;
+          if (connector == null) return await showFailure(context, f);
+          if (!await askAccount(context, connector, label) || !mounted) return;
+        }
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1439,7 +1496,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
             approve: _GreenButton(
               label: l.relPillRetestPassed,
               busy: _busy,
-              onPressed: () => _run(() => _n.retest(r.taskId, pass: true)),
+              onPressed: () => _run(l.relPillRetestPassed, () => _n.retest(r.taskId, pass: true)),
             ),
           ),
         ],
@@ -1457,7 +1514,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
               icon: CupertinoIcons.checkmark_alt,
               label: l.relRecPass,
               busy: _busy,
-              onPressed: () => _run(() => _n.approval(approve: true)),
+              onPressed: () => _run(l.relRecPass, () => _n.approval(approve: true)),
             ),
           ),
         ],
@@ -1476,7 +1533,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
               icon: CupertinoIcons.checkmark_alt,
               label: l.relReviewApprove,
               busy: _busy,
-              onPressed: () => _run(() => _n.mergeReview(head, approve: true)),
+              onPressed: () => _run(l.relReviewApprove, () => _n.mergeReview(head, approve: true)),
             ),
           ),
         ],
@@ -1487,7 +1544,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
         icon: CupertinoIcons.arrow_clockwise,
         label: retry?.label ?? l.mLogRetry,
         busy: _busy,
-        onPressed: () => _run(() => _n.retry(key)),
+        onPressed: () => _run(retry?.label ?? l.mLogRetry, () => _n.retry(key)),
       );
       under = retry?.note;
     } else if (side is SideTester && side.start != null) {
@@ -1498,7 +1555,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           icon: CupertinoIcons.rocket,
           label: s.label,
           busy: _busy,
-          onPressed: s.enabled ? () => _run(() => _n.startTest(vm.round)) : null,
+          onPressed: s.enabled ? () => _run(s.label, () => _n.startTest(vm.round)) : null,
         ),
       );
       under = s.who;
@@ -1509,7 +1566,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           icon: CupertinoIcons.arrow_merge,
           label: s.label,
           busy: _busy,
-          onPressed: () => _run(() => _n.startTest(vm.round)),
+          onPressed: () => _run(s.label, () => _n.startTest(vm.round)),
         ),
       );
       under = s.note;
@@ -1520,7 +1577,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           icon: CupertinoIcons.arrow_merge,
           label: m.label,
           busy: _busy,
-          onPressed: () => _run(_n.requestMain),
+          onPressed: () => _run(m.label, _n.requestMain),
         ),
       );
       under = m.note;
@@ -1540,7 +1597,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
             icon: CupertinoIcons.rocket,
             label: l.relGateTitle,
             busy: _busy,
-            onPressed: () => _run(_n.releaseProd),
+            onPressed: () => _run(l.relGateTitle, _n.releaseProd),
           ),
         ],
       );

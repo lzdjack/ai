@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'onboarding.dart' show writableProjects;
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart' show shortTime;
@@ -1743,6 +1744,24 @@ class DeliveryNotifier extends AsyncNotifier<DeliveryView> {
     ),
   );
 }
+
+/// 还没有发布时: the first project ready for fixing whose release settings are not all filled in, by name
+/// (apps/desktop/src/renderer/app.tsx `releaseTodo`).
+final releaseTodoProvider = FutureProvider.autoDispose<String?>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return null;
+  final api = ref.read(apiProvider);
+  try {
+    final (p, r) = await (api.projects.getWorkspacesProjects(ws: ws), api.repos.getWorkspacesRepos(ws: ws)).wait;
+    for (final x in writableProjects(p.items, r.items)) {
+      final v = await api.projects.getWorkspacesProjectsByIdReleaseConfig(ws: ws, id: x.id);
+      if (v.items.any((i) => i.releaseMissing)) return x.name;
+    }
+    return null;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
 /// The Dock「发布」list.
 final releasesProvider = AsyncNotifierProvider<ReleasesNotifier, ReleaseList>(ReleasesNotifier.new);
