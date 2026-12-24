@@ -376,6 +376,16 @@ export interface RepoUsage {
 export const AI_ACCESS_LEVELS = ['look', 'fix'] as const;
 export type AiAccessLevel = (typeof AI_ACCESS_LEVELS)[number];
 
+export const AiAccessGroup = Type.Object(
+  {
+    /** a group's path as the platform writes it (`web`, `web/hr`) */
+    path: Type.String({ minLength: 1, maxLength: 300 }),
+    level: Type.Enum(AI_ACCESS_LEVELS),
+  },
+  { additionalProperties: false },
+);
+export type AiAccessGroup = Static<typeof AiAccessGroup>;
+
 /**
  * Which of a code source's repositories the AI may look in (06 §16.20.1 第 39 条): only those attached
  * to the workspace, or these groups' too. No group is inside another, so one level holds for a
@@ -384,17 +394,7 @@ export type AiAccessLevel = (typeof AI_ACCESS_LEVELS)[number];
 export const AiAccess = Type.Object(
   {
     mode: Type.Enum(['attached', 'groups']),
-    groups: Type.Array(
-      Type.Object(
-        {
-          /** a group's path as the platform writes it (`web`, `web/hr`) */
-          path: Type.String({ minLength: 1, maxLength: 300 }),
-          level: Type.Enum(AI_ACCESS_LEVELS),
-        },
-        { additionalProperties: false },
-      ),
-      { maxItems: 200 },
-    ),
+    groups: Type.Array(AiAccessGroup, { maxItems: 200 }),
   },
   { additionalProperties: false },
 );
@@ -412,9 +412,13 @@ export type SaveAiAccessRequest = Static<typeof SaveAiAccessRequest>;
 export const SaveAiAccessResponse = Type.Object({ ai_access: AiAccess, rev: Type.Integer() });
 export type SaveAiAccessResponse = Static<typeof SaveAiAccessResponse>;
 
-/** The groups a code source's repositories are in, each with how many (its subgroups' too). */
+/** A group on the platform and how many repositories it has, its subgroups' too. */
+export const RepoGroup = Type.Object({ path: Type.String(), repos: Type.Integer() });
+export type RepoGroup = Static<typeof RepoGroup>;
+
+/** The groups a code source's repositories are in. */
 export const RepoGroupList = Type.Object({
-  items: Type.Array(Type.Object({ path: Type.String(), repos: Type.Integer() })),
+  items: Type.Array(RepoGroup),
   next_cursor: Type.Union([Type.String(), Type.Null()]),
   /** the platform has more repositories than were read */
   has_more: Type.Boolean(),

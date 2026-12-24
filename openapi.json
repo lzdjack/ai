@@ -16310,27 +16310,30 @@
             "type": "array",
             "maxItems": 200,
             "items": {
-              "type": "object",
-              "required": [
-                "path",
-                "level"
-              ],
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 300
-                },
-                "level": {
-                  "enum": [
-                    "look",
-                    "fix"
-                  ],
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false
+              "$ref": "#/components/schemas/AiAccessGroup"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AiAccessGroup": {
+        "type": "object",
+        "required": [
+          "path",
+          "level"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "level": {
+            "enum": [
+              "look",
+              "fix"
+            ],
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -28488,6 +28491,21 @@
           }
         }
       },
+      "RepoGroup": {
+        "type": "object",
+        "required": [
+          "path",
+          "repos"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "repos": {
+            "type": "integer"
+          }
+        }
+      },
       "RepoGroupList": {
         "type": "object",
         "required": [
@@ -28499,19 +28517,7 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "path",
-                "repos"
-              ],
-              "properties": {
-                "path": {
-                  "type": "string"
-                },
-                "repos": {
-                  "type": "integer"
-                }
-              }
+              "$ref": "#/components/schemas/RepoGroup"
             }
           },
           "next_cursor": {
