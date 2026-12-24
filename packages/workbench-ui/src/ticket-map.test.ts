@@ -142,6 +142,19 @@ it('交付卡：只靠测试验证的一轮不画截图框，写改法和复现�
   expect(browser.kind === 'bot' && browser.delivery?.reproTests).toBeUndefined();
 });
 
+it('「证据」标签上的数字把录屏也算进去', () => {
+  const round1 = detail({}).rounds[0]!;
+  const delivery = {
+    ...round1.delivery!,
+    screenshots: [{ name: 'head-after', sha256: 'x', evidence_id: null }],
+    videos: [
+      { side: 'before' as const, duration_ms: 8_458 },
+      { side: 'after' as const, duration_ms: 2_317 },
+    ],
+  };
+  expect(vm(detail({ rounds: [{ ...round1, delivery }] })).counts.evidence).toBe(3);
+});
+
 it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步骤按里程碑平铺，右边写已用多久', () => {
   const steps = [
     { key: 'prepare', title: null, status: 'done' },
