@@ -271,6 +271,8 @@ export const RoundRecord = Type.Object({
       comment: Nullable(Type.String()),
     }),
   ),
+  /** its workflow has the round retested in a test environment; false: there is no retest to wait for */
+  retest_planned: Type.Boolean(),
   tests: Type.Array(RoundTestRun),
   /** the host's verdict of the delivery */
   checks: Type.Array(Type.Object({ key: Type.String(), ok: Type.Boolean() })),

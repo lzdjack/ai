@@ -54,6 +54,8 @@ export function useReleaseTab(o: {
   onReopen?: (() => void) | null;
   /** 去设置 · 执行器 ›: opens Settings → Executors */
   onOpenExecutors?: (() => void) | null;
+  /** 去设置 ›: opens Settings → Projects on this project */
+  onOpenProject?: ((projectId: string) => void) | null;
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -170,6 +172,9 @@ export function useReleaseTab(o: {
       ? { reopen: { outdated: o.detail.reopen.outdated, onOpen: o.onReopen } }
       : {}),
     ...(o.onOpenExecutors ? { onOpenExecutors: o.onOpenExecutors } : {}),
+    ...(o.onOpenProject && o.detail
+      ? { onOpenProject: () => o.onOpenProject!(o.detail!.project_id) }
+      : {}),
     onAccount: (which) => {
       const c =
         which === 'provider' ? view.config?.provider_connector_id : view.config?.code_connector_id;

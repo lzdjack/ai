@@ -891,6 +891,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setSettingsSection('executors');
     setDock('settings');
   };
+  const openProject = (projectId: string) => {
+    slots.closePage();
+    setSettingsSection('projects');
+    setSettingsProject(projectId);
+    setDock('settings');
+  };
   const release = useReleaseTab({
     ws,
     me,
@@ -903,6 +909,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     onOpenChange: () => setTab('code'),
     onComplete: complete,
     onOpenExecutors: openExecutors,
+    onOpenProject: openProject,
     onReopen: () => setDialog('reopen'),
     onChanged: () => {
       void loadList();
@@ -1217,6 +1224,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           list={releases}
           connectors={connectors}
           onOpenExecutors={openExecutors}
+          onOpenProject={openProject}
           onRollback={slots.openRollback}
           onConfigure={
             releaseTodo

@@ -124,6 +124,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
                   child: AicFeed(
                     sessionId: widget.id,
                     task: task,
+                    taskResult: r,
                     tail: r == null ? null : AicTaskResultCard(result: r, bug: bug, onOpenTicket: _openTicket),
                     bottom: dock ? AicResultDock.room + pad : 12 + pad + CcSize.mInputH + 14,
                     onForked: widget.onOpen,
