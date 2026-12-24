@@ -140,7 +140,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
         <div class="cc-empty" style="padding:12px 14px">
           <span class="cc-app-icon cc-app-icon-sm" style="background:linear-gradient(155deg,#5AA0FF,#1F6FFF)">{I("inbox",14)}</span>
           <b class="f13">暂无待审核工单</b>
-          <span class="f11 t3">所有接入来源均正常，也可直接点「+」手动建单</span>
+          <span class="f11 t3">所有接入来源均正常，也可直接点「+」说一句</span>
         </div>
 
         <div class="cc-empty-dashed" style="margin-top:auto">
@@ -168,7 +168,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
           <div class="ov-card">
             <div class="ov-stage"><div class="ov-scr"></div><div class="ov-dlg"></div></div>
             <b>居中弹窗 · 440 / 540 / 650</b>
-            <span>sm 确认 / md 打回配号 / lg 手动新建工单</span>
+            <span>sm 确认 / md 打回配号 / lg 新建工单</span>
           </div>
           <div class="ov-card">
             <div class="ov-stage"><div class="ov-scr"></div><div class="ov-sht"></div></div>

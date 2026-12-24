@@ -364,7 +364,6 @@ def m_skills():
         return f'<div class="lr"><span class="av2" style="width:38px;height:38px;border-radius:11px;background:{SK_BG}">{I("layers",18,2)}</span><div class="grow mn"><div class="row g6"><span class="lt ell grow">{n}</span>{extra}</div><div class="ls ell" style="margin-top:2px">{d}</div></div></div>'
     inner = f'''<div class="pad">
   <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">AI 照着做的方法</div><div class="lgt">Skills</div></div><span class="nb2 glass">{I("download",17)}</span><span class="nb2" style="margin-left:8px;background:var(--btn-pri-bg);color:#fff">{I("plus",18,2.4)}</span></div>
-  <div class="cc-m-seg" style="margin-top:12px"><span class="on">Skills</span><span>学到的 3</span></div>
   <div class="gh">我的<span>4</span></div>
   <div class="grp glass">
     {sk("页面交互回归 · 我的版本","修单：审批 · PC 15:02 保存",'<span class="tag tg-o">草稿</span>')}
@@ -1241,7 +1240,7 @@ def m_ai_list():
     {lr(box("clock"), "每天 09:00 早报", "工作日 · 下次明天 09:00")}
   </div>
   <div class="grp glass" style="margin-top:10px">
-    {lr(box("book"), "记忆与规则", "记住的要求 3 · 待你确认 1", f'{I("chevr",14)}', o)}
+    {lr(box("book"), "AI 记住的", "23 件事 · 1 件等你点头", f'{I("chevr",14)}', o)}
   </div>
 </div>'''
     return phone(inner)
@@ -1878,68 +1877,9 @@ def m_uis_more():
     return phone(inner)
 
 
-# ---------- AI 同事 · 记忆与规则（AC7c）：从「话题和任务」最下面一行进来 ----------
-def _mem_row(text, meta, right=None):
-    r = right or f'<span class="f12 t3" style="flex:none">{I("more",16)}</span>'
-    return (f'<div class="row g10" style="padding:11px 0;border-top:1px solid var(--hair);align-items:flex-start">'
-            f'<div class="col grow" style="gap:3px;min-width:0"><span style="font-size:14.5px;line-height:1.5">{text}</span><span class="f12 t3">{meta}</span></div>{r}</div>')
-
-
-def _mem_sec(title, sub, body, n):
-    return (f'<div class="dcard" style="margin:0;padding:13px 14px"><div class="row g8"><span style="font-size:15px;font-weight:700">{title}</span><span class="tg tg-n">{n}</span></div>'
-            f'<div class="f12 t3" style="margin:3px 0 4px;line-height:1.5">{sub}</div>{body}</div>')
-
-
-def _mem_add(t):
-    return f'<div class="row g8 f13 t3" style="margin-top:8px;height:44px;padding:0 12px;border-radius:12px;background:var(--fill)">{I("plus",15)}{t}</div>'
-
-
 def _mem_list(top, body):
     """从上往下排的列表（不是对话流），底部羽化表示还能往下滚"""
     return f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:40px;display:flex;flex-direction:column;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 28px);mask-image:linear-gradient(0deg,transparent 0,#000 28px)">{body}</div>'
-
-
-def _mem_grp(t, n):
-    return f'<div class="row g8" style="padding:10px 0 7px;border-top:1px solid var(--hair)"><span class="f13 w7">{t}</span><span class="tg tg-n">{n}</span></div>'
-
-
-def m_memory():
-    pend = (f'<div class="dcard" style="margin:0;padding:13px 14px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
-            f'<div class="row g8"><span style="font-size:15px;font-weight:700">待你确认</span><span class="tg tg-o">1</span></div>'
-            f'<div style="font-size:14.5px;line-height:1.5;margin-top:6px">老接口 /v1/flow 下个月下线，新代码用 /v2/flow</div>'
-            f'<div class="f12 t3" style="margin-top:3px">李娜提的 · 批准后修审批的每一单都带</div>'
-            f'{_mbtns(("不批", _SEC), ("批准", _PRI))}</div>')
-    team = _mem_sec("共用经验", "全队的 AI 都会带上，你教过一次，同事不用再教",
-                    _mem_grp("审批中心", 14)
-                    + _mem_row("撤回后要清掉草稿缓存，不然再提交状态会错", "你教的 · 近 60 天带进 7 张单")
-                    + _mem_row("审批单的打印样式在 print.less，不在组件里", "周宁教的（已离开）· 近 60 天没用过")
-                    + _mem_grp("全团队", 9)
-                    + _mem_row("正式环境发布窗口是工作日 10:00–17:00", "王敏写的 · 近 60 天带进 31 张单"), 23)
-    inner = f'''{nav("话题和任务", "记忆与规则", "")}
-{_mem_list(100, f"""
-  <div class="f12 t3" style="line-height:1.5;padding:0 2px">你教一次，全队都会 · 只有个人习惯留在你自己这里</div>
-  {pend}
-  {team}""")}'''
-    return phone(inner)
-
-
-def m_memory_more():
-    share = (f'<div style="margin:6px 0 8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--blue) 8%,transparent)"><div class="f13" style="line-height:1.5">有 6 条说的是项目的事，同事现在还用不上</div>'
-             f'<button class="bigbtn" style="margin-top:8px;height:44px;background:var(--btn-pri-bg);color:#fff">挑一挑，给全队用</button></div>')
-    mem = _mem_sec("只有我", "你的个人习惯，别人看不到，管理员也看不到",
-                   share + _mem_row("先给我看结论，再讲过程", "你写的 · 12 月 3 日")
-                   + _mem_row("补卡失败先查班次缓存", "AI 在主对话里记下 · 可以给全队用")
-                   + _mem_add("写一条，默认给全队用"), 8)
-    rules = _mem_sec("记住的要求", "你亲口说过、点过「记住」的话，每次回答都带上",
-                     _mem_row("「改动超过 3 个文件先问我」", "所有对话 · 一直有效")
-                     + _mem_row("「这周先别动支付模块」", "所有对话 · 12 月 20 日前")
-                     + _mem_row("「回答用中文，代码注释用英文」", "只在「下周发布节奏」· 一直有效"), 3)
-    inner = f'''{nav("话题和任务", "记忆与规则", "")}
-{_mem_list(100, f"""
-  {mem}
-  {rules}
-  <div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("lock",13)}你自己的习惯不进修单，换个人修结果也一样</div>""")}'''
-    return phone(inner)
 
 
 # ---------- AI 同事 · 动态与主动检查（AC7d） ----------
@@ -2167,11 +2107,10 @@ BOARDS = {
     "notices": ("移动端 · 通知列表", [(m_ntc_all, "点工单列表右上角的铃铛", "点一条就到那张单、那个话题；合并的写清几条"), (m_ntc_todo, "待我处理", "只留要你动手的；插件的确认直接在这里点"), (m_ntc_empty, "没有要处理的", "铃铛上的红点也一起消失"), (m_ntc_lock, "锁屏 · AI 同事的确认卡", "只说是哪一类动作，具体内容解锁后在卡上看")]),
     "ai-task": ("移动端 · AI 同事 · 任务页", [(m_task_run, "任务 · 进行中", "看进度，点上面一条看任务信息"), (m_task_info, "任务信息", "来源、代码改动、验收检查、电脑"), (m_task_stopask, "点「停止」", "手机上先确认一次，防误触"), (m_task_stopped, "已停止", "停之前做到哪了，可以接着做")]),
     "ai-result": ("移动端 · AI 同事 · 改代码结果卡", [(m_result_top, "结果卡 · 需人判断", "先看系统判定和各项检查；L2 要到电脑上审"), (m_result_more, "往下看", "改了哪些文件、AI 的说明，对不上的标未核实"), (m_result_ev, "点一个证据", "这项检查怎么跑的、输出是什么"), (m_result_home, "主对话里", "通过可以直接去审核；AI 说通过但没过，照系统的写")]),
-    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 最上面进动态，要你管的任务排前，最下面进记忆与规则"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
+    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 最上面进动态，要你管的任务排前，最下面进「AI 记住的」"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
     "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
-    "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "说的是项目的那几条，一次给全队用")]),
     "ai-feed": ("移动端 · AI 同事 · 动态", [(m_feed, "动态", "「话题和任务」最上面进来；主动检查发现和定时结果都在这里"), (m_feed_settings, "主动检查设置", "默认关闭 · 查什么、多久一次、免打扰时段不推送结束后汇总一条")]),
     "ly-blocks": ("移动端 · 可搭界面 · 区块", [(m_ly_board, "团队看板", "工单列表最上面一行进来；电脑上两栏，手机上从上往下排"), (m_ly_ticket, "工单里的团队区块", "放在对话最上面，点标题能收起"), (m_ly_empty, "还没搭的时候", "只有能搭团队界面的人看得到；手机上让 AI 同事起草，拖零件到电脑上")]),
     "ly-states": ("移动端 · 可搭界面 · 卡片的几种样子", [(m_ly_states, "卡片没出数的时候", "一张卡出错、认不得、没数据或正在查，别的卡照常"), (m_ly_noperm, "没权限的人请 AI 起草", "能看预览，保存是灰的")]),

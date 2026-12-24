@@ -85,7 +85,7 @@ def drawer():
         <div class="row g8" style="margin-top:8px"><span class="f11 lnk w6">+ 再加一个条件</span></div></div>
       <div class="row g8 f11 t3" style="border-top:1px solid var(--hair);padding-top:9px"><span class="grow">类型、环境、修复人、复测人、优先级对照</span><span class="lnk w6">展开 5 项 ›</span></div>
     </div>
-    {fields_sec(f'<div class="srcf">{HEAD}{frow(*F_MOD)}{frow(*F_BIZ)}{frow(*F_CUS)}</div><div class="row g10"><span class="f12 t2" style="flex:none">字段条件都对不上的单</span><div style="width:226px">{sel("放进「需处理」，等人指定项目", "cc-select-sm")}</div></div>', ADD)}
+    {fields_sec(f'<div class="srcf">{HEAD}{frow(*F_MOD)}{frow(*F_BIZ)}{frow(*F_CUS)}</div><div class="row g10"><span class="f12 t2" style="flex:none">字段条件都对不上的单</span><div style="width:226px">{sel("让 AI 自己找，拿不准问一句", "cc-select-sm")}</div></div>', ADD)}
   </div>
   <div class="cc-drawer-ft"><button class="cc-btn cc-btn-ghost" style="color:var(--ink-red);padding:0 8px">停用 / 删除</button><span class="grow"></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button><button class="cc-btn cc-btn-lg cc-btn-glass">{I("search",14)}试采预览</button><button class="cc-btn cc-btn-lg cc-btn-pri">保存鉴权与收单规则</button></div>
@@ -191,7 +191,7 @@ def lnk(t):
     return f'<span class="f12 lnk w6" style="flex:none;white-space:nowrap">{t}</span>'
 
 
-def urow(key, title, tag, act="指定项目 ›"):
+def urow(key, title, tag, act="去回答 ›"):
     return f'<div class="urow"><span class="sc10 sc-j">{key}</span><span class="f13 w6 ell grow">{title}</span><span class="cc-tag cc-tag-o" style="flex:none">{tag}</span>{lnk(act) if act else ""}</div>'
 
 
@@ -202,11 +202,11 @@ def states():
     s2 = (f'<div class="card" style="padding:14px 16px"><div class="row g8" style="margin-bottom:12px"><span class="cc-spinner cc-spinner-sm"></span><span class="f13 w6">正在向公司 Jira 要字段列表</span></div><div class="col g10">{skel}</div></div>'
           f'<div class="card" style="padding:14px 16px"><div class="f13 w6" style="color:var(--ink-red)">没拿到字段列表</div><div class="f12 t2" style="margin:5px 0 10px;line-height:1.6">公司 Jira 拒绝了这个账号（403）。让 Jira 管理员给 bot-jira 开浏览权限，再试一次。已经添加的字段照常收。</div><span class="cc-btn cc-btn-xs cc-btn-sec">{I("refresh",12,2.2)}再试一次</span></div>')
     s3 = (urow("SHOP-3352", "优惠券叠加后金额不对", "所属模块「营销」没有规则收")
-          + warn("Jira 上新增了选项「营销」，还没有哪条收单规则收它。这些单先放在这里，今天有 3 张。")
-          + f'<div class="card" style="padding:12px 14px"><div class="f13 w7">指定项目</div><div class="row g10" style="margin-top:8px"><div class="grow">{sel("收银")}</div><span class="cc-btn cc-btn-pri">收进来</span></div><div class="row g8" style="margin-top:10px"><span class="cc-checkbox is-checked">{I("check",11,3)}</span><span class="f12 t2">以后所属模块是「营销」的都收进「收银」</span></div></div>')
+          + warn("Jira 上新增了选项「营销」，还没有哪条收单规则收它。AI 在自己找，今天有 3 张，这张拿不准。")
+          + f'<div class="card" style="padding:12px 14px"><div class="f13 w7">这张单的代码在哪？</div><div class="row g10" style="margin-top:8px"><div class="grow">{sel("收银")}</div><span class="cc-btn cc-btn-pri">开始修</span></div><div class="row g8" style="margin-top:10px"><span class="cc-checkbox is-checked">{I("check",11,3)}</span><span class="f12 t2">以后所属模块是「营销」的都收进「收银」</span></div></div>')
     gone = '<span class="cc-tag cc-tag-o" style="justify-self:end;padding:0 6px">找不到</span>'
     s4 = (fields_sec(f'<div class="srcf">{frow("所属模块","单选","支付、退款 等 6 个",gone)}{frow(*F_BIZ)}</div>'
-          + warn("Jira 上已经没有「所属模块」。以前的单还留着原来的值；用它做条件的「收银」「会员」两条规则先停收，新单进「需处理」。", lnk("换一个字段")), ADD))
+          + warn("Jira 上已经没有「所属模块」。以前的单还留着原来的值；用它做条件的「收银」「会员」两条规则先停用，新单由 AI 自己找。", lnk("换一个字段")), ADD))
     s5 = (f'<div class="dlg" style="position:relative;left:auto;top:auto;transform:none;width:100%;box-sizing:border-box;padding:18px 20px"><div class="row g8"><span class="f17 w7 grow">先改收单规则，再移除「所属模块」</span><span class="cc-close">{I("x",15,2.2)}</span></div>'
           f'<div class="f13 t2" style="margin:8px 0 12px;line-height:1.65">「收银」「会员」两条规则拿它做条件，移除以后就分不清收进哪个项目。</div><div class="row g10"><span class="grow"></span><span class="cc-btn cc-btn-sec">知道了</span><span class="cc-btn cc-btn-pri">去改规则</span></div></div>'
           + f'<div class="row g8 f12 t2" style="padding:0 4px">{I("undo",13)}<span class="grow">没有规则用的字段直接移除，10 秒内可以撤销；再加回来，以前的值还在</span></div>')
@@ -219,7 +219,7 @@ def states():
           f'<div class="urow" style="padding:8px 12px"><span class="sc10 sc-j">SHOP-3341</span><span class="f12 w6 ell grow">退款成功后余额没更新</span><span class="f12 t3">所属模块 退款 · 业务线 国内</span></div></div>'
           + warn("最近 50 张里还有 4 张「营销」、1 张没填所属模块，没有规则收。", lnk("加一条规则")))
     t = [("还没加字段", "连接器抽屉第 3 段的空态", s1), ("正在拿、没拿到", "「添加字段」弹窗里；没拿到写原因", s2),
-         ("对方新增了选项", "设置 → 来源采集 → 需处理；收的时候可以顺手记住", s3), ("对方把字段删了", "不猜、不乱分：用到它的规则停收", s4),
+         ("对方新增了选项", "设置 → 来源采集；答一句，可以顺手记住", s3), ("对方把字段删了", "用到它的规则停用，单子照收", s4),
          ("移除还在用的字段", "先说清哪几条规则在用", s5), ("没有权限", "看得到、改不了", s6),
          ("插件还不支持", "收单照常；没有新版可升时不显示「去看更新」", s7), ("试采时先看一眼", "保存前就能发现哪些值没人收", s8)]
     return '<div class="sg">' + "".join(tile(i + 1, *x) for i, x in enumerate(t)) + "</div>"

@@ -2,9 +2,8 @@
 """DP11 真实环境走查缺陷修复 · 移动端一板（06 §17、01 §10.15 / §10.20）：
 ① 工单对话里的「验收检查」卡：还没人确认时审核通过按钮灰掉，点「确认」就地确认；
 ② 点「看内容」打开的验收检查（期望、谁写的、系统跑过的三次结果、测试文件），底部确认；
-③ 手动新建工单（工单列表右上 +）：项目、类型、优先级、修复人、标题、复现步骤、附件；
-④ 单主干的「发布」页：合回主分支就是最后一步，修复完成能点；
-⑤ 一张单改了两个仓（DP13d）：逐仓写审核人和进度。
+③ 单主干的「发布」页：合回主分支就是最后一步，修复完成能点；
+④ 一张单改了两个仓（DP13d）：逐仓写审核人和进度。
 外壳复用 shell_m.py 的状态栏和 m.css 的 .phone / .nav / .cc-m-seg / .sheet / .dock2 / .grp / .ir。
 用法：python3 scripts/gen-mobile-dp11.py
 """
@@ -113,30 +112,6 @@ def m_sheet():
     return phone(bg, sheet)
 
 
-def m_new():
-    def pill(t, on=False, dim=False):
-        st = ("background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);border:1px solid color-mix(in srgb,var(--blue) 45%,transparent)" if on
-              else "background:var(--fill);color:var(--text-2);border:1px solid transparent") + (";opacity:.45" if dim else "")
-        return f'<span style="height:36px;padding:0 13px;border-radius:999px;font-size:14px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap;{st}">{t}</span>'
-    lab = lambda t: f'<div class="f13 w6 t2" style="margin:12px 4px 6px">{t}</div>'
-    inner = f'''{nav("取消", "新建工单", '<span class="f15 w7 lnk" style="justify-self:end">创建</span>')}
-<div class="pad" style="position:absolute;left:0;right:0;top:100px;bottom:34px;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 28px);mask-image:linear-gradient(0deg,transparent 0,#000 28px)">
-  <div class="f12 t3" style="padding:0 4px">不用外部工单系统，直接交给 AI 同事修 · 编号自动给</div>
-  {lab("所属项目")}<div class="row g8" style="flex-wrap:wrap">{pill("my-test · 已开工", True)}{pill("审批 · 已开工")}{pill("网关 · 不能改", dim=True)}</div>
-  {lab("类型")}<div class="row g8">{pill("Bug", True)}{pill("需求")}</div>
-  {lab("优先级")}<div class="row g8">{pill("P1 紧急", True)}{pill("P2 高")}{pill("P3 普通")}</div>
-  <div class="grp glass" style="margin-top:14px">
-    <div class="ir" style="min-height:var(--m-row-h)"><span class="f14 grow">修复人</span><span class="av2" style="width:24px;height:24px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span><span class="f14 t2">林某（我）</span>{I("chevr",15,st="color:var(--text-3)")}</div>
-    <div class="ir" style="min-height:var(--m-row-h)"><span class="f14 grow">复现环境</span><span class="f14 t3">不选 · 纯代码问题</span>{I("chevr",15,st="color:var(--text-3)")}</div>
-  </div>
-  {lab("问题标题")}<div class="cc-m-input" style="display:flex;align-items:center;border-color:var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo)"><span class="f15">满减优惠券金额计算不对</span></div>
-  {lab("复现步骤与期望结果")}<div class="cc-m-input" style="height:96px;padding:10px 12px;font-size:14px;line-height:1.55;color:var(--text-2)">用满 100 减 20 的券，小计正好 100 元时没减；期望减 20。</div>
-  <div class="row g10" style="margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--fill)">{I("camera",17,st="color:var(--ink-blue)")}<span class="f14 grow">加截图或录屏</span><span class="f12 t3">可以不加</span></div>
-  <div class="f12 t3" style="margin:10px 4px 0;line-height:1.55">正文和附件至少填一样。创建后按项目流程和优先级排队，团队同事开着时先分诊。</div>
-</div>'''
-    return phone(inner)
-
-
 def m_release():
     def st(n, what, tg):
         return f'<div class="ir" style="min-height:58px">{ck()}<div class="col grow" style="gap:1px;min-width:0"><span class="f14 w6">{n}</span><span class="f12 t3 ell">{what}</span></div>{tg}</div>'
@@ -192,7 +167,6 @@ def m_repos():
 PHONES = [
     (m_review, "工单 · 验收检查等你确认", "审核通过灰掉，写清先做什么"),
     (m_sheet, "看验收检查的内容", "三次结果、测试文件；底部确认"),
-    (m_new, "手动新建工单", "工单列表右上「+」进来；修复人默认自己"),
     (m_release, "单主干 · 交付完成", "合回主分支后修复完成能点"),
     (m_repos, "一张单改了两个仓 · 正在合", "逐仓写审核人和进度"),
 ]
@@ -203,9 +177,9 @@ def board(title, phones):
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:2314px;gap:44px">{cols}</div>
+</head><body><div class="board" style="width:1880px;gap:44px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
-(OUT / "m-dp11.html").write_text(board("移动端 · 确认验收检查与手动建单", PHONES), encoding="utf-8")
+(OUT / "m-dp11.html").write_text(board("移动端 · 确认验收检查和交付完成", PHONES), encoding="utf-8")
 print("→", OUT / "m-dp11.html")

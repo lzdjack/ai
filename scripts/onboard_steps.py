@@ -127,7 +127,7 @@ def STEP_PAGES(page, CHECK):
       <div class="sech" style="margin-top:18px">
         <b>工单平台</b>
         <span class="tag tg-n" style="height:19px;font-size:10.5px">可选 · 可跳过</span>
-        <span class="sub">列出能接工单平台的连接器 · 不接也能进工作台点「+」手动建单</span>
+        <span class="sub">列出能接工单平台的连接器 · 不接也能进工作台点「+」说一句就修</span>
       </div>
       <div class="cgrid">
         <div class="ccard opt">
@@ -144,7 +144,7 @@ def STEP_PAGES(page, CHECK):
         </div>
         <div class="ccard addc">
           <div class="row g8" style="color:var(--text)">{I("plus",16,st="color:var(--ink-blue)")}<b class="f14">添加更多工单连接器</b></div>
-          <div class="f12 t3" style="line-height:1.55">支持 Tita 工单、GitHub Issues、插件市场第三方连接器或通用 Webhook / MCP；也可先跳过直接手动建单</div>
+          <div class="f12 t3" style="line-height:1.55">支持 Tita 工单、GitHub Issues、插件市场第三方连接器或通用 Webhook / MCP；也可先跳过，说一句就能修</div>
           <div class="row g6" style="margin-top:2px">
             <span class="tag tg-b" style="height:20px;font-size:11px">+ Tita 工单</span>
             <span class="tag tg-n" style="height:20px;font-size:11px">+ GitHub Issues</span>
@@ -771,7 +771,7 @@ html.dark .tsec2{{background:rgba(255,255,255,.038)}}
         </div>
         <div class="obx" style="width:276px;flex:none">
           <div class="f13 w7">开工后怎么干活</div>
-          <div class="f12 t2" style="margin-top:6px;line-height:1.6">已接 Jira 自动收单的 2 张单马上开始修，AI 自动匹配目标项目；你也可以随时点「+」手动新建工单。</div>
+          <div class="f12 t2" style="margin-top:6px;line-height:1.6">已接 Jira 自动收单的 2 张单马上开始修，AI 自己找代码在哪；你也可以随时点「+」说一句。</div>
           <div class="col g6" style="margin-top:10px">
             <div class="tk"><span class="sc10 sc-j">Jira</span><span class="grow ell">OKR-412 对齐视图子目标重复</span></div>
             <div class="tk"><span class="sc10 sc-j">Jira</span><span class="grow ell">OKR-418 目标导入日期错一天</span></div>

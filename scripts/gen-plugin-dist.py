@@ -612,7 +612,7 @@ def m_onboard():
     <div class="col grow" style="gap:1px;min-width:0"><span class="f14 w6">公司代码仓库</span><span class="f11 t3 mono ell">git.tita.cloud · 2 个仓库</span></div><span class="okt">{I("check", 12, 3)}已连通</span></div>
   <div class="row" style="margin:14px 2px 8px"><span class="f13 w7 grow">推荐装的插件<span class="chp c-n" style="margin-left:6px">可选 · 可跳过</span></span><span class="f12 lnk">看全部 ›</span></div>
   {rec("GitLab 集成", "git", "blue", "你们的仓库地址是 <b>GitLab</b>。装上后能自动开合并请求、同步改动")}
-  {rec("Jira 集成", "inbox", "indigo", "想让 Jira 里的 Bug 自动进来就装；不装也能手动建单、用表单收单")}
+  {rec("Jira 集成", "inbox", "indigo", "想让 Jira 里的 Bug 自动进来就装；不装也能说一句就修、用表单收单")}
   {rec("紧急回滚（Apollo）", "undo", "red", "你们发布用 <b>Apollo</b>。正式环境出问题时一键回到上一个版本", True)}
   <div class="f12 t3" style="margin:10px 2px 0;line-height:1.5">默认什么都不装，不装插件也能修单、审核、发布。</div>
 </div>
