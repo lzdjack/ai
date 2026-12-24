@@ -3949,7 +3949,7 @@ def p_aicomputer():
               f'{sep}<div class="f12 t3" style="padding-top:8px">空出来自动唤醒，任务接着做</div>'),
               "同时开几台由管理员在「设置 → 执行器」里定，推荐默认 2 台。排着的任务 30 秒没人再要就不排了，任务卡上写原因。")
     t5 = tile(5, "用的是你的本机", "桌面端登记过本机", my_pc_card("#34C759,#1E9E45", "这台 Mac · 在线", "在隔离的工作区里，不碰你自己的文件",
-              [("在用", "复测 TK-20855"), ("浏览器", "用你装的 Chrome，单独一份资料")],
+              [("在用", "复测 TK-20855"), ("浏览器", "用你装的浏览器，单独一份资料")],
               f'<div class="row g8" style="margin-top:10px"><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec" style="flex:1">{I("settings",13)}设置</button></div>'),
               "本机不休眠也不排队；桌面端关掉或电脑合上就算不在线，要用电脑的任务等它回来。")
     t6 = tile(6, "还没登记本机", "只在桌面端出现", my_pc_card(GRAY_PC, "休眠中", "要开浏览器、跑命令时自动唤醒",
@@ -3982,7 +3982,7 @@ def p_ailocal():
       <span class="cc-close">{I("x",15,2.2)}</span>
     </div>
     {opt(True, "shield", "隔离的工作区", "AI 在单独的目录里干活",
-         [("folder", "只能读写自己的工作目录，看不到你的文档、钥匙和浏览器资料"), ("globe", "出网照「AI 同事出网」的规则走，和服务器上的电脑一样"), ("eye", "浏览器用你装的 Chrome，单独一份资料，你能看画面、接手")],
+         [("folder", "只能读写自己的工作目录，看不到你的文档、钥匙和浏览器资料"), ("globe", "出网照「AI 同事出网」的规则走，和服务器上的电脑一样"), ("eye", "用你装的浏览器，单独一份资料，你能看画面、接手")],
          '<span class="tag tg-g">推荐</span>')}
     {opt(False, "alert", "直接用这台电脑", "AI 能碰到你自己的文件和登录状态",
          [("lock", "每次要跑命令、改文件都先问你"), ("users", "空间管理员可以关掉这个选项")])}

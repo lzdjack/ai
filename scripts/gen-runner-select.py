@@ -127,7 +127,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
         <div class="opt-desc">用这台电脑修你个人空间里的 Bug，不用买服务器，装好就能开工。</div>
         <div class="tags">
           <span class="tg">不用另装软件</span>
-          <span class="tg">用已装的 Chrome</span>
+          <span class="tg">用已装的浏览器</span>
         </div>
         <div class="opt-foot">下一步：准备这台电脑（约 20 秒）</div>
       </div>
