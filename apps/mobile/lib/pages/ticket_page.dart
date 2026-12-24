@@ -136,6 +136,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     if (topic != null) {
       ref.listen(aiSessionProvider(topic), (was, now) {
         int said(AiSessionView? v) => (v?.detail?.items.length ?? 0) + (v?.sent.length ?? 0);
+        // a result is read from the top: what the AI says while nobody asked does not move it
+        if (d != null && resultRound(d) != null && !_talk) return;
         if (said(now) > said(was) && was?.detail != null) _toEnd();
       });
     }
