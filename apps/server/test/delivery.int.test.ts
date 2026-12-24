@@ -3101,9 +3101,14 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     };
     const prefs = await call('PUT', `${ws()}/notify-settings`, { digest_hour: 0 });
     expect(prefs.status).toBe(200);
+    // a run that crosses midnight must not turn today's approval into yesterday's
+    await su.query(
+      "update platform_confirms set created_at = now() + interval '1 minute' where ticket_id = $1",
+      [c.id],
+    );
     expect(await digest()).toEqual([]);
     await su.query(
-      "update platform_confirms set created_at = created_at - interval '1 day' where ticket_id = $1",
+      "update platform_confirms set created_at = created_at - interval '2 days' where ticket_id = $1",
       [c.id],
     );
     const told = await digest();
