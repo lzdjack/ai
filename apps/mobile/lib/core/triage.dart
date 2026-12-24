@@ -1,11 +1,12 @@
 // 团队同事收单分诊与设置的状态管理（AC9e，06 §16.18）：
 // - ticketTriageProvider(ticketId)：一张单的分诊卡、采纳/改/撤销/重新分诊、补充信息表单与评论操作
-// - teamAgentProvider / triageRulesProvider / teamAgentStatsProvider：手机端团队同事开关与规则批准/停用
+// - teamAgentProvider：手机端团队同事开关
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart' hide Key;
 import '../api/models/key.dart' as api_key;
 import '../l10n/app_localizations.dart';
+import 'ai_colleague.dart' show rememberedProvider;
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart';
@@ -18,11 +19,6 @@ String triageErrorText(L l, Object err) {
   if (f.offline) return l.mLoginServerDown;
   return switch (f.code) {
     'team_agent.invalid_settings' => l.errorTeamAgentInvalidSettings,
-    'triage.rule_not_found' => l.errorTriageRuleNotFound,
-    'triage.rule_text_invalid' => l.errorTriageRuleTextInvalid,
-    'triage.rule_not_pending' => l.errorTriageRuleNotPending,
-    'triage.rule_not_active' => l.errorTriageRuleNotActive,
-    'triage.rule_not_editable' => l.errorTriageRuleNotEditable,
     'triage.disabled' => l.errorTriageDisabled,
     'triage.ticket_closed' => l.errorTriageTicketClosed,
     'triage.already_running' => l.errorTriageAlreadyRunning,
@@ -137,37 +133,32 @@ class TicketTriageNotifier extends AsyncNotifier<TicketTriageView?> {
   );
 
   Future<TicketTriageView> skipInfoRequest(String reqId) => _mutate(
-    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdSkip(
-      ws: _ws,
-      id: ticketId,
-      reqId: reqId,
-    ),
+    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdSkip(ws: _ws, id: ticketId, reqId: reqId),
   );
 
   Future<TicketTriageView> confirmInfoRequest(String reqId) => _mutate(
-    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdConfirm(
-      ws: _ws,
-      id: ticketId,
-      reqId: reqId,
-    ),
+    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdConfirm(ws: _ws, id: ticketId, reqId: reqId),
   );
 
   Future<TicketTriageView> resendInfoRequest(String reqId) => _mutate(
-    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdResend(
-      ws: _ws,
-      id: ticketId,
-      reqId: reqId,
-    ),
+    (api) => api.tickets.postWorkspacesTicketsByIdInfoRequestsByReqIdResend(ws: _ws, id: ticketId, reqId: reqId),
   );
 
-  Future<TriageRuleRow> proposeRule(String text) async {
+  /// 「以后都这样」：教一句分单时用的（docs/06 §16.20.1 第 9 条）
+  Future<CreatedLesson> teach(String text) async {
     try {
-      final row = await ref.read(apiProvider).teamAgent.postWorkspacesTeamAgentRules(
-        ws: _ws,
-        body: CreateTriageRuleRequest(text: text.trim(), fromTicketId: ticketId),
-      );
-      ref.invalidate(triageRulesProvider);
-      ref.invalidate(teamAgentStatsProvider);
+      final row = await ref
+          .read(apiProvider)
+          .lessons
+          .postWorkspacesLessons(
+            ws: _ws,
+            body: CreateLessonRequest(
+              text: text.trim(),
+              usedFor: CreateLessonRequestUsedFor.triage,
+              sourceTicketId: ticketId,
+            ),
+          );
+      ref.invalidate(rememberedProvider);
       return row;
     } on Object catch (e) {
       throw ApiFailure.from(e);
@@ -204,79 +195,16 @@ class TeamAgentNotifier extends AsyncNotifier<TeamAgentView> {
   /// Changed by someone else meanwhile: read again, or every later save would send the same old rev.
   Future<TeamAgentView> _patch(UpdateTeamAgentRequest Function(int? rev) body) async {
     try {
-      final next = await ref.read(apiProvider).teamAgent.patchWorkspacesTeamAgent(ws: _ws, body: body(state.value?.rev));
+      final next = await ref
+          .read(apiProvider)
+          .teamAgent
+          .patchWorkspacesTeamAgent(ws: _ws, body: body(state.value?.rev));
       state = AsyncData(next);
       return next;
     } on Object catch (e) {
       final f = ApiFailure.from(e);
       if (f.code == 'common.rev_conflict') ref.invalidateSelf();
       throw f;
-    }
-  }
-}
-
-/// 团队同事最近 7 天统计（用来展示待批准规则数徽标）
-final teamAgentStatsProvider = FutureProvider.autoDispose<TeamAgentStats?>((ref) async {
-  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-  if (ws == null) return null;
-  try {
-    return await ref.read(apiProvider).teamAgent.getWorkspacesTeamAgentStats(ws: ws, days: 7);
-  } on Object {
-    return null;
-  }
-});
-
-/// 团队同事分诊规则列表（待批准 + 在用）
-final triageRulesProvider = AsyncNotifierProvider<TriageRulesNotifier, TriageRuleList>(TriageRulesNotifier.new);
-
-class TriageRulesNotifier extends AsyncNotifier<TriageRuleList> {
-  String get _ws => ref.read(authProvider).workspaceId!;
-
-  @override
-  Future<TriageRuleList> build() async {
-    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-    if (ws == null) throw ApiFailure('auth.signed_out', '');
-    try {
-      return await ref.read(apiProvider).teamAgent.getWorkspacesTeamAgentRules(ws: ws);
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-  }
-
-  Future<void> _reload() async {
-    ref.invalidate(teamAgentStatsProvider);
-    ref.invalidateSelf(asReload: true);
-    await future;
-  }
-
-  Future<void> approve(String id) async {
-    try {
-      await ref.read(apiProvider).teamAgent.postWorkspacesTeamAgentRulesByIdApprove(ws: _ws, id: id);
-      await _reload();
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-  }
-
-  Future<void> reject(String id, {String? reason}) async {
-    try {
-      await ref.read(apiProvider).teamAgent.postWorkspacesTeamAgentRulesByIdReject(
-        ws: _ws,
-        id: id,
-        body: RejectTriageRuleRequest(reason: (reason ?? '').trim().isEmpty ? null : reason!.trim()),
-      );
-      await _reload();
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-  }
-
-  Future<void> disable(String id) async {
-    try {
-      await ref.read(apiProvider).teamAgent.postWorkspacesTeamAgentRulesByIdDisable(ws: _ws, id: id);
-      await _reload();
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
     }
   }
 }
