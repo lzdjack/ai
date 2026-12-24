@@ -5,19 +5,15 @@ import path from 'node:path';
 /**
  * Removes a file or directory, whatever is there. On Windows one a program still has open cannot be
  * removed, and a program lets go a moment after it ended: this tries for some two seconds. (rmSync's
- * own maxRetries does nothing there: Node 24 throws EPERM at once.) The links in it go first, each
- * by itself: the Node of the desktop client looks through a link rmSync comes to (error 448 where
- * Windows forbids that), and what a link points to is not ours to remove.
+ * own maxRetries does nothing there: Node 24 throws EPERM at once.) Nor is the rest left to rmSync:
+ * the one in the Node of the desktop client fails on a read-only file, which every clone has, and
+ * looks through the links it comes to (error 448 where Windows forbids that).
  */
 export function remove(p: string): void {
   if (process.platform !== 'win32') return fs.rmSync(p, { recursive: true, force: true });
   for (let wait = 25; ; wait *= 2) {
     try {
-      if (!dropLink(p)) {
-        removeLinks(p);
-        fs.rmSync(p, { recursive: true, force: true });
-      }
-      return;
+      return removeEach(p);
     } catch (e) {
       if (wait > 1000) throw e;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
@@ -25,31 +21,28 @@ export function remove(p: string): void {
   }
 }
 
-/**
- * Takes a link to a directory away (or an empty directory), and says whether it did. rmdir never
- * goes into it; unlink reads where it points first, and fails on what AppContainer writes there.
- */
-function dropLink(p: string): boolean {
+/** What a link points to is not ours to remove: only the link goes. */
+function removeEach(p: string): void {
+  // takes an empty directory, and a link to one: never goes into it, where unlink reads where it
+  // points first and fails on what AppContainer writes there
+  if (gone(() => fs.rmdirSync(p))) return;
+  const at = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (!at) return;
+  if (!at.isDirectory()) return fs.unlinkSync(p);
+  for (const e of fs.readdirSync(p, { withFileTypes: true })) {
+    const inside = path.join(p, e.name);
+    if (e.isFile()) fs.unlinkSync(inside);
+    else removeEach(inside);
+  }
+  fs.rmdirSync(p);
+}
+
+function gone(take: () => void): boolean {
   try {
-    fs.rmdirSync(p);
+    take();
     return true;
   } catch {
     return false;
-  }
-}
-
-function removeLinks(dir: string): void {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    // a file, or nothing there
-    return;
-  }
-  for (const e of entries) {
-    const at = path.join(dir, e.name);
-    if (e.isDirectory()) removeLinks(at);
-    else if (e.isSymbolicLink() && !dropLink(at)) fs.unlinkSync(at);
   }
 }
 

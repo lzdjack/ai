@@ -272,8 +272,10 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
       } finally {
         await h.stop();
       }
+      // this executor's only: others on the computer have theirs
+      const mine = path.basename(home).replace(/-m1$/, '');
       const left = fs.readdirSync(path.join(process.env.LOCALAPPDATA!, 'Packages'));
-      expect(left.filter((x) => x.startsWith('cc-plugin-'))).toEqual([]);
+      expect(left.filter((x) => x.startsWith(mine))).toEqual([]);
     },
     180_000,
   );
