@@ -400,7 +400,9 @@ export function IntakeSources(p: {
         .filter(Boolean)
         .join(' · '),
       env: env
-        ? (projectId && envs[projectId]?.find((e) => e.env_code === env)?.name) || env
+        ? ((projectId ? envs[projectId] : Object.values(envs).flat())?.find(
+            (e) => e.env_code === env,
+          )?.name ?? env)
         : t('ik.cd.env.first'),
     });
   };

@@ -139,13 +139,13 @@ export function RequestFileRow(p: {
       ) : null}
       <button
         type="button"
-        className="cc-close"
-        style={{ width: 24, height: 24 }}
+        className="rv-plain t3"
+        style={{ display: 'flex' }}
         aria-label={t('request.files.remove', { name: x.file.name })}
         disabled={p.busy}
         onClick={p.onRemove}
       >
-        <CloseIcon width={12} height={12} />
+        <CloseIcon width={13} height={13} />
       </button>
     </div>
   );

@@ -136,12 +136,14 @@ export function NewRequestDialog(p: {
     value: K,
     options: readonly (readonly [K, string])[],
     onChange: (v: K) => void,
+    // still AI's to find out, not a value that already stands
+    left: boolean,
     disabled = false,
   ) => (
     <div className="row g8">
       <span className="f13 t2 wb-req-k">{label}</span>
       <Pick
-        className={`cc-select-sm${value ? '' : ' is-auto'}`}
+        className={`cc-select-sm${left ? ' is-auto' : ''}`}
         style={{ flex: 1, minWidth: 0 }}
         value={value}
         label={label}
@@ -261,6 +263,7 @@ export function NewRequestDialog(p: {
               placeId,
               [[AUTO, t('request.f.place.auto')], ...ready.map((x) => [x.id, x.name] as const)],
               setPlaceId,
+              !placeId,
             )}
             {field(
               t('request.f.priority'),
@@ -270,6 +273,7 @@ export function NewRequestDialog(p: {
                 ...PRIORITIES.map((x) => [x, t(`request.f.priority.${x}`)] as const),
               ],
               setPriority,
+              !priority,
             )}
             {field(
               t('request.f.reviewer'),
@@ -281,6 +285,7 @@ export function NewRequestDialog(p: {
                   .map((x) => [x.user_id, x.name] as const),
               ],
               setFixerId,
+              !fixerId && !mine,
               !fixers.length,
             )}
             {field(
@@ -292,6 +297,7 @@ export function NewRequestDialog(p: {
                 ...(envs.length ? [[NO_ENV, t('request.f.env.none')] as const] : []),
               ],
               setEnv,
+              false,
               !envs.length,
             )}
             <div className="f12 t3">{t('request.f.note')}</div>
@@ -350,8 +356,8 @@ const FileRow = ({ file }: { file: TicketFile }) => (
       )}
     </span>
     <div className="col grow" style={{ minWidth: 0 }}>
-      <span className="f12 w6 ell">{file.name}</span>
-      <span className="f11 wb-file-sub">{sizeLabel(file.size_bytes)}</span>
+      <span className="f13 w6 ell">{file.name}</span>
+      <span className="f12 wb-file-sub">{sizeLabel(file.size_bytes)}</span>
     </div>
   </div>
 );

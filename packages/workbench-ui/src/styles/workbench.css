@@ -1119,9 +1119,9 @@
 .wb-req-files {
   max-height: 176px;
   margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+}
+.wb-req-files .wb-file + .wb-file {
+  margin-top: 8px;
 }
 .wb-req-tools {
   margin-top: 10px;
@@ -1202,22 +1202,15 @@
 .wb-file {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
+  gap: 8px;
   flex: none;
-  padding: 0 10px 0 8px;
+  padding: 7px 10px;
   border-radius: 11px;
   background: var(--fill);
 }
 .wb-file-ic {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
   flex: none;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--blue) 14%, transparent);
   color: var(--ink-blue);
 }
 .wb-file-sub {
@@ -1227,7 +1220,6 @@
   background: color-mix(in srgb, var(--red) 9%, transparent);
 }
 .wb-file.is-bad .wb-file-ic {
-  background: color-mix(in srgb, var(--red) 14%, transparent);
   color: var(--ink-red);
 }
 .wb-file.is-bad .wb-file-sub,
