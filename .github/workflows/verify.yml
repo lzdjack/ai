@@ -19,6 +19,10 @@ concurrency:
 env:
   # PR 上检出的是「合进 main 以后」的提交，第一个父提交就是 main：按它算改了什么。其余情况全跑
   CC_VERIFY_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+  # 设计图有近 800MB，只有对照表那份要看，别的都不拉
+  WITHOUT_IMAGES: |
+    /*
+    !/reference/images/
   VERIFY_ALL: ${{ github.event_name != 'pull_request' && '--all' || '' }}
 
 jobs:
@@ -30,6 +34,7 @@ jobs:
       code: ${{ steps.scope.outputs.code }}
       mobile: ${{ steps.scope.outputs.mobile }}
       sandbox: ${{ steps.scope.outputs.sandbox }}
+      design: ${{ steps.scope.outputs.design }}
       full: ${{ steps.scope.outputs.full }}
       shards: ${{ steps.scope.outputs.shards }}
       tree: ${{ steps.scope.outputs.tree }}
@@ -58,7 +63,7 @@ jobs:
               --jq '[.artifacts[] | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
             if [ "$same" -gt 0 ]; then
               echo "和 PR 上测过的内容一样（$tree），只补跑 macOS"
-              sed -i -E 's/^(code|mobile)=.*/\1=false/' ~/scope
+              sed -i -E 's/^(code|mobile|design)=.*/\1=false/' ~/scope
             fi
           fi
           cat ~/scope >> "$GITHUB_OUTPUT"
@@ -72,9 +77,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm verify --only=static $VERIFY_ALL
+
+  design:
+    name: 设计对照表
+    needs: scope
+    if: needs.scope.outputs.design == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/build-all.py --check
 
   tests:
     name: 测试 ${{ matrix.shard }}
@@ -90,6 +110,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -106,6 +129,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
           persist-credentials: false
       - id: flutter
         run: |
@@ -124,7 +150,8 @@ jobs:
         if: steps.flutter-cache.outputs.cache-hit != 'true'
         run: |
           [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
-          tools/mobile/bin/flutter --version
+          tools/mobile/bin/flutter precache --universal
+          cd apps/mobile && ../../tools/mobile/bin/flutter pub get
       - run: pnpm verify --only=mobile $VERIFY_ALL
 
   macos:
@@ -136,6 +163,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: 装数据库和 ffmpeg
@@ -147,16 +177,16 @@ jobs:
   # 只看这一个就知道能不能合。macOS 不算在里面：排队可能要十几分钟，它的结果单独看
   result:
     name: 检查结果
-    needs: [scope, static, tests, mobile]
+    needs: [scope, static, design, tests, mobile]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
-      RESULTS: ${{ needs.scope.result }} ${{ needs.static.result }} ${{ needs.tests.result }} ${{ needs.mobile.result }}
+      RESULTS: ${{ needs.scope.result }} ${{ needs.static.result }} ${{ needs.design.result }} ${{ needs.tests.result }} ${{ needs.mobile.result }}
     steps:
       - run: |
-          echo "看改了什么、类型和代码规范、测试、手机端：$RESULTS"
-          [[ "$RESULTS" =~ ^success\ success\ (success|skipped)\ (success|skipped)$ ]]
+          echo "看改了什么、类型和代码规范、设计对照表、测试、手机端：$RESULTS"
+          [[ "$RESULTS" =~ ^success\ success(\ (success|skipped)){3}$ ]]
           echo "${{ needs.scope.outputs.tree }}" > tree
       # 记下这份内容全量测过了，合入后一样就不再测（上面「看改了什么」）
       - if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'true' && needs.tests.result == 'success'

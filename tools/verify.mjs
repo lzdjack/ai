@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECKS, DOCS_ONLY, MOBILE, UI_ONLY } from './ci/scope.mjs';
+import { CHECKS, DESIGN, DOCS_ONLY, MOBILE, UI_ONLY } from './ci/scope.mjs';
 import { shard } from './ci/shard.mjs';
 import { GENERATORS } from './gen.mjs';
 
@@ -17,7 +17,7 @@ const TAIL = 60;
 const ALL = process.argv.includes('--all');
 const option = (name) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-/** 只跑其中一部分：static（除测试和手机端以外的）、tests、mobile。GitHub 上几台机器各跑一部分 */
+/** 只跑其中一部分：static（除测试、手机端和设计对照表以外的）、tests、mobile。GitHub 上几台机器各跑一部分 */
 const ONLY = option('only');
 /** 测试分成几份时跑第几份：`--shard=2/8` */
 const SHARD = option('shard')?.split('/').map(Number);
@@ -317,7 +317,8 @@ if (!does('static')) process.exit(0);
 await codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
 
 await step('设计对照表', () => {
-  const design = ALL || changed.some((f) => /^(docs|reference|scripts|tokens)\//.test(f));
+  if (ONLY) return { skip: '单独一个任务跑，它要拉设计图' };
+  const design = ALL || changed.some((f) => DESIGN.test(f));
   if (!design) return { skip: '没有改设计文件' };
   return run('python3', ['scripts/build-all.py', '--check']);
 });
