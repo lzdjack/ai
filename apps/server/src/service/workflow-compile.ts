@@ -11,6 +11,7 @@ import {
   type RestartChoices,
   type NodeSkills,
   type RatchetTest,
+  type RoundLesson,
   type RunWhenFacts,
   type WorkflowGraph,
   type WorkflowNode,
@@ -44,6 +45,8 @@ export interface RoundFacts {
   inherit?: { from: string; round_no: number; runs: Record<string, InheritedRun> };
   /** the Skills each AI step loads, by node key (06 §5.9, skill-service) */
   skills: Record<string, NodeSkills>;
+  /** what the team wrote down that this round carries (06 §16.20.1 item 13), the same for every AI step */
+  lessons?: RoundLesson[];
   /** what every AI step carries from 全局 AI (ai-settings-service aiStepConfig) */
   ai?: Record<string, unknown>;
   /** how often a step that could not be run is run again by itself (06 §5.8) */
@@ -176,6 +179,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
               ? { ratchet: [...new Set(f.ratchet.map((x) => `${x.repo}/${x.path}`))] }
               : {}),
             ...(skills && (skills.rules.length || skills.catalog.length) ? { skills } : {}),
+            ...(f.lessons?.length ? { lessons: f.lessons } : {}),
           },
         };
       }

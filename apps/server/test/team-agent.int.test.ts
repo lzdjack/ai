@@ -1,7 +1,7 @@
 // AC9a 底座场景测试（docs/06 §16.18.2～.4、.9、.11、.15；07 §9.2）：
 // 1. 团队同事自动创建与已有空间补行、设置缺字段补默认值、越界值与链接拒收、操作记录与 403 权限校验；
-// 2. 分诊规则增删改批、文字清理、管理员通知、每人 5 条待批上限、空间 30 条生效上限、统计与项目可见性过滤；
-// 3. 多租户隔离（另一个空间读不到规则、设置、分诊结果与决策）；
+// 2. 统计与项目可见性过滤（教它怎么分单在 lessons.int.test.ts）；
+// 3. 多租户隔离（另一个空间读不到教过的、设置、分诊结果与决策）；
 // 4. 没负责人的收单单排 waiting_owner（不再兜底创建人）、指定负责人后以他开修、
 //    项目设「没负责人的单 = 先交给某人」立即放行排队单且新单直接以兜底人开修。
 import type {
@@ -14,8 +14,6 @@ import type {
   TeamAgentView,
   TicketDetail,
   TicketSourceConnector,
-  TriageRuleList,
-  TriageRuleRow,
 } from '@cloudcraft/core-protocol';
 import { defaultTeamAgentSettings } from '@cloudcraft/core-protocol';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -30,10 +28,10 @@ import {
   projects,
   roleBindings,
   roles,
+  sharedLessons,
   tickets,
   triageDecisions,
   triageResults,
-  triageRules,
   users,
   workspaceMembers,
 } from '../src/db/schema/index.ts';
@@ -516,122 +514,7 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(back.resolved_skill).toEqual(builtin);
   });
 
-  it('分诊规则增删改批、权限校验、每人 5 条待批上限、空间 30 条生效上限与统计接口', async () => {
-    // 1. external_collab 没有 core:tickets:triage：看规则和提规则都 403
-    expect((await call('GET', `${wsA()}/team-agent/rules`, collabId)).status).toBe(403);
-    expect(
-      (await call('POST', `${wsA()}/team-agent/rules`, collabId, { text: '规则' })).status,
-    ).toBe(403);
-
-    // 2. member 提一条规则：文字做清理，状态 pending，通知管理员 triage_rule_pending
-    const created = await call('POST', `${wsA()}/team-agent/rules`, memberId, {
-      text: '  **涉及金额** 的单至少 <script>P1</script> ',
-    });
-    expect(created.status).toBe(201);
-    const r1 = created.body as unknown as TriageRuleRow;
-    expect(r1).toMatchObject({
-      text: '涉及金额 的单至少 P1',
-      status: 'pending',
-      proposed_by: memberId,
-      used_count: 0,
-    });
-    const notices = await su.query(
-      `select user_id, event_type, ref_id from notifications
-        where workspace_id = $1 and event_type = 'triage_rule_pending' and ref_id = $2`,
-      [A.workspaceId, r1.id],
-    );
-    expect(notices.rows.map((x) => x.user_id)).toEqual(expect.arrayContaining([A.userId, adminId]));
-
-    // 3. member 可以改自己待批的规则，但不能批准 / 不批 / 停用（403）
-    const edited = await call('PATCH', `${wsA()}/team-agent/rules/${r1.id}`, memberId, {
-      text: '涉及金额或支付的单优先级至少 P1',
-    });
-    expect(edited.status).toBe(200);
-    expect(edited.body.text).toBe('涉及金额或支付的单优先级至少 P1');
-    expect(
-      (await call('POST', `${wsA()}/team-agent/rules/${r1.id}/approve`, memberId)).status,
-    ).toBe(403);
-    expect(
-      (await call('POST', `${wsA()}/team-agent/rules/${r1.id}/reject`, memberId, { reason: 'no' }))
-        .status,
-    ).toBe(403);
-    expect((await call('POST', `${wsA()}/team-agent/rules/${r1.id}/disable`, leadId)).status).toBe(
-      403,
-    );
-
-    // 4. 每人同时最多 5 条 pending：再提 4 条到 5 条，第 6 条 409 triage.rule_pending_limit
-    const pendingIds: string[] = [r1.id];
-    for (let i = 2; i <= 5; i++) {
-      const r = await call('POST', `${wsA()}/team-agent/rules`, memberId, {
-        text: `待批规则 ${i}`,
-      });
-      expect(r.status).toBe(201);
-      pendingIds.push(r.body.id as string);
-    }
-    const sixth = await call('POST', `${wsA()}/team-agent/rules`, memberId, { text: '第 6 条' });
-    expect(sixth.status).toBe(409);
-    expect(sixth.body.code).toBe('triage.rule_pending_limit');
-
-    // 不批一条后，member 又可以提新规则；且可以撤回（删除）自己刚提的那条
-    const rej = await call('POST', `${wsA()}/team-agent/rules/${pendingIds[4]}/reject`, adminId, {
-      reason: '和现有规则重复',
-    });
-    expect(rej.status).toBe(200);
-    expect(rej.body).toMatchObject({ status: 'rejected', reject_reason: '和现有规则重复' });
-    const afterRej = await call('POST', `${wsA()}/team-agent/rules`, memberId, {
-      text: '补提规则',
-    });
-    expect(afterRej.status).toBe(201);
-    const del = await call('DELETE', `${wsA()}/team-agent/rules/${afterRej.body.id}`, memberId);
-    expect(del.status).toBe(200);
-
-    // 5. 空间生效规则最多 30 条：批准满 30 条后第 31 条 409 triage.rule_active_limit；停用 1 条后可批准
-    const activeIds: string[] = [];
-    // 先把 member 剩下的 4 条待批批完
-    for (const id of pendingIds.slice(0, 4)) {
-      const app = await call('POST', `${wsA()}/team-agent/rules/${id}/approve`, adminId);
-      expect(app.status).toBe(200);
-      expect(app.body.status).toBe('active');
-      activeIds.push(id);
-    }
-    // 在用的规则不能直接改字（管理员也不行），要先停用再重新提
-    const editActive = await call('PATCH', `${wsA()}/team-agent/rules/${activeIds[0]}`, adminId, {
-      text: '改过的在用规则',
-    });
-    expect(editActive.status).toBe(409);
-    expect(editActive.body.code).toBe('triage.rule_not_editable');
-    // 再提并批准 26 条到 30 条（每批 5 条以内不撞每人 pending 上限）
-    for (let i = 5; i <= 30; i++) {
-      const p = await call('POST', `${wsA()}/team-agent/rules`, adminId, { text: `生效规则 ${i}` });
-      expect(p.status).toBe(201);
-      const a = await call('POST', `${wsA()}/team-agent/rules/${p.body.id}/approve`, adminId);
-      expect(a.status).toBe(200);
-      activeIds.push(p.body.id as string);
-    }
-    const r31 = await call('POST', `${wsA()}/team-agent/rules`, memberId, { text: '第 31 条规则' });
-    expect(r31.status).toBe(201);
-    const blocked = await call('POST', `${wsA()}/team-agent/rules/${r31.body.id}/approve`, adminId);
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.code).toBe('triage.rule_active_limit');
-
-    // 停用一条后，第 31 条即可批准
-    const dis = await call('POST', `${wsA()}/team-agent/rules/${activeIds[0]}/disable`, adminId);
-    expect(dis.status).toBe(200);
-    expect(dis.body.status).toBe('disabled');
-    const approved31 = await call(
-      'POST',
-      `${wsA()}/team-agent/rules/${r31.body.id}/approve`,
-      adminId,
-    );
-    expect(approved31.status).toBe(200);
-    expect(approved31.body.status).toBe('active');
-
-    const listed = (await call('GET', `${wsA()}/team-agent/rules?status=active`, memberId))
-      .body as unknown as TriageRuleList;
-    expect(listed.active_count).toBe(30);
-    expect(listed.items).toHaveLength(30);
-
-    // 6. 统计接口：写入若干分诊结果、决策与追问，确认计数和最近分诊的项目可见性过滤
+  it('统计接口：分诊结果、决策与追问的计数，最近分诊按项目可见性过滤', async () => {
     // 先暂时关掉自动分诊，免得建单自动写入 run_no=1 影响下面手工构造的统计样本
     expect((await call('PATCH', `${wsA()}/team-agent`, adminId, { enabled: false })).status).toBe(
       200,
@@ -710,8 +593,6 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       changed: 1,
       asked: 1,
       answered: 1,
-      rules_active: 30,
-      rules_pending: 0,
     });
     expect(statsOwner.recent.map((x) => x.ticket_id)).toEqual(
       expect.arrayContaining([tVisible, tHidden]),
@@ -727,18 +608,19 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     );
   });
 
-  it('多租户隔离：另一个空间读不到本空间的规则、设置和分诊结果', async () => {
+  it('多租户隔离：另一个空间读不到本空间教过的、设置和分诊结果', async () => {
     expect((await call('GET', `${wsA()}/team-agent`, B.userId)).status).toBe(404);
     expect((await call('PATCH', `${wsA()}/team-agent`, B.userId, { enabled: false })).status).toBe(
       404,
     );
     expect((await call('GET', `${wsA()}/team-agent/stats`, B.userId)).status).toBe(404);
-    expect((await call('GET', `${wsA()}/team-agent/rules`, B.userId)).status).toBe(404);
-
-    const bRules = (await call('GET', `${wsB()}/team-agent/rules`, B.userId))
-      .body as unknown as TriageRuleList;
-    expect(bRules.items).toEqual([]);
-    expect(bRules.active_count).toBe(0);
+    const taught = await call('POST', `${wsA()}/lessons`, adminId, {
+      text: '涉及金额的单至少 P1',
+      used_for: 'triage',
+    });
+    expect(taught.body.status).toBe('active');
+    expect((await call('GET', `${wsA()}/remembered`, B.userId)).status).toBe(404);
+    expect((await call('GET', `${wsB()}/remembered`, B.userId)).body.items).toEqual([]);
 
     const bStats = (await call('GET', `${wsB()}/team-agent/stats`, B.userId))
       .body as unknown as TeamAgentStats;
@@ -749,13 +631,13 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       db,
       { userId: B.userId, workspaceId: B.workspaceId },
       async (tx) => ({
-        rules: await tx.select().from(triageRules),
+        taught: await tx.select().from(sharedLessons),
         results: await tx.select().from(triageResults),
         decisions: await tx.select().from(triageDecisions),
         requests: await tx.select().from(infoRequests),
       }),
     );
-    expect(seenInB).toEqual({ rules: [], results: [], decisions: [], requests: [] });
+    expect(seenInB).toEqual({ taught: [], results: [], decisions: [], requests: [] });
   });
 
   it('没负责人的收单单排 waiting_owner（不兜底创建人）、指定后以他开修、项目设兜底后放行并以兜底人开修', async () => {

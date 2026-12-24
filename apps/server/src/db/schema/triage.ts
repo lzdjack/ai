@@ -1,5 +1,5 @@
-// 团队同事收单分诊的四张新表（docs/06 §16.18.1、§16.18.2）：
-// triage_results、triage_decisions、info_requests、triage_rules，全部 workspaceTable（带 workspace_id、
+// 团队同事收单分诊的三张表（docs/06 §16.18.1、§16.18.2）：
+// triage_results、triage_decisions、info_requests，全部 workspaceTable（带 workspace_id、
 // 行级隔离、软删、操作记录）。
 import {
   INFO_REQUEST_CHANNELS,
@@ -7,7 +7,6 @@ import {
   TRIAGE_DECISION_ACTIONS,
   TRIAGE_ERROR_CODES,
   TRIAGE_FIELD_KEYS,
-  TRIAGE_RULE_STATUSES,
   TRIAGE_STATUSES,
   TRIAGE_TRIGGERS,
   type TriageConfidence,
@@ -171,35 +170,5 @@ export const infoRequests = workspaceTable(
     enumCheck('info_requests_channel_check', 'channel', INFO_REQUEST_CHANNELS),
     enumCheck('info_requests_status_check', 'status', INFO_REQUEST_STATUSES),
     check('info_requests_keys_check', sql`cardinality(keys) >= 1`),
-  ],
-);
-
-/** 分诊规则（06 §16.18.2、§16.18.11）：只给团队同事分诊用，不进任何人的记忆 */
-export const triageRules = workspaceTable(
-  'triage_rules',
-  {
-    text: text().notNull(),
-    status: text().notNull().default('pending'),
-    proposedBy: uuid()
-      .notNull()
-      .references(() => users.id),
-    fromTicketId: uuid(),
-    decidedBy: uuid().references(() => users.id),
-    decidedAt: ts(),
-    rejectReason: text(),
-    usedCount: integer().notNull().default(0),
-  },
-  (t) => [
-    foreignKey({
-      name: 'triage_rules_ticket_fk',
-      columns: [t.workspaceId, t.fromTicketId],
-      foreignColumns: [tickets.workspaceId, tickets.id],
-    }),
-    index('triage_rules_ws_status_idx').on(t.workspaceId, t.status, t.createdAt),
-    index('triage_rules_proposer_pending_idx')
-      .on(t.workspaceId, t.proposedBy)
-      .where(sql`status = 'pending' and deleted_at is null`),
-    enumCheck('triage_rules_status_check', 'status', TRIAGE_RULE_STATUSES),
-    check('triage_rules_used_count_check', sql`used_count >= 0`),
   ],
 );

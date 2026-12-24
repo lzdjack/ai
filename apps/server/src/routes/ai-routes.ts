@@ -16,9 +16,7 @@ import {
   AiRoutine,
   AiRoutineDetail,
   AiMemory,
-  AiMemoryList,
-  CreateAiMemoryRequest,
-  UpdateAiMemoryRequest,
+  SaveAiMemoryRequest,
   AiRoutineList,
   AiRoutineResultList,
   UpdateAiProactiveConfigRequest,
@@ -70,7 +68,6 @@ import {
   confirmMemory,
   createMemory,
   deleteMemory,
-  listMemories,
   updateMemory,
 } from '../service/ai-memory-service.ts';
 import {
@@ -235,29 +232,24 @@ export function aiRoutes(
       return reply.code(204).send();
     },
   );
-  // 记忆与团队知识（§16.2 D12，AC7c）：个人的只有本人；团队知识成员提、能管 AI 设置的人批准
-  app.get(
-    `${B}/memories`,
-    { schema: { params: Ws, response: { 200: AiMemoryList } } },
-    async (req) => listMemories(db, who(req)),
-  );
+  // 只有本人的记忆（§16.2 D12）；列表在 /remembered，和全队共用的一起
   app.post(
     `${B}/memories`,
-    { schema: { params: Ws, body: CreateAiMemoryRequest, response: { 201: AiMemory } } },
+    { schema: { params: Ws, body: SaveAiMemoryRequest, response: { 201: AiMemory } } },
     async (req, reply) => {
       reply.code(201);
-      return createMemory(db, who(req), req.body as CreateAiMemoryRequest);
+      return createMemory(db, who(req), req.body as SaveAiMemoryRequest);
     },
   );
   app.patch(
     `${B}/memories/:id`,
-    { schema: { params: One, body: UpdateAiMemoryRequest, response: { 200: AiMemory } } },
+    { schema: { params: One, body: SaveAiMemoryRequest, response: { 200: AiMemory } } },
     async (req) =>
       updateMemory(
         db,
         who(req),
         (req.params as Static<typeof One>).id,
-        req.body as UpdateAiMemoryRequest,
+        req.body as SaveAiMemoryRequest,
       ),
   );
   app.post(

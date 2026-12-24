@@ -1,11 +1,12 @@
 // 记忆与规则（docs/06 §16.2 D12，AC7c）：AI 在主对话里记一条，没读过外部内容的那一轮直接生效，读过工单的那一轮
-// 先放「待你确认」、本人点了才用；记下的带进之后的回答。个人记忆别人看不到、动不了；团队知识成员提、能管 AI 设置的
-// 人批准才生效，批准后每个人的 AI 同事都带上。工作进程是正式代码，模型是假的。
+// 先放「待你确认」、本人点了才用；记下的带进之后的回答。个人记忆别人看不到、动不了。全队教过的在
+// lessons.int.test.ts。工作进程是正式代码，模型是假的。
 import os from 'node:os';
 import type { AiCommand } from '@cloudcraft/core-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
+import { pickRelevant } from '../../src/repo/relevance.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
@@ -22,13 +23,8 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import {
-  confirmMemory,
-  createMemory,
-  deleteMemory,
-  listMemories,
-  updateMemory,
-} from '../../src/service/ai-memory-service.ts';
+import { confirmMemory, deleteMemory, updateMemory } from '../../src/service/ai-memory-service.ts';
+import { listRemembered } from '../../src/service/remembered-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
@@ -138,71 +134,66 @@ describe('记忆与规则', () => {
       ],
       say: 'Noted, waiting for you.',
     });
-    const mine = await listMemories(db, A);
-    expect(mine.can_approve).toBe(true);
-    expect(mine.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          text: '我负责审批中心，前端代码在 approval-web',
-          status: 'active',
-          by: 'ai',
-          source_session_id: main,
-        }),
-        expect.objectContaining({
-          text: '测试环境每周三 20:00 重置数据',
-          status: 'pending_confirm',
-        }),
-      ]),
-    );
+    const book = (who: Who) => listRemembered(db, who.userId, who.workspaceId, {}, 'zh-CN');
+    const mine = await book(A);
+    expect(mine.items).toEqual([
+      // 等本人点头的在最前
+      expect.objectContaining({
+        text: '测试环境每周三 20:00 重置数据',
+        status: 'pending',
+        can: { edit: true, delete: true, decide: true },
+      }),
+      expect.objectContaining({
+        ref: { kind: 'mine', id: expect.any(String) },
+        text: '我负责审批中心，前端代码在 approval-web',
+        status: 'active',
+        used_60d: null,
+      }),
+    ]);
     // 下一轮带上生效的那条，待确认的不带
     await say(main, '3', { calls: [], say: 'Ok.' });
     expect(background()).toContain('我负责审批中心');
     expect(background()).not.toContain('每周三 20:00');
 
-    const pending = mine.items.find((x) => x.status === 'pending_confirm')!;
+    const [pending, ai] = mine.items.map((x) => x.ref.id) as [string, string];
     // 同空间的别人看不到、确认不了、删不了
-    expect((await listMemories(db, P)).items).toEqual([]);
-    await expect(confirmMemory(db, P, pending.id)).rejects.toThrow(NotFoundError);
-    await expect(deleteMemory(db, P, pending.id)).rejects.toThrow(NotFoundError);
+    expect((await book(P)).items).toEqual([]);
+    await expect(confirmMemory(db, P, pending)).rejects.toThrow(NotFoundError);
+    await expect(deleteMemory(db, P, pending)).rejects.toThrow(NotFoundError);
     // 本人确认后带上；改过的算本人写的
-    expect(await confirmMemory(db, A, pending.id)).toMatchObject({ status: 'active' });
-    const ai = mine.items.find((x) => x.status === 'active')!;
-    expect(await updateMemory(db, A, ai.id, { text: '我负责审批中心和工单' })).toMatchObject({
-      by: 'person',
-      mine: true,
-      source_session_id: null,
+    expect(await confirmMemory(db, A, pending)).toMatchObject({ status: 'active' });
+    expect(await updateMemory(db, A, ai, { text: '我负责审批中心和工单' })).toMatchObject({
+      status: 'active',
     });
     await say(main, '4', { calls: [], say: 'Ok.' });
     expect(background()).toContain('每周三 20:00');
     expect(background()).toContain('我负责审批中心和工单');
-    await deleteMemory(db, A, ai.id);
-    expect((await listMemories(db, A)).items.map((x) => x.id)).not.toContain(ai.id);
+    await deleteMemory(db, A, ai);
+    expect((await book(A)).items.map((x) => x.ref.id)).not.toContain(ai);
   });
 
-  it('团队知识：成员提的等批准，能管 AI 设置的人批准后大家都带上；成员批不了', async () => {
-    const asked1 = await createMemory(db, P, {
-      scope: 'space',
-      text: '老接口 /v1/flow 下个月下线',
-    });
-    expect(asked1).toMatchObject({ status: 'pending_confirm', author: '李娜', mine: true });
-    expect((await listMemories(db, P)).can_approve).toBe(false);
-    await expect(confirmMemory(db, P, asked1.id)).rejects.toMatchObject({ code: 'auth.forbidden' });
-    // 管理员看得到、批准；批准后提的人不能再改
-    expect((await listMemories(db, A)).items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: asked1.id, mine: false })]),
-    );
-    expect(await confirmMemory(db, A, asked1.id)).toMatchObject({ status: 'active' });
-    await expect(updateMemory(db, P, asked1.id, { text: 'x' })).rejects.toMatchObject({
-      code: 'auth.forbidden',
-    });
-    // 管理员自己写的直接生效
-    expect(
-      await createMemory(db, A, { scope: 'space', text: '发布窗口是工作日 10:00–17:00' }),
-    ).toMatchObject({ status: 'active' });
-    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
-    await say(main, '5', { calls: [], say: 'Ok.' });
-    expect(background()).toContain('Team knowledge');
-    expect(background()).toContain('/v1/flow');
+  it('挑记住的（第 10 项）：没到上限全带；超过时三分之一给最近的、其余按像不像，结果稳定', async () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+    const items = [
+      { id: 'a', text: '导出表格走后台任务', updatedAt: at(1) },
+      { id: 'b', text: '按钮用主题色', updatedAt: at(2) },
+      { id: 'c', text: '导出文件名带日期', updatedAt: at(3) },
+      { id: 'd', text: '时间都存 UTC', updatedAt: at(4) },
+      { id: 'e', text: '接口都要鉴权', updatedAt: at(5) },
+      { id: 'f', text: '提交信息写中文', updatedAt: at(6) },
+    ];
+    const pick = (list: typeof items, limit: number, said = '导出的表格打不开') =>
+      withWorkspaceTx(db, A, async (tx) => {
+        const r = await pickRelevant(tx, list, said, limit);
+        return [r.recent.map((x) => x.id).join(''), r.matched.map((x) => x.id).join('')];
+      });
+    expect(await pick(items, 6)).toEqual(['fedcba', '']);
+    // 上限 3：最近的 1 条，其余 2 条按像不像
+    expect(await pick(items, 3)).toEqual(['f', 'ac']);
+    expect(await pick([...items].reverse(), 3)).toEqual(['f', 'ac']);
+    // 一条都不像：用最近的补满
+    expect(await pick(items, 3, 'zzz')).toEqual(['f', 'ed']);
+    expect(await pick(items, 0)).toEqual(['', '']);
   });
 
   it('记住的要求不带话题时全列出来，「只在这个话题」的带上话题标题', async () => {

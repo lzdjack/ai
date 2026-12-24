@@ -37,8 +37,9 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   restartLimit: number;
   /** 会话因为意外错误停下后，隔多久再试 */
   failureBackoffMs: number;
-  /** 背景资料里最多带几条记忆、几个任务 */
+  /** 背景资料里最多带几条只有本人的、几条全队的、几个任务 */
   memoryItems: number;
+  lessonItems: number;
   activeTasks: number;
 }
 
@@ -66,5 +67,6 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   restartLimit: 5,
   failureBackoffMs: 5_000,
   memoryItems: 30,
+  lessonItems: 30,
   activeTasks: 20,
 };

@@ -11,6 +11,7 @@ import {
   releaseConfigs,
   repoTargets,
   repos,
+  sharedLessons,
   skills,
   triggers,
   uiLayouts,
@@ -31,6 +32,7 @@ export const SOFT_DELETABLE_TABLES: Readonly<Record<SoftDeletable, TenantTable>>
   skills,
   ui_layouts: uiLayouts,
   module_configs: moduleConfigs,
+  shared_lessons: sharedLessons,
 };
 
 /**

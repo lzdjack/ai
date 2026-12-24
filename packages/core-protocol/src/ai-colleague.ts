@@ -315,7 +315,6 @@ export type AiRoutineOutcome = (typeof AI_ROUTINE_OUTCOMES)[number];
 export const AI_ROUTINE_DELIVERIES = ['routine', 'main'] as const;
 export type AiRoutineDelivery = (typeof AI_ROUTINE_DELIVERIES)[number];
 export const AI_CONSTRAINT_SCOPES = ['session', 'user'] as const;
-export const AI_MEMORY_SCOPES = ['user', 'space'] as const;
 export const AI_MEMORY_STATUSES = ['active', 'pending_confirm', 'deleted'] as const;
 export const AI_COMMITMENT_KINDS = ['watch', 'timer'] as const;
 

@@ -471,7 +471,7 @@ export async function acceptInvitation(
 }
 
 /**
- * Active members who may hold `permission` in the project: one query keeps those with a live allow
+ * Active members who may hold `permission` in the project (null: in the whole workspace): one query keeps those with a live allow
  * binding (workspace-wide or on the project) naming the key or core:*; `exact` then decides each of
  * them (project visibility, department read-only access, Deny-Overrides), so a long member list costs
  * one query plus the few who could qualify.
@@ -479,7 +479,8 @@ export async function acceptInvitation(
 export async function projectMembersWith(
   tx: Tx,
   permission: string,
-  projectId: string,
+  /** null: what the whole workspace is managed with, workspace-wide bindings only */
+  projectId: string | null,
   exact: (userId: string) => Promise<boolean>,
 ): Promise<{ userId: string; name: string }[]> {
   const wildcard = permission.startsWith('core:') ? ALL_CORE : permission;
@@ -496,7 +497,9 @@ export async function projectMembersWith(
         sql`(${roleBindings.expiresAt} is null or ${roleBindings.expiresAt} > now())`,
         or(
           eq(roleBindings.scopeType, 'workspace'),
-          and(eq(roleBindings.scopeType, 'project'), eq(roleBindings.scopeId, projectId)),
+          projectId
+            ? and(eq(roleBindings.scopeType, 'project'), eq(roleBindings.scopeId, projectId))
+            : undefined,
         ),
       ),
     )

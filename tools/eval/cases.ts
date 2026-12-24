@@ -34,6 +34,7 @@ import {
   readEvalCases,
   recordEvalResult,
   replayOf,
+  roundLessons,
   signAccessToken,
   startEvalRun,
   withWorkspaceTx,
@@ -375,6 +376,11 @@ await withSim(c, async (simBase) => {
       else if (rp.env_url) res.notes.push(`测试环境 ${rp.env_url} 连不上，没配`);
       const skills = a.skills === 'current' ? (skillsNow.get(x.project_id) ?? {}) : rp.skills;
       res.notes.push(...(await copySkills(project, skills)));
+      const lessons =
+        a.skills === 'current'
+          ? (await inSpace((tx) => roundLessons(tx, x.project_id, rp.ticket))).map((l) => l.text)
+          : rp.lessons;
+      res.notes.push(...(await copyLessons(project, lessons)));
 
       if (a.drill) {
         subjects.length = 0;
@@ -519,6 +525,20 @@ await withSim(c, async (simBase) => {
       notes.push(
         `Skill（${a.skills === 'current' ? '项目现在的' : '当时那一轮的'}）${seen.size} 条`,
       );
+    return notes;
+  }
+
+  /** What the team had written down goes to the replay's own project, the same way the Skills do. */
+  async function copyLessons(project: string, texts: string[]) {
+    const notes: string[] = [];
+    let n = 0;
+    for (const text of texts)
+      await call('POST', `${ws}/lessons`, { text, project_id: project, replaces_id: null })
+        .then(() => n++)
+        .catch((e: unknown) =>
+          notes.push(`记住的「${text.slice(0, 20)}」没写上：${(e as Error).message.slice(0, 120)}`),
+        );
+    if (n) notes.push(`记住的（${a.skills === 'current' ? '项目现在的' : '当时那一轮的'}）${n} 条`);
     return notes;
   }
 

@@ -2935,45 +2935,6 @@
       }
     },
     "/v1/workspaces/{ws}/ai/memories": {
-      "get": {
-        "operationId": "getWorkspacesAiMemories",
-        "tags": [
-          "ai"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiMemoryList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "operationId": "postWorkspacesAiMemories",
         "tags": [
@@ -2995,7 +2956,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateAiMemoryRequest"
+                "$ref": "#/components/schemas/SaveAiMemoryRequest"
               }
             }
           }
@@ -3055,7 +3016,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateAiMemoryRequest"
+                "$ref": "#/components/schemas/SaveAiMemoryRequest"
               }
             }
           }
@@ -6349,6 +6310,287 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LayoutView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/lessons": {
+      "post": {
+        "operationId": "postWorkspacesLessons",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLessonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedLesson"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/lessons/{id}": {
+      "patch": {
+        "operationId": "patchWorkspacesLessonsById",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLessonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesLessonsById",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/lessons/{id}/approve": {
+      "post": {
+        "operationId": "postWorkspacesLessonsByIdApprove",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveLessonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/lessons/{id}/reject": {
+      "post": {
+        "operationId": "postWorkspacesLessonsByIdReject",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectLessonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonRow"
                 }
               }
             }
@@ -11364,6 +11606,79 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/remembered": {
+      "get": {
+        "operationId": "getWorkspacesRemembered",
+        "tags": [
+          "remembered"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "pending",
+                "mine"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[01]\\|[0-9T:.Z-]{20,32}\\|[0-9a-f-]{36}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RememberedList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/repos": {
       "get": {
         "operationId": "getWorkspacesRepos",
@@ -12999,378 +13314,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TeamAgentView"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/team-agent/rules": {
-      "get": {
-        "operationId": "getWorkspacesTeamAgentRules",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "pending",
-                "active",
-                "rejected",
-                "disabled"
-              ],
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "postWorkspacesTeamAgentRules",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTriageRuleRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleRow"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/team-agent/rules/{id}": {
-      "patch": {
-        "operationId": "patchWorkspacesTeamAgentRulesById",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateTriageRuleRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleRow"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "operationId": "deleteWorkspacesTeamAgentRulesById",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ok"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/team-agent/rules/{id}/approve": {
-      "post": {
-        "operationId": "postWorkspacesTeamAgentRulesByIdApprove",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleRow"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/team-agent/rules/{id}/disable": {
-      "post": {
-        "operationId": "postWorkspacesTeamAgentRulesByIdDisable",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleRow"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/team-agent/rules/{id}/reject": {
-      "post": {
-        "operationId": "postWorkspacesTeamAgentRulesByIdReject",
-        "tags": [
-          "team-agent"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RejectTriageRuleRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TriageRuleRow"
                 }
               }
             }
@@ -17750,27 +17693,14 @@
         "type": "object",
         "required": [
           "id",
-          "scope",
           "text",
           "status",
-          "by",
-          "author",
-          "mine",
-          "source_session_id",
-          "source_title",
           "updated_at"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "scope": {
-            "enum": [
-              "user",
-              "space"
-            ],
-            "type": "string"
           },
           "text": {
             "type": "string"
@@ -17782,54 +17712,9 @@
             ],
             "type": "string"
           },
-          "by": {
-            "enum": [
-              "person",
-              "ai"
-            ],
-            "type": "string"
-          },
-          "author": {
-            "type": "string",
-            "nullable": true
-          },
-          "mine": {
-            "type": "boolean"
-          },
-          "source_session_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "source_title": {
-            "type": "string",
-            "nullable": true
-          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
-          }
-        }
-      },
-      "AiMemoryList": {
-        "type": "object",
-        "required": [
-          "items",
-          "can_approve",
-          "keeps"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AiMemory"
-            }
-          },
-          "can_approve": {
-            "type": "boolean"
-          },
-          "keeps": {
-            "type": "integer"
           }
         }
       },
@@ -19559,6 +19444,28 @@
           }
         }
       },
+      "ApproveLessonRequest": {
+        "type": "object",
+        "required": [
+          "rev"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "replaces_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "ApproveModulePermissionsRequest": {
         "type": "object",
         "properties": {
@@ -20681,27 +20588,6 @@
           }
         }
       },
-      "CreateAiMemoryRequest": {
-        "type": "object",
-        "required": [
-          "scope",
-          "text"
-        ],
-        "properties": {
-          "scope": {
-            "enum": [
-              "user",
-              "space"
-            ],
-            "type": "string"
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          }
-        }
-      },
       "CreateAiTopicRequest": {
         "type": "object",
         "properties": {
@@ -20862,6 +20748,43 @@
             "format": "uuid"
           }
         }
+      },
+      "CreateLessonRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "used_for": {
+            "enum": [
+              "fix",
+              "triage"
+            ],
+            "type": "string"
+          },
+          "match": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "source_ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "replaces_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "CreateOrgUnitRequest": {
         "type": "object",
@@ -21167,25 +21090,6 @@
           }
         }
       },
-      "CreateTriageRuleRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "from_ticket_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "CreateWorkspaceRequest": {
         "type": "object",
         "required": [
@@ -21229,6 +21133,96 @@
           },
           "expires_at": {
             "type": "string"
+          }
+        }
+      },
+      "CreatedLesson": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "status",
+          "used_for",
+          "project_id",
+          "replaces",
+          "rev",
+          "similar",
+          "deciders"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "rejected",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "used_for": {
+            "enum": [
+              "fix",
+              "triage"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "replaces": {
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "similar": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "text"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "deciders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -23618,6 +23612,69 @@
               }
             ],
             "nullable": true
+          }
+        }
+      },
+      "LessonRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "status",
+          "used_for",
+          "project_id",
+          "replaces",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "rejected",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "used_for": {
+            "enum": [
+              "fix",
+              "triage"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "replaces": {
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -26932,9 +26989,16 @@
           }
         }
       },
-      "RejectTriageRuleRequest": {
+      "RejectLessonRequest": {
         "type": "object",
+        "required": [
+          "rev"
+        ],
         "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
           "reason": {
             "type": "string",
             "maxLength": 200,
@@ -27497,6 +27561,187 @@
             "items": {
               "$ref": "#/components/schemas/ReleaseStepView"
             }
+          }
+        }
+      },
+      "RememberedFrom": {
+        "type": "object",
+        "required": [
+          "kind",
+          "ticket_refs"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "chat",
+              "review",
+              "feedback",
+              "place",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "ticket_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RememberedList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more",
+          "total",
+          "to_decide"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RememberedRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_decide": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RememberedRef": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "shared",
+              "mine",
+              "rule"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RememberedRow": {
+        "type": "object",
+        "required": [
+          "ref",
+          "text",
+          "scope_text",
+          "by",
+          "from",
+          "status",
+          "used_60d",
+          "expires_at",
+          "can",
+          "deciders",
+          "rev",
+          "updated_at"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/RememberedRef"
+          },
+          "text": {
+            "type": "string"
+          },
+          "scope_text": {
+            "type": "string"
+          },
+          "by": {
+            "type": "object",
+            "required": [
+              "user_id",
+              "name",
+              "left"
+            ],
+            "properties": {
+              "user_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "left": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "from": {
+            "$ref": "#/components/schemas/RememberedFrom"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "type": "string"
+          },
+          "used_60d": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "can": {
+            "type": "object",
+            "required": [
+              "edit",
+              "delete",
+              "decide"
+            ],
+            "properties": {
+              "edit": {
+                "type": "boolean"
+              },
+              "delete": {
+                "type": "boolean"
+              },
+              "decide": {
+                "type": "boolean"
+              }
+            }
+          },
+          "deciders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -29653,6 +29898,19 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "SaveAiMemoryRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
           }
         }
       },
@@ -31985,8 +32243,6 @@
           "asked",
           "answered",
           "failed",
-          "rules_pending",
-          "rules_active",
           "recent"
         ],
         "properties": {
@@ -32019,14 +32275,6 @@
             "minimum": 0
           },
           "failed": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "rules_pending": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "rules_active": {
             "type": "integer",
             "minimum": 0
           },
@@ -33576,135 +33824,6 @@
           }
         }
       },
-      "TriageRuleList": {
-        "type": "object",
-        "required": [
-          "items",
-          "active_count",
-          "active_limit",
-          "my_pending_count",
-          "pending_limit",
-          "next_cursor",
-          "has_more"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TriageRuleRow"
-            }
-          },
-          "active_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "active_limit": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "my_pending_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "pending_limit": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "next_cursor": {
-            "type": "string",
-            "nullable": true
-          },
-          "has_more": {
-            "type": "boolean"
-          }
-        }
-      },
-      "TriageRuleRow": {
-        "type": "object",
-        "required": [
-          "id",
-          "text",
-          "status",
-          "proposed_by",
-          "proposed_by_name",
-          "from_ticket_id",
-          "from_ticket_no",
-          "decided_by",
-          "decided_by_name",
-          "decided_at",
-          "reject_reason",
-          "used_count",
-          "created_at",
-          "updated_at",
-          "rev"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "text": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "active",
-              "rejected",
-              "disabled"
-            ],
-            "type": "string"
-          },
-          "proposed_by": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "proposed_by_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "from_ticket_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "from_ticket_no": {
-            "type": "string",
-            "nullable": true
-          },
-          "decided_by": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "decided_by_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "decided_at": {
-            "type": "string",
-            "nullable": true
-          },
-          "reject_reason": {
-            "type": "string",
-            "nullable": true
-          },
-          "used_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "updated_at": {
-            "type": "string"
-          },
-          "rev": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
       "TriageSkillSummary": {
         "type": "object",
         "required": [
@@ -34130,19 +34249,6 @@
         },
         "additionalProperties": false
       },
-      "UpdateAiMemoryRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          }
-        }
-      },
       "UpdateAiProactiveConfigRequest": {
         "type": "object",
         "properties": {
@@ -34282,6 +34388,24 @@
               "read_only",
               "read_write"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateLessonRequest": {
+        "type": "object",
+        "required": [
+          "text",
+          "rev"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -34732,24 +34856,6 @@
               }
             },
             "additionalProperties": false
-          }
-        },
-        "additionalProperties": false
-      },
-      "UpdateTriageRuleRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "rev": {
-            "type": "integer",
-            "minimum": 0
           }
         },
         "additionalProperties": false

@@ -37,7 +37,8 @@ import { gatewayOf } from './ai-settings-service.ts';
 import { createTask } from './ai-task-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
-import { lastRejection, preparedBranch } from './runner-service.ts';
+import { moreLessons } from './lesson-service.ts';
+import { lastRejection, preparedBranch, rejectionsOf } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { filesText } from './ticket-material.ts';
@@ -47,6 +48,7 @@ import type {
   AiSessionView,
   EngineThinking,
   NodeSkills,
+  RoundLesson,
   SkillsSnapshot,
 } from '@cloudcraft/core-protocol';
 import { aiStepUsage } from '../repo/ai-repo.ts';
@@ -121,6 +123,10 @@ function stepSkills(k: NodeSkills) {
   };
 }
 
+const LESSONS_NOTE =
+  "What the team wrote down earlier. Where one conflicts with the ticket or with this round's review comments, those win.";
+const textsOf = (lessons: unknown) => (lessons as RoundLesson[]).map((l) => l.text);
+
 /** 节点配置里交给做事的一方的部分（workflow-compile.ts 编进计划，本轮冻结）；引擎、限额这些不归任务 */
 function guideOf(c: Record<string, unknown>) {
   // 标题和描述在任务单里已经有了
@@ -136,6 +142,8 @@ function guideOf(c: Record<string, unknown>) {
     ...(c.shared_prompt ? { shared_prompt: c.shared_prompt } : {}),
     // 加载的 Skills 带全文；目录里的只给名字和一句话，要用时 read_skill 按 ref 读冻结的那一版，读了才算用到
     ...(c.skills ? { skills: stepSkills(c.skills as NodeSkills) } : {}),
+    // 以前记住的（§16.20.1 第 13 条），开轮时挑好、本轮冻结
+    ...(c.lessons ? { lessons: { note: LESSONS_NOTE, items: textsOf(c.lessons) } } : {}),
     // 打回前证实过的复现测试，不能改弱（§5.7 第 3 项）
     ...(c.ratchet ? { protected_tests: c.ratchet } : {}),
     ...(c.require_repro === false ? { require_repro: false } : {}),
@@ -155,16 +163,48 @@ async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   const config = plan.nodes.find((n) => n.key === nodeKey)?.config ?? {};
   const notes = await retryNotesFor(tx, flowId, nodeKey);
   const check = await lastRejection(tx, flowId);
+  const stuck = check ? await stuckLessons(tx, flowId, check) : [];
   const supplements = await supplementsFor(tx, flowId);
   const evidence = await evidenceFor(tx, flowId);
   return {
     ...guideOf(config),
     ...(notes.length ? { retry_notes: notes } : {}),
     ...(check ? { check } : {}),
+    ...(stuck.length
+      ? {
+          maybe_related: {
+            note: 'Written down earlier, may have to do with why the check did not pass.',
+            items: textsOf(stuck),
+          },
+        }
+      : {}),
     ...(supplements.length ? { supplements } : {}),
     ...(evidence.length ? { evidence } : {}),
   };
 }
+
+/**
+ * 修单卡住（§16.20.1 第 16a 条）：这一轮检查第 2 次没过、退回 AI 步时，拿没过的原因找没带过的几条附上；一轮只查一次，
+ * 这一步重新开始时还给那几条。
+ */
+async function stuckLessons(
+  tx: Tx,
+  flowId: string,
+  check: { error: string; logs: Record<string, string> },
+): Promise<RoundLesson[]> {
+  if ((await rejectionsOf(tx, flowId)) !== 2) return [];
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, flowId))
+    .for('update');
+  if (!round) return [];
+  const had = round.lessonsSnapshot.filter((l) => l.via === 'stuck');
+  if (had.length) return had;
+  const why = [check.error, ...Object.values(check.logs).map((x) => x.slice(-500))].join('\n');
+  return moreLessons(tx, round, why.slice(0, 2000), STUCK_LESSONS, 'stuck');
+}
+const STUCK_LESSONS = 3;
 
 /**
  * 「补充后让 Bot 重试」时人写给这一步的话（06 §3.1）：这一步上次为什么停下、人补了什么

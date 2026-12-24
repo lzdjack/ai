@@ -560,11 +560,11 @@ drop trigger if exists cc_visible_to_creator on info_requests;
 drop trigger if exists cc_audit_probe on info_requests;
 create trigger cc_audit_probe after insert or update or delete on info_requests for each row execute function cc_audit_probe('workspace_id');
 
--- memory_items (workspace)
+-- memory_items (mixed)
 alter table memory_items enable row level security;
 alter table memory_items force row level security;
 drop policy if exists cc_tenant on memory_items;
-create policy cc_tenant on memory_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on memory_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
 drop policy if exists cc_definer on memory_items;
 drop trigger if exists cc_append_only on memory_items;
 drop trigger if exists cc_visible_to_creator on memory_items;
@@ -971,6 +971,17 @@ drop trigger if exists cc_visible_to_creator on secret_items;
 drop trigger if exists cc_audit_probe on secret_items;
 create trigger cc_audit_probe after insert or update or delete on secret_items for each row execute function cc_audit_probe('workspace_id');
 
+-- shared_lessons (mixed, audit)
+alter table shared_lessons enable row level security;
+alter table shared_lessons force row level security;
+drop policy if exists cc_tenant on shared_lessons;
+create policy cc_tenant on shared_lessons using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on shared_lessons;
+drop trigger if exists cc_append_only on shared_lessons;
+drop trigger if exists cc_visible_to_creator on shared_lessons;
+drop trigger if exists cc_audit_probe on shared_lessons;
+create trigger cc_audit_probe after insert or update or delete on shared_lessons for each row execute function cc_audit_probe('workspace_id');
+
 -- skill_versions (mixed, audit)
 alter table skill_versions enable row level security;
 alter table skill_versions force row level security;
@@ -1060,17 +1071,6 @@ drop trigger if exists cc_append_only on triage_results;
 drop trigger if exists cc_visible_to_creator on triage_results;
 drop trigger if exists cc_audit_probe on triage_results;
 create trigger cc_audit_probe after insert or update or delete on triage_results for each row execute function cc_audit_probe('workspace_id');
-
--- triage_rules (workspace, audit)
-alter table triage_rules enable row level security;
-alter table triage_rules force row level security;
-drop policy if exists cc_tenant on triage_rules;
-create policy cc_tenant on triage_rules using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on triage_rules;
-drop trigger if exists cc_append_only on triage_rules;
-drop trigger if exists cc_visible_to_creator on triage_rules;
-drop trigger if exists cc_audit_probe on triage_rules;
-create trigger cc_audit_probe after insert or update or delete on triage_rules for each row execute function cc_audit_probe('workspace_id');
 
 -- triggers (project, audit)
 alter table triggers enable row level security;

@@ -17,6 +17,7 @@ export const SOFT_DELETABLE = [
   'skills',
   'ui_layouts',
   'module_configs',
+  'shared_lessons',
 ] as const;
 export type SoftDeletable = (typeof SOFT_DELETABLE)[number];
 
