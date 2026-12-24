@@ -15,6 +15,11 @@ import {
 } from './icons.tsx';
 import { Avatar } from './primitives.tsx';
 
+/** the search shortcut as the keys are named on this computer */
+const SEARCH_KEY = /Macintosh|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '')
+  ? '⌘F'
+  : 'Ctrl+F';
+
 export function AppShell(p: { topBar: ReactNode; dock: ReactNode; children: ReactNode }) {
   return (
     <div className="root cc-shell">
@@ -62,7 +67,7 @@ export function TopBar(p: {
         <div className="row g8 cc-topsearch" role="search">
           <SearchIcon />
           <span className="f13 grow">{t('shell.search.placeholder')}</span>
-          <span className="kbd">⌘F</span>
+          <span className="kbd">{SEARCH_KEY}</span>
         </div>
       </div>
       <div className="row g8" style={{ minWidth: 330, flex: 'none', justifyContent: 'flex-end' }}>
