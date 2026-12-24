@@ -578,14 +578,17 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     // not the change, which did not exist yet (06 §16.12 第 2 步)
     const blind = (
       await su.query(
-        `select t.id, t.branch, t.status, t.created_at, i.payload
+        `select t.id, t.branch, t.status, t.created_at, i.payload, s.title
            from ai_tasks t join ai_inbox i on i.session_id = t.session_id
+           join ai_sessions s on s.id = t.session_id
           where t.workflow_instance_id = $1 and t.kind = 'acceptance' order by i.order_no limit 1`,
         [created.flow_id],
       )
     ).rows[0];
     // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
     expect(blind).toMatchObject({ branch: 'fix/main/M-1-acceptance', status: 'done' });
+    // told apart from the fixing task of the same ticket in the task list; the brief keeps the title
+    expect(blind.title).toBe(`写验收检查 · ${blind.payload.brief.title}`);
     expect(blind.payload.brief).toMatchObject({
       writes_acceptance: true,
       repro: '1. 打开 /#/approvals',

@@ -36,6 +36,7 @@ import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 
 type AnyTx = Tx | Orm;
@@ -191,7 +192,8 @@ export async function createTask(
   }
   const session = await newSession(tx, who, {
     kind: 'task',
-    title: n.title,
+    // 和随后改代码的任务是同一张单，列表里要分得出来
+    title: n.kind === 'acceptance' ? tr('ai.task.acceptance_title', { title: n.title }) : n.title,
     taskId,
     about: workItemId ? { workItemId } : undefined,
   });

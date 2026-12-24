@@ -6321,6 +6321,7 @@
   "ai.card.f.instruction": "让 Bot 做",
   "ai.card.f.arguments": "参数",
   "ai.topic.setup": "首次使用设置",
+  "ai.task.acceptance_title": "写验收检查 · {title}",
   "aic.title": "AI 同事",
   "aic.new_topic": "新话题",
   "aic.search": "搜索话题和任务",

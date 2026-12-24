@@ -6083,6 +6083,7 @@
   "ai.card.f.instruction": "Ask the Bot to",
   "ai.card.f.arguments": "Arguments",
   "ai.topic.setup": "First-time setup",
+  "ai.task.acceptance_title": "Write acceptance checks · {title}",
   "aic.title": "AI Colleague",
   "aic.new_topic": "New topic",
   "aic.search": "Search topics and tasks",
