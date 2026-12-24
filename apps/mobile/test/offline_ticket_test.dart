@@ -214,9 +214,15 @@ void main() {
 
   List<Queued> queue(ProviderContainer app) => app.read(outboxProvider);
   OutboxNotifier box(ProviderContainer app) => app.read(outboxProvider.notifier);
-  int stored() => Directory('${space.path}/queued').existsSync()
-      ? Directory('${space.path}/queued').listSync(recursive: true).whereType<File>().length
-      : 0;
+  int stored() {
+    final dir = Directory('${space.path}/queued');
+    try {
+      return dir.existsSync() ? dir.listSync(recursive: true).whereType<File>().length : 0;
+    } on PathNotFoundException {
+      // counted just as a folder in it went: count what is there now
+      return stored();
+    }
+  }
 
   test('kept with its files over a restart, then made once: the files first, in the order written', () async {
     server.offline = false;
