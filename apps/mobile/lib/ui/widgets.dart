@@ -208,7 +208,9 @@ class CcInput extends StatefulWidget {
 
 class _CcInputState extends State<CcInput> {
   final _focus = FocusNode();
-  late bool _hidden = widget.obscure;
+
+  /// the eye; only counts while the field is a secret one, so a reused state never masks a plain field
+  var _hidden = true;
 
   @override
   void initState() {
@@ -247,7 +249,7 @@ class _CcInputState extends State<CcInput> {
               enabled: widget.enabled,
               // a locked field keeps the input's own fill (the borderless field paints a white box when disabled)
               decoration: const BoxDecoration(),
-              obscureText: _hidden,
+              obscureText: widget.obscure && _hidden,
               keyboardType: widget.keyboardType,
               autofillHints: widget.autofillHints,
               onSubmitted: widget.onSubmitted,
