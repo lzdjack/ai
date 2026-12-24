@@ -85,8 +85,8 @@ export function AnswerDialog(p: {
       {error ? <div className="wb-err">{error}</div> : null}
       <button
         type="button"
-        className="ob-lnk f12 t3"
-        style={{ marginTop: 12 }}
+        className="rv-plain f12 t3"
+        style={{ marginTop: 12, alignSelf: 'flex-end' }}
         disabled={busy}
         onClick={() => void run(p.onDrop)}
       >
