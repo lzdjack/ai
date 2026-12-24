@@ -63,3 +63,4 @@
 - WebView 上面的浮层（如切换插件页）用 `CcGlass(overlay: true)`：毛玻璃模糊不到 WebView，半透明会透出界面文字。
 - 测试里直接 `await` 走 Dio 的调用会卡住（假时钟），包在 `tester.runAsync` 里。
 - macOS 构建要 `com.apple.security.network.client` 权限才能连服务（Debug 和 Release 两个 entitlements 都要有）。
+- iOS 键盘收起时如果掉帧，引擎可能报来很大的负键盘高度（见过 -3674），直接拿 `viewInsets` 做边距会抛错，换页时整屏变红。`lib/app.dart` 已在根部收回合法范围，页面照常用 `MediaQuery`，不要绕过它直接读 `View.of(context).viewInsets`。红屏之后日志里的 `Looking up a deactivated widget's ancestor` 多半是后果，要找第一条报错。
