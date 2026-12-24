@@ -10,6 +10,7 @@ import type {
   RoundRecord,
   StepLogLine,
   StepLogSection,
+  RoundVideo,
 } from '@cloudcraft/core-protocol';
 import { evidenceName, RECORDING_NAMES } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
@@ -182,6 +183,30 @@ export function imagePairs(images: RoundImage[], t: Translate): ImagePair[] {
     pair[x.side] = x;
   }
   return out;
+}
+
+/** where the recordings of a round stand among its pairs: one entry, played side by side */
+export const VIDEOS = -1;
+
+/**
+ * The before / after under a whole file (design PC-完整文件与证据预览): the recordings when both
+ * sides play, else the last complete pair of screenshots, where the fix shows. `pair`: what it opens.
+ */
+export function relatedEvidence(pairs: ImagePair[], videos: RoundVideo[], t: Translate) {
+  const clips = videos.filter((v) => v.video_id && !v.purged);
+  if (clips.length === 2 || !pairs.length)
+    return clips.map((v) => ({
+      side: v.side,
+      pair: VIDEOS,
+      label: `${t('rv.ev.video')}${t('rt.dot')}${clock(v.duration_ms)}`,
+    }));
+  const pair = Math.max(
+    0,
+    pairs.findLastIndex((x) => x.before && x.after),
+  );
+  return (['before', 'after'] as const)
+    .filter((side) => pairs[pair]![side])
+    .map((side) => ({ side, pair, label: pairs[pair]!.label }));
 }
 
 export type LogTone = 'ok' | 'err' | 'run' | 'wait';

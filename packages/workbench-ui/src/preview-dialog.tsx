@@ -23,7 +23,16 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { fileSymbols, fullLines, type DiffLine } from './diff-map.ts';
-import { clock, imageLabel, imagePairs, stepText, videoName, type ImagePair } from './round-map.ts';
+import {
+  clock,
+  imageLabel,
+  imagePairs,
+  relatedEvidence,
+  stepText,
+  videoName,
+  VIDEOS,
+  type ImagePair,
+} from './round-map.ts';
 import {
   CodeText,
   FileMark,
@@ -47,8 +56,6 @@ export interface PreviewStart {
 }
 
 type Side = RoundImage['side'];
-/** the recordings of the round, before / after: one entry in the list, played side by side */
-const VIDEOS = -1;
 
 export function PreviewDialog(p: {
   ticketNo: string;
@@ -67,8 +74,6 @@ export function PreviewDialog(p: {
   const tree = useTree(r, p.vs, p.calls);
   const files = tree.flatMap((x) => x.files).filter((f) => f.diff?.full);
   const pairs = imagePairs(r.images, t);
-  // one before/after pair fits under the code: the last complete one, where the fix shows
-  const strip = pairs.findLastIndex((x) => x.before && x.after);
   const [mode, setMode] = useState(p.start.mode);
   const file = files.find((f) => f.key === p.start.file) ?? files[0] ?? null;
   const [line, setLine] = useState<DiffLine | null>(null);
@@ -80,6 +85,7 @@ export function PreviewDialog(p: {
   const [pair, setPair] = useState(
     startVideo ? VIDEOS : pairs.length ? Math.max(0, startPair) : VIDEOS,
   );
+  const strip = relatedEvidence(pairs, videos, t);
   const isVideo = pair === VIDEOS && videos.length > 0;
   const cur = isVideo ? null : (pairs[Math.max(0, pair)] ?? null);
   const startSide = startVideo?.side ?? (cur?.before?.name === p.start.image ? 'before' : 'after');
@@ -234,10 +240,17 @@ export function PreviewDialog(p: {
               line={line}
               onLine={setLine}
               at={p.start.line ?? null}
-              strip={pairs[strip] ?? pairs[0] ?? null}
+              strip={strip}
               onImages={
                 evidenceN
-                  ? () => (setPair(pairs.length ? Math.max(0, strip) : VIDEOS), setMode('image'))
+                  ? (side) => {
+                      setPair(strip[0]?.pair ?? VIDEOS);
+                      if (side) {
+                        setFocus(side);
+                        if (single) setSingle(side);
+                      }
+                      setMode('image');
+                    }
                   : undefined
               }
             />
@@ -746,8 +759,8 @@ function CodeMode(p: {
   onLine: (l: DiffLine | null) => void;
   /** the line to open at; without one, the first change */
   at: number | null;
-  strip: ImagePair | null;
-  onImages?: () => void;
+  strip: ReturnType<typeof relatedEvidence>;
+  onImages?: (side?: Side) => void;
 }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
@@ -817,22 +830,20 @@ function CodeMode(p: {
             <span className="f12 w6 t2" style={{ flex: 'none' }}>
               {t('rv.pv.related')}
             </span>
-            {(['before', 'after'] as const)
-              .filter((side) => p.strip?.[side])
-              .map((side) => (
-                <button
-                  key={side}
-                  type="button"
-                  className="row g8 rv-pv-shot"
-                  onClick={() => p.onImages!()}
-                >
-                  <span className={`wb-tag is-${side === 'after' ? 'green' : 'red'}`}>
-                    {t(side === 'after' ? 'rv.ev.tag_after' : 'rv.ev.tag_before')}
-                  </span>
-                  <span className="f12 ell">{p.strip!.label}</span>
-                  <span className="f11 wb-link">{t('rv.pv.zoom')}</span>
-                </button>
-              ))}
+            {p.strip.map(({ side, label }) => (
+              <button
+                key={side}
+                type="button"
+                className="row g8 rv-pv-shot"
+                onClick={() => p.onImages!(side)}
+              >
+                <span className={`wb-tag is-${side === 'after' ? 'green' : 'red'}`}>
+                  {t(side === 'after' ? 'rv.ev.tag_after' : 'rv.ev.tag_before')}
+                </span>
+                <span className="f12 ell">{label}</span>
+                <span className="f11 wb-link">{t('rv.pv.zoom')}</span>
+              </button>
+            ))}
             <span className="grow" />
             <button
               type="button"
