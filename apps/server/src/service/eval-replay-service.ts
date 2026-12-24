@@ -2,7 +2,12 @@
 // one workspace through its own transaction (RLS: nothing of another workspace shows) and replays each
 // as a new ticket of the eval's own workspace (AC6-7b2), as if the Bot saw it for the first time. No
 // route, no page, no permission: choosing a route by results is M2 (02 M1 收尾).
-import type { DeliveryRepoFacts, NodeSkills, RepoSettings } from '@cloudcraft/core-protocol';
+import type {
+  DeliveryRepoFacts,
+  NodeSkills,
+  RepoSettings,
+  RoundLesson,
+} from '@cloudcraft/core-protocol';
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { evalCases, flowInstances, projects, rounds } from '../db/schema/index.ts';
@@ -99,6 +104,8 @@ export interface CaseReplay {
   env_url: string | null;
   /** the Skills the round's AI steps got, by node key */
   skills: Record<string, NodeSkills>;
+  /** what the team had written down that the round started with; what it looked up later is left out */
+  lessons: string[];
 }
 
 /** The Skills the project's AI steps would get now (an eval run with skills 'current'). */
@@ -148,5 +155,12 @@ export function replayOf(c: FrozenCase): CaseReplay {
         .map((n) => (n.config as { env_url?: string } | undefined)?.env_url)
         .find(Boolean) ?? null,
     skills,
+    lessons: (
+      c.plan.nodes
+        .map((n) => (n.config as { lessons?: RoundLesson[] } | undefined)?.lessons)
+        .find(Boolean) ?? []
+    )
+      .filter((l) => l.via === 'start')
+      .map((l) => l.text),
   };
 }

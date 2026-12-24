@@ -600,6 +600,21 @@ export async function lastRejection(tx: Tx, flowId: string) {
   return { error: last.error.slice(0, 1000), logs };
 }
 
+/** How often the machine check turned this round's delivery down (06 §16.20.1 item 16a). */
+export async function rejectionsOf(tx: Tx, flowId: string): Promise<number> {
+  const rows = await tx
+    .select({ error: nodeRuns.errorRaw })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flowId),
+        eq(nodeRuns.status, 'failed'),
+        like(nodeRuns.errorRaw, 'replay failed: %'),
+      ),
+    );
+  return rows.filter((r) => r.error && deliveryRejected(r.error)).length;
+}
+
 /**
  * Write-back: refused unless this runner still holds the lease with the same fence. With take_next,
  * a sandbox step of the same flow that the write-back opened is leased to this runner in the same

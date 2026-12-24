@@ -215,11 +215,13 @@ class FeedServer implements HttpClientAdapter {
       case 'GET $b/routine-results':
       case 'GET $b/constraints':
         return _list(const []);
-      case 'GET $b/memories':
+      case 'GET /v1/workspaces/ws1/remembered':
         return _json(200, {
           'items': const [],
-          'can_approve': true,
-          'keeps': 30,
+          'next_cursor': null,
+          'has_more': false,
+          'total': 0,
+          'to_decide': 0,
         });
       case 'GET /v1/workspaces/ws1/computers':
         return _json(200, {'items': const [], 'limit': 2, 'active': 0});

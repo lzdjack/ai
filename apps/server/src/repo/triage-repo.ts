@@ -28,7 +28,6 @@ import {
   tickets,
   triageDecisions,
   triageResults,
-  triageRules,
   triggers,
   users,
   workItems,
@@ -276,15 +275,6 @@ export async function selectLockedFieldKeys(
       ),
     );
   return new Set(rows.map((r) => r.key as TriageFieldKey));
-}
-
-/** 生效中的分诊规则（带进分诊回合输入与 submit_triage 校验） */
-export async function selectActiveTriageRules(tx: AnyTx) {
-  return tx
-    .select({ id: triageRules.id, text: triageRules.text })
-    .from(triageRules)
-    .where(and(eq(triageRules.status, 'active'), isNull(triageRules.deletedAt)))
-    .orderBy(asc(triageRules.createdAt));
 }
 
 /** 相似单检索（06 §16.18.1、§16.18.5）：pg_bigm 相似度 >= 0.3、近 180 天、同空间全部项目；重开单必列旧单 */

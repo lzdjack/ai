@@ -3,7 +3,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/onboarding.dart';
 import 'package:cloudcraft/core/org.dart';
 import 'package:cloudcraft/core/session.dart';
@@ -73,11 +72,6 @@ void main() {
   final refusedWith = isA<ApiFailure>()
       .having((f) => f.message, 'message', _said)
       .having((f) => f.code, 'code', 'permission.denied');
-
-  test('记忆与规则: the memories or the rules are refused', () async {
-    expect(await _failure(aiMemoryBookProvider, {'/ai/memories'}), refusedWith);
-    expect(await _failure(aiMemoryBookProvider, {'/ai/constraints'}), refusedWith);
-  });
 
   test('组织与成员: the last of its seven requests is refused', () async {
     expect(await _failure(orgProvider, {''}), refusedWith);

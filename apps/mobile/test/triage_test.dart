@@ -159,43 +159,6 @@ class _TriageServer implements HttpClientAdapter {
   var askMode = 'auto';
   var teamRev = 1;
 
-  final rules = <Map<String, Object?>>[
-    {
-      'id': 'r-pending',
-      'text': 'OKR 树拖拽问题优先分给前端组李明',
-      'status': 'pending',
-      'proposed_by': 'u2',
-      'proposed_by_name': '王芳',
-      'from_ticket_id': 't1',
-      'from_ticket_no': 'OKR-3201',
-      'decided_by': null,
-      'decided_by_name': null,
-      'decided_at': null,
-      'reject_reason': null,
-      'used_count': 0,
-      'created_at': _now,
-      'updated_at': _now,
-      'rev': 1,
-    },
-    {
-      'id': 'r-active',
-      'text': '权限类报错优先标记 P1',
-      'status': 'active',
-      'proposed_by': 'u1',
-      'proposed_by_name': '林某',
-      'from_ticket_id': null,
-      'from_ticket_no': null,
-      'decided_by': 'u1',
-      'decided_by_name': '林某',
-      'decided_at': _now,
-      'reject_reason': null,
-      'used_count': 5,
-      'created_at': _now,
-      'updated_at': _now,
-      'rev': 1,
-    },
-  ];
-
   Map<String, Object?> _triageView() {
     final latest = failedMode
         ? {
@@ -507,53 +470,20 @@ class _TriageServer implements HttpClientAdapter {
           'asked': 3,
           'answered': 2,
           'failed': 1,
-          'rules_pending': rules.where((r) => r['status'] == 'pending').length,
-          'rules_active': rules.where((r) => r['status'] == 'active').length,
           'recent': <Object>[],
         });
-      case 'GET /v1/workspaces/ws1/team-agent/rules':
-        return _json(200, {
-          'items': rules,
-          'active_count': rules.where((r) => r['status'] == 'active').length,
-          'active_limit': 50,
-          'my_pending_count': rules.where((r) => r['status'] == 'pending').length,
-          'pending_limit': 30,
-          'next_cursor': null,
-          'has_more': false,
-        });
-      case 'POST /v1/workspaces/ws1/team-agent/rules':
-        final r = {
-          'id': 'r-new',
+      case 'POST /v1/workspaces/ws1/lessons':
+        return _json(201, {
+          'id': 'l-new',
           'text': (body as Map)['text'],
           'status': 'pending',
-          'proposed_by': 'u1',
-          'proposed_by_name': '林某',
-          'from_ticket_id': body['from_ticket_id'],
-          'from_ticket_no': 'OKR-3201',
-          'decided_by': null,
-          'decided_by_name': null,
-          'decided_at': null,
-          'reject_reason': null,
-          'used_count': 0,
-          'created_at': _now,
-          'updated_at': _now,
-          'rev': 1,
-        };
-        rules.insert(0, r);
-        return _json(201, r);
-      case 'POST /v1/workspaces/ws1/team-agent/rules/r-pending/approve':
-        for (final r in rules) {
-          if (r['id'] == 'r-pending') {
-            r['status'] = 'active';
-            r['decided_by_name'] = '林某';
-          }
-        }
-        return _json(200, rules.firstWhere((r) => r['id'] == 'r-pending'));
-      case 'POST /v1/workspaces/ws1/team-agent/rules/r-active/disable':
-        for (final r in rules) {
-          if (r['id'] == 'r-active') r['status'] = 'disabled';
-        }
-        return _json(200, rules.firstWhere((r) => r['id'] == 'r-active'));
+          'used_for': 'triage',
+          'project_id': null,
+          'replaces': null,
+          'rev': 0,
+          'similar': <Object>[],
+          'deciders': ['林某'],
+        });
       case 'GET /v1/workspaces/ws1/tickets':
       case 'GET /v1/workspaces/ws1/ai/sessions':
       case 'GET /v1/workspaces/ws1/plugins/market':
@@ -660,8 +590,8 @@ void main() {
     await t.tap(chen);
     await t.pumpAndSettle();
 
-    // 勾选顺手提一条规则
-    await t.tap(find.descendant(of: sheet, matching: find.text('这类单以后都这样分，提一条分诊规则')));
+    // 勾选顺手教一条
+    await t.tap(find.descendant(of: sheet, matching: find.text('这类单以后都这样分')));
     await t.pumpAndSettle();
 
     // 主按钮「交给陈晓」
@@ -675,7 +605,9 @@ void main() {
       ),
       isTrue,
     );
-    expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/team-agent/rules'), isTrue);
+    final taught = server.calls.singleWhere((c) => c.$1 == 'POST /v1/workspaces/ws1/lessons').$2 as Map;
+    expect(taught['used_for'], 'triage');
+    expect(taught['source_ticket_id'], 't1');
   });
 
   testWidgets('无分配权限时负责人按钮禁用并提示原因', (t) async {
@@ -776,8 +708,7 @@ void main() {
     await t.tap(find.text('团队同事'));
     await t.pumpAndSettle();
 
-    // 团队同事页：总开关 + 待批准规则徽标 + 只读 5 项生效方式 + 电脑改页脚
-    expect(find.text('1 条等批准'), findsOneWidget);
+    // 团队同事页：总开关 + 只读 5 项生效方式 + 电脑改页脚
     expect(find.text('直接生效'), findsOneWidget);
     expect(find.text('只出建议'), findsNWidgets(4));
     await t.scrollUntilVisible(find.text('问法、限额、模型和 Skill 到电脑上改。'), 120);
@@ -794,23 +725,6 @@ void main() {
       ),
       isTrue,
     );
-
-    // 进入「分诊规则」批准页
-    await t.tap(find.text('分诊规则'));
-    await t.pumpAndSettle();
-    expect(find.text('等你批准'), findsOneWidget);
-    expect(find.text('OKR 树拖拽问题优先分给前端组李明'), findsOneWidget);
-    expect(find.text('权限类报错优先标记 P1'), findsOneWidget);
-
-    // 批准待审规则
-    await t.tap(find.text('批准'));
-    await t.pumpAndSettle();
-    expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/team-agent/rules/r-pending/approve'), isTrue);
-
-    // 停用一条在用规则
-    await t.tap(find.text('停用').last);
-    await t.pumpAndSettle();
-    expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/team-agent/rules/r-active/disable'), isTrue);
   });
 
   testWidgets('团队同事刚被别人改过：显示服务端的说明并重新读取，再点一次就能保存', (t) async {

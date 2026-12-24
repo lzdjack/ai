@@ -109,6 +109,7 @@ import { notify } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
+import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
 import { filesText, ticketFiles } from './ticket-material.ts';
@@ -309,12 +310,15 @@ export async function startRound(
   const workflow = await currentWorkflow(tx, ctx, o.project.id);
   // the Skill versions of this moment, frozen for the round: edits reach the next one (06 §5.9)
   const skills = await roundSkills(tx, ctx, o.project.id, workflow.graph);
+  // what the team wrote down that fits this ticket, the same whoever fixes it (06 §16.20.1 item 13)
+  const lessons = await roundLessons(tx, o.project.id, o.ticket);
   const round = o.queuedRoundId
     ? await updateRow(tx, ctx, rounds, o.queuedRoundId, {
         status: 'fixing',
         queueReason: null,
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        lessonsSnapshot: lessons,
         reproEnv,
         sourceLang: o.project.defaultLocale,
       } as never)
@@ -326,6 +330,7 @@ export async function startRound(
         status: 'fixing',
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        lessonsSnapshot: lessons,
         reproEnv,
         sourceLang: o.project.defaultLocale,
       });
@@ -336,6 +341,7 @@ export async function startRound(
       : [];
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
+    lessons,
     // 按单选模型 (M2f-2): the route that matches this round chooses the engine and model, frozen here
     ai: {
       ...(await aiStepConfig(tx)),

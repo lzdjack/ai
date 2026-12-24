@@ -1,12 +1,15 @@
 // 每次请求模型前补上的背景（docs/06 §16.2 D12）：约束清单和记忆放在对话最前面，活跃任务放在最近一条用户消息前面。
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
-import { and, desc, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { activeLayoutSkill } from '../repo/layout-repo.ts';
+import { activeLessonsFor } from '../repo/lessons-repo.ts';
+import { pickRelevant, type Picked } from '../repo/relevance.ts';
+import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { ensureBuiltinSkills } from '../service/skill-service.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
-import { aiTasks, constraints, memoryItems, skills, tickets } from '../db/schema/index.ts';
+import { aiTasks, constraints, projects, skills, tickets } from '../db/schema/index.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -37,16 +40,68 @@ export const INSTRUCTIONS = `You are the person's AI colleague in a bug-fixing w
 - You cannot approve, merge or release anything. You can only ask for it; a person decides.`;
 
 interface Background {
-  /** 约束清单、记忆；很少变 */
+  /** 约束清单、最近记住的；很少变 */
   standing: string;
-  /** 活跃任务；常变 */
+  /** 按这句话挑出来的记住的、活跃任务；常变 */
   tasks: string;
+}
+
+const MINE = 'What you remember about the person';
+const TEAM = 'What this team has taught you';
+
+/** 全队教过的（§16.20.1 第 15 条）：只取本人看得到的项目和全团队的；话题挂在某张单上时先取那个项目的 */
+async function teamLessons(
+  db: Db,
+  ws: string,
+  who: AiToolSession,
+  asked: string,
+  limit: number,
+): Promise<Picked<string>> {
+  if (!who.ownerUserId || who.kind === 'task' || who.kind === 'routine_run')
+    return { recent: [], matched: [] };
+  const owner = who.ownerUserId;
+  return inWorkspace(db, owner, ws, async (tx) => {
+    const all = await activeLessonsFor(tx, owner, 'fix');
+    const ids = [...new Set(all.flatMap((l) => l.projectId ?? []))];
+    const names = new Map(
+      ids.length
+        ? (
+            await tx
+              .select({ id: projects.id, name: projects.name })
+              .from(projects)
+              .where(inArray(projects.id, ids))
+          ).map((p) => [p.id, p.name])
+        : [],
+    );
+    const [about] = who.workItemId
+      ? await tx
+          .select({ projectId: tickets.projectId })
+          .from(tickets)
+          .where(eq(tickets.id, who.workItemId))
+      : [];
+    const here = about ? all.filter((l) => l.projectId === about.projectId) : [];
+    const first = await pickRelevant(tx, here, asked, limit);
+    const rest = await pickRelevant(
+      tx,
+      all.filter((l) => !here.includes(l)),
+      asked,
+      limit - first.recent.length - first.matched.length,
+    );
+    const line = (l: (typeof all)[number]) =>
+      l.projectId ? `[${flat(names.get(l.projectId) ?? '')}] ${flat(l.text)}` : flat(l.text);
+    return {
+      recent: [...first.recent, ...rest.recent].map(line),
+      matched: [...first.matched, ...rest.matched].map(line),
+    };
+  });
 }
 
 async function readBackground(
   tx: Orm,
   session: AiToolSession,
   s: Pick<AiWorkerSettings, 'memoryItems' | 'activeTasks'>,
+  asked: string,
+  team: Picked<string>,
 ): Promise<Background> {
   if (!session.ownerUserId) return { standing: '', tasks: '' };
   const list = (title: string, lines: string[]) =>
@@ -79,21 +134,9 @@ async function readBackground(
         .join('\n\n'),
       tasks: '',
     };
-  // 个人记忆带最近几条；团队知识（AC7c）是批准过的事实，另列一组
-  const remembered = (scope: 'user' | 'space') =>
-    tx
-      .select({ text: memoryItems.text, trust: memoryItems.sourceTrust, at: memoryItems.updatedAt })
-      .from(memoryItems)
-      .where(
-        and(
-          eq(memoryItems.status, 'active'),
-          scope === 'user' ? eq(memoryItems.ownerUserId, owner) : eq(memoryItems.scope, 'space'),
-        ),
-      )
-      .orderBy(desc(memoryItems.updatedAt))
-      .limit(s.memoryItems);
-  const memories = await remembered('user');
-  const team = await remembered('space');
+  const mine = await pickRelevant(tx, await activeMemoriesOf(tx, owner), asked, s.memoryItems);
+  const mineLine = (x: (typeof mine.recent)[number]) =>
+    `${flat(x.text)} (${x.updatedAt.toISOString().slice(0, 10)}${x.sourceTrust === 'trusted' ? '' : ', unverified'})`;
   const tasks = await tx
     .select({
       id: aiTasks.id,
@@ -130,31 +173,35 @@ async function readBackground(
         ? 'This topic is about setting up this workspace for the first time: connect the AI, connect code and ticket sources, bring in repositories, run the first check. Look at setup_status before you say what is done or missing. Only the person can fill the forms and enter tokens; never ask for a token or password.'
         : '',
       list('Standing instructions from the person:', ruleLines),
+      list(MINE, mine.recent.map(mineLine)),
+      list(TEAM, team.recent),
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    tasks: [
+      list(`${MINE} (picked for this message)`, mine.matched.map(mineLine)),
+      list(`${TEAM} (picked for this message)`, team.matched),
       list(
-        'Memories:',
-        memories.map(
+        'Active tasks, as the system records them:',
+        tasks.map(
           (x) =>
-            `${flat(x.text)} (${x.at.toISOString().slice(0, 10)}${x.trust === 'trusted' ? '' : ', unverified'})`,
+            `${x.kind} task ${x.id}, round ${x.round}` +
+            (x.workItemId ? `, for ${x.source} ${x.workItemId}` : '') +
+            (x.branch ? `, branch ${x.branch}` : ''),
         ),
-      ),
-      list(
-        'Team knowledge, facts an admin of this workspace approved:',
-        team.map((x) => flat(x.text)),
       ),
     ]
       .filter(Boolean)
       .join('\n\n'),
-    tasks: list(
-      'Active tasks, as the system records them:',
-      tasks.map(
-        (x) =>
-          `${x.kind} task ${x.id}, round ${x.round}` +
-          (x.workItemId ? `, for ${x.source} ${x.workItemId}` : '') +
-          (x.branch ? `, branch ${x.branch}` : ''),
-      ),
-    ),
   };
 }
+
+/** 问的那句话，用来挑记住的 */
+const saidOf = (m: { content: string | readonly { type: string }[] } | undefined) =>
+  (typeof m?.content === 'string'
+    ? m.content
+    : (m?.content ?? []).map((p) => ('text' in p ? String(p.text) : '')).join('\n')
+  ).slice(0, 1000);
 
 /** 一条占一行，也关不掉外面的标签 */
 const flat = (s: string) => s.replace(/\s+/g, ' ').replaceAll('<', '‹').trim();
@@ -163,12 +210,12 @@ export function backgroundHook(
   s: AiWorkerSettings,
   inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
   session: (id: ConversationId) => Promise<AiToolSession>,
-  layout?: { db: Db; ws: string },
+  space: { db: Db; ws: string; layout: boolean },
 ) {
   type Skill = Awaited<ReturnType<typeof activeLayoutSkill>>;
   async function skillFor(who: AiToolSession) {
-    if (!layout || !who.ownerUserId || who.kind === 'routine_run') return;
-    return inWorkspace(layout.db, who.ownerUserId, layout.ws, async (tx, ctx) => {
+    if (!space.layout || !who.ownerUserId || who.kind === 'routine_run') return;
+    return inWorkspace(space.db, who.ownerUserId, space.ws, async (tx, ctx) => {
       const current = await activeLayoutSkill(tx);
       if (current) return current;
       await ensureBuiltinSkills(tx, ctx);
@@ -192,10 +239,11 @@ export function backgroundHook(
       let now = kept.get(api.conversationId);
       if (!now || now.turn !== turn) {
         const who = await session(api.conversationId);
-        kept.set(
-          api.conversationId,
-          (now = { turn, skill: skillFor(who), text: inTx((tx) => readBackground(tx, who, s)) }),
+        const said = saidOf(messages.findLast((m) => m.role === 'user'));
+        const text = teamLessons(space.db, space.ws, who, said, s.lessonItems).then((team) =>
+          inTx((tx) => readBackground(tx, who, s, said, team)),
         );
+        kept.set(api.conversationId, (now = { turn, skill: skillFor(who), text }));
         Promise.all([now.text, now.skill]).catch(() => kept.delete(api.conversationId));
       }
       const [{ standing, tasks }, skill] = await Promise.all([now.text, now.skill]);
