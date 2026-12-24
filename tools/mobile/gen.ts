@@ -140,6 +140,12 @@ function genL10n() {
 }
 
 const t0 = Date.now();
+// Start clean, or a type dropped from openapi.json keeps its old file and code still using it passes. The *.g.dart
+// stay: build_runner drops the ones whose source is gone and rebuilds only what changed.
+for (const dir of ['lib/gen', 'lib/l10n'])
+  fs.rmSync(path.join(APP, dir), { recursive: true, force: true });
+for (const f of fs.globSync('lib/api/**/*.dart', { cwd: APP }))
+  if (!f.endsWith('.g.dart')) fs.rmSync(path.join(APP, f));
 sh('dart', ['run', 'swagger_parser']);
 const sealed = fixSealedRefs(path.join(APP, 'lib/api/models'));
 const sealedKeys = fixSealedKeys(path.join(APP, 'lib/api/models'));
