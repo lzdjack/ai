@@ -7325,6 +7325,60 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/no-confirm": {
+      "put": {
+        "operationId": "putWorkspacesModulesByIdNoConfirm",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetNoConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules/{id}/permissions/approve": {
       "post": {
         "operationId": "postWorkspacesModulesByIdPermissionsApprove",
@@ -24282,6 +24336,50 @@
           }
         }
       },
+      "ModuleFlowTool": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "kind",
+          "no_confirm",
+          "always_asked",
+          "changed"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "read",
+              "write",
+              "message",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "no_confirm": {
+            "type": "boolean"
+          },
+          "always_asked": {
+            "enum": [
+              "delete",
+              "high_risk",
+              "undeclared",
+              "person"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        }
+      },
       "ModuleGroup": {
         "type": "object",
         "required": [
@@ -24419,6 +24517,7 @@
           "permissions",
           "host_scopes",
           "ai_tools",
+          "flow_tools",
           "snapshot_expires_at",
           "upgradable",
           "review",
@@ -24512,6 +24611,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ModuleAiTool"
+            },
+            "nullable": true
+          },
+          "flow_tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleFlowTool"
             },
             "nullable": true
           },
@@ -30307,6 +30413,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "SetNoConfirmRequest": {
+        "type": "object",
+        "required": [
+          "tools"
+        ],
+        "properties": {
+          "tools": {
+            "type": "object",
+            "maxProperties": 100,
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
       },
       "SetProjectSkillRequest": {
         "type": "object",

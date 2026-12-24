@@ -212,6 +212,8 @@ describe('AI 同事用插件的工具', () => {
     expect(seen).toContain('Not done: capability.needs_confirmation');
     const before = (await callsMade()).length;
 
+    // 流程里免确认只管流程：AI 同事用同一个工具，照样先出卡
+    await ok('PUT', `/modules/${ID}/no-confirm`, { tools: { ask: true } });
     await say(main.id, {
       calls: [
         [{ name: 'plugin_act', args: { tool: ASK, ticket: 'M-7', arguments: { key: 'k1' } } }],

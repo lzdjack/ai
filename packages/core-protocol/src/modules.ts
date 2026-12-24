@@ -593,6 +593,23 @@ export const ModuleAiTool = Type.Object({
 });
 export type ModuleAiTool = Static<typeof ModuleAiTool>;
 
+/** 「流程里免确认」里不能勾的原因：删东西、权限是高危的、服务没给清单、只认本人亲手操作的 */
+export const ALWAYS_ASKED = ['delete', 'high_risk', 'undeclared', 'person'] as const;
+export type AlwaysAsked = (typeof ALWAYS_ASKED)[number];
+
+/** A tool a step of a flow asks about before it runs (06 §12.7 第 4 条), and whether that is waived. */
+export const ModuleFlowTool = Type.Object({
+  name: Type.String(),
+  title: Type.String(),
+  kind: Type.Enum(PLUGIN_TOOL_KINDS),
+  no_confirm: Type.Boolean(),
+  /** why it is always asked about; null: whoever manages plugins may waive it */
+  always_asked: Type.Union([Type.Enum(ALWAYS_ASKED), Type.Null()]),
+  /** it was waived and an upgrade changed the tool: asked about again until somebody ticks it anew */
+  changed: Type.Boolean(),
+});
+export type ModuleFlowTool = Static<typeof ModuleFlowTool>;
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -625,6 +642,8 @@ export const ModuleRow = Type.Object({
    * gives it; only reading tools run without a card. null: none of its tools is offered to the AI
    */
   ai_tools: Type.Union([Type.Array(ModuleAiTool), Type.Null()]),
+  /** 「流程里免确认」: the tools flows ask about first; null: not installed, or it has none for flows */
+  flow_tools: Type.Union([Type.Array(ModuleFlowTool), Type.Null()]),
   /** uninstalled: when the kept grants snapshot expires */
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
@@ -863,6 +882,13 @@ export const SetAiToolsRequest = Type.Object({
   rev: Type.Optional(Type.Integer()),
 });
 export type SetAiToolsRequest = Static<typeof SetAiToolsRequest>;
+
+/** 「流程里免确认」: true — a flow's step runs the tool without a card; tools left out stay as they are. */
+export const SetNoConfirmRequest = Type.Object({
+  tools: Type.Record(Type.String({ maxLength: 64 }), Type.Boolean(), { maxProperties: 100 }),
+  rev: Type.Optional(Type.Integer()),
+});
+export type SetNoConfirmRequest = Static<typeof SetNoConfirmRequest>;
 
 /** One document of a plugin's own data (module_records, 06 §12.3). */
 export const ModuleRecordRow = Type.Object({
