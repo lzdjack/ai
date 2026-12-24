@@ -320,8 +320,8 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     return r;
   }
 
-  Future<void> _say(String text, Map<String, Object?> Function(String cid) how) async {
-    final cid = newUuid();
+  Future<void> _say(String text, Map<String, Object?> Function(String cid) how, {String? as}) async {
+    final cid = as ?? newUuid();
     state = state.copy(sent: [...state.sent, AiSent(cid, text, _users(state.detail))]);
     try {
       await _command(how(cid));
@@ -361,9 +361,11 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     );
   }
 
-  /// [refs]: what the words are about (06 §16.1): the AI reads them itself
-  Future<void> send(String text, {List<AiRef> refs = const []}) => _say(
+  /// [refs]: what the words are about (06 §16.1): the AI reads them itself. [as]: the number the message goes under;
+  /// sent again under the same one it is taken once
+  Future<void> send(String text, {List<AiRef> refs = const [], String? as}) => _say(
     text,
+    as: as,
     (cid) => {
       'type': 'send',
       'client_msg_id': cid,
@@ -536,17 +538,18 @@ class AboutTopicNotifier extends Notifier<String?> {
     return all?.where(about.matches).firstOrNull?.id ?? stateOrNull;
   }
 
-  Future<void> ask(String text, {List<AiRef> refs = const []}) async {
+  Future<void> ask(String text, {List<AiRef> refs = const [], String? as}) async {
     final id = state;
-    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text, refs: refs);
-    final made = await askAboutTopic(ref, about, text, refs: refs);
+    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text, refs: refs, as: as);
+    final made = await askAboutTopic(ref, about, text, refs: refs, as: as);
     if (ref.mounted) state = made;
   }
 }
 
 /// Asks in the caller's topic of a thing, making it first if there is none yet (the server hands back the one there
-/// is); also what was written without network, once there is some (core/outbox.dart). The topic's id.
-Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const []}) async {
+/// is); also what was written without network, once there is some (core/outbox.dart). [as]: the number it goes under;
+/// sent again under the same one it is taken once. The topic's id.
+Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const [], String? as}) async {
   final ws = ref.read(authProvider).workspaceId!;
   final ai = ref.read(apiProvider).ai;
   final AiReceipt r;
@@ -557,7 +560,7 @@ Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> r
       ws: ws,
       body: AiCommand.fromJson({
         'type': 'send',
-        'client_msg_id': newUuid(),
+        'client_msg_id': as ?? newUuid(),
         'session_id': made,
         'mode': 'auto',
         'text': text,

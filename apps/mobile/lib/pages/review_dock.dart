@@ -491,7 +491,7 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     setState(() => _sending = true);
     try {
       // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
-      await ref.read(workItemTopicProvider(widget.id).notifier).ask(v);
+      await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, as: id);
       _text.clear();
       _focus.unfocus();
       widget.onSent?.call();

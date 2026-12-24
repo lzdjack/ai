@@ -406,6 +406,20 @@ void main() {
     expect(queue(app), isEmpty);
   });
 
+  test('a question whose answer was lost goes again under its own number', () async {
+    final app = await start();
+    app.read(onlineProvider.notifier).set(false);
+    await box(app).put('1', '修到哪了');
+    server.lost = '/ai/commands';
+    await box(app).flush();
+    expect(queue(app).single.state, QueuedState.waiting);
+    server.offline = false;
+    await box(app).flush();
+    expect(server.calls, ['question', 'question']);
+    expect(server.asked, hasLength(1));
+    expect(queue(app), isEmpty);
+  });
+
   test('the form offers what was read last when there is no network', () async {
     final app = await start();
     server.offline = true;

@@ -406,7 +406,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
   /// A question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error.
   Future<void> _ask(Queued x) async {
     try {
-      await askAboutTopic(ref, AiAbout.workItem(x.ticket!), x.text);
+      await askAboutTopic(ref, AiAbout.workItem(x.ticket!), x.text, as: x.id);
     } on AiRefused {
       throw ApiFailure(_aiRefused, '');
     }
