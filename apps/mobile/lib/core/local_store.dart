@@ -7,6 +7,7 @@
 // Only what the signed-in person was shown is kept, and all of it goes on 退出登录 or when the sign-in is not
 // remembered; a change of what they may see (`authz_epoch`) drops the workspace's copy (core/live.dart).
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart';
@@ -82,9 +83,36 @@ class LocalStore {
     return [for (final x in r ?? const <Map<String, Object?>>[]) x['key']! as String];
   }
 
-  /// Everything of [ws], or of everyone when null.
+  /// Everything of [ws], or of everyone when null, the files included.
   Future<void> clear([String? ws]) async {
     final db = await _open();
     await db?.delete('kept', where: ws == null ? null : 'ws = ?', whereArgs: ws == null ? null : [ws]);
+    await drop(await filesOf(ws));
+  }
+
+  /// What was read of [ws]; what was written on this phone and not sent yet (core/outbox.dart) stays: it is the
+  /// person's own, and the server decides again when it is sent.
+  Future<void> clearRead(String ws) async {
+    final db = await _open();
+    await db?.delete('kept', where: "ws = ? and key <> 'outbox'", whereArgs: [ws]);
+  }
+
+  /// The folder of the files that wait to be sent, of [ws] or of everyone: beside the database, in the app's own
+  /// space. Asked for each time, as the system moves that space when the app is updated. Null: nowhere to keep them.
+  Future<Directory?> filesOf([String? ws]) async {
+    try {
+      return Directory([await getDatabasesPath(), 'queued', ?ws].join(Platform.pathSeparator));
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Removes a folder of [filesOf]; one that is not there is fine.
+  static Future<void> drop(Directory? d) async {
+    try {
+      if (d != null && d.existsSync()) await d.delete(recursive: true);
+    } on FileSystemException {
+      // what is left goes when the queue is next read (core/outbox.dart)
+    }
   }
 }

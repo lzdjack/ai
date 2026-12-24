@@ -45,7 +45,10 @@ class CcApp extends ConsumerWidget {
       builder: (context, child) {
         final locale = Localizations.localeOf(context);
         ref.read(authProvider.notifier).locale = locale.languageCode == 'zh' ? 'zh-CN' : 'en-US';
-        return CcTheme(dark: MediaQuery.platformBrightnessOf(context) == Brightness.dark, child: child!);
+        return MediaQuery(
+          data: _saneInsets(MediaQuery.of(context)),
+          child: CcTheme(dark: MediaQuery.platformBrightnessOf(context) == Brightness.dark, child: child!),
+        );
       },
       home: switch (auth.status) {
         AuthStatus.starting => const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator())),
@@ -56,3 +59,13 @@ class CcApp extends ConsumerWidget {
     );
   }
 }
+
+/// While the keyboard closes and frames are late, iOS may report its height far below zero (-3674 seen) and, from
+/// it, a bottom padding taller than the screen. A page scaffold pads by that height; a negative one throws and
+/// leaves the tree broken, a red screen once the page changes.
+MediaQueryData _saneInsets(MediaQueryData m) => m.viewInsets.isNonNegative
+    ? m
+    : m.copyWith(
+        viewInsets: m.viewInsets.clamp(EdgeInsets.zero, EdgeInsetsGeometry.infinity).resolve(TextDirection.ltr),
+        padding: m.padding.clamp(EdgeInsets.zero, m.viewPadding).resolve(TextDirection.ltr),
+      );

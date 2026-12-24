@@ -4,10 +4,14 @@
 import {
   assistantToolsOf,
   pluginToolKind,
+  type AlwaysAsked,
   type ModuleAiTool,
+  type ModuleFlowTool,
   extPluginOf,
   isReadKey,
+  extKey,
   manifestKeys,
+  PERSON_SCOPES,
   type ActionGate,
   type HostScope,
   type ModuleState,
@@ -43,6 +47,21 @@ export function manifestOf(m: ModuleEntity): PluginManifest {
   };
 }
 
+/** The same for values that say the same: the order of keys does not count. */
+export function canonical(v: unknown): string {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(sorted)
+      : x && typeof x === 'object'
+        ? Object.fromEntries(
+            Object.entries(x)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .map(([k, y]) => [k, sorted(y)]),
+          )
+        : x;
+  return JSON.stringify(sorted(v));
+}
+
 type Theme = NonNullable<NonNullable<PluginManifest['contributes']>['themes']>[number];
 const fitsTheme = (t: Partial<Theme>) =>
   Array.isArray(t.swatch) && t.swatch.length === 2 && typeof t.tokens?.light === 'object';
@@ -70,6 +89,55 @@ export function aiToolsOf(m: ModuleEntity): ModuleAiTool[] {
       added: !!kept && !kept.known.includes(c.name),
     };
   });
+}
+
+type Capability = NonNullable<NonNullable<PluginManifest['contributes']>['capabilities']>[number];
+
+/** Why a tool is asked about every time, whatever anybody ticked; null: the card may be waived. */
+function alwaysAsked(m: PluginManifest, c: Capability, declared: boolean): AlwaysAsked | null {
+  if (!declared) return 'undeclared';
+  if (c.destructive) return 'delete';
+  if (m.host_scopes?.some((x) => PERSON_SCOPES.includes(x))) return 'person';
+  return c.required_permission &&
+    manifestKeys(m).get(extKey(m.id, c.required_permission)) === 'high'
+    ? 'high_risk'
+    : null;
+}
+
+/**
+ * 「流程里免确认」 of an installed plugin (06 §12.7 第 4 条): the tools a flow's step asks about first.
+ * `declared`: its service gave its manifest; of one that did not, nothing it says of its tools is taken.
+ */
+export function flowToolsOf(m: ModuleEntity, declared: boolean): ModuleFlowTool[] {
+  const man = manifestOf(m);
+  return (man.contributes?.capabilities ?? [])
+    .filter((c) => c.kind !== 'event' && !c.app_only && !c.read_only)
+    .map((c) => {
+      const locked = alwaysAsked(man, c, declared);
+      return {
+        name: c.name,
+        title: c.title ?? c.name,
+        kind: pluginToolKind(c),
+        no_confirm: !locked && m.noConfirm[c.name] === 'on',
+        always_asked: locked,
+        changed: !locked && m.noConfirm[c.name] === 'changed',
+      };
+    });
+}
+
+/** What an upgrade leaves of it: a tool that is gone is forgotten, one that changed is asked about again. */
+export function noConfirmAfter(m: ModuleEntity, next: PluginManifest): ModuleEntity['noConfirm'] {
+  const was = manifestOf(m);
+  const of = (man: PluginManifest, name: string) => {
+    const c = man.contributes?.capabilities?.find((x) => x.name === name);
+    // what the tool is, and how risky the key it needs is
+    return c && canonical([c, manifestKeys(man).get(extKey(man.id, c.required_permission ?? ''))]);
+  };
+  return Object.fromEntries(
+    Object.entries(m.noConfirm)
+      .filter(([name]) => of(next, name) !== undefined)
+      .map(([name, state]) => [name, of(was, name) === of(next, name) ? state : 'changed']),
+  );
 }
 
 export function moduleRows(tx: Tx): Promise<ModuleEntity[]> {

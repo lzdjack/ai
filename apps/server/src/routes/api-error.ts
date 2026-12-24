@@ -37,7 +37,11 @@ export function apiErrorOf(err: unknown, locale: Locale): ApiErrorReply | null {
   if (err instanceof RevConflictError)
     return {
       status: 409,
-      body: { code: err.code, message: err.message, data: { rev: err.currentRev } },
+      body: {
+        code: err.code,
+        message: tr(`error.${err.code}`, undefined, locale),
+        data: { rev: err.currentRev },
+      },
     };
   if (err instanceof RunnerAuthError) return plain(401, err.code, err.message);
   if (err instanceof LeaseLostError) return plain(409, 'runner.lease_lost', err.message);

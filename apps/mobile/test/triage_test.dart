@@ -482,6 +482,13 @@ class _TriageServer implements HttpClientAdapter {
         return _json(200, _teamAgentView());
       case 'PATCH /v1/workspaces/ws1/team-agent':
         final map = body as Map;
+        if (map['rev'] != teamRev) {
+          return _json(409, {
+            'code': 'common.rev_conflict',
+            'message': '刚被别人改过',
+            'data': {'rev': teamRev},
+          });
+        }
         if (map['enabled'] is bool) teamEnabled = map['enabled'] as bool;
         if (map['ask'] is Map && (map['ask'] as Map)['mode'] is String) {
           askMode = (map['ask'] as Map)['mode'] as String;
@@ -802,6 +809,29 @@ void main() {
     await t.tap(find.text('停用').last);
     await t.pumpAndSettle();
     expect(server.calls.any((c) => c.$1 == 'POST /v1/workspaces/ws1/team-agent/rules/r-active/disable'), isTrue);
+  });
+
+  testWidgets('团队同事刚被别人改过：显示服务端的说明并重新读取，再点一次就能保存', (t) async {
+    t.view.physicalSize = const Size(1170, 2532);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+
+    final server = _TriageServer();
+    await t.pumpWidget(_wrap(SettingsPage(onUnbuilt: () {}), server: server));
+    await t.pumpAndSettle();
+    await t.tap(find.text('团队同事'));
+    await t.pumpAndSettle();
+
+    server.teamRev = 5;
+    await t.tap(find.byType(CupertinoSwitch).last);
+    await t.pumpAndSettle();
+    expect(find.text('刚被别人改过'), findsOneWidget);
+    expect(server.askMode, 'auto');
+
+    await t.tap(find.byType(CupertinoSwitch).last);
+    await t.pumpAndSettle();
+    expect(find.text('刚被别人改过'), findsNothing);
+    expect(server.askMode, 'off');
   });
 
   testWidgets('早报卡含分诊计数在亮色与暗色主题下渲染正常', (t) async {

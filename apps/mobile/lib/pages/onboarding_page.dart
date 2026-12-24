@@ -1,6 +1,8 @@
-// 首次使用步骤器 (定稿图 `移动端-首次使用步骤器` screens 1 and 4, 07 M3g): the four steps and how far they
-// are, then AI 体检并开工. Steps 1–3 are filled on the PC (screens 2–3 are not on the phone); the checks of
-// step 4 follow packages/workbench-ui/src/onboarding.tsx StepHealth.
+// 首次使用步骤器 (定稿图 `移动端-首次使用步骤器`, 07 M3g): the four steps and how far they are, then AI 体检并开工.
+// Step 1 is filled on the PC: a token, or a folder of that computer. Steps 2–3 are onboarding_repos_page.dart and
+// onboarding_envs_page.dart; the checks of step 4 follow packages/workbench-ui/src/onboarding.tsx StepHealth.
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,36 +14,72 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'onboarding_envs_page.dart';
+import 'onboarding_parts.dart';
+import 'onboarding_repos_page.dart';
 
-class OnboardingPage extends ConsumerWidget {
+class OnboardingPage extends ConsumerStatefulWidget {
   const OnboardingPage({super.key});
 
-  Future<void> _later(BuildContext context, WidgetRef ref) async {
-    await leaveOnboardingForLater(ref.read(authProvider).workspaceId!);
-    if (context.mounted) Navigator.of(context).pop();
+  @override
+  ConsumerState<OnboardingPage> createState() => _OnboardingPageState();
+}
+
+class _OnboardingPageState extends ConsumerState<OnboardingPage> {
+  // the PC may have filled some of it in meanwhile
+  late final _life = AppLifecycleListener(onResume: () => ref.invalidate(onboardingProvider));
+
+  @override
+  void initState() {
+    super.initState();
+    _life;
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  Future<void> _later() async {
+    await leaveOnboardingForLater(ref.read(authProvider).workspaceId!);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final v = ref.watch(onboardingProvider).value;
+    final s = ref.watch(onboardingProvider);
+    final v = s.value;
     final names = [l.obS1Name, l.obS2Name, l.obS3Name, l.obS4Name];
     final descs = [l.obS1Desc, l.obS2Desc, l.obS3Desc, l.obS4Desc];
     final cur = v?.current ?? 0;
     final doneN = v?.done.where((x) => x).length ?? 0;
     void open(int i) {
-      if (i == 3) {
-        Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const HealthCheckPage()));
+      if (i > 0) {
+        final page = [const OnboardingReposPage(), const OnboardingEnvsPage(), const HealthCheckPage()][i - 1];
+        Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
         return;
       }
       showCupertinoDialog<void>(
         context: context,
         barrierDismissible: true,
         builder: (ctx) => CupertinoAlertDialog(
-          title: Text(names[i]),
-          content: Text(l.mObOnPc),
-          actions: [CupertinoDialogAction(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.plActionOk))],
+          title: Text(v?.done[0] ?? false ? names[0] : l.mObS1PcTitle),
+          content: Text(l.mObS1Pc),
+          actions: [
+            CupertinoDialogAction(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.plActionOk)),
+            if (!(v?.done[0] ?? false))
+              CupertinoDialogAction(
+                isDefaultAction: true,
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  ref.invalidate(onboardingProvider);
+                },
+                child: Text(l.mObS1Refresh),
+              ),
+          ],
         ),
       );
     }
@@ -49,92 +87,115 @@ class OnboardingPage extends ConsumerWidget {
     return CcPushedPage(
       child: Stack(
         children: [
-          ListView(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, ccDockRoom),
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(l.obFirstUse, style: TextStyle(fontSize: 14, color: c.text2)),
-                  ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _later(context, ref),
-                    child: Text(l.mObLater, style: TextStyle(fontSize: 14, color: c.text2)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                l.obTitle,
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: c.text),
-              ),
-              const SizedBox(height: 8),
-              Text(l.obSubtitle, style: TextStyle(fontSize: 14, color: c.text2, height: 1.55)),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(l.obProgress(cur + 1), style: TextStyle(fontSize: 13, color: c.text2)),
-                  ),
-                  Text(l.obProgressDone(doneN), style: TextStyle(fontSize: 13, color: c.text2)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: Stack(
-                  children: [
-                    Container(height: 4, color: c.fill),
-                    FractionallySizedBox(
-                      widthFactor: (cur + .5) / 4,
-                      child: Container(
-                        height: 4,
-                        decoration: BoxDecoration(gradient: LinearGradient(colors: [c.blue, c.purple])),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              CcGroup(
-                rows: [
-                  for (var i = 0; i < 4; i++)
-                    _StepRow(
-                      n: i + 1,
-                      name: names[i],
-                      desc: v != null && i == 0 && v.code.isNotEmpty ? v.code.map((x) => x.name).join(' · ') : descs[i],
-                      done: v?.done[i] ?? false,
-                      current: i == cur,
-                      // AI 体检 checks what steps 1–2 set up: with no code connector or project there is nothing to
-                      // check (the PC reaches it only through them)
-                      onTap: i < 3 || (v != null && v.done[0] && v.done[1]) ? () => open(i) : null,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: tint(c.purple, .10),
-                  borderRadius: BorderRadius.circular(CcSize.mGroupR),
-                  border: Border.all(color: tint(c.purple, .22)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          CustomScrollView(
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+            slivers: [
+              CupertinoSliverRefreshControl(onRefresh: ref.read(onboardingProvider.notifier).reload),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, ccDockRoom),
+                sliver: SliverList.list(
                   children: [
                     Row(
                       children: [
-                        Icon(CupertinoIcons.sparkles, size: 14, color: c.purple),
-                        const SizedBox(width: 6),
-                        Text(
-                          l.mObBuiltin,
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text),
+                        Expanded(
+                          child: Text(l.obFirstUse, style: TextStyle(fontSize: 14, color: c.text2)),
+                        ),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => unawaited(_later()),
+                          child: Text(l.mObLater, style: TextStyle(fontSize: 14, color: c.text2)),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(l.mObBuiltinBody, style: TextStyle(fontSize: 12, color: c.text2, height: 1.55)),
+                    const SizedBox(height: 6),
+                    Text(
+                      l.obTitle,
+                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: c.text),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(l.obSubtitle, style: TextStyle(fontSize: 14, color: c.text2, height: 1.55)),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(l.obProgress(cur + 1), style: TextStyle(fontSize: 13, color: c.text2)),
+                        ),
+                        Text(l.obProgressDone(doneN), style: TextStyle(fontSize: 13, color: c.text2)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: Stack(
+                        children: [
+                          Container(height: 4, color: c.fill),
+                          FractionallySizedBox(
+                            widthFactor: (cur + .5) / 4,
+                            child: Container(
+                              height: 4,
+                              decoration: BoxDecoration(gradient: LinearGradient(colors: [c.blue, c.purple])),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (s.hasError && !s.isLoading)
+                      ObBox(
+                        obFailText(l, s.error!),
+                        link: (l.rsRetry, () => unawaited(ref.read(onboardingProvider.notifier).reload())),
+                      ),
+                    const SizedBox(height: 14),
+                    CcGroup(
+                      rows: [
+                        for (var i = 0; i < 4; i++)
+                          _StepRow(
+                            n: i + 1,
+                            name: names[i],
+                            desc: v == null
+                                ? descs[i]
+                                : switch (i) {
+                                    0 when v.code.isNotEmpty => v.code.map((x) => x.name).join(' · '),
+                                    // the generated method takes them by name order: ro, rw
+                                    1 when v.repos.isNotEmpty => l.obS2Summary(
+                                      v.repos.where((r) => r.accessMode == RepoRowAccessMode.readOnly).length,
+                                      v.repos.where((r) => r.accessMode == RepoRowAccessMode.readWrite).length,
+                                    ),
+                                    _ => descs[i],
+                                  },
+                            done: v?.done[i] ?? false,
+                            current: i == cur,
+                            // each step works on what the one before it set up (the PC reaches it only through that);
+                            // AI 体检 has nothing to check without a repository
+                            onTap: i < 2 || (v?.done[1] ?? false) ? () => open(i) : null,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: tint(c.purple, .10),
+                        borderRadius: BorderRadius.circular(CcSize.mGroupR),
+                        border: Border.all(color: tint(c.purple, .22)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(CupertinoIcons.sparkles, size: 14, color: c.purple),
+                              const SizedBox(width: 6),
+                              Text(
+                                l.mObBuiltin,
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(l.mObBuiltinBody, style: TextStyle(fontSize: 12, color: c.text2, height: 1.55)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -148,7 +209,8 @@ class OnboardingPage extends ConsumerWidget {
               child: CcPrimaryButton(
                 trailing: CupertinoIcons.chevron_right,
                 label: l.mObContinue(names[cur.clamp(0, 3)]),
-                onPressed: () => open(cur.clamp(0, 3)),
+                // nothing read yet: which step comes next is not known
+                onPressed: v == null ? null : () => open(cur.clamp(0, 3)),
               ),
             ),
           ),
@@ -330,7 +392,7 @@ class HealthCheckPage extends ConsumerWidget {
         (
           loginFailed == null ? _Mark.ok : _Mark.warn,
           l.obS4CEnvsDone(loginFailed == null ? accounts : 0, envs.length),
-          envs.map((e) => e.tier).toSet().join(' / '),
+          envs.map((e) => obTier(l, e.tier)).toSet().join(' / '),
         ),
       (_Mark.off, l.obS4CPlugins, l.obS4CPluginsSide),
     ];

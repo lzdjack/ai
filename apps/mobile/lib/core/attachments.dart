@@ -8,11 +8,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../api/export.dart';
 import 'change.dart' show rawDioProvider;
+import 'push.dart' show newUuid;
 import 'session.dart';
 
 /// at most this many pictures go with one send-back or question (core-protocol ATTACHMENTS_PER_MESSAGE)
@@ -75,17 +77,38 @@ Future<TicketAttachment> _send(
   required String type,
   required int size,
   required Stream<List<int>> Function() read,
+  String? id,
 }) async {
   final res = await ref
       .read(rawDioProvider)
       .post<Map<String, dynamic>>(
         path,
-        queryParameters: {'name': name},
+        queryParameters: {'name': name, 'file_id': ?id},
         data: read(),
         options: Options(contentType: type, headers: {Headers.contentLengthHeader: size}, extra: {'cc.body': read}),
       );
   return TicketAttachment.fromJson(res.data!);
 }
+
+/// Uploads one file of a ticket about to be made to its project, under [id]: sent again it is kept once.
+Future<void> sendTicketFile(
+  Ref ref, {
+  required String ws,
+  required String project,
+  required String id,
+  required String name,
+  required String type,
+  required int size,
+  required Stream<List<int>> Function() read,
+}) => _send(
+  ref,
+  '/v1/workspaces/$ws/projects/$project/attachments',
+  name: name,
+  type: type,
+  size: size,
+  read: read,
+  id: id,
+);
 
 /// One picture that goes along: uploaded (its bytes are here) or a screenshot of the round (by its evidence id).
 class Attachment {
@@ -181,6 +204,7 @@ class NewFile {
     this.bytes,
     this.project,
     this.id,
+    this.uploaded = false,
     this.sending = false,
     this.failed,
   });
@@ -193,9 +217,11 @@ class NewFile {
   /// to show it small; null: a recording
   final Uint8List? bytes;
 
-  /// the project it was uploaded to, and its id there: changing the project uploads it again
+  /// the project it goes to, and its id there, made here so that sending it again keeps it once: changing the
+  /// project uploads it again
   final String? project;
   final String? id;
+  final bool uploaded;
   final bool sending;
 
   /// why it was not uploaded
@@ -203,22 +229,27 @@ class NewFile {
 
   bool get recording => bytes == null;
 
-  NewFile _now({String? project, String? id, bool sending = false, ApiFailure? failed}) => NewFile(
-    key: key,
-    name: name,
-    type: type,
-    size: size,
-    read: read,
-    bytes: bytes,
-    project: project,
-    id: id,
-    sending: sending,
-    failed: failed,
-  );
+  /// as it goes to [to]
+  NewFile _for(String to) => project == to ? this : _now(project: to, id: newUuid());
+
+  NewFile _now({String? project, String? id, bool uploaded = false, bool sending = false, ApiFailure? failed}) =>
+      NewFile(
+        key: key,
+        name: name,
+        type: type,
+        size: size,
+        read: read,
+        bytes: bytes,
+        project: project ?? this.project,
+        id: id ?? this.id,
+        uploaded: uploaded,
+        sending: sending,
+        failed: failed,
+      );
 }
 
 /// why a file can't go on a ticket
-enum FileRefusal { type, pictureSize, recordingSize }
+enum FileRefusal { type, pictureSize, recordingSize, noCamera, noAlbum, unreadable }
 
 class NewFiles {
   const NewFiles({this.items = const [], this.refused});
@@ -244,8 +275,27 @@ class NewFilesNotifier extends Notifier<NewFiles> {
   /// The picker names its files at random: [label] and a number tell them apart on the ticket.
   String _name(String label, String picked) => '$label-${_next + 1}.${picked.split('.').last.toLowerCase()}';
 
+  /// What the phone's picker gives back; its refusal (no permission, a file it can't read) is said under the files.
+  Future<T?> _picked<T>(Future<T?> Function() pick) async {
+    try {
+      return await pick();
+    } on Object catch (e) {
+      if (ref.mounted) {
+        state = NewFiles(
+          items: state.items,
+          refused: switch (e) {
+            PlatformException(code: 'camera_access_denied' || 'camera_access_restricted') => FileRefusal.noCamera,
+            PlatformException(code: 'photo_access_denied' || 'photo_access_restricted') => FileRefusal.noAlbum,
+            _ => FileRefusal.unreadable,
+          },
+        );
+      }
+      return null;
+    }
+  }
+
   Future<void> addPicture(PictureSource source, String label) async {
-    final p = await ref.read(picturePickerProvider)(source);
+    final p = await _picked(() => ref.read(picturePickerProvider)(source));
     if (p == null || !ref.mounted) return;
     _add(
       NewFile(
@@ -261,7 +311,7 @@ class NewFilesNotifier extends Notifier<NewFiles> {
   }
 
   Future<void> addRecording(String label) async {
-    final p = await ref.read(recordingPickerProvider)();
+    final p = await _picked(ref.read(recordingPickerProvider));
     if (p == null || !ref.mounted) return;
     _add(
       NewFile(name: _name(label, p.name), key: _next++, type: p.type, size: p.size, read: p.read),
@@ -289,26 +339,38 @@ class NewFilesNotifier extends Notifier<NewFiles> {
     return ids.contains(null) ? null : ids.nonNulls.toList();
   }
 
-  Future<String?> _upload(NewFile x, String project) async {
-    if (x.id != null && x.project == project) return x.id;
+  Future<String?> _upload(NewFile file, String project) async {
+    final x = file._for(project);
+    if (x.uploaded) return x.id;
     _put(x._now(sending: true));
     try {
-      final ws = ref.read(authProvider).workspaceId!;
-      final got = await _send(
+      await sendTicketFile(
         ref,
-        '/v1/workspaces/$ws/projects/$project/attachments',
+        ws: ref.read(authProvider).workspaceId!,
+        project: project,
+        id: x.id!,
         name: x.name,
         type: x.type,
         size: x.size,
         read: x.read,
       );
       if (!ref.mounted) return null;
-      _put(x._now(project: project, id: got.id));
-      return got.id;
+      _put(x._now(uploaded: true));
+      return x.id;
     } on Object catch (e) {
       if (ref.mounted) _put(x._now(failed: ApiFailure.from(e)));
       return null;
     }
+  }
+
+  /// The files as they wait for the network with the ticket (core/outbox.dart): one the network stopped has not
+  /// failed, it waits too.
+  List<NewFile> toKeep(String project) {
+    state = NewFiles(
+      items: [for (final x in state.items) x.failed?.offline ?? false ? x._for(project)._now() : x._for(project)],
+      refused: state.refused,
+    );
+    return state.items;
   }
 
   void _put(NewFile x) =>

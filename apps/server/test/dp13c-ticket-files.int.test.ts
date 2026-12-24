@@ -1,7 +1,9 @@
 // DP13c1（06 §17.1 第 17 条）：
 // - 传截图、录屏再建单：附件按给的顺序挂在工单上、能读回；别人的、用过的、类型不对的、太大的不收
 // - 复现环境：选了的按它（正式环境只看不改），不选的不开浏览器，选的后来删了改用测试环境并写明
+// - 手机没等到答复会原样再发：同一个编号的文件和工单只留一份，别人用不了这个编号
 // - 正文和附件至少一样；没建成单的文件一天后清掉，用上的留着
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -165,10 +167,10 @@ const MOV = Buffer.concat([
   Buffer.alloc(64, 2),
 ]);
 
-async function upload(name: string, type: string, data: Buffer, auth = ownerAuth) {
+async function upload(name: string, type: string, data: Buffer, auth = ownerAuth, id?: string) {
   const res = await server.inject({
     method: 'POST',
-    url: `${ws()}/projects/${A.projectId}/attachments?name=${encodeURIComponent(name)}`,
+    url: `${ws()}/projects/${A.projectId}/attachments?name=${encodeURIComponent(name)}${id ? `&file_id=${id}` : ''}`,
     payload: data,
     headers: { authorization: auth, 'content-type': type },
   });
@@ -277,11 +279,46 @@ describe('DP13c1 建单带附件、选复现环境（06 §17.1 第 17 条）', (
     ]);
   });
 
+  it('同一个编号再发（手机没等到答复）只留一份：文件、工单都不重复', async () => {
+    const [fileId, id] = [randomUUID(), randomUUID()];
+    const data = Buffer.concat([PNG, Buffer.from('again')]);
+    const send = (auth = ownerAuth) => upload('拍照-1.png', 'image/png', data, auth, fileId);
+    // 前一次还没处理完就再发
+    const sent = await Promise.all([send(), send()]);
+    expect(sent.map((x) => [x.status, x.body.id])).toEqual([
+      [200, fileId],
+      [200, fileId],
+    ]);
+    expect(files().filter((f) => f.endsWith('.tmp'))).toEqual([]);
+
+    const req = { id, title: '手机排队的单', attachment_ids: [fileId] };
+    const made = await Promise.all([create(req), create(req)]);
+    // 单子已经建好了，附件和工单又各来一次
+    expect((await send()).body.id).toBe(fileId);
+    made.push(await create(req));
+    expect(made.map((x) => [x.status, x.body.id])).toEqual(made.map(() => [201, id]));
+    expect(new Set(made.map((x) => `${String(x.body.no)} ${String(x.body.flow_id)}`)).size).toBe(1);
+    const n = await sudo.query<{ t: number; r: number; e: number }>(
+      `select (select count(*)::int from tickets where title = $1) as t,
+              (select count(*)::int from rounds where ticket_id = $2) as r,
+              (select count(*)::int from evidences where id = $3) as e`,
+      [req.title, id, fileId],
+    );
+    expect(n.rows[0]).toEqual({ t: 1, r: 1, e: 1 });
+
+    // 别人拿同一个编号来，得不到这张单
+    const mate = await invite('dp13c-mate2', 'member', [A.projectId]);
+    const theirs = await create({ id, body: 'x' }, mate.auth);
+    expect(theirs.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(theirs.body)).not.toContain(req.title);
+  });
+
   it('没建成单的文件一天后清掉，工单上的留着', async () => {
     const kept = await upload('留.png', 'image/png', Buffer.concat([PNG, Buffer.from('kept')]));
     expect((await create({ attachment_ids: [kept.body.id] })).status).toBe(201);
     const fresh = await upload('新.png', 'image/png', Buffer.concat([PNG, Buffer.from('fresh')]));
-    const old = await upload('旧.png', 'image/png', Buffer.concat([PNG, Buffer.from('old')]));
+    const oldFile = Buffer.concat([PNG, Buffer.from('old')]);
+    const old = await upload('旧.png', 'image/png', oldFile, ownerAuth, randomUUID());
     await sudo.query(
       `update evidences set created_at = now() - interval '25 hours' where id = any($1)`,
       [[kept.body.id, old.body.id]],
@@ -296,6 +333,9 @@ describe('DP13c1 建单带附件、选复现环境（06 §17.1 第 17 条）', (
     expect((await create({ attachment_ids: [old.body.id] })).body.code).toBe(
       'attachment.not_found',
     );
+    // 清掉的编号不能再用，要换一个重传
+    const gone = await upload('旧.png', 'image/png', oldFile, ownerAuth, old.body.id as string);
+    expect(gone.body.code).toBe('attachment.not_found');
     expect((await create({ attachment_ids: [fresh.body.id] })).status).toBe(201);
   });
 });

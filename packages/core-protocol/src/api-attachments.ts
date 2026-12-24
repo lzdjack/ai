@@ -28,6 +28,13 @@ export const UploadAttachmentQuery = Type.Object({
 });
 export type UploadAttachmentQuery = Static<typeof UploadAttachmentQuery>;
 
+/** …/projects/:id/attachments only: `file_id` is made by the caller, a file sent again under it is kept once */
+export const UploadTicketFileQuery = Type.Object({
+  ...UploadAttachmentQuery.properties,
+  file_id: Type.Optional(Type.String({ format: 'uuid' })),
+});
+export type UploadTicketFileQuery = Static<typeof UploadTicketFileQuery>;
+
 /** the upload's answer, and a picture that goes with a send-back or a question: the evidence to read and its name */
 export const TicketAttachment = Type.Object({
   id: Type.String(),

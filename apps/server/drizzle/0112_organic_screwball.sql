@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_modules" ADD COLUMN "no_confirm" jsonb DEFAULT '{}'::jsonb NOT NULL;

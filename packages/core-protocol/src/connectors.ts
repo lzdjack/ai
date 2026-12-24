@@ -2,15 +2,15 @@
 // its platform; the core never branches on which platform it is. Credentials reach a connector in
 // memory for one call and are stored only as envelopes (06 §2.10).
 import { Type, type Static, type TSchema } from 'typebox';
-import type {
-  ConfigSnapshot,
-  LiveVersion,
-  MergeRefusal,
-  MergeRequestInfo,
-  ReleaseRecord,
+import {
   RemoteBranch,
   RemoteRepo,
-  VerifyResult,
+  type ConfigSnapshot,
+  type LiveVersion,
+  type MergeRefusal,
+  type MergeRequestInfo,
+  type ReleaseRecord,
+  type VerifyResult,
 } from '@cloudcraft/slot-contract';
 export type {
   ConfigSnapshot,
@@ -18,13 +18,13 @@ export type {
   MergeRefusal,
   MergeRequestInfo,
   ReleaseRecord,
-  RemoteBranch,
-  RemoteRepo,
   VerifyResult,
 } from '@cloudcraft/slot-contract';
+// as values: their names go into openapi.json
+export { RemoteBranch, RemoteRepo } from '@cloudcraft/slot-contract';
 import type { RollbackMethod } from './api-rollback.ts';
 import { FIELD_UNMATCHED, TicketField, type TicketSourceConnector } from './intake.ts';
-import { Page } from './schema-kit.ts';
+import { Nullable, Page } from './schema-kit.ts';
 import type { PluginNotifyKind } from './notify.ts';
 import type { PluginRecommend } from '@cloudcraft/slot-contract';
 
@@ -438,22 +438,41 @@ export const ProbeNote = Type.Object({
 });
 export type ProbeNote = Static<typeof ProbeNote>;
 
-export interface RepoRow {
-  id: string;
-  connector_id: string | null;
-  remote_repo_id: string | null;
-  path: string;
-  clone_url: string;
-  access_mode: 'read_only' | 'read_write';
-  project_id: string | null;
-  settings: RepoSettings | null;
-  detected: RepoSettings | null;
-  manual_overrides: string[];
-  probe: { state: 'pending' | 'done' | 'failed'; at: string | null; notes: ProbeNote[] };
-  rev: number;
+/** How far reading a repository's setup is (06 §10.3). */
+export const RepoProbe = Type.Object({
+  state: Type.Union([Type.Literal('pending'), Type.Literal('done'), Type.Literal('failed')]),
+  at: Nullable(Type.String()),
+  notes: Type.Array(ProbeNote),
+});
+export type RepoProbe = Static<typeof RepoProbe>;
+
+export const RepoRow = Type.Object({
+  id: Type.String(),
+  connector_id: Nullable(Type.String()),
+  remote_repo_id: Nullable(Type.String()),
+  path: Type.String(),
+  clone_url: Type.String(),
+  access_mode: Type.Union([Type.Literal('read_only'), Type.Literal('read_write')]),
+  project_id: Nullable(Type.String()),
+  settings: Nullable(RepoSettings),
+  detected: Nullable(RepoSettings),
+  manual_overrides: Type.Array(Type.String()),
+  probe: RepoProbe,
+  rev: Type.Integer(),
   /** set when setting a code source auto-appended `.git` after a same-host redirect */
-  normalized_url?: string;
-}
+  normalized_url: Type.Optional(Type.String()),
+});
+export type RepoRow = Static<typeof RepoRow>;
+export const RepoList = Page(RepoRow);
+export type RepoList = Static<typeof RepoList>;
+/** POST repos/batch-attach: the repositories asked for, those already joined included */
+export const AttachReposResponse = Type.Object({ items: Type.Array(RepoRow) });
+export type AttachReposResponse = Static<typeof AttachReposResponse>;
+/** what a connector can see on its platform, a page at a time (next_cursor: the next page) */
+export const RemoteRepoList = Page(RemoteRepo);
+export type RemoteRepoList = Static<typeof RemoteRepoList>;
+export const RemoteBranchList = Page(RemoteBranch);
+export type RemoteBranchList = Static<typeof RemoteBranchList>;
 
 /** GET /v1/workspaces/:ws/plugins item: a connector type the workspace can connect and the schemas its drawer renders. */
 export interface PluginInfo {

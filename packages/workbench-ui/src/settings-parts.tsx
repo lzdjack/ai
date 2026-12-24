@@ -37,6 +37,8 @@ import type {
   RunnerConnectCheck,
   RunnerConnectInfo,
   SaveEngineRouteRequest,
+  SkillDetail,
+  SkillListItem,
   TeamAgentStats,
   TeamAgentView,
   TriageRuleList,
@@ -103,6 +105,9 @@ export interface PlatformCalls {
   /** 团队同事设置、统计与分诊规则（AC9d，设置 → 全局 AI） */
   teamAgent(): Promise<TeamAgentView>;
   saveTeamAgent(body: UpdateTeamAgentRequest): Promise<TeamAgentView>;
+  /** 「照哪份 Skill」里能选的：空间里的 Skill，和一份的全部版本 */
+  skills(): Promise<SkillListItem[]>;
+  skill(id: string): Promise<SkillDetail>;
   teamAgentStats(days?: number): Promise<TeamAgentStats>;
   triageRules(): Promise<TriageRuleList>;
   createTriageRule(body: CreateTriageRuleRequest): Promise<TriageRuleRow>;

@@ -1,0 +1,117 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>第一次使用 · 第 3 步补充状态 · 移动端</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.board{width:1880px;gap:44px}
+.top2{position:absolute;left:0;right:0;top:54px;padding:0 18px}
+.bot2{position:absolute;left:16px;right:16px;bottom:30px;display:flex;gap:12px;align-items:center;z-index:var(--z-dock)}
+.bot2 .bigbtn{width:auto;margin:0}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 10px 22px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.mbtn-sec{background:var(--fill);color:var(--text)}
+.kk{font-size:12px;color:var(--ink-blue);font-weight:700}
+.h1{font-size:24px;font-weight:800;margin-top:4px}
+.pbar{height:4px;border-radius:2px;background:var(--well);overflow:hidden}
+.pbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--blue),var(--purple))}
+.st3{display:flex;gap:12px;align-items:center;min-height:var(--m-row-h);padding:10px 14px;border-top:1px solid var(--hair)}
+.st3:first-child{border-top:0}
+.sc3{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800}
+.s-done .sc3{background:var(--btn-ok-bg);color:#fff}
+.s-cur .sc3{background:var(--btn-pri-bg);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 20%,transparent)}
+.s-todo .sc3{border:1.5px solid var(--border-ctl-hover);color:var(--text-3)}
+.st3 b{display:block;font-size:15px;font-weight:600}
+.s-cur b{color:var(--ink-blue)}
+.s-todo b{color:var(--text-2);font-weight:500}
+.st3 em{display:block;font-style:normal;font-size:12px;color:var(--text-3);margin-top:2px}
+.lst{border-radius:18px;overflow:hidden}
+.ech{display:flex;gap:8px;overflow:hidden}
+.ec{flex:none;height:36px;padding:0 12px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-size:13px;background:var(--fill);color:var(--text-2);position:relative}
+.ec::before{content:"";position:absolute;inset:-4px 0;min-height:var(--m-touch)}
+.ec.on{background:var(--btn-pri-bg);color:#fff;font-weight:600}
+.ac{border-radius:16px;padding:12px 14px}
+.chp{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.c-n{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text-2)}
+.c-e{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--ink-green)}
+.c-v{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)}
+.c-p{background:color-mix(in srgb,var(--purple) 12%,transparent);color:var(--ink-purple)}
+.c-o{background:color-mix(in srgb,var(--orange) 15%,transparent);color:var(--ink-orange)}
+.okt{display:inline-flex;align-items:center;gap:4px;color:var(--ink-green);font-size:12px;font-weight:600;white-space:nowrap}
+.ing{display:inline-flex;align-items:center;gap:6px;color:var(--ink-blue);font-size:12px;font-weight:600;white-space:nowrap}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--blue) 25%,transparent);border-top-color:var(--ink-blue);flex:none}
+.sel2{display:flex;align-items:center;justify-content:space-between;height:var(--m-input-h);border-radius:12px;background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl);padding:0 13px;font-size:14.5px;font-weight:600}
+.ckk{border-radius:12px;background:var(--glass-2);border:1px solid var(--focus-ring);padding:10px 12px;font-size:12px;line-height:1.5;color:var(--text-2);word-break:break-all;box-shadow:0 0 0 3px var(--focus-halo)}
+.ck3{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;font-size:11px;font-weight:800}
+.rw{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--hair);font-size:13px}
+.rw:first-child{border-top:0}
+.mwhy{border-radius:14px;padding:12px 14px;margin-top:14px;background:color-mix(in srgb,var(--purple) 8%,var(--fill));border:1px solid color-mix(in srgb,var(--purple) 20%,transparent);font-size:12px;line-height:1.55;color:var(--text-2)}
+
+.board{width:2320px}
+.rp{border-radius:16px;padding:12px 14px 6px}
+.rp .cc-m-seg{width:178px;flex:none}
+.act{min-height:var(--m-touch);min-width:var(--m-touch);display:inline-flex;align-items:center;justify-content:center;font-size:14px;color:var(--ink-blue)}
+.act.rm{color:var(--text-3)}
+.pick{height:var(--m-btn-h);border-radius:15px;border:1.5px dashed var(--border-ctl-hover);display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px;font-weight:600;color:var(--ink-blue)}
+.gh2{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text-3);margin:14px 4px 7px}
+.pr{display:flex;align-items:center;gap:12px;min-height:58px;padding:6px 2px;border-top:1px solid var(--hair)}
+.pr:first-child{border-top:0}
+.pr.off{opacity:.55}
+.hin{font-size:12px;line-height:1.5;color:var(--text-3);margin:7px 2px 0}
+.emp{border-radius:18px;padding:26px 20px;text-align:center}
+.emp .ei{width:52px;height:52px;border-radius:16px;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--ink-blue)}
+.emp b{display:block;font-size:16px}
+.emp p{font-size:13px;line-height:1.6;color:var(--text-2);margin:6px 0 0}
+.bad{display:inline-flex;align-items:center;gap:4px;color:var(--ink-red);font-size:12px;font-weight:600;white-space:nowrap}
+.wrn{display:inline-flex;align-items:center;gap:4px;color:var(--ink-orange);font-size:12px;font-weight:600;white-space:nowrap}
+.tip{border-radius:14px;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--text-2);background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
+.err{border-radius:14px;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--ink-red);background:color-mix(in srgb,var(--red) 9%,transparent);border:1px solid color-mix(in srgb,var(--red) 24%,transparent)}
+.undo{position:absolute;left:16px;right:16px;bottom:96px;z-index:var(--z-toast);height:48px;border-radius:15px;padding:0 6px 0 16px;display:flex;align-items:center;font-size:14px;overflow:hidden}
+.undo::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:62%;background:var(--blue)}
+.off2{opacity:.45}
+.sh2{display:flex;gap:10px;margin-top:16px}
+.sh2 .bigbtn{margin:0;width:auto}
+</style></head><body><div class="board"><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">3 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 3 步 · 环境与账号</div><div class="ttl" style="font-size:20px;margin-top:4px">Bot 在哪儿复现、用谁登录</div>
+  <div class="ech" style="margin-top:14px"><span class="ec on">okr-web</span><span class="ec">okr-api</span></div>
+  <div class="emp glass" style="margin-top:14px"><span class="ei"><i data-i="globe" data-s="24"></i></span><b>还没有环境</b><p>加上测试、联调或正式环境的入口，工单在哪儿发现的，Bot 就去哪儿复现。</p>
+  <div class="cc-m-btn cc-m-btn-pri" style="margin:16px auto 0;width:max-content;padding:0 20px"><i data-i="plus" data-s="15" data-w="2.4"></i>添加环境</div></div>
+  <div class="row" style="margin-top:4px"><span class="grow"></span><span class="f13 t3" style="min-height:var(--m-touch);display:inline-flex;align-items:center">纯代码单可先跳过 ›</span></div></div><div class="bot2"><button class="bigbtn mbtn-sec" style="width:96px">上一步</button><button class="bigbtn pri" style="flex:1">下一步：AI 体检</button></div><div class="home"></div></div></div><div class="lbl">还没有环境<em>多个项目时先选项目</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">3 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 3 步 · 环境与账号</div><div class="ttl" style="font-size:20px;margin-top:4px">Bot 在哪儿复现、用谁登录</div></div><div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="row g8"><span class="ttl grow">添加环境</span><span class="f13 t3">取消</span></div>
+  <div class="flb">环境类型</div>
+  <div class="cc-m-seg"><span class="on">测试</span><span>联调</span><span>线上</span></div>
+  <div class="flb">环境名称</div>
+  <div class="cc-m-input"><span class="grow">测试环境</span></div>
+  <div class="flb">入口地址</div>
+  <div class="cc-m-input is-error"><span class="mono grow">test.example.com/okr</span></div>
+  <div class="hin" style="color:var(--ink-red)">地址要以 http:// 或 https:// 开头</div>
+  <button class="bigbtn pri off2" style="margin-top:16px">添加</button></div><div class="home"></div></div></div><div class="lbl">添加环境<em>地址不对当场提示</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">3 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 3 步 · 环境与账号</div><div class="ttl" style="font-size:20px;margin-top:4px">Bot 在哪儿复现、用谁登录</div></div><div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="row g8"><span class="ttl grow">编辑账号 · 测试环境</span><span class="f13 t3">取消</span></div>
+  <div class="flb">角色</div>
+  <div class="cc-m-input"><span class="grow">普通员工</span></div>
+  <div class="flb">登录方式</div>
+  <div class="cc-m-seg"><span class="on">密码</span><span>Cookie</span></div>
+  <div class="flb">账号</div>
+  <div class="cc-m-input"><span class="grow">emp_test01</span></div>
+  <div class="flb">密码</div>
+  <div class="cc-m-input"><span class="grow t3">留空沿用原来的</span></div>
+  <div class="err" style="margin-top:10px">登录失败：账号或密码没通过</div>
+  <div class="flb">数据权限</div>
+  <div class="cc-m-seg"><span><i data-i="eye" data-s="13"></i>只能查看</span><span class=on><i data-i="edit" data-s="13"></i>可以修改</span></div>
+  <div class="row" style="min-height:var(--m-touch);margin-top:4px"><span class="f14 lnk">保存前试登录</span><span class="grow"></span><span class="f14" style="color:var(--ink-red)">删除账号</span></div>
+  <button class="bigbtn pri" style="margin-top:6px">保存并让 Bot 试登录</button></div><div class="home"></div></div></div><div class="lbl">编辑账号<em>密码留空就不改</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">3 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 3 步 · 环境与账号</div><div class="ttl" style="font-size:20px;margin-top:4px">Bot 在哪儿复现、用谁登录</div>
+  <div class="emp glass" style="margin-top:16px"><span class="ei"><i data-i="edit" data-s="24"></i></span><b>还没有可修改的仓库</b><p>环境登记在项目下面。先回第 2 步把至少一个仓库切成「可修改」，再给它的项目登记环境；也可以先跳过。</p>
+  <div class="cc-m-btn cc-m-btn-sec" style="margin:16px auto 0;width:max-content;padding:0 20px">回第 2 步</div></div></div><div class="bot2"><button class="bigbtn mbtn-sec" style="width:96px">上一步</button><button class="bigbtn pri" style="flex:1">下一步：AI 体检</button></div><div class="home"></div></div></div><div class="lbl">没有可修改仓库<em>能回去改，也能跳过</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">3 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 3 步 · 环境与账号</div><div class="ttl" style="font-size:20px;margin-top:4px">Bot 在哪儿复现、用谁登录</div>
+  <div class="ech" style="margin-top:14px"><span class="ec on">测试环境 · 2</span><span class="ec">正式 · 1</span><span class="ec"><i data-i="plus" data-s="14"></i></span></div>
+  <div class="row g6 f12 t3" style="margin-top:9px"><span class="mono">https://test.example.com/okr</span></div>
+  <div class="err" style="margin-top:12px">连不上服务，请检查网络后重试</div>
+  <div class="col g8" style="margin-top:12px">
+  <div class="ac glass"><div class="row g8"><b class="f14">普通员工</b><span class="grow"></span><span class="bad"><i data-i="alert" data-s="13"></i>登录失败</span></div>
+<div class="f13 t2 ell" style="margin-top:5px">emp_test01</div><div class="row g6" style="margin-top:8px"><span class="chp c-n">密码</span><span class="chp c-e"><i data-i="edit" data-s="11"></i>可以修改</span></div><div class="f12" style="margin-top:8px;line-height:1.5;color:var(--ink-red)">账号或密码没通过，点开改</div></div>
+  <div class="ac glass"><div class="row g8"><b class="f14">OKR 管理员</b><span class="grow"></span><span class="wrn"><i data-i="clock" data-s="13"></i>Cookie 已过期</span></div>
+<div class="f13 t2 ell" style="margin-top:5px">登录后由 Bot 识别</div><div class="row g6" style="margin-top:8px"><span class="chp c-o">Cookie · 至 11-20</span><span class="chp c-v"><i data-i="eye" data-s="11"></i>只能查看</span></div></div>
+  </div>
+  <div class="row"><span class="f14 lnk">+ 添加账号</span><span class="grow"></span><span class="f13 t3" style="min-height:var(--m-touch);display:inline-flex;align-items:center">纯代码单可先跳过 ›</span></div></div><div class="bot2"><button class="bigbtn mbtn-sec" style="width:96px">上一步</button><button class="bigbtn pri" style="flex:1">下一步：AI 体检</button></div><div class="home"></div></div></div><div class="lbl">登录没通过与断网<em>说清原因，内容留着</em></div></div></div><script src="icons.js"></script></body></html>

@@ -137,7 +137,7 @@ class _Link {
         if (s != null) _wire.hello(s.send);
       case 'resync_required':
         // more was missed than the server keeps: what was kept may hold anything, removals included
-        await _kept.clear(ws);
+        await _kept.clearRead(ws);
         _readAll();
       case 'change':
         await _change(d);
@@ -168,7 +168,7 @@ class _Link {
         ref.invalidate(pluginPagesProvider);
       case 'member' when row['user_id'] == me:
         // what the caller may see changed: nothing kept from before is trusted
-        await _kept.clear(ws);
+        await _kept.clearRead(ws);
         await _reloadMe();
         _readAll();
     }

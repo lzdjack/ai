@@ -47,7 +47,7 @@ import {
   tickets,
   workItems,
 } from '../db/schema/index.ts';
-import { insertRow, redact, updateRow } from '../db/write.ts';
+import { insertRow, recordEvent, redact, updateRow } from '../db/write.ts';
 import { quotaOf, takePlace, timeoutOf, type Quota } from './call-quota.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
@@ -68,6 +68,7 @@ import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import {
   aiToolsOf,
+  flowToolsOf,
   keyGate,
   manifestOf,
   moduleRows,
@@ -96,6 +97,8 @@ import { roundStepFinished, ticketNo } from './ticket-service.ts';
 
 /** A call from a button or a craft slot, run by the caller's process; after a crash by cc-sys. */
 export const PLUGIN_CALL = 'plugin_call';
+/** 操作记录's type of a flow's step that ran without a confirm card. */
+const UNASKED_CALL = 'plugin_calls';
 /** A view drawn for someone (plugin-view-service); held only for its Host API credential. */
 export const PLUGIN_VIEW = 'plugin_view';
 
@@ -904,8 +907,12 @@ async function stepJob(
       project: project?.name ?? '',
     }) as Record<string, unknown>;
     const reach = await reachFor(tx, s.masterKey, ctx.workspaceId, moduleId, at, settings, actor);
-    // every plugin the same (06 §12.7 第 4 条): what changes something is asked about first
-    if (!cap.read_only && !payload.confirmed_by) {
+    // every plugin the same (06 §12.7 第 4 条): what changes something is asked about first, unless who
+    // manages plugins waived it for this tool
+    const waived = flowToolsOf(m, at.spec.declared === true).some(
+      (x) => x.name === cap.name && x.no_confirm,
+    );
+    if (!cap.read_only && !payload.confirmed_by && !payload.no_confirm && !waived) {
       await askBeforeCall(tx, ctx, {
         moduleId,
         pluginName: manifestOf(m).name,
@@ -922,6 +929,32 @@ async function stepJob(
     }
     // what a service did before this process went down is not known: run again only what says so
     if (item!.attempts > 1 && !rerunnable(cap)) return end(null, EXECUTOR_LOST);
+    if (!cap.read_only && !payload.confirmed_by && !payload.no_confirm) {
+      await tx
+        .update(workItems)
+        .set({ payload: { ...payload, no_confirm: true } })
+        .where(eq(workItems.id, item!.id));
+      // nobody pressed anything: on record as done for the step's person, without a confirm
+      await recordEvent(
+        tx,
+        { ...ctx, actorUserId: actor, clientSource: 'api' },
+        {
+          action: 'create',
+          entityType: UNASKED_CALL,
+          entityId: runId,
+          display: `${manifestOf(m).name} · ${cap.title ?? cap.name}`,
+          projectId: flow.projectId,
+          after: {
+            module_id: moduleId,
+            version: m.version,
+            tool,
+            no_confirm: true,
+            step: node?.title ?? null,
+            ticket_no: ticket?.no ?? null,
+          },
+        },
+      );
+    }
     return {
       kind: 'step',
       work: codeWork(ctx, m, at, reach, settings),
