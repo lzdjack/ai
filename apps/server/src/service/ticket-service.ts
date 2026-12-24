@@ -105,7 +105,7 @@ import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
-import { notify } from './notify-service.ts';
+import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
@@ -294,6 +294,8 @@ export async function startRound(
     restart?: { from: string; round: typeof rounds.$inferSelect };
   },
 ) {
+  // whatever the round before asked for is over: sent back, retried anew, taken out of delivery
+  if (o.roundNo > 1) await settleTicketNotices(tx, ctx, o.ticket.id);
   const { env, reproEnv } = await reproductionOf(tx, o.ticket);
   // who the Bot may sign in as there (06 §5.2 browser_login); production only with look-only accounts
   const accounts = env
@@ -1136,6 +1138,7 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
     projectId: closed.projectId,
     row: ticketSummary(closed),
   });
+  await settleTicketNotices(tx, ctx, closed.id);
   return closed;
 }
 
@@ -2102,6 +2105,7 @@ export async function reviewIn(
     status: empty ? 'done' : 'approved',
     ...(empty ? { closedAt: new Date() } : {}),
   } as never);
+  await settleTicketNotices(tx, ctx, t.id, { events: ['round_delivered'] });
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   if (!reg) throw new Error('approving a review needs the connectors');
   await openPlatformConfirm(tx, ctx, reg, t);
@@ -2255,6 +2259,7 @@ async function closeTicket(
     closeReason: reason,
     closedAt: new Date(),
   } as never);
+  await settleTicketNotices(tx, ctx, closed.id);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: closed.id,
@@ -2569,6 +2574,7 @@ export async function retryIn(
       : {}),
   } as never);
   const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+  await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
   await publish(tx, ctx, {
     entity: 'ticket',
