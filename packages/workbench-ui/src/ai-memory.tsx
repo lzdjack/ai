@@ -288,7 +288,7 @@ function EditText(p: {
           }}
         />
         <div className="row g8 rm-edit-foot">
-          <span className="f12 t3 grow">{p.hint}</span>
+          <span className="f12 t3 grow">{p.error ? null : p.hint}</span>
           <button
             type="button"
             className="cc-btn cc-btn-sm cc-btn-sec"

@@ -154,6 +154,8 @@
   justify-content: center;
 }
 .tr-always .cc-textarea {
+  font-family: inherit;
+  resize: none;
   min-height: 44px;
   margin-top: 10px;
   field-sizing: content;

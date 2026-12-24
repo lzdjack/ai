@@ -313,7 +313,7 @@ export function AiSessionsColumn(p: {
           </>
         )}
       </ScrollArea>
-      {p.book && !p.first ? (
+      {p.book ? (
         <div className="aic-left-foot">
           <SessionRow
             on={p.selected === REMEMBERED}

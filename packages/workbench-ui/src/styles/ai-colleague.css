@@ -1761,6 +1761,7 @@
 }
 .rm-text {
   min-height: 0;
+  font-family: inherit;
   field-sizing: content;
   resize: none;
 }
