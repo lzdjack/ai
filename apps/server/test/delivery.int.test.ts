@@ -698,6 +698,17 @@ async function playRelease(flowId: string, ref: string, mergeSha: string, target
   return { build, rel, secrets, version, commit };
 }
 
+/** What a ticket still asks of people, by event (06 §3.7 D10): gone once anyone did it */
+const asks = async (id: string) =>
+  (
+    await su.query<{ event_type: string }>(
+      `select event_type from notifications where ref_id = $1 and read_at is null and event_type in
+        ('round_needs_help', 'round_delivered', 'merge_review', 'approval_waiting', 'retest_ready')
+        order by 1`,
+      [id],
+    )
+  ).rows.map((r) => r.event_type);
+
 describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式', () => {
   it('demo 单走到正式环境：本人账号合 MR 和发布、三项前置现算、发布中途中断后人点重试先回读', async () => {
     const { id, branch, head } = await approvedTicket('审批列表排序反了');
@@ -816,6 +827,8 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     }[];
     expect(listed1.find((x) => x.id === id)?.waiting_on_me).toBe('merge_review');
     expect(await releaseRows(id)).toEqual([['test', 'merge_review', 'waiting', true]]);
+    // the code review is done: only the MR is left to do
+    expect(await asks(id)).toEqual(['merge_review']);
     const review = (body: Record<string, unknown>) =>
       call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, body);
     expect((await review({ decision: 'approve', expected_head_sha: sha() })).body.code).toBe(
@@ -826,6 +839,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     );
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
     expect((await review({ decision: 'approve', expected_head_sha: head })).status).toBe(200);
+    expect(await asks(id)).toEqual([]);
     // the copy of the repository's code that is searched is fetched again when its default branch moved
     const codeMoved = async () =>
       (
@@ -1153,6 +1167,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       comment: '测试分支上冲突的写法不对',
     });
     expect(back.status).toBe(200);
+    expect(await asks(id)).toEqual([]);
     const v = await view(id);
     expect(v.flow?.status).toBe('cancelled');
     expect(v.merge_requests[0]!.state).toBe('rejected');
@@ -1600,9 +1615,11 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(back.status).toBe(200);
     expect(await detail(id)).toMatchObject({ status: 'approved', current_round: 1 });
+    expect(await asks(id)).toEqual([]);
 
     const again = await shipTest(flowId, testMerge);
     v = await waitNode(id, 'retest', 'waiting_human');
+    expect(await asks(id)).toEqual(['retest_ready']);
     expect(v.flow).toMatchObject({ id: flowId, status: 'running' });
     expect(v.release_tasks.map((x) => [x.status, x.version])).toEqual([
       ['retest_rejected', first.version],
@@ -1615,6 +1632,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       release_task_id: v.release_tasks.at(-1)!.id,
     });
     expect(pass.status).toBe(200);
+    expect(await asks(id)).toEqual([]);
     await waitNode(id, 'main_request', 'waiting_human');
   }, 60_000);
 
@@ -1998,7 +2016,9 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     await waitNode(next.id, 'gate_approval', 'waiting_human');
     const yes = () =>
       call('POST', `${ws()}/tickets/${next.id}/delivery/approval`, { decision: 'approve' });
+    expect(await asks(next.id)).toEqual(['approval_waiting']);
     expect((await yes()).status).toBe(200);
+    expect(await asks(next.id)).toEqual([]);
     v = await waitNode(next.id, 'main_request', 'waiting_human');
     expect(v.approval_records).toMatchObject([{ result: 'approved', user_id: A.userId }]);
     expect((await yes()).body.code).toBe('approval.not_waiting');

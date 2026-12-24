@@ -37,6 +37,7 @@ import { cancelWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
+import { settleTicketNotices } from './notify-service.ts';
 import { preparedBranch } from './runner-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { deliverKey, startRound, ticketDetail, ticketSummary } from './ticket-service.ts';
@@ -190,6 +191,7 @@ export async function takeOver(
     } as never);
     await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'hold' });
     const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
+    await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
     await publishTicket(tx, ctx, t);
   });
   return ticketDetail(db, userId, ws, ticketId);
@@ -360,6 +362,7 @@ export async function selfDeliver(
     await updateRow(tx, ctx, flowInstances, c.flow.id, { plan } as never);
     await updateRow(tx, ctx, rounds, c.round.id, { status: 'fixing', helpReason: null } as never);
     const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
+    await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
     const prepare = plan.nodes.find((n) => n.node_kind === 'host_prepare');
     await pgOrchestrator.signal(tx, ctx, c.flow.id, {
       type: 'rework',

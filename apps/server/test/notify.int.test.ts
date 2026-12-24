@@ -9,16 +9,18 @@ import type {
   NotifySettingsView,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, sql } from 'drizzle-orm';
+import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { changeStream, connectors, notifications, workItems } from '../src/db/schema/index.ts';
-import { insertRow, updateRow } from '../src/db/write.ts';
+import { findUnmatchedProbes, insertRow, updateRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import {
   NOTIFY_DIGEST,
   notify,
   runNotifyDigests,
+  settleTicketNotices,
   type NotifySpec,
 } from '../src/service/notify-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -347,6 +349,57 @@ describe('通知防轰炸（P10c）', () => {
     // 「发条测试通知」 pops up whatever the switches say
     expect((await call('POST', '/notifications/test')).status).toBe(200);
     expect((await pushed('notify_test')).map((r) => r.push)).toEqual([true]);
+  });
+
+  it('一件事办完：问过的人都标成已读，不管是谁办的；同一张单别的事、别的单不动', async () => {
+    const other = (await seedSpace(db, 'nt-c')).userId;
+    const [ticket, elsewhere] = [crypto.randomUUID(), crypto.randomUUID()];
+    const ask = (userId: string, eventType: string, about: string, refId = ticket) =>
+      asOwner((tx, ctx) =>
+        notify(tx, ctx, userId, {
+          eventType,
+          dedupeKey: `${eventType}:${about}:${userId}`,
+          refType: 'ticket',
+          refId,
+          title: eventType,
+        }),
+      );
+    for (const u of [A.userId, other]) {
+      await ask(u, 'merge_review', 'mr-1');
+      await ask(u, 'merge_review', 'mr-2');
+      await ask(u, 'retest_ready', 'rt-1');
+      await ask(u, 'merge_review', 'mr-3', elsewhere);
+    }
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    const left = async () =>
+      (
+        await su.query<{ k: string }>(
+          `select split_part(dedupe_key, ':', 2) || (case when user_id = $3 then ' me' else ' other' end) as k
+             from notifications where ref_id in ($1, $2) and read_at is null order by 1`,
+          [ticket, elsewhere, A.userId],
+        )
+      ).rows.map((r) => r.k);
+    const before = (await list()).unread_actionable;
+    await asOwner((tx, ctx) =>
+      settleTicketNotices(tx, ctx, ticket, { events: ['merge_review'], about: 'mr-1' }),
+    );
+    expect(await left()).toEqual(
+      ['mr-2', 'mr-3', 'rt-1'].flatMap((k) => [`${k} me`, `${k} other`]),
+    );
+    expect((await list()).unread_actionable).toBe(before - 1);
+    // every row it touched is on record, and the other person's devices hear of theirs
+    expect(await asOwner((tx) => findUnmatchedProbes(tx))).toEqual([]);
+    const { rows: heard } = await su.query(
+      `select 1 from change_stream where entity = 'notification' and recipient_user_id = $1
+         and row->>'ref_id' = $2 and row->>'read_at' is not null`,
+      [other, ticket],
+    );
+    expect(heard).toHaveLength(1);
+
+    await asOwner((tx, ctx) => settleTicketNotices(tx, ctx, ticket));
+    expect(await left()).toEqual(['mr-3 me', 'mr-3 other']);
+    await su.end();
   });
 
   it('别人看不到我的通知', async () => {
