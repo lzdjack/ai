@@ -17,17 +17,20 @@ export const seconds = (file) => SECONDS[file] ?? DEFAULT;
  */
 const SPLIT = {
   'apps/server/test/ai/chaos.int.test.ts': [
-    { titles: ['故障点第 1 份'], share: 0.3 },
-    { titles: ['故障点第 2 份'], share: 0.3 },
-    { titles: ['故障点第 3 份'], share: 0.3 },
+    { titles: ['故障点第 1 份'], share: 0.23 },
+    { titles: ['故障点第 2 份'], share: 0.23 },
+    { titles: ['故障点第 3 份'], share: 0.23 },
+    { titles: ['故障点第 4 份'], share: 0.23 },
   ],
-  'apps/server/test/delivery.int.test.ts': [{ titles: ['回退与条件'], share: 0.45 }],
+  'apps/server/test/delivery.int.test.ts': [
+    { titles: ['回退与条件'], share: 0.34 },
+    { titles: ['紧急回滚'], share: 0.28 },
+  ],
   'apps/server/test/tickets.int.test.ts': [
-    {
-      titles: ['我来接手', '修单失败自动重跑', '验证棘轮', '独立复核', 'AI 同事查单'],
-      share: 0.65,
-    },
+    { titles: ['我来接手'], share: 0.33 },
+    { titles: ['修单失败自动重跑', '验证棘轮', '独立复核', 'AI 同事查单'], share: 0.36 },
   ],
+  'apps/server/test/ai/unattended.int.test.ts': [{ titles: ['断了自己接着做'], share: 0.55 }],
 };
 
 /**

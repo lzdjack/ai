@@ -35,12 +35,12 @@ runs:
     - if: inputs.database == 'true'
       shell: bash
       run: |
-        # 数据库的小，先装：起数据库不用等沙箱镜像
+        # 数据库的小，先装：起数据库不用等沙箱镜像。输出要接到别处，不然 GitHub 会多等它 5 秒
         for f in images sandbox; do
           [ -f ~/$f.tar.zst ] || continue
           r=0; zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1 || r=$?
           echo $r > ~/$f.done
-        done &
+        done > /dev/null 2>&1 < /dev/null &
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .nvmrc

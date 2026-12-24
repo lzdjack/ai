@@ -26,7 +26,27 @@ const c = loadConfigOrExit();
 
 // GitHub 上镜像是从缓存装进来的，不用再构建（.github/actions/setup）
 const build = process.env.CC_IMAGES_LOADED ? [] : ['--build'];
-must('启动 PostgreSQL 与 mailpit', compose(c, ['up', '-d', ...build, '--wait', '--quiet-pull']));
+const up = ['up', '-d', ...build, '--quiet-pull'];
+must('启动 PostgreSQL 与 mailpit', compose(c, up));
+
+// 演示仓和测试环境用不到数据库，趁它启动时先做
+const seeded = await seedDemoRepos(c).catch((e: Error) => {
+  must('demo 仓推进模拟 GitLab', { ok: false, out: e.message });
+  return [];
+});
+const pushed = seeded.filter((r) => r.result === 'pushed').length;
+console.log(
+  `✓ 模拟 GitLab：${seeded.map((r) => r.repo).join('、')}${pushed ? `（本次推送 ${pushed} 个）` : '（已存在）'}`,
+);
+
+const demoEnv = await deployDemoEnv(c).catch((e: Error) => {
+  must('demo-web 部署到测试环境', { ok: false, out: e.message });
+  return null;
+});
+if (demoEnv)
+  console.log(`✓ 测试环境：demo-web ${demoEnv.deployed === 'now' ? '已部署' : '部署过了'}`);
+
+must('等 PostgreSQL 与 mailpit 就绪', compose(c, ['up', '-d', '--no-build', '--wait']));
 console.log('✓ 容器已就绪');
 
 checkDatabase(c);
@@ -52,22 +72,6 @@ const platform = await seedPlatform(c).catch((e: Error) => {
 console.log(
   `✓ 数据库已迁移；种子数据${platform === 'seeded' ? '已写入：演示团队（张三、李四、王五，项目「审批中心」）、李四的个人空间' : '已存在'}`,
 );
-
-const seeded = await seedDemoRepos(c).catch((e: Error) => {
-  must('demo 仓推进模拟 GitLab', { ok: false, out: e.message });
-  return [];
-});
-const pushed = seeded.filter((r) => r.result === 'pushed').length;
-console.log(
-  `✓ 模拟 GitLab：${seeded.map((r) => r.repo).join('、')}${pushed ? `（本次推送 ${pushed} 个）` : '（已存在）'}`,
-);
-
-const demoEnv = await deployDemoEnv(c).catch((e: Error) => {
-  must('demo-web 部署到测试环境', { ok: false, out: e.message });
-  return null;
-});
-if (demoEnv)
-  console.log(`✓ 测试环境：demo-web ${demoEnv.deployed === 'now' ? '已部署' : '部署过了'}`);
 
 const { app } = databaseUrls(c);
 console.log(`

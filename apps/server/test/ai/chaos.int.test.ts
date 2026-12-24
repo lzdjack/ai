@@ -248,9 +248,10 @@ async function storm(points: readonly string[]) {
   expect(noise).toEqual([]);
 }
 
-// 全放一条里要跑一分钟左右，分成三条：GitHub 上几台机器同时跑（tools/ci/shard.mjs 按标题分）
-const share = (i: number) => FAULT_POINTS.filter((_, n) => n % 3 === i);
+// 全放一条里要跑一分钟左右，分成四条：GitHub 上几台机器同时跑（tools/ci/shard.mjs 按标题分）
+const share = (i: number) => FAULT_POINTS.filter((_, n) => n % 4 === i);
 const CLEAN = '每一步都杀一次、冻一次、发一次版，会话全部跑完，不可逆调用 0 重复，没有两处同时写';
 it(`故障点第 1 份：${CLEAN}`, () => storm(share(0)), 150_000 * ROUNDS);
 it(`故障点第 2 份：${CLEAN}`, () => storm(share(1)), 150_000 * ROUNDS);
 it(`故障点第 3 份：${CLEAN}`, () => storm(share(2)), 150_000 * ROUNDS);
+it(`故障点第 4 份：${CLEAN}`, () => storm(share(3)), 150_000 * ROUNDS);
