@@ -91,7 +91,7 @@ const ids = (f: SourceFieldValue) => JSON.stringify(f.values.map((v) => v.id).so
 
 /** A rule as far as deciding takes it. */
 export interface FieldRule {
-  projectId: string;
+  projectId: string | null;
   fieldConditions: FieldCondition[];
 }
 

@@ -19,7 +19,6 @@ import {
   evidenceName,
   RECORDING_NAMES,
   STEP_LOG_NAME,
-  type CreateTicketRequest,
   type DeliveryCard,
   type DiagnosisFacts,
   type FailedCheck,
@@ -76,6 +75,7 @@ import {
   projects,
   repos,
   releaseTasks,
+  type requestFiles,
   reviews,
   roundRepoSlices,
   rounds,
@@ -123,7 +123,7 @@ import type { Attestation } from './runner-service.ts';
 import { currentStages, planStages } from './delivery-stages.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
-import { attachmentsFor, takeFiles } from './evidence-service.ts';
+import { attachmentsFor } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
 import {
   acceptanceOfItem,
@@ -137,6 +137,7 @@ import {
   enqueueTriageTx,
   loadTeamAgentSettings,
   queueTriageWaitTimeoutTx,
+  suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
 import {
   infoRequests,
@@ -519,131 +520,162 @@ export function listProjectFixers(
   );
 }
 
-export function createTicket(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  req: CreateTicketRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:create' });
-    const [project] = await tx
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
-    if (!project) throw new ApiFailure(404, 'project.not_found');
-    if (req.id) {
-      const made = await madeBefore(tx, req.id, projectId, userId);
-      if (made) return made;
+/** What a person asked for, once its place is known (06 §16.20.1 第 32、42 条). */
+export interface NewTicket {
+  projectId: string;
+  createdBy: string;
+  title: string;
+  body: string;
+  kind?: TicketKind;
+  priority?: string;
+  /** left out: the one who asked when they may fix it, else whom the project suggests, else nobody yet */
+  assigneeId?: string;
+  reproSteps?: string[];
+  /** the environment to reproduce it in; null: none, by tests only; left out: the first test one */
+  reproEnvCode?: string | null;
+  /** the files that came with it; each becomes an evidence of the round under the same id */
+  files?: (typeof requestFiles.$inferSelect)[];
+  /** the place was found later: an assignee or environment that does not fit it gives way to the default */
+  lenient?: boolean;
+}
+
+/** The ticket with its first round, in the caller's transaction, who has checked that it may be made. */
+export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
+  const { projectId, createdBy } = n;
+  const [project] = await tx
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
+  if (!project) throw new ApiFailure(404, 'project.not_found');
+  const repoSpecs = await projectRepoSpecs(tx, projectId);
+  if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  const id = crypto.randomUUID();
+  let assigneeId = n.assigneeId;
+  if (assigneeId && !(await canFixInProject(tx, assigneeId, projectId))) {
+    if (!n.lenient) throw new ApiFailure(422, 'ticket.assignee_not_fixer');
+    assigneeId = undefined;
+  }
+  assigneeId ??= (await canFixInProject(tx, createdBy, projectId))
+    ? createdBy
+    : await suggestedFixer(tx, ctx.workspaceId, id, projectId);
+  let envCode = n.reproEnvCode;
+  if (envCode) {
+    const [env] = await tx
+      .select({ id: environments.id })
+      .from(environments)
+      .where(
+        and(
+          eq(environments.projectId, projectId),
+          eq(environments.envCode, envCode),
+          isNull(environments.deletedAt),
+        ),
+      );
+    if (!env) {
+      if (!n.lenient) throw new ApiFailure(422, 'ticket.env_not_found');
+      envCode = undefined;
     }
-    const repoSpecs = await projectRepoSpecs(tx, projectId);
-    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
-    const assigneeId = req.assignee_user_id ?? userId;
-    if (!(await canFixInProject(tx, assigneeId, projectId)))
-      throw new ApiFailure(422, 'ticket.assignee_not_fixer');
-    if (!req.body.trim() && !req.repro_steps?.length && !req.attachment_ids?.length)
-      throw new ApiFailure(422, 'ticket.needs_body_or_attachment');
-    if (req.repro_env_code && !req.repro_without_env) {
-      const [env] = await tx
-        .select({ id: environments.id })
-        .from(environments)
-        .where(
-          and(
-            eq(environments.projectId, projectId),
-            eq(environments.envCode, req.repro_env_code),
-            isNull(environments.deletedAt),
-          ),
-        );
-      if (!env) throw new ApiFailure(422, 'ticket.env_not_found');
-    }
-    const files = await takeFiles(tx, projectId, userId, req.attachment_ids);
-    const { settings: team } = await loadTeamAgentSettings(tx, ws);
-    const waitTriage = team.enabled && team.wait_before_fix_min > 0;
-    const seq = await nextTicketNo(tx, ws);
-    const ticket = await insertRow(tx, ctx, tickets, {
-      ...(req.id ? { id: req.id } : {}),
-      projectId,
-      seqNo: seq,
-      title: req.title,
-      body: req.body,
-      priority: req.priority ?? 'P2',
-      kind: req.kind ?? 'bug',
-      reproSteps: req.repro_steps ?? [],
-      reproEnvCode: req.repro_without_env ? null : (req.repro_env_code ?? null),
-      reproWithoutEnv: req.repro_without_env ?? false,
-      attachments: files,
-      status: waitTriage ? 'pending' : 'fixing',
-      currentRound: 1,
-      createdBy: userId,
-    });
+  }
+  const files = n.files ?? [];
+  const { settings: team } = await loadTeamAgentSettings(tx, ctx.workspaceId);
+  const waitTriage = team.enabled && team.wait_before_fix_min > 0;
+  const hasOwner = !!assigneeId || (await activeFallbackOwner(tx, project)) !== null;
+  const queueReason: RoundQueueReason | null = waitTriage
+    ? 'waiting_triage'
+    : hasOwner
+      ? null
+      : 'waiting_owner';
+  const seq = await nextTicketNo(tx, ctx.workspaceId);
+  const ticket = await insertRow(tx, ctx, tickets, {
+    id,
+    projectId,
+    seqNo: seq,
+    title: n.title,
+    body: n.body,
+    priority: n.priority ?? 'P2',
+    kind: n.kind ?? 'bug',
+    reproSteps: n.reproSteps ?? [],
+    reproEnvCode: envCode ?? null,
+    reproWithoutEnv: envCode === null,
+    attachments: files.map((f) => ({
+      id: f.id,
+      name: f.name,
+      content_type: f.contentType,
+      size_bytes: f.sizeBytes,
+    })),
+    status: queueReason ? 'pending' : 'fixing',
+    currentRound: 1,
+    createdBy,
+  });
+  if (assigneeId)
     await insertRow(tx, ctx, ticketAssignees, {
       projectId,
       ticketId: ticket.id,
       userId: assigneeId,
     });
-    let flowId: string | null = null;
-    if (waitTriage) {
-      await insertRow(tx, ctx, rounds, {
-        projectId,
-        ticketId: ticket.id,
-        roundNo: 1,
-        cause: 'new',
-        status: 'queued',
-        queueReason: 'waiting_triage',
-      });
+  let flowId: string | null = null;
+  if (queueReason) {
+    await insertRow(tx, ctx, rounds, {
+      projectId,
+      ticketId: ticket.id,
+      roundNo: 1,
+      cause: 'new',
+      status: 'queued',
+      queueReason,
+    });
+    if (waitTriage)
       await queueTriageWaitTimeoutTx(
         tx,
         ctx,
         ticket.id,
         new Date(Date.now() + team.wait_before_fix_min * 60_000),
       );
-    } else {
-      flowId = await startRound(tx, ctx, {
-        ticket,
-        project,
-        repoSpecs,
-        roundNo: 1,
-        cause: 'new',
+  } else {
+    flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
+  }
+  if (files.length) {
+    const [round] = await tx
+      .select({ id: rounds.id })
+      .from(rounds)
+      .where(eq(rounds.ticketId, ticket.id));
+    for (const f of files)
+      await insertRow(tx, ctx, evidences, {
+        id: f.id,
+        projectId,
+        roundId: round!.id,
+        kind: 'attachment',
+        uploadedBy: f.uploadedBy,
+        name: f.name,
+        sha256: f.sha256,
+        contentType: f.contentType,
+        sizeBytes: f.sizeBytes,
       });
-    }
-    if (files.length) {
-      const [round] = await tx
-        .select({ id: rounds.id })
-        .from(rounds)
-        .where(eq(rounds.ticketId, ticket.id));
-      for (const f of files)
-        await updateRow(tx, ctx, evidences, f.id, { roundId: round!.id } as never);
-    }
-    if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: ticket.id,
-      op: 'upsert',
-      rev: ticket.rev,
-      projectId,
-      row: ticketSummary(ticket),
-    });
-    return { ...ticketSummary(ticket), flow_id: flowId };
+  }
+  if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
+  // picked for them, not by a person: they have not heard of it yet
+  if (assigneeId && assigneeId !== createdBy && !n.assigneeId)
+    await notifyNewTicket(tx, ctx, ticket, assigneeId);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: ticket.id,
+    op: 'upsert',
+    rev: ticket.rev,
+    projectId,
+    row: ticketSummary(ticket),
   });
+  return { ticket, flowId };
 }
 
-/** The ticket an earlier try of the same request made (its answer never arrived); tries wait for each other. */
-async function madeBefore(tx: Tx, id: string, projectId: string, userId: string) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:new-ticket'), hashtext(${id}))`);
-  const [t] = await tx
-    .select()
-    .from(tickets)
-    .where(
-      and(eq(tickets.id, id), eq(tickets.projectId, projectId), eq(tickets.createdBy, userId)),
-    );
-  if (!t) return null;
-  const [round] = await tx
-    .select({ flowId: rounds.flowInstanceId })
-    .from(rounds)
-    .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, 1)));
-  return { ...ticketSummary(t), flow_id: round?.flowId ?? null };
+/** Who the project suggests to fix it (06 §16.20.1 第 42 条), of those who may. */
+async function suggestedFixer(tx: Tx, ws: string, ticketId: string, projectId: string) {
+  const { candidates } = await suggestAssigneesRepo(
+    tx,
+    ws,
+    { id: ticketId, projectId, connectorId: null },
+    projectId,
+    [],
+  );
+  for (const c of candidates) if (await canFixInProject(tx, c.user_id, projectId)) return c.user_id;
+  return undefined;
 }
 
 /** What the intake decided for a collected report (06 §4.3, §4.4); the ticket is made from it. */

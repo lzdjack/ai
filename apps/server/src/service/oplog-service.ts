@@ -105,6 +105,7 @@ const PARENTS: Record<string, (r: Row) => Array<[string, unknown]>> = {
     ['connectors', r.connectorId],
     ['projects', r.projectId],
   ],
+  ticket_requests: (r) => [['connectors', r.connectorId]],
   workflow_templates: (r) => [['projects', r.projectId]],
   skills: (r) => [['projects', r.projectId]],
   project_skills: (r) => [
@@ -522,12 +523,15 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
 /**
  * What else changes when a deleted row comes back: a connector whose secret is not clean stays
  * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed; a
- * repository takes what the workspace locked meanwhile.
+ * repository takes what the workspace locked meanwhile; a request waits again.
  */
 async function undeletePatch(tx: Tx, type: string, secret: string | null): Promise<Row> {
   if (type === 'connectors' && secret && secret !== 'clean') return { status: 'disabled' };
   if (type === 'triggers') return { collectSince: sql`now()` };
   if (type === 'repo_targets') return await lockedPolicies(tx);
+  // taken off the list by hand: it waits for a person again
+  if (type === 'ticket_requests')
+    return { status: 'waiting', reason: sql`coalesce(reason, 'not_found')` };
   return {};
 }
 

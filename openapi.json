@@ -5598,93 +5598,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/intake/unmatched": {
-      "get": {
-        "operationId": "getWorkspacesIntakeUnmatched",
-        "tags": [
-          "intake"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/intake/unmatched/{id}/resolve": {
-      "post": {
-        "operationId": "postWorkspacesIntakeUnmatchedByIdResolve",
-        "tags": [
-          "intake"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveUnmatchedRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/invitations": {
       "post": {
         "operationId": "postWorkspacesInvitations",
@@ -9674,110 +9587,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/projects/{id}/attachments": {
-      "post": {
-        "operationId": "postWorkspacesProjectsByIdAttachments",
-        "tags": [
-          "projects"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "name",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            }
-          },
-          {
-            "name": "file_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "image/jpeg": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            },
-            "image/png": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            },
-            "video/mp4": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            },
-            "video/quicktime": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            },
-            "video/webm": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TicketAttachment"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/projects/{id}/env-accounts": {
       "get": {
         "operationId": "getWorkspacesProjectsByIdEnvAccounts",
@@ -10861,66 +10670,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/projects/{id}/tickets": {
-      "post": {
-        "operationId": "postWorkspacesProjectsByIdTickets",
-        "tags": [
-          "projects"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTicketRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreateTicketResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/projects/{id}/trial-build": {
       "post": {
         "operationId": "postWorkspacesProjectsByIdTrialBuild",
@@ -11748,6 +11497,391 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/request-files": {
+      "post": {
+        "operationId": "postWorkspacesRequestFiles",
+        "tags": [
+          "request-files"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/quicktime": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/webm": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests": {
+      "get": {
+        "operationId": "getWorkspacesRequests",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "finding",
+                "asking",
+                "waiting",
+                "ticketed",
+                "archived"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesRequests",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}": {
+      "get": {
+        "operationId": "getWorkspacesRequestsById",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesRequestsById",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}/answer": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdAnswer",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -19480,6 +19614,23 @@
         },
         "additionalProperties": false
       },
+      "AnswerRequest": {
+        "type": "object",
+        "required": [
+          "place",
+          "rev"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
       "ApiError": {
         "type": "object",
         "required": [
@@ -20881,6 +21032,32 @@
           }
         }
       },
+      "CreateRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "file_ids": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "fields": {
+            "$ref": "#/components/schemas/RequestFields"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateRoleRequest": {
         "type": "object",
         "required": [
@@ -21035,137 +21212,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "CreateTicketRequest": {
-        "type": "object",
-        "required": [
-          "title",
-          "body"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120
-          },
-          "body": {
-            "type": "string",
-            "maxLength": 20000
-          },
-          "priority": {
-            "type": "string",
-            "enum": [
-              "P0",
-              "P1",
-              "P2",
-              "P3"
-            ]
-          },
-          "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
-            "type": "string"
-          },
-          "assignee_user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "repro_steps": {
-            "type": "array",
-            "maxItems": 30,
-            "items": {
-              "type": "string",
-              "maxLength": 500
-            }
-          },
-          "repro_env_code": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32
-          },
-          "repro_without_env": {
-            "type": "boolean"
-          },
-          "attachment_ids": {
-            "type": "array",
-            "maxItems": 6,
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        }
-      },
-      "CreateTicketResponse": {
-        "type": "object",
-        "required": [
-          "id",
-          "no",
-          "title",
-          "status",
-          "close_reason",
-          "priority",
-          "kind",
-          "labels",
-          "current_round",
-          "flow_id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "no": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "fixing",
-              "needs_help",
-              "in_review",
-              "rework",
-              "approved",
-              "done"
-            ],
-            "type": "string"
-          },
-          "close_reason": {
-            "type": "string",
-            "nullable": true
-          },
-          "priority": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
-            "type": "string"
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "current_round": {
-            "type": "integer"
-          },
-          "flow_id": {
-            "type": "string",
-            "nullable": true
-          }
-        }
       },
       "CreateTriageRuleRequest": {
         "type": "object",
@@ -26349,7 +26395,8 @@
           },
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
           },
           "field_conditions": {
             "type": "array",
@@ -28037,6 +28084,251 @@
           }
         }
       },
+      "RequestFields": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string"
+          },
+          "priority": {
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ],
+            "type": "string"
+          },
+          "assignee_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repro_env_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RequestList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestView"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RequestPlace": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "by"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "by": {
+            "enum": [
+              "person",
+              "rule",
+              "only"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "RequestView": {
+        "type": "object",
+        "required": [
+          "id",
+          "origin",
+          "status",
+          "reason",
+          "title",
+          "text",
+          "masked",
+          "files",
+          "source",
+          "place",
+          "candidate_project_ids",
+          "uncovered",
+          "ticket",
+          "created_by",
+          "created_at",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "chat",
+              "collect"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "finding",
+              "asking",
+              "waiting",
+              "ticketed",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "not_found",
+              "handed_over",
+              "not_connected",
+              "no_model",
+              "quota",
+              "failed",
+              "field_unmatched",
+              "skipped_transient"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "masked": {
+            "type": "boolean"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketFile"
+            }
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "connector_id",
+              "external_id",
+              "key",
+              "url"
+            ],
+            "properties": {
+              "connector_id": {
+                "type": "string"
+              },
+              "external_id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          },
+          "place": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestPlace"
+              }
+            ],
+            "nullable": true
+          },
+          "candidate_project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncovered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UncoveredValue"
+            }
+          },
+          "ticket": {
+            "type": "object",
+            "required": [
+              "id",
+              "no",
+              "title",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "no": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "fixing",
+                  "needs_help",
+                  "in_review",
+                  "rework",
+                  "approved",
+                  "done"
+                ],
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "created_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
       "ResetLinkPreview": {
         "type": "object",
         "required": [
@@ -28166,71 +28458,6 @@
           "user_id": {
             "type": "string",
             "format": "uuid"
-          }
-        }
-      },
-      "ResolveUnmatchedRequest": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/ResolveUnmatchedRequestAssign"
-          },
-          {
-            "$ref": "#/components/schemas/ResolveUnmatchedRequestArchive"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "action",
-          "mapping": {
-            "assign": "#/components/schemas/ResolveUnmatchedRequestAssign",
-            "archive": "#/components/schemas/ResolveUnmatchedRequestArchive"
-          }
-        }
-      },
-      "ResolveUnmatchedRequestArchive": {
-        "type": "object",
-        "required": [
-          "action"
-        ],
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "archive"
-            ]
-          }
-        }
-      },
-      "ResolveUnmatchedRequestAssign": {
-        "type": "object",
-        "required": [
-          "action",
-          "project_id"
-        ],
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "assign"
-            ]
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "remember": {
-            "type": "object",
-            "required": [
-              "key",
-              "id"
-            ],
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "id": {
-                "type": "string"
-              }
-            }
           }
         }
       },
@@ -30027,7 +30254,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
           },
           "mode": {
             "type": "string",
@@ -33911,7 +34139,8 @@
             "type": "string"
           },
           "project_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "connector_id": {
             "type": "string"
@@ -34007,6 +34236,29 @@
           }
         },
         "additionalProperties": false
+      },
+      "UncoveredValue": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "id",
+          "text"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
       },
       "UnitUpgrade": {
         "type": "object",

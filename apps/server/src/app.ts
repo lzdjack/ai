@@ -24,6 +24,7 @@ import {
 } from './routes/desktop-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
+import { requestRoutes } from './routes/request-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
 import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
@@ -195,6 +196,7 @@ export function buildApp(o: {
   customPluginRoutes(app, o.db, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
+  requestRoutes(app, o.db, o.accounts, evidenceDir);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources);
   const layoutDeps = {

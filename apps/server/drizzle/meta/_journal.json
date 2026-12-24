@@ -792,6 +792,13 @@
       "when": 1798091447115,
       "tag": "0112_organic_screwball",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1798105947817,
+      "tag": "0113_parched_talon",
+      "breakpoints": true
     }
   ]
 }

@@ -238,19 +238,24 @@ describe('DP11c 工作流材料落为 material 项且不进工单对话（06 §1
   it('工作流 AI 节点开工后会话里有一条 material 项、没有 user 项，模型能读到材料，工单对话不显示', async () => {
     const shot = await server.inject({
       method: 'POST',
-      url: `${ws()}/projects/${A.projectId}/attachments?name=${encodeURIComponent('第二页.png')}`,
+      url: `${ws()}/request-files?name=${encodeURIComponent('第二页.png')}`,
       payload: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
       headers: { authorization: ownerAuth, 'content-type': 'image/png' },
     });
     expect(shot.statusCode).toBe(200);
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
-      attachment_ids: [(shot.json() as { id: string }).id],
-      title: '列表分页点下一页没反应',
-      body: '点击第 2 页接口没有重新发请求',
+    const created = await call('POST', `${ws()}/requests`, {
+      text: '点击第 2 页接口没有重新发请求',
+      file_ids: [(shot.json() as { id: string }).id],
+      fields: { project_id: A.projectId, title: '列表分页点下一页没反应' },
     });
     expect(created.status).toBe(201);
-    const ticketId = created.body.id as string;
-    const flowId = created.body.flow_id as string;
+    const ticketId = (created.body.ticket as { id: string }).id;
+    const flowId = (
+      await su.query<{ f: string }>(
+        'select flow_instance_id as f from rounds where ticket_id = $1',
+        [ticketId],
+      )
+    ).rows[0]!.f;
 
     // 跑完 prepare，触发工作流 AI 节点开工
     const prep = await takeStep(flowId);

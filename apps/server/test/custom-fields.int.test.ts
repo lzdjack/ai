@@ -6,6 +6,7 @@ import type {
   FieldCondition,
   IntakeItem,
   RecentIntake,
+  RequestView,
   SourceFieldDef,
   SourceFieldValue,
   TicketField,
@@ -13,7 +14,6 @@ import type {
   TicketSourceConnector,
   TriggerPreview,
   TriggerRow,
-  UnmatchedItemRow,
 } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -288,7 +288,9 @@ const ticketOf = async (r: Report) =>
       }
     | undefined;
 const waiting = async (r: Report) =>
-  ((await ok('GET', '/intake/unmatched')).items as UnmatchedItemRow[]).find((u) => u.key === r.key);
+  ((await ok('GET', '/requests?status=waiting')).items as RequestView[]).find(
+    (x) => x.source?.key === r.key,
+  );
 const recentOf = async (r: Report) =>
   ((await ok('GET', '/intake/recent')).items as RecentIntake[]).filter((x) => x.key === r.key);
 const missingNotes = async (src: string) =>
@@ -478,19 +480,19 @@ describe('custom fields (06 §4.8)', () => {
     expect((await ticketOf(empty))!.project_id).toBe(P2);
     for (const r of [plain, silent]) {
       expect(await ticketOf(r)).toBeUndefined();
-      expect((await waiting(r))!.status).toBe('field_unmatched');
+      expect((await waiting(r))!.reason).toBe('field_unmatched');
     }
     expect((await waiting(plain))!.uncovered).toEqual([
       { key: LEVEL.key, name: LEVEL.name, id: 'l2', text: '普通' },
     ]);
-    expect((await recentOf(plain))[0]!.result).toBe('unmatched');
+    expect((await recentOf(plain))[0]!.result).toBe('waiting');
 
     // both rules hold: a person chooses
     await rule(src, P2, [when(LEVEL, 'l1')]);
     const both = report(b, [val(MODULE, 'm1'), val(LEVEL, 'l1')]);
     await collect(src);
     const multi = (await waiting(both))!;
-    expect(multi.status).toBe('multi_matched');
+    expect(multi.reason).toBe('not_found');
     expect([...multi.candidate_project_ids].sort()).toEqual([P1, P2].sort());
 
     // a rule without field conditions takes what no other does, and only that
@@ -500,7 +502,7 @@ describe('custom fields (06 §4.8)', () => {
     await collect(src);
     expect((await ticketOf(rest))!.project_id).toBe(P2);
     expect((await ticketOf(mine))!.project_id).toBe(P1);
-    // the ones that waited were taken when that rule was saved
+    // the ones that waited are judged by the rules as they are now when they come in again
     expect((await ticketOf(plain))!.project_id).toBe(P2);
 
     // 不收: left out, and the run says so
@@ -513,7 +515,7 @@ describe('custom fields (06 §4.8)', () => {
     expect((await recentOf(out))[0]!.result).toBe('no_rule');
   });
 
-  it('对方新增选项：等人指定，勾了「以后都收进」就记进规则并把等着的一起收', async () => {
+  it('对方新增选项：等人说在哪，说一次只收这一张；规则加上它，再采到时其余的也收了', async () => {
     const { b, src } = await board('option', [MODULE, LEVEL]);
     await pick(src, [MODULE.key, LEVEL.key]);
     await rule(src, P1, [when(MODULE, 'm1')]);
@@ -524,43 +526,23 @@ describe('custom fields (06 §4.8)', () => {
     const row = (await waiting(one!))!;
     expect(row.uncovered).toEqual([{ key: MODULE.key, name: MODULE.name, id: 'm3', text: '营销' }]);
 
-    const resolve = (id: string, body: object, as = owner) =>
-      call('POST', `/intake/unmatched/${id}/resolve`, { action: 'assign', ...body }, as);
-    // changing a rule takes more than creating a ticket, and is not done in part
-    const remember = { key: MODULE.key, id: 'm3' };
-    expect((await resolve(row.id, { project_id: P1, remember }, maker)).status).toBe(403);
-    expect(await ticketOf(one!)).toBeUndefined();
-    // the project's rule has no condition on that field; the report does not have that value
-    for (const bad of [
-      { project_id: P2, remember },
-      { project_id: P1, remember: { key: MODULE.key, id: 'm2' } },
-    ])
-      expect((await resolve(row.id, bad)).body.code).toBe('trigger.field_unknown');
-
-    // without the tick: only this one
-    expect((await resolve(row.id, { project_id: P1 }, maker)).status).toBe(200);
+    const answer = (r: RequestView, as = owner) =>
+      call('POST', `/requests/${r.id}/answer`, { place: P1, rev: r.rev }, as);
+    // nobody asked them: to them it does not exist
+    expect((await answer(row, maker)).body.code).toBe('request.not_found');
+    expect((await answer(row)).status).toBe(200);
     expect((await ticketOf(one!))!.project_id).toBe(P1);
     expect(await ticketOf(two!)).toBeUndefined();
-    // with it: the option joins the rule, and the other one waiting comes in at once
-    const next = (await waiting(two!))!;
-    expect((await resolve(next.id, { project_id: P1, remember })).status).toBe(200);
-    expect((await ticketOf(two!))!.project_id).toBe(P1);
-    expect((await ticketOf(three!))!.project_id).toBe(P1);
-    const rules = (await ok('GET', `/connectors/${src}/triggers`)).items as TriggerRow[];
-    expect(rules[0]!.field_conditions).toEqual([
-      {
-        key: MODULE.key,
-        values: [
-          { id: 'm1', text: '支付' },
-          { id: 'm3', text: '营销' },
-        ],
-      },
-    ]);
+
+    await ok('GET', `/connectors/${src}/source-fields`);
+    expect((await rule(src, P1, [when(MODULE, 'm1', 'm3')])).status).toBe(200);
+    await collect(src);
+    for (const r of [two!, three!]) expect((await ticketOf(r))!.project_id).toBe(P1);
     const rows = await su.query(
-      `select status, count(*)::int as n from collect_unmatched_items where connector_id = $1 group by 1`,
+      `select status, count(*)::int as n from ticket_requests where connector_id = $1 group by 1`,
       [src],
     );
-    expect(rows.rows).toEqual([{ status: 'resolved', n: 3 }]);
+    expect(rows.rows).toEqual([{ status: 'ticketed', n: 3 }]);
     // pulled again: nothing twice
     await collect(src);
     const total = await su.query(
@@ -576,19 +558,23 @@ describe('custom fields (06 §4.8)', () => {
     await rule(src, P2, [when(MODULE, 'm1')]);
     const both = report(b, [val(MODULE, 'm2')]);
     await collect(src);
-    expect((await waiting(both))!.status).toBe('field_unmatched');
-    // nothing more from the platform: a pull between the next two steps would rightly give the report to
-    // the hidden project, the only one taking m2 at that moment
-    b.reports = [];
+    expect((await waiting(both))!.reason).toBe('field_unmatched');
+    // the hidden project's rule takes m2 as well now, before the manager saves theirs; no pull in between
+    b.fail = 'gateway timeout';
     await collect(src);
-    // the hidden project's rule takes m2 as well now, before the manager saves theirs
     await su.query(
       `update triggers set field_conditions = $2 where connector_id = $1 and project_id = $3`,
       [src, JSON.stringify([when(MODULE, 'm1', 'm2')]), P2],
     );
     expect((await rule(src, P1, [when(MODULE, 'm2')], manager)).status).toBe(200);
+    b.fail = null;
+    await collect(src);
     expect(await ticketOf(both)).toBeUndefined();
-    expect((await waiting(both))!.status).toBe('multi_matched');
+    expect((await waiting(both))!.reason).toBe('not_found');
+    // the manager is told of their own project only
+    const told = (await ok('GET', '/requests?status=waiting', undefined, manager))
+      .items as RequestView[];
+    expect(told.find((x) => x.source?.key === both.key)!.candidate_project_ids).toEqual([P1]);
     // and what they see afterwards is again only their own
     const seen = (await ok('GET', `/connectors/${src}/triggers`, undefined, manager))
       .items as TriggerRow[];
@@ -625,7 +611,7 @@ describe('custom fields (06 §4.8)', () => {
     expect(notes).toHaveLength(2);
     expect(new Set(notes.map((x) => x.user_id)).size).toBe(2);
     expect(notes[0]!.title).toContain('所属模块');
-    expect((await waiting(late))!.status).toBe('field_unmatched');
+    expect((await waiting(late))!.reason).toBe('field_unmatched');
     expect((await ticketOf(had))!.source_fields.map((f) => f.key)).toEqual([MODULE.key, LEVEL.key]);
     // no new condition on it while it is gone
     expect((await rule(src, P2, [when(MODULE, 'm2')])).body.code).toBe('trigger.field_unknown');

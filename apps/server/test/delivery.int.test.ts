@@ -48,6 +48,7 @@ import type { TaskPlay } from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 
@@ -552,13 +553,13 @@ async function railOf(id: string) {
 }
 
 async function approvedTicket(title: string) {
-  const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+  const created = await newTicket(db, A, {
     title,
     body: 'x',
   });
-  const id = created.body.id as string;
-  const branch = `fix/main/${created.body.no as string}`;
-  const head = await finishRound(await take(botAuth, created.body.flow_id as string), branch);
+  const id = created.id as string;
+  const branch = `fix/main/${created.no as string}`;
+  const head = await finishRound(await take(botAuth, created.flow_id as string), branch);
   await approve(id, 1);
   return { id, branch, head };
 }
@@ -1401,13 +1402,13 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
   });
 
   it('代码审查打回选「修后检查」：第 2 轮只重跑准备和检查，AI 修复沿用第 1 轮的交付', async () => {
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '筛选条件刷新后丢了',
       body: 'x',
     });
-    const id = created.body.id as string;
-    const branch = `fix/main/${created.body.no as string}`;
-    const head = await finishRound(await take(botAuth, created.body.flow_id as string), branch);
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
+    const head = await finishRound(await take(botAuth, created.flow_id as string), branch);
     const d = await detail(id, 'in_review');
     // the dropdown lists every step; the fix steps may be picked, retry_routing preselects one
     const restart = d.restart as { default: string; nodes: { key: string; selectable: boolean }[] };
@@ -1789,19 +1790,19 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
   it('机审设成只提醒：没过照样进审核，没勾选确认的通过被拒，没过的项写进复测通知', async () => {
     await useSoftGate();
 
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '金额千分位不对',
       body: 'x',
     });
-    const id = created.body.id as string;
-    const flowId = created.body.flow_id as string;
+    const id = created.id as string;
+    const flowId = created.flow_id as string;
     const frozen = await su.query<{ plan: { nodes: { key: string; on_fail?: unknown }[] } }>(
       'select plan from flow_instances where id = $1',
       [flowId],
     );
     // going back to the AI by itself is for the check that stops the round
     expect(frozen.rows[0]!.plan.nodes.filter((n) => n.on_fail)).toEqual([]);
-    const branch = `fix/main/${created.body.no as string}`;
+    const branch = `fix/main/${created.no as string}`;
     const failed = [{ key: 'typecheck', repo: 'demo-web', line: 'a.ts(1,1): error TS2322' }];
     const head = await finishRound(await take(botAuth, flowId), branch, sha(), {
       verdict: { repro_fails_before: true, repro_passes_after: true, typecheck: false },
@@ -1855,7 +1856,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     await useSoftGate(true);
     /** Plays round 1 with what the checks found, reviews it and returns the ticket's eval cases. */
     const reviewed = async (title: string, checked: object, decision: object) => {
-      const { body } = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      const body = await newTicket(db, A, {
         title,
         body: 'x',
       });
@@ -2300,13 +2301,12 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
 
   /** An approved ticket of the bundle project whose round changed these repos on fix/. */
   async function approvedBundle(title: string, changed: string[]) {
-    const created = await call('POST', `${ws()}/projects/${P2}/tickets`, { title, body: 'x' });
-    expect(created.status).toBe(201);
-    const id = created.body.id as string;
-    const branch = `fix/main/${created.body.no as string}`;
+    const created = await newTicket(db, { ...A, projectId: P2 }, { title });
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
     const head: Record<string, string> = Object.fromEntries(changed.map((r) => [r, sha()]));
     await playSteps(
-      await take(botAuth, created.body.flow_id as string),
+      await take(botAuth, created.flow_id as string),
       {
         delivery: { root_cause: 'r', summary: 's', verification: 'v' },
         changes: changed.map((repo) => ({
@@ -2661,13 +2661,12 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
 
   /** An approved ticket of the project whose round changed the package (and `site`) on fix/. */
   async function approvedKit(title: string, site?: string) {
-    const created = await call('POST', `${ws()}/projects/${P3}/tickets`, { title, body: 'x' });
-    expect(created.status).toBe(201);
-    const id = created.body.id as string;
-    const branch = `fix/main/${created.body.no as string}`;
+    const created = await newTicket(db, { ...A, projectId: P3 }, { title });
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
     const head = sha();
     await playSteps(
-      await take(botAuth, created.body.flow_id as string),
+      await take(botAuth, created.flow_id as string),
       {
         delivery: { root_cause: 'r', summary: 's', verification: 'v' },
         changes: [

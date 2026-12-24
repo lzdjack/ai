@@ -130,7 +130,7 @@ export function ConnectorDrawer(p: {
   initialPlugin?: string;
   connector?: ConnectorRow;
   /** editing a ticket source: open the rule of this project (or a new one for it) */
-  focusProject?: string;
+  focusProject?: string | null;
   z?: number;
   onClose: () => void;
   onSaved: (c: ConnectorRow) => void;

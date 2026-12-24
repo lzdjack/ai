@@ -178,26 +178,26 @@ describe('DP11a 手动建单补字段与项目修复人列表（06 §17.1 第 1 
     expect(ids).not.toContain(outsider.userId);
 
     // 1. 传别人当修复人 + kind: requirement → 修复人是他，列表按「需求」筛能看到
-    const reqTicket = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
-      title: '给导出按钮加防抖',
-      body: '连点两次会导出两份文件',
-      kind: 'requirement',
-      assignee_user_id: fixer.userId,
+    const reqTicket = await call('POST', `${ws()}/requests`, {
+      text: '连点两次会导出两份文件',
+      fields: {
+        project_id: A.projectId,
+        title: '给导出按钮加防抖',
+        kind: 'requirement',
+        assignee_user_id: fixer.userId,
+      },
     });
     expect(reqTicket.status).toBe(201);
-    expect(reqTicket.body.kind).toBe('requirement');
+    const reqId = (reqTicket.body.ticket as { id: string }).id;
 
-    const detail = (await call('GET', `${ws()}/tickets/${reqTicket.body.id}`))
-      .body as unknown as TicketDetail;
+    const detail = (await call('GET', `${ws()}/tickets/${reqId}`)).body as unknown as TicketDetail;
     expect(detail.kind).toBe('requirement');
     expect(detail.assignees.map((a) => a.user_id)).toEqual([fixer.userId]);
 
     const onlyReq = await call('GET', `${ws()}/tickets?kind=requirement`);
-    expect((onlyReq.body.items as { id: string }[]).map((x) => x.id)).toContain(reqTicket.body.id);
+    expect((onlyReq.body.items as { id: string }[]).map((x) => x.id)).toContain(reqId);
     const onlyBug = await call('GET', `${ws()}/tickets?kind=bug`);
-    expect((onlyBug.body.items as { id: string }[]).map((x) => x.id)).not.toContain(
-      reqTicket.body.id,
-    );
+    expect((onlyBug.body.items as { id: string }[]).map((x) => x.id)).not.toContain(reqId);
 
     // 修复人手上未结单数 +1
     const after = (await call('GET', `${ws()}/projects/${A.projectId}/fixers`))
@@ -205,22 +205,22 @@ describe('DP11a 手动建单补字段与项目修复人列表（06 §17.1 第 1 
     expect(after.items.find((x) => x.user_id === fixer.userId)?.open_count).toBe(1);
 
     // 2. 不传 kind 和 assignee_user_id → 默认 bug、修复人是建单人
-    const defTicket = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
-      title: '表格表头错位',
-      body: '横向滚动后错位',
+    const defTicket = await call('POST', `${ws()}/requests`, {
+      text: '横向滚动后表头错位',
+      fields: { project_id: A.projectId },
     });
     expect(defTicket.status).toBe(201);
-    expect(defTicket.body.kind).toBe('bug');
-    const defDetail = (await call('GET', `${ws()}/tickets/${defTicket.body.id}`))
-      .body as unknown as TicketDetail;
+    const defDetail = (
+      await call('GET', `${ws()}/tickets/${(defTicket.body.ticket as { id: string }).id}`)
+    ).body as unknown as TicketDetail;
+    expect(defDetail.kind).toBe('bug');
     expect(defDetail.assignees.map((a) => a.user_id)).toEqual([A.userId]);
 
     // 3. 传不能修单的人（ws_admin 无 review 权限 / 被 deny / 看不到该项目）→ 422 ticket.assignee_not_fixer
     for (const badId of [adminNoReview.userId, deniedFixer.userId, outsider.userId]) {
-      const bad = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
-        title: '非法修复人测试',
-        body: '',
-        assignee_user_id: badId,
+      const bad = await call('POST', `${ws()}/requests`, {
+        text: '非法修复人测试',
+        fields: { project_id: A.projectId, assignee_user_id: badId },
       });
       expect(bad.status).toBe(422);
       expect(bad.body.code).toBe('ticket.assignee_not_fixer');

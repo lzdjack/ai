@@ -19,7 +19,7 @@ import type {
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
+import { bugSaid, loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { apolloBaseline, ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
@@ -156,12 +156,7 @@ await withSim(c, async (simBase) => {
       );
     /** A ticket fixed, approved and merged into main, its production release clicked. */
     const toProduction = async (bug: Bug) => {
-      const t = await call('POST', `${ws}/projects/${project}/tickets`, {
-        title: bug.title,
-        body: bug.report.trim(),
-        repro_steps: bug.repro,
-        priority: 'P1',
-      });
+      const t = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
       console.log(`\n▶ ${t.no} ${bug.id} ${bug.title}`);
       const d = await waitFor(
         '进入待我审核',

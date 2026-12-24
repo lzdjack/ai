@@ -16,7 +16,7 @@ import { loadConfig } from '@cloudcraft/config';
 import pg from 'pg';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { ROOT, freshRepo, git, injectAll, loadBugs } from '../fixtures/lib.ts';
+import { ROOT, freshRepo, git, injectAll, bugSaid, loadBugs } from '../fixtures/lib.ts';
 import { drillGateway } from '../runner/drill-model.ts';
 
 type Json = Record<string, unknown>;
@@ -274,12 +274,7 @@ try {
     env_tier: 'test_gate',
     entry_url: env.url,
   }).catch(() => null);
-  const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
-    title: bug.title,
-    body: bug.report.trim(),
-    repro_steps: bug.repro,
-    priority: 'P1',
-  });
+  const ticket = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
   const t1 = Date.now();
   const done = await waitFor(
     '进入待我审核或需要协助',

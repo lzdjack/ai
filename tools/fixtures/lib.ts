@@ -41,6 +41,22 @@ const BugSchema = Type.Object({
   expect_files: Type.Array(Type.String()),
 });
 
+/** 照题目提一句 Bug（`POST /requests` 的内容）：和人写的一样，现象和步骤都在话里 */
+export function saidOf(
+  t: { title: string; body: string; repro_steps: string[]; priority: string },
+  project_id: string,
+) {
+  const steps = t.repro_steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
+  return {
+    text: [t.body.trim(), steps && `复现步骤：\n${steps}`].filter(Boolean).join('\n\n'),
+    fields: { project_id, title: t.title, priority: t.priority },
+  };
+}
+
+/** 题目当成一张 P1 的 Bug 提 */
+export const bugSaid = (bug: Bug, project_id: string, title = bug.title) =>
+  saidOf({ title, body: bug.report, repro_steps: bug.repro, priority: 'P1' }, project_id);
+
 /** 演练引擎交付时写的根因、改法：照题目的注入说明和涉及文件写，标明是演练，不冒充模型的分析 */
 export function drillTexts(bug: Bug) {
   const files = bug.expect_files.join('、');

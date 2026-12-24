@@ -48,8 +48,8 @@ class _Server implements HttpClientAdapter {
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     if (offline) throw DioException.connectionError(requestOptions: o, reason: 'no network');
     final route = '${o.method} ${o.path}';
-    final upload = RegExp(r'^POST /v1/workspaces/(\w+)/projects/p1/attachments$').hasMatch(route);
-    final create = RegExp(r'^POST /v1/workspaces/(\w+)/projects/p1/tickets$').hasMatch(route);
+    final upload = RegExp(r'^POST /v1/workspaces/(\w+)/request-files$').hasMatch(route);
+    final create = RegExp(r'^POST /v1/workspaces/(\w+)/requests$').hasMatch(route);
     (int, Map<String, Object?>)? answer;
     if (upload || create) calls.add('${upload ? 'file' : 'ticket'} ${o.path.split('/')[3]}');
     if (upload) {
@@ -60,7 +60,7 @@ class _Server implements HttpClientAdapter {
       answer = (201, {'id': id, 'name': o.queryParameters['name']});
     } else if (create) {
       final body = o.data as Map<String, Object?>;
-      final ids = (body['attachment_ids'] as List? ?? const []).cast<String>();
+      final ids = (body['file_ids'] as List? ?? const []).cast<String>();
       if (refuse case final no?) {
         refuse = null;
         answer = no;
@@ -72,15 +72,21 @@ class _Server implements HttpClientAdapter {
           201,
           {
             'id': t['id'],
-            'no': 'M-1',
-            'title': t['title'],
-            'status': 'pending',
-            'close_reason': null,
-            'priority': 'P1',
-            'kind': 'bug',
-            'labels': <Object>[],
-            'current_round': 1,
-            'flow_id': null,
+            'origin': 'manual',
+            'status': 'ticketed',
+            'reason': null,
+            'title': (t['fields']! as Map)['title'],
+            'text': t['text'],
+            'masked': false,
+            'files': <Object>[],
+            'source': null,
+            'place': {'project_id': 'p1', 'by': 'person'},
+            'candidate_project_ids': <Object>[],
+            'uncovered': <Object>[],
+            'ticket': {'id': 'w1', 'no': 'M-1', 'title': 'x', 'status': 'fixing'},
+            'created_by': 'u1',
+            'created_at': '2026-12-23T08:00:00Z',
+            'rev': 1,
           },
         );
       }
@@ -146,20 +152,18 @@ Future<void> _until(bool Function() done, [String? what]) async {
 
 NewFile _file(String name, List<int> bytes, {int? size}) => NewFile(
   key: 0,
+  id: newUuid(),
   name: name,
   type: 'image/png',
   size: size ?? bytes.length,
   read: () => Stream.value(bytes),
-  project: 'p1',
-  id: newUuid(),
 );
 
-CreateTicketRequest _request(String title) => CreateTicketRequest(
+Map<String, Object?> _request(String title) => requestBody(
   id: newUuid(),
-  title: title,
-  body: '步骤',
-  priority: CreateTicketRequestPriority.p1,
-  kind: CreateTicketRequestKind.bug,
+  text: '步骤',
+  fields: RequestFields(projectId: 'p1', title: title),
+  withoutEnv: true,
 );
 
 void main() {
@@ -231,13 +235,13 @@ void main() {
     app.read(onlineProvider.notifier).set(false);
     final first = _request('扫不出条码');
     expect(
-      await box(app).putTicket('p1', first, [
+      await box(app).putTicket('扫不出条码', first, [
         _file('a.png', [1, 2]),
         _file('b.png', [3]),
       ]),
       isNull,
     );
-    expect(await box(app).putTicket('p1', _request('合计不对'), const []), isNull);
+    expect(await box(app).putTicket('合计不对', _request('合计不对'), const []), isNull);
     expect(stored(), 2);
     expect(server.calls, isEmpty);
 
@@ -258,9 +262,9 @@ void main() {
       [1, 2],
       [3],
     ]);
-    expect(server.tickets[first.id]!['attachment_ids'], [...server.files.keys]);
-    expect(server.tickets[first.id]!['title'], '扫不出条码');
-    expect(server.tickets.values.last['title'], '合计不对');
+    expect(server.tickets[first['id']]!['file_ids'], [...server.files.keys]);
+    expect((server.tickets[first['id']]!['fields']! as Map)['title'], '扫不出条码');
+    expect((server.tickets.values.last['fields']! as Map)['title'], '合计不对');
     expect(queue(app), isEmpty);
     expect(stored(), 0);
   });
@@ -269,12 +273,12 @@ void main() {
     var app = await start();
     app.read(onlineProvider.notifier).set(false);
     final t = _request('断断续续');
-    await box(app).putTicket('p1', t, [
+    await box(app).putTicket('断断续续', t, [
       _file('a.png', [1]),
       _file('b.png', [2]),
     ]);
     // the server has the first file, the phone does not know
-    server.lost = '/attachments';
+    server.lost = '/request-files';
     await box(app).flush();
     expect(queue(app).single.state, QueuedState.waiting);
     expect(server.tickets, isEmpty);
@@ -285,7 +289,7 @@ void main() {
     await _until(() => queue(app).isNotEmpty);
     server
       ..offline = false
-      ..lost = '/tickets';
+      ..lost = '/requests';
     await box(app).flush();
     expect(queue(app).single.state, QueuedState.waiting);
     expect(server.tickets, hasLength(1));
@@ -296,8 +300,8 @@ void main() {
     // what is known to have arrived does not go again
     expect(server.calls.skip(before), ['ticket ws1']);
     expect(server.files, hasLength(2));
-    expect(server.tickets.keys, [t.id]);
-    expect(server.tickets[t.id]!['attachment_ids'], hasLength(2));
+    expect(server.tickets.keys, [t['id']]);
+    expect(server.tickets[t['id']]!['file_ids'], hasLength(2));
     expect(queue(app), isEmpty);
     expect(stored(), 0);
   });
@@ -305,7 +309,7 @@ void main() {
   test('another workspace or account neither sees nor sends it; signing out removes it and its files', () async {
     final app = await start();
     app.read(onlineProvider.notifier).set(false);
-    await box(app).putTicket('p1', _request('只属于 ws1'), [
+    await box(app).putTicket('只属于 ws1', _request('只属于 ws1'), [
       _file('a.png', [1]),
     ]);
     // it is on its way when the workspace is changed: no ticket of the one goes from the other
@@ -347,25 +351,24 @@ void main() {
     server.offline = true;
     app.read(onlineProvider.notifier).set(false);
     expect(
-      await box(app).putTicket('p1', _request('太大'), [
+      await box(app).putTicket('太大', _request('太大'), [
         _file('a.png', [1], size: outboxFilesLimit + 1),
       ]),
       KeepRefusal.size,
     );
     expect(
-      await box(app).putTicket('p1', _request('少了一截'), [
+      await box(app).putTicket('少了一截', _request('少了一截'), [
         _file('a.png', [1], size: 5),
       ]),
       KeepRefusal.file,
     );
     expect(
-      await box(app).putTicket('p1', _request('手机满了'), [
+      await box(app).putTicket('手机满了', _request('手机满了'), [
         NewFile(
           key: 0,
           name: 'a.png',
           type: 'image/png',
           size: 1,
-          project: 'p1',
           id: newUuid(),
           read: () => Stream.error(const FileSystemException('write failed', 'x', OSError('full', 28))),
         ),
@@ -377,14 +380,14 @@ void main() {
     for (var i = 0; i < outboxLimit; i++) {
       expect(await box(app).put('1', '第 $i 条'), isNull);
     }
-    expect(await box(app).putTicket('p1', _request('多一条'), const []), KeepRefusal.count);
+    expect(await box(app).putTicket('多一条', _request('多一条'), const []), KeepRefusal.count);
     expect(queue(app), hasLength(outboxLimit));
   });
 
   test('turned down it says why and can go again or be deleted; let go by the server, the files go anew', () async {
     final app = await start();
     app.read(onlineProvider.notifier).set(false);
-    await box(app).putTicket('p1', _request('修复人不对'), [
+    await box(app).putTicket('修复人不对', _request('修复人不对'), [
       _file('a.png', [1]),
     ]);
     server.refuse = (409, {'code': 'ticket.assignee', 'message': '这个修复人不能修这个项目'});
@@ -397,11 +400,11 @@ void main() {
     await box(app).retry(queue(app).single.id);
     expect(queue(app), isEmpty);
     expect(server.files.keys.single, isNot(gone));
-    expect(server.tickets.values.single['attachment_ids'], [...server.files.keys]);
+    expect(server.tickets.values.single['file_ids'], [...server.files.keys]);
 
     // the file is no longer on the phone: no ticket without it
     app.read(onlineProvider.notifier).set(false);
-    await box(app).putTicket('p1', _request('图丢了'), [
+    await box(app).putTicket('图丢了', _request('图丢了'), [
       _file('a.png', [1]),
     ]);
     await Directory('${space.path}/queued/ws1/${queue(app).single.id}').delete(recursive: true);
@@ -459,11 +462,7 @@ void main() {
                 text: '扫不出条码',
                 at: DateTime(2026, 12, 23, 9),
                 state: QueuedState.sending,
-                draft: QueuedTicket(
-                  project: 'p1',
-                  request: const {},
-                  files: [file('0', uploaded: true), file('1'), file('2')],
-                ),
+                draft: QueuedTicket(request: const {}, files: [file('0', uploaded: true), file('1'), file('2')]),
               ),
             ], now: DateTime(2026, 12, 23, 10)),
           ),

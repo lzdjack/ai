@@ -13,6 +13,7 @@ export const SOFT_DELETABLE = [
   'env_accounts',
   'connectors',
   'triggers',
+  'ticket_requests',
   'workflow_templates',
   'skills',
   'ui_layouts',

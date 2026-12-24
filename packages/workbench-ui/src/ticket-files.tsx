@@ -1,38 +1,31 @@
-// The screenshots and recordings of a ticket (06 §17.1 第 17 条; design PC-手动新建工单-环境与附件):
-// choosing and uploading them in the new-ticket dialog, and opening one from the conversation or 证据.
+// The screenshots and recordings of a ticket (06 §16.20.1 第 31 条; design PC-新建工单-说一句-各种状态, 1):
+// choosing and uploading them before it is made, and opening one from the conversation or 证据.
 import {
-  ATTACHMENTS_PER_MESSAGE,
+  ATTACHMENTS_PER_REQUEST,
   ATTACHMENT_LIMIT,
   isRecording,
   RECORDING_LIMIT,
   TICKET_FILE_TYPES,
   type TicketAttachment,
 } from '@cloudcraft/core-protocol';
-import {
-  CloseIcon,
-  ImageIcon,
-  PlusIcon,
-  useT,
-  VideoIcon,
-  type Translate,
-} from '@cloudcraft/ui-kit';
+import { CloseIcon, ImageIcon, useT, VideoIcon, type Translate } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sizeLabel } from './evidence-retention.tsx';
 import { useFiles } from './review-parts.tsx';
 
+/** Keeps a file under the id made here: one sent again after a lost answer is kept once. */
 export type UploadFile = (
-  projectId: string,
+  id: string,
   file: File,
   onProgress: (share: number) => void,
 ) => Promise<TicketAttachment>;
 
-interface Picked {
-  key: number;
+export interface PickedFile {
+  id: string;
   file: File;
-  /** the project it was uploaded to: changing the project uploads it again */
-  project?: string;
-  id?: string;
+  /** the picture itself, for a picture */
+  preview?: string;
   /** 0–1 while it uploads */
   share?: number;
   failed?: string;
@@ -46,30 +39,29 @@ const whyNot = (f: File, t: Translate): string | null => {
   return f.size > ATTACHMENT_LIMIT ? t('error.attachment.too_large') : null;
 };
 
-/** The files of a ticket about to be made: uploaded when it is created, a failed one again by itself. */
-export function useTicketFiles(upload: UploadFile) {
+/** The files of a report about to be sent: uploaded as they are picked, a failed one again by itself. */
+export function useRequestFiles(upload: UploadFile) {
   const t = useT();
-  const [files, setFiles] = useState<Picked[]>([]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
-  const next = useRef(0);
-  const patch = (key: number, v: Partial<Picked>) =>
-    setFiles((all) => all.map((x) => (x.key === key ? { ...x, ...v } : x)));
-  const send = async (x: Picked, project: string): Promise<string | null> => {
-    if (x.id && x.project === project) return x.id;
-    patch(x.key, { share: 0, failed: undefined, id: undefined });
+  const patch = (id: string, v: Partial<PickedFile>) =>
+    setFiles((all) => all.map((x) => (x.id === id ? { ...x, ...v } : x)));
+  const send = async (id: string, file: File) => {
+    patch(id, { share: 0, failed: undefined });
     try {
-      const { id } = await upload(project, x.file, (share) => patch(x.key, { share }));
-      patch(x.key, { share: undefined, id, project });
-      return id;
+      await upload(id, file, (share) => patch(id, { share }));
+      patch(id, { share: undefined });
     } catch (e) {
       const { status, message } = e as { status?: number; message?: string };
-      patch(x.key, {
+      patch(id, {
         share: undefined,
-        failed: status ? (message ?? '') : t('wb.new.files_offline'),
+        failed: status ? (message ?? '') : t('request.files.offline'),
       });
-      return null;
     }
   };
+  // the pictures are let go when the dialog closes
+  const previews = useRef<string[]>([]);
+  useEffect(() => () => previews.current.forEach((x) => URL.revokeObjectURL(x)), []);
   return {
     files,
     refused,
@@ -80,135 +72,81 @@ export function useTicketFiles(upload: UploadFile) {
       if (!got.length) return;
       const bad = got.map((f) => whyNot(f, t)).find((x) => x);
       const good = got.filter((f) => !whyNot(f, t));
-      const room = ATTACHMENTS_PER_MESSAGE - files.length;
+      const room = ATTACHMENTS_PER_REQUEST - files.length;
       setRefused(
-        bad ?? (good.length > room ? t('wb.new.files_full', { n: ATTACHMENTS_PER_MESSAGE }) : null),
+        bad ??
+          (good.length > room ? t('request.files.full', { n: ATTACHMENTS_PER_REQUEST }) : null),
       );
-      setFiles([
-        ...files,
-        ...good.slice(0, Math.max(0, room)).map((file) => ({ key: next.current++, file })),
-      ]);
+      const picked = good.slice(0, Math.max(0, room)).map((file): PickedFile => {
+        const preview = isRecording(file.type) ? undefined : URL.createObjectURL(file);
+        if (preview) previews.current.push(preview);
+        return { id: crypto.randomUUID(), file, preview, share: 0 };
+      });
+      setFiles([...files, ...picked]);
+      for (const x of picked) void send(x.id, x.file);
     },
-    remove: (key: number) => {
+    remove: (id: string) => {
       setRefused(null);
-      setFiles((all) => all.filter((x) => x.key !== key));
+      setFiles((all) => all.filter((x) => x.id !== id));
     },
-    retry: (key: number, project: string) => {
-      const x = files.find((f) => f.key === key);
-      if (x) void send(x, project);
-    },
-    /** uploads what is not there yet; null when one did not make it */
-    sendAll: async (project: string): Promise<string[] | null> => {
-      const ids = await Promise.all(files.map((x) => send(x, project)));
-      return ids.every((x) => x !== null) ? ids : null;
+    retry: (id: string) => {
+      const x = files.find((f) => f.id === id);
+      if (x) void send(id, x.file);
     },
   };
 }
 
-export function TicketFilesField(p: {
-  state: ReturnType<typeof useTicketFiles>;
-  projectId: string;
-  /** 这个项目的 Bot 用的模型能看图 */
+/** One picked file in a line: how far it is, or why it did not make it. */
+export function RequestFileRow(p: {
+  file: PickedFile;
+  /** the model that will work on it can see pictures */
   seen: boolean;
   busy: boolean;
+  onRetry: () => void;
+  onRemove: () => void;
 }) {
   const t = useT();
-  const s = p.state;
-  const input = useRef<HTMLInputElement>(null);
+  const x = p.file;
+  const video = isRecording(x.file.type);
   return (
-    <div className="col g8">
-      <div className="row">
-        <span className="f12 w6 t2 grow">
-          {t('wb.new.files')}{' '}
-          <span className="t3" style={{ fontWeight: 400 }}>
-            {s.files.length} / {ATTACHMENTS_PER_MESSAGE}
-          </span>
+    <div className={`wb-file${x.failed !== undefined ? ' is-bad' : ''}`}>
+      <span className="wb-file-ic">
+        {video ? <VideoIcon width={15} height={15} /> : <ImageIcon width={15} height={15} />}
+      </span>
+      <div className="col grow" style={{ minWidth: 0 }}>
+        <span className="f13 w6 ell">{x.file.name}</span>
+        <span className="f12 ell wb-file-sub">
+          {x.share !== undefined
+            ? t('request.files.sending')
+            : x.failed !== undefined
+              ? t('request.files.failed', { why: x.failed })
+              : t(p.seen && !video ? 'request.files.seen' : 'request.files.kept', {
+                  size: sizeLabel(x.file.size),
+                })}
         </span>
-        <input
-          ref={input}
-          type="file"
-          hidden
-          multiple
-          accept={TICKET_FILE_TYPES.join(',')}
-          onChange={(e) => {
-            s.add(e.target.files ?? []);
-            e.target.value = '';
-          }}
-        />
+      </div>
+      {x.share !== undefined ? (
+        <span className="f12 t3">{Math.round(x.share * 100)}%</span>
+      ) : x.failed !== undefined ? (
         <button
           type="button"
-          className="cc-btn cc-btn-xs cc-btn-glass"
-          disabled={p.busy || s.files.length >= ATTACHMENTS_PER_MESSAGE}
-          onClick={() => input.current?.click()}
+          className="f12 w6 wb-link rv-plain"
+          disabled={p.busy}
+          onClick={p.onRetry}
         >
-          <PlusIcon width={12} height={12} />
-          {t('wb.new.files_add')}
+          {t('request.files.retry')}
         </button>
-      </div>
-      {s.files.length ? (
-        <div className="wb-files">
-          {s.files.map((x) => (
-            <div key={x.key} className={`wb-file${x.failed !== undefined ? ' is-bad' : ''}`}>
-              <span className="wb-file-ic">
-                {isRecording(x.file.type) ? (
-                  <VideoIcon width={15} height={15} />
-                ) : (
-                  <ImageIcon width={15} height={15} />
-                )}
-              </span>
-              <div className="col grow" style={{ minWidth: 0 }}>
-                <span className="f12 w6 ell">{x.file.name}</span>
-                {x.share !== undefined ? (
-                  <span className="cc-progress" style={{ marginTop: 4, height: 3 }}>
-                    <i style={{ width: `${Math.round(x.share * 100)}%` }} />
-                  </span>
-                ) : (
-                  <span className="f11 ell wb-file-sub">
-                    {x.failed !== undefined
-                      ? t('wb.new.files_failed', { why: x.failed })
-                      : t(
-                          p.seen && !isRecording(x.file.type)
-                            ? 'wb.new.files_seen'
-                            : 'wb.new.files_kept',
-                          { size: sizeLabel(x.file.size) },
-                        )}
-                  </span>
-                )}
-              </div>
-              {x.share !== undefined ? (
-                <span className="f11 t3">{Math.round(x.share * 100)}%</span>
-              ) : (
-                <>
-                  {x.failed !== undefined ? (
-                    <button
-                      type="button"
-                      className="f12 w6 wb-link rv-plain"
-                      disabled={!p.projectId}
-                      onClick={() => s.retry(x.key, p.projectId)}
-                    >
-                      {t('wb.new.files_retry')}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="cc-close"
-                    style={{ width: 24, height: 24 }}
-                    aria-label={t('wb.new.files_remove', { name: x.file.name })}
-                    disabled={p.busy}
-                    onClick={() => s.remove(x.key)}
-                  >
-                    <CloseIcon width={12} height={12} />
-                  </button>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
       ) : null}
-      {s.refused ? <span className="f12 wb-file-refused">{s.refused}</span> : null}
-      <span className="f12 t3" style={{ lineHeight: 1.6 }}>
-        {t('wb.new.files_hint', { n: ATTACHMENTS_PER_MESSAGE })}
-      </span>
+      <button
+        type="button"
+        className="rv-plain t3"
+        style={{ display: 'flex' }}
+        aria-label={t('request.files.remove', { name: x.file.name })}
+        disabled={p.busy}
+        onClick={p.onRemove}
+      >
+        <CloseIcon width={13} height={13} />
+      </button>
     </div>
   );
 }

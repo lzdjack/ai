@@ -38,7 +38,8 @@ interface Draft {
   key: string;
   id: string | null;
   rev?: number;
-  project_id: string;
+  /** null: the rule names none, the code is looked for */
+  project_id: string | null;
   condition: Record<string, unknown>;
   /** 字段条件 (06 §4.8); condDirty: changed here, so they are sent */
   conditions: FieldCondition[];
@@ -71,7 +72,8 @@ export function useTriggerRules(p: {
   /** absent: not a ticket source being edited, and the hook stays idle */
   connector: ConnectorRow | undefined;
   plugin: PluginInfo | undefined;
-  focusProject?: string;
+  /** the rule to open: a project's, or (null) the one that names none */
+  focusProject?: string | null;
   /** the platform's fields brought with the reports: what a condition can be on */
   picked: TicketField[];
   /** there is none yet: to the section that adds them */
@@ -115,7 +117,7 @@ export function useTriggerRules(p: {
         );
         if (p.focusProject && !ds.some((d) => d.project_id === p.focusProject))
           addDraft(p.focusProject, ds);
-        else if (!ds.length && ps[0]) addDraft(ps[0].id, ds);
+        else if (!ds.length) addDraft(ps[0]?.id ?? null, ds);
       },
       (e: Error) => setError(e.message),
     );
@@ -123,7 +125,7 @@ export function useTriggerRules(p: {
   }, [calls, connectorId, fields]);
 
   const addDraft = (
-    projectId: string,
+    projectId: string | null,
     base?: Draft[],
     from?: Pick<Draft, 'condition' | 'conditions'>,
   ) => {
@@ -156,12 +158,14 @@ export function useTriggerRules(p: {
     setDrafts((ds) => ds!.map((d) => (d.key === cur ? { ...d, ...q, dirty: true } : d)));
   const setCond = (key: string, v: unknown) =>
     patch({ condition: { ...draft!.condition, [key]: v } });
-  const projectName = (id: string) => projects.find((x) => x.id === id)?.name ?? '';
+  const projectName = (id: string | null) =>
+    id === null ? t('ik.cd.any') : (projects.find((x) => x.id === id)?.name ?? '');
   const pid = plugin?.id ?? '';
   const label = (f: TriggerField) => pluginText(t, pid, f.key);
   const hint = (f: TriggerField) => pluginText(t, pid, `${f.key}.hint`, '');
   const used = new Set((drafts ?? []).map((d) => d.project_id));
-  const free = projects.filter((x) => !used.has(x.id));
+  // where the next rule may lead; null: it is not said
+  const free = [...projects.map((x) => x.id), null].filter((x) => !used.has(x));
 
   const removeDraft = () => {
     if (!draft) return;
@@ -437,8 +441,6 @@ export function useTriggerRules(p: {
         error ? null : (
           <div className="f12 t3">{t('set.loading')}</div>
         )
-      ) : !projects.length ? (
-        <div className="f12 t3">{t('ik.cd.no_projects')}</div>
       ) : (
         <>
           <div className="row g8">
@@ -457,7 +459,11 @@ export function useTriggerRules(p: {
               </div>
             ) : null}
             {free.length ? (
-              <button type="button" className="ob-lnk ik-lnk" onClick={() => addDraft(free[0]!.id)}>
+              <button
+                type="button"
+                className="ob-lnk ik-lnk"
+                onClick={() => addDraft(free[0] ?? null)}
+              >
                 {t('ik.cd.add_rule')}
               </button>
             ) : null}
@@ -474,11 +480,11 @@ export function useTriggerRules(p: {
                 <div style={{ width: 150, flex: 'none' }}>
                   <div className="ik-flab">{t('ik.cd.project')}</div>
                   {select(
-                    draft.project_id,
-                    (v) => patch({ project_id: v }),
-                    projects
-                      .filter((x) => x.id === draft.project_id || !used.has(x.id))
-                      .map((x) => ({ value: x.id, label: x.name })),
+                    draft.project_id ?? '',
+                    (v) => patch({ project_id: v || null, env: DEFAULT_ENV_MAPPING.default }),
+                    [...projects.map((x) => x.id), null]
+                      .filter((x) => x === draft.project_id || !used.has(x))
+                      .map((x) => ({ value: x ?? '', label: projectName(x) })),
                     <LayersIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />,
                   )}
                 </div>
@@ -663,7 +669,7 @@ export function useTriggerRules(p: {
   const untaken = shown?.unmatched ?? [];
   const ruleForUntaken = () => {
     const key = untaken[0]!.key;
-    addDraft(free[0]!.id, undefined, {
+    addDraft(free[0] ?? null, undefined, {
       condition: draft!.condition,
       conditions: [
         {

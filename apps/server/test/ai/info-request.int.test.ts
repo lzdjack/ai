@@ -54,6 +54,7 @@ import { runCollections } from '../../src/service/intake-service.ts';
 import { DEFAULT_TRIAGE_SETTINGS, runTriage } from '../../src/service/triage-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from '../fixtures.ts';
+import { newTicket } from '../new-ticket.ts';
 
 // ---------- 演练假模型 ----------
 
@@ -1230,14 +1231,12 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
 
     // dev 手动建单（created_by = devUserId）
     scriptTriage({ missing: ['repro_steps', 'account'] });
-    const created = await api<{ id: string }>(
-      devUserId,
-      'POST',
-      `/v1/workspaces/${A.workspaceId}/projects/${A.projectId}/tickets`,
+    const created = await newTicket(
+      db,
+      { ...A, userId: devUserId },
       { title: '筛选栏失效', body: '刚才点了一次没用' },
     );
-    expect(created.status).toBe(201);
-    const ticketId = created.body.id;
+    const ticketId = created.id;
 
     const view1 = await waitFor('view1', async () => {
       const r = await api<TicketTriageView>(
@@ -1395,24 +1394,23 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
 
     // 第二张手动单测试提单人点「不知道，先跳过」
     scriptTriage({ missing: ['expected'] });
-    const created2 = await api<{ id: string }>(
-      devUserId,
-      'POST',
-      `/v1/workspaces/${A.workspaceId}/projects/${A.projectId}/tickets`,
+    const created2 = await newTicket(
+      db,
+      { ...A, userId: devUserId },
       { title: '另一张单', body: '有点卡' },
     );
     const vSkip1 = await waitFor('vSkip1', async () => {
       const r = await api<TicketTriageView>(
         devUserId,
         'GET',
-        `/v1/workspaces/${A.workspaceId}/tickets/${created2.body.id}/triage`,
+        `/v1/workspaces/${A.workspaceId}/tickets/${created2.id}/triage`,
       );
       return r.body.latest?.status === 'done' ? r.body : null;
     });
     const skipRes = await api<TicketTriageView>(
       devUserId,
       'POST',
-      `/v1/workspaces/${A.workspaceId}/tickets/${created2.body.id}/info-requests/${vSkip1.info_requests[0]!.id}/skip`,
+      `/v1/workspaces/${A.workspaceId}/tickets/${created2.id}/info-requests/${vSkip1.info_requests[0]!.id}/skip`,
     );
     expect(skipRes.status).toBe(200);
     expect(skipRes.body.info_requests[0]!.status).toBe('cancelled');

@@ -16,7 +16,7 @@ import type { DeliveryCard } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { loadBugs, withSim } from '../fixtures/lib.ts';
+import { bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
@@ -80,13 +80,8 @@ await withSim(c, async (simBase) => {
 
     // 3. the ticket, created the way the "new ticket" dialog does
     const t0 = Date.now();
-    const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: bug.title,
-      body: bug.report.trim(),
-      repro_steps: bug.repro,
-      priority: 'P1',
-    });
-    console.log(`\n▶ 建单 ${ticket.no}（${ticket.status}，第 ${ticket.current_round} 轮）`);
+    const ticket = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
+    console.log(`\n▶ 建单 ${ticket.no}（${ticket.status}）`);
     const detail = await waitFor(
       '进入待我审核或需要协助',
       async () => {
