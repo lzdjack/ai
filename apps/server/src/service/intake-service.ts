@@ -73,7 +73,7 @@ import {
   workspaceMembers,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
-import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { claimWork, completeWork, enqueueWork, renewLease } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -699,8 +699,12 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
         : [],
     };
   });
-  if (!plan) return;
+  let next: Plan | null = plan;
+  while (next) next = await pull(db, lease, next);
+}
 
+/** One pull and what it brought; the plan to pull again with, when a rule was saved meanwhile. */
+async function pull(db: Db, lease: Lease, plan: Plan): Promise<Plan | null> {
   // 2. the pull, retried with backoff inside this run (06 §4.1 T-07); no transaction open
   let items: IntakeItem[] = [];
   let missing: string[] = [];
@@ -750,7 +754,7 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
     }
 
   // 3. what happened to each report, the run closed, the next one queued
-  await withLeaseTx(db, lease, async (tx, ctx) => {
+  const again = await withLeaseTx(db, lease, async (tx, ctx): Promise<Plan | null> => {
     const results: CollectRunItem[] = [];
     if (!error) {
       const [c] = await tx
@@ -758,19 +762,24 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
         .from(connectors)
         .where(eq(connectors.id, plan.connectorId))
         .for('no key update');
+      const current = await rulesOf(tx, plan.connectorId);
+      // a rule saved while the platform was answering: it was not asked which reports are that rule's, so
+      // whose they are cannot be told yet. Asked again at once, within this run
+      const asked = new Map(plan.triggers.map((t) => [t.id, t]));
+      if (current.some((t) => !isDeepStrictEqual(t.condition, asked.get(t.id)?.condition)))
+        return {
+          ...plan,
+          triggers: current,
+          fields: askedFields(plan.plugin, c!.ticketFields),
+          retries: Math.max(...current.map((t) => t.retryCount)),
+        };
       const picked = plan.fields
         ? await markMissing(tx, ctx, c!, plan.fields, missing)
         : c!.ticketFields;
-      // the rules asked with, their field conditions as they are now: one saved or taken away while
-      // the platform was answering already counts
-      const now = new Map((await rulesOf(tx, plan.connectorId)).map((t) => [t.id, t]));
-      const rules = plan.triggers.flatMap((t) => {
-        const cur = now.get(t.id);
-        return cur ? [{ ...cur, condition: t.condition }] : [];
-      });
       const at = {
         connectorId: plan.connectorId,
-        rules,
+        // as they are now: field conditions changed or a rule taken away meanwhile already count
+        rules: current,
         picked,
         skip: c!.fieldUnmatched === 'skip',
       };
@@ -812,7 +821,9 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       rev: 0,
       row: { connector_id: plan.connectorId, ok: !error, created: results.length },
     });
+    return null;
   });
+  return again && (await renewLease(db, lease, LEASE_SECONDS)) ? again : null;
 }
 
 async function tellAuthFailed(tx: Tx, ctx: ActorCtx, plan: Plan) {
