@@ -193,4 +193,18 @@ void main() {
     expect(shown(), ['新']);
     expect(store.texts('a'), ['新']);
   });
+
+  test('deleted or sent again before the kept ones are read: the others stay', () async {
+    store.keep('a', ['旧一', '旧二']);
+    final reading = store.held['a'] = Completer();
+    // sent again it is asked at once
+    server.answer.complete();
+    open(online: false);
+    final both = [box().remove('旧一'), box().retry('旧二')];
+    await pumpEventQueue();
+    expect(store.texts('a'), ['旧一', '旧二']);
+    reading.complete();
+    await Future.wait(both);
+    expect(store.texts('a'), ['旧二']);
+  });
 }

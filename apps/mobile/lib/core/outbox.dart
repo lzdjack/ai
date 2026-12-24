@@ -368,18 +368,25 @@ class OutboxNotifier extends Notifier<List<Queued>> {
 
   /// 撤回 or 删除: it is not sent, and its files go.
   Future<void> remove(String id) async {
-    final ws = _owner?.ws;
-    if (ws == null) return;
+    final owner = _owner;
+    if (owner == null) return;
+    // before the kept ones are read the list is empty: written now, it would empty them
+    await _loaded;
+    if (!_is(owner)) return;
     final files = state.any((x) => x.id == id && x.draft != null);
     await _set([
       for (final x in state)
         if (x.id != id) x,
     ]);
-    if (files) await LocalStore.drop(await _folder(ws, id));
+    if (files) await LocalStore.drop(await _folder(owner.ws, id));
   }
 
   /// 重发: back in line, and out now if there is network.
   Future<void> retry(String id) async {
+    final owner = _owner;
+    if (owner == null) return;
+    await _loaded;
+    if (!_is(owner)) return;
     await _set([for (final x in state) x.id == id ? x._as(QueuedState.waiting) : x]);
     await flush();
   }
