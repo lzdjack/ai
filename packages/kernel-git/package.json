@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./files": "./src/files.ts",
     "./local": "./src/local.ts",
-    "./push": "./src/push.ts"
+    "./push": "./src/push.ts",
+    "./search": "./src/search.ts"
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",

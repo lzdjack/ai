@@ -157,14 +157,11 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   async function run(): Promise<void> {
     await loadSessions();
     const isTriage = [...sessions.values()].some((x) => x.kind === 'triage');
-    const { background, layoutSkill } = backgroundHook(
-      s,
-      inTx,
-      sessionOf,
-      d.tools.some((t) => t.name === 'draft_layout')
-        ? { db: d.db, ws: lease.workspaceId }
-        : undefined,
-    );
+    const { background, layoutSkill } = backgroundHook(s, inTx, sessionOf, {
+      db: d.db,
+      ws: lease.workspaceId,
+      layout: d.tools.some((t) => t.name === 'draft_layout'),
+    });
     const toolDeps = {
       layoutSkill,
       db: d.db,

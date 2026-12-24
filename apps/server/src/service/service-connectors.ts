@@ -167,6 +167,16 @@ function codeSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boole
             (await call('code.read_link@1', { config, credential }, { url })).file,
         }
       : {}),
+    ...(has('code.search@1')
+      ? {
+          searchCode: async (
+            config: Obj,
+            credential: Obj,
+            repo: string,
+            q: { ref: string; query: string; limit: number },
+          ) => (await call('code.search@1', { config, credential }, { repo, ...q })).items,
+        }
+      : {}),
     listBranches: async (config, credential, repo, q) =>
       (
         await call(

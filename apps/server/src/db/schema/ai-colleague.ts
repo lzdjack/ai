@@ -51,7 +51,7 @@ import {
   AI_INBOX_CHANNELS,
   AI_INBOX_KINDS,
   AI_INBOX_STATUSES,
-  AI_MEMORY_SCOPES,
+  AI_MEMORY_SHARES,
   AI_MEMORY_STATUSES,
   AI_OUTLET_CLAIM_STATUSES,
   AI_SCHEDULE_KINDS,
@@ -71,7 +71,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { runners } from './runner.ts';
 import { skills } from './skills.ts';
-import { enumCheck, registerTenantTable, users, workspaceTable } from './tenant.ts';
+import { enumCheck, projects, registerTenantTable, users, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 const big = () => bigint({ mode: 'number' });
@@ -926,14 +926,17 @@ export const constraints = workspaceTable(
   { audit: false, ownerColumn: 'owner_user_id' },
 );
 
-/** 记忆：个人的只有本人读得到，空间的（owner 为空）空间里都读得到 */
+/** 只有本人的记忆，别人读不到；全队共用的在 shared_lessons */
 export const memoryItems = workspaceTable(
   'memory_items',
   {
-    scope: text().notNull(),
-    ownerUserId: uuid().references(() => users.id),
-    /** 谁写的（团队知识是谁提的）；AI 记下的为空，本人改过就是本人 */
-    authorUserId: uuid().references(() => users.id),
+    ownerUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    /** 说的是哪个项目的事 */
+    projectId: uuid(),
+    /** suggested：说的是项目或团队的事，等本人点头给全队用 */
+    share: text().notNull().default('private'),
     text: text().notNull(),
     sourceSessionId: uuid(),
     sourceEntryId: big(),
@@ -942,13 +945,13 @@ export const memoryItems = workspaceTable(
     version: integer().notNull().default(1),
   },
   (t) => [
-    enumCheck('memory_items_scope_check', 'scope', AI_MEMORY_SCOPES),
+    enumCheck('memory_items_share_check', 'share', AI_MEMORY_SHARES),
     enumCheck('memory_items_source_trust_check', 'source_trust', AI_TRUST),
     enumCheck('memory_items_status_check', 'status', AI_MEMORY_STATUSES),
     sameWs('memory_items_source_fk', t.workspaceId, t.sourceSessionId, aiSessions),
-    check('memory_items_owner_check', sql`(scope = 'user') = (owner_user_id is not null)`),
+    sameWs('memory_items_project_fk', t.workspaceId, t.projectId, projects),
   ],
-  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+  { audit: false, ownerColumn: 'owner_user_id', mixedProject: true },
 );
 
 /** 承诺：盯着某件事、到点提醒；属于一个会话 */

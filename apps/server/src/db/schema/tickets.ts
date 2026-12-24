@@ -25,6 +25,7 @@ import {
   ROUND_QUEUE_REASONS,
   ROUND_STATUSES,
   type ReproEnv,
+  type RoundLesson,
   type SecondReview,
   type SourceFieldValue,
   TICKET_KINDS,
@@ -235,6 +236,8 @@ export const rounds = projectTable(
     workflowTemplateVersionId: uuid(),
     /** the Skill versions each AI step of this round loads, frozen at its start (06 §5.9) */
     skillsSnapshot: jsonb().notNull().default({}),
+    /** what the AI had learnt that this round took along, and what it looked up later (06 §16.20 13, 16a) */
+    lessonsSnapshot: jsonb().$type<RoundLesson[]>().notNull().default([]),
     /** where it reproduces the problem, as it was when the round started */
     reproEnv: jsonb().$type<ReproEnv>(),
     queueReason: text(),

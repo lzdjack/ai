@@ -117,7 +117,6 @@ const PAIRED: Record<string, string[]> = {
   // the first allowed kind or scope is a personal one, which names its person or its session
   ai_agent_profiles: ['user_id'],
   constraints: ['session_id'],
-  memory_items: ['owner_user_id'],
 };
 
 /** Makes sure every tenant table has at least one row in `space`, inserting a synthetic one if needed. */

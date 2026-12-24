@@ -1,0 +1,441 @@
+// 全队共用的记住的（docs/06 §16.20.1 第 9～13、16a 条）：谁都能提，能管这个项目（或全团队）的人点头；
+// 开轮时挑一份冻结进这一轮，修单中途可以再查。个人的记忆在 ai-memory-service，永远不进修单。
+import {
+  estimateTokens,
+  grants,
+  LESSON_ACTIVE_MAX,
+  LESSON_PENDING_PER_USER_MAX,
+  LESSON_TEXT_MAX,
+  maskSecrets,
+  type ApproveLessonRequest,
+  type CreatedLesson,
+  type CreateLessonRequest,
+  type LessonRow,
+  type LessonSource,
+  type LessonUse,
+  type LessonVia,
+  type RejectLessonRequest,
+  type RoundLesson,
+  type UpdateLessonRequest,
+} from '@cloudcraft/core-protocol';
+import { plain } from '@cloudcraft/ui-spec';
+import { and, eq, isNull } from 'drizzle-orm';
+import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { projects, sharedLessons, tickets, users } from '../db/schema/index.ts';
+import { insertRow, redact, softDelete, updateRow } from '../db/write.ts';
+import {
+  appendRoundLessons,
+  countActive,
+  countPendingBy,
+  fixLessonsOf,
+  lastEditor,
+  lessonById,
+  lessonTexts,
+  lockLessons,
+  similarLessons,
+  type Lesson,
+} from '../repo/lessons-repo.ts';
+import { mostSimilar, pickRelevant } from '../repo/relevance.ts';
+import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
+import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
+import { notify } from './notify-service.ts';
+import { canSeeProject } from './ticket-owner.ts';
+
+const PROJECT = 'core:projects:manage';
+const TEAM = 'core:workspace:manage';
+const permissionOf = (projectId: string | null) => (projectId ? PROJECT : TEAM);
+
+/** 记住的一句话：去掉标签和控制符，1～300 字；像有密码或密钥的不收（第 48 条） */
+export function lessonText(raw: string, max = LESSON_TEXT_MAX): string {
+  const text = plain(raw);
+  const reason = !text
+    ? 'empty'
+    : [...text].length > max
+      ? 'too_long'
+      : maskSecrets(raw).lines.length || maskSecrets(text).lines.length || redact(text) !== text
+        ? 'secret'
+        : null;
+  if (reason) throw new ApiFailure(422, 'lesson.text_invalid', { reason, max });
+  return text;
+}
+
+/** 能不能点头：说的是哪个项目就要能管那个项目，全团队的要能管这个空间 */
+export async function canDecide(tx: Tx, userId: string, projectId: string | null) {
+  if (projectId && !(await canSeeProject(tx, userId, projectId))) return false;
+  return grants(await permissionsOf(tx, userId, projectId ?? undefined), permissionOf(projectId));
+}
+
+/** 能点头的人 */
+export async function decidersOf(tx: Tx, projectId: string | null) {
+  const exact = (u: string) => canDecide(tx, u, projectId);
+  return projectMembersWith(tx, permissionOf(projectId), projectId, exact);
+}
+
+const HOUR_MS = 3_600_000;
+
+async function askDeciders(tx: Tx, ctx: ActorCtx, l: Lesson): Promise<string[]> {
+  const [by] = await tx
+    .select({ name: users.displayName })
+    .from(users)
+    .where(eq(users.id, l.proposedBy));
+  const hour = Math.floor(Date.now() / HOUR_MS);
+  const deciders = await decidersOf(tx, l.projectId);
+  for (const u of deciders) {
+    if (u.userId === l.proposedBy) continue;
+    await notify(tx, ctx, u.userId, {
+      eventType: 'lesson_pending',
+      // 同一项目一小时只响一次
+      dedupeKey: `lesson_pending:${l.projectId ?? 'team'}:${hour}`,
+      refType: 'shared_lesson',
+      refId: l.id,
+      title: tr('notify.lesson_pending.title', { name: by?.name ?? '' }),
+      body: l.text,
+    });
+  }
+  return deciders.map((d) => d.name);
+}
+
+async function rowOf(tx: Tx, l: Lesson): Promise<LessonRow> {
+  const old = l.replacesId ? (await lessonTexts(tx, [l.replacesId])).get(l.replacesId) : undefined;
+  return {
+    id: l.id,
+    text: l.text,
+    status: l.status as LessonRow['status'],
+    used_for: l.usedFor as LessonUse,
+    project_id: l.projectId,
+    replaces: old === undefined ? null : { id: l.replacesId!, text: old },
+    rev: l.rev,
+  };
+}
+
+/** 看得到、还在列表里的那条；看不到的项目的当作没有 */
+async function mustSee(tx: Tx, userId: string, id: string): Promise<Lesson> {
+  const l = await lessonById(tx, id);
+  if (
+    !l ||
+    l.status === 'rejected' ||
+    l.status === 'disabled' ||
+    (l.projectId && !(await canSeeProject(tx, userId, l.projectId)))
+  )
+    throw new ApiFailure(404, 'lesson.not_found');
+  return l;
+}
+
+const forbidden = (projectId: string | null) =>
+  new ApiFailure(403, 'auth.forbidden', { permission: permissionOf(projectId) });
+
+async function mustDecide(tx: Tx, userId: string, l: Lesson) {
+  if (!(await canDecide(tx, userId, l.projectId))) throw forbidden(l.projectId);
+}
+
+/** 生效的还放得下一条吗；`replacing` 会被换掉，不占位置 */
+async function assertRoom(
+  tx: Tx,
+  l: { use: LessonUse; projectId: string | null },
+  replacing: string | null,
+) {
+  const max =
+    l.use === 'triage'
+      ? LESSON_ACTIVE_MAX.triage
+      : l.projectId
+        ? LESSON_ACTIVE_MAX.project
+        : LESSON_ACTIVE_MAX.team;
+  // 分单用的全空间一起数，看不到的项目也算
+  const n = await withAllProjects(tx, () => countActive(tx, l.use, l.projectId, replacing));
+  if (n < max) return;
+  const [p] = l.projectId
+    ? await tx.select({ name: projects.name }).from(projects).where(eq(projects.id, l.projectId))
+    : [];
+  throw new ApiFailure(409, 'lesson.active_limit', {
+    max,
+    place:
+      l.use === 'triage' ? tr('remembered.full.triage') : (p?.name ?? tr('remembered.full.team')),
+  });
+}
+
+/** 换掉哪一条：要在同一范围、同一用途里，还生效着 */
+async function replaceable(
+  tx: Tx,
+  id: string | null,
+  l: { use: LessonUse; projectId: string | null },
+): Promise<Lesson | null> {
+  if (!id) return null;
+  const old = await lessonById(tx, id);
+  return old && old.status === 'active' && old.usedFor === l.use && old.projectId === l.projectId
+    ? old
+    : null;
+}
+
+/** 说的是代码在哪：那段话要逐字出自看得到的那张单，句子由系统拼（第 9 条） */
+async function placeText(tx: Tx, req: CreateLessonRequest): Promise<string> {
+  const [t] = req.source_ticket_id
+    ? await tx
+        .select({ title: tickets.title, body: tickets.body })
+        .from(tickets)
+        .where(and(eq(tickets.id, req.source_ticket_id), isNull(tickets.deletedAt)))
+    : [];
+  const [p] = req.project_id
+    ? await tx
+        .select({ name: projects.name })
+        .from(projects)
+        .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)))
+    : [];
+  if (!t || !p || !`${t.title}\n${t.body}`.includes(req.match!))
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+  return lessonText(tr('remembered.place_text', { match: req.match!, place: p.name }));
+}
+
+/**
+ * 提一条：自己能点头的直接生效，别的等能点头的人。同一范围里很像的一起列出来，没说换哪条就换掉最像的，
+ * 生效时旧的停用（第 11、12 条）。
+ */
+export function createLesson(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: CreateLessonRequest,
+): Promise<CreatedLesson> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const projectId = req.project_id ?? null;
+    const use = req.used_for ?? 'fix';
+    // 分单用的只有说代码在哪时才写项目（第 9 条）
+    if (
+      use === 'triage'
+        ? (req.match === undefined) !== (projectId === null)
+        : req.match !== undefined
+    )
+      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+    if (projectId && !(await canSeeProject(tx, userId, projectId)))
+      throw new ApiFailure(404, 'project.not_found');
+    const text = req.match === undefined ? lessonText(req.text ?? '') : await placeText(tx, req);
+    if (req.source_ticket_id) {
+      const [t] = await tx
+        .select({ id: tickets.id })
+        .from(tickets)
+        .where(and(eq(tickets.id, req.source_ticket_id), isNull(tickets.deletedAt)));
+      if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    }
+    return propose(tx, ctx, userId, {
+      text,
+      use,
+      projectId,
+      source: req.match === undefined ? 'manual' : 'place',
+      match: req.match ?? null,
+      sourceTicketId: req.source_ticket_id ?? null,
+      replacesId: req.replaces_id,
+    });
+  });
+}
+
+async function propose(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  o: {
+    text: string;
+    use: LessonUse;
+    projectId: string | null;
+    source: LessonSource;
+    match: string | null;
+    sourceTicketId: string | null;
+    replacesId: string | null | undefined;
+  },
+): Promise<CreatedLesson> {
+  const now = await canDecide(tx, userId, o.projectId);
+  await lockLessons(tx, ctx.workspaceId);
+  if (!now && (await countPendingBy(tx, userId)) >= LESSON_PENDING_PER_USER_MAX)
+    throw new ApiFailure(409, 'lesson.pending_limit', { max: LESSON_PENDING_PER_USER_MAX });
+  const similar = await similarLessons(tx, o);
+  const old = await replaceable(
+    tx,
+    o.replacesId === undefined ? (similar[0]?.id ?? null) : o.replacesId,
+    o,
+  );
+  if (now) await assertRoom(tx, o, old?.id ?? null);
+  const row = await insertRow(tx, ctx, sharedLessons, {
+    text: o.text,
+    usedFor: o.use,
+    projectId: o.projectId,
+    status: now ? 'active' : 'pending',
+    proposedBy: userId,
+    ...(now ? { decidedBy: userId, decidedAt: new Date() } : {}),
+    source: o.source,
+    match: o.match,
+    sourceTicketId: o.sourceTicketId,
+    sourceTrust: 'trusted',
+    replacesId: old?.id ?? null,
+  });
+  if (now && old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+  const deciders = now ? [] : await askDeciders(tx, ctx, row);
+  return { ...(await rowOf(tx, row)), similar, deciders };
+}
+
+/** 两个人同时改：说出是谁刚改的，页面先给看那个人写的 */
+async function mustBeCurrent(tx: Tx, l: Lesson, rev: number) {
+  if (l.rev !== rev)
+    throw new ApiFailure(409, 'common.rev_conflict', {
+      rev: l.rev,
+      by: await lastEditor(tx, l.id),
+    });
+}
+
+/** 改字：能点头的人都行，改完马上用新的；提的人在点头之前能改自己的。说代码在哪的句子是系统拼的，不能改 */
+export function updateLesson(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: UpdateLessonRequest,
+): Promise<LessonRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const l = await mustSee(tx, userId, id);
+    if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
+    if (l.match) throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+    await mustBeCurrent(tx, l, req.rev);
+    const text = lessonText(req.text);
+    return rowOf(
+      tx,
+      await updateRow(tx, ctx, sharedLessons, id, { text }, { expectedRev: req.rev }),
+    );
+  });
+}
+
+/** 删：下一张单起不再带上，正在修的不受影响；提的人在点头之前能撤回自己的 */
+export async function deleteLesson(db: Db, userId: string, ws: string, id: string, rev: number) {
+  await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const l = await mustSee(tx, userId, id);
+    if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
+    await softDelete(tx, ctx, sharedLessons, id, { expectedRev: rev });
+  });
+}
+
+/** 等点头的那条：先看权限，再看是不是已经有人处理过、有没有被改过 */
+async function mustPending(tx: Tx, ctx: ActorCtx, userId: string, id: string, rev: number) {
+  await lockLessons(tx, ctx.workspaceId);
+  const l = await lessonById(tx, id);
+  if (!l || (l.projectId && !(await canSeeProject(tx, userId, l.projectId))))
+    throw new ApiFailure(404, 'lesson.not_found');
+  await mustDecide(tx, userId, l);
+  if (l.status !== 'pending') throw new ApiFailure(409, 'lesson.not_pending');
+  await mustBeCurrent(tx, l, rev);
+  return l;
+}
+
+export function approveLesson(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: ApproveLessonRequest,
+): Promise<LessonRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const l = await mustPending(tx, ctx, userId, id, req.rev);
+    if (l.match && req.text !== undefined)
+      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+    const at = { use: l.usedFor as LessonUse, projectId: l.projectId };
+    const old = await replaceable(
+      tx,
+      req.replaces_id === undefined ? l.replacesId : req.replaces_id,
+      at,
+    );
+    await assertRoom(tx, at, old?.id ?? null);
+    const row = await updateRow(tx, ctx, sharedLessons, id, {
+      ...(req.text === undefined ? {} : { text: lessonText(req.text) }),
+      status: 'active',
+      decidedBy: userId,
+      decidedAt: new Date(),
+      replacesId: old?.id ?? null,
+    });
+    if (old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+    return rowOf(tx, row);
+  });
+}
+
+export function rejectLesson(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: RejectLessonRequest,
+): Promise<LessonRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await mustPending(tx, ctx, userId, id, req.rev);
+    return rowOf(
+      tx,
+      await updateRow(tx, ctx, sharedLessons, id, {
+        status: 'rejected',
+        decidedBy: userId,
+        decidedAt: new Date(),
+        rejectReason: req.reason ? plain(req.reason) || null : null,
+      }),
+    );
+  });
+}
+
+/** 恢复一条删掉的：在用的位置已经满了就回到等点头 */
+export async function restoredLesson(tx: Tx, l: Lesson) {
+  if (l.status !== 'active') return {};
+  try {
+    await assertRoom(tx, { use: l.usedFor as LessonUse, projectId: l.projectId }, null);
+    return {};
+  } catch (e) {
+    if (e instanceof ApiFailure && e.code === 'lesson.active_limit')
+      return { status: 'pending', decidedBy: null, decidedAt: null };
+    throw e;
+  }
+}
+
+// ---------- 修单带上它（第 13、16a 条） ----------
+
+const entry = (l: Lesson, via: LessonVia): RoundLesson => ({
+  id: l.id,
+  text: l.text,
+  scope: l.projectId ? 'project' : 'team',
+  via,
+});
+
+let budget = 800;
+
+/** 启动时按 CC_AI_ROUND_LESSON_TOKENS 定一次；0 = 开轮时不带 */
+export function configureRoundLessons(tokens: number) {
+  budget = tokens;
+}
+
+/** 开轮时带上的：只看这个项目和这张单，不看修复人是谁；放不下的按 token 预算砍 */
+export async function roundLessons(
+  tx: Tx,
+  projectId: string,
+  ticket: { title: string; body: string },
+): Promise<RoundLesson[]> {
+  if (budget <= 0) return [];
+  const all = await fixLessonsOf(tx, projectId);
+  if (!all.length) return [];
+  const cost = new Map(all.map((l) => [l.id, estimateTokens(l.text)]));
+  const total = [...cost.values()].reduce((a, b) => a + b, 0);
+  const limit = total <= budget ? all.length : Math.floor((budget * all.length) / total);
+  const said = `${ticket.title}\n${ticket.body.slice(0, 500)}`;
+  const picked = await pickRelevant(tx, all, said, Math.max(limit, 1));
+  let left = budget;
+  return [...picked.recent, ...picked.matched].flatMap((l) => {
+    const n = cost.get(l.id)!;
+    if (n > left) return [];
+    left -= n;
+    return [entry(l, 'start')];
+  });
+}
+
+/** 修单中途再查：最像的几条，已经带上的不重复；查到的追加进这一轮的快照（调用方先锁住那一轮） */
+export async function moreLessons(
+  tx: Tx,
+  round: { id: string; projectId: string; lessonsSnapshot: RoundLesson[] },
+  query: string,
+  limit: number,
+  via: Exclude<LessonVia, 'start'>,
+): Promise<RoundLesson[]> {
+  const had = new Set(round.lessonsSnapshot.map((l) => l.id));
+  const rest = (await fixLessonsOf(tx, round.projectId)).filter((l) => !had.has(l.id));
+  const found = (await mostSimilar(tx, rest, query, limit)).map((l) => entry(l, via));
+  await appendRoundLessons(tx, round.id, found);
+  return found;
+}

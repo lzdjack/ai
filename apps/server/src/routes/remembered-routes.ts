@@ -1,0 +1,84 @@
+// 「AI 记住的」（docs/06 §16.20.1 第 47 条）：一个列表，和全队共用的提、改、点头。只有本人的在 ai-routes。
+import {
+  ApproveLessonRequest,
+  CreatedLesson,
+  CreateLessonRequest,
+  DeleteLessonQuery,
+  LessonRow,
+  RejectLessonRequest,
+  RememberedList,
+  RememberedQuery,
+  UpdateLessonRequest,
+} from '@cloudcraft/core-protocol';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Type, type Static } from 'typebox';
+import type { Db } from '../db/client.ts';
+import type { AccountSettings } from '../service/account-service.ts';
+import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { ApiFailure } from '../service/errors.ts';
+import { localeOf } from '../service/i18n.ts';
+import * as lessons from '../service/lesson-service.ts';
+import { listRemembered } from '../service/remembered-service.ts';
+
+const uuid = Type.String({ format: 'uuid' });
+const Ws = Type.Object({ ws: uuid });
+const One = Type.Object({ ws: uuid, id: uuid });
+
+export function rememberedRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
+  const user = (req: FastifyRequest): string => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const id = m ? verifyAccessToken(a, m[1]!) : null;
+    if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
+    return id;
+  };
+  const p = (req: FastifyRequest) => req.params as Static<typeof One>;
+  const B = '/v1/workspaces/:ws';
+
+  app.get(
+    `${B}/remembered`,
+    { schema: { params: Ws, querystring: RememberedQuery, response: { 200: RememberedList } } },
+    async (req) =>
+      listRemembered(
+        db,
+        user(req),
+        p(req).ws,
+        req.query as RememberedQuery,
+        localeOf(req.headers['accept-language']),
+      ),
+  );
+  app.post(
+    `${B}/lessons`,
+    { schema: { params: Ws, body: CreateLessonRequest, response: { 201: CreatedLesson } } },
+    async (req, reply) => {
+      reply.code(201);
+      return lessons.createLesson(db, user(req), p(req).ws, req.body as CreateLessonRequest);
+    },
+  );
+  app.patch(
+    `${B}/lessons/:id`,
+    { schema: { params: One, body: UpdateLessonRequest, response: { 200: LessonRow } } },
+    async (req) =>
+      lessons.updateLesson(db, user(req), p(req).ws, p(req).id, req.body as UpdateLessonRequest),
+  );
+  app.delete(
+    `${B}/lessons/:id`,
+    { schema: { params: One, querystring: DeleteLessonQuery, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      const { rev } = req.query as DeleteLessonQuery;
+      await lessons.deleteLesson(db, user(req), p(req).ws, p(req).id, rev);
+      return reply.code(204).send();
+    },
+  );
+  app.post(
+    `${B}/lessons/:id/approve`,
+    { schema: { params: One, body: ApproveLessonRequest, response: { 200: LessonRow } } },
+    async (req) =>
+      lessons.approveLesson(db, user(req), p(req).ws, p(req).id, req.body as ApproveLessonRequest),
+  );
+  app.post(
+    `${B}/lessons/:id/reject`,
+    { schema: { params: One, body: RejectLessonRequest, response: { 200: LessonRow } } },
+    async (req) =>
+      lessons.rejectLesson(db, user(req), p(req).ws, p(req).id, req.body as RejectLessonRequest),
+  );
+}

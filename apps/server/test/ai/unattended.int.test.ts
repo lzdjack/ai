@@ -529,8 +529,8 @@ const taskOf = (ticketId: string) =>
   });
 const told = async (ticketId: string, type: string) =>
   (
-    await su.query<{ user_id: string; title: string }>(
-      `select user_id, title from notifications where ref_id = $1 and event_type = $2 order by created_at`,
+    await su.query<{ user_id: string; title: string; read: boolean }>(
+      `select user_id, title, read_at is not null as read from notifications where ref_id = $1 and event_type = $2 order by created_at`,
       [ticketId, type],
     )
   ).rows;
@@ -735,7 +735,7 @@ describe('真的停下来', () => {
     expect(d.status).toBe('fixing');
     expect(d.rounds[0]).toMatchObject({ stops: 1 });
     const bells = await told(id, 'round_needs_help');
-    expect(bells).toMatchObject([{ user_id: D.userId }]);
+    expect(bells).toMatchObject([{ user_id: D.userId, read: false }]);
     expect(bells[0]!.title).toContain('考勤系统的测试账号');
     // 等人答的不会自己催
     await wait(500);
@@ -764,9 +764,10 @@ describe('真的停下来', () => {
     d = await inReview(id);
     expect(heard.get(title)).toContain('staff01');
     expect(heard.get(title)).not.toContain('only-for-tests');
-    // 第二次问没停、没再通知
+    // 第二次问没停、没再通知；修好了，缺账号的那条就算办完
     expect(heard.get(title)).toContain('already stopped for the person as often as it may');
-    expect(await told(id, 'round_needs_help')).toHaveLength(1);
+    expect(await told(id, 'round_needs_help')).toMatchObject([{ read: true }]);
+    expect(await told(id, 'round_delivered')).toMatchObject([{ read: false }]);
     expect(d.rounds[0]).toMatchObject({ stops: 1 });
     expect(cardOf(d).decisions).toMatchObject([{ chose: '用测试环境的固定码' }]);
   });

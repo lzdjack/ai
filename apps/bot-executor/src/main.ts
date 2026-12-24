@@ -15,6 +15,7 @@ import {
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
 import { kernelGit } from '@cloudcraft/kernel-git';
+import { codeCache, keptCode } from '@cloudcraft/kernel-git/search';
 import { allowedFolders, answerLocalCall, localFolders } from '@cloudcraft/kernel-git/local';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
@@ -147,6 +148,8 @@ const log = (m: string) => console.log(`[runner] ${m}`);
 // the folders picked for this executor on this computer (the desktop client writes them, 本机代码目录)
 const localAllowed = () => allowedFolders(dir);
 const localRepos = localFolders({ allowed: localAllowed });
+// 数据加密: searched here too, on copies in this executor's own folder (06 §16.20.1 第 34 条)
+const sealedRepos = { ...kernelGit(), ...keptCode(codeCache(path.join(dir, 'code-cache'))) };
 allowLocalClones(localAllowed);
 trustServerCa(env.CC_RUNNER_SERVER, env.CC_RUNNER_CA_FILE);
 
@@ -182,7 +185,7 @@ const transport = runnerTransport(env.CC_RUNNER_SERVER, {
         c.moduleId === KERNEL_LOCAL
           ? await answerLocalCall(localRepos, c.path, c.body)
           : await answerLocalCall(
-              kernelGit(),
+              sealedRepos,
               c.path,
               c.body,
               async (b) => (await opener!.unseal(b.credential ?? {})) as Record<string, unknown>,

@@ -29,6 +29,7 @@ import { searchRoutes } from './routes/search-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
 import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
+import { rememberedRoutes } from './routes/remembered-routes.ts';
 import { teamAgentRoutes } from './routes/team-agent-routes.ts';
 import { triageRoutes } from './routes/triage-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
@@ -215,6 +216,7 @@ export function buildApp(o: {
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, waker, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
+  rememberedRoutes(app, o.db, o.accounts);
   triageRoutes(app, o.db, o.accounts, o.sources);
 
   aiRoutes(app, o.db, o.accounts, waker, o.routines, layoutDeps);

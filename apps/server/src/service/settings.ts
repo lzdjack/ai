@@ -83,6 +83,11 @@ export function sourceSettings(c: Config): SourceSettings {
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
     marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
+    codeSearch: {
+      dir: path.join(c.CC_DATA_DIR, 'code-cache'),
+      waitMs: c.CC_CODE_SEARCH_WAIT_SECONDS * 1000,
+      refreshMs: c.CC_CODE_REFRESH_MINUTES * 60_000,
+    },
   };
 }
 
@@ -204,6 +209,8 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   maxOutputTokens: c.CC_AI_MAX_OUTPUT,
   keepRecentTokens: c.CC_AI_KEEP_RECENT_TOKENS,
   compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
+  memoryItems: c.CC_AI_MEMORY_ITEMS,
+  lessonItems: c.CC_AI_LESSON_ITEMS,
 });
 
 /** 团队同事收单分诊的系统上限（06 §16.18.13）。 */

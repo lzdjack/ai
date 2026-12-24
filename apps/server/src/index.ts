@@ -22,6 +22,7 @@ export {
   type FrozenCase,
   type CaseReplay,
 } from './service/eval-replay-service.ts';
+export { roundLessons } from './service/lesson-service.ts';
 export {
   evalCasesOfRuns,
   findEvalRuns,

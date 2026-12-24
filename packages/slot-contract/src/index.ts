@@ -17,7 +17,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '2.3.0';
+export const CONTRACT_VERSION = '2.4.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -276,6 +276,29 @@ export const SLOT_SCHEMAS = {
   'code.read_file@1': [
     Type.Object({ ...Repo, path: Type.String(), ref: Type.String() }),
     Type.Object({ text: Nullable(Type.String()) }),
+  ],
+  /**
+   * lines of a branch that contain `query` as it is written, no pattern (optional, since 2.4.0): without
+   * it the core searches a copy of its own. A platform that cannot search now fails the call: an empty
+   * answer means it looked and found nothing. The core masks secrets and leaves out .env-like files
+   */
+  'code.search@1': [
+    Type.Object({
+      ...Repo,
+      ref: Type.String(),
+      query: Type.String({ minLength: 1, maxLength: 200 }),
+      limit: Type.Integer({ minimum: 1, maximum: 100 }),
+    }),
+    Type.Object({
+      items: Type.Array(
+        Type.Object({
+          path: Type.String(),
+          /** counted from 1 */
+          line: Type.Integer({ minimum: 1 }),
+          text: Type.String(),
+        }),
+      ),
+    }),
   ],
   /** a link copied from the platform's own page; file null: not one of its files */
   'code.read_link@1': [
