@@ -128,6 +128,54 @@
 .cc-topsearch .kbd {
   border-color: var(--hair);
 }
+.cc-topsearch-box {
+  position: relative;
+  width: 440px;
+  max-width: 100%;
+  min-width: 0;
+}
+.cc-topsearch-box .cc-topsearch {
+  width: 100%;
+  cursor: text;
+}
+.cc-topsearch:focus-within {
+  background: var(--glass-elev);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.cc-topsearch input {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  text-overflow: ellipsis;
+}
+.cc-topsearch input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+.cc-topsearch-x {
+  display: flex;
+  padding: 4px;
+  margin-right: -4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.cc-topsearch-box > .cc-find {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-popover);
+}
+.cc-find-view {
+  max-height: calc(100vh - 150px);
+}
 .cc-status-pill {
   flex: none;
   max-width: 220px;

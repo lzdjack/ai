@@ -71,6 +71,7 @@ import type {
   ReopenRoundRequest,
   ReviewRequest,
   RoundRecord,
+  SearchResult,
   SelfDeliveryRequest,
   SetReviewMark,
   RetryRoundRequest,
@@ -587,6 +588,10 @@ export function onboardingCalls(ws: string): OnboardingCalls {
 }
 
 /** 说一句就行 (06 §16.20.1): what was said or collected, before its ticket is made. */
+/** 顶栏搜索 (06 §18) */
+export const searchCall = (ws: string) => (q: string) =>
+  call<SearchResult>('GET', `/v1/workspaces/${ws}/search?q=${encodeURIComponent(q)}`);
+
 export function requestCalls(ws: string) {
   const w = `/v1/workspaces/${ws}`;
   return {
