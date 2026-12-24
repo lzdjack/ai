@@ -1,0 +1,115 @@
+// 设置 → 连接器 → AI 能看哪些代码 (docs/06 §16.20.1 第 39 条): which of a code source's repositories the AI
+// may look in — those attached only, or whole groups, each to look in or to fix in. Set by who manages
+// connectors, kept in 操作记录. Only a connector whose platform lists its repositories has it.
+import {
+  inRepoGroup,
+  type AiAccess,
+  type RemoteRepo,
+  type RepoGroupList,
+  type SaveAiAccessRequest,
+  type SaveAiAccessResponse,
+} from '@cloudcraft/core-protocol';
+import type { Db, Tx } from '../db/client.ts';
+import { connectors } from '../db/schema/index.ts';
+import { updateRow } from '../db/write.ts';
+import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
+import { listsRepos } from './plugins.ts';
+import { need, opened, sharedConnector, type SourceSettings } from './source-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
+
+/** the most a page of `code.list_repos` holds */
+const PER_PAGE = 100;
+/** pages asked for at the same time once there is more than one */
+const AT_ONCE = 5;
+/** 5000 repositories: past that the groups are of those read (`has_more`) */
+const MAX_PAGES = 50;
+
+async function settable(tx: Tx, s: SourceSettings, userId: string, id: string) {
+  await need(tx, userId, 'core:connectors:manage');
+  const c = await sharedConnector(tx, id);
+  if (!listsRepos(await connectorsIn(tx, s), c.pluginId))
+    throw new ApiFailure(404, 'connector.not_found');
+  return c;
+}
+
+/** What the platform has now, by group; asked outside any transaction. */
+export async function listRepoGroups(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<RepoGroupList> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
+    await settable(tx, s, userId, id);
+    return opened(tx, s, id);
+  });
+  const read = (page: number) =>
+    o.plugin.listRepos(o.config, o.credential, { page, perPage: PER_PAGE });
+  const repos = new Map<string, RemoteRepo>();
+  let more = true;
+  try {
+    for (let page = 1; more && page <= MAX_PAGES;) {
+      const n = page === 1 ? 1 : Math.min(AT_ONCE, MAX_PAGES - page + 1);
+      const got = await Promise.all(Array.from({ length: n }, (_, i) => read(page + i)));
+      for (const r of got.flatMap((g) => g.items)) repos.set(r.remote_id, r);
+      more = got.every((g) => g.has_more);
+      page += n;
+    }
+  } catch (e) {
+    throw new ApiFailure(502, 'connector.remote_failed', {
+      error_raw: (e as Error).message.slice(0, 500),
+    });
+  }
+  const count = new Map<string, number>();
+  for (const { path } of repos.values()) {
+    const parts = path.split('/').slice(0, -1);
+    parts.forEach((_, i) => {
+      const group = parts.slice(0, i + 1).join('/');
+      count.set(group, (count.get(group) ?? 0) + 1);
+    });
+  }
+  return {
+    items: [...count]
+      .map(([path, n]) => ({ path, repos: n }))
+      .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN')),
+    next_cursor: null,
+    has_more: more,
+  };
+}
+
+/** As it is stored: no groups with `attached`; else at least one, each once and none inside another. */
+function checked(a: AiAccess): AiAccess {
+  if (a.mode === 'attached') return { mode: 'attached', groups: [] };
+  const paths = a.groups.map((g) => g.path);
+  const bad =
+    !paths.length ||
+    new Set(paths).size !== paths.length ||
+    paths.some((p) => p.split('/').some((x) => !x.trim())) ||
+    paths.some((p) => paths.some((g) => inRepoGroup(p, g)));
+  if (bad) throw new ApiFailure(400, 'common.invalid_request');
+  return { mode: 'groups', groups: a.groups.map(({ path, level }) => ({ path, level })) };
+}
+
+export function saveAiAccess(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SaveAiAccessRequest,
+): Promise<SaveAiAccessResponse> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await settable(tx, s, userId, id);
+    const row = await updateRow(
+      tx,
+      ctx,
+      connectors,
+      id,
+      { aiAccess: checked(req.ai_access) } as never,
+      { expectedRev: req.rev },
+    );
+    return { ai_access: row.aiAccess, rev: row.rev };
+  });
+}

@@ -1,6 +1,7 @@
 // Connectors, secrets and repositories (docs/06 §2.3 secret tables, §2.4, §2.10, §10.3).
 import {
   FIELD_UNMATCHED,
+  type AiAccess,
   type FieldUnmatched,
   type ProbeNote,
   type TicketField,
@@ -200,6 +201,8 @@ export const connectors = workspaceTable(
      * report no rule's field conditions hold for (06 §4.8) */
     ticketFields: jsonb().$type<TicketField[]>().notNull().default([]),
     fieldUnmatched: text().$type<FieldUnmatched>().notNull().default('queue'),
+    /** code sources: which repositories the AI may look in (06 §16.20.1 第 39 条) */
+    aiAccess: jsonb().$type<AiAccess>().notNull().default({ mode: 'attached', groups: [] }),
   },
   (t) => [
     foreignKey({

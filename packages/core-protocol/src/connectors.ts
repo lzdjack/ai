@@ -97,6 +97,12 @@ export interface CodeHit {
 
 export interface CodeSourceConnector {
   manifest: ConnectorManifest;
+  /**
+   * The platform lists the repositories it has (its service fills `code.list_repos`), so which of its
+   * groups the AI may look in can be set (06 §16.20.1 第 39 条). Absent where there is nothing more to
+   * list than what was attached: one address (the core's Git), folders picked on a computer.
+   */
+  listsRepos?: true;
   verify(
     config: Record<string, unknown>,
     credential: Record<string, unknown>,
@@ -366,6 +372,55 @@ export interface RepoUsage {
   list: string;
 }
 
+/** `look`: the AI may find code there, a change is asked for first; `fix`: it is attached and changed. */
+export const AI_ACCESS_LEVELS = ['look', 'fix'] as const;
+export type AiAccessLevel = (typeof AI_ACCESS_LEVELS)[number];
+
+/**
+ * Which of a code source's repositories the AI may look in (06 §16.20.1 第 39 条): only those attached
+ * to the workspace, or these groups' too. No group is inside another, so one level holds for a
+ * repository; `attached` keeps no groups.
+ */
+export const AiAccess = Type.Object(
+  {
+    mode: Type.Enum(['attached', 'groups']),
+    groups: Type.Array(
+      Type.Object(
+        {
+          /** a group's path as the platform writes it (`web`, `web/hr`) */
+          path: Type.String({ minLength: 1, maxLength: 300 }),
+          level: Type.Enum(AI_ACCESS_LEVELS),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 200 },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type AiAccess = Static<typeof AiAccess>;
+
+/** Whether a repository or group path lies in a group (06 §16.20.1 第 39 条: by path prefix). */
+export const inRepoGroup = (path: string, group: string) => path.startsWith(`${group}/`);
+
+export const SaveAiAccessRequest = Type.Object(
+  { ai_access: AiAccess, rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type SaveAiAccessRequest = Static<typeof SaveAiAccessRequest>;
+
+export const SaveAiAccessResponse = Type.Object({ ai_access: AiAccess, rev: Type.Integer() });
+export type SaveAiAccessResponse = Static<typeof SaveAiAccessResponse>;
+
+/** The groups a code source's repositories are in, each with how many (its subgroups' too). */
+export const RepoGroupList = Type.Object({
+  items: Type.Array(Type.Object({ path: Type.String(), repos: Type.Integer() })),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  /** the platform has more repositories than were read */
+  has_more: Type.Boolean(),
+});
+export type RepoGroupList = Static<typeof RepoGroupList>;
+
 export const ConnectorRow = Type.Object({
   id: Type.String(),
   plugin_id: Type.String(),
@@ -390,6 +445,11 @@ export const ConnectorRow = Type.Object({
   /** the platform's custom fields brought with its reports (06 §4.8) */
   ticket_fields: Type.Array(TicketField),
   field_unmatched: Type.Enum(FIELD_UNMATCHED),
+  /**
+   * 「AI 能看哪些代码」 (listing only): there for who manages connectors, on a code source whose
+   * platform lists its repositories
+   */
+  ai_access: Type.Optional(AiAccess),
 });
 export type ConnectorRow = Static<typeof ConnectorRow>;
 export const ConnectorList = Type.Object({

@@ -62,8 +62,9 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'priority_mapping',
     'field_conditions',
   ],
-  // which custom fields come with its reports (06 §4.8); settings and credentials are not rewound
-  connectors: ['ticket_fields', 'field_unmatched'],
+  // which custom fields come with its reports (06 §4.8), which repositories the AI may look in (06
+  // §16.20.1 第 39 条); settings and credentials are not rewound
+  connectors: ['ticket_fields', 'field_unmatched', 'ai_access'],
 };
 
 /** Track B: versioned things go back by pointing at an earlier, unchangeable version. */

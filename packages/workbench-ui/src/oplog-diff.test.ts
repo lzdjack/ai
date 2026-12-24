@@ -43,4 +43,19 @@ describe('恢复预览：设置展开成一行一项', () => {
       ),
     ).toEqual(['插件设置', '*访问令牌（Token）|之前填的|现在填的', ' 其他设置|1|1']);
   });
+
+  it('AI 能看哪些代码：范围和每个分组各一行，写明只看还是看和修', () => {
+    expect(
+      rows(
+        'ai_access',
+        { mode: 'groups', groups: [{ path: 'web', level: 'fix' }] },
+        { mode: 'attached', groups: [] },
+      ),
+    ).toEqual([
+      'AI 能看哪些代码',
+      '*范围|这几个分组|只看已经接进来的',
+      '分组',
+      '*web · 看和修|有|已移除',
+    ]);
+  });
 });
