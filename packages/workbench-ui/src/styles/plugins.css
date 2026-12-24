@@ -166,8 +166,7 @@ span.pl-fold-it {
 }
 
 /* —— 顶栏：最多 2 个只读小胶囊，多的进「+N ▾」 —— */
-.pl-capsule,
-.pl-capsule-more {
+.pl-capsule {
   height: 28px;
   font-size: 11.5px;
   font-weight: 600;
@@ -177,11 +176,6 @@ span.pl-fold-it {
   border: 1px solid var(--stroke);
   background: var(--glass-2);
   cursor: default;
-}
-.pl-capsule-more {
-  padding: 0 8px;
-  color: var(--text-3);
-  cursor: pointer;
 }
 /* 点开插件页的胶囊；插件给的线条小图标 */
 .pl-capsule.is-link {

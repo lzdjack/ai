@@ -20,6 +20,7 @@ import {
   ChevronDownIcon,
   GearIcon,
   LoaderIcon,
+  MorePills,
   Pill,
   RefreshIcon,
   WarnIcon,
@@ -677,7 +678,6 @@ export function PluginCapsules(p: {
   onOpen?: (v: PluginViewItem) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
   const out = p.views.slice(0, TOPBAR_CAPSULES);
   const rest = p.views.slice(TOPBAR_CAPSULES);
   return (
@@ -686,40 +686,25 @@ export function PluginCapsules(p: {
         <Capsule key={viewKey(v)} calls={p.calls} v={v} onOpen={p.onOpen} />
       ))}
       {rest.length ? (
-        <span style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="pill glass cc-status-pill pl-capsule-more"
-            aria-expanded={open}
-            aria-label={t('pl.capsule.more', { count: rest.length })}
-            onClick={() => setOpen(!open)}
-          >
-            +{rest.length}
-            <ChevronDownIcon width={12} height={12} />
-          </button>
-          {open ? (
-            <>
-              <div className="ik-popscrim" onClick={() => setOpen(false)} />
-              <div className="cc-menu ik-pop" style={{ right: 0, minWidth: 200 }}>
-                {rest.map((v) => (
-                  <Capsule
-                    key={viewKey(v)}
-                    calls={p.calls}
-                    v={v}
-                    inMenu
-                    onOpen={
-                      p.onOpen &&
-                      ((x) => {
-                        setOpen(false);
-                        p.onOpen!(x);
-                      })
-                    }
-                  />
-                ))}
-              </div>
-            </>
-          ) : null}
-        </span>
+        <MorePills count={rest.length} label={t('pl.capsule.more', { count: rest.length })}>
+          {(close) =>
+            rest.map((v) => (
+              <Capsule
+                key={viewKey(v)}
+                calls={p.calls}
+                v={v}
+                inMenu
+                onOpen={
+                  p.onOpen &&
+                  ((x) => {
+                    close();
+                    p.onOpen!(x);
+                  })
+                }
+              />
+            ))
+          }
+        </MorePills>
       ) : null}
     </>
   );

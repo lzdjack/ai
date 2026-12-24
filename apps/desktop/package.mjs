@@ -23,7 +23,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
-import { stageExecutor, stageTools } from './pack-local-runner.mjs';
+import { packedVersion, stageExecutor, stageTools } from './pack-local-runner.mjs';
 
 const here = import.meta.dirname;
 const require = createRequire(import.meta.url);
@@ -98,8 +98,9 @@ fs.writeFileSync(
 
 // this computer's executors and the tools their steps call, as the package's resources
 const tools = await stageTools(dataDir);
+const repo = path.join(here, '../..');
 const executor = stageExecutor(
-  path.join(here, '../..'),
+  repo,
   fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-executor-')),
 );
 
@@ -134,6 +135,7 @@ const files = await build({
         [tools, 'tools'],
       ])
         fs.cpSync(from, path.join(resources, to), { recursive: true, verbatimSymlinks: true });
+      fs.writeFileSync(path.join(resources, 'VERSION'), `${packedVersion(repo)}\n`);
     },
     npmRebuild: false,
     icon: path.join(here, '../../reference/images/logo/AppIcon-1024.png'),
