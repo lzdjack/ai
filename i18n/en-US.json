@@ -2748,6 +2748,7 @@
   "workflow.issue.routing_invalid": "“On retest failure, return to” must point to a fix step or a release to test before the retest",
   "workflow.issue.routing_not_execution": "“On failure, return to” must point to a fix step",
   "workflow.issue.skill_unavailable": "This Skill is disabled or isn’t in this project. Choose another one",
+  "error.common.rev_conflict": "Someone else just changed this, so your change wasn’t applied. Reopen the page, check the latest version, then try again",
   "error.workflow.invalid": "Fix the workflow template errors before publishing",
   "error.workflow.stale": "Someone just changed this template. Refresh before editing",
   "error.workflow.no_draft": "No changes to publish",

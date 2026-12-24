@@ -3,6 +3,7 @@ import type { ApiError } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
+import { RevConflictError } from '../src/db/write.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testAccounts, testSources } from './fixtures.ts';
 
@@ -25,6 +26,9 @@ beforeAll(async () => {
   });
   app.post('/boom', () => {
     throw new Error('boom');
+  });
+  app.post('/stale', () => {
+    throw new RevConflictError(7);
   });
 });
 afterAll(async () => {
@@ -49,5 +53,24 @@ describe('框架自己报的 4xx', () => {
     expect(logged).toEqual([]);
     expect(await post('/boom', 'application/json', '{}')).toEqual([500, 'common.internal']);
     expect(logged).toHaveLength(1);
+  });
+});
+
+describe('保存冲突', () => {
+  it('回 409 和现在的 rev，文案按请求的语言', async () => {
+    const post = async (lang?: string) => {
+      const r = await app.inject({
+        method: 'POST',
+        url: '/stale',
+        headers: lang ? { 'accept-language': lang } : {},
+      });
+      expect(r.statusCode).toBe(409);
+      const { message, ...rest } = r.json<ApiError>();
+      expect(rest).toEqual({ code: 'common.rev_conflict', data: { rev: 7 } });
+      return message;
+    };
+    expect(await post('zh-CN')).toMatch(/^刚被别人改过/);
+    expect(await post()).toMatch(/^刚被别人改过/);
+    expect(await post('en-US')).toMatch(/^Someone else just changed this/);
   });
 });

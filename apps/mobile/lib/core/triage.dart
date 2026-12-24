@@ -192,34 +192,25 @@ class TeamAgentNotifier extends AsyncNotifier<TeamAgentView> {
     }
   }
 
-  Future<TeamAgentView> setEnabled(bool enabled) async {
-    final cur = state.value;
-    try {
-      final next = await ref.read(apiProvider).teamAgent.patchWorkspacesTeamAgent(
-        ws: _ws,
-        body: UpdateTeamAgentRequest(rev: cur?.rev, enabled: enabled),
-      );
-      state = AsyncData(next);
-      return next;
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-  }
+  Future<TeamAgentView> setEnabled(bool enabled) => _patch((rev) => UpdateTeamAgentRequest(rev: rev, enabled: enabled));
 
-  Future<TeamAgentView> setAskEnabled(bool enabled) async {
-    final cur = state.value;
+  Future<TeamAgentView> setAskEnabled(bool enabled) => _patch(
+    (rev) => UpdateTeamAgentRequest(
+      rev: rev,
+      ask: Ask(mode: enabled ? Mode.auto : Mode.off),
+    ),
+  );
+
+  /// Changed by someone else meanwhile: read again, or every later save would send the same old rev.
+  Future<TeamAgentView> _patch(UpdateTeamAgentRequest Function(int? rev) body) async {
     try {
-      final next = await ref.read(apiProvider).teamAgent.patchWorkspacesTeamAgent(
-        ws: _ws,
-        body: UpdateTeamAgentRequest(
-          rev: cur?.rev,
-          ask: Ask(mode: enabled ? Mode.auto : Mode.off),
-        ),
-      );
+      final next = await ref.read(apiProvider).teamAgent.patchWorkspacesTeamAgent(ws: _ws, body: body(state.value?.rev));
       state = AsyncData(next);
       return next;
     } on Object catch (e) {
-      throw ApiFailure.from(e);
+      final f = ApiFailure.from(e);
+      if (f.code == 'common.rev_conflict') ref.invalidateSelf();
+      throw f;
     }
   }
 }

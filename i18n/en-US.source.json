@@ -2748,6 +2748,7 @@
   "workflow.issue.routing_invalid": "e60bf98ff941",
   "workflow.issue.routing_not_execution": "afd783de5ff8",
   "workflow.issue.skill_unavailable": "1f97a813050c",
+  "error.common.rev_conflict": "5ea290e217a5",
   "error.workflow.invalid": "962367a1f118",
   "error.workflow.stale": "5bed2cfae383",
   "error.workflow.no_draft": "974a40d3b3ff",
