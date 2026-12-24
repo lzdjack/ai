@@ -7,7 +7,7 @@ import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
-import { AcceptanceCheckView, AiClaim } from './api-ai-task.ts';
+import { AcceptanceCheckView, AiClaim, AiQuestion } from './api-ai-task.ts';
 import { DeliveryStages } from './workflow.ts';
 
 export const TICKET_STATUSES = [
@@ -549,6 +549,8 @@ export const TicketSummary = Type.Object({
   help_reason: Nullable(Type.String()),
   /** the task doing the round's AI step asks its owner (06 §16.2 D6; group 「AI 在问你」) */
   question_open: Type.Boolean(),
+  /** it stopped because something is missing: what it is, as the AI named it (06 §16.20.1 U10) */
+  missing: Nullable(Type.String()),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
@@ -580,6 +582,8 @@ export const RoundTaskView = Type.Object({
   session_id: Type.String(),
   state: Type.Enum(AI_TASK_STATES),
   step: Nullable(Type.Enum(AI_TASK_STEPS)),
+  /** what it stopped to ask and nobody answered yet (06 §16.20.1 U2) */
+  asked: Nullable(AiQuestion),
 });
 export type RoundTaskView = Static<typeof RoundTaskView>;
 
@@ -691,6 +695,11 @@ export const TicketRound = Type.Object({
   later: Type.Array(LaterAction),
   /** how often the task broke off and was taken up again by itself this round (06 §16.20.1 U11) */
   resumed: Type.Integer(),
+  /**
+   * how often this round stopped to wait for a person (06 §16.20.1 U10): the AI asked for what is missing, or
+   * the round went to 需要协助. null: an earlier round, or the caller does not own the round's task
+   */
+  stops: Nullable(Type.Integer()),
   /** null: none was asked for */
   second_review: Nullable(SecondReview),
   review: Nullable(
@@ -761,6 +770,8 @@ export const TicketDetail = Type.Object({
       can: Type.Boolean(),
     }),
   ),
+  /** in review: the stages its workflow has after the approval; null otherwise */
+  stages: Nullable(DeliveryStages),
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
   platform_confirm: Nullable(PlatformConfirmView),
   /**

@@ -1544,6 +1544,10 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
+          missing:
+            r.t.status === 'needs_help'
+              ? missingOf(r.reason ?? '')
+              : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
@@ -1680,7 +1684,7 @@ export function ticketDetail(
         : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
-      const work = await ticketWork(tx, userId, id);
+      const work = await ticketWork(tx, userId, id, rs.at(-1)?.flowInstanceId ?? null);
       const plugins = await onTicket(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
       const flows = flowIds.length
@@ -1719,16 +1723,28 @@ export function ticketDetail(
             };
           });
       };
-      const autoRetriesOf = (flowId: string | null) => {
+      const runsInOrder = (flowId: string | null) => {
         const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
         // steps opened together (skipped ones before the one that runs) share their time
         const at = (key: string) => plan?.nodes.findIndex((n) => n.key === key) ?? 0;
-        const mine = runs
+        return runs
           .filter((x) => x.flowInstanceId === flowId)
           .sort(
             (a, b) =>
               a.createdAt.getTime() - b.createdAt.getTime() || at(a.nodeKey) - at(b.nodeKey),
           );
+      };
+      /** a failed step a person had to start again */
+      const helpedTimes = (flowId: string | null) =>
+        runsInOrder(flowId).filter(
+          (x, i, all) =>
+            all[i - 1]?.status === 'failed' &&
+            x.autoRetryNo === 0 &&
+            x.autoReturnNo <= all[i - 1]!.autoReturnNo,
+        ).length;
+      const autoRetriesOf = (flowId: string | null) => {
+        const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
+        const mine = runsInOrder(flowId);
         return mine.flatMap((x, i) => {
           const failed = mine[i - 1];
           // the steps after it carry the count on; only the first one follows the failure
@@ -1792,6 +1808,7 @@ export function ticketDetail(
                 can: grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'),
               }
             : null,
+        stages: t.status === 'in_review' ? await currentStages(tx, id) : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
         round_task: roundTask,
@@ -1837,6 +1854,10 @@ export function ticketDetail(
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
             later: work.later.filter((x) => during(x.at)).map((x) => x.action),
             resumed: work.resumed.filter(during).length,
+            stops:
+              r === latest && work.asked !== null
+                ? work.asked + helpedTimes(r.flowInstanceId)
+                : null,
             acceptance: r.flowInstanceId ? (acceptances.get(r.flowInstanceId) ?? null) : null,
             second_review: secondReviewView(checks.find((x) => x.roundId === r.id)?.second ?? null),
             review: rv

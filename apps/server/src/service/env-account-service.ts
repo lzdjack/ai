@@ -18,6 +18,7 @@ import {
   type DeleteResult,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { AiWaker } from '../ai/wake.ts';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -31,6 +32,7 @@ import {
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
+import { accountAdded } from './account-added.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
@@ -164,16 +166,17 @@ export function listEnvAccounts(db: Db, userId: string, ws: string, projectId: s
 }
 
 /** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
-export function createEnvAccount(
+export async function createEnvAccount(
   db: Db,
   s: SourceSettings,
+  waker: AiWaker,
   userId: string,
   ws: string,
   projectId: string,
   envId: string,
   req: CreateEnvAccountRequest,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const { wake, ...saved } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     await environmentOf(tx, projectId, envId);
     given(req, true);
@@ -198,24 +201,31 @@ export function createEnvAccount(
       sortOrder: n,
     } as never);
     const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
-    return { account: rowOf(a, ''), flow_id: flowId };
+    return {
+      account: rowOf(a, ''),
+      flow_id: flowId,
+      wake: await accountAdded(tx, ctx, envId),
+    };
   });
+  for (const id of wake) waker.wake(id);
+  return saved;
 }
 
 /**
  * Changes an account; a new secret replaces the old ciphertext in place (the old one is gone, 06
  * §2.11) and the Bot tries the account again.
  */
-export function updateEnvAccount(
+export async function updateEnvAccount(
   db: Db,
   s: SourceSettings,
+  waker: AiWaker,
   userId: string,
   ws: string,
   projectId: string,
   id: string,
   req: UpdateEnvAccountRequest,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const { wake, ...saved } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     const [old] = await tx
       .select()
@@ -261,8 +271,14 @@ export function updateEnvAccount(
       .select({ hint: secretItems.hint })
       .from(secretItems)
       .where(eq(secretItems.id, a.secretId))) as [{ hint: string }];
-    return { account: rowOf(a, hint), flow_id: flowId };
+    return {
+      account: rowOf(a, hint),
+      flow_id: flowId,
+      wake: await accountAdded(tx, ctx, a.environmentId),
+    };
   });
+  for (const x of wake) waker.wake(x);
+  return saved;
 }
 
 /**

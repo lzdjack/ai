@@ -81,6 +81,33 @@ export async function roundAsks(tx: Tx | Orm, taskId: string): Promise<RoundAsk[
   return r.rows;
 }
 
+/** 这些写入单位停下来问的、还没人答的那件事（§16.20.1 U2） */
+export async function openAsks(
+  tx: Tx | Orm,
+  durableSessionIds: string[],
+): Promise<Map<string, AiQuestion>> {
+  if (!durableSessionIds.length) return new Map();
+  const ids = sql.join(
+    durableSessionIds.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const r = await tx.execute<{ sid: string; question: AiQuestion }>(sql`
+    select distinct on (e.durable_session_id) e.durable_session_id as sid,
+           e.record->'model'->0->'details'->'question' as question
+      from ai_record_entries e
+     where e.durable_session_id in (${ids})
+       and e.record->>'kind' = 'pi.tool-result'
+       and e.record->'model'->0->>'toolName' = ${ASK_PERSON_TOOL}
+       and e.record->'model'->0->'details'->'question'->>'blocked' is not null
+       and e.id > coalesce((
+         select max(u.id) from ai_record_entries u
+          where u.durable_session_id = e.durable_session_id
+            and u.record->'model'->0->>'role' = 'user'
+            and u.record->>'kind' <> ${AI_TURN_END_ENTRY}), 0)
+     order by e.durable_session_id, e.id desc`);
+  return new Map(r.rows.map((x) => [x.sid, x.question]));
+}
+
 /** 一个回合停下以后要看的几样：最后一条记录、停下来问的还没答、想问没让问的、电脑连不上 */
 export interface TurnTail {
   last: number;

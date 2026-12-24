@@ -29101,7 +29101,8 @@
         "required": [
           "session_id",
           "state",
-          "step"
+          "step",
+          "asked"
         ],
         "properties": {
           "session_id": {
@@ -29114,6 +29115,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/AiTaskStepT"
+              }
+            ],
+            "nullable": true
+          },
+          "asked": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiQuestion"
               }
             ],
             "nullable": true
@@ -32220,6 +32229,7 @@
           "restart",
           "reopen",
           "completion",
+          "stages",
           "platform_confirm",
           "source_recall",
           "round_task",
@@ -32384,6 +32394,14 @@
                 "type": "boolean"
               }
             },
+            "nullable": true
+          },
+          "stages": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryStages"
+              }
+            ],
             "nullable": true
           },
           "platform_confirm": {
@@ -32656,6 +32674,7 @@
           "acceptance",
           "later",
           "resumed",
+          "stops",
           "second_review",
           "review"
         ],
@@ -32879,6 +32898,10 @@
           "resumed": {
             "type": "integer"
           },
+          "stops": {
+            "type": "integer",
+            "nullable": true
+          },
           "second_review": {
             "allOf": [
               {
@@ -32994,6 +33017,7 @@
           "reporter_name",
           "help_reason",
           "question_open",
+          "missing",
           "is_assignee",
           "waiting_on_me",
           "source",
@@ -33060,6 +33084,10 @@
           },
           "question_open": {
             "type": "boolean"
+          },
+          "missing": {
+            "type": "string",
+            "nullable": true
           },
           "is_assignee": {
             "type": "boolean"

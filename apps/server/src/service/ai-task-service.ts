@@ -27,7 +27,7 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
-import { taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
+import { openAsks, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
@@ -368,10 +368,20 @@ export async function roundTasks(
   if (!facts.length) return new Map();
   const stuck = await stuckMinutes(tx);
   const now = new Date();
+  const states = new Map(facts.map((f) => [f.sessionId, taskState(f, stuck, now)]));
+  const asks = await openAsks(
+    tx,
+    facts.filter((f) => states.get(f.sessionId) === 'asking').map((f) => f.durableSessionId),
+  );
   return new Map(
     facts.map((f) => [
       f.task.workflowInstanceId!,
-      { session_id: f.sessionId, state: taskState(f, stuck, now), step: f.step },
+      {
+        session_id: f.sessionId,
+        state: states.get(f.sessionId)!,
+        step: f.step,
+        asked: asks.get(f.durableSessionId) ?? null,
+      },
     ]),
   );
 }

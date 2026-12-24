@@ -189,7 +189,8 @@ export function buildApp(o: {
       { file: o.mobileHostFile },
       'phone host page not built; run pnpm --filter @cloudcraft/workbench-ui build',
     );
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy);
+  const waker = aiWaker(o.db);
+  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, waker, o.modelProxy);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
@@ -208,7 +209,6 @@ export function buildApp(o: {
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
-  const waker = aiWaker(o.db);
   settingsRoutes(app, o.db, o.accounts, o.sources, waker, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
   triageRoutes(app, o.db, o.accounts, o.sources);

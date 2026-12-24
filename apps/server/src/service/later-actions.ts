@@ -20,6 +20,7 @@ import {
 import { LATER_DETAIL_CHARS, sameActionOf } from '../ai/guard.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { MOBILE_ARGS_MAX } from '../ai/tools.ts';
+import { roundAsks } from '../repo/ai-task-repo.ts';
 
 type Blocked = typeof aiBlockedActions.$inferSelect;
 
@@ -37,19 +38,27 @@ export interface TicketWork {
   later: { action: LaterAction; at: Date }[];
   /** 断了自己接上的时刻 */
   resumed: Date[];
+  /** 现在这一轮 AI 停下来问过几次；看不到这个任务的人为空 */
+  asked: number | null;
 }
 
 /** 一张单的任务（含子任务）里先没做的和自己接上的。只有任务的主人看得见自己会话里的 */
-export async function ticketWork(tx: Tx, userId: string, ticketId: string): Promise<TicketWork> {
+export async function ticketWork(
+  tx: Tx,
+  userId: string,
+  ticketId: string,
+  /** 现在这一轮的流程 */
+  flowId: string | null,
+): Promise<TicketWork> {
   const tasks = await tx
-    .select({ sessionId: aiTasks.sessionId })
+    .select({ id: aiTasks.id, sessionId: aiTasks.sessionId, flow: aiTasks.workflowInstanceId })
     .from(aiTasks)
     .where(
       sql`${aiTasks.workItemId} = ${ticketId}::uuid
         or ${aiTasks.parentTaskId} in (select t.id from ai_tasks t where t.work_item_id = ${ticketId}::uuid)`,
     );
   const sessions = tasks.flatMap((t) => (t.sessionId ? [t.sessionId] : []));
-  if (!sessions.length) return { later: [], resumed: [] };
+  if (!sessions.length) return { later: [], resumed: [], asked: null };
   const rows = await tx
     .select()
     .from(aiBlockedActions)
@@ -89,7 +98,9 @@ export async function ticketWork(tx: Tx, userId: string, ticketId: string): Prom
   const strong = new Set<string>();
   for (const tier of new Set(rows.map((r) => r.tier)))
     if (await laterStrongAuth(tx, tier)) strong.add(tier);
+  const round = tasks.find((t) => t.flow && t.flow === flowId);
   return {
+    asked: round ? (await roundAsks(tx, round.id)).filter((x) => x.question?.blocked).length : null,
     later: rows.map((r) => ({
       at: r.createdAt,
       action: {
