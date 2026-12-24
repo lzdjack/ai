@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /** 代码、测试和生成器都不读的文件；要加目录先确认没有测试读它 */
-export const DOCS_ONLY = /^(docs|reference|scripts|\.claude)\/|^(index\.html|CLAUDE\.md)$/;
+export const DOCS_ONLY = /^(docs|reference|scripts|\.claude)\/|^CLAUDE\.md$/;
 /** 手机端的代码和它生成物的来源（tools/mobile/gen.ts），说明文档不算 */
 export const MOBILE =
   /^(apps\/mobile|packages\/core-protocol|packages\/ui-kit\/src\/assets|i18n|tokens|tools\/mobile)\/(?!.*\.md$)|^openapi\.json$/;
