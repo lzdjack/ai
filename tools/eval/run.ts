@@ -16,7 +16,7 @@ import type { DeliveryCard } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
+import { bugSaid, loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from '../runner/demo-project.ts';
 import { startDrillAi } from '../runner/drill-model.ts';
@@ -162,12 +162,7 @@ await withSim(c, async (simBase) => {
     /** one bug: a ticket through the workflow, then the hidden test on what it pushed */
     async function one(bug: Bug): Promise<Result> {
       const t0 = Date.now();
-      const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
-        title: bug.title,
-        body: bug.report.trim(),
-        repro_steps: bug.repro,
-        priority: 'P1',
-      });
+      const ticket = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
       const r: Result = {
         bug,
         no: ticket.no as string,

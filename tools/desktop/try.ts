@@ -17,7 +17,7 @@ import { ticketLink } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
+import { ROOT, bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from '../runner/demo-project.ts';
 import { DRILL_NAMESPACE } from '../runner/drill-db.ts';
@@ -212,12 +212,7 @@ await withSim(c, async (simBase) => {
       };
     });
     const bug = loadBugs().find((b) => b.id === 'B002')!;
-    const first = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: bug.title,
-      body: bug.report.trim(),
-      repro_steps: bug.repro,
-      priority: 'P1',
-    });
+    const first = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
     const t0 = Date.now();
     executor = spawn(
       process.execPath,
@@ -252,11 +247,12 @@ await withSim(c, async (simBase) => {
     if (!note.title.includes(String(first.no))) fail(`通知不是这张单的：${note.title}`);
 
     // the second ticket is the one on screen, then the notice is clicked
-    const second = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: '桌面验收：深链接要跳到的单',
-      body: '桌面客户端验收用，不用修。',
-      priority: 'P3',
-    });
+    const second = (
+      await call('POST', `${ws}/requests`, {
+        text: '桌面客户端验收用，不用修。',
+        fields: { project_id: project, title: '桌面验收：深链接要跳到的单', priority: 'P3' },
+      })
+    ).ticket as Json;
     // the workbench opens on 全局 AI: the tickets are under 对话
     await page.locator('nav.cc-dock').getByLabel('对话', { exact: true }).click();
     await page.getByText(String(second.title)).first().click({ timeout: 20_000 });

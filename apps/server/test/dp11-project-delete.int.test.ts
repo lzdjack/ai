@@ -21,6 +21,7 @@ import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { newTicket } from './new-ticket.ts';
 
 const fakeGit: CodeSourceConnector = {
   manifest: {
@@ -216,14 +217,12 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
     expect(stale.status).toBe(409);
 
     // 4. Create a ticket with an active round -> 409 project.busy with ticket key
-    const created = await call<{ id: string; no: string }>(
-      'POST',
-      `${ws()}/projects/${projectId}/tickets`,
-      adminToken,
+    const created = await newTicket(
+      db,
+      { ...space, projectId },
       { title: '修复中的单', body: 'test' },
     );
-    expect(created.status).toBe(201);
-    const ticketId = created.body.id;
+    const ticketId = created.id;
 
     const busy = await call<{ code: string; data: { tickets: { id: string; key: string }[] } }>(
       'DELETE',
@@ -232,7 +231,7 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
     );
     expect(busy.status).toBe(409);
     expect(busy.body.code).toBe('project.busy');
-    expect(busy.body.data.tickets).toEqual([{ id: ticketId, key: created.body.no }]);
+    expect(busy.body.data.tickets).toEqual([{ id: ticketId, key: created.no }]);
 
     // 5. Approved, release not started (round delivered, nothing running) -> still busy:
     //    deleting the project would leave it unable to release or close (06 §17.1 item 11)

@@ -16,7 +16,7 @@ import type { DeliveryView } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { loadBugs, withSim } from '../fixtures/lib.ts';
+import { bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { apolloBaseline, ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
@@ -142,12 +142,7 @@ await withSim(c, async (simBase) => {
 
     // 4. ticket → delivered → approved
     const t0 = Date.now();
-    const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
-      title: bug.title,
-      body: bug.report.trim(),
-      repro_steps: bug.repro,
-      priority: 'P1',
-    });
+    const ticket = (await call('POST', `${ws}/requests`, bugSaid(bug, project))).ticket as Json;
     console.log(`\n▶ 建单 ${ticket.no}`);
     const detail = await waitFor(
       '进入待我审核',

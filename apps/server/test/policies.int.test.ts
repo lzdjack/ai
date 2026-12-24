@@ -121,9 +121,9 @@ const rule = (user: Who, effect: 'allow' | 'deny', key: string, project: string 
   expires_at: null,
 });
 const createTicket = (who: Who, project: string) =>
-  desk(who, 'POST', `${ws()}/projects/${project}/tickets`, {
-    title: '列表排序反了',
-    body: '点表头两次',
+  desk(who, 'POST', `${ws()}/requests`, {
+    text: '列表排序反了\n点表头两次',
+    fields: { project_id: project },
   });
 const check = async (a: Admin, user: Who, project?: string) => {
   const q = `?user_id=${uid[user]}${project ? `&project_id=${project}` : ''}`;
@@ -156,9 +156,10 @@ describe('角色策略：拒绝优先（06 §2.3）', () => {
     );
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ effect: 'deny', project_id: A.projectId, suspended: false });
+    // other places are open to them; this one reads as one that is not there
     expect(await createTicket('admin', A.projectId)).toMatchObject({
-      status: 403,
-      body: { code: 'auth.forbidden' },
+      status: 404,
+      body: { code: 'request.place_unavailable' },
     });
     // the other project, and the project itself, are untouched
     expect((await createTicket('admin', projectB)).body.code).toBe('project.no_repos');

@@ -33,6 +33,7 @@ import { createTestDb, type TestDb } from './db.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { rpc, runnerKeys } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const exec = promisify(execFile);
 const GIT_TIMEOUT = 60_000;
@@ -193,10 +194,10 @@ describe('Git 代理（AC4d-2）', () => {
   it(
     '执行器拿短期令牌经服务端克隆、推本单分支；平台凭据不出服务端，推上去的每次都记账',
     async () => {
-      const created = await call('POST', `/projects/${A.projectId}/tickets`, {
+      const created = await newTicket(db, A, {
         title: '列表排序反了',
         body: '最新的在最下面',
-        repro_steps: ['打开列表'],
+        reproSteps: ['打开列表'],
       });
       flowId = created.flow_id as string;
       ticketId = created.id as string;

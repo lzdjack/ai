@@ -23,6 +23,7 @@ import * as aiStep from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 const heads = new Map<string, string>();
@@ -197,14 +198,13 @@ afterAll(async () => {
 
 describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条）', () => {
   it('未确认验收检查回 409，工单详情带 checks 与 need_confirm，确认版本错回 409，正确确认后审核通过 200', async () => {
-    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+    const created = await newTicket(db, A, {
       title: '导出的 CSV 少了标题行',
       body: '导出结果第一行直接是数据，没有表头',
     });
-    expect(created.status).toBe(201);
-    const ticketId = created.body.id as string;
-    const no = created.body.no as string;
-    const flowId = created.body.flow_id as string;
+    const ticketId = created.id as string;
+    const no = created.no as string;
+    const flowId = created.flow_id as string;
     const head = sha();
     const ACCEPT = 'demo-web/src/export/header.test.ts';
 

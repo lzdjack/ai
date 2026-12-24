@@ -30,6 +30,7 @@ import * as aiStep from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
+import { newTicket } from './new-ticket.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 const heads = new Map<string, string>();
@@ -248,14 +249,13 @@ async function listed(id: string) {
 }
 
 async function approvedTicket(title: string) {
-  const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+  const created = await newTicket(db, A, {
     title,
     body: 'x',
   });
-  expect(created.status).toBe(201);
-  const id = created.body.id as string;
-  const no = created.body.no as string;
-  const flowId = created.body.flow_id as string;
+  const id = created.id as string;
+  const no = created.no as string;
+  const flowId = created.flow_id as string;
   const branch = `fix/main/${no}`;
   const head = sha();
   const delivery = { root_cause: 'r', summary: 's', verification: 'v' };
