@@ -264,10 +264,6 @@ html.dark .ik-sec {
   min-height: var(--ctl-md);
   padding-block: 5px;
 }
-.ik-keep {
-  margin-top: 10px;
-  text-align: left;
-}
 .ik-dry-r {
   flex: none;
   max-width: 55%;

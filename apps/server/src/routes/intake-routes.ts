@@ -1,5 +1,5 @@
-// /v1 routes of intake (docs/06 §4, §10.3): triggers and their preview, collection state, unmatched
-// reports, external identities and identity issues.
+// /v1 routes of intake (docs/06 §4, §10.3): triggers and their preview, collection state,
+// external identities and identity issues.
 import {
   BindIdentityRequest,
   CollectStatusList,
@@ -7,7 +7,6 @@ import {
   ResolveIdentityIssueRequest,
   IdentityIssueList,
   IdentityIssueRow,
-  ResolveUnmatchedRequest,
   SaveTicketFieldsRequest,
   SaveTicketFieldsResponse,
   SaveTriggerRequest,
@@ -120,15 +119,6 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   );
   app.get('/v1/workspaces/:ws/intake/recent', { schema: { params: Ws } }, async (req) =>
     ik.recentIntake(db, user(req), p<Static<typeof Ws>>(req).ws),
-  );
-  app.get('/v1/workspaces/:ws/intake/unmatched', { schema: { params: Ws } }, async (req) =>
-    ik.listUnmatched(db, user(req), p<Static<typeof Ws>>(req).ws),
-  );
-  app.post(
-    '/v1/workspaces/:ws/intake/unmatched/:id/resolve',
-    { schema: { params: Item, body: ResolveUnmatchedRequest } },
-    async (req) =>
-      ik.resolveUnmatched(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as never),
   );
 
   // 成员与身份

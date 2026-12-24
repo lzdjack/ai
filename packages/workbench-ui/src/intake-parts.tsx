@@ -10,9 +10,8 @@ import {
   type IdentityRow,
   type RecentIntake,
   type ResolveIdentityIssueRequest,
-  type ResolveUnmatchedRequest,
+  type RequestView,
   type TriggerWidget,
-  type UnmatchedItemRow,
 } from '@cloudcraft/core-protocol';
 import type { StatusPillProps, Translate } from '@cloudcraft/ui-kit';
 
@@ -26,8 +25,10 @@ export interface Person {
 export interface IntakeCalls {
   sources(): Promise<CollectStatus[]>;
   recent(): Promise<RecentIntake[]>;
-  unmatched(): Promise<UnmatchedItemRow[]>;
-  resolveUnmatched(id: string, body: ResolveUnmatchedRequest): Promise<unknown>;
+  /** the reports that wait to be told where their code is */
+  waiting(): Promise<RequestView[]>;
+  answer(r: RequestView, projectId: string): Promise<RequestView>;
+  drop(r: RequestView): Promise<unknown>;
   collect(connectorId: string): Promise<unknown>;
   identities(): Promise<IdentityRow[]>;
   unbind(id: string): Promise<unknown>;

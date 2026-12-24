@@ -12,23 +12,21 @@ import {
   EVIDENCE_LIMIT,
   EVIDENCE_TYPES,
   evidenceFileName,
-  grants,
   isRecording,
   RECORDING_LIMIT,
   TICKET_FILE_TYPES,
   type EvidenceKind,
   type TicketAttachment,
-  type TicketFile,
   type TicketFileType,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
-import { evidences, projects, rounds, tickets } from '../db/schema/index.ts';
+import { evidences, requestFiles, rounds, tickets } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { inWorkspace } from './iam-service.ts';
 
 export const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
   path.join(dir, ws, evidenceFileName(sha256, contentType));
@@ -207,42 +205,38 @@ async function ticketRound(tx: Tx, ticketId: string) {
 }
 
 /**
- * A screenshot or recording for a ticket its uploader is about to make (06 §17.1 第 17 条): without a
- * round until `takeFiles` hands it to the ticket; what no ticket took is purged a day later.
+ * A screenshot or recording for a request its uploader is about to make (06 §16.20.1 第 31 条). `may`
+ * says whether they can make one; what no request took is purged a day later.
  */
-export async function uploadTicketFile(
+export async function uploadRequestFile(
   db: Db,
   dir: string,
   userId: string,
   ws: string,
-  projectId: string,
   u: Upload,
+  may: (tx: Tx) => Promise<void>,
   /** made by the caller: the same file sent again is kept once */
   id?: string,
 ): Promise<TicketAttachment> {
-  const may = async (tx: Tx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:create' });
-    const [p] = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
-    if (!p) throw new ApiFailure(404, 'project.not_found');
-    return id ? uploadedBefore(tx, id, projectId, userId) : null;
+  const before = async (tx: Tx) => {
+    await may(tx);
+    return id ? uploadedBefore(tx, id, userId) : null;
   };
-  const before = await inWorkspace(db, userId, ws, may);
-  if (before) return before;
+  const had = await inWorkspace(db, userId, ws, before);
+  if (had) return had;
   const file = await receive(dir, ws, TICKET_FILE_TYPES, u);
   try {
     return await inWorkspace(db, userId, ws, async (tx, ctx) => {
-      const meanwhile = await may(tx);
+      const meanwhile = await before(tx);
       if (meanwhile) return meanwhile;
-      const row = await insertRow(tx, ctx, evidences, {
-        ...file.row,
+      const { name, sha256, contentType, sizeBytes } = file.row;
+      const row = await insertRow(tx, ctx, requestFiles, {
         ...(id ? { id } : {}),
-        projectId,
-        roundId: null,
         uploadedBy: userId,
+        name,
+        sha256,
+        contentType,
+        sizeBytes,
       });
       file.keep();
       return { id: row.id, name: row.name };
@@ -256,56 +250,37 @@ export async function uploadTicketFile(
 async function uploadedBefore(
   tx: Tx,
   id: string,
-  projectId: string,
   userId: string,
 ): Promise<TicketAttachment | null> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:upload'), hashtext(${id}))`);
-  const [e] = await tx
-    .select()
-    .from(evidences)
-    .where(
-      and(
-        eq(evidences.id, id),
-        eq(evidences.projectId, projectId),
-        eq(evidences.uploadedBy, userId),
-      ),
-    );
-  if (!e) return null;
-  if (e.deletedAt || e.storageState !== 'active') throw new ApiFailure(400, 'attachment.not_found');
-  return { id: e.id, name: e.name };
+  const [f] = await tx.select().from(requestFiles).where(eq(requestFiles.id, id));
+  if (!f) return null;
+  if (f.deletedAt || f.uploadedBy !== userId) throw new ApiFailure(400, 'attachment.not_found');
+  return { id: f.id, name: f.name };
 }
 
 /**
- * The files a new ticket takes, in the order given: the caller's own uploads to the project no other
- * ticket has. 400 for anything else. Held until the transaction ends, so the purge leaves them.
+ * The files a new request takes, in the order given: the caller's own uploads no other request has. 400
+ * for anything else. Held until the transaction ends, so the purge leaves them.
  */
-export async function takeFiles(
-  tx: Tx,
-  projectId: string,
-  userId: string,
-  ids: readonly string[] | undefined,
-): Promise<TicketFile[]> {
-  const want = [...new Set(ids ?? [])];
-  if (!want.length) return [];
+export async function filesForRequest(tx: Tx, userId: string, ids: readonly string[]) {
+  if (!ids.length) return [];
   const rows = await tx
     .select()
-    .from(evidences)
+    .from(requestFiles)
     .where(
       and(
-        inArray(evidences.id, want),
-        eq(evidences.projectId, projectId),
-        eq(evidences.kind, 'attachment'),
-        eq(evidences.uploadedBy, userId),
-        isNull(evidences.roundId),
-        isNull(evidences.deletedAt),
-        eq(evidences.storageState, 'active'),
+        inArray(requestFiles.id, [...ids]),
+        eq(requestFiles.uploadedBy, userId),
+        isNull(requestFiles.requestId),
+        isNull(requestFiles.deletedAt),
       ),
     )
     .for('update');
-  return want.map((id) => {
-    const e = rows.find((r) => r.id === id);
-    if (!e) throw new ApiFailure(400, 'attachment.not_found');
-    return { id, name: e.name, content_type: e.contentType, size_bytes: e.sizeBytes };
+  return ids.map((id) => {
+    const f = rows.find((r) => r.id === id);
+    if (!f) throw new ApiFailure(400, 'attachment.not_found');
+    return f;
   });
 }
 
@@ -347,7 +322,7 @@ export async function attachmentsFor(
   return want.map((id) => ({ id, name: ok.get(id)! }));
 }
 
-/** files uploaded for a ticket that was never made are kept this long */
+/** files uploaded for a request nobody made are kept this long */
 const UNUSED_HOURS = 24;
 
 /**
@@ -368,7 +343,7 @@ export async function purgeExpiredEvidence(db: Db, dir: string, o: { traceDays: 
     }
   };
   await drain('select * from sys_purge_evidence($1, $2, $3)', ['trace', o.traceDays]);
-  await drain('select * from sys_purge_unused_attachments($1, $2)', [UNUSED_HOURS]);
+  await drain('select * from sys_purge_unused_request_files($1, $2)', [UNUSED_HOURS]);
   // screenshots, videos and replays of projects that turned on 截图和录像保留, in their purge hour
   await drain('select * from sys_purge_project_evidence($1)', []);
 }

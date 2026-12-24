@@ -1,4 +1,4 @@
-// Intake (docs/06 §4): triggers, collection, dedup, finding people, unmatched reports.
+// Intake (docs/06 §4): triggers, collection, dedup, finding people, reports waiting for a place.
 //   collection: one `intake_collect` work item per ticket-source connector. cc-sys claims it, reads
 //     the triggers and opens the credential (transaction 1), asks the plugin for every project's
 //     condition in one call with retries — no transaction open — then writes what happened to each
@@ -10,8 +10,10 @@
 //   people (06 §4.4): external user id → identities → active member; whoever is missing becomes an
 //     identity_issue, resolved by binding, a ticket-only fixer, or giving the ticket back.
 //   custom fields (06 §4.8): the platform's condition finds a report, the rules' field conditions decide
-//     its project here (source-fields.ts). One no rule takes waits in 需处理 or, if the connector says so,
-//     is left out; a rule saved later takes the waiting ones it fits.
+//     its project here (source-fields.ts). One no rule takes waits for a person or, if the connector says
+//     so, is left out.
+//   place (06 §16.20.1): a rule may name no project. Every report collected is a row of ticket_requests:
+//     ticketed at once when its project is known, waiting otherwise (request-service.ts takes it on).
 import { isDeepStrictEqual } from 'node:util';
 import {
   DEFAULT_ENV_MAPPING,
@@ -30,7 +32,6 @@ import {
   type PriorityMapping,
   type RecentIntake,
   type ResolveIdentityIssueRequest,
-  type ResolveUnmatchedRequest,
   type PreviewTriggerRequest,
   SOURCE_FIELD_LIMITS,
   type SaveTriggerRequest,
@@ -39,10 +40,13 @@ import {
   type TicketSourceConnector,
   type TriggerPreview,
   type TriggerRow,
-  type UnmatchedItemRow,
+  type RequestPlace,
+  type RequestReason,
+  type UncoveredValue,
   type DeleteConfigQuery,
   type DeleteResult,
   isTicketSource,
+  maskSecrets,
   withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
@@ -57,12 +61,12 @@ import {
 } from '../db/client.ts';
 import {
   collectRuns,
-  collectUnmatchedItems,
   connectors,
   identities,
   identityIssues,
   projects,
   ticketAssignees,
+  ticketRequests,
   tickets,
   triggers,
   workItems,
@@ -80,6 +84,7 @@ import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
 import { checkedConditions, lockConnector, markMissing } from './source-field-service.ts';
 import { keepValues, mergeValues, rulesTaking, uncovered, withTexts } from './source-fields.ts';
+import { onlyPlace } from './request-places.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
 import { applySourceStates, clearRecall, watchedTickets } from './source-recall-service.ts';
 import {
@@ -101,8 +106,6 @@ const PULL_LIMIT = 200;
 /** reports one states() call asks about at most */
 const STATES_CHUNK = 50;
 const PREVIEW_LIMIT = 5;
-/** waiting reports a saved rule is tried on at most, the newest first (06 §4.8 item 9) */
-const REPLAY_LIMIT = 200;
 const LEASE_SECONDS = 120;
 
 async function need(tx: Tx, userId: string, key: string) {
@@ -196,9 +199,8 @@ export async function listTriggers(
 }
 
 /**
- * One project's trigger on this connector, created or changed (06 §4.1). A new trigger only takes
- * reports that enter the target state from now on. Collection is queued at once, and the reports
- * waiting because no rule took their fields are tried again.
+ * A project's trigger on this connector, or the one that names no project, created or changed (06 §4.1).
+ * A new trigger only takes reports that enter the target state from now on. Collection is queued at once.
  */
 export async function saveTrigger(
   db: Db,
@@ -213,11 +215,13 @@ export async function saveTrigger(
     const { plugin } = await sourceConnector(tx, s, connectorId);
     const connector = await lockConnector(tx, connectorId);
     if (connector.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
-    const [project] = await tx
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
-    if (!project) throw new ApiFailure(404, 'project.not_found');
+    if (req.project_id) {
+      const [project] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
+      if (!project) throw new ApiFailure(404, 'project.not_found');
+    }
     const values = {
       mode: req.mode ?? 'poll',
       pollIntervalSec: req.poll_interval_sec ?? TRIGGER_DEFAULTS.poll_interval_sec,
@@ -235,7 +239,7 @@ export async function saveTrigger(
       .from(triggers)
       .where(
         and(
-          eq(triggers.projectId, project.id),
+          req.project_id ? eq(triggers.projectId, req.project_id) : isNull(triggers.projectId),
           eq(triggers.connectorId, connectorId),
           isNull(triggers.deletedAt),
         ),
@@ -244,13 +248,12 @@ export async function saveTrigger(
       ? await updateRow(tx, ctx, triggers, existing.id, values as never, {
           expectedRev: req.rev,
         })
-      : await insertRow(tx, ctx, triggers, { projectId: project.id, connectorId, ...values });
+      : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
     await enqueueWork(tx, ctx, {
       kind: INTAKE_COLLECT,
       singletonKey: singletonOf(connectorId),
       payload: { connector_id: connectorId },
     });
-    await replayUnmatched(tx, ctx, connector);
     return { row, plugin, picked: connector.ticketFields };
   });
   return triggerRow(got.row, got.plugin, got.picked);
@@ -326,7 +329,7 @@ export async function previewTrigger(
   const saved = o.rules.find((t) => t.projectId === req.project_id);
   const draft = {
     id: 'preview',
-    projectId: 'preview',
+    projectId: req.project_id === null ? null : 'preview',
     condition,
     fieldConditions: req.field_conditions
       ? checkedConditions(req.field_conditions, o.picked)
@@ -367,19 +370,18 @@ export async function previewTrigger(
 }
 
 /** Of the latest reports: those the draft takes, and the values no rule takes (06 §4.8 item 13). */
-function byRule<R extends { id: string; projectId: string; fieldConditions: FieldCondition[] }>(
-  items: IntakeItem[],
-  rules: R[],
-  draft: R,
-  picked: TicketField[],
-) {
+function byRule<
+  R extends { id: string; projectId: string | null; fieldConditions: FieldCondition[] },
+>(items: IntakeItem[], rules: R[], draft: R, picked: TicketField[]) {
   const taken: IntakeItem[] = [];
   const by = new Map<string, TriggerPreview['unmatched'][number]>();
   for (const item of items) {
     const hit = rules.filter((t) => item.matched.includes(t.id));
     if (!hit.length) continue;
     const takers = rulesTaking(hit, item, picked);
-    if (takers.includes(draft)) taken.push(item);
+    // a rule that names a project goes before the one that names none
+    if (takers.includes(draft) && (draft.projectId || takers.every((t) => !t.projectId)))
+      taken.push(item);
     if (takers.length) continue;
     for (const v of uncovered(hit, item, picked)) {
       const k = JSON.stringify([v.key, v.id]);
@@ -527,219 +529,54 @@ export function recentIntake(db: Db, userId: string, ws: string, limit = 50) {
   });
 }
 
+type Rule = typeof triggers.$inferSelect;
+type Request = typeof ticketRequests.$inferSelect;
+
 /**
- * A report as kept in the unmatched list: with the platform conditions that found it, so that a rule
- * saved later can be tried on it. A rule finds it when its platform condition is one of these.
+ * A report as kept while it waits: with the platform conditions that found it, so it can be told which
+ * rules it is about. A rule found it when its platform condition is one of these.
  */
 type WaitingItem = IntakeItem & { found_by?: unknown[] };
 const foundBy = <R extends { condition: unknown }>(item: WaitingItem, rules: R[]) =>
   rules.filter((t) => item.found_by?.some((c) => isDeepStrictEqual(c, t.condition)));
 
-type Rule = typeof triggers.$inferSelect;
-const unmatchedRow = (
-  u: typeof collectUnmatchedItems.$inferSelect,
-  /** the connector's rules and picked fields, for a report whose fields no rule takes */
-  of?: { rules: Rule[]; picked: TicketField[] },
-): UnmatchedItemRow => {
-  const item = u.item as WaitingItem;
-  return {
-    id: u.id,
-    connector_id: u.connectorId,
-    external_id: u.externalId,
-    key: item.key,
-    title: item.title,
-    url: item.url,
-    status: u.status as UnmatchedItemRow['status'],
-    candidate_project_ids: u.candidateProjectIds,
-    uncovered:
-      of && u.status === 'field_unmatched'
-        ? uncovered(foundBy(item, of.rules), item, of.picked)
-        : [],
-    ticket_id: u.ticketId,
-    created_at: u.createdAt.toISOString(),
-    rev: u.rev,
-  };
-};
-
-export function listUnmatched(db: Db, userId: string, ws: string) {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:tickets:view');
-    const rows = await tx
-      .select()
-      .from(collectUnmatchedItems)
-      .where(
-        and(
-          inArray(collectUnmatchedItems.status, [
-            'unassigned',
-            'multi_matched',
-            'field_unmatched',
-            'skipped_transient',
-          ]),
-          isNull(collectUnmatchedItems.deletedAt),
-        ),
-      )
-      .orderBy(desc(collectUnmatchedItems.createdAt));
-    const of = new Map<string, { rules: Rule[]; picked: TicketField[] }>();
-    const waiting = rows.filter((u) => u.status === 'field_unmatched').map((u) => u.connectorId);
-    if (waiting.length)
-      await withAllProjects(tx, async () => {
-        for (const c of await tx.select().from(connectors).where(inArray(connectors.id, waiting)))
-          of.set(c.id, { rules: await rulesOf(tx, c.id), picked: c.ticketFields });
-      });
-    return {
-      items: rows.map((u) => unmatchedRow(u, of.get(u.connectorId))),
-      next_cursor: null,
-      has_more: false,
-    };
-  });
-}
-
 /**
- * 去指定项目 (06 §4.5): the ticket is created in that project, as collection would have; or archived.
- * 以后都收进这个项目 (`remember`, 06 §4.8 item 8): the value joins that project's condition too.
+ * What the rules, as they are now, say of the waiting reports: the projects they name, and the values no
+ * rule takes (06 §4.8). Over all projects: the caller drops those the reader does not see.
  */
-export function resolveUnmatched(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: ResolveUnmatchedRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:tickets:create');
-    const [at] = await tx
-      .select({ connectorId: collectUnmatchedItems.connectorId })
-      .from(collectUnmatchedItems)
-      .where(eq(collectUnmatchedItems.id, id));
-    if (!at) throw new ApiFailure(404, 'intake.unmatched_not_found');
-    // the connector first, then its reports, as a pull and a saved rule do
-    const [connector] = await tx
-      .select()
-      .from(connectors)
-      .where(eq(connectors.id, at.connectorId))
-      .for('no key update');
-    const [u] = await tx
-      .select()
-      .from(collectUnmatchedItems)
-      .where(eq(collectUnmatchedItems.id, id))
-      .for('update');
-    if (!u || u.deletedAt) throw new ApiFailure(404, 'intake.unmatched_not_found');
-    if (u.status === 'resolved' || u.status === 'archived')
-      throw new ApiFailure(409, 'intake.unmatched_closed');
-    if (req.action === 'archive') {
-      const row = await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
-        status: 'archived',
-        resolvedBy: userId,
-      } as never);
-      return unmatchedRow(row);
-    }
-    const [trigger] = await tx
-      .select()
-      .from(triggers)
-      .where(
-        and(
-          eq(triggers.projectId, req.project_id),
-          eq(triggers.connectorId, u.connectorId),
-          isNull(triggers.deletedAt),
-        ),
-      );
-    if (req.remember)
-      await rememberValue(
-        tx,
-        ctx,
-        trigger,
-        connector!.ticketFields,
-        u.item as IntakeItem,
-        req.remember,
-      );
-    const out = await intakeOne(
-      tx,
-      ctx,
-      u.connectorId,
-      u.item as IntakeItem,
-      req.project_id,
-      trigger,
-    );
-    const row = await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
-      status: 'resolved',
-      ticketId: out.ticket_id,
-      resolvedBy: userId,
-    } as never);
-    if (req.remember) await replayUnmatched(tx, ctx, connector!);
-    return unmatchedRow(row);
-  });
-}
-
-/** Adds a value this report has to the rule's own condition on that field; a rule without one says no. */
-async function rememberValue(
-  tx: Tx,
-  ctx: ActorCtx,
-  rule: Rule | undefined,
-  picked: TicketField[],
-  item: IntakeItem,
-  v: { key: string; id: string },
-) {
-  await need(tx, ctx.actorUserId!, 'core:projects:manage');
-  const field = item.fields?.find((f) => f.key === v.key);
-  const value = v.id
-    ? field?.values.find((x) => x.id === v.id)
-    : field && !field.values.length && { id: '', text: '' };
-  if (!value || !rule?.fieldConditions.some((c) => c.key === v.key))
-    throw new ApiFailure(400, 'trigger.field_unknown', { key: v.key });
-  await updateRow(tx, ctx, triggers, rule.id, {
-    fieldConditions: checkedConditions(
-      rule.fieldConditions.map((c) =>
-        c.key === v.key ? { ...c, values: [...c.values, { id: value.id, text: value.text }] } : c,
-      ),
-      picked,
-    ),
-  } as never);
-}
-
-/**
- * The connector's reports no rule took, tried on its rules as they are now, in the transaction that
- * changed one (06 §4.8 item 9): taken when one project is left, for a person to choose when several are.
- */
-async function replayUnmatched(
-  tx: Tx,
-  ctx: ActorCtx,
-  connector: Pick<typeof connectors.$inferSelect, 'id' | 'ticketFields'>,
-) {
+export async function hintsOf(tx: Tx, rows: Request[]) {
+  const out = new Map<string, { projectIds: string[]; uncovered: UncoveredValue[] }>();
+  const ids = [...new Set(rows.flatMap((r) => r.connectorId ?? []))];
+  if (!ids.length) return out;
   await withAllProjects(tx, async () => {
-    const rows = await tx
-      .select()
-      .from(collectUnmatchedItems)
-      .where(
-        and(
-          eq(collectUnmatchedItems.connectorId, connector.id),
-          eq(collectUnmatchedItems.status, 'field_unmatched'),
-          isNull(collectUnmatchedItems.deletedAt),
-        ),
-      )
-      .orderBy(desc(collectUnmatchedItems.createdAt))
-      .limit(REPLAY_LIMIT)
-      .for('update');
-    if (!rows.length) return;
-    const rules = await rulesOf(tx, connector.id);
-    for (const u of rows) {
-      const item = u.item as WaitingItem;
-      const taking = rulesTaking(foundBy(item, rules), item, connector.ticketFields);
-      const projectIds = [...new Set(taking.map((t) => t.projectId))];
-      if (!projectIds.length) continue;
-      if (projectIds.length > 1) {
-        await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
-          status: 'multi_matched',
-          candidateProjectIds: projectIds,
-        } as never);
-        continue;
+    for (const c of await tx.select().from(connectors).where(inArray(connectors.id, ids))) {
+      const rules = await rulesOf(tx, c.id);
+      for (const r of rows.filter((x) => x.connectorId === c.id)) {
+        const item = r.item as WaitingItem;
+        const found = foundBy(item, rules);
+        const taking = rulesTaking(found, item, c.ticketFields);
+        out.set(r.id, {
+          projectIds: named(taking.length ? taking : found),
+          uncovered: r.reason === 'field_unmatched' ? uncovered(found, item, c.ticketFields) : [],
+        });
       }
-      const out = await intakeOne(tx, ctx, connector.id, item, projectIds[0]!, taking[0]!);
-      await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
-        status: 'resolved',
-        ticketId: out.ticket_id,
-        resolvedBy: ctx.actorUserId,
-      } as never);
     }
+  });
+  return out;
+}
+
+const named = (rules: Rule[]) => [...new Set(rules.flatMap((t) => t.projectId ?? []))];
+
+/** A waiting report whose place a person chose: the ticket collection would have made there (06 §4.5). */
+export function ticketOfCollected(tx: Tx, ctx: ActorCtx, r: Request, projectId: string) {
+  // its earlier tickets count wherever they are, also where this person does not see them
+  return withAllProjects(tx, async () => {
+    const item = r.item as WaitingItem;
+    const rules = await rulesOf(tx, r.connectorId!);
+    const rule =
+      rules.find((t) => t.projectId === projectId) ??
+      foundBy(item, rules).find((t) => !t.projectId);
+    return intakeOne(tx, ctx, r.connectorId!, item, projectId, rule);
   });
 }
 
@@ -1004,7 +841,8 @@ interface Deciding {
 
 /**
  * Which project takes a report (06 §4.5, §4.8 item 6): of the rules whose platform condition found it,
- * those its fields fit. Anything but exactly one project goes to the unmatched list.
+ * those its fields fit. One project named: that one. None named: the only one there is, if so (§16.20.1
+ * 第 32 条). Anything else waits.
  */
 async function collectItem(
   tx: Tx,
@@ -1018,9 +856,8 @@ async function collectItem(
   );
   if (!hit.length) return null;
   const taking = rulesTaking(hit, item, at.picked);
-  const projectIds = [...new Set(taking.map((t) => t.projectId))];
   // a report already collected stays where it is, whatever its fields say now (06 §4.8 item 12)
-  if (hit.some((t) => t.fieldConditions.length)) {
+  if (hit.some((t) => t.fieldConditions.length || !t.projectId)) {
     const [known] = await tx
       .select({ projectId: tickets.projectId })
       .from(tickets)
@@ -1033,69 +870,109 @@ async function collectItem(
         ),
       )
       .limit(1);
-    if (known) return take(tx, ctx, at.connectorId, item, known.projectId, undefined);
+    if (known)
+      return take(tx, ctx, at.connectorId, item, {
+        place: { project_id: known.projectId, by: 'rule' },
+        rule: undefined,
+      });
   }
-  if (!projectIds.length && at.skip) return resultOf(item, 'no_rule');
-  if (!item.still_in_target || projectIds.length !== 1) {
-    const found: WaitingItem = { ...item, found_by: hit.map((t) => t.condition) };
-    return unmatched(
-      tx,
-      ctx,
-      at.connectorId,
-      found,
-      !item.still_in_target
-        ? 'skipped_transient'
-        : projectIds.length
-          ? 'multi_matched'
-          : 'field_unmatched',
-      projectIds.length ? projectIds : [...new Set(hit.map((t) => t.projectId))],
-    );
-  }
-  return take(tx, ctx, at.connectorId, item, projectIds[0]!, taking[0]!);
+  if (!taking.length && at.skip) return resultOf(item, 'no_rule', null);
+  const to = item.still_in_target ? await placeOf(tx, taking) : null;
+  if (to) return take(tx, ctx, at.connectorId, item, to);
+  return wait(
+    tx,
+    ctx,
+    at.connectorId,
+    { ...item, found_by: hit.map((t) => t.condition) } satisfies WaitingItem,
+    !item.still_in_target ? 'skipped_transient' : taking.length ? 'not_found' : 'field_unmatched',
+  );
 }
 
-/** A report with a project; the same hand-over no longer waits for a person because of its fields. */
+interface Placed {
+  place: RequestPlace;
+  /** whose priority and environment mapping the ticket gets */
+  rule: Rule | undefined;
+}
+
+async function placeOf(tx: Tx, taking: Rule[]): Promise<Placed | null> {
+  const ids = named(taking);
+  if (ids.length > 1 || !taking.length) return null;
+  if (ids.length)
+    return {
+      place: { project_id: ids[0]!, by: 'rule' },
+      rule: taking.find((t) => t.projectId === ids[0]),
+    };
+  const only = await onlyPlace(tx, null);
+  return only ? { place: { project_id: only, by: 'only' }, rule: taking[0] } : null;
+}
+
+/** The row of this hand-over; also one a person took off the list. The connector is locked by now. */
+async function requestOf(tx: Tx, connectorId: string, item: IntakeItem) {
+  const [row] = await tx
+    .select()
+    .from(ticketRequests)
+    .where(
+      and(
+        eq(ticketRequests.connectorId, connectorId),
+        eq(ticketRequests.externalId, item.external_id),
+        eq(ticketRequests.deliveryKey, item.delivery_key),
+      ),
+    );
+  return row;
+}
+const dropped = (r: Request | undefined) => !!r && (!!r.deletedAt || r.status === 'archived');
+
+/** What a request keeps of a report: the report itself, and its words with passwords masked (第 48 条). */
+const kept = (connectorId: string, item: WaitingItem) => ({
+  origin: 'collect',
+  connectorId,
+  externalId: item.external_id,
+  deliveryKey: item.delivery_key,
+  item,
+  text: maskSecrets(item.snapshot.body).text,
+});
+
+/** A report with a place: its ticket, and the hand-over no longer waits. */
 async function take(
   tx: Tx,
   ctx: ActorCtx,
   connectorId: string,
   item: IntakeItem,
-  projectId: string,
-  rule: Rule | undefined,
-) {
-  const out = await intakeOne(tx, ctx, connectorId, item, projectId, rule);
-  const old = await waitingRow(tx, connectorId, item);
-  if (old)
-    await updateRow(tx, ctx, collectUnmatchedItems, old.id, {
-      status: 'resolved',
-      ticketId: out.ticket_id,
-    } as never);
+  to: Placed,
+): Promise<CollectRunItem | null> {
+  const had = await requestOf(tx, connectorId, item);
+  if (dropped(had)) return null;
+  const out = await intakeOne(tx, ctx, connectorId, item, to.place.project_id, to.rule);
+  const made = out.result === 'created' || out.result === 'waiting_onboard';
+  const done = {
+    status: 'ticketed',
+    reason: null,
+    place: { ...to.place, project_id: out.project_id! },
+    ticketId: out.ticket_id,
+  };
+  if (had && (made || had.status !== 'ticketed'))
+    await publishRequest(
+      tx,
+      ctx,
+      await updateRow(tx, ctx, ticketRequests, had.id, { item, ...done } as never),
+    );
+  else if (!had && made)
+    await insertRow(tx, ctx, ticketRequests, { ...kept(connectorId, item), ...done });
   return out;
 }
 
-async function waitingRow(tx: Tx, connectorId: string, item: IntakeItem) {
-  const [row] = await tx
-    .select()
-    .from(collectUnmatchedItems)
-    .where(
-      and(
-        eq(collectUnmatchedItems.connectorId, connectorId),
-        eq(collectUnmatchedItems.externalId, item.external_id),
-        eq(collectUnmatchedItems.deliveryKey, item.delivery_key),
-        eq(collectUnmatchedItems.status, 'field_unmatched'),
-        isNull(collectUnmatchedItems.deletedAt),
-      ),
-    );
-  return row;
-}
-
-const resultOf = (item: IntakeItem, result: 'unmatched' | 'no_rule'): CollectRunItem => ({
+const resultOf = (
+  item: IntakeItem,
+  result: 'waiting' | 'no_rule',
+  requestId: string | null,
+): CollectRunItem => ({
   external_id: item.external_id,
   key: item.key,
   title: item.title,
   project_id: null,
   result,
   ticket_id: null,
+  request_id: requestId,
   missing_people: false,
 });
 
@@ -1132,21 +1009,22 @@ async function applySourceFields(
         project_id: t.projectId,
         result: 'updated',
         ticket_id: t.id,
+        request_id: null,
         missing_people: false,
       });
   }
   return out;
 }
 
-async function unmatched(
+/** A report whose place nobody knows yet: one row a hand-over, judged by what the report says now. */
+async function wait(
   tx: Tx,
   ctx: ActorCtx,
   connectorId: string,
   item: WaitingItem,
-  status: 'unassigned' | 'multi_matched' | 'field_unmatched' | 'skipped_transient',
-  projectIds: string[],
+  reason: RequestReason,
 ): Promise<CollectRunItem | null> {
-  // the same hand-over twice is one row; a ticket made for it already means nothing to do
+  // a ticket made for it already means nothing to do
   const [ticket] = await tx
     .select({ id: tickets.id })
     .from(tickets)
@@ -1158,39 +1036,39 @@ async function unmatched(
       ),
     );
   if (ticket) return null;
-  const inserted = await tx
-    .insert(collectUnmatchedItems)
-    .values({
-      workspaceId: ctx.workspaceId,
-      connectorId,
-      externalId: item.external_id,
-      deliveryKey: item.delivery_key,
-      status,
-      candidateProjectIds: projectIds,
-      item,
-    })
-    .onConflictDoNothing()
-    .returning();
-  const row = inserted[0];
-  if (!row) {
-    // one still waiting is judged by what the report says now
-    const old = await waitingRow(tx, connectorId, item);
-    if (old && !isDeepStrictEqual(old.item, JSON.parse(JSON.stringify(item))))
-      await updateRow(tx, ctx, collectUnmatchedItems, old.id, {
-        item,
-        status,
-        candidateProjectIds: projectIds,
-      } as never);
-    return null;
+  const had = await requestOf(tx, connectorId, item);
+  if (!had) {
+    const row = await insertRow(tx, ctx, ticketRequests, {
+      ...kept(connectorId, item),
+      status: 'waiting',
+      reason,
+    });
+    await publishRequest(tx, ctx, row);
+    return resultOf(item, 'waiting', row.id);
   }
-  await recordEvent(tx, ctx, {
-    action: 'create',
-    entityType: 'collect_unmatched_items',
-    entityId: row.id,
-    display: item.key,
-    after: { status, external_id: item.external_id, key: item.key },
+  const same =
+    had.reason === reason && isDeepStrictEqual(had.item, JSON.parse(JSON.stringify(item)));
+  if (had.status === 'waiting' && !dropped(had) && !same)
+    await publishRequest(
+      tx,
+      ctx,
+      await updateRow(tx, ctx, ticketRequests, had.id, {
+        ...kept(connectorId, item),
+        reason,
+      } as never),
+    );
+  return null;
+}
+
+/** Everybody hears that a request changed; what it says is read by those who may (request-service.ts). */
+export function publishRequest(tx: Tx, ctx: ActorCtx, r: Request) {
+  return publish(tx, ctx, {
+    entity: 'ticket_request',
+    entityId: r.id,
+    op: r.deletedAt ? 'tombstone' : 'upsert',
+    rev: r.rev,
+    row: { id: r.id, status: r.status },
   });
-  return resultOf(item, 'unmatched');
 }
 
 /** Active members bound to these external people, and who is missing (06 §4.4). */
@@ -1268,6 +1146,7 @@ async function intakeOne(
         project_id: same.projectId,
         result: 'duplicate',
         ticket_id: same.id,
+        request_id: null,
         missing_people: false,
       };
     }
@@ -1286,6 +1165,7 @@ async function intakeOne(
       project_id: t.projectId,
       result: 'updated',
       ticket_id: t.id,
+      request_id: null,
       missing_people: false,
     };
   }
@@ -1306,6 +1186,7 @@ async function intakeOne(
       project_id: t.projectId,
       result: 'reentered',
       ticket_id: t.id,
+      request_id: null,
       missing_people: false,
     };
   }
@@ -1339,6 +1220,7 @@ async function intakeOne(
     ...base,
     result: waiting ? 'waiting_onboard' : 'created',
     ticket_id: ticket.id,
+    request_id: null,
     missing_people: missing.length > 0,
   };
 }

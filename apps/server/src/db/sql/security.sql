@@ -312,17 +312,6 @@ drop trigger if exists cc_append_only on collect_runs;
 drop trigger if exists cc_visible_to_creator on collect_runs;
 drop trigger if exists cc_audit_probe on collect_runs;
 
--- collect_unmatched_items (workspace, audit)
-alter table collect_unmatched_items enable row level security;
-alter table collect_unmatched_items force row level security;
-drop policy if exists cc_tenant on collect_unmatched_items;
-create policy cc_tenant on collect_unmatched_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on collect_unmatched_items;
-drop trigger if exists cc_append_only on collect_unmatched_items;
-drop trigger if exists cc_visible_to_creator on collect_unmatched_items;
-drop trigger if exists cc_audit_probe on collect_unmatched_items;
-create trigger cc_audit_probe after insert or update or delete on collect_unmatched_items for each row execute function cc_audit_probe('workspace_id');
-
 -- commitments (workspace)
 alter table commitments enable row level security;
 alter table commitments force row level security;
@@ -805,6 +794,18 @@ drop trigger if exists cc_visible_to_creator on repos;
 drop trigger if exists cc_audit_probe on repos;
 create trigger cc_audit_probe after insert or update or delete on repos for each row execute function cc_audit_probe('workspace_id');
 
+-- request_files (workspace, audit, definer)
+alter table request_files enable row level security;
+alter table request_files force row level security;
+drop policy if exists cc_tenant on request_files;
+create policy cc_tenant on request_files using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on request_files;
+create policy cc_definer on request_files to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on request_files;
+drop trigger if exists cc_visible_to_creator on request_files;
+drop trigger if exists cc_audit_probe on request_files;
+create trigger cc_audit_probe after insert or update or delete on request_files for each row execute function cc_audit_probe('workspace_id');
+
 -- review_marks (project)
 alter table review_marks enable row level security;
 alter table review_marks force row level security;
@@ -1025,6 +1026,17 @@ drop trigger if exists cc_visible_to_creator on ticket_assignees;
 drop trigger if exists cc_audit_probe on ticket_assignees;
 create trigger cc_audit_probe after insert or update or delete on ticket_assignees for each row execute function cc_audit_probe('workspace_id');
 
+-- ticket_requests (workspace, audit)
+alter table ticket_requests enable row level security;
+alter table ticket_requests force row level security;
+drop policy if exists cc_tenant on ticket_requests;
+create policy cc_tenant on ticket_requests using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ticket_requests;
+drop trigger if exists cc_append_only on ticket_requests;
+drop trigger if exists cc_visible_to_creator on ticket_requests;
+drop trigger if exists cc_audit_probe on ticket_requests;
+create trigger cc_audit_probe after insert or update or delete on ticket_requests for each row execute function cc_audit_probe('workspace_id');
+
 -- tickets (project, audit, definer)
 alter table tickets enable row level security;
 alter table tickets force row level security;
@@ -1072,11 +1084,11 @@ drop trigger if exists cc_visible_to_creator on triage_rules;
 drop trigger if exists cc_audit_probe on triage_rules;
 create trigger cc_audit_probe after insert or update or delete on triage_rules for each row execute function cc_audit_probe('workspace_id');
 
--- triggers (project, audit)
+-- triggers (mixed, audit)
 alter table triggers enable row level security;
 alter table triggers force row level security;
 drop policy if exists cc_tenant on triggers;
-create policy cc_tenant on triggers using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+create policy cc_tenant on triggers using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
 drop policy if exists cc_definer on triggers;
 drop trigger if exists cc_append_only on triggers;
 drop trigger if exists cc_visible_to_creator on triggers;

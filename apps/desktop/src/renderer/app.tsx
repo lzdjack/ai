@@ -14,6 +14,7 @@ import type {
   PluginInfo,
   PluginTheme,
   ProjectRow,
+  RequestView,
   ReleaseList,
   TicketDetail,
   TicketSummary,
@@ -41,13 +42,15 @@ import {
   FixerDialog,
   IntakeMembers,
   IntakeSources,
-  NewTicketDialog,
+  NewRequestDialog,
+  shortTime,
   NotifyBell,
   NotifySettings,
   noticeSource,
   type NotifyDevice,
   ApproveDialog,
   RejectDialog,
+  RequestPane,
   ReopenDialog,
   checksOf,
   SettingsAccounts,
@@ -78,7 +81,7 @@ import {
   groupTickets,
   ticketReleaseNote,
   ticketVM,
-  type NewTicketProject,
+  type CodePlace,
   type TicketDetailVM,
   type TicketGroupVM,
   type FixerWay,
@@ -109,6 +112,7 @@ import {
   onboardingCalls,
   orgCalls,
   platformCalls,
+  requestCalls,
   pluginCalls,
   marketCalls,
   skillCalls,
@@ -123,6 +127,7 @@ import {
   aboutModules,
   aboutNotices,
   aboutOrg,
+  aboutRequests,
   aboutTicket,
   aboutTickets,
   useLive,
@@ -324,12 +329,17 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [filter, setFilter] = useState<TicketFilterValue>(NO_FILTER);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // said or collected, and nobody knows yet whose code it is (06 §16.20.1)
+  const requests = useMemo(() => requestCalls(ws), [ws]);
+  const [reports, setReports] = useState<RequestView[]>([]);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const request = reports.find((x) => x.id === requestId);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
   const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
   const [allMembers, setAllMembers] = useState<{ id: string; name: string }[]>([]);
   const [images, setImages] = useState<Record<string, string>>({});
-  const [projects, setProjects] = useState<NewTicketProject[]>([]);
+  const [projects, setProjects] = useState<CodePlace[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
   const [tab, setTab] = useState<TicketTab>('chat');
   const [dialog, setDialog] = useState<'approve' | 'reject' | 'reopen' | 'new' | null>(null);
@@ -508,6 +518,16 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   );
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
   useEffect(() => live.follow(loadList, aboutTickets), [live, loadList]);
+  const loadWaiting = useCallback(() => requests.waiting().then(setReports), [requests]);
+  useEffect(() => live.follow(loadWaiting, aboutRequests), [live, loadWaiting]);
+  // a ticket opened from anywhere takes the place of the report on screen
+  useEffect(() => setRequestId(null), [selected]);
+  /** what became of a report that was sent or answered: its ticket, or its own row */
+  const openRequest = async (r: RequestView) => {
+    await Promise.all([loadList(), loadWaiting()]);
+    setRequestId(r.ticket ? null : r.id);
+    if (r.ticket) setSelected(r.ticket.id);
+  };
   // the Dock's release list, read all along: its badge counts what waits on the caller
   const loadReleases = useCallback(() => delivery.releases().then(setReleases), [delivery]);
   useEffect(() => live.follow(loadReleases, aboutTickets), [live, loadReleases]);
@@ -631,8 +651,15 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     return out;
   }, [connectors]);
   const { groups, total } = useMemo(
-    () => groupTickets(items, scope, t, sourceNames),
-    [items, scope, t, sourceNames],
+    () =>
+      groupTickets(items, scope, t, sourceNames, {
+        // the filters are about tickets
+        items: filter.kind || filter.label || filter.fields.length ? [] : reports,
+        me: me.id,
+        nameOf: (id) =>
+          id === me.id ? me.display_name : (allMembers.find((x) => x.id === id)?.name ?? ''),
+      }),
+    [items, scope, t, sourceNames, reports, filter, me, allMembers],
   );
   // the open 缺修复人 issue of the ticket on screen
   const missingFixer = detail?.missing_fixer ? detail.id : null;
@@ -659,8 +686,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setWanted(null);
       return;
     }
-    const first = groups[0]?.items[0]?.id ?? null;
-    if (!selected || !items.some((x) => x.id === selected)) setSelected(first);
+    const first = groups.flatMap((g) => g.items).find((r) => items.some((x) => x.id === r.id));
+    if (!selected || !items.some((x) => x.id === selected)) setSelected(first?.id ?? null);
   }, [groups, items, selected, wanted]);
   // projects (for the new-ticket dialog and the meta line) and their environments
   useEffect(() => {
@@ -1246,7 +1273,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         total={total}
         scope={scope}
         onScope={setScope}
-        selected={page ? '' : (selected ?? '')}
+        selected={page ? '' : (request?.id ?? selected ?? '')}
         board={
           <BoardRow
             host={layoutHost}
@@ -1258,7 +1285,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         onSelect={(id) => {
           layoutHost.open(null);
           setDock('chat');
-          setSelected(id);
+          const report = reports.some((x) => x.id === id);
+          setRequestId(report ? id : null);
+          if (!report) setSelected(id);
         }}
         onNew={() => setDialog('new')}
         filter={
@@ -1272,6 +1301,26 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       />
       {page?.page === 'board' ? (
         <LayoutBoard host={layoutHost} state={board} />
+      ) : request ? (
+        <RequestPane
+          key={request.id}
+          request={request}
+          by={
+            request.created_by
+              ? request.created_by === me.id
+                ? me.display_name
+                : (allMembers.find((x) => x.id === request.created_by)?.name ?? '')
+              : (sourceNames[request.source?.connector_id ?? '']?.name ?? '')
+          }
+          at={shortTime(request.created_at, t)}
+          places={projects.filter((x) => x.ready)}
+          onAnswer={async (place) => openRequest(await requests.answer(request, place))}
+          onDrop={async () => {
+            await requests.drop(request);
+            setRequestId(null);
+            await loadWaiting();
+          }}
+        />
       ) : vm ? (
         <>
           <TicketView
@@ -1516,19 +1565,17 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       ) : null}
       {openFile ? <FileViewer file={openFile} image={calls.image} onClose={closeFile} /> : null}
       {dialog === 'new' ? (
-        <NewTicketDialog
-          projects={projects}
+        <NewRequestDialog
+          places={projects}
           me={me.display_name}
           meId={me.id}
           loadFixers={calls.fixers}
-          onUpload={calls.upload}
+          onUpload={requests.upload}
           onClose={() => setDialog(null)}
-          onSubmit={async (v) => {
-            const { project_id, ...ticket } = v;
-            const created = await calls.create(project_id, ticket);
+          onSubmit={async (body) => {
+            const made = await requests.create(body);
             setDialog(null);
-            await loadList();
-            setSelected(created.id);
+            await openRequest(made);
           }}
         />
       ) : null}

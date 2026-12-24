@@ -2,12 +2,42 @@
 // form opens and kept in the phone's copy (core/local_store.dart), so that a ticket can be written without network
 // (定稿图 `移动端-离线-新建工单` screen 1); it is made once there is one (core/outbox.dart).
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import 'change.dart' show rawDioProvider;
 import 'local_store.dart';
 import 'session.dart';
+
+/// What the form says, as it goes over the wire (`POST …/requests`, 06 §16.20.1 第 30 条), without the files.
+Map<String, Object?> requestBody({
+  required String id,
+  required String text,
+  required RequestFields fields,
+  required bool withoutEnv,
+}) => {
+  'id': id,
+  'text': text,
+  'fields': {
+    // the generated toJson leaves enums as they are
+    ...jsonDecode(jsonEncode(fields)) as Map<String, Object?>,
+    // null says that no environment is wanted, which the generated model can't tell from not saying
+    if (withoutEnv) 'repro_env_code': null,
+  },
+};
+
+/// Hands it over with its uploaded files; sent again under the same id it is taken once.
+Future<RequestView> sendRequest(Ref ref, String ws, Map<String, Object?> body, List<String> files) async {
+  final res = await ref
+      .read(rawDioProvider)
+      .post<Map<String, dynamic>>(
+        '/v1/workspaces/$ws/requests',
+        data: {...body, if (files.isNotEmpty) 'file_ids': files},
+      );
+  return RequestView.fromJson(res.data!);
+}
 
 class NewTicketChoices {
   const NewTicketChoices({required this.projects, required this.ready, required this.seeing, required this.envs});
@@ -73,6 +103,9 @@ class NewTicketForm {
       envs: {for (final (i, p) in res.items.indexed) p.id: facts[i].$2.items},
     );
   }, (body) => NewTicketChoices.fromJson(body as Map<String, Object?>));
+
+  Future<RequestView> send(String ws, Map<String, Object?> body, List<String> files) =>
+      sendRequest(_ref, ws, body, files);
 
   Future<List<ProjectFixer>> fixers(String project) => _read(
     _fixers(project),
