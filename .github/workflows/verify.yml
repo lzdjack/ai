@@ -72,7 +72,8 @@ jobs:
         run: |
           git sparse-checkout set --no-cone '/*' '!/reference/images/**/*-暗色.png'
           python3 scripts/build-all.py --check
-          # 总览页合入后才发布（pages.yml），这里先确认生成得出来
+          # 总览页合入后才发布（pages.yml），这里先确认生成得出来；暗色图没拉，放空文件占位
+          git -c core.quotepath=off ls-files -z 'reference/images/*-暗色.png' | xargs -0 touch
           python3 scripts/build-index.py
 
   tests:
