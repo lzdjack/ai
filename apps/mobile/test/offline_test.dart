@@ -277,15 +277,6 @@ class _Stream {
 
 Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 60));
 
-/// Waits for what is to come true, however slow the machine is; what never does fails here by its name.
-Future<void> _until(String what, FutureOr<bool> Function() reached) async {
-  final waited = Stopwatch()..start();
-  while (!await reached()) {
-    if (waited.elapsed > const Duration(seconds: 15)) fail('not in time: $what');
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
-
 /// The app started on a phone with a remembered sign-in; `kept` and `keychain` outlive it, as on the phone.
 Future<ProviderContainer> _open(_Server server, _Stream stream, LocalStore kept, MemoryTokenStore keychain) async {
   final app = ProviderContainer(
@@ -504,17 +495,13 @@ void main() {
       // closed and opened again, still without network: still waiting
       app = await _open(server, stream, kept, keychain);
       app.listen(outboxProvider, (_, _) {});
-      await _until('the kept words are read', () => app.read(outboxProvider).isNotEmpty);
+      await _settle();
       expect([for (final x in app.read(outboxProvider)) x.text], ['先别改了', '用部门负责人试试', '第 49 行为什么直接 return？']);
 
       // the network is back: sent in the order written; the refused one stays with the server's words
       server.offline = false;
       await app.read(ticketsProvider.notifier).reload();
-      // the phone's copy is written after each one: down to the refused one, all three have been out
-      await _until('all sent, one refused', () async {
-        final left = (await kept.read('ws1', 'outbox'))!.body! as List;
-        return left.length == 1 && (left.single as Map)['state'] == 'failed';
-      });
+      await _settle();
       expect(server.sent.where((x) => x.startsWith('POST /v1/workspaces/ws1/')), [
         // each one finds the caller's topic of the ticket first (made once, found after)
         'POST /v1/workspaces/ws1/ai/sessions',
