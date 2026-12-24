@@ -166,6 +166,7 @@ async function inReview(space = A, projectId = space.projectId) {
           videos: [],
           touched_tests: [],
           claims: [],
+          decisions: [],
           risk_level: 'L1',
           risk_reasons: [],
           delivery_digest: `digest-${tk.id}`,

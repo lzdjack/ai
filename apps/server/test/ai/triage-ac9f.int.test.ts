@@ -52,6 +52,7 @@ import {
 import { LOOKUPS, runLookup } from '../../src/service/assistant-tools.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import {
+  askReporterTx,
   composeInfoRequestBody,
   INFO_REQUEST_SEND_TOPIC,
   runInfoRequests,
@@ -261,6 +262,8 @@ beforeAll(async () => {
   waker = aiWaker(db);
 
   A = await seedSpace(db, 'ac9f-a', { triage: true });
+  // 这份测试看「团队同事自己不当负责人」：没负责人先算给谁由 unattended.int.test.ts 测
+  await su.query(`update projects set no_owner_policy = 'wait' where id = $1`, [A.projectId]);
 
   await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
     secretProjectId = (
@@ -627,12 +630,24 @@ describe('AC9f 收口：intake_status 分诊计数 + 早报 Skill + 注入与隔
       );
     };
 
-    const view = await pumpTriageUntil(
-      ticketId,
-      (v) => v.latest?.status === 'done' && v.info_requests.length > 0,
-    ).catch((e) => {
-      throw new Error(`${String(e)}\ntrace=${trace.join('\n')}`);
-    });
+    const triaged = await pumpTriageUntil(ticketId, (v) => v.latest?.status === 'done').catch(
+      (e) => {
+        throw new Error(`${String(e)}\ntrace=${trace.join('\n')}`);
+      },
+    );
+    // 缺信息先开修，不马上问（06 §16.20.1 第 U6 条）；照着材料没复现出来，才问提单人
+    expect(triaged.info_requests).toEqual([]);
+    await su.query(
+      `with t as (update tickets set status = 'in_review' where id = $1 returning id, current_round)
+       update rounds r set status = 'delivered', queue_reason = null, delivery_digest = 'd',
+         delivery_payload = '{"diagnosis": {"category": "not_reproduced"}, "repos": []}'
+         from t where r.ticket_id = t.id and r.round_no = t.current_round`,
+      [ticketId],
+    );
+    await withWorkspaceTx(db, { workspaceId: A.workspaceId, userId: A.userId }, (tx, ctx) =>
+      askReporterTx(tx, ctx, ticketId, sources.connectors),
+    );
+    const view = await pumpTriageUntil(ticketId, (v) => v.info_requests.length > 0);
     expect(rejectedErrors.includes('find_tickets:REJECTED')).toBe(true);
     expect(rejectedErrors.includes('send_message:REJECTED')).toBe(true);
     expect(rejectedErrors.length, JSON.stringify(rejectedErrors)).toBeGreaterThanOrEqual(4);
