@@ -10,6 +10,7 @@ import '../core/triage.dart' show triageProjectsProvider;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart' show CcPrimaryButton;
+import 'ai_colleague_parts.dart' show AicLine;
 import 'ticket_run_page.dart';
 
 class AicNightBlock extends ConsumerWidget {
@@ -30,11 +31,16 @@ class AicNightBlock extends ConsumerWidget {
         ? l.mNightStopped(m)
         : l.mNightBoth(m, n);
     final all = [...night.fixed, ...night.stopped];
-    void open(int i) => Navigator.of(context).push(
-      CupertinoPageRoute<void>(
-        builder: (_) => TicketRunPage(ids: [for (final x in all) x.id], start: i, onUnbuilt: onUnbuilt),
-      ),
-    );
+    // the ones that stopped are not results: those are gone through on their own
+    void open(TicketSummary of) {
+      final run = night.fixed.contains(of) ? night.fixed : night.stopped;
+      Navigator.of(context).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => TicketRunPage(ids: [for (final x in run) x.id], start: run.indexOf(of), onUnbuilt: onUnbuilt),
+        ),
+      );
+    }
+
     String sub(TicketSummary x) {
       final f = x.finished;
       if (f == null) return x.missing == null ? l.wbListTaskAsking : l.wbStatusMissing(x.missing!);
@@ -45,10 +51,7 @@ class AicNightBlock extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          '${l.aicWho} · ${shortTime(night.at.toUtc().toIso8601String(), l, now)}',
-          style: TextStyle(fontSize: 12, color: c.text3),
-        ),
+        AicLine('${l.aicWho} · ${shortTime(night.at.toUtc().toIso8601String(), l, now)}'),
         const SizedBox(height: 6),
         Text('${now.hour < 12 ? l.mNightHi : ''}$said', style: TextStyle(fontSize: 14.5, color: c.text, height: 1.6)),
         const SizedBox(height: 10),
@@ -64,7 +67,7 @@ class AicNightBlock extends ConsumerWidget {
               for (final (i, x) in all.indexed)
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => open(i),
+                  onTap: () => open(x),
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 58),
                     padding: const EdgeInsets.symmetric(vertical: 7),
@@ -107,7 +110,7 @@ class AicNightBlock extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 10),
-        CcPrimaryButton(label: l.mNightGo, onPressed: () => open(0)),
+        CcPrimaryButton(label: l.mNightGo, onPressed: () => open(all.first)),
       ],
     );
   }
