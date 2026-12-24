@@ -1,4 +1,4 @@
-/* global document, Node -- used only inside page.evaluate callbacks, which run in the page */
+/* global document, Node, requestAnimationFrame -- used only inside page.evaluate callbacks, which run in the page */
 // Runs inside the browser container (docs/06 §5.2): headless Chromium with no network at all. Every
 // request the page makes is sent to the host over stdout and answered over stdin; the host decides
 // (local build / environment / refused). The host also sends the commands, one at a time.
@@ -137,7 +137,31 @@ function locate(l) {
   return l.nth !== undefined ? x.nth(l.nth) : x.first();
 }
 
-// ---- recording (06 §5.2): CDP screencast while the steps run; the host encodes the video ----
+// ---- recording (06 §5.2): CDP screencast while the steps run; the host has the video encoded ----
+
+const CONTENT_MS = 5000;
+/**
+ * Waits until the page shows something (06 §16.21 第 17 条): a page is blank until its scripts have
+ * drawn it, also after `load`, and that blank would be the video's first frame.
+ */
+async function content() {
+  await page
+    .waitForFunction(
+      () =>
+        !!document.body?.innerText.trim() ||
+        [...document.querySelectorAll('img, canvas, svg, video')].some((x) => {
+          const b = x.getBoundingClientRect();
+          return b.width > 0 && b.height > 0;
+        }),
+      null,
+      { timeout: CONTENT_MS },
+    )
+    .then(() =>
+      // there, and painted
+      page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done)))),
+    )
+    .catch(() => {});
+}
 
 let cast = null;
 async function recordStart() {
@@ -173,60 +197,6 @@ async function acting(x, fn) {
       h: b.height / VIEW.height,
     },
   };
-}
-
-// ---- the Bot's own browser (06 §5.2): an aria snapshot with refs, actions by ref ----
-
-/** A sign-in form or a captcha in the way: the Bot must stop and leave it to people (AUTH_REQUIRED). */
-async function authWall() {
-  if (await page.locator(PASSWORD).count()) return 'login_form';
-  const captcha = await page
-    .locator('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i], .geetest_holder')
-    .count();
-  return captcha ? 'captcha' : null;
-}
-
-/** With an account that may only look: a control whose words say it changes data, or a form submit (06 §5.2). */
-async function writeControl(x) {
-  return x
-    .evaluate((target, words) => {
-      // only what acts like a control: a sortable header or a row that opens details is browsing
-      const el = target.closest(
-        'button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=menuitem], [role=link]',
-      );
-      if (!el) return null;
-      const text = [el.innerText, el.value, el.getAttribute('aria-label'), el.title]
-        .filter((v) => typeof v === 'string' && v)
-        .join(' ')
-        .trim()
-        .slice(0, 120);
-      const lower = text.toLowerCase();
-      const submits =
-        (el.tagName === 'BUTTON' &&
-          (el.getAttribute('type') ?? 'submit') === 'submit' &&
-          el.form) ||
-        (el.tagName === 'INPUT' && ['submit', 'image'].includes(el.type));
-      return submits || words.some((w) => lower.includes(w)) ? text || el.tagName : null;
-    }, init.writeWords ?? [])
-    .catch(() => null);
-}
-
-async function act(c) {
-  const x = page.locator(`aria-ref=${c.ref}`);
-  if (!(await x.count())) return { missing: true };
-  if (init.readOnly && c.action === 'click') {
-    const w = await writeControl(x);
-    if (w) return { blocked: w };
-  }
-  const r = await acting(x, (el) =>
-    c.action === 'fill'
-      ? el.fill(c.value ?? '')
-      : c.action === 'select'
-        ? el.selectOption(c.value ?? '')
-        : el.click(),
-  );
-  await settle();
-  return { ...r, url: page.url(), auth: await authWall() };
 }
 
 async function expectText(c) {
@@ -337,16 +307,14 @@ async function run(c) {
       return login(c);
     case 'probe':
       return probe();
-    case 'set_read_only':
-      // the account signed in as decides whether controls that change data are refused (06 §5.2)
-      init.readOnly = !!c.value;
-      return null;
     case 'click':
       return acting(locate(c.loc), (x) => x.click());
     case 'fill':
       return acting(locate(c.loc), (x) => x.fill(c.value));
     case 'select':
       return acting(locate(c.loc), (x) => x.selectOption(c.value));
+    case 'content':
+      return content();
     case 'record_start':
       return recordStart();
     case 'record_stop':
@@ -361,20 +329,6 @@ async function run(c) {
       await ctx.tracing.stop({ path: zip });
       return fs.readFileSync(zip).toString('base64');
     }
-    case 'open': {
-      docStatus = 0;
-      const r = await page.goto(c.url, { waitUntil: 'load', timeout: 15000 });
-      await settle();
-      return { status: docStatus || (r?.status() ?? 0), url: page.url(), auth: await authWall() };
-    }
-    case 'snapshot':
-      return {
-        url: page.url(),
-        title: await page.title(),
-        snapshot: await page.ariaSnapshot({ mode: 'ai' }),
-      };
-    case 'act':
-      return act(c);
     case 'expect_text':
       return expectText(c);
     case 'screenshot':

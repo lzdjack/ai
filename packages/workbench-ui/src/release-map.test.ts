@@ -99,6 +99,7 @@ const baseView = (over: Record<string, unknown> = {}) =>
       retry: null,
     },
     restart: null,
+    setup_gaps: [],
     missing_accounts: [],
     environments: [],
     config: {
@@ -468,4 +469,63 @@ it('只合回主分支、改了两个仓：逐仓显示各自的审核人和进�
   expect(vm.trunk?.rail.merged).toBe(false);
   expect(vm.trunk?.steps.map((s) => s.tone)).toEqual(['ok', 'ok', 'you', 'wait']);
   expect(vm.trunk?.steps[2]?.sub).toBe('rel.sub.waiting_review_branch:who=赵某');
+});
+
+const opts = (ticket: TicketDetail) => ({
+  ticket,
+  me: 'u1',
+  accounts: [],
+  members: [],
+  tester: null,
+  t,
+});
+
+it('有测试段、还缺测试分支和测试环境：发布按钮点不了，写明缺什么；设好了就不写', () => {
+  const stages = { test: true, production: true };
+  const can = { ...baseView().can, start_test: false };
+  const side = (over: Record<string, unknown>) => {
+    const s = releaseVM(baseView({ stages, ...over }), opts(baseTicket())).side;
+    return s.kind === 'tester' ? s.start : null;
+  };
+  expect(side({ can, setup_gaps: ['no_test_branch', 'no_test_environment'] })).toMatchObject({
+    enabled: false,
+    missing:
+      'rel.setup.missing:list=rel.setup.no_test_branchrel.setup.seprel.setup.no_test_environment',
+  });
+  expect(side({})).toMatchObject({ enabled: true, missing: null });
+});
+
+it('执行日志没有内容时按走到哪写：没开始、进行中、停下来了、已经完成', () => {
+  const flow = (status: string) => ({ id: 'f1', round_no: 1, status });
+  const empty = (over: Record<string, unknown>, ticket = baseTicket()) =>
+    releaseVM(baseView(over), opts(ticket)).rail.logEmpty;
+  expect(empty({})).toBe('rel.log.empty');
+  expect(empty({ flow: flow('running') })).toBe('rel.log.empty_running');
+  expect(empty({ flow: flow('cancelled') })).toBe('rel.log.empty_ended');
+  expect(empty({ flow: flow('done') })).toBe('rel.log.empty_done');
+  const merged = { code_review: true, retest: true, main_merged: true };
+  expect(empty({ flow: flow('running'), prod_gates: merged })).toBe('rel.log.empty_done');
+  // 有发正式的流程，合回主分支还不算完
+  expect(
+    empty({
+      flow: flow('running'),
+      prod_gates: merged,
+      stages: { test: true, production: true },
+    }),
+  ).toBe('rel.log.empty_running');
+});
+
+it('审核时间不是今天的带上日期', () => {
+  const at = new Date();
+  at.setHours(9, 5, 0, 0);
+  const meta = (days: number) => {
+    const d = new Date(at);
+    d.setDate(d.getDate() - days);
+    const ticket = baseTicket();
+    ticket.rounds[0]!.review!.at = d.toISOString();
+    return releaseVM(baseView({ stages: { test: true, production: true } }), opts(ticket)).meta;
+  };
+  expect(meta(0)).toContain('at=09:05,');
+  expect(meta(1)).toContain('at=wb.time.yesterday:hm=09:05,');
+  expect(meta(9)).toMatch(/at=\d\d-\d\d 09:05,/);
 });

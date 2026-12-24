@@ -214,6 +214,7 @@ Map<String, Object?> _record(Map<String, Object?> d, Set<String> seen, {bool evi
       'videos': <Object>[],
       'browser_repos': ['demo-web'],
       'retest': null,
+      'retest_planned': true,
       'browser': evidence
           ? {
               'repo': 'demo-web',
@@ -403,6 +404,7 @@ Map<String, Object?> _retestDelivery() => {
     'retry': null,
   },
   'restart': null,
+  'setup_gaps': <Object>[],
   'missing_accounts': <Object>[],
   'approval_records': <Object>[],
   'environments': [_env('test', '测试环境', 'test_gate', 'v1.4.3-rc.2'), _env('prod', '正式环境', 'production', 'v1.4.2')],

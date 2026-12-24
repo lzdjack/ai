@@ -486,6 +486,15 @@ export const DeliveryQuery = Type.Object({
 });
 export type DeliveryQuery = Static<typeof DeliveryQuery>;
 
+/** Project settings a delivery cannot start without: the start refuses with `delivery.<code>`. */
+export const DELIVERY_SETUP_GAPS = [
+  'no_release_config',
+  'no_test_branch',
+  'no_test_environment',
+  'no_production_environment',
+] as const;
+export type DeliverySetupGap = (typeof DELIVERY_SETUP_GAPS)[number];
+
 export const DeliveryView = Type.Object({
   ticket_id: Type.String(),
   /** null until someone starts delivering the approved round */
@@ -516,6 +525,11 @@ export const DeliveryView = Type.Object({
     approve: Type.Boolean(),
     retry: Nullable(Type.String()),
   }),
+  /**
+   * what the project has not set up yet for the approved round's delivery to start (then
+   * can.start_test is false); empty when nothing is missing or nothing can be started now
+   */
+  setup_gaps: Type.Array(Type.Enum([...DELIVERY_SETUP_GAPS])),
   /** where sending back the waiting step may start again; null when nothing waits on a decision */
   restart: Nullable(RestartChoices),
   /** personal accounts the next action needs but the caller has not set up (connector ids) */

@@ -133,7 +133,9 @@ class AicTaskHead extends StatelessWidget {
         l.aicTaskHeadRanTotal(_minutes(x.startedAt, DateTime.parse(x.lastActivityAt ?? x.startedAt))),
       ] else ...[
         if (x.lastActivityAt != null) l.aicTaskHeadLast(shortTime(x.lastActivityAt!, l, now)),
-        l.aicTaskHeadRan(_minutes(x.startedAt, now)),
+        ended
+            ? l.aicTaskHeadRanTotal(_minutes(x.startedAt, DateTime.parse(x.lastActivityAt ?? x.startedAt)))
+            : l.aicTaskHeadRan(_minutes(x.startedAt, now)),
       ],
     ];
     final brief = detail?.brief;
@@ -912,11 +914,30 @@ class _DidRow extends StatelessWidget {
   }
 }
 
+/// 一段改动后来怎么样了（和 PC ai-data.ts changeFate 同一套）：最近一次判定之前的改动都在那次提交里，之后的还没提交；
+/// 做完了又没有判定的说不清，返回空，只写行数
+String? aicChangeFate(AiTaskSummary x, AiTaskResult? result, String? at, L l) {
+  if (result != null && (at == null || !DateTime.parse(at).isAfter(DateTime.parse(result.checkedAt)))) {
+    return switch (result.stage) {
+      AiTaskResultStage.review => l.aicTaskDidSubmitted,
+      AiTaskResultStage.rejected => l.aicTaskDidRejected,
+      _ => l.aicTaskDidApproved,
+    };
+  }
+  if (x.state == AiTaskStateT.review || x.step == AiTaskStepT.check || x.step == AiTaskStepT.review) {
+    return l.aicTaskDidSubmitted;
+  }
+  return x.state == AiTaskStateT.done ? null : l.aicTaskDidOpen;
+}
+
 /// 连在一起的几次工具调用收成一块：看了几个文件、改了几个文件、跑了几条命令；别的工具照常一行
 class AicTaskDid extends StatelessWidget {
-  const AicTaskDid({super.key, required this.items, required this.line});
+  const AicTaskDid({super.key, required this.items, required this.line, this.fate});
   final List<AiItem> items;
   final Widget Function(AiItem x) line;
+
+  /// 这些改动后来怎么样了；空：说不清，只写行数
+  final String? fate;
 
   @override
   Widget build(BuildContext context) {
@@ -929,7 +950,7 @@ class AicTaskDid extends StatelessWidget {
         _DidRow(
           icon: CupertinoIcons.chevron_left_slash_chevron_right,
           what: l.aicTaskDidChange(d.changed),
-          sub: l.aicTaskDidLines(d.added, d.removed),
+          sub: [l.aicTaskDidLines(d.added, d.removed), ?fate].join(' · '),
         ),
       if (d.runs > 0)
         _DidRow(
@@ -1195,6 +1216,8 @@ class AicTaskStopped extends StatelessWidget {
 // ---------- 结果卡 ----------
 
 /// 撤掉改动、改之前跑：要失败才对
+/// 改动还没合入任何分支的阶段，后面的阶段自己会写到了哪
+const _unmerged = {AiTaskResultStage.review, AiTaskResultStage.rejected, AiTaskResultStage.merge};
 final _mustFail = RegExp(r'^(base-|reverse-|browser-base)');
 
 /// 验收检查按工作项类型叫：Bug 叫复现检查，需求叫验收检查
@@ -1614,7 +1637,13 @@ class AicTaskResultCard extends StatelessWidget {
                   ),
                 ),
               const SizedBox(height: 8),
-              Text(l.aicResFilesFoot(added, r.files.length, removed), style: small),
+              Text(
+                [
+                  l.aicResFilesFoot(added, r.files.length, removed),
+                  if (_unmerged.contains(r.stage)) l.aicResFilesUnmerged,
+                ].join(l.rtDot),
+                style: small,
+              ),
               if (r.claims.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Container(

@@ -3,7 +3,14 @@ import { createTranslate } from '@cloudcraft/ui-kit';
 import { describe, expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json';
 import { deliveryRejected, helpReasonText, reasonText } from '@cloudcraft/core-protocol';
-import { imagePairs, keyLines, openingStep, verifyRows } from './round-map.ts';
+import {
+  imagePairs,
+  keyLines,
+  openingStep,
+  relatedEvidence,
+  verifyRows,
+  VIDEOS,
+} from './round-map.ts';
 
 const t = createTranslate(zh, 'zh-CN');
 const image = (name: string): RoundImage => ({
@@ -24,6 +31,7 @@ const record = (over: Partial<RoundRecord>): RoundRecord => ({
   browser: null,
   browser_repos: [],
   retest: null,
+  retest_planned: false,
   tests: [],
   checks: [],
   steps: [],
@@ -38,6 +46,28 @@ const section = (o: Partial<StepLogSection>): StepLogSection => ({
 });
 
 describe('证据与日志的内容', () => {
+  it('完整文件下面的关联证据：两侧都有录屏时放录屏和时长，录屏缺一侧或过期就放成对的截图', () => {
+    const video = (side: 'before' | 'after', purged = false) => ({
+      side,
+      video_id: side,
+      replay_id: null,
+      trace_id: null,
+      duration_ms: side === 'before' ? 8_458 : 2_317,
+      purged,
+      trace_purged: false,
+    });
+    const pairs = imagePairs([image('base-list'), image('head-list')], t);
+    expect(relatedEvidence(pairs, [video('before'), video('after')], t)).toEqual([
+      { side: 'before', pair: VIDEOS, label: '页面录屏 · 0:08' },
+      { side: 'after', pair: VIDEOS, label: '页面录屏 · 0:02' },
+    ]);
+    for (const vs of [[], [video('after')], [video('before', true), video('after')]])
+      expect(relatedEvidence(pairs, vs, t).map((x) => [x.side, x.pair, x.label])).toEqual([
+        ['before', 0, 'list'],
+        ['after', 0, 'list'],
+      ]);
+  });
+
   it('没有执行的步骤不算通过；修前就通过的复现测试也不算通过', () => {
     const rows = verifyRows(
       record({
@@ -85,6 +115,37 @@ describe('证据与日志的内容', () => {
     ]);
     expect(rows[1]!.plan).toBe('「成员」上出现「张三」');
     expect(rows[1]!.actual).toBe('修前：实际是「加载中」；修后：符合');
+  });
+
+  it('检查写明在哪份代码上跑的：改之前、撤掉修复后、修复后、现有代码', () => {
+    const ran = (keys: string[]) =>
+      verifyRows(record({ checks: keys.map((key) => ({ key, ok: true })) }), t).map(
+        (r) => r.actual,
+      );
+    expect(
+      ran([
+        'acceptance_fails_before',
+        'acceptance_passes_after',
+        'acceptance_fails_reversed',
+        'replacement_invariants',
+        'tests',
+      ]),
+    ).toEqual([
+      '在改之前的代码上运行',
+      '在修复后的代码上运行',
+      '在撤掉修复后的代码上运行',
+      '修复前、修复后的产物都检查了',
+      '在修复后的代码上运行',
+    ]);
+    expect(ran(['diagnosis_tests'])).toEqual(['在现有代码上运行']);
+  });
+
+  it('流程里有复测才写「发到测试环境后再做」', () => {
+    const repos = [{ repo: 'web' }] as unknown as RoundRecord['repos'];
+    const keys = (retest_planned: boolean) =>
+      verifyRows(record({ repos, retest_planned }), t, true).map((r) => [r.key, r.verdict]);
+    expect(keys(true)).toEqual([['retest', 'later']]);
+    expect(keys(false)).toEqual([]);
   });
 
   it('同名截图修前修后配成一对，缺一侧留空', () => {

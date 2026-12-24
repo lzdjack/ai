@@ -589,8 +589,12 @@ class _VerifyCard extends StatelessWidget {
         title: l.rvEvTestedTitle,
         sub: pageable ? l.mEvTestedRound : l.rvEvTestedNoPage,
       ),
-      tag: rejected ? CcTag(l.rvEvRetestTagRejected, tone: CcTagTone.red) : CcTag(l.rvEvTagLater, tone: CcTagTone.blue),
-      label: rejected ? (x!.comment ?? '') : l.mEvLaterLabel,
+      tag: rejected
+          ? CcTag(l.rvEvRetestTagRejected, tone: CcTagTone.red)
+          : r.retestPlanned
+          ? CcTag(l.rvEvTagLater, tone: CcTagTone.blue)
+          : CcTag(l.mEvTestedTag, tone: CcTagTone.green),
+      label: rejected ? (x!.comment ?? '') : (r.retestPlanned ? l.mEvLaterLabel : l.rvEvTestedTitle),
     );
   }
 }

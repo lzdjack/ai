@@ -724,6 +724,19 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       release_test: 'no_account',
       release_production: 'no_account',
     });
+    // the core's own Git and command release run with nobody's own account: none is missing there
+    const { rows: plugins } = await su.query(
+      `select id, plugin_id from connectors where id = any($1)`,
+      [[codeConn, relConn]],
+    );
+    const setPlugin = (cid: string, plugin: string) =>
+      su.query(`update connectors set plugin_id = $2 where id = $1`, [cid, plugin]);
+    await setPlugin(codeConn, 'kernel.git');
+    await setPlugin(relConn, 'kernel.command');
+    expect(Object.values(await can())).not.toContain('no_account');
+    expect((await view(id)).missing_accounts).toEqual([]);
+    for (const x of plugins) await setPlugin(x.id as string, x.plugin_id as string);
+    expect((await view(id)).missing_accounts).toEqual([relConn]);
     expect((await call('POST', `${ws()}/me/accounts/${relConn}/verify`)).body.code).toBe(
       'account.not_set',
     );
@@ -913,9 +926,13 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     const retestOf = async () =>
       (await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as {
         browser_repos: string[];
+        retest_planned: boolean;
         retest: { outcome: string; version: string | null; decided_at: string | null } | null;
       };
-    expect(await retestOf()).toMatchObject({ browser_repos: ['demo-web'] });
+    expect(await retestOf()).toMatchObject({
+      browser_repos: ['demo-web'],
+      retest_planned: true,
+    });
     expect((await retestOf()).retest).toMatchObject({ outcome: 'passed', version: p.version });
     expect((await retestOf()).retest?.decided_at).toBeTruthy();
 
@@ -1197,6 +1214,40 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     ).toBe('delivery.not_allowed');
     await su.query(`update role_bindings set deleted_at = now() where id = $1`, [deny.id]);
     expect((await view(id)).can.start_test).toBe(true);
+    // the project's setup lacks something the release needs: the tab names it and offers no button,
+    // and the start refuses for the first of the same
+    const lacks = async (gaps: string[]) => {
+      const x = await view(id);
+      expect([x.setup_gaps, x.can.start_test]).toEqual([gaps, !gaps.length]);
+      if (gaps.length)
+        expect(
+          (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 2 })).body.code,
+        ).toBe(`delivery.${gaps[0]}`);
+    };
+    const { rows: was } = await su.query(
+      `select id, test_branch from repo_targets where project_id = $1 and test_branch is not null`,
+      [A.projectId],
+    );
+    const testEnvs = (
+      await su.query(
+        `update environments set deleted_at = now()
+          where project_id = $1 and env_tier = 'test_gate' and deleted_at is null returning id`,
+        [A.projectId],
+      )
+    ).rows.map((x) => x.id as string);
+    await lacks(['no_test_environment']);
+    await su.query(`update repo_targets set test_branch = null where id = any($1)`, [
+      was.map((x) => x.id),
+    ]);
+    await lacks(['no_test_branch', 'no_test_environment']);
+    await su.query(`update environments set deleted_at = null where id = any($1)`, [testEnvs]);
+    await lacks(['no_test_branch']);
+    for (const x of was)
+      await su.query(`update repo_targets set test_branch = $2 where id = $1`, [
+        x.id,
+        x.test_branch,
+      ]);
+    await lacks([]);
     // what the earlier round released is still this ticket's history
     expect(now.release_tasks.map((x) => x.status)).toEqual(['cancelled']);
     const first = (await call('GET', `${ws()}/tickets/${id}/delivery?round_no=1`))

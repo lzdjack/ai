@@ -158,3 +158,66 @@ export interface DistReplaceInvariants {
 
 export const invariantsHold = (i: DistReplaceInvariants) =>
   i.entry_js_replaced && i.stale_prod_chunk_blocked === 0 && i.dist_asset_hits > 0 && !i.page_crash;
+
+/**
+ * Why a page repro says nothing about the fix (06 §16.21 第 7 条): the reviewer is told, the round
+ * neither fails nor waits for it. `account`, `base_build` and a page that is not set up (`env`,
+ * `assets`) are known before a browser opens; the rest browserOutcome tells from the two runs.
+ */
+export const PAGE_UNPROVEN = [
+  'no_browser',
+  'account',
+  'base_build',
+  'sign_in',
+  'env',
+  'lost',
+  'assets',
+  'not_before',
+  'before_broke',
+  'after_broke',
+] as const;
+export type PageUnproven = (typeof PAGE_UNPROVEN)[number];
+
+/** What browserOutcome looks at in one run of the script (browser-sandbox BrowserRunResult). */
+export interface BrowserRunFacts {
+  passed: boolean;
+  /** it stopped on an expect_text that did not hold */
+  failed_on_assert: boolean;
+  steps: { op: string; ok: boolean }[];
+  invariants: DistReplaceInvariants;
+  /**
+   * the run did not get to the end of its steps, and not because of the page: the browser never
+   * started, the page to sign in on did not open, the account was not let in, the browser was gone or
+   * out of time half way
+   */
+  stopped?: 'start' | 'env' | 'sign_in' | 'lost';
+}
+
+export type BrowserOutcome =
+  { kind: 'proved' } | { kind: 'broken' } | { kind: 'unproven'; code: PageUnproven };
+
+/**
+ * What the same script on the build before and after the fix shows; the first that applies. Only
+ * `broken` says the fix is wrong: the page still shows the bug, or only crashes with the fix.
+ */
+export function browserOutcome(base: BrowserRunFacts, head: BrowserRunFacts): BrowserOutcome {
+  const either = (f: (r: BrowserRunFacts) => boolean) => f(base) || f(head);
+  const unproven = (code: PageUnproven): BrowserOutcome => ({ kind: 'unproven', code });
+  if (either((r) => r.stopped === 'start')) return unproven('no_browser');
+  if (either((r) => r.stopped === 'sign_in')) return unproven('sign_in');
+  // a page that crashes while it opens did open
+  const shut = (r: BrowserRunFacts) =>
+    r.stopped !== 'lost' &&
+    !r.invariants.page_crash &&
+    r.steps.find((s) => s.op === 'goto')?.ok === false;
+  if (either((r) => r.stopped === 'env' || shut(r))) return unproven('env');
+  if (base.failed_on_assert && head.invariants.page_crash && !base.invariants.page_crash)
+    return { kind: 'broken' };
+  if (either((r) => r.stopped === 'lost')) return unproven('lost');
+  if (either((r) => !invariantsHold({ ...r.invariants, page_crash: false })))
+    return unproven('assets');
+  if (base.passed) return unproven('not_before');
+  if (!base.failed_on_assert) return unproven('before_broke');
+  if (head.passed) return { kind: 'proved' };
+  return head.failed_on_assert ? { kind: 'broken' } : unproven('after_broke');
+}

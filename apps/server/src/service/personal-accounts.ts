@@ -15,6 +15,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import {
   isCodeSource,
+  isKernelConnector,
   isReleaseProvider,
   KERNEL_GIT,
   SEALED,
@@ -50,6 +51,33 @@ export async function personalAccountOf(tx: Tx, parentConnectorId: string, userI
       ),
     );
   return row && row.secret.rotationState !== 'revoked_purged' ? row : null;
+}
+
+/**
+ * Of these shared connectors, those the person still has to add their own account to. The core's own
+ * Git and command release run with nobody's own account (06 §12.5): they never miss one.
+ */
+export async function accountsMissing(
+  tx: Tx,
+  userId: string,
+  connectorIds: (string | null)[],
+): Promise<string[]> {
+  const ids = [...new Set(connectorIds.filter((x): x is string => !!x))];
+  if (!ids.length) return [];
+  const own = new Set(
+    (
+      await tx
+        .select({ id: connectors.id, pluginId: connectors.pluginId })
+        .from(connectors)
+        .where(inArray(connectors.id, ids))
+    )
+      .filter((c) => isKernelConnector(c.pluginId))
+      .map((c) => c.id),
+  );
+  const missing: string[] = [];
+  for (const id of ids)
+    if (!own.has(id) && !(await personalAccountOf(tx, id, userId))) missing.push(id);
+  return missing;
 }
 
 /**

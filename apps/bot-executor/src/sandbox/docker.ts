@@ -5,7 +5,6 @@
 // flags are the Docker base the server's `docker` provider uses too (@cloudcraft/docker-sandbox).
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { BROWSER_IMAGE } from '@cloudcraft/browser-sandbox';
 import {
   LOCKED_DOWN,
   containerUser,
@@ -30,7 +29,7 @@ const MAX_OUTPUT = 1024 * 1024;
  */
 const SELF_LIMIT_MARGIN_S = 60;
 
-/** `timeout` in front of a container's command (coreutils, in the sandbox and the browser image). */
+/** `timeout` in front of a container's command (coreutils). */
 const selfLimited = (timeoutMs: number) => [
   'timeout',
   '--kill-after=10',
@@ -64,18 +63,6 @@ export interface DockerSandbox extends Sandbox {
 export async function dockerSandbox(contextDir: string): Promise<DockerSandbox> {
   const code = await ensureSandboxImage(contextDir);
   const user = containerUser(nativeLinuxDocker());
-  let browserReady = false;
-  const imageOf = (o: RunOptions) => {
-    if (o.image === 'code') return code.tag;
-    // a public image, pulled when a browser step first needs it; later runs find it locally
-    if (!browserReady && spawnSync('docker', ['image', 'inspect', BROWSER_IMAGE]).status !== 0) {
-      const r = spawnSync('docker', ['pull', '-q', BROWSER_IMAGE], { encoding: 'utf8' });
-      if (r.status !== 0)
-        throw new Error(`docker pull ${BROWSER_IMAGE} failed: ${r.stderr.trim()}`);
-    }
-    browserReady = true;
-    return BROWSER_IMAGE;
-  };
 
   const containerArgs = (o: RunOptions, name: string, interactive: boolean): string[] => {
     const limits = { ...DEFAULT_LIMITS, ...o.limits };
@@ -106,7 +93,7 @@ export async function dockerSandbox(contextDir: string): Promise<DockerSandbox> 
       ...o.mounts.map((m) => `--volume=${m.host}:${m.container}${m.readonly ? ':ro' : ''}`),
       ...Object.entries(env).flatMap(([k, v]) => ['--env', `${k}=${v}`]),
       `--workdir=${o.workdir ?? WORK.container}`,
-      imageOf(o),
+      code.tag,
       ...selfLimited(limits.timeoutMs),
       'sh',
       '-c',

@@ -438,6 +438,9 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
     expect(before.stages).toEqual({ test: false, production: false });
     const trunk = { test: false, production: false };
     expect(await railOf(id)).toEqual({ stage: 'merge', stages: trunk });
+    // 流程里没有发测试，也就没有复测；测试环境没设也不拦合回主分支
+    expect(before).toMatchObject({ setup_gaps: [], can: { start_test: true } });
+    expect((await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body.retest_planned).toBe(false);
     // 发布列表从审核通过到合入一直有且只有一行，按合入的四步算进度
     expect(await listed(id)).toEqual([['production', 'before', null, 0, 'waiting']]);
     const started = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });

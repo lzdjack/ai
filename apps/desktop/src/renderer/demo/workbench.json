@@ -3,8 +3,8 @@
   "user": { "name": "林某", "initial": "林" },
   "bots_online": 3,
   "sources": [
-    { "text": "Jira · 2 分钟前", "dot": "var(--green)" },
-    { "text": "Tita 采集失败 · 重试中", "dot": "var(--orange)", "warn": true }
+    { "id": "jira", "text": "Jira · 2 分钟前", "dot": "var(--green)" },
+    { "id": "tita", "text": "Tita 采集失败 · 重试中", "dot": "var(--orange)", "warn": true }
   ],
   "badges": { "chat": 4, "release": 1 },
   "total": 8,

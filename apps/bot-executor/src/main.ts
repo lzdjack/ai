@@ -31,6 +31,7 @@ import { pluginHost } from './runner/plugins.ts';
 import { sealedOpener, type SealedOpener } from './runner/sealed.ts';
 import { cachesDir, workspaceCaches } from './sandbox/caches.ts';
 import { openSandbox } from './sandbox/open.ts';
+import { videoEncoder } from './sandbox/encode.ts';
 import { playwrightBrowsers } from './sandbox/process.ts';
 import type { Sandbox } from './sandbox/sandbox.ts';
 import {
@@ -102,7 +103,10 @@ const Env = Type.Object({
   CC_ATLAS_MAX_TOKENS: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxTokens }),
   /** commits of a repository whose atlas is kept (06 §3.6) */
   CC_ATLAS_KEEP: Type.Integer({ minimum: 1, default: ATLAS_DEFAULTS.keep }),
-  /** encodes the browser runs' videos (06 §5.2); without it a run keeps replay.json and screenshots */
+  /**
+   * process mode: encodes the browser runs' videos (06 §5.2); without it a run keeps replay.json and
+   * screenshots. In docker mode the code image brings its own.
+   */
   CC_FFMPEG: Type.String({ default: 'ffmpeg' }),
   /**
    * docker: every step in a hardened container (default). process: no Docker, steps run as processes
@@ -242,7 +246,7 @@ if (
   !fs.existsSync(playwrightBrowsers())
 )
   log(
-    'no Playwright browsers on this machine: browser steps fail until `npx playwright install chromium`',
+    'no Playwright browsers on this machine: fixes are not checked on a page until `npx playwright install chromium` or CC_BROWSER_EXECUTABLE',
   );
 if (sandbox.weaker) log(`this computer's sandbox does not work here: ${sandbox.weaker}`);
 if (sandbox.isolation === 'process')
@@ -428,7 +432,7 @@ const handlers: Record<string, StepHandler> = {
     gitAuth,
     labels,
     uploadEvidence,
-    ffmpeg: env.CC_FFMPEG,
+    encode: videoEncoder({ sandbox, ffmpeg: env.CC_FFMPEG, labels, slots }),
     slots,
     envSecret,
   }),
