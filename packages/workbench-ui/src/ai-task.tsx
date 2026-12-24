@@ -27,7 +27,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { AiCalls } from './ai-data.ts';
+import { taskOverAt, type AiCalls, type ChangeFate } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
 import { lookOf } from './ai-computer.tsx';
 import { ticketNo } from './ai-colleague-map.ts';
@@ -103,6 +103,7 @@ export function TaskHead(p: {
   const now = new Date();
   const stopped = x.state === 'stopped' || x.state === 'failed';
   const ended = stopped || x.state === 'done' || x.state === 'cancelled';
+  const over = taskOverAt(x);
   const sub = [
     <span key="o" className="t2 w6">
       {t('aic.task.head.owner', { owner: x.owner_name })}
@@ -117,7 +118,9 @@ export function TaskHead(p: {
           x.last_activity_at
             ? t('aic.task.head.last', { at: shortTime(x.last_activity_at, t) })
             : null,
-          t('aic.task.head.ran', { m: minutes(x.started_at, now) }),
+          over
+            ? t('aic.task.head.ran_total', { m: minutes(x.started_at, new Date(over)) })
+            : t('aic.task.head.ran', { m: minutes(x.started_at, now) }),
         ]),
   ].filter(Boolean);
   return (
@@ -319,7 +322,16 @@ function DidRow(p: { icon: ReactNode; what: string; sub?: string }) {
 }
 
 /** 连在一起的几次工具调用收成一块：看了几个文件、改了几个文件、跑了几条命令；别的工具照常一行 */
-export function TaskDid({ items, line }: { items: AiItem[]; line: (x: AiItem) => ReactNode }) {
+export function TaskDid({
+  items,
+  line,
+  fate,
+}: {
+  items: AiItem[];
+  line: (x: AiItem) => ReactNode;
+  /** 这些改动后来怎么样了：还没提交、已提交、被打回、审核通过；说不清就只写行数 */
+  fate: ChangeFate | null;
+}) {
   const t = useT();
   const d = didOf(items);
   const rows: ReactNode[] = [];
@@ -337,7 +349,10 @@ export function TaskDid({ items, line }: { items: AiItem[]; line: (x: AiItem) =>
         key="c"
         icon={<CodeIcon width={14} height={14} />}
         what={t('aic.task.did.change', { n: d.changed })}
-        sub={t('aic.task.did.lines', { a: d.added, r: d.removed })}
+        sub={[
+          t('aic.task.did.lines', { a: d.added, r: d.removed }),
+          ...(fate ? [t(`aic.task.did.${fate}`)] : []),
+        ].join(t('rt.dot'))}
       />,
     );
   if (d.runs)

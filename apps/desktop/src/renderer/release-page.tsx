@@ -35,6 +35,8 @@ export function ReleasePage(p: {
   connectors?: { id: string; name: string }[];
   /** 去设置 · 执行器 › */
   onOpenExecutors?: () => void;
+  /** 去设置 ›: the ticket's project in Settings */
+  onOpenProject?: (projectId: string) => void;
 }) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(p.ws), [p.ws]);
@@ -78,6 +80,7 @@ export function ReleasePage(p: {
     onOpenTicket: ticketId ? () => p.onOpenTicket(ticketId, 'chat') : null,
     onOpenChange: ticketId ? () => p.onOpenTicket(ticketId, 'code') : null,
     onOpenExecutors: p.onOpenExecutors ?? null,
+    onOpenProject: p.onOpenProject ?? null,
     onComplete: ticketId
       ? async (confirmed) => {
           const d = await calls.complete(ticketId, confirmed ? { confirm_unfinished: true } : {});

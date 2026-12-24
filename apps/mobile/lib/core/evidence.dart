@@ -130,9 +130,20 @@ String clock(num ms) {
 /// The checks that the test and browser rows already tell one by one.
 final _covered = RegExp(r'^(?:repro|browser)_');
 
+/// The code a check ran on: most run on the fixed code, some before the fix or with it taken out.
+String _ranOn(String key, L l) => key.endsWith('_fails_before')
+    ? l.rvEvCheckRanBefore
+    : key.endsWith('_fails_reversed')
+    ? l.rvEvCheckRanReversed
+    : key == 'replacement_invariants'
+    ? l.rvEvCheckRanBoth
+    : key == 'diagnosis_tests'
+    ? l.rvEvCheckRanCurrent
+    : l.rvEvCheckRan;
+
 /// The verification table: each step of the browser repro, each repro test, the other checks, then the retest in
 /// the test environment. [latest]: the round is the ticket's last one, so a round checked by tests alone still has
-/// that retest ahead of it.
+/// that retest ahead of it, when its workflow has one.
 List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
   final rows = <VerifyRow>[];
   String side(RoundStepRun? x, bool assert_) {
@@ -202,7 +213,7 @@ List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
       VerifyRow(
         key: 'check-${c.key}',
         plan: checkLabel(l, c.key),
-        actual: l.rvEvCheckRan,
+        actual: _ranOn(c.key, l),
         verdict: c.ok ? Verdict.pass : Verdict.fail,
         evidence: const LogEvidence(),
       ),
@@ -229,7 +240,7 @@ List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
         evidence: const ReleaseEvidence(),
       ),
     );
-  } else if (latest && r.browser == null && r.repos.isNotEmpty) {
+  } else if (latest && r.retestPlanned && r.browser == null && r.repos.isNotEmpty) {
     rows.add(VerifyRow(key: 'retest', plan: l.rvEvRetestPlan, actual: l.rvEvRetestLater, verdict: Verdict.later));
   }
   return rows;

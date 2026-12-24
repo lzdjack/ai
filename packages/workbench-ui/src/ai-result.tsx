@@ -29,6 +29,8 @@ const VERDICT = {
   fail: { tag: 'r', icon: <CloseIcon width={11} height={11} /> },
 } as const;
 const LEVEL = { L0: 'n', L1: 'b', L2: 'r' } as const;
+/** the stages before the change is merged anywhere: later ones say for themselves where it is */
+const UNMERGED = new Set<AiTaskResult['stage']>(['review', 'rejected', 'merge']);
 
 /** 验收检查按工作项类型叫：Bug 叫复现检查，需求叫验收检查 */
 const checkName = (r: AiTaskResult, bug: boolean, t: Translate) =>
@@ -264,7 +266,10 @@ export function TaskResultCard(p: {
               </div>
             ))}
             <span className="f12 t3 aic-res-files-foot">
-              {t('aic.res.files_foot', { n: r.files.length, a: added, r: removed })}
+              {[
+                t('aic.res.files_foot', { n: r.files.length, a: added, r: removed }),
+                ...(UNMERGED.has(r.stage) ? [t('aic.res.files_unmerged')] : []),
+              ].join(t('rt.dot'))}
             </span>
           </div>
         </div>

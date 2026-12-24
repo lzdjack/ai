@@ -750,9 +750,9 @@ function AcceptanceDialog({
       <div className="col g12" style={{ marginTop: 14 }}>
         <div className="wb-acc-box">
           <div className="wb-flabel" style={{ marginBottom: 4 }}>
-            {t('ticket.acceptance.title')}
+            {t('ticket.acceptance.expected_label')}
           </div>
-          <div className="f13" style={{ lineHeight: 1.65 }}>
+          <div className="mono f12" style={{ lineHeight: 1.65, overflowWrap: 'anywhere' }}>
             {check.expected}
           </div>
         </div>

@@ -31,6 +31,7 @@ const record = (over: Partial<RoundRecord>): RoundRecord => ({
   browser: null,
   browser_repos: [],
   retest: null,
+  retest_planned: false,
   tests: [],
   checks: [],
   steps: [],
@@ -114,6 +115,37 @@ describe('证据与日志的内容', () => {
     ]);
     expect(rows[1]!.plan).toBe('「成员」上出现「张三」');
     expect(rows[1]!.actual).toBe('修前：实际是「加载中」；修后：符合');
+  });
+
+  it('检查写明在哪份代码上跑的：改之前、撤掉修复后、修复后、现有代码', () => {
+    const ran = (keys: string[]) =>
+      verifyRows(record({ checks: keys.map((key) => ({ key, ok: true })) }), t).map(
+        (r) => r.actual,
+      );
+    expect(
+      ran([
+        'acceptance_fails_before',
+        'acceptance_passes_after',
+        'acceptance_fails_reversed',
+        'replacement_invariants',
+        'tests',
+      ]),
+    ).toEqual([
+      '在改之前的代码上运行',
+      '在修复后的代码上运行',
+      '在撤掉修复后的代码上运行',
+      '修复前、修复后的产物都检查了',
+      '在修复后的代码上运行',
+    ]);
+    expect(ran(['diagnosis_tests'])).toEqual(['在现有代码上运行']);
+  });
+
+  it('流程里有复测才写「发到测试环境后再做」', () => {
+    const repos = [{ repo: 'web' }] as unknown as RoundRecord['repos'];
+    const keys = (retest_planned: boolean) =>
+      verifyRows(record({ repos, retest_planned }), t, true).map((r) => [r.key, r.verdict]);
+    expect(keys(true)).toEqual([['retest', 'later']]);
+    expect(keys(false)).toEqual([]);
   });
 
   it('同名截图修前修后配成一对，缺一侧留空', () => {

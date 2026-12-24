@@ -119,6 +119,8 @@ export interface ReleaseActions {
   reopen?: { outdated: boolean; onOpen: () => void };
   /** 去设置 · 执行器 ›: opens Settings → Executors when waiting for a release executor */
   onOpenExecutors?: () => void;
+  /** 去设置 ›: opens Settings → Projects on the ticket's project, when its setup lacks something */
+  onOpenProject?: () => void;
 }
 
 export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
@@ -340,6 +342,19 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <BoxIcon width={15} height={15} />
             {s.start.label}
           </Button>
+          {s.start.missing ? (
+            <div
+              className="f12"
+              style={{ marginTop: 8, lineHeight: 1.6, color: 'var(--ink-orange)' }}
+            >
+              {s.start.missing}
+              {a.onOpenProject ? (
+                <button type="button" className="f12 wb-link rv-plain" onClick={a.onOpenProject}>
+                  {t('rel.setup.go')}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <AccountLine text={s.start.account} onChange={() => a.onAccount('provider')} />
           <div className="f12 t3" style={{ marginTop: 6 }}>
             {s.start.who}
@@ -480,8 +495,12 @@ function PkgCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   return (
     <div className="card grow" style={{ padding: '14px 16px 6px', minWidth: 0 }}>
       <div className="row g8" style={{ marginBottom: 6 }}>
-        <span className="wb-sec grow">{p.title}</span>
-        <span className="f12 t3 mono ell">{p.ref}</span>
+        <span className="wb-sec" style={{ flex: 'none' }}>
+          {p.title}
+        </span>
+        <span className="f12 t3 mono grow ell" style={{ textAlign: 'right' }}>
+          {p.ref}
+        </span>
       </div>
       {p.rows.map((r) => (
         <div key={r.title} className="row g10 wb-pkg-row">
@@ -854,7 +873,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               ))}
             </div>
           ) : (
-            <div className="f13 t3">{t('rel.log.empty')}</div>
+            <div className="f13 t3">{r.logEmpty}</div>
           )}
         </Card>
       </aside>
@@ -979,7 +998,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             ))}
           </div>
         ) : (
-          <div className="f13 t3">{t('rel.log.empty')}</div>
+          <div className="f13 t3">{r.logEmpty}</div>
         )}
       </Card>
     </aside>

@@ -13,6 +13,7 @@ import type {
   AiRoutine,
   AiRoutineDetail,
   AiSessionSummary,
+  AiTaskResult,
   AiTaskSummary,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
@@ -45,6 +46,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AiRefused,
+  changeFate,
   useAiSession,
   useAiSessions,
   type AiCalls,
@@ -454,6 +456,8 @@ export interface AiConversationProps {
   cardHandlers?: AiCardHandlers;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
+  /** 任务：最近一次判定，改动写「还没提交」还是「已提交」看它 */
+  taskResult?: AiTaskResult | null;
 }
 
 export function AiConversation(p: AiConversationProps) {
@@ -522,7 +526,12 @@ export function AiConversation(p: AiConversationProps) {
     const xs = tools;
     tools = [];
     flow.push(
-      <TaskDid key={`d${xs[0]!.id}`} items={xs} line={(x) => <ToolLine key={x.id} item={x} />} />,
+      <TaskDid
+        key={`d${xs[0]!.id}`}
+        items={xs}
+        line={(x) => <ToolLine key={x.id} item={x} />}
+        fate={task ? changeFate(task, p.taskResult ?? null, xs.at(-1)!.at) : null}
+      />,
     );
   };
   const lastEnd = items.findLast((x) => x.kind === 'turn_end');
@@ -1431,6 +1440,7 @@ export function AiColleaguePage(p: {
               />
             ) : undefined
           }
+          taskResult={task?.result ?? null}
         />
       )}
       {routine || onMemory || onFeed ? null : (
