@@ -41,7 +41,7 @@ const IMAGE = new Set([
   'apps/server/test/runner-install.int.test.ts',
   'apps/server/test/server-computer-docker.int.test.ts',
 ]);
-export const IMAGE_SHARDS = 2;
+export const IMAGE_SHARDS = 1;
 /** 装镜像比别的机器多花的时间，抵掉一些测试（按几个进程同时跑算） */
 const IMAGE_SECONDS = 40;
 

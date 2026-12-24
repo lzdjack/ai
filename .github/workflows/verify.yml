@@ -116,8 +116,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           database: 'true'
-          # 前两份跑要沙箱镜像的测试（tools/ci/shard.mjs 的 IMAGE_SHARDS）
-          sandbox-image: ${{ needs.scope.outputs.full == 'true' && matrix.shard <= 2 }}
+          # 第 1 份跑要沙箱镜像的测试（tools/ci/shard.mjs 的 IMAGE_SHARDS）
+          sandbox-image: ${{ needs.scope.outputs.full == 'true' && matrix.shard == 1 }}
       - run: pnpm verify --only=tests --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
 
   mobile:
@@ -129,8 +129,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 第 1 份静态分析，第 2 份测试（tools/verify.mjs）
-        shard: [1, 2]
+        # 第 1 份静态分析，其余分着跑测试（tools/verify.mjs）
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,40 +139,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: ${{ env.WITHOUT_IMAGES }}
           persist-credentials: false
-      - id: flutter
-        run: |
-          v=$(cat apps/mobile/.flutter-version)
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "CC_FLUTTER_SDK=$HOME/development/flutter-$v" >> "$GITHUB_ENV"
-      - id: flutter-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/development/flutter-${{ steps.flutter.outputs.version }}
-            ~/.pub-cache
-          key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}-${{ hashFiles('apps/mobile/pubspec.lock') }}
       - uses: ./.github/actions/setup
-      - name: 装 Flutter
-        if: steps.flutter-cache.outputs.cache-hit != 'true'
-        run: |
-          [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
-          tools/mobile/bin/flutter precache --universal
-      # 生成的代码连同中间结果：源头一字没变就直接用，变了接着上次的增量生成。
-      # key 要列全 tools/mobile/gen.ts 用到的源头
-      - id: generated
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            apps/mobile/.dart_tool
-            apps/mobile/lib/api
-            apps/mobile/lib/gen
-            apps/mobile/lib/l10n
-            apps/mobile/assets
-          key: mobile-generated-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/theme.css', 'tools/mobile/**', 'packages/ui-kit/src/assets/**', 'apps/mobile/*.yaml', 'apps/mobile/pubspec.lock', 'apps/mobile/.flutter-version') }}
-          restore-keys: mobile-generated-
+      - id: flutter
+        uses: ./.github/actions/flutter
       - run: pnpm verify --only=mobile --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
         env:
-          CC_MOBILE_GENERATED: ${{ steps.generated.outputs.cache-hit }}
+          CC_MOBILE_GENERATED: ${{ steps.flutter.outputs.generated }}
 
   macos:
     name: macOS 隔离测试
@@ -193,6 +165,28 @@ jobs:
       # 用系统沙箱隔离的部分，Linux 上会跳过；要 Docker 的几条在这里跳过，由上面的测试跑
       - name: 执行器和成员电脑的测试
         run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
+
+  # PR 存的缓存只有它自己能用，main 上存的所有 PR 都能用：每次合入后在 main 上备一份，新 PR 第一次跑就是快的
+  cache:
+    name: 给 PR 备好缓存
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          database: 'true'
+          sandbox-image: 'true'
+      - id: flutter
+        uses: ./.github/actions/flutter
+      - if: steps.flutter.outputs.generated != 'true'
+        run: pnpm mobile:gen
 
   # 只看这一个就知道能不能合
   result:

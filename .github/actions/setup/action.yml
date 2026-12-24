@@ -38,7 +38,8 @@ runs:
         # 数据库的小，先装：起数据库不用等沙箱镜像
         for f in images sandbox; do
           [ -f ~/$f.tar.zst ] || continue
-          zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1; echo $? > ~/$f.done
+          r=0; zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1 || r=$?
+          echo $r > ~/$f.done
         done &
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
@@ -80,7 +81,9 @@ runs:
         if [ -f ~/sandbox.tar.zst ]; then
           until [ -f ~/sandbox.done ]; do sleep 0.2; done
           cat ~/sandbox.log
-        else
-          pnpm exec tsx packages/docker-sandbox/build-image.ts
+        fi
+        # 没有缓存、或者缓存里的装不上，就现场构建
+        [ "$(cat ~/sandbox.done 2>/dev/null)" = 0 ] || pnpm exec tsx packages/docker-sandbox/build-image.ts
+        if [ ! -f ~/sandbox.tar.zst ]; then
           docker save $(docker images -q cloudcraft/sandbox --format '{{.Repository}}:{{.Tag}}') | zstd -T0 -3 -q -o ~/sandbox.tar.zst
         fi
