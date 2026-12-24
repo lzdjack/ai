@@ -297,6 +297,23 @@ language sql stable security definer set search_path = public, pg_temp as $$
   order by w.kind desc, w.created_at
 $$;
 
+-- What a ticket asked people for is done: those notices are read for everyone who was asked. People
+-- read only their own notices (RLS), and who did it is often someone else, so the crossing is here,
+-- within the caller's workspace. p_about: the part of the dedupe key after the event.
+create or replace function app_settle_ticket_notices(p_ticket uuid, p_events text[], p_about text)
+returns setof notifications
+language sql volatile security definer set search_path = public, pg_temp as $$
+  update notifications
+     set read_at = now(), rev = rev + 1, updated_at = now()
+   where workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+     and ref_type = 'ticket' and ref_id = p_ticket and event_type = any(p_events)
+     and (p_about is null or starts_with(dedupe_key, event_type || ':' || p_about))
+     and read_at is null and deleted_at is null
+  returning *
+$$;
+revoke all on function app_settle_ticket_notices(uuid, text[], text) from public;
+grant execute on function app_settle_ticket_notices(uuid, text[], text) to cc_app;
+
 -- ---------- 同域同事自动加入 (M3o, 06 §10.1) ----------
 
 -- At sign-up (or asking again): a person whose address is proven joins the workspace that verified
