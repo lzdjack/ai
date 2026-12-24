@@ -1,0 +1,114 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>第一次使用 · 第 2 步 · 移动端</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.board{width:1880px;gap:44px}
+.top2{position:absolute;left:0;right:0;top:54px;padding:0 18px}
+.bot2{position:absolute;left:16px;right:16px;bottom:30px;display:flex;gap:12px;align-items:center;z-index:var(--z-dock)}
+.bot2 .bigbtn{width:auto;margin:0}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 10px 22px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.mbtn-sec{background:var(--fill);color:var(--text)}
+.kk{font-size:12px;color:var(--ink-blue);font-weight:700}
+.h1{font-size:24px;font-weight:800;margin-top:4px}
+.pbar{height:4px;border-radius:2px;background:var(--well);overflow:hidden}
+.pbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--blue),var(--purple))}
+.st3{display:flex;gap:12px;align-items:center;min-height:var(--m-row-h);padding:10px 14px;border-top:1px solid var(--hair)}
+.st3:first-child{border-top:0}
+.sc3{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800}
+.s-done .sc3{background:var(--btn-ok-bg);color:#fff}
+.s-cur .sc3{background:var(--btn-pri-bg);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 20%,transparent)}
+.s-todo .sc3{border:1.5px solid var(--border-ctl-hover);color:var(--text-3)}
+.st3 b{display:block;font-size:15px;font-weight:600}
+.s-cur b{color:var(--ink-blue)}
+.s-todo b{color:var(--text-2);font-weight:500}
+.st3 em{display:block;font-style:normal;font-size:12px;color:var(--text-3);margin-top:2px}
+.lst{border-radius:18px;overflow:hidden}
+.ech{display:flex;gap:8px;overflow:hidden}
+.ec{flex:none;height:36px;padding:0 12px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-size:13px;background:var(--fill);color:var(--text-2);position:relative}
+.ec::before{content:"";position:absolute;inset:-4px 0;min-height:var(--m-touch)}
+.ec.on{background:var(--btn-pri-bg);color:#fff;font-weight:600}
+.ac{border-radius:16px;padding:12px 14px}
+.chp{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.c-n{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text-2)}
+.c-e{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--ink-green)}
+.c-v{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)}
+.c-p{background:color-mix(in srgb,var(--purple) 12%,transparent);color:var(--ink-purple)}
+.c-o{background:color-mix(in srgb,var(--orange) 15%,transparent);color:var(--ink-orange)}
+.okt{display:inline-flex;align-items:center;gap:4px;color:var(--ink-green);font-size:12px;font-weight:600;white-space:nowrap}
+.ing{display:inline-flex;align-items:center;gap:6px;color:var(--ink-blue);font-size:12px;font-weight:600;white-space:nowrap}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--blue) 25%,transparent);border-top-color:var(--ink-blue);flex:none}
+.sel2{display:flex;align-items:center;justify-content:space-between;height:var(--m-input-h);border-radius:12px;background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl);padding:0 13px;font-size:14.5px;font-weight:600}
+.ckk{border-radius:12px;background:var(--glass-2);border:1px solid var(--focus-ring);padding:10px 12px;font-size:12px;line-height:1.5;color:var(--text-2);word-break:break-all;box-shadow:0 0 0 3px var(--focus-halo)}
+.ck3{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;font-size:11px;font-weight:800}
+.rw{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--hair);font-size:13px}
+.rw:first-child{border-top:0}
+.mwhy{border-radius:14px;padding:12px 14px;margin-top:14px;background:color-mix(in srgb,var(--purple) 8%,var(--fill));border:1px solid color-mix(in srgb,var(--purple) 20%,transparent);font-size:12px;line-height:1.55;color:var(--text-2)}
+
+.board{width:2320px}
+.rp{border-radius:16px;padding:12px 14px 6px}
+.rp .cc-m-seg{width:178px;flex:none}
+.act{min-height:var(--m-touch);min-width:var(--m-touch);display:inline-flex;align-items:center;justify-content:center;font-size:14px;color:var(--ink-blue)}
+.act.rm{color:var(--text-3)}
+.pick{height:var(--m-btn-h);border-radius:15px;border:1.5px dashed var(--border-ctl-hover);display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px;font-weight:600;color:var(--ink-blue)}
+.gh2{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text-3);margin:14px 4px 7px}
+.pr{display:flex;align-items:center;gap:12px;min-height:58px;padding:6px 2px;border-top:1px solid var(--hair)}
+.pr:first-child{border-top:0}
+.pr.off{opacity:.55}
+.hin{font-size:12px;line-height:1.5;color:var(--text-3);margin:7px 2px 0}
+.emp{border-radius:18px;padding:26px 20px;text-align:center}
+.emp .ei{width:52px;height:52px;border-radius:16px;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--ink-blue)}
+.emp b{display:block;font-size:16px}
+.emp p{font-size:13px;line-height:1.6;color:var(--text-2);margin:6px 0 0}
+.bad{display:inline-flex;align-items:center;gap:4px;color:var(--ink-red);font-size:12px;font-weight:600;white-space:nowrap}
+.wrn{display:inline-flex;align-items:center;gap:4px;color:var(--ink-orange);font-size:12px;font-weight:600;white-space:nowrap}
+.tip{border-radius:14px;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--text-2);background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
+.err{border-radius:14px;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--ink-red);background:color-mix(in srgb,var(--red) 9%,transparent);border:1px solid color-mix(in srgb,var(--red) 24%,transparent)}
+.undo{position:absolute;left:16px;right:16px;bottom:96px;z-index:var(--z-toast);height:48px;border-radius:15px;padding:0 6px 0 16px;display:flex;align-items:center;font-size:14px;overflow:hidden}
+.undo::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:62%;background:var(--blue)}
+.off2{opacity:.45}
+.sh2{display:flex;gap:10px;margin-top:16px}
+.sh2 .bigbtn{margin:0;width:auto}
+</style></head><body><div class="board"><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">2 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 2 步 · 授权项目与代码</div><div class="ttl" style="font-size:20px;margin-top:4px">挑选 Bot 能用的仓库</div><div class="pick" style="margin-top:14px"><i data-i="plus" data-s="16" data-w="2.2"></i>从已连来源挑选仓库</div><div class="ech" style="margin-top:12px"><span class="ec on">已选 3</span><span class="ec">可修改 2</span><span class="ec">仅查看 1</span></div>
+  <div class="gh2">公司代码平台<span class="chp c-n">已选 3</span></div>
+  <div class="col g8">
+  <div class="rp glass"><div class="row g8"><b class="f15 ell grow">okr-web</b><span class="okt"><i data-i="check" data-s="13" data-w="3"></i>已探测</span></div>
+<div class="f12 t3 mono ell" style="margin-top:3px">frontend/okr-web</div><div class="row g6" style="margin-top:8px"><span class="chp c-n mono">main</span><span class="chp c-n mono">pnpm build</span><span class="chp c-p">AI 推测</span></div>
+<div class="row" style="margin-top:8px"><div class="cc-m-seg"><span><i data-i="eye" data-s="13"></i>仅查看</span><span class=on><i data-i="edit" data-s="13"></i>可修改</span></div><span class="grow"></span><span class="act">微调</span><span class="act rm">移出</span></div></div>
+  <div class="rp glass"><div class="row g8"><b class="f15 ell grow">okr-api</b><span class="wrn">待补配置</span></div>
+<div class="f12 t3 mono ell" style="margin-top:3px">backend/okr-api</div><div class="row g6" style="margin-top:8px"><span class="f12 t2">没推测出构建命令，点「微调」补上</span></div>
+<div class="row" style="margin-top:8px"><div class="cc-m-seg"><span><i data-i="eye" data-s="13"></i>仅查看</span><span class=on><i data-i="edit" data-s="13"></i>可修改</span></div><span class="grow"></span><span class="act">微调</span><span class="act rm">移出</span></div></div>
+  <div class="rp glass"><div class="row g8"><b class="f15 ell grow">ui-kit</b><span class="chp c-n">只读隔离</span></div>
+<div class="f12 t3 mono ell" style="margin-top:3px">frontend/ui-kit</div>
+<div class="row" style="margin-top:8px"><div class="cc-m-seg"><span class=on><i data-i="eye" data-s="13"></i>仅查看</span><span><i data-i="edit" data-s="13"></i>可修改</span></div><span class="grow"></span><span class="act rm">移出</span></div></div>
+  </div></div><div class="bot2"><button class="bigbtn mbtn-sec" style="width:96px">上一步</button><button class="bigbtn pri" style="flex:1">下一步：环境与账号</button></div><div class="home"></div></div></div><div class="lbl">授权项目与代码<em>每个仓库单独定权限</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">2 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 2 步 · 授权项目与代码</div><div class="ttl" style="font-size:20px;margin-top:4px">挑选 Bot 能用的仓库</div><div class="pick" style="margin-top:14px"><i data-i="plus" data-s="16" data-w="2.2"></i>从已连来源挑选仓库</div></div><div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="row g8"><span class="ttl grow">挑选仓库</span><span class="f13 t3">取消</span></div>
+  <div class="ech" style="margin-top:12px"><span class="ec on">公司代码平台</span><span class="ec">开源仓库</span></div>
+  <div class="cc-m-search" style="margin-top:10px"><i data-i="search" data-s="16"></i><span class="grow">okr</span><span class="f12 t3">命中 4 个</span></div>
+  <div class="gh2">frontend</div>
+  <div class="glass" style="border-radius:16px;padding:0 12px"><div class="pr off"><span class="cc-m-checkbox is-checked" style="color:#fff;display:inline-flex;align-items:center;justify-content:center"><i data-i="check" data-s="13" data-w="3"></i></span><div class="grow mn"><div class="f15 w6 ell">okr-web</div><div class="f12 t3 ell" style="margin-top:2px">OKR 前端 · 默认分支 main</div></div><span class="f12 t3">已加入</span></div><div class="pr"><span class="cc-m-checkbox is-checked" style="color:#fff;display:inline-flex;align-items:center;justify-content:center"><i data-i="check" data-s="13" data-w="3"></i></span><div class="grow mn"><div class="f15 w6 ell">okr-mobile</div><div class="f12 t3 ell" style="margin-top:2px">OKR 手机页 · 默认分支 main</div></div></div></div>
+  <div class="gh2">backend</div>
+  <div class="glass" style="border-radius:16px;padding:0 12px"><div class="pr"><span class="cc-m-checkbox is-checked" style="color:#fff;display:inline-flex;align-items:center;justify-content:center"><i data-i="check" data-s="13" data-w="3"></i></span><div class="grow mn"><div class="f15 w6 ell">okr-api</div><div class="f12 t3 ell" style="margin-top:2px">OKR 服务 · 默认分支 master</div></div></div><div class="pr"><span class="cc-m-checkbox"></span><div class="grow mn"><div class="f15 w6 ell">okr-report</div><div class="f12 t3 ell" style="margin-top:2px">报表导出 · 默认分支 main</div></div></div></div>
+  <div class="hin">新加入的仓库默认「仅查看」，回到列表再切「可修改」。<br>电脑里的新目录要在电脑端选，手机读不到它们。</div>
+  <button class="bigbtn pri" style="margin-top:14px">加入 2 个仓库</button></div><div class="home"></div></div></div><div class="lbl">挑选仓库<em>按来源搜索，可多选</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">2 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 2 步 · 授权项目与代码</div><div class="ttl" style="font-size:20px;margin-top:4px">挑选 Bot 能用的仓库</div><div class="pick" style="margin-top:14px"><i data-i="plus" data-s="16" data-w="2.2"></i>从已连来源挑选仓库</div></div><div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="row g8"><span class="ttl grow">微调 · okr-api</span><span class="f13 t3">取消</span></div>
+  <div class="flb">主干分支</div><div class="cc-m-select"><span class="cc-sel-val">master</span><span class="cc-sel-sub">默认分支</span><span class="cc-sel-caret"><i data-i="chevd" data-s="14"></i></span></div>
+  <div class="flb">包管理器</div>
+  <div class="cc-m-seg"><span class="on">pnpm</span><span>npm</span><span>yarn</span></div>
+  <div class="flb">构建命令</div>
+  <div class="cc-m-input is-focus"><span class="mono grow">pnpm -F api build</span></div>
+  <div class="hin">执行器断网试构建，不上传产物</div>
+  <div class="flb">测试命令</div>
+  <div class="cc-m-input"><span class="mono grow">pnpm test</span></div>
+  <div class="row" style="min-height:var(--m-touch);margin-top:4px"><span class="f14 lnk">恢复全部 AI 推测</span></div>
+  <div class="hin" style="margin-top:0">把几个仓库并进同一个项目，在电脑端的「微调」里做。</div>
+  <button class="bigbtn pri" style="margin-top:14px">保存</button></div><div class="home"></div></div></div><div class="lbl">微调<em>推测不对才改</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">2 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 2 步 · 授权项目与代码</div><div class="ttl" style="font-size:20px;margin-top:4px">挑选 Bot 能用的仓库</div><div class="pick" style="margin-top:14px"><i data-i="plus" data-s="16" data-w="2.2"></i>从已连来源挑选仓库</div>
+  <div class="emp glass" style="margin-top:14px"><span class="ei"><i data-i="code" data-s="24"></i></span><b>还没有挑选仓库</b><p>至少加入一个仓库才能走下一步。<br>要让 Bot 改代码，把它切成「可修改」。</p></div></div><div class="bot2"><button class="bigbtn mbtn-sec" style="width:96px">上一步</button><button class="bigbtn pri off2" style="flex:1">下一步：环境与账号</button></div><div class="undo glass"><span class="grow">已移出 okr-web</span><span class="act">撤销</span></div><div class="home"></div></div></div><div class="lbl">移出后<em>5 秒内可撤销</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2"><div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">2 / 4</span></div>
+  <div class="kk" style="margin-top:10px">第 2 步 · 授权项目与代码</div><div class="ttl" style="font-size:20px;margin-top:4px">挑选 Bot 能用的仓库</div>
+  <div class="emp glass" style="margin-top:16px"><span class="ei"><i data-i="monitor" data-s="24"></i></span><b>先在电脑上接代码来源</b><p>要填访问令牌，或选电脑里的代码目录，这一步只能在云匠桌面版里做。接好后回到这里接着挑仓库，进度是同一份。</p>
+  <div class="cc-m-btn cc-m-btn-sec" style="margin:16px auto 0;width:max-content;padding:0 20px">接好了，刷新</div></div></div><div class="bot2"><button class="bigbtn pri" style="flex:1">回到步骤</button></div><div class="home"></div></div></div><div class="lbl">还没接代码来源<em>说清为什么要去电脑</em></div></div></div><script src="icons.js"></script></body></html>

@@ -177,7 +177,7 @@ class CcInput extends StatefulWidget {
   const CcInput({
     super.key,
     required this.controller,
-    required this.icon,
+    this.icon,
     this.placeholder,
     this.obscure = false,
     this.error = false,
@@ -186,13 +186,25 @@ class CcInput extends StatefulWidget {
     this.onSubmitted,
     this.autofillHints,
     this.mono = false,
+    this.code = false,
+    this.lines = 1,
+    this.verbatim = false,
     this.enabled = true,
   });
   final TextEditingController controller;
 
+  /// a command, an address or a cookie: fixed-width, and typed as it is ([verbatim])
+  final bool code;
+
+  /// more than one: a taller box that takes line breaks
+  final int lines;
+
+  /// no autocorrection, no suggestions, no capitals (an account name)
+  final bool verbatim;
+
   /// false: shown and kept, not edited (an address the invitation fixed)
   final bool enabled;
-  final IconData icon;
+  final IconData? icon;
   final String? placeholder;
   final bool obscure;
   final bool error;
@@ -226,10 +238,12 @@ class _CcInputState extends State<CcInput> {
   Widget build(BuildContext context) {
     final c = context.cc;
     final on = _focus.hasFocus || widget.error;
+    final plain = widget.code || widget.verbatim || widget.obscure;
+    final size = widget.code ? 14.0 : 16.0;
     return AnimatedContainer(
       duration: CcDur.base,
-      height: CcSize.mInputH,
-      padding: const EdgeInsets.symmetric(horizontal: 13),
+      height: widget.lines > 1 ? null : CcSize.mInputH,
+      padding: EdgeInsets.symmetric(horizontal: 13, vertical: widget.lines > 1 ? 12 : 0),
       decoration: BoxDecoration(
         color: on ? c.glass2 : c.well,
         borderRadius: BorderRadius.circular(CcSize.rLg),
@@ -238,8 +252,7 @@ class _CcInputState extends State<CcInput> {
       ),
       child: Row(
         children: [
-          Icon(widget.icon, size: 18, color: c.text3),
-          const SizedBox(width: 9),
+          if (widget.icon != null) ...[Icon(widget.icon, size: 18, color: c.text3), const SizedBox(width: 9)],
           Expanded(
             child: CupertinoTextField.borderless(
               controller: widget.controller,
@@ -249,14 +262,20 @@ class _CcInputState extends State<CcInput> {
               decoration: const BoxDecoration(),
               obscureText: _hidden,
               keyboardType: widget.keyboardType,
+              minLines: widget.lines > 1 ? widget.lines : null,
+              maxLines: widget.lines > 1 ? widget.lines + 3 : 1,
+              autocorrect: !plain,
+              enableSuggestions: !plain,
+              textCapitalization: TextCapitalization.none,
               autofillHints: widget.autofillHints,
               onSubmitted: widget.onSubmitted,
               padding: EdgeInsets.zero,
               placeholder: widget.placeholder,
-              placeholderStyle: TextStyle(color: c.text3, fontSize: 16),
+              placeholderStyle: TextStyle(color: c.text3, fontSize: size),
               style: TextStyle(
                 color: widget.enabled ? c.text : c.text2,
-                fontSize: 16,
+                fontSize: size,
+                fontFamily: widget.code ? 'Menlo' : null,
                 fontWeight: widget.mono ? FontWeight.w600 : FontWeight.w400,
                 letterSpacing: widget.mono ? 3 : 0,
               ),
@@ -595,13 +614,7 @@ class CcPill extends StatelessWidget {
 
 /// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去, or an action error).
 class CcToast extends StatelessWidget {
-  const CcToast({
-    super.key,
-    required this.icon,
-    required this.iconColor,
-    required this.text,
-    this.danger = false,
-  });
+  const CcToast({super.key, required this.icon, required this.iconColor, required this.text, this.danger = false});
   final IconData icon;
   final Color iconColor;
   final String text;

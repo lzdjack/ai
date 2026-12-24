@@ -107,3 +107,7 @@ Future<Map<String, Object?>> sealedSettings(
 /// A plugin deployment's environment sealed for `sealed_deploy_env`, as the computer's sealedDeployEnv.
 Future<CredentialEnvelope> sealedDeployEnv(SealingKey to, String ws, String moduleId, Map<String, String> env) =>
     sealTo(to.publicKey, sealedId(ws, 'deploy_env:$moduleId'), {'env': env});
+
+/// The password or cookie Bot signs in to an environment with, for `sealed_secret`, as the computer's sealedSecret.
+Future<CredentialEnvelope> sealedEnvSecret(SealingKey to, String ws, String secret) =>
+    sealTo(to.publicKey, sealedId(ws, 'env_account'), {'secret': secret});

@@ -4388,7 +4388,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteRepoList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9715,7 +9722,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvAccountList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9841,7 +9855,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvAccountSaved"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9908,7 +9929,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10008,8 +10036,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentRow"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10070,8 +10105,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvAccountSaved"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10132,8 +10174,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvLoginStarted"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11243,7 +11292,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11286,8 +11342,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachReposResponse"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11340,7 +11403,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoRow"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11381,7 +11451,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11433,7 +11510,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteBranchList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -19428,6 +19512,20 @@
           }
         }
       },
+      "AttachReposResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoRow"
+            }
+          }
+        }
+      },
       "BindIdentityRequest": {
         "type": "object",
         "required": [
@@ -21125,6 +21223,21 @@
           }
         }
       },
+      "DeleteResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "event_id"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "event_id": {
+            "type": "string"
+          }
+        }
+      },
       "DeliveryCard": {
         "type": "object",
         "required": [
@@ -22193,6 +22306,93 @@
           }
         }
       },
+      "EnvAccountList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvAccountRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EnvAccountRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "environment_id",
+          "role_name",
+          "account_name",
+          "credential_type",
+          "data_permission",
+          "hint",
+          "login"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "account_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "credential_type": {
+            "type": "string",
+            "enum": [
+              "password",
+              "cookie"
+            ]
+          },
+          "data_permission": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "read_write"
+            ]
+          },
+          "hint": {
+            "type": "string"
+          },
+          "login": {
+            "$ref": "#/components/schemas/EnvLogin"
+          }
+        }
+      },
+      "EnvAccountSaved": {
+        "type": "object",
+        "required": [
+          "account",
+          "flow_id"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/EnvAccountRow"
+          },
+          "flow_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "EnvFieldMapping": {
         "type": "object",
         "required": [
@@ -22209,6 +22409,55 @@
             "additionalProperties": {
               "type": "string"
             }
+          }
+        }
+      },
+      "EnvLogin": {
+        "type": "object",
+        "required": [
+          "state",
+          "at",
+          "error",
+          "identity",
+          "expires_at"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "unchecked",
+              "ok",
+              "failed",
+              "expired",
+              "no_login"
+            ],
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "identity": {
+            "type": "string",
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "EnvLoginStarted": {
+        "type": "object",
+        "required": [
+          "flow_id"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": "string"
           }
         }
       },
@@ -25982,6 +26231,30 @@
         },
         "additionalProperties": false
       },
+      "ProbeNote": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          }
+        }
+      },
       "ProjectFixer": {
         "type": "object",
         "required": [
@@ -26898,6 +27171,112 @@
           }
         }
       },
+      "RemoteBranch": {
+        "type": "object",
+        "required": [
+          "name",
+          "commit",
+          "default",
+          "protected"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "protected": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RemoteBranchList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemoteBranch"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RemoteRepo": {
+        "type": "object",
+        "required": [
+          "remote_id",
+          "path",
+          "name",
+          "description",
+          "default_branch",
+          "clone_url",
+          "web_url"
+        ],
+        "properties": {
+          "remote_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "default_branch": {
+            "type": "string"
+          },
+          "clone_url": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RemoteRepoList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemoteRepo"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "RenameRunnerRequest": {
         "type": "object",
         "required": [
@@ -27099,6 +27478,192 @@
                   }
                 }
               }
+            }
+          }
+        }
+      },
+      "RepoList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RepoProbe": {
+        "type": "object",
+        "required": [
+          "state",
+          "at",
+          "notes"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "done",
+              "failed"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProbeNote"
+            }
+          }
+        }
+      },
+      "RepoRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "connector_id",
+          "remote_repo_id",
+          "path",
+          "clone_url",
+          "access_mode",
+          "project_id",
+          "settings",
+          "detected",
+          "manual_overrides",
+          "probe",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "connector_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "remote_repo_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "path": {
+            "type": "string"
+          },
+          "clone_url": {
+            "type": "string"
+          },
+          "access_mode": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "read_write"
+            ]
+          },
+          "project_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "settings": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RepoSettings"
+              }
+            ],
+            "nullable": true
+          },
+          "detected": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RepoSettings"
+              }
+            ],
+            "nullable": true
+          },
+          "manual_overrides": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "probe": {
+            "$ref": "#/components/schemas/RepoProbe"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "normalized_url": {
+            "type": "string"
+          }
+        }
+      },
+      "RepoSettings": {
+        "type": "object",
+        "required": [
+          "default_branch",
+          "package_manager",
+          "build_command",
+          "test_command",
+          "typecheck_command",
+          "dist_dir",
+          "verify_strategy",
+          "asset_url_patterns"
+        ],
+        "properties": {
+          "default_branch": {
+            "type": "string"
+          },
+          "package_manager": {
+            "type": "string",
+            "enum": [
+              "pnpm",
+              "npm",
+              "yarn"
+            ],
+            "nullable": true
+          },
+          "build_command": {
+            "type": "string",
+            "nullable": true
+          },
+          "test_command": {
+            "type": "string",
+            "nullable": true
+          },
+          "typecheck_command": {
+            "type": "string",
+            "nullable": true
+          },
+          "dist_dir": {
+            "type": "string",
+            "nullable": true
+          },
+          "verify_strategy": {
+            "type": "string",
+            "enum": [
+              "browser_dist_replace",
+              "test_suite",
+              "service_api_probe"
+            ]
+          },
+          "asset_url_patterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

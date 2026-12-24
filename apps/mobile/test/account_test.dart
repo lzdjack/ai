@@ -4,7 +4,7 @@
 // over the home page, joined, the new workspace opens and the card is not offered again. Signed out, a copied
 // invitation opens 设密并加入 and signs up into it. 停用并交接: a member's
 // handover, a successor picked, the member deactivated. An owner (core:*) in a workspace with no
-// code connector gets the first-run steps; AI 体检 waits for steps 1–2. 忘记密码: a code mailed, a new password, signed in.
+// repository gets the first-run steps; AI 体检 waits for steps 1–2. 忘记密码: a code mailed, a new password, signed in.
 import 'dart:convert';
 
 import 'package:cloudcraft/app.dart';
@@ -49,7 +49,7 @@ class AccountServer implements HttpClientAdapter {
   var joined = false;
   var deactivated = <String>{};
 
-  /// signed in as ws1's owner, who holds core:* (no code connector yet: the first-run steps open)
+  /// signed in as ws1's owner, who holds core:* (no repository yet: the first-run steps open)
   var owner = false;
 
   /// 界面语言 saved on the account; [down]: the server does not answer a change of it
@@ -137,6 +137,7 @@ class AccountServer implements HttpClientAdapter {
       case 'GET /v1/workspaces/ws1/org-units' ||
           'GET /v1/workspaces/ws1/identity-issues' ||
           'GET /v1/workspaces/ws1/connectors' ||
+          'GET /v1/workspaces/ws1/repos' ||
           'GET /v1/workspaces/ws1/tickets':
         return _list(const []);
       case 'GET /v1/workspaces/ws1/roles':
@@ -359,12 +360,12 @@ void main() {
     expect(_container(tester).read(authProvider).status, AuthStatus.signedIn);
   });
 
-  testWidgets('an owner (core:*) in a workspace with no code connector: the first-run steps open', (tester) async {
+  testWidgets('an owner (core:*) in a workspace with no repository: the first-run steps open', (tester) async {
     final server = AccountServer()..owner = true;
     final l = await _start(tester, server, keychainDelay: const Duration(milliseconds: 100));
     expect(find.text(l.obTitle), findsOneWidget);
     expect(find.text(l.mObLater), findsOneWidget);
-    // nothing connected yet: AI 体检 does not open (it would report 可以开工了 over nothing)
+    // nothing chosen yet: AI 体检 does not open (it would report 可以开工了 over nothing)
     await tester.tap(find.text(l.obS4Name));
     await _settle(tester);
     expect(find.text(l.obTitle), findsOneWidget);

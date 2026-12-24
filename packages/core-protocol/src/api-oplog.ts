@@ -131,8 +131,9 @@ export const DeleteConfigQuery = Type.Object(
 );
 export type DeleteConfigQuery = Static<typeof DeleteConfigQuery>;
 
-export interface DeleteResult {
-  ok: true;
+export const DeleteResult = Type.Object({
+  ok: Type.Literal(true),
   /** the delete's event, for the 5-second undo */
-  event_id: string;
-}
+  event_id: Type.String(),
+});
+export type DeleteResult = Static<typeof DeleteResult>;

@@ -83,8 +83,9 @@ void main() {
     expect(await _failure(orgProvider, {''}), refusedWith);
   });
 
-  test('首次使用步骤器: the connectors or the projects are refused', () async {
+  test('首次使用步骤器: the connectors, the repositories or the projects are refused', () async {
     expect(await _failure(onboardingProvider, {'/connectors'}), refusedWith);
+    expect(await _failure(onboardingProvider, {'/repos'}), refusedWith);
     expect(await _failure(onboardingProvider, {'/projects'}), refusedWith);
   });
 
