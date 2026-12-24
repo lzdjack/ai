@@ -588,7 +588,7 @@ JOURNEYS = [
         "id": "ticket",
         "tab": "PC ② 工单闭环",
         "title": "② 工单闭环（建单 → 修复 → 审核 → 原单确认）",
-        "desc": "覆盖一张 Bug 单在工作台内的全部流转节点：手动新建、排队、Bot 提问、代码 Diff/证据/报错查看、打回与未测项审核通过、边界态及原平台确认。",
+        "desc": "覆盖一张 Bug 单在工作台内的全部流转节点：说一句新建、AI 找代码、排队、Bot 提问、代码 Diff/证据/报错查看、打回与未测项审核通过、边界态及原平台确认。",
         "cols": 5,
         "rows": 4,
         "nodes": [
@@ -627,14 +627,13 @@ JOURNEYS = [
                 ],
             ),
             node(
-                "tk_new", 1, 2, "手动新建工单", "不依赖 Jira/Tita 直接发给 Bot", "done", "居中弹窗", "plus",
-                "reference/images/pages/PC-手动新建工单",
-                [("ok", "点「创建并派给 Bot」 → 修复中", "tk_working"), ("warn", "Bot 全忙时进排队中", "tk_queue"), ("ok", "点「× / 取消」回工作台", "tk_main")],
-                "标记 M-105 为手动工单，审核通过后跳过第 13 步原平台确认。",
+                "tk_new", 1, 2, "新建工单 · 说一句", "只有一个输入框，AI 自己找代码", "done", "居中弹窗", "plus",
+                "reference/images/pages/PC-新建工单-说一句",
+                [("ok", "点「交给 AI」 → 先找代码，找到就开修", "tk_working"), ("warn", "Bot 全忙时进排队中", "tk_queue"), ("ok", "点「×」回工作台", "tk_main")],
+                "标记 M-105 为手动工单，审核通过后跳过第 13 步原平台确认；拿不准时在单里只问一句。",
                 pins=[
-                    pin(68.6, 21.9, 2.2, 3.6, "tk_main", "关闭弹窗回工作台", "warn"),
-                    pin(55.8, 75.0, 3.8, 4.0, "tk_main", "取消回列表", "warn"),
-                    pin(60.3, 75.0, 10.5, 4.0, "tk_working", "创建并派给 Bot → 修复中", "ok"),
+                    pin(66.7, 30.5, 2.4, 3.7, "tk_main", "关闭弹窗回工作台", "warn"),
+                    pin(61.5, 57.9, 7.6, 4.1, "tk_working", "交给 AI → 找代码、开修", "ok"),
                 ],
             ),
             node(
@@ -653,7 +652,7 @@ JOURNEYS = [
                 [("warn", "缺少复现角色 → Bot 在问你", "tk_ask"), ("gap", "工具报错 → 执行日志报错", "tk_errlog"), ("ok", "本轮完成 → 待我审核", "tk_main")],
                 pins=[
                     pin(84.4, 2.1, 10.9, 2.9, "g_set_src", "Tita 采集失败 → 来源采集", "warn", below=True),
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(8.1, 34.1, 19.3, 6.6, "tk_ask", "点「Bot 在问你」工单", "warn"),
                     pin(33.8, 45.5, 41.7, 29.4, "tk_main", "验证完成后 → 待我审核交付卡", "ok"),
                     pin(72.6, 90.7, 2.6, 4.2, "tk_working", "中途补充发给 Bot（已采纳）", "info"),
@@ -666,7 +665,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-Bot提问回复",
                 [("ok", "点一键选项（如用普通员工） → 修复中", "tk_working"), ("ok", "底部本单 AI 输入框回复 → 修复中", "tk_working")],
                 pins=[
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(35.1, 79.9, 6.7, 3.6, "tk_working", "点「用普通员工」继续修复", "ok"),
                     pin(42.4, 79.9, 7.6, 3.6, "tk_working", "点「用部门负责人」继续", "ok"),
                     pin(50.5, 79.9, 7.6, 3.6, "tk_working", "点「两个角色都测」继续", "ok"),
@@ -679,7 +678,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-执行日志报错",
                 [("ok", "点「补充后让 Bot 重试」 → 修复中", "tk_working"), ("warn", "点「人工接手」 → 返回对话", "tk_main"), ("info", "点「失败时截图」 → 预览灯箱", "tk_fullprev:1")],
                 pins=[
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(54.2, 63.1, 7.0, 3.1, "tk_fullprev:1", "失败时截图（放大预览）", "info"),
                     pin(75.1, 72.4, 10.8, 4.0, "tk_working", "补充后让 Bot 重试", "ok"),
                     pin(86.5, 72.4, 5.6, 4.0, "tk_main", "人工接手回主区", "warn"),
@@ -712,7 +711,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-代码改动",
                 [("info", "点「查看修复后的完整文件」 → 完整文件弹层", "tk_fullprev:0"), ("gap", "点「打回时附上」 → 打回弹窗带行号", "tk_reject"), ("ok", "底栏「审核通过 / 打回」", "tk_approve")],
                 pins=[
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(84.9, 28.0, 8.5, 2.1, "tk_fullprev:0", "查看修复后的完整文件", "info"),
                     pin(56.8, 80.1, 11.1, 3.1, "tk_working", "把这行和意见发给 Bot", "info"),
                     pin(68.5, 80.1, 7.0, 3.1, "tk_reject", "打回时附上这行 → 打回弹窗", "gap"),
@@ -725,7 +724,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-证据",
                 [("info", "点管理员未测「补充」 → 项目环境账号", "g_set_proj"), ("info", "点击证据截图 → 放大对比弹层", "tk_fullprev:1"), ("ok", "点底栏「审核通过」", "tk_approve")],
                 pins=[
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(60.5, 23.0, 11.9, 2.9, "g_skills", "验证 Skill · 页面交互回归 v1", "info"),
                     pin(63.8, 35.5, 15.0, 13.5, "tk_fullprev:1", "点击证据大图对照预览", "info"),
                     pin(95.2, 51.2, 1.7, 2.1, "g_set_proj", "补充缺失角色账号", "warn"),
@@ -822,7 +821,7 @@ JOURNEYS = [
                 "reference/images/pages/PC-工单-待原平台确认",
                 [("ok", "点「我已在原单确认」", "tk_confirm"), ("ok", "点右栏「修复完成」 → 归档结束", "tk_empty:0"), ("info", "切「发布」Tab → 发布正式进度", "rel_prod")],
                 pins=[
-                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 手动新建工单", "info"),
+                    pin(12.9, 9.4, 1.7, 2.7, "tk_new", "+ 说一句新建", "info"),
                     pin(44.4, 82.9, 9.8, 4.0, "rel_prod", "我已在原单确认 → 继续看正式发布", "ok"),
                     pin(80.4, 21.5, 16.0, 4.0, "tk_empty:0", "点「修复完成」 → 归档结束", "ok"),
                     pin(51.5, 16.1, 3.5, 3.1, "rel_prod", "查看发布进度 Tab", "info"),
@@ -1174,12 +1173,12 @@ JOURNEYS = [
             node(
                 "g_set_src", 4, 3, "设置 · 来源采集", "Jira / Tita 采集健康 · 失败原文重试 · 漏单补收", "done", "设置子页", "refresh",
                 "reference/images/pages/PC-设置-来源采集",
-                [("warn", "点「更新令牌」 → 连接器鉴权抽屉", "s1_drw:1"), ("ok", "点「去关联 ›」 → 成员与身份 · 缺修复人", "g_set_mem:0"), ("warn", "点「指定项目 ›」 → 选项目或归档", "g_set_src")],
+                [("warn", "点「更新令牌」 → 连接器鉴权抽屉", "s1_drw:1"), ("ok", "点「去关联 ›」 → 成员与身份 · 缺修复人", "g_set_mem:0"), ("warn", "点「去回答 ›」 → 告诉 AI 代码在哪", "g_set_src")],
                 pins=[
                     pin(58.2, 10.2, 17.6, 3.1, "g_ai", "问 AI「今天 Tita 漏收了吗？」", "info"),
                     pin(69.8, 39.0, 4.8, 3.1, "s1_drw:1", "更新 Tita 令牌", "warn"),
                     pin(70.9, 58.3, 3.8, 2.6, "g_set_mem:0", "缺修复人 · 去关联 ›", "ok"),
-                    pin(70.2, 62.4, 4.6, 2.6, "g_set_src", "没收成 · 指定项目（候选项目 / 其他 / 归档）", "warn"),
+                    pin(70.2, 62.4, 4.6, 2.6, "g_set_src", "问你一句 · 去回答", "warn"),
                     pin(79.4, 21.5, 18.1, 14.0, "s1_drw:1", "各项目收单规则 改 › → 连接器收单规则", "info"),
                 ] + _pc_set_nav_pins("src") + _pc_dock_pins("set"),
             ),

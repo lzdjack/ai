@@ -25,7 +25,7 @@ def ai_dot(c):
 
 
 def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange"), topic2=("点击分组后界面卡住", "TK-20871 · 工作项话题"), tasks=None):
-    """AI 同事页左栏：主对话 / 动态 / 话题 / 任务 / 定时 / 记忆与规则。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题；tasks = 换掉任务分组的四行 [(标题, 副标题, 点的颜色)]。"""
+    """AI 同事页左栏：主对话 / 动态 / 话题 / 任务 / 定时 / AI 记住的。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题；tasks = 换掉任务分组的四行 [(标题, 副标题, 点的颜色)]。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
 
     def lrow(title, sub, lead, on=False, badge=""):
@@ -57,7 +57,7 @@ def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")
             lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", ic("clock", sel == "每天 09:00 早报"), sel == "每天 09:00 早报"),
             lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", ic("clock", sel == "每周五 发布回顾"), sel == "每周五 发布回顾"),
             '<div style="margin:7px 6px 5px;height:1px;background:var(--hair)"></div>',
-            lrow("记忆与规则", "记住的要求 3 · 待你确认 1", ic("book", sel == "记忆与规则"), sel == "记忆与规则"),
+            lrow("AI 记住的", "23 件事 · 2 件等你点头", ic("book", sel == "AI 记住的"), sel == "AI 记住的"),
             '</section>'])
 
 
@@ -1347,14 +1347,14 @@ def p_rollback_offline():
 SK_BG = "linear-gradient(160deg,#C58BFF,#6A3DF0)"
 
 
-def skills_left(sel="页面交互回归 · 我的版本", tab=0, items=None):
-    """Skills 页左栏：Skills / 学到的 两个页签；Skill 不分类型，每份写「正在用在哪」。tab=1 时列学到的草稿，items 是已经画好的行。"""
+def skills_left(sel="页面交互回归 · 我的版本"):
+    """Skills 页左栏：Skill 不分类型，每份写「正在用在哪」。"""
     def sk(name, desc, used, on=False, draft=False, idle=False):
         st = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)' if on else ''
         dt = '<span class="tag" style="background:rgba(255,255,255,.22);color:#fff">草稿</span>' if (draft and on) else ('<span class="tag tg-o">草稿</span>' if draft else ('<span class="tag tg-n">60 天没用过</span>' if idle else ""))
         return f'<div class="row g10" style="padding:9px 10px;border-radius:14px;align-items:flex-start;{st}"><span class="ic-box" style="width:32px;height:32px;background:{SK_BG}{";box-shadow:0 0 0 2px rgba(255,255,255,.55)" if on else ""}">{I("layers",16,2)}</span><div class="col grow" style="min-width:0"><div class="row g6"><span class="t10 ell grow">{name}</span>{dt}</div><span class="f12 ell" style="opacity:.7;margin-top:2px">{desc}</span><span class="f11 ell" style="opacity:.62;margin-top:3px">{used}</span></div></div>'
     s = sel
-    body = items if tab else f'''<div class="cc-seg cc-seg-sm" style="margin:8px 6px 0;display:flex"><span class="on" style="flex:1">全部</span><span style="flex:1">我的</span><span style="flex:1">内置</span><span style="flex:1.3">没在用</span></div>
+    body = f'''<div class="cc-seg cc-seg-sm" style="margin:8px 6px 0;display:flex"><span class="on" style="flex:1">全部</span><span style="flex:1">我的</span><span style="flex:1">内置</span><span style="flex:1.3">没在用</span></div>
       <div class="g10h">我的<span>4</span></div>
       {sk("页面交互回归 · 我的版本","按复现路径回归，等列表加载完再点","修单：审批 · 有草稿 v2",s=="页面交互回归 · 我的版本",True)}
       {sk("复用表单组件","优先复用现有表单组件，不新写","修单：审批、考勤",s=="复用表单组件")}
@@ -1366,7 +1366,6 @@ def skills_left(sel="页面交互回归 · 我的版本", tab=0, items=None):
       {sk("搭界面","用现成零件拼看板和卡片","搭界面")}'''
     left = f'''<section class="glass pn" style="width:300px;flex:none;padding:16px 10px 10px">
       <div class="row g8" style="padding:0 8px 8px"><span class="f18 w7 grow">Skills</span><span class="btn2 sm" style="background:var(--btn-pri-bg);color:#fff">{I("plus",13,2.4)}在线新建</span><span class="btn2 sm a-sec" style="background:var(--fill)">{I("download",13)}导入</span></div>
-      <div class="cc-seg" style="margin:0 6px;display:flex"><span class="{"" if tab else "on"}" style="flex:1">Skills</span><span class="{"on" if tab else ""}" style="flex:1">学到的 <b style="color:{"inherit" if tab else "var(--ink-blue)"};margin-left:4px">3</b></span></div>
       {body}
     </section>'''
     return left
@@ -2237,7 +2236,7 @@ def p_source():
   <div class="row g8" style="margin-top:10px"><span class="f12 t3 grow">接入令牌过期了</span><button class="btn2 sm a-sec" style="background:var(--fill)">立即重试</button><button class="btn2 sm a-pri">更新令牌</button></div></div>'''
     rows = [("15:00", "j", "OKR-412", "对齐视图里子目标重复显示", "OKR", "o", "已收 · 等开工准备", ""),
             ("14:58", "j", "OKR-3320", "目标对齐后父目标不更新", "OKR", "o", "已建任务 · 缺修复人", "去关联 ›"),
-            ("14:52", "j", "KQ-131", "请假审批通过后余额没扣", "—", "r", "没收成 · 考勤、人事都命中", "指定项目 ›"),
+            ("14:52", "j", "KQ-131", "请假审批通过后余额没扣", "—", "o", "问你一句 · 考勤还是人事？", "去回答 ›"),
             ("14:40", "t", "TK-20871", "发起审批时点击分组，界面卡住", "审批", "n", "重复 · 同一次交付，已跳过", ""),
             ("14:32", "t", "TK-20880", "补卡后考勤统计没更新", "考勤", "g", "已建任务 · 通知了周某", ""),
             ("14:20", "j", "APR-71", "审批人离职后待办没有转交", "审批", "b", "原单重新交给 AI · 沿用原任务", ""),
@@ -3648,114 +3647,6 @@ def p_runners():
     return left + main + right
 
 
-# =====================================================================
-# 34. 手动新建工单（点列表顶部 + 弹出；一期独立使用 / 未接外部平台 / 临时救火）
-# =====================================================================
-def p_newticket():
-    overlay = f'''<!--OVERLAY--><div class="scrim"></div>
-  <div class="dlg" style="left:50%;top:50%;width:650px;transform:translate(-50%,-50%);padding:22px 24px">
-    <div class="row g10">
-      <span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(155deg,#5AA0FF,#1F6FFF)">{I("plus",18,2.6)}</span>
-      <div class="col grow">
-        <div class="f18 w7">手动新建工单</div>
-        <div class="f12 t3" style="margin-top:2px">不依赖外部工单系统，直接派给 Bot 修复 · 自动编号 <span class="mono t2">M-105</span> · 不生成「待原平台确认」待办</div>
-      </div>
-      <span class="cc-close">{I("x",15,2.2)}</span>
-    </div>
-
-    <div class="col g12" style="margin-top:16px">
-      <!-- 所属项目 & 优先级 -->
-      <div class="row g14" style="align-items:flex-start">
-        <div class="col g6 grow">
-          <span class="f12 w6 t2">所属项目</span>
-          <div class="row g6">
-            <span class="pill p-blue" style="height:30px;padding:0 12px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent)">审批 · 已开工</span>
-            <span class="pill p-gray" style="height:30px;padding:0 12px">OKR · 未开工(可暂存)</span>
-            <span class="pill p-gray" style="height:30px;padding:0 12px;opacity:.45">网关 · 无可改仓禁选</span>
-          </div>
-        </div>
-        <div class="col g6">
-          <span class="f12 w6 t2">优先级（决定排队顺序）</span>
-          <div class="row g6">
-            <span class="pill p-red" style="height:30px;padding:0 11px;border:1px solid color-mix(in srgb,var(--red) 45%,transparent)">P1 紧急</span>
-            <span class="pill p-gray" style="height:30px;padding:0 11px">P2 高</span>
-            <span class="pill p-gray" style="height:30px;padding:0 11px">P3 普通</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 类型（DP11d：Bug / 需求，默认 Bug） -->
-      <div class="col g6">
-        <span class="f12 w6 t2">类型</span>
-        <div class="row g6">
-          <span class="pill p-blue" style="height:30px;padding:0 12px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent)">Bug · 已有功能不对</span>
-          <span class="pill p-gray" style="height:30px;padding:0 12px">需求 · 要加新功能或改做法</span>
-        </div>
-      </div>
-
-      <!-- 复现环境 & 修复人 -->
-      <div class="row g14">
-        <div class="col g6 grow">
-          <span class="f12 w6 t2">复现环境</span>
-          <div class="row g8" style="height:36px;padding:0 12px;border-radius:10px;background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl)">
-            <span class="dot" style="width:7px;height:7px;background:var(--green)"></span>
-            <span class="f13 w6">测试环境</span>
-            <span class="mono f11 t3 grow ell">test.tita.work/approval</span>
-            {I("chevd",13,style="color:var(--text-3)")}
-          </div>
-        </div>
-        <div class="col g6" style="width:220px;flex:none;position:relative">
-          <span class="f12 w6 t2">修复人（审核这张单的人）</span>
-          <div class="cc-select is-open" style="height:36px;padding:0 10px">
-            <span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
-            <span class="cc-sel-val">林某（我）</span><span class="cc-sel-sp"></span>
-            <span class="cc-sel-caret">{I("chevd",13)}</span>
-          </div>
-          <div class="cc-menu" style="position:absolute;margin-top:66px;width:220px;z-index:3;padding:6px">
-            <div class="row g8" style="height:34px;padding:0 8px;border-radius:8px;background:var(--fill)"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span><span class="f13 w6 grow">林某（我）</span>{I("check",13,2.6,style="color:var(--ink-blue)")}</div>
-            <div class="row g8" style="height:34px;padding:0 8px"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(150deg,#7FB2FF,#4C7DF0)">周</span><span class="f13 grow">周某</span><span class="f11 t3">手上 1 张</span></div>
-            <div class="row g8" style="height:34px;padding:0 8px"><span class="av" style="width:22px;height:22px;font-size:10px;background:linear-gradient(150deg,#8FE0B0,#2FA866)">陈</span><span class="f13 grow">陈晨</span><span class="f11 t3">手上 3 张</span></div>
-            <div class="f11 t3" style="padding:6px 8px 2px;border-top:1px solid var(--hair);margin-top:4px">只列这个项目里能修单的成员</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 标题 -->
-      <div class="col g6">
-        <span class="f12 w6 t2">问题标题</span>
-        <div class="row" style="height:36px;padding:0 12px;border-radius:10px;background:var(--glass-2);border:1px solid var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo)">
-          <span class="f13.5 w5" style="font-size:13.5px">审批单批量导出时，部门名称包含斜杠导致文件名被截断</span>
-        </div>
-      </div>
-
-      <!-- 问题说明与复现步骤 -->
-      <div class="col g6">
-        <div class="row"><span class="f12 w6 t2 grow">复现步骤与期望结果</span><span class="f11 t3">越具体，Bot 一次修对率越高</span></div>
-        <div style="padding:10px 12px;border-radius:10px;background:var(--well);border:1px solid var(--hair);font-size:13px;line-height:1.65;color:var(--text-2)">
-          1. 用普通员工进入「审批中心 → 我发起的」，筛选「研发/前端组」<br>
-          2. 勾选 3 条审批单，点击右上角「批量导出 Excel」<br>
-          <b style="color:var(--text)">实际</b>：下载文件名只剩「前端组.xlsx」，斜杠前全部丢失；<b style="color:var(--text)">期望</b>：自动转义非法路径字符。
-        </div>
-      </div>
-
-      <!-- 附件与截图 -->
-      <div class="row g10" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
-        <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)">{I("paperclip",14)}</span>
-        <div class="col grow" style="min-width:0"><span class="f12.5 w6" style="font-size:12.5px">export-filename-bug.png</span><span class="f11 t3">428 KB · 工单里能看到</span></div>
-        <span class="cc-btn cc-btn-xs cc-btn-glass">{I("plus",12,2.4)}添加截图 / 录屏</span>
-      </div>
-    </div>
-
-    <div class="row g10" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--hair)">
-      <span class="f12 t3 grow">创建后按项目流程模板与优先级入队交给 Bot，开启机审门禁与对应验证策略</span>
-      <button class="cc-btn cc-btn-md cc-btn-sec">取消</button>
-      <button class="cc-btn cc-btn-md cc-btn-pri" style="padding:0 20px">{I("bot",14)}创建并派给 Bot</button>
-    </div>
-  </div>'''
-    return ticket_list("20871") + chat_main_dim() + aside(
-        '<div class="card" style="padding:12px 14px;opacity:.45"><div class="mini">经过</div><div class="f12 t3">正在新建手动工单…</div></div>') + overlay
-
-
 def p_connectors():
     """设置 · 连接器（外部平台鉴权与本机代码源唯一运维总览 · 与首次步骤器第 1 步同源）。"""
     css = '''<style>
@@ -4279,60 +4170,38 @@ def p_airoutine_new():
     return ai_left() + main + right
 
 
+def mem_row(text, meta, right=None, first=False, tone=""):
+    """「AI 记住的」一行：一句话 + 谁用、谁教的 + 右边的操作"""
+    right = '<span class="row g6" style="flex:none"><span class="f12 t3" style="padding:2px 6px">改</span><span class="f12 t3" style="padding:2px 6px">删</span></span>' if right is None else right
+    top = "" if first else "border-top:1px solid var(--hair);"
+    return (f'<div class="row g10" style="padding:11px 0;{top}align-items:center"><div class="col grow" style="gap:3px;min-width:0">'
+            f'<span class="f14" style="line-height:1.55">{text}</span><span class="f12 t3" style="{tone}">{meta}</span></div>{right}</div>')
+
+
 def p_aimemory():
-    """AI 同事 · 记忆与规则（AC7c）：待你确认的记忆、记住的要求、共用经验（按项目和全团队分组，SE1）、只有我；右栏写 AI 回答时带上哪些、什么时候自己记、谁看得到。"""
-    act = lambda *xs: '<span class="row g6" style="flex:none">' + "".join(f'<span class="f12 {c}" style="padding:2px 6px">{t}</span>' for t, c in xs) + '</span>'
-    edit = act(("改", "t3"), ("删", "t3"))
-    def item(text, meta, right=edit, quote=False):
-        right = act(("改", "t3")) if quote and right == edit else right
-        t = f"「{text}」" if quote else text
-        return (f'<div class="row g10" style="padding:10px 0;border-top:1px solid var(--hair);align-items:flex-start">'
-                f'<div class="col grow" style="gap:3px;min-width:0"><span class="f14" style="line-height:1.55">{t}</span><span class="f12 t3">{meta}</span></div>{right}</div>')
-    def sec(title, sub, body, count=None, tone="n"):
-        badge = f'<span class="tag tg-{tone}" style="height:20px">{count}</span>' if count else ""
-        return (f'<div class="card" style="padding:14px 16px"><div class="row g8"><span class="f15 w7">{title}</span>{badge}<span class="grow"></span></div>'
-                f'<div class="f12 t3" style="margin:3px 0 4px;line-height:1.55">{sub}</div>{body}</div>')
-    add = lambda t: f'<div class="row g8" style="margin-top:8px;height:var(--ctl-md);padding:0 12px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("plus",14)}<span class="f13">{t}</span></div>'
-    pend = (f'<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
-            f'<div class="row g8"><span class="f15 w7">待你确认</span><span class="tag tg-o" style="height:20px">1</span></div>'
-            f'<div class="f12 t3" style="margin:3px 0 8px;line-height:1.55">AI 记这条的那一轮读过工单原文，你确认了才会用</div>'
-            f'<div class="row g10" style="align-items:flex-start"><div class="col grow" style="gap:3px"><span class="f14" style="line-height:1.55">审批中心的测试环境每周三 20:00 重置数据，复测要避开</span>'
-            f'<span class="f12 t3">AI 在「点击分组后界面卡住」里记下 · 今天 10:12</span></div>'
-            f'<button class="cc-btn cc-btn-sm cc-btn-sec">不对，删掉</button><button class="cc-btn cc-btn-sm cc-btn-pri">对，记下</button></div></div>')
-    rules = sec("记住的要求", "你亲口说过、点过「记住」的话，原样带上，每次回答都带。",
-                item("改动超过 3 个文件先问我", "所有对话 · 一直有效 · 12 月 9 日在主对话里说的", quote=True)
-                + item("这周先别动支付模块", "所有对话 · 12 月 20 日前 · 12 月 15 日在主对话里说的", quote=True)
-                + item("回答用中文，代码注释用英文", "只在「下周发布节奏」· 一直有效", quote=True), 3)
-    off = act(("改", "t3"), ("停用", "t3"))
-    grp = lambda t, n, note="": f'<div class="row g8" style="padding:10px 0 7px;border-top:1px solid var(--hair)"><span class="f13 w7">{t}</span><span class="tag tg-n" style="height:18px">{n}</span><span class="grow"></span><span class="f12 t3">{note}</span></div>'
-    team = sec("共用经验", "全队的 AI 都会带上：谁来修、谁来问，效果都一样。你教过一次，同事不用再教。",
-               grp("审批中心", 14, "修审批的每一单都带，不看是谁在修")
-               + item("老接口 /v1/flow 下个月下线，新代码用 /v2/flow", "李娜提的 · 从 TK-20846 来 · 等你批准",
-                      '<span class="row g8" style="flex:none"><button class="cc-btn cc-btn-sm cc-btn-sec">不批</button><button class="cc-btn cc-btn-sm cc-btn-pri">批准</button></span>')
-               + item("撤回后要清掉草稿缓存，不然再提交状态会错", "你教的 · 王敏批准 · 近 60 天带进 7 张单", off)
-               + item("审批单的打印样式在 print.less，不在组件里", "周宁教的（已离开）· 近 60 天没用过", off)
-               + grp("全团队", 9)
-               + item("正式环境发布窗口是工作日 10:00–17:00", "王敏写的 · 11 月 28 日 · 近 60 天带进 31 张单", off), 23)
-    mem = sec("只有我", "你的个人习惯，别人看不到。说的是项目的那几条，可以一次给全队用。",
-              f'<div class="row g10" style="margin:6px 0 8px;padding:9px 12px;border-radius:12px;background:color-mix(in srgb,var(--blue) 8%,transparent)"><span class="f13 grow">有 6 条说的是项目的事，同事现在还用不上</span><button class="cc-btn cc-btn-sm cc-btn-pri">挑一挑，给全队用</button></div>'
-              + item("先给我看结论，再讲过程", "你写的 · 12 月 3 日")
-              + item("补卡失败先查班次缓存", "AI 在主对话里记下 · 12 月 12 日 · 可以给全队用")
-              + add("写一条，默认给全队用"), 8)
+    """AI 同事 · AI 记住的（SE1，06 §16.20 第 16 条）：一个列表，每条一句话，不分组不分页签；等我点头的排最前。"""
+    yes = '<span class="row g8" style="flex:none"><button class="cc-btn cc-btn-sm cc-btn-sec">不对</button><button class="cc-btn cc-btn-sm cc-btn-pri">对</button></span>'
+    pend = (f'<div class="card" style="padding:4px 16px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
+            + mem_row("老接口 /v1/flow 下个月下线，新代码用 /v2/flow", "以后修审批都这样？ · 李娜教的，从 TK-20846 来", yes, first=True)
+            + mem_row("修审批的弹窗，直接用组件库的，不要自己写", "以后修审批都这样？ · AI 从 2 次打回里学到的", yes) + '</div>')
+    rows = [("补卡失败的单，代码在考勤", "分单时用 · 你教的 · 用在 5 张单上"),
+            ("撤回后要清掉草稿缓存，不然再提交状态会错", "修审批时用 · 你教的 · 用在 7 张单上"),
+            ("先给我看结论，再讲过程", "只有你 · 12 月 3 日"),
+            ("正式环境只在工作日 10:00–17:00 发布", "全队都用 · 王敏教的 · 用在 31 张单上"),
+            ("改动超过 3 个文件先问我", "只有你 · 12 月 9 日"),
+            ("涉及金额、支付、报销的，优先级至少 P1", "分单时用 · 林某教的 · 用在 6 张单上"),
+            ("审批单的打印样式在 print.less，不在组件里", "修审批时用 · 周宁教的（已离开）· 60 天没用过"),
+            ("这周先别动支付模块", "只有你 · 到 12 月 28 日")]
+    lst = '<div class="card" style="padding:4px 16px">' + "".join(mem_row(a, b, first=i == 0) for i, (a, b) in enumerate(rows)) + '</div>'
     main = (f'<main class="glass pn grow" style="min-width:0">'
             f'<div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">'
             f'<span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("book",16)}</span>'
-            f'<div class="col grow" style="gap:1px;min-width:0"><span class="f16 w7">记忆与规则</span><span class="f12 t3 ell">你教一次，全队都会 · 只有个人习惯留在你自己这里</span></div></div>'
-            f'<div class="col g12 grow" style="padding:16px 40px 8px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)">{pend}{team}{mem}{rules}</div>'
+            f'<div class="col grow" style="gap:1px;min-width:0"><span class="f16 w7">AI 记住的</span><span class="f12 t3 ell">教一次，全队都会</span></div>'
+            f'<div class="cc-input row g8" style="width:220px;height:var(--ctl-sm);padding:0 10px;flex:none">{I("search",14,style="color:var(--text-3)")}<span class="f12 t3">搜一搜</span></div></div>'
+            f'<div class="col g12 grow" style="padding:16px 40px 0;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)">{pend}{lst}</div>'
+            f'<div style="padding:8px 40px 18px"><div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">教它一句，比如「导出的文件名不能带斜杠」</span><span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div></div>'
             f'</main>')
-    right = aside(
-        f'<div class="card" style="padding:12px 14px"><div class="mini">新同事来了</div><div class="f13 t2" style="line-height:1.6">第一天打开就带着全队的 23 条经验和 5 份 Skill，和你用起来一样，不用从头教。</div></div>',
-        f'<div class="card" style="padding:12px 14px"><div class="mini">什么时候带上</div>'
-        f'<div class="kv2"><span class="t2">修单</span><span class="f13 w6">这个项目的 + 全团队的</span></div>'
-        f'<div class="kv2"><span class="t2">问 AI 同事</span><span class="f13 w6">再加上你自己的</span></div>'
-        f'<div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">挑和这张单最相关的带。你自己的习惯不进修单，换个人修结果也一样。</div></div>',
-        f'<div class="card" style="padding:12px 14px"><div class="mini">谁能批准</div><div class="f13 t2" style="line-height:1.6">项目的经验由能管这个项目的人批准，全团队的由管理员批准。你有权限时，自己教的马上生效。</div></div>',
-        f'<div class="card" style="padding:12px 14px"><div class="mini">谁看得到</div><div class="f13 t2" style="line-height:1.6">共用经验：看得到这个项目的人。只有我：你自己，管理员也看不到。</div></div>')
-    return ai_left("记忆与规则") + main + right
+    return ai_left("AI 记住的") + main
 
 
 def p_aifeed():
@@ -4678,7 +4547,7 @@ PAGES = {
     "ai-routine": ("AI 同事 · 定时", "ai", p_airoutine()),
     "ai-routine-new": ("AI 同事 · 建定时的确认卡", "ai", p_airoutine_new()),
     "ai-uis": ("AI 同事 · 结果卡的零件", "ai", p_aiuis()),
-    "ai-memory": ("AI 同事 · 记忆与规则", "ai", p_aimemory()),
+    "ai-memory": ("AI 同事 · AI 记住的", "ai", p_aimemory()),
     "ai-feed": ("AI 同事 · 动态", "ai", p_aifeed()),
     "ly-draft": ("AI 同事 · 起草界面的预览卡", "ai", p_lydraft()),
     "ly-board": ("工单工作台 · 团队看板", "chat", p_lyboard()),
@@ -4687,7 +4556,6 @@ PAGES = {
     "ly-history": ("搭界面 · 历史版本", "chat", p_lyhistory()),
     "ly-states": ("工单工作台 · 团队看板 · 卡片的几种样子", "chat", p_lystates()),
     "ly-check": ("搭界面 · 检查没过", "chat", p_lyedit(bad=True)),
-    "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
     "log": ("执行日志 · 报错", "chat", p_log()),

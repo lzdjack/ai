@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AC9 团队同事收单分诊 · 移动端两板（01 §10.17）：
 ① 工单上的分诊卡：看建议、点「改」选负责人、没分诊成、提单人在手机上补充信息；
-② 团队同事设置：开关与「直接生效 / 只出建议」只读（其余到电脑上改）、批准分诊规则、早报里的分诊数。
+② 团队同事设置：开关与「直接生效 / 只出建议」只读（其余到电脑上改）、找代码找得准不准、早报里的分诊数。
 手机上的 JSON 界面由 App 自己画（apps/mobile），这里的样式和 PC 的 .cc-uis-* 对齐，只是改成上下排。
 外壳复用 shell_m.py 的状态栏和 m.css 的 .phone / .nav / .cc-m-seg / .sheet / .dock2 / .grp / .ir。
 用法：python3 scripts/gen-mobile-team-triage.py
@@ -133,7 +133,7 @@ def m_pick():
     {cand("陈", "#F7C77F,#E8963C", "陈晨", "前端 · 手上 0 张")}
     <div class="ir">{I("search",15,st="color:var(--text-3)")}<span class="grow t3 f14">搜索其他成员</span></div>
   </div>
-  <div class="row g8" style="margin-top:12px;min-height:var(--m-row-h)"><span class="cc-m-checkbox"></span><span class="f14 grow">这类单以后都这样分，提一条分诊规则</span></div>
+  <div class="row g8" style="margin-top:12px;min-height:var(--m-row-h)"><span class="cc-m-checkbox"></span><span class="f14 grow">这类单以后都这样分</span></div>
   <button class="bigbtn" style="margin-top:8px;background:var(--btn-pri-bg);color:#fff">{I("check",16,2.6)}交给林某</button>
   <div class="f11 t3" style="text-align:center;margin-top:8px">只改这张单 · 通知林某，以他的身份开修</div>
 </div>'''
@@ -184,7 +184,9 @@ def m_team():
       <div class="col grow" style="min-width:0;gap:1px"><span class="f15 w7">团队同事</span><span class="f12 t3 ell">整个空间一个 · 收单后分诊</span></div>{T(True)}</div>
   </div>
   <div class="grp glass">
-    <div class="ir"><span class="ii" style="background:linear-gradient(160deg,#FFB84D,#FF8A00)">{I("flag",15,2)}</span><span class="grow f14">分诊规则</span><span class="tg tg-o" style="height:20px">1 条等批准</span><em>{I("chevr",14)}</em></div>
+    <div class="ir"><span class="grow f14">第一次就找对代码</span><em style="color:var(--text)">92%</em></div>
+    <div class="ir"><span class="grow f14">平均每张单问</span><em style="color:var(--text)">0.3 次</em></div>
+    <div class="ir"><span class="grow f14">从打回里自己学</span>{T(True)}</div>
   </div>
   <div class="gh" style="padding-top:6px">它能做什么</div>
   <div class="grp glass">
@@ -194,31 +196,9 @@ def m_team():
   </div>
   <div class="gh" style="padding-top:6px">分诊结果怎么用</div>
   <div class="grp glass">
-    {mode("标签", "直接生效", "var(--ink-green)")}{mode("类型", "只出建议")}{mode("优先级", "只出建议")}{mode("项目", "只出建议")}{mode("负责人", "只出建议")}
+    {mode("标签", "直接生效", "var(--ink-green)")}{mode("类型", "只出建议")}{mode("优先级", "只出建议")}{mode("代码在哪", "AI 自己找")}{mode("负责人", "只出建议")}
   </div>
   <div class="f12 t3" style="padding:0 4px;line-height:1.55">问法、限额、模型和 Skill 到电脑上改。</div>
-""")}'''
-    return phone(inner)
-
-
-def m_rules():
-    def rule(t, who):
-        return f'<div class="ir" style="min-height:62px;align-items:center"><div class="col grow" style="min-width:0;gap:2px;padding:8px 0"><span class="f14" style="line-height:1.4">{t}</span><span class="f12 t3 ell">{who}</span></div><span class="f13 lnk" style="flex:none">停用</span></div>'
-    inner = f'''{nav("团队同事", "分诊规则", "")}
-{lst(100, f"""
-  <div class="gh" style="padding-top:2px">等你批准<span>1</span></div>
-  <div class="dcard" style="margin:0;padding:13px 14px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">
-    <div class="f14 w6" style="line-height:1.5">原单写了「全公司」「所有人」这类影响面大的，优先级至少 P1</div>
-    <div class="f12 t3" style="margin-top:4px;line-height:1.5">陈晨 今天 15:05 提的 · 从 OKR-3324 来（建议 P2，他改成了 P1）</div>
-    <div class="row g10" style="margin-top:12px"><button class="cc-m-btn cc-m-btn-sec" style="flex:1">不批</button><button class="cc-m-btn cc-m-btn-pri" style="flex:1.4">{I("check",15,2.6)}批准</button></div>
-  </div>
-  <div class="gh">在用<span>4</span></div>
-  <div class="grp glass">
-    {rule("涉及金额、支付、报销的，优先级至少 P1", "林某 批准 · 这周用上 6 次")}
-    {rule("登录、权限相关的单，标签加「权限」", "林某 批准 · 这周用上 3 次")}
-    {rule("原单只有一句话、没有步骤的，一定问复现步骤", "林某 · 这周用上 9 次")}
-  </div>
-  <div class="f12 t3" style="padding:0 4px;line-height:1.55">批准后从下一张单开始用；规则只给团队同事分诊用，不进任何人的 AI 记忆。</div>
 """)}'''
     return phone(inner)
 
@@ -242,12 +222,11 @@ def m_brief():
 BOARDS = {
     "triage": ("移动端 · 工单 · 团队同事分诊卡", [
         (m_card, "分诊卡", "建议一行一条，采纳或改；缺的信息写已经问了谁"),
-        (m_pick, "点「改」换负责人", "候选是系统算的；可以顺手提一条规则"),
+        (m_pick, "点「改」换负责人", "候选是系统算的；勾上「以后都这样」它就记住了"),
         (m_fail, "没分诊成", "写清原因；单子照常走，第 1 轮不等它"),
         (m_ask, "提单人补充信息", "问法固定，只问缺的几项；提交后自动重新分诊")]),
     "team-agent": ("移动端 · 设置 · 团队同事", [
         (m_team, "团队同事", "开关、它能做什么；怎么用只能看，到电脑上改"),
-        (m_rules, "分诊规则", "手机上可以批准和停用"),
         (m_brief, "问自己的 AI 同事", "早报里多了分诊了几张、没把握的几张")]),
 }
 
@@ -257,7 +236,7 @@ def board(title, phones):
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board"{' style="width:1880px;gap:44px"' if len(phones) == 4 else ''}>{cols}</div>
+</head><body><div class="board"{' style="width:1880px;gap:44px"' if len(phones) == 4 else ' style="width:980px;gap:44px"' if len(phones) == 2 else ''}>{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 

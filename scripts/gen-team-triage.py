@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AC9 团队同事收单分诊（06 §16.18、§16.19 suggestion / form 场合；01 §10.17）：PC 六张。
 ① 工单页上的分诊卡（缺修复人、缺信息的 Jira 单）；② 分诊卡的各种状态；③ 补充信息请求（成员在云匠里填 / 留言到原单）；
-④ 设置 → 全局 AI → 团队同事；⑤ 同一页往下：缺信息时怎么问、分诊规则；⑥ 「照哪份 Skill」的选择弹窗和几种状态。
+④ 设置 → 全局 AI → 团队同事；⑤ 同一页往下：缺信息时怎么问；⑥ 「照哪份 Skill」的选择弹窗和几种状态。
 卡上的零件用 tokens/components.css 第 12、12.2、12.3 节的 .cc-uis-*，和产品渲染器同一套类。
 外壳复用 shell_pc.py（顶栏、Dock、工单列表、工单头、输入框）和 pages_pc.py 的设置左栏、右栏。
 用法：python3 scripts/gen-team-triage.py
@@ -80,7 +80,7 @@ def in_chat(c):
 
 F_PRI = lambda act=ADOPT: field("优先级", "P1", '原单说<q>全公司都在用</q>，影响面大', act, was="P2")
 F_OWN = lambda act=ADOPT: field("负责人", "周某", '修过相似的 <span class="lnk">OKR-3188</span> · 手上 1 张', act, was="待指定")
-F_PRJ = field("项目", "OKR", "和收单规则一致", same())
+F_PRJ = field("代码在", "OKR", "单里写的「父目标」就在这里算", same())
 F_KND = field("类型", "Bug", "说的是已有功能不对，不是要新功能", same())
 F_TAG = field("标签", "前端 · 数据刷新", "按设置直接写上", f'{done("已写上")}<span class="f12 lnk">撤销</span>')
 DUPS = [("OKR-3188", "子目标移动后父目标进度不变", "11-30 已修复 · 改的是同一处父目标缓存，可能是同一个问题")]
@@ -110,7 +110,7 @@ def p_triage():
     <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f13 w7 grow">原单 · 问题描述</span><span class="f12 t3">提单人 王某 · 今天 14:50</span></div>
     <div class="f13 t2" style="margin-top:6px;line-height:1.6">把子目标对齐到新的父目标后，父目标的进度和子目标列表都没变，要刷新两次才更新。全公司都在用对齐视图，大家都在问。</div>
   </div>
-  <div class="divd">14:58 从 Jira 收进来 · OKR 项目的收单规则</div>
+  <div class="divd">14:58 从 Jira 收进来 · OKR</div>
   {in_chat(full_card())}
   <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
     <div class="card row g12 grow" style="padding:11px 14px;min-width:0"><span class="f14 w7">第 1 轮</span><span class="f12 t2 grow ell">还没开修 · 采纳负责人或补上修复人以后，以他的身份开修</span><span class="pill p-orange" style="height:22px">等负责人</span></div></div>
@@ -129,7 +129,7 @@ def p_triage():
   <div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">问提单人</div><div class="f12 t3">15:00 · 留言到 Jira 原单</div></div></div>
   <div class="tlx"><div class="rail"><span class="bul" style="background:var(--orange)"></span></div><div><div class="f13 w6" style="color:var(--ink-orange)">等负责人</div><div class="f12 t3">采纳建议或补上修复人后开修</div></div></div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">分得不对时</div>
-  <div class="f12 t2" style="line-height:1.65">在卡上点「改」换掉就行。同一类单总分错，可以顺手提一条分诊规则，管理员批准后团队同事照着分。</div></div>''')
+  <div class="f12 t2" style="line-height:1.65">在卡上点「改」换掉就行。改完会问一句「以后都这样？」，点一下它就记住了，下次不再分错。</div></div>''')
     tl = ticket_list("3320").replace("缺修复人 · 经办人没关联", "等负责人 · 建议交给周某")
     return tl + main + right
 
@@ -181,7 +181,7 @@ def p_states():
     s4 = card(hd("照「收单分诊」v1 · 15:20", btn=False),
               fields(field("优先级", "P1", '建议保持 P2：<q>刷新两次能好</q>，有绕过办法', done("陈晨改成 P1 · 15:23"), was="建议 P2"),
                      field("负责人", "林某", '建议周某：修过相似的 <span class="lnk">OKR-3188</span>', done("陈晨改成林某 · 15:23"), was="建议 周某")),
-              f'''<div class="row g8" style="padding:9px 12px;border-radius:12px;background:var(--fill)">{I("flag",13,style="color:var(--ink-blue)")}<span class="f12 t2 grow">这类单以后都这样分？</span><span class="f12 lnk w6">提一条分诊规则 ›</span></div>''',
+              f'''<div class="row g8" style="padding:9px 12px;border-radius:12px;background:var(--fill)">{I("flag",13,style="color:var(--ink-blue)")}<span class="f12 t2 grow">这类单以后都这样分？</span><span class="f12 lnk w6">以后都这样 ›</span></div>''',
               foot("「改」打开的是这一项的选项：优先级是 P0～P3，负责人是系统算的候选加搜索"))
     s5 = f'''<div class="dlg">
   <div class="row g10"><span class="cc-avatar-team">{I("refresh",15,2.2)}</span><div class="col grow"><span class="f17 w7">重新分诊 OKR-3320</span><span class="f12 t3">用这张单现在的内容再看一遍</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
@@ -195,25 +195,24 @@ def p_states():
               f'<div class="row g8"><button {XS} cc-btn-pri">{I("refresh",12,2.2)}重新分诊</button><span class="f12 t3">要有重新分诊的权限</span></div>')
     s7 = card(hd("照「收单分诊」v1 · 10:20"),
               fields(field("负责人", "林某", "来自 Jira 经办人，已经有人了", same("不用改")),
-                     field("优先级", "P1", '原单写着<q>付款后订单一直显示未付</q>，涉及金额 · 依据规则「涉及金额的至少 P1」', f'{done("已直接改成 P1")}<span class="f12 lnk">撤销</span>', was="P3"),
+                     field("优先级", "P1", '原单写着<q>付款后订单一直显示未付</q>，涉及金额 · 林某教过「涉及金额的至少 P1」', f'{done("已直接改成 P1")}<span class="f12 lnk">撤销</span>', was="P3"),
                      field("类型", "Bug", "已有功能不对", same()),
-                     field("项目", "收银", "和收单规则一致", same())),
+                     field("代码在", "收银", "单里的「未付」提示写在这里", same())),
               foot("优先级在这个空间设成了「直接生效」· 撤销会回到原来的 P3"))
-    s8 = f'''<div class="dlg">
-  <div class="row g10"><span class="cc-avatar-team">{I("flag",15,2.2)}</span><div class="col grow"><span class="f17 w7">提一条分诊规则</span><span class="f12 t3">管理员批准以后，从下一张单开始照着分</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
-  <div class="f12 t2 w6" style="margin:14px 0 6px">规则</div>
-  <div class="cc-textarea" style="height:64px;font-size:13px;color:var(--text)">原单写了「全公司」「所有人」这类影响面大的，优先级至少 P1</div>
-  <div class="row g8 f12 t3" style="margin-top:8px">{I("link",12)}<span class="grow">从 OKR-3324 来：团队同事建议 P2，你改成了 P1</span><span class="f11 t3">最多 200 字</span></div>
-  <div class="row g10" style="margin-top:14px"><span class="f12 t3 grow">规则只给团队同事分诊用，不进任何人的 AI 记忆</span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri">{I("send",14,2.2)}交给管理员</span></div></div>'''
+    s8 = f'''<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--purple) 38%,var(--stroke))">
+  <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:linear-gradient(160deg,#C58BFF,#6A3DF0)">{I("book",13)}</span><span class="f14 w7 grow">以后全队遇到这种单都这样，对吗？</span></div>
+  <div class="cc-textarea" style="height:auto;min-height:44px;margin-top:10px;font-size:13.5px;color:var(--text)">单里写了「全公司」「所有人」都受影响的，优先级至少 P1。</div>
+  <div class="f12 w6" style="margin-top:8px;color:var(--ink-orange)">等王敏点头后生效</div>
+  <div class="row g8" style="margin-top:12px;padding-top:11px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">点那句话能改字</span><span class="cc-btn cc-btn-sm cc-btn-sec">只改这一张</span><span class="cc-btn cc-btn-sm cc-btn-pri">对，以后都这样</span></div></div>'''
     body = f'''<div class="sg">
 {tile(1, "分诊中", "刚收进来，团队同事在看；第 1 轮最多等 3 分钟", s1)}
 {tile(2, "排队", "这一小时分诊满了；收单和开修都不等它", s2)}
 {tile(3, "采纳以后", "写上谁、几点采纳的；负责人采纳后通知他、开修", s3)}
-{tile(4, "改成别的以后", "点「改」从这一项的选项里挑；改完提示可以提一条规则", s4)}
+{tile(4, "改成别的以后", "点「改」从这一项的选项里挑；改完问一句以后是不是都这样", s4)}
 {tile(5, "重新分诊", "卡右上角；可以补一句说明，按点的人的权限", s5)}
 {tile(6, "没分诊成", "写清原因；单子照常走，不卡收单", s6)}
-{tile(7, "已有负责人 · 有字段直接生效", "空间把优先级设成直接生效；写依据哪条规则，能撤销", s7)}
-{tile(8, "提一条分诊规则", "从「改」那里来，带上这张单；管理员批准才生效", s8)}
+{tile(7, "已有负责人 · 有字段直接生效", "空间把优先级设成直接生效；写清照谁教的，能撤销", s7)}
+{tile(8, "以后都这样", "从「改」那里来，就是「教它一次」那张卡；影响全队的等人点头", s8)}
 </div>'''
     return body
 
@@ -305,12 +304,12 @@ def _set_head():
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「这周团队同事分诊得准不准？」</span></div></header>'''
 
 
-def _team_right(rules_pending=True):
+def _team_right():
     def rec(no, t, r, c="var(--text-3)"):
         return f'<div class="col" style="padding:7px 0;border-top:1px solid var(--hair);gap:2px"><span class="row g8"><span class="mono f12 t2">{no}</span><span class="f13 grow ell">{t}</span></span><span class="f12" style="color:{c}">{r}</span></div>'
-    pend = (f'''<div class="card" style="padding:12px 14px"><div class="mini row"><span class="grow">分诊规则</span><span class="lnk" style="font-weight:500">去看 ›</span></div>
-  <div class="row g8 f13"><span class="cc-count" style="background:var(--btn-warn-bg);color:#fff">1</span><span class="grow">条等你批准</span></div>
-  <div class="f12 t3" style="margin-top:4px">4 条在用 · 陈晨 今天 15:05 提了一条</div></div>''') if rules_pending else ""
+    num = lambda v, t: f'<div class="col grow" style="gap:2px"><span class="w7" style="font-size:24px;line-height:1.2">{v}</span><span class="f12 t3">{t}</span></div>'
+    find = f'''<div class="card" style="padding:12px 14px"><div class="mini">找代码找得准不准 · 近 30 天</div>
+  <div class="row g8" style="margin-top:8px">{num("92%", "第一次就找对")}{num("0.3 次", "平均每张单问")}</div></div>'''
     return aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini">这周</div>
   <div class="kv2"><span class="t2">分诊了</span><span class="f13 w6">86 张</span></div>
@@ -318,7 +317,7 @@ def _team_right(rules_pending=True):
   <div class="kv2"><span class="t2">被改掉</span><span class="f13 w6">9 条</span></div>
   <div class="kv2"><span class="t2">问了提单人</span><span class="f13 w6">14 张 · 回了 11</span></div>
   <div class="kv2"><span class="t2">没分诊成</span><span class="f13 w6" style="color:var(--ink-red)">2 张</span></div></div>''',
-        pend,
+        find,
         f'''<div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近分诊的</span><span class="lnk" style="font-weight:500">全部 ›</span></div>
   {rec("OKR-3320", "目标对齐后父目标不更新", "建议 P1、交给周某 · 已采纳")}
   {rec("KQ-120", "考勤月报少一列", "问了提单人 · 等回复", "var(--ink-orange)")}
@@ -343,9 +342,9 @@ def p_team():
     {_row("标签", "从这几个里挑：前端 · 后端 · 数据刷新 · 权限 · 性能 · 体验　<span class=\"lnk\">改</span>", _seg(True))}
     {_row("类型", "Bug 还是需求，只用来标记和筛选", _seg(False))}
     {_row("优先级", "P0～P3；原单带来的优先级会被改掉", _seg(False))}
-    {_row("项目", "直接生效时，第 1 轮还没开修才改得了", _seg(False))}
+    {_row("代码在哪", "找准了就直接开修；拿不准会问一句，不在这里设", _lock("AI 自己找"))}
     {_row("负责人", "只在单子还没有修复人时建议；直接生效时直接指定并通知他", _seg(False))}
-    {_row("开修前等分诊", "项目或负责人设成直接生效时有用；等不到就照常往下走", _num(3, "分钟", "最多等"))}</div>
+    {_row("开修前等分诊", "负责人设成直接生效时有用；等不到就照常往下走", _num(3, "分钟", "最多等"))}</div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">额度与做法</span><span class="f12 t3">用量算在空间上</span></div>
     {_row("每小时最多分诊", "超出的排队，收单和开修不等它", _num(60, "张"))}
     {_row("分诊用的模型", "跟「连接」里的主力模型一样，也可以单独选一个便宜的", _sel("跟主力模型一样"))}
@@ -355,13 +354,10 @@ def p_team():
     return _aiset_left() + main + _team_right()
 
 
-def p_team_rules():
+def p_team_ask():
     def q(k, t, on=True):
         return f'<div class="row g12" style="padding:7px 0;border-top:1px solid var(--hair);min-width:0"><span class="f13 w6" style="width:120px;flex:none">{k}</span><span class="f12 t2 grow ell" style="min-width:0">{t}</span><span class="f12 lnk" style="flex:none">改问法</span>{_sw(on)}</div>'
 
-    def rule(t, who, act, tone=""):
-        st = "background:color-mix(in srgb,var(--orange) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--orange) 26%,transparent);border-radius:12px;padding:10px 12px;margin:4px 0" if tone else "padding:9px 0;border-top:1px solid var(--hair)"
-        return f'<div class="row g12" style="{st};min-width:0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">{t}</span><span class="f12 t3 ell">{who}</span></div>{act}</div>'
     main = f'''<main class="glass pn grow" style="min-width:0">
 {_set_head()}
 <div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 40px,#000 90%,transparent);mask-image:linear-gradient(180deg,transparent 0,#000 40px,#000 90%,transparent)">
@@ -376,21 +372,11 @@ def p_team_rules():
     {q("出现的频率", "一直这样，还是偶尔出现？大概从什么时候开始的？")}
     {q("截图或录屏", "方便的话附一张截图或一段录屏。")}
     {q("报错原文", "页面上有报错的话，把原文复制过来。", False)}</div>
-  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">分诊规则</span><span class="f12 t3">成员提、管理员批准才生效，不写进 AI 的记忆</span><span class="cc-btn cc-btn-sm cc-btn-sec" style="flex:none">{I("plus",13,2.4)}提一条</span></div>
-    <div class="f12 t3 w6" style="padding:4px 0 2px">等你批准 · 1</div>
-    {rule("原单写了「全公司」「所有人」这类影响面大的，优先级至少 P1", "陈晨 今天 15:05 提的 · 从 OKR-3324 来（团队同事建议 P2，他改成了 P1）",
-          f'<span class="row g8" style="flex:none"><button class="cc-btn cc-btn-sm cc-btn-ghost">不批</button><button class="cc-btn cc-btn-sm cc-btn-pri">{I("check",13,2.6)}批准</button></span>', tone="o")}
-    <div class="f12 t3 w6" style="padding:10px 0 2px">在用 · 4</div>
-    {rule("涉及金额、支付、报销的，优先级至少 P1", "林某 批准 · 12-02 · 这周用上 6 次", '<span class="f12 lnk" style="flex:none">停用</span>')}
-    {rule("登录、权限相关的单，标签加「权限」", "周某 提 · 林某 批准 · 11-28 · 这周用上 3 次", '<span class="f12 lnk" style="flex:none">停用</span>')}
-    {rule("原单只有一句话、没有步骤的，一定问复现步骤", "林某 · 11-26 · 这周用上 9 次", '<span class="f12 lnk" style="flex:none">停用</span>')}</div>
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">越用越准</span><span class="f12 lnk">看 AI 记住的 ›</span></div>
+    {_row("从打回里自己学", "同一类问题打回两次，AI 写成一句话，等人点头后才照做", _sw(True))}</div>
 </div>
 </main>'''
-    return _aiset_left() + main + _team_right(rules_pending=False).replace(
-        '<div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近分诊的',
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">规则怎么用</div>
-  <div class="f12 t2" style="line-height:1.65">批准以后从下一张单开始用，已经分过的不重来。卡上照规则分的会写「依据规则」。规则只给团队同事分诊用，不进任何人的 AI 记忆。</div></div>
-<div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近分诊的''', 1)
+    return _aiset_left() + main + _team_right()
 
 
 # ---------- ⑥ 照哪份 Skill：选择弹窗和几种状态 ----------
@@ -442,7 +428,7 @@ SKILL_CSS = STATES_CSS.replace("height:1760px", "height:900px").replace("grid-au
 PAGES = {
     "triage": ("工单 · 团队同事分诊卡", "chat", p_triage()),
     "aiset-team": ("设置 · 全局 AI · 团队同事", "set", p_team()),
-    "aiset-team-rules": ("设置 · 全局 AI · 团队同事 · 缺信息与分诊规则", "set", p_team_rules()),
+    "aiset-team-ask": ("设置 · 全局 AI · 团队同事 · 缺信息时怎么问", "set", p_team_ask()),
 }
 for name, (title, sel, body) in PAGES.items():
     (OUT / f"pc-{name}.html").write_text(page(title, sel, body), encoding="utf-8")

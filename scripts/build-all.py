@@ -55,7 +55,6 @@ GENERATORS = [
     ("gen-mobile-team-triage.py",),
     ("gen-dp11.py",),               # 依赖 shell_pc、pages_pc（DP11 真实走查缺陷修复）
     ("gen-mobile-dp11.py",),
-    ("gen-dp13c.py",),              # 依赖 shell_pc、shell_m、pages_pc（DP13c 建单选环境和带附件，PC 和移动端）
     ("gen-dp13c2.py",),             # 依赖 shell_pc（DP13c2 让修单的 Bot 看到图，PC）
     ("gen-dp16.py",),               # 依赖 shell_pc、shell_m、pages_pc（DP16 审核通过后重新开一轮，PC 和移动端）
     ("gen-custom-fields.py",),      # 依赖 shell_pc、shell_m、pc-connectors.html（CF1 工单自定义字段）
@@ -73,8 +72,10 @@ GENERATORS = [
     ("gen-flow.py",),
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
     ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
-    ("gen-learning.py",),           # 依赖 shell_pc、pages_pc（SE1 共用经验与学到的草稿）
-    ("gen-mobile-learning.py",),    # 依赖 shell_m
+    ("gen-learning.py",),           # 依赖 shell_pc、pages_pc、se_parts（SE1 教它一次、AI 记住的）
+    ("gen-one-line.py",),           # 依赖 shell_pc、pages_pc、se_parts（SE2 说一句就行）
+    ("gen-mobile-learning.py",),    # 依赖 se_parts_m（SE1）
+    ("gen-mobile-one-line.py",),    # 依赖 se_parts_m（SE2、没联网时新建）
     ("gen-mobile-skill-import.py",),  # 依赖 shell_m（手机上导入 Skill）
     ("gen-missing-gaps.py",),       # 依赖 onboard-pc-4 / onboard-pc-prod / pc-code / pc-evidence
 ]
@@ -97,9 +98,10 @@ RENDERS = [
     ("v5/pc-ai-routine.html", "", "pages/PC-AI同事-定时"),
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
     ("v5/pc-ai-uis.html", "", "pages/PC-AI同事-结果卡零件"),
-    ("v5/pc-ai-memory.html", "", "pages/PC-AI同事-记忆与规则"),
+    ("v5/pc-ai-memory.html", "", "pages/PC-AI同事-AI记住的"),
     ("v5/pc-teach.html", "", "pages/PC-AI同事-教它一次"),
-    ("v5/pc-teach-states.html", "", "pages/PC-AI同事-教它一次-各种状态", 1440, 1720),
+    ("v5/pc-teach-states.html", "", "pages/PC-AI同事-教它一次-各种状态", 1440, 960),
+    ("v5/pc-remembered-states.html", "", "pages/PC-AI同事-AI记住的-各种状态", 1440, 860),
     ("v5/pc-ai-feed.html", "", "pages/PC-AI同事-动态"),
     ("v5/pc-ly-board.html", "", "pages/PC-可搭界面-团队看板"),
     ("v5/pc-ly-slot.html", "", "pages/PC-可搭界面-工单详情区块空态"),
@@ -118,8 +120,6 @@ RENDERS = [
     ("v5/pc-skills.html", "", "pages/PC-Skills"),
     ("v5/pc-skimport.html", "", "pages/PC-Skills-导入"),
     ("v5/pc-skhistory.html", "", "pages/PC-Skills-版本历史"),
-    ("v5/pc-learned.html", "", "pages/PC-Skills-学到的草稿"),
-    ("v5/pc-learned-states.html", "", "pages/PC-Skills-学到的草稿-各种状态", 1440, 860),
     ("v5/pc-code.html", "", "pages/PC-代码改动"),
     ("v5/web-admin-blueprint.html", "", "pages/PC-企业管理后台-蓝图"),
     ("v5/web-admin-roles.html", "", "pages/PC-企业管理后台-角色策略"),
@@ -172,7 +172,10 @@ RENDERS = [
     ("v5/pc-fixerpick.html", "", "pages/PC-补上修复人"),
     ("v5/join-existing-pc.html", "", "pages/PC-已注册成员确认加入"),
     ("v5/runner-pro-pc.html", "", "pages/PC-开通云端托管Pro"),
-    ("v5/pc-newticket.html", "", "pages/PC-手动新建工单"),
+    ("v5/pc-one-line.html", "", "pages/PC-新建工单-说一句"),
+    ("v5/pc-one-line-states.html", "", "pages/PC-新建工单-说一句-各种状态", 1440, 1240),
+    ("v5/pc-ai-say.html", "", "pages/PC-AI同事-说一句就修"),
+    ("v5/pc-ai-read.html", "", "pages/PC-连接器-AI能看哪些代码"),
     ("v5/pc-reject.html", "", "pages/PC-打回原因"),
     ("v5/runner-init-pc.html", "", "pages/PC-执行器初始化"),
     ("v5/runner-init-err-pc.html", "", "pages/PC-执行器初始化-出错"),
@@ -196,15 +199,13 @@ RENDERS = [
     ("v5/pc-triage-states.html", "", "pages/PC-工单-分诊卡-各种状态", 1440, 1760),
     ("v5/pc-info-request.html", "", "pages/PC-工单-补充信息请求", 1440, 900),
     ("v5/pc-aiset-team.html", "", "pages/PC-设置-全局AI-团队同事"),
-    ("v5/pc-aiset-team-rules.html", "", "pages/PC-设置-全局AI-团队同事-缺信息与分诊规则"),
+    ("v5/pc-aiset-team-ask.html", "", "pages/PC-设置-全局AI-团队同事-缺信息时怎么问"),
     ("v5/pc-aiset-team-skill.html", "", "pages/PC-设置-全局AI-团队同事-照哪份Skill", 1440, 900),
     ("v5/m-triage.html", "", "pages/移动端-工单-团队同事分诊卡", 1880, 1000),
-    ("v5/m-team-agent.html", "", "pages/移动端-设置-团队同事", 1440, 1000),
+    ("v5/m-team-agent.html", "", "pages/移动端-设置-团队同事", 980, 1000),
     ("v5/pc-dp11-accept.html", "", "pages/PC-工单-确认验收检查"),
     ("v5/pc-dp11-states.html", "", "pages/PC-真实走查修复-各种状态", 1440, 2200),
-    ("v5/m-dp11.html", "", "pages/移动端-工单-确认验收检查与手动建单", 2314, 1000),
-    ("v5/pc-dp13c.html", "", "pages/PC-手动新建工单-环境与附件", 1440, 820),
-    ("v5/m-dp13c.html", "", "pages/移动端-手动建单-环境与附件", 1430, 1000),
+    ("v5/m-dp11.html", "", "pages/移动端-工单-确认验收检查和交付完成", 1880, 1000),
     ("v5/pc-dp13c2.html", "", "pages/PC-设置-全局AI-看截图", 1440, 920),
     ("v5/pc-dp16.html", "", "pages/PC-工单-审核通过后重新开一轮", 1440, 1390),
     ("v5/m-dp16.html", "", "pages/移动端-工单-审核通过后重新开一轮", 1430, 1000),
@@ -316,7 +317,7 @@ RENDERS = [
     ("v5/m-ai-cards.html", "", "pages/移动端-AI同事-确认卡", 1440, 1000),
     ("v5/m-ai-routine.html", "", "pages/移动端-AI同事-定时", 1440, 1000),
     ("v5/m-ai-uis.html", "", "pages/移动端-AI同事-结果卡零件", 1440, 1000),
-    ("v5/m-ai-memory.html", "", "pages/移动端-AI同事-记忆与规则", 1440, 1000),
+    ("v5/m-ai-memory.html", "", "pages/移动端-AI同事-AI记住的", 1440, 1000),
     ("v5/m-ai-feed.html", "", "pages/移动端-AI同事-动态", 1440, 1000),
     ("v5/m-ly-blocks.html", "", "pages/移动端-可搭界面-区块", 1440, 1000),
     ("v5/m-ly-draft.html", "", "pages/移动端-可搭界面-AI起草与历史版本", 1440, 1000),
@@ -331,8 +332,8 @@ RENDERS = [
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-language.html", "", "pages/移动端-界面语言", 1880, 1000),
     ("v5/m-skill-import.html", "", "pages/移动端-Skills-导入", 2320, 1000),
-    ("v5/m-teach.html", "", "pages/移动端-AI同事-教它一次", 2320, 1000),
-    ("v5/m-learned.html", "", "pages/移动端-Skills-学到的草稿", 1880, 1000),
+    ("v5/m-teach.html", "", "pages/移动端-AI同事-教它一次", 2756, 1000),
+    ("v5/m-one-line.html", "", "pages/移动端-新建工单-说一句", 2756, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-approval.html", "", "pages/移动端-发布-负责人审批", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),
