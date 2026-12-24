@@ -406,7 +406,7 @@ beforeAll(async () => {
   su = new pg.Pool({ connectionString: t.superUrl, max: 6 });
   waker = aiWaker(db);
 
-  // 用 { triage: true } 保留真实生产默认设置（enabled=true, wait_before_fix_min=3）
+  // 用 { triage: true } 保留真实生产默认设置
   A = await seedSpace(db, 'ac9b-a', { triage: true });
   B = await seedSpace(db, 'ac9b-b', { triage: true });
 
@@ -537,6 +537,16 @@ beforeAll(async () => {
     streams: () => faux.provider,
     onError: (e) => workerErrors.push(e),
   });
+  // 这份测试看「等分诊、等人补上再修」（默认是都不等）：没负责人先算给谁由 unattended.int.test.ts 测
+  for (const x of [A, B])
+    expect(
+      (
+        await call('PATCH', `/v1/workspaces/${x.workspaceId}/team-agent`, x.userId, {
+          wait_before_fix_min: 3,
+        })
+      ).status,
+    ).toBe(200);
+  await su.query(`update projects set no_owner_policy = 'wait'`);
 }, 60_000);
 
 afterEach(() => {

@@ -1816,15 +1816,14 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       risk_level: 'L1',
       risk_reasons: ['checks_failed'],
     });
+    // 列表里 30 分钟内的合成一条；这里看这张单自己的那条
     const noted = async (event: string) =>
       (
-        (await call('GET', `${ws()}/notifications`)).body.items as {
-          event_type: string;
-          ref_id: string;
-          title: string;
-          body: string;
-        }[]
-      ).find((n) => n.event_type === event && n.ref_id === id);
+        await su.query<{ title: string; body: string }>(
+          'select title, body from notifications where event_type = $1 and ref_id = $2',
+          [event, id],
+        )
+      ).rows[0];
     expect((await noted('round_delivered'))!.title).toContain('有 1 项检查没过');
 
     const review = (more: object) =>

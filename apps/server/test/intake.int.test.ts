@@ -257,6 +257,8 @@ beforeAll(async () => {
     credential: { token: 'jira-pat-intake-0001' },
   });
   src = s.body.id as string;
+  // 这份测试看「等人补上再修」：没负责人先算给谁由 unattended.int.test.ts 测
+  await su.query(`update projects set no_owner_policy = 'wait'`);
 });
 afterAll(async () => {
   await sys?.stop();

@@ -50,6 +50,7 @@ import {
   INFO_REQUEST_SEND_TOPIC,
   runInfoRequests,
 } from '../../src/service/info-request-service.ts';
+import { askReporterTx } from '../../src/service/info-request-service.ts';
 import { runCollections } from '../../src/service/intake-service.ts';
 import { DEFAULT_TRIAGE_SETTINGS, runTriage } from '../../src/service/triage-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
@@ -546,6 +547,20 @@ async function addMember(
 
 let workerErrors: unknown[] = [];
 
+/** 第 1 轮（或现在这一轮）照着材料没复现出来：这时候才问提单人。和交付时一样，谁后完成谁来问 */
+async function notReproduced(ticketId: string) {
+  await su.query(
+    `with t as (update tickets set status = 'in_review' where id = $1 returning id, current_round)
+     update rounds r set status = 'delivered', queue_reason = null, delivery_digest = 'd',
+       delivery_payload = '{"diagnosis": {"category": "not_reproduced"}, "repos": []}'
+       from t where r.ticket_id = t.id and r.round_no = t.current_round`,
+    [ticketId],
+  );
+  await withWorkspaceTx(db, { workspaceId: A.workspaceId, userId: A.userId }, (tx, actor) =>
+    askReporterTx(tx, actor, ticketId, sources.connectors),
+  );
+}
+
 async function waitFor<X>(
   label: string,
   fn: () => Promise<X | null | false | undefined>,
@@ -838,6 +853,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
     expect(ticketRows).toHaveLength(1);
     const ticketId = ticketRows[0]!.id;
 
+    await notReproduced(ticketId);
     outboundCalls.length = 0;
     const view1 = await waitFor('view1', async () => {
       const r = await api<TicketTriageView>(
@@ -964,6 +980,8 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
     );
     expect(retriage3.status).toBe(200);
 
+    // 换了账号再修，还是没复现出来
+    await notReproduced(ticketId);
     const view3 = await waitFor('view3', async () => {
       const r = await api<TicketTriageView>(
         A.userId,
@@ -990,6 +1008,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       `/v1/workspaces/${A.workspaceId}/tickets/${ticketId}/triage/retriage`,
       {},
     );
+    await notReproduced(ticketId);
     const view4 = await waitFor('view4', async () => {
       const r = await api<TicketTriageView>(
         A.userId,
@@ -1041,6 +1060,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       [A.workspaceId, 'tita-101'],
     );
     const titaTicketId = titaTickets[0]!.id;
+    await notReproduced(titaTicketId);
     const titaView = await waitFor('titaView', async () => {
       const r = await api<TicketTriageView>(
         A.userId,
@@ -1086,6 +1106,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       [A.workspaceId, confirmIssue.body.id],
     );
     const confirmTicketId = cTickets[0]!.id;
+    await notReproduced(confirmTicketId);
     const pendingView = await waitFor('pendingView', async () => {
       const r = await api<TicketTriageView>(
         A.userId,
@@ -1198,6 +1219,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       [A.workspaceId, expireIssue.body.id],
     );
     const expireTicketId = eTickets[0]!.id;
+    await notReproduced(expireTicketId);
     const expirePending = await waitFor('expirePending', async () => {
       const r = await api<TicketTriageView>(
         A.userId,
@@ -1239,6 +1261,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
     expect(created.status).toBe(201);
     const ticketId = created.body.id;
 
+    await notReproduced(ticketId);
     const view1 = await waitFor('view1', async () => {
       const r = await api<TicketTriageView>(
         devUserId,
@@ -1363,6 +1386,13 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       },
     );
     expect(submitted.status).toBe(200);
+    // 补上了就自己接着修，不用谁再点
+    const redo = await su.query(
+      `select r.round_no, r.cause from tickets t join rounds r on r.ticket_id = t.id and r.round_no = t.current_round
+        where t.id = $1`,
+      [ticketId],
+    );
+    expect(redo.rows).toEqual([{ round_no: 2, cause: 'code_rejected' }]);
     expect(submitted.body.info_requests[0]).toMatchObject({
       status: 'answered',
       answer: { repro_steps: '打开列表页 点状态筛选，下拉为空', account: 'qa_admin' },
@@ -1401,6 +1431,7 @@ describe('AC9c 补充信息请求（模拟 Jira + 演练引擎集成测试）', 
       `/v1/workspaces/${A.workspaceId}/projects/${A.projectId}/tickets`,
       { title: '另一张单', body: '有点卡' },
     );
+    await notReproduced(created2.body.id);
     const vSkip1 = await waitFor('vSkip1', async () => {
       const r = await api<TicketTriageView>(
         devUserId,

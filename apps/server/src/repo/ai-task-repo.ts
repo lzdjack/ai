@@ -69,7 +69,7 @@ export async function roundAsks(tx: Tx | Orm, taskId: string): Promise<RoundAsk[
       from tasks join ai_record_entries e on e.durable_session_id = tasks.sid
      where e.record->>'kind' = 'pi.tool-result'
        and e.record->'model'->0->>'toolName' = ${ASK_PERSON_TOOL}
-       and (e.record->'model'->0->'details' ? 'question' or e.record->'model'->0->'details' ? 'missing')
+       and (e.record->'model'->0->'details'->'question' is not null or e.record->'model'->0->'details'->'missing' is not null)
        and e.id >= coalesce((
          select min(b.id) from ai_record_entries b
           where b.durable_session_id = tasks.sid

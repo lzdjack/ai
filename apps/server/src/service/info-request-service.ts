@@ -443,6 +443,8 @@ export async function askReporterTx(
 
 /** 这张单正停在「照着材料没复现出来」等人看吗；是就返回它 */
 async function notReproduced(tx: Tx, ticketId: string) {
+  // 交付和分诊可能同时做完：先锁住工单，后完成的那个一定看得到前一个写下的
+  await tx.select({ id: tickets.id }).from(tickets).where(eq(tickets.id, ticketId)).for('update');
   const [r] = await tx
     .select({ ticket: tickets, card: rounds.deliveryPayload })
     .from(tickets)

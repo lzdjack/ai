@@ -97,7 +97,7 @@ import { resolveTriageSkill } from './skill-service.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
-import { canSeeProject, ownerOf } from './ticket-owner.ts';
+import { canSeeProject } from './ticket-owner.ts';
 import {
   notifyNewTicket,
   releaseWaitingTriageRound,
@@ -391,9 +391,8 @@ async function applyTriageFieldTx(
               // 自动改项目后有仓库了：先回到 waiting_triage，等本轮 auto 字段全部写完由 releaseWaitingTriageRound 放行
               await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_triage' } as never);
             } else {
-              const owner = await ownerOf(tx, updatedTicket);
               await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_owner' } as never);
-              if (owner) await startWaitingOwnerRound(tx, ctx, ticket.id);
+              await startWaitingOwnerRound(tx, ctx, ticket.id);
             }
           } else if (r1.queueReason === 'waiting_owner' && !isAuto) {
             await startWaitingOwnerRound(tx, ctx, ticket.id);
