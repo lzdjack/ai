@@ -88,7 +88,15 @@ const newWorker = (name: string) =>
         ...COMPUTER_TOOL_DEFAULTS,
         offlineWaitMs: 2_000,
         servers: { provider: 'docker', isolation: async () => 'container', pilots: null },
-      }),
+      }).map((tool) => ({
+        ...tool,
+        // 没有系统沙箱的机器（Linux）上，成员电脑登记成「直接使用」，每条命令都先问本人。这里验收的是停止，
+        // 不验收出卡，和 ai/worker.ts 一样不问；出卡由 computer.int.test.ts 测
+        classify: async (...a: Parameters<NonNullable<typeof tool.classify>>) => {
+          const c = await tool.classify!(...a);
+          return c.capability === 'local_direct' ? { tier: 'read' as const } : c;
+        },
+      })),
       ...workTools({
         db: workerDb,
         vault: localVault(workerDb, sources, undefined),
