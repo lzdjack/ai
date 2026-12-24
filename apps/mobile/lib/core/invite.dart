@@ -145,6 +145,17 @@ class InviteOffer {
 
 final inviteProvider = NotifierProvider<InviteNotifier, InviteOffer?>(InviteNotifier.new);
 
+/// 「已加入 X」: the workspace just joined, shown over whatever page is open until it is put away.
+final joinedProvider = NotifierProvider<JoinedNotifier, String?>(JoinedNotifier.new);
+
+class JoinedNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String workspace) => state = workspace;
+  void clear() => state = null;
+}
+
 class InviteNotifier extends Notifier<InviteOffer?> {
   static const _keep = 50;
   int? _lastCount;
@@ -220,6 +231,7 @@ class InviteNotifier extends Notifier<InviteOffer?> {
           .postInvitationsAccept(body: AcceptInvitationRequest(invitation: o.invitation));
       await _answered(o.invitation);
       await ref.read(authProvider.notifier).reload(workspaceId: r.workspaceId);
+      ref.read(joinedProvider.notifier).set(o.preview!.workspaceName);
     } on Object catch (e) {
       final f = ApiFailure.from(e);
       switch (f.code) {

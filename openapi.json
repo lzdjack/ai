@@ -4548,7 +4548,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -6378,7 +6385,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAccountList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -6431,7 +6445,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPersonalAccount"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10655,7 +10676,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseSettingsView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -25392,6 +25420,67 @@
           }
         }
       },
+      "PersonalAccountList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalAccountRow"
+            }
+          }
+        }
+      },
+      "PersonalAccountRow": {
+        "type": "object",
+        "required": [
+          "connector_id",
+          "connector_name",
+          "plugin_id",
+          "category",
+          "personal_auth_schema",
+          "account"
+        ],
+        "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "connector_name": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "personal_auth_schema": {},
+          "account": {
+            "type": "object",
+            "required": [
+              "identity",
+              "hint",
+              "updated_at"
+            ],
+            "properties": {
+              "identity": {
+                "type": "string",
+                "nullable": true
+              },
+              "hint": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
       "PlatformConfirmView": {
         "type": "object",
         "required": [
@@ -27118,6 +27207,127 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ReleaseRunnerKey"
+            }
+          }
+        }
+      },
+      "ReleaseSettingsView": {
+        "type": "object",
+        "required": [
+          "items",
+          "stages",
+          "can_manage",
+          "locked"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "repo_id",
+                "repo_path",
+                "connector_name",
+                "main_branch",
+                "test_branch",
+                "build_command",
+                "policies",
+                "config",
+                "release_missing"
+              ],
+              "properties": {
+                "repo_id": {
+                  "type": "string"
+                },
+                "repo_path": {
+                  "type": "string"
+                },
+                "connector_name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "main_branch": {
+                  "type": "string"
+                },
+                "test_branch": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "build_command": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "policies": {
+                  "type": "object",
+                  "required": [
+                    "test_reviewers",
+                    "test_deployers",
+                    "retest_policy",
+                    "main_reviewers",
+                    "prod_deployers"
+                  ],
+                  "properties": {
+                    "test_reviewers": {
+                      "$ref": "#/components/schemas/ActorPolicyView"
+                    },
+                    "test_deployers": {
+                      "$ref": "#/components/schemas/ActorPolicyView"
+                    },
+                    "retest_policy": {
+                      "$ref": "#/components/schemas/ActorPolicyView"
+                    },
+                    "main_reviewers": {
+                      "$ref": "#/components/schemas/ActorPolicyView"
+                    },
+                    "prod_deployers": {
+                      "$ref": "#/components/schemas/ActorPolicyView"
+                    }
+                  }
+                },
+                "config": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "provider_connector_id",
+                    "target_ref"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "provider_connector_id": {
+                      "type": "string"
+                    },
+                    "target_ref": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "nullable": true
+                },
+                "release_missing": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "stages": {
+            "$ref": "#/components/schemas/DeliveryStages"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "test_reviewers",
+                "test_deployers",
+                "retest_policy",
+                "main_reviewers",
+                "prod_deployers"
+              ],
+              "type": "string"
             }
           }
         }
@@ -29888,6 +30098,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "SavedPersonalAccount": {
+        "type": "object",
+        "required": [
+          "connector_id",
+          "identity"
+        ],
+        "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string",
+            "nullable": true
+          }
+        }
       },
       "SealingKey": {
         "type": "object",
@@ -33620,6 +33846,99 @@
               }
             ],
             "nullable": true
+          }
+        }
+      },
+      "TriggerList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriggerRow"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TriggerRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "connector_id",
+          "mode",
+          "poll_interval_sec",
+          "retry_count",
+          "stale_after_sec",
+          "condition",
+          "query_text",
+          "priority_mapping",
+          "env_field_mapping",
+          "field_conditions",
+          "collect_since",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "connector_id": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "poll",
+              "webhook"
+            ],
+            "type": "string"
+          },
+          "poll_interval_sec": {
+            "type": "number"
+          },
+          "retry_count": {
+            "type": "number"
+          },
+          "stale_after_sec": {
+            "type": "number"
+          },
+          "condition": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "query_text": {
+            "type": "string"
+          },
+          "priority_mapping": {
+            "$ref": "#/components/schemas/PriorityMapping"
+          },
+          "env_field_mapping": {
+            "$ref": "#/components/schemas/EnvFieldMapping"
+          },
+          "field_conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldCondition"
+            }
+          },
+          "collect_since": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "number"
           }
         }
       },

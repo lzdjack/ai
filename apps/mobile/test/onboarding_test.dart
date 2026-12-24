@@ -46,6 +46,9 @@ class SetupServer extends AccountServer {
 
   /// 「METHOD path」 answered with 403, or not at all
   final refused = <String>{};
+
+  /// answers of a test's own, by 「METHOD path」
+  final more = <String, Object>{};
   final silent = <String>{};
 
   /// what Bot finds when it signs in, after one look at a flow still running
@@ -77,6 +80,9 @@ class SetupServer extends AccountServer {
     ResponseBody? r;
     if (silent.contains(route)) throw DioException.connectionError(requestOptions: o, reason: 'no network');
     if (refused.contains(route)) r = _json(403, {'code': 'permission.denied', 'message': '你没有管理仓库的权限'});
+    if (r == null) {
+      if (more[route] case final x?) r = _json(200, x);
+    }
     r ??= switch (route) {
       'GET $_ws/connectors' => _list([
         if (source)
@@ -495,5 +501,166 @@ void main() {
     await tester.tap(find.widgetWithText(CupertinoDialogAction, l.obAdDelete));
     await _settle(tester);
     expect(find.text('管理员'), findsNothing);
+  });
+
+  // what an empty page says (07 M3g)
+  Map<String, Object?> list(List<Object?> items) => {'items': items, 'next_cursor': null, 'has_more': false};
+  Finder dock(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
+
+  SetupServer ready() => SetupServer()
+    ..source = true
+    ..repos.add({})
+    ..more['GET $_ws/ai/sessions'] = list([
+      {
+        'id': 's1',
+        'kind': 'main',
+        'title': null,
+        'work_item_id': null,
+        'about': null,
+        'turn_state': 'idle',
+        'pending_cards': 0,
+        'created_at': '2026-12-24T01:00:00Z',
+        'updated_at': '2026-12-24T01:00:00Z',
+      },
+    ])
+    ..more['GET $_ws/ai/sessions/s1'] = {
+      'session': {
+        'id': 's1',
+        'kind': 'main',
+        'title': null,
+        'work_item_id': null,
+        'about': null,
+        'turn_state': 'idle',
+        'pending_cards': 0,
+        'created_at': '2026-12-24T01:00:00Z',
+        'updated_at': '2026-12-24T01:00:00Z',
+      },
+      'turn': null,
+      'last_end': null,
+      'queued': <Object>[],
+      'approvals': <Object>[],
+      'items': <Object>[],
+      'has_more': false,
+      'head_seq': 1,
+    }
+    ..more['GET $_ws/releases'] = {...list([]), 'people': <String, Object>{}}
+    ..more['GET $_ws/projects/p1/release-config'] = {
+      'items': [
+        {
+          'repo_id': 'r-okr-web',
+          'repo_path': 'frontend/okr-web',
+          'connector_name': null,
+          'main_branch': 'main',
+          'test_branch': null,
+          'build_command': null,
+          'policies': {
+            for (final k in ['test_reviewers', 'test_deployers', 'retest_policy', 'main_reviewers', 'prod_deployers'])
+              k: {'type': 'anyone', 'users': null},
+          },
+          'config': null,
+          'release_missing': true,
+        },
+      ],
+      'stages': {'test': true, 'production': true},
+      'can_manage': true,
+      'locked': <String>[],
+    }
+    ..more['GET $_ws/intake/sources'] = {
+      'items': [
+        {
+          'connector_id': 'c1',
+          'name': '公司缺陷平台',
+          'plugin_id': 'any-tickets',
+          'config': <String, Object>{},
+          'poll_interval_sec': 60,
+          'last_run': null,
+          'last_ok_at': null,
+          'next_run_at': null,
+          'stale': false,
+          'auth_failed': false,
+        },
+      ],
+    }
+    ..more['GET $_ws/plugins'] = list([
+      {
+        'id': 'any-tickets',
+        'name': '缺陷平台',
+        'trigger_schema': {
+          'type': 'object',
+          'required': ['status'],
+          'properties': {
+            'projects': {'type': 'array', 'x-cc-widget': 'remote-projects'},
+            'status': {'type': 'string'},
+            'extra': {'type': 'string', 'x-cc-widget': 'query'},
+          },
+        },
+      },
+    ])
+    ..more['GET $_ws/connectors/c1/triggers'] = list([
+      {
+        'id': 't1',
+        'project_id': 'p1',
+        'connector_id': 'c1',
+        'mode': 'poll',
+        'poll_interval_sec': 60,
+        'retry_count': 3,
+        'stale_after_sec': 600,
+        'condition': {
+          'projects': ['SP', 'OKR'],
+          'status': 'AI干活',
+          'extra': 'x = 1',
+        },
+        'query_text': '',
+        'priority_mapping': {'default': 'P2', 'values': <String, String>{}},
+        'env_field_mapping': {'default': null, 'values': <String, String>{}},
+        'field_conditions': [
+          {
+            'key': 'module',
+            'values': [
+              {'id': 'v1', 'text': '支付'},
+              {'id': '', 'text': ''},
+            ],
+          },
+        ],
+        'collect_since': '2026-12-01T00:00:00Z',
+        'rev': 1,
+      },
+    ]);
+
+  testWidgets('no ticket yet: each source with its conditions; without the permission only its state', (tester) async {
+    for (final allowed in [true, false]) {
+      final s = ready();
+      s.repos[0] = s.repo('okr-web', mode: 'read_write');
+      if (!allowed) s.refused.add('GET $_ws/connectors/c1/triggers');
+      await _open(tester, s, {});
+      await _tap(tester, dock(l.shellDockChat));
+      expect(find.text('公司缺陷平台'), findsOneWidget);
+      final rule = 'SP${l.ikSep}OKR${l.ikQuote('AI干活')} · ${l.ikRulesField('module', '支付${l.ikSep}${l.sfNotFilled}')}';
+      expect(find.text(rule), allowed ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('no release yet: the way it goes, and the project still to set up on the computer', (tester) async {
+    final s = ready();
+    s.repos[0] = s.repo('okr-web', mode: 'read_write');
+    await _open(tester, s, {});
+    await _tap(tester, dock(l.shellDockRelease));
+    expect(find.text(l.relEmptyTitle), findsOneWidget);
+    expect(find.text(l.relEmptyRetest), findsOneWidget);
+    expect(find.text(l.mRelTodo('OKR')), findsOneWidget);
+  });
+
+  testWidgets('a search with no result: the question waits in the AI colleague\'s input, not sent', (tester) async {
+    final s = ready();
+    s.repos[0] = s.repo('okr-web', mode: 'read_write');
+    await _open(tester, s, {});
+    await _tap(tester, dock(l.shellDockChat));
+    await _type(tester, 0, '导出');
+    expect(find.text(l.mHomeNoneFoot), findsOneWidget);
+    final question = l.mHomeNoneAskQ('导出');
+    await _tap(tester, find.text(l.mHomeNoneAsk(question)));
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, question);
+    expect(s.calls.where((c) => c.$1.startsWith('POST') && c.$1.contains('/ai/')), isEmpty);
   });
 }

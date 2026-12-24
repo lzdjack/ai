@@ -630,7 +630,7 @@ class CcToast extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: danger ? tint(c.red, .1) : c.glassElev,
+        color: danger ? tint(c.red, .1) : c.glassOverlay,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: danger ? tint(c.red, .45) : c.borderCtl),
         boxShadow: danger ? null : _shadow(context.ccDark),

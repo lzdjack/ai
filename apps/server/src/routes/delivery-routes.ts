@@ -11,7 +11,10 @@ import {
   StartTestReleaseRequest,
   DeliveryView,
   Ok,
+  PersonalAccountList,
   ReleaseList,
+  ReleaseSettingsView,
+  SavedPersonalAccount,
   StartedTestRelease,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -128,12 +131,22 @@ export function deliveryRoutes(
     },
   );
 
-  app.get('/v1/workspaces/:ws/me/accounts', { schema: { params: Ws } }, async (req) => ({
-    items: await listPersonalAccounts(db, s, user(req), (req.params as Static<typeof Ws>).ws),
-  }));
+  app.get(
+    '/v1/workspaces/:ws/me/accounts',
+    { schema: { params: Ws, response: { 200: PersonalAccountList } } },
+    async (req) => ({
+      items: await listPersonalAccounts(db, s, user(req), (req.params as Static<typeof Ws>).ws),
+    }),
+  );
   app.put(
     '/v1/workspaces/:ws/me/accounts/:id',
-    { schema: { params: Item, body: SavePersonalAccountRequest } },
+    {
+      schema: {
+        params: Item,
+        body: SavePersonalAccountRequest,
+        response: { 200: SavedPersonalAccount },
+      },
+    },
     async (req) => {
       const { ws, id } = item(req);
       return savePersonalAccount(
@@ -147,7 +160,7 @@ export function deliveryRoutes(
     },
   );
   const RC = '/v1/workspaces/:ws/projects/:id/release-config';
-  app.get(RC, { schema: { params: Item } }, async (req) => {
+  app.get(RC, { schema: { params: Item, response: { 200: ReleaseSettingsView } } }, async (req) => {
     const { ws, id } = item(req);
     return releaseSettings(db, user(req), ws, id);
   });

@@ -626,8 +626,9 @@ List<AiAsked> askedAbout(AiSessionView v, bool Function(AiRef r) match) {
   return out;
 }
 
-/// Words put into a session's input from elsewhere on the page (an example that needs finishing, 第一次打开).
-final aiDraftProvider = NotifierProvider.autoDispose.family<AiDraftNotifier, String?, String>(AiDraftNotifier.new);
+/// Words put into a session's input from elsewhere (an example that needs finishing, 第一次打开). Kept until
+/// the input takes them: it may not be on screen yet.
+final aiDraftProvider = NotifierProvider.family<AiDraftNotifier, String?, String>(AiDraftNotifier.new);
 
 class AiDraftNotifier extends Notifier<String?> {
   AiDraftNotifier(this.sessionId);

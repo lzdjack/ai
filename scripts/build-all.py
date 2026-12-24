@@ -359,6 +359,7 @@ RENDERS = [
     ("v5/e2e-secrets-pc.html", "", "pages/PC-数据加密-填账号和令牌"),
     ("v5/e2e-m.html", "", "pages/移动端-数据加密", 1880, 1000),
     ("v5/m-empty.html", "", "pages/移动端-空状态", 1440, 1000),
+    ("v5/m-joined.html", "", "pages/移动端-加入提示与账号补充", 1440, 1000),
     ("v5/m-empty2.html", "", "pages/移动端-空状态-2", 1440, 1000),
     ("v5/m-components.html", "", "pages/移动端-组件库规范", 1440, 1000),
     ("v5/m-org-members.html", "", "pages/移动端-组织与成员", 1440, 1000),
