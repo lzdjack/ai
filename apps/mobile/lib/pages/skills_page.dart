@@ -202,6 +202,8 @@ class _KindMark extends StatelessWidget {
     final (bg, icon) = switch (kind) {
       SkillListItemKind.verify => (c.green, CupertinoIcons.eye),
       SkillListItemKind.card || SkillListItemKind.layout => (c.purple, CupertinoIcons.square_stack_3d_up),
+      // 团队同事的青绿色 (skills.css `.sk-ic.is-triage`)
+      SkillListItemKind.triage => (c.teal, CupertinoIcons.square_stack_3d_up),
       _ => (c.blue, CupertinoIcons.chevron_left_slash_chevron_right),
     };
     return Container(
@@ -655,7 +657,12 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                         final changed = d!.draft != null || _dirty(d);
                         final publish = changed || d.status == SkillDetailStatus.draft;
                         return CcDock(
-                          note: l.skRailCardHow(d.name),
+                          // where each kind is used (skills-page.tsx EditorRail)
+                          note: switch (d.kind) {
+                            SkillDetailKind.layout => l.skRailLayoutHow,
+                            SkillDetailKind.triage => l.skRailTriageHow,
+                            _ => l.skRailCardHow(d.name),
+                          },
                           child: CcPrimaryButton(
                             label: publish
                                 ? l.skRailPublish(d.latest.versionNo + (changed ? 1 : 0))
