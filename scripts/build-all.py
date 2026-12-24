@@ -189,6 +189,7 @@ RENDERS = [
     ("v5/pc-info-request.html", "", "pages/PC-工单-补充信息请求", 1440, 900),
     ("v5/pc-aiset-team.html", "", "pages/PC-设置-全局AI-团队同事"),
     ("v5/pc-aiset-team-rules.html", "", "pages/PC-设置-全局AI-团队同事-缺信息与分诊规则"),
+    ("v5/pc-aiset-team-skill.html", "", "pages/PC-设置-全局AI-团队同事-照哪份Skill", 1440, 900),
     ("v5/m-triage.html", "", "pages/移动端-工单-团队同事分诊卡", 1880, 1000),
     ("v5/m-team-agent.html", "", "pages/移动端-设置-团队同事", 1440, 1000),
     ("v5/pc-dp11-accept.html", "", "pages/PC-工单-确认验收检查"),

@@ -357,7 +357,7 @@ export function SettingsAi(p: {
             {guard.error ? <div className="ob-err">{guard.error}</div> : null}
             <AiGuardCards g={guard} />
             <AiEgressCards g={egress} />
-            <TeamAgentCards ta={teamAgent} onOpenSkills={p.onOpenSkills} />
+            <TeamAgentCards ta={teamAgent} platform={platform} onOpenSkills={p.onOpenSkills} />
           </div>
         </ScrollArea>
       </main>

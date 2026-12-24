@@ -467,6 +467,55 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(ev.rows).toContainEqual({ action_kind: 'update', actor_user_id: adminId });
   });
 
+  it('照哪份 Skill：选一份发布过的分诊 Skill 和版本生效；草稿、没有的版本、别的类型退回内置；切回默认；没权限 403', async () => {
+    const url = `${wsA()}/team-agent`;
+    const read = async () => (await call('GET', url, memberId)).body as unknown as TeamAgentView;
+    const pick = async (skill: { id: string; version: number } | null) => {
+      const r = await call('PATCH', url, adminId, { rev: (await read()).rev, skill });
+      expect(r.status).toBe(200);
+      return r.body as unknown as TeamAgentView;
+    };
+    const create = async (name: string, kind: string, draft: boolean) => {
+      const r = await call('POST', `${wsA()}/skills`, adminId, {
+        name,
+        kind,
+        description: '先看是不是支付渠道的问题',
+        body: '先看是不是支付渠道的问题，再定优先级。',
+        load_mode: 'on_demand',
+        draft,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return (r.body as unknown as { id: string }).id;
+    };
+    const builtin = (await pick(null)).resolved_skill!;
+
+    const own = await create('收银组分诊', 'triage', false);
+    const v2 = await call('POST', `${wsA()}/skills/${own}/versions`, adminId, {
+      body: '先看支付渠道，再看金额。',
+    });
+    expect(v2.status).toBe(201);
+    // 选定的是哪一版就照哪一版，不跟着最新的走
+    const picked = await pick({ id: own, version: 1 });
+    expect(picked.settings.skill).toEqual({ id: own, version: 1 });
+    expect(picked.resolved_skill).toEqual({ id: own, name: '收银组分诊', version: 1 });
+    // 没有管理权限的人看得到选了哪份，但改不了
+    expect((await read()).resolved_skill?.id).toBe(own);
+    expect((await call('PATCH', url, memberId, { skill: null })).status).toBe(403);
+
+    const draft = await create('还没发布的分诊', 'triage', true);
+    const coding = await create('编码规则', 'coding', false);
+    for (const ref of [
+      { id: own, version: 99 },
+      { id: draft, version: 1 },
+      { id: coding, version: 1 },
+    ])
+      expect((await pick(ref)).resolved_skill).toEqual(builtin);
+
+    const back = await pick(null);
+    expect(back.settings.skill).toBeNull();
+    expect(back.resolved_skill).toEqual(builtin);
+  });
+
   it('分诊规则增删改批、权限校验、每人 5 条待批上限、空间 30 条生效上限与统计接口', async () => {
     // 1. external_collab 没有 core:tickets:triage：看规则和提规则都 403
     expect((await call('GET', `${wsA()}/team-agent/rules`, collabId)).status).toBe(403);

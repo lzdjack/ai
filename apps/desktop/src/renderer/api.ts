@@ -736,6 +736,8 @@ export function platformCalls(ws: string): PlatformCalls {
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
     teamAgent: () => call<TeamAgentView>('GET', `${w}/team-agent`),
     saveTeamAgent: (body) => call<TeamAgentView>('PATCH', `${w}/team-agent`, body),
+    skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
+    skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
     teamAgentStats: (days = 7) => call<TeamAgentStats>('GET', `${w}/team-agent/stats?days=${days}`),
     triageRules: () => call<TriageRuleList>('GET', `${w}/team-agent/rules`),
     createTriageRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
