@@ -85,9 +85,9 @@ import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import {
   answerInfoRequestTx,
+  askReporterTx,
   confirmInfoRequestTx,
   loadTicketInfoRequestViewsTx,
-  maybeCreateInfoRequestTx,
   resendInfoRequestTx,
   skipInfoRequestTx,
 } from './info-request-service.ts';
@@ -689,31 +689,8 @@ export async function completeTriageSubmissionTx(
     });
   }
 
-  // 缺失信息请求（AC9c，06 §16.18.8）：仅按系统固定模板生成，绝不混入单子或模型正文
-  if (checked.missingKeys.length > 0 && settings.ask.mode !== 'off') {
-    const [freshTicket] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, row.ticketId), isNull(tickets.deletedAt)));
-    if (freshTicket && freshTicket.status !== 'done') {
-      const createdReq = await maybeCreateInfoRequestTx(tx, ctx, {
-        ticket: freshTicket,
-        triageResultId: row.id,
-        missingKeys: checked.missingKeys,
-        settings,
-        connectors,
-      });
-      if (createdReq) {
-        const cardCopy = structuredClone(checked.card);
-        for (const el of Object.values(cardCopy.elements)) {
-          if (el.type === 'missing') {
-            el.props.request_id = createdReq.id;
-          }
-        }
-        await updateRow(tx, ctx, triageResults, row.id, { card: cardCopy as never });
-      }
-    }
-  }
+  // 缺信息不急着问（06 §16.20.1 U6）：先按现有材料修，已经修完又没复现出来的才问
+  await askReporterTx(tx, ctx, row.ticketId, connectors);
 
   // 不论有没有自动指定负责人，分诊完成立刻放行 waiting_triage 第 1 轮（06 §16.18.1、§16.18.9）
   await releaseWaitingTriageRound(tx, ctx, row.ticketId);

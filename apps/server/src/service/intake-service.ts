@@ -660,6 +660,7 @@ export function resolveUnmatched(
       req.project_id,
       trigger,
     );
+    if (out.ticket_id) await startWaitingOwnerRound(tx, ctx, out.ticket_id);
     const row = await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
       status: 'resolved',
       ticketId: out.ticket_id,
@@ -734,6 +735,7 @@ async function replayUnmatched(
         continue;
       }
       const out = await intakeOne(tx, ctx, connector.id, item, projectIds[0]!, taking[0]!);
+      if (out.ticket_id) await startWaitingOwnerRound(tx, ctx, out.ticket_id);
       await updateRow(tx, ctx, collectUnmatchedItems, u.id, {
         status: 'resolved',
         ticketId: out.ticket_id,

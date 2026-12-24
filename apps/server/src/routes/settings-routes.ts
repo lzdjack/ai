@@ -4,6 +4,8 @@ import {
   AiBlockedItem,
   AiBlockedList,
   AiBlockedQuery,
+  CLIENT_HEADER,
+  ReleaseAiBlockedRequest,
   AiEgressEventList,
   AiEgressEventQuery,
   AiEgressView,
@@ -39,6 +41,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { AiWaker } from '../ai/wake.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as egress from '../service/ai-egress-service.ts';
@@ -66,6 +69,7 @@ export function settingsRoutes(
   db: Db,
   a: AccountSettings,
   s: SourceSettings,
+  waker: AiWaker,
   proxy?: ModelProxy,
 ) {
   const user = (req: FastifyRequest): string => {
@@ -278,9 +282,15 @@ export function settingsRoutes(
   );
   app.post(
     `${G}/blocked/:id/release`,
-    { schema: { params: Item, response: { 200: AiBlockedItem } } },
+    {
+      schema: { params: Item, body: ReleaseAiBlockedRequest, response: { 200: AiBlockedItem } },
+    },
     async (req) =>
-      guard.releaseAiBlocked(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id),
+      guard.releaseAiBlocked(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id, {
+        waker,
+        via: req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc',
+        strongAuth: (req.body as ReleaseAiBlockedRequest).strong_auth === true,
+      }),
   );
 
   // ---------- 全局 AI · 按单选模型 (M2f-2) ----------

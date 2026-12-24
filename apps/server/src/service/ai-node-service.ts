@@ -3,7 +3,12 @@
 // 任务跟着取消。同一张单打回、检查没过再回到 AI 节点，都是同一个任务接着做，把这次的材料作为一条消息发过去。
 // 发测试前试合并和测试分支有冲突（§6.5）也交给这个任务：它切到 port/ 分支合入测试分支、解冲突、推上去再请求检查，
 // 试合并节点一直「进行中」，拿到它推的提交后再交给执行器核对、构建。
-import type { AiClaim, DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
+import {
+  DELIVERY_DECISIONS_MAX,
+  type AiClaim,
+  type DiagnosisCategory,
+  type TaskDelivery,
+} from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
@@ -26,6 +31,7 @@ import {
   repos,
   rounds,
   tickets,
+  workItems,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
@@ -43,6 +49,15 @@ import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { ownerOf } from './ticket-owner.ts';
+import {
+  decisionsOf,
+  giveBackTime,
+  requeue,
+  resumeTask,
+  waitingToResume,
+  type Resume,
+  type StepLimit,
+} from './ai-task-resume.ts';
 import type {
   AiSessionView,
   EngineThinking,
@@ -62,12 +77,13 @@ interface Payload {
   stop?: boolean;
   /** 试合并和测试分支有冲突：交给这张单的任务在 port/ 分支上解（runner-service.ts 写回时排上） */
   port?: boolean;
-  /** 这一步到了全局 AI 设的上限（最长时间、最多请求模型）：停掉任务，这一步交给人 */
+  /** 这一步到了全局 AI 设的上限（最长时间、最多请求模型），或断了接不上：停掉任务，这一步交给人 */
   limit?: StepLimit;
+  /** limit 是 missing 时：缺的是什么 */
+  missing?: string;
+  /** 断了的任务到点接着做（ai-task-resume.ts）；不挂工作流的任务没有上面的节点 */
+  resume?: Resume;
 }
-
-/** 一次修复的上限（全局 AI「一次修复的上限」，06 §5.4）；节点停下时的原因写成 `stopped: <上限>` */
-export type StepLimit = 'timeout' | 'max_requests';
 
 /** 节点交给任务的事：开任务或接着做，用负责人的身份 */
 interface Job {
@@ -546,7 +562,11 @@ type Step =
       flowId: string;
       runId: string;
       limit: StepLimit;
+      missing?: string;
     }
+  | { kind: 'resume'; ws: string; owner: string; runId: string | null; resume: Resume }
+  /** 到了最长时间，但任务在等电脑或额度：过一会儿再看 */
+  | { kind: 'hold'; runId: string }
   | {
       kind: 'note';
       ws: string;
@@ -619,6 +639,14 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   ).rows;
   const p = item!.payload;
   if (p.supplement_id) return noteOf(tx, lease, p);
+  if (p.resume)
+    return {
+      kind: 'resume',
+      ws: lease.workspaceId,
+      owner: p.resume.owner,
+      runId: p.node_run_id ?? null,
+      resume: p.resume,
+    };
   const { run, flow } = await getNodeRunWithFlow(tx, p.node_run_id!);
   if (p.stop) {
     const task = await flowTask(tx, flow.id);
@@ -629,6 +657,8 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   if (p.limit) {
     if (run.status !== 'running') return null;
     const task = await flowTask(tx, flow.id);
+    if (p.limit === 'timeout' && task && (await waitingToResume(tx, task.task_id)))
+      return { kind: 'hold', runId: run.id };
     return {
       kind: 'limit',
       ws: lease.workspaceId,
@@ -636,6 +666,7 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
       flowId: flow.id,
       runId: run.id,
       limit: p.limit,
+      ...(p.missing ? { missing: p.missing } : {}),
     };
   }
   if (p.port) return portOf(tx, lease, run, flow);
@@ -734,6 +765,18 @@ async function runOne(db: Db, lease: Lease) {
   let refused: string | null = null;
   const opens = step.kind === 'open' || step.kind === 'port';
   if (step.kind === 'limit') return stepOverLimit(db, lease, step);
+  if (step.kind === 'resume') return resumeStep(db, lease, step);
+  if (step.kind === 'hold')
+    return withLeaseTx(db, lease, async (tx) => {
+      const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+      await requeue(
+        tx,
+        lease,
+        `ai_task_timeout:${step.runId}`,
+        item!.payload as Record<string, unknown>,
+        HOLD_MS,
+      );
+    });
   try {
     await inWorkspace(
       db,
@@ -765,6 +808,32 @@ async function runOne(db: Db, lease: Lease) {
   });
 }
 
+/** 等电脑、等额度的任务到了最长时间，隔多久再看一次 */
+const HOLD_MS = 5 * 60_000;
+
+/** 断了的任务到点接着做：以负责人的身份发一条；还没等到的再排一次，等的时间不算进最长时间 */
+async function resumeStep(db: Db, lease: Lease, step: Extract<Step, { kind: 'resume' }>) {
+  const r = step.resume;
+  const done = await inWorkspace(db, step.owner, step.ws, (tx) => resumeTask(tx, r), undefined, {
+    clientSource: 'system_sync',
+  });
+  await withLeaseTx(db, lease, async (tx) => {
+    if (done === 'wait') {
+      const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+      return requeue(
+        tx,
+        lease,
+        item!.singletonKey!,
+        item!.payload as Record<string, unknown>,
+        r.every,
+      );
+    }
+    if (done === 'sent' && step.runId && (r.wait === 'computer' || r.wait === 'quota'))
+      await giveBackTime(tx, step.runId, Date.now() - r.since);
+    await completeWork(tx, lease, 'done');
+  });
+}
+
 /** 到了上限：先以负责人的身份停掉在做的任务，再把这一步记成没做完，交给人（不自动重跑） */
 async function stepOverLimit(db: Db, lease: Lease, step: Extract<Step, { kind: 'limit' }>) {
   if (step.owner)
@@ -779,7 +848,7 @@ async function stepOverLimit(db: Db, lease: Lease, step: Extract<Step, { kind: '
       .for('update');
     if (run?.status === 'running')
       await finishNode(tx, ctx, step.flowId, step.runId, 'failed', {
-        error: `stopped: ${step.limit}`,
+        error: `stopped: ${step.limit}${step.missing ? ` ${step.missing}` : ''}`,
       });
     await completeWork(tx, lease, 'done');
   });
@@ -1023,6 +1092,7 @@ export async function requestCheck(
     verification: a.verification,
     repro_tests: a.repro_tests,
     claims: a.claims,
+    decisions: (await decisionsOf(tx, taskId)).slice(-DELIVERY_DECISIONS_MAX),
     heads,
     task_id: taskId,
     model: routeModel(flow.plan as Plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
@@ -1074,6 +1144,7 @@ async function portHandedIn(
     verification: a.verification,
     repro_tests: [],
     claims: a.claims,
+    decisions: [],
     heads: { [name]: head },
     task_id: t.id,
     model: null,

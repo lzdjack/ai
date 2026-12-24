@@ -57,6 +57,7 @@ import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
 import { haltCall, toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
+import { afterTaskTurn } from '../service/ai-task-resume.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
@@ -359,6 +360,24 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           await nap(busy ? s.pollMs : SETTLE_MS);
           continue;
         }
+        // 任务会话停在这里了：断了的、没交改动的自己接着做（§16.20.1 U11）。还有到点要醒的（等确认卡）不算停
+        if (wake.at === undefined)
+          for (const x of opened.values())
+            if (x.session.kind === 'task') {
+              const f = (await liveOf(x.conversation.id))?.runFailure;
+              await inTx((tx) =>
+                afterTaskTurn(
+                  tx,
+                  {
+                    workspaceId: lease.workspaceId,
+                    durableSessionId: id,
+                    sessionId: x.session.id,
+                    detail: f?.detail ?? null,
+                  },
+                  s,
+                ),
+              );
+            }
         await harness.close(ctx);
         await releaseAiSession(d.db, lease, wake.at === undefined ? null : new Date(wake.at), s);
         return;
@@ -434,6 +453,8 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
     brief?: AiTaskBrief;
     material_follows?: boolean;
     round_no?: number;
+    /** 系统叫它接着做的话，界面不显示 */
+    hidden?: boolean;
     voided?: string[];
     call_key?: string;
     client_msg_id?: string;
@@ -463,7 +484,11 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
             content: text,
             entry: {
               kind: AI_WORKFLOW_MATERIAL_ENTRY,
-              data: { text, round_no: roundNo } as never,
+              data: {
+                text,
+                round_no: roundNo,
+                ...(payload.hidden ? { hidden: true } : {}),
+              } as never,
             },
             requestId: m.id,
             whenBusy: 'followUp',

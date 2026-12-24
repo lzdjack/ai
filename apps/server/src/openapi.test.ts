@@ -152,7 +152,6 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/ai/sessions',
   'GET /v1/workspaces/{ws}/ai/sessions/{id}',
   'POST /v1/workspaces/{ws}/ai/commands',
-  'POST /v1/workspaces/{ws}/ai/acceptance-checks/{id}/confirm',
   'POST /v1/workspaces/{ws}/ai/approvals/{id}/decision',
   // 手机确认卡（AC4c）：答过的卡收成一行、只能看的卡发到电脑
   'GET /v1/workspaces/{ws}/ai/sessions/{id}/guard',

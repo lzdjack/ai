@@ -16,10 +16,7 @@ import {
   type SecondReview,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import type { Db, Orm, Tx } from '../db/client.ts';
-import { ApiFailure } from './errors.ts';
-import { inWorkspace } from './iam-service.ts';
-import type { Who } from './ai-colleague-service.ts';
+import type { Orm, Tx } from '../db/client.ts';
 import {
   acceptanceChecks,
   aiTasks,
@@ -30,7 +27,6 @@ import {
   projects,
   reviews,
   rounds,
-  ticketAssignees,
   tickets,
   users,
   verifyRuns,
@@ -370,37 +366,4 @@ export async function taskResult(
         )
       : null,
   };
-}
-
-/**
- * 人确认验收检查（§16.12 第 2 步）：单子的处理人看过检查的内容和期望结果，按版本确认；确认过的不再改。审核 L1 及以上
- * 一轮时要先有这一步（ticket-service reviewIn）。
- */
-export async function confirmAcceptance(
-  db: Db,
-  who: Who,
-  id: string,
-  version: number,
-): Promise<void> {
-  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const [a] = await tx
-      .select()
-      .from(acceptanceChecks)
-      .where(eq(acceptanceChecks.id, id))
-      .for('update');
-    if (!a) throw new ApiFailure(404, 'acceptance.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(
-        and(eq(ticketAssignees.ticketId, a.workItemId), eq(ticketAssignees.userId, who.userId)),
-      );
-    if (!mine) throw new ApiFailure(403, 'acceptance.not_assignee');
-    if (a.version !== version) throw new ApiFailure(409, 'acceptance.stale');
-    if (a.confirmedBy) return;
-    await tx
-      .update(acceptanceChecks)
-      .set({ confirmedBy: who.userId, confirmedAt: new Date() })
-      .where(eq(acceptanceChecks.id, id));
-  });
 }

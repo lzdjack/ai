@@ -1,6 +1,6 @@
 // AI 同事的业务工具（docs/06 §16.1、§16.16）：查单、看发布、看收单，打回、让 Bot 接着做。
-// 一律以会话主人的身份、在他自己的事务里跑，和他在页面上看到的一样多（行级隔离、权限键）。会改东西的都先出确认卡，
-// 卡上的话由系统按参数写；批准后执行时重读工单，轮次变了、状态不对就不做，和人在页面上点按钮走同一个服务。
+// 一律以会话主人的身份、在他自己的事务里跑，和他在页面上看到的一样多（行级隔离、权限键）。会改东西的，人这回合
+// 说过的直接做，没说过的先出确认卡，卡上的话由系统按参数写；执行时重读工单，轮次变了、状态不对就不做，和人在页面上点按钮走同一个服务。
 import type { PluginToolKind } from '@cloudcraft/core-protocol';
 import { int, map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import {
@@ -49,19 +49,23 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     },
   });
 
+/** 打回、转告修单的 AI：只改云匠里的单子，人这回合说过就直接做（§16.20.1 U4） */
+const IN_CLOUDCRAFT: ActionClass = { tier: 'workspace', asked: true };
+
 /** 打回：这一轮交付不行，按意见再修 */
 const sendBack = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'send_back',
     version: '1',
     description:
-      "Send a delivered fix back with the person's review comment, so the Bot works on the ticket again. Only for a ticket in review that this person reviews; round is the current round that read_ticket shows. It runs only after the person confirms a card, and not at all if the ticket has moved on since.",
+      "Send a delivered fix back with the person's review comment, so the Bot works on the ticket again. Only for a ticket in review that this person reviews; round is the current round that read_ticket shows. Use it when the person asks for it. It does not run if the ticket has moved on since.",
     parameters: obj({
       ticket: str({ minLength: 1, maxLength: 120 }),
       round: int({ minimum: 1 }),
       comment: str({ minLength: 1, maxLength: 4000 }),
     }),
     effect: 'irreversible',
+    classify: () => IN_CLOUDCRAFT,
     describe: (a) => tr('ai.card.send_back', { ticket: a.ticket, round: a.round }),
     fields: (a) => [{ label: tr('ai.card.f.comment'), value: a.comment }],
     run: (a, call) =>
@@ -89,13 +93,14 @@ const tellBot = (d: WorkToolDeps) =>
     name: 'tell_bot',
     version: '1',
     description:
-      "Pass an instruction to the Bot working on a ticket, in the person's words: while it fixes, it reads it as an addition; when it has delivered, the delivery goes back with it; when it has stopped, it tries again with it. Only for a ticket this person fixes; round is the current round that read_ticket shows. It runs only after the person confirms a card.",
+      "Pass an instruction to the Bot working on a ticket, in the person's words: while it fixes, it reads it as an addition; when it has delivered, the delivery goes back with it; when it has stopped, it tries again with it. Only for a ticket this person fixes; round is the current round that read_ticket shows. Use it when the person asks for it.",
     parameters: obj({
       ticket: str({ minLength: 1, maxLength: 120 }),
       round: int({ minimum: 1 }),
       instruction: str({ minLength: 1, maxLength: 4000 }),
     }),
     effect: 'irreversible',
+    classify: () => IN_CLOUDCRAFT,
     describe: (a) => tr('ai.card.tell_bot', { ticket: a.ticket, round: a.round }),
     fields: (a) => [{ label: tr('ai.card.f.instruction'), value: a.instruction }],
     run: (a, call) =>

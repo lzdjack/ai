@@ -17,6 +17,8 @@ export interface WorkToolDeps {
   evidenceDir: string;
   /** 问用的是哪个模型、能不能看图；没有就当看不了 */
   proxy?: ModelProxy;
+  /** 一张单一轮里最多停下来问人几次（CC_AI_TASK_ASK_MAX）；不传用推荐默认值 */
+  askMax?: number;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
   /**

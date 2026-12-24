@@ -67,6 +67,7 @@ function flow(id: string, repro: string, extra: Record<string, string> = {}) {
     repro_tests: ['demo/check.test.sh'],
     model: null,
     claims: [],
+    decisions: [],
   });
 }
 

@@ -42,8 +42,18 @@ const STOPS = new Set([
   'timeout',
   'max_requests',
   'engine_crashed',
+  'same_call_failed',
+  'too_many_blocks',
+  'no_model',
   'aborted',
 ]);
+
+/**
+ * What a round that stopped is missing (`stopped: missing <what>`, 06 §16.20.1 U10), as the AI named it;
+ * null when it stopped for another reason.
+ */
+export const missingOf = (reason: string): string | null =>
+  /(?:^|: )stopped: missing (.+)$/s.exec(reason)?.[1] ?? null;
 
 /** Reasons the server and the executor write in a fixed form (06 §3.1, §5.7), in words; null if not one. */
 function knownReason(error: string, t: ReasonTranslate): string | null {
@@ -79,6 +89,8 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
   if (error.startsWith('workspace_lost')) return t('wb.reason.workspace_lost');
   if (error.startsWith('replay failed: container error')) return t('wb.reason.container');
   if (error === 'interrupted') return t('wb.reason.interrupted');
+  const missing = /^stopped: missing /.test(error) && missingOf(error);
+  if (missing) return t('wb.reason.stop.missing', { what: missing });
   const stop = /^stopped: ([a-z_]+)/.exec(error);
   if (stop && STOPS.has(stop[1]!)) return t(`wb.reason.stop.${stop[1]}`);
   if (error.startsWith('model proxy not reachable')) return t('wb.reason.no_model');

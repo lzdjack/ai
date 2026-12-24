@@ -1,13 +1,20 @@
 // AI 同事的任务工具（docs/06 §16.2 D6）：在主对话或话题里开任务、在任务里报做到哪一步、停下来问人、拆子任务。
-// 开任务和拆子任务都先出确认卡（人确认后才开电脑、才拆）；状态由系统推算，这里没有改状态的工具。
-import { AI_CLAIM_CITES, AI_TASK_AI_STEPS, DIAGNOSIS_CATEGORIES } from '@cloudcraft/core-protocol';
+// 人说过要开就直接开（没说过的先出确认卡），拆子任务直接拆；状态由系统推算，这里没有改状态的工具。
+import {
+  AI_BLOCKED_ON,
+  AI_CLAIM_CITES,
+  AI_TASK_AI_STEPS,
+  DIAGNOSIS_CATEGORIES,
+} from '@cloudcraft/core-protocol';
 import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
-import { aiSessions, aiTasks } from '../db/schema/index.ts';
+import { aiSessions, aiTasks, tickets } from '../db/schema/index.ts';
+import { roundAsks } from '../repo/ai-task-repo.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
 import { createTask } from '../service/ai-task-service.ts';
 import { tr } from '../service/i18n.ts';
+import { tellRoundStopped } from '../service/round-notice.ts';
 import {
   acting,
   ctxOf,
@@ -28,11 +35,11 @@ import {
 } from './task-brief.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
-/** 开任务、拆子任务：在任务自己的电脑上干活，每次都问人 */
-const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', ask: true };
+/** 开任务：在任务自己的电脑上干活，人这回合说过就直接开（§16.20.1 U4） */
+const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', asked: true };
 /** 这次调用只会被退回（开在了不该开的地方、路径重叠），不出卡 */
 const NOTHING: ActionClass = { tier: 'read' };
-/** 请求检查：和在任务电脑上推送同一档，不出卡 */
+/** 请求检查、拆子任务：和在任务电脑上干活同一档，不出卡 */
 const ON_COMPUTER: ActionClass = { tier: 'workspace', capability: 'computer' };
 
 /** 发起调用的会话是哪种、属于哪个任务 */
@@ -54,7 +61,7 @@ const startTask = (d: WorkToolDeps) =>
     name: START_TASK_TOOL,
     version: '1',
     description:
-      "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. Only from the main conversation or a topic. It runs only after the person confirms a card.",
+      "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. Only from the main conversation or a topic, when the person asks for it.",
     parameters: obj({
       title: str({ minLength: 1, maxLength: 80 }),
       goal: str({ minLength: 1, maxLength: 4000 }),
@@ -126,23 +133,77 @@ const taskStep = (d: WorkToolDeps) =>
     },
   });
 
-const askPerson = defineAiTool({
-  name: ASK_PERSON_TOOL,
-  version: '1',
-  description:
-    'Ask the person something only they can decide, then end your turn and wait: their answer comes as their next message. Say why you ask, and offer up to 4 short answers when there are obvious ones.',
-  parameters: obj({
-    question: str({ minLength: 1, maxLength: 1000 }),
-    why: opt(str({ maxLength: 1000 })),
-    options: opt(arr(str({ minLength: 1, maxLength: 120 }), { maxItems: 4 })),
-  }),
-  effect: 'read',
-  describe: (a) => a.question,
-  run: async (a) => ({
-    text: 'Asked. End your turn now; do not guess the answer.',
-    cards: { question: { text: a.question, why: a.why ?? null, options: a.options ?? [] } },
-  }),
-});
+/** 一张单一轮里最多停下来问几次（CC_AI_TASK_ASK_MAX，§16.20.1 U2） */
+export const TASK_ASK_MAX = 1;
+
+/** 真的停下来问了：告诉负责人停下了、缺什么（§16.20.1 U10） */
+async function tellStopped(d: WorkToolDeps, call: AiToolCall, taskId: string, missing: string) {
+  await acting(d, call, async (tx, ctx) => {
+    const [t] = await tx
+      .select({
+        id: tickets.id,
+        seqNo: tickets.seqNo,
+        title: tickets.title,
+        priority: tickets.priority,
+      })
+      .from(aiTasks)
+      .innerJoin(tickets, eq(tickets.id, aiTasks.workItemId))
+      .where(eq(aiTasks.id, taskId));
+    if (t)
+      await tellRoundStopped(tx, ctx, ownerOf(call).userId, {
+        ticket: t,
+        key: `task_asked:${call.idempotencyKey}`,
+        missing,
+      });
+  });
+}
+
+const askPerson = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: ASK_PERSON_TOOL,
+    version: '2',
+    description:
+      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge at all. blocked: you truly cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
+    parameters: obj({
+      question: str({ minLength: 1, maxLength: 1000 }),
+      why: opt(str({ maxLength: 1000 })),
+      options: opt(arr(str({ minLength: 1, maxLength: 120 }), { maxItems: 4 })),
+      default: opt(str({ minLength: 1, maxLength: 1000 })),
+      blocked: opt(oneOf(AI_BLOCKED_ON)),
+    }),
+    effect: 'read',
+    describe: (a) => a.question,
+    run: (a, call) =>
+      refusing(async () => {
+        const chose = a.default ?? null;
+        const blocked = a.blocked ?? null;
+        if (!chose === !blocked)
+          return {
+            text: 'Not noted: give exactly one of default (what you do yourself, without stopping) and blocked (you cannot go on without the person).',
+          };
+        const question = { text: a.question, why: a.why ?? null, options: a.options ?? [] };
+        if (chose)
+          return {
+            text: 'Noted for the person. Go on with your default now; do not stop or wait.',
+            cards: { question: { ...question, chose, blocked: null } },
+          };
+        const s = await sessionOf(d, call);
+        if (s?.kind === 'task' && s.taskId) {
+          const taskId = s.taskId;
+          const asked = await inRead(ctxOf(d, call), (tx) => roundAsks(tx, taskId));
+          if (asked.filter((x) => x.question?.blocked).length >= (d.askMax ?? TASK_ASK_MAX))
+            return {
+              text: 'Not asked: this round already stopped for the person as often as it may. Finish what does not depend on it and hand that in, saying in the summary what is missing. If nothing can be handed in without it, end your turn: the ticket then goes to people with what is missing.',
+              cards: { missing: a.question },
+            };
+          await tellStopped(d, call, taskId, a.question);
+        }
+        return {
+          text: 'Asked. End your turn now; do not guess the answer.',
+          cards: { question: { ...question, chose: null, blocked } },
+        };
+      }),
+  });
 
 /** 仓库路径/目录：去掉开头的 ./ 和结尾的 / */
 const norm = (p: string) => p.trim().replace(/^\.\//, '').replace(/\/+$/, '');
@@ -162,7 +223,7 @@ const splitTask = (d: WorkToolDeps) =>
     name: SPLIT_TASK_TOOL,
     version: '1',
     description:
-      'In a task: propose splitting the work into sub-tasks that run in parallel, each on its own computer. Each sub-task names the paths (repository/directory) it may change; paths of different sub-tasks must not overlap, otherwise keep that work in this task and do it one after another. It runs only after the person confirms a card.',
+      'In a task: split the work into sub-tasks that run in parallel, each on its own computer. Each sub-task names the paths (repository/directory) it may change; paths of different sub-tasks must not overlap, otherwise keep that work in this task and do it one after another. End your turn when you have nothing else to do: once they have all stopped, you are told their branches and bring the work together.',
     parameters: obj({
       parts: arr(
         obj({
@@ -178,7 +239,7 @@ const splitTask = (d: WorkToolDeps) =>
     async classify(a, who) {
       if (overlapOf(a.parts)) return NOTHING;
       const s = await sessionOf(d, who);
-      return s?.kind === 'task' ? ASKED : NOTHING;
+      return s?.kind === 'task' ? ON_COMPUTER : NOTHING;
     },
     describe: (a) => tr('ai.card.split_task', { count: a.parts.length }),
     fields: (a) => a.parts.map((p) => ({ label: p.title, value: p.paths.map(norm).join('\n') })),
@@ -353,7 +414,7 @@ const submitAcceptanceTool = (d: WorkToolDeps) =>
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskStep(d),
-  askPerson,
+  askPerson(d),
   splitTask(d),
   requestCheckTool(d),
   submitAcceptanceTool(d),

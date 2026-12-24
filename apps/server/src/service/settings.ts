@@ -191,6 +191,7 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   maxTurns: c.CC_AI_TURN_STEPS,
   triageMaxModelCalls: c.CC_TRIAGE_MAX_MODEL_CALLS,
   sameCallFailures: c.CC_AI_SAME_CALL_FAILURES,
+  taskResumeMax: c.CC_AI_TASK_RESUME_MAX,
   modelCallMs: c.CC_AI_MODEL_TIMEOUT_SECONDS * 1000,
   toolCallMs: c.CC_AI_TOOL_TIMEOUT_SECONDS * 1000,
   reviewMs: c.CC_AI_REVIEW_TIMEOUT_SECONDS * 1000,

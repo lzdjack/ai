@@ -4,6 +4,7 @@ import { Type, type Static } from 'typebox';
 import {
   ACCEPTANCE_CHECK_AUTHORS,
   ACCEPTANCE_CHECK_KINDS,
+  AI_BLOCKED_ON,
   AI_CLAIM_CITES,
   AI_CLAIM_UNVERIFIED,
   AI_TASK_STATES,
@@ -188,10 +189,6 @@ export const AiTaskResult = Type.Object({
 });
 export type AiTaskResult = Static<typeof AiTaskResult>;
 
-/** 确认验收检查：按版本确认，内容换过的要重新看 */
-export const ConfirmAcceptanceRequest = Type.Object({ version: Type.Integer({ minimum: 1 }) });
-export type ConfirmAcceptanceRequest = Static<typeof ConfirmAcceptanceRequest>;
-
 /** 任务详情右栏：来源、代码改动、验收检查、这个任务的电脑、子任务 */
 export const AiTaskDetail = Type.Object({
   task: AiTaskSummary,
@@ -209,11 +206,16 @@ export const AiTaskDetail = Type.Object({
 });
 export type AiTaskDetail = Static<typeof AiTaskDetail>;
 
-/** AI 停下来问人（问题卡）：问题、为什么问、几个可选的回答 */
+/**
+ * AI 拿不准的一件事（ask_person，§16.20.1 U2）：chose 是它自己定下的做法，不停；为空就是真的停下等人回答，
+ * blocked 说缺的是什么（账号权限、只有人知道的事）
+ */
 export const AiQuestion = Type.Object({
   text: Type.String(),
   why: Nullable(Type.String()),
   options: Type.Array(Type.String()),
+  chose: Nullable(Type.String()),
+  blocked: Nullable(Type.Enum([...AI_BLOCKED_ON])),
 });
 export type AiQuestion = Static<typeof AiQuestion>;
 

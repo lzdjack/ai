@@ -2,7 +2,12 @@
 // locally and hands the result to the machine gate.
 import type { AiClaim } from './api-ai-task.ts';
 import { Type, type Static } from 'typebox';
-import { RestartFrom, type DiagnosisCategory, type RestartChoices } from './api-tickets.ts';
+import {
+  RestartFrom,
+  type DeliveryDecision,
+  type DiagnosisCategory,
+  type RestartChoices,
+} from './api-tickets.ts';
 
 /** GET …/tickets/:id/takeover: what the person needs to go on locally. */
 export interface TakeoverInfo {
@@ -57,6 +62,8 @@ export interface TaskDelivery extends HumanDelivery {
   model: string | null;
   /** its explanation, each sentence with the checks that show it (06 §16.12 step 8) */
   claims: AiClaim[];
+  /** what it settled by itself this round (06 §16.20.1 U2) */
+  decisions: DeliveryDecision[];
   /**
    * No code has to change (06 §5.7 no_code_fix): the task pushed only `repro_tests`, which the replay
    * runs on the code as it is and which must pass.

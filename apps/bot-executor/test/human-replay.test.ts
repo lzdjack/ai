@@ -153,6 +153,7 @@ it('诊断结论：只许新增它带的测试文件；没带测试直接交给�
         repro_tests: [],
         model: null,
         claims: [],
+        decisions: [],
         diagnosis: { category: 'config', attempts: ['照原单点提交：返回 403'] },
       },
     },
