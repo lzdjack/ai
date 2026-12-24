@@ -523,8 +523,8 @@ function SkillEditor(p: {
         </div>
       </header>
       <div className="col g12 grow sk-form">
-        <div className="row g12" style={{ alignItems: 'flex-end' }}>
-          <label className="col grow" style={{ minWidth: 0 }}>
+        <div className="row g12 sk-name-kind">
+          <label className="col">
             <span className="wb-flabel">{t('sk.f.name')}</span>
             <input
               className="wb-input sk-input"
@@ -535,7 +535,7 @@ function SkillEditor(p: {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </label>
-          <div className="col" style={{ width: 200, flex: 'none' }}>
+          <div className="col">
             <span className="wb-flabel">{t('sk.f.kind')}</span>
             <div className={`sk-seg${editable ? '' : ' is-ro'}`}>
               <Seg
@@ -814,8 +814,9 @@ function EditorRail(p: {
     }
   };
 
-  // 出卡、搭界面、分诊的 Skill 不按项目启用：发布了就能在定时或团队同事设置里选用
-  const card = d.kind === 'card' || d.kind === 'layout' || d.kind === 'triage';
+  // 出卡、搭界面、分诊的 Skill 不按项目启用，只发布；各在哪里用上，右栏按类型写
+  const standalone =
+    d.kind === 'card' || d.kind === 'layout' || d.kind === 'triage' ? d.kind : null;
   const publishCard = async () => {
     setBusy(true);
     setError(null);
@@ -839,10 +840,10 @@ function EditorRail(p: {
   return (
     <aside className="glass panel col g12 wb-rail">
       {p.ai}
-      {card ? (
+      {standalone ? (
         <div className="card sk-card">
-          <div className="wb-mini">{t('sk.rail.card')}</div>
-          <div className="f12 t2">{t('sk.rail.card_how', { name: d.name })}</div>
+          <div className="wb-mini">{t(`sk.rail.${standalone}`)}</div>
+          <div className="f12 t2">{t(`sk.rail.${standalone}_how`, { name: d.name })}</div>
           {d.provenance === 'official' ? null : (
             <button
               type="button"
@@ -1521,8 +1522,8 @@ function ImportDialog(p: {
           onChange={(e) => take(e.target.value)}
         />
       )}
-      <div className="row g12" style={{ marginTop: 14 }}>
-        <label className="col grow" style={{ minWidth: 0 }}>
+      <div className="row g12 sk-name-kind" style={{ marginTop: 14 }}>
+        <label className="col">
           <span className="wb-flabel">{t('sk.imp.name')}</span>
           <input
             className="wb-input sk-input"
@@ -1531,7 +1532,7 @@ function ImportDialog(p: {
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
         </label>
-        <div className="col" style={{ width: 200, flex: 'none' }}>
+        <div className="col">
           <span className="wb-flabel">{t('sk.f.kind')}</span>
           <div className="sk-seg">
             <Seg

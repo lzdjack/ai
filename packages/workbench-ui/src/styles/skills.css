@@ -20,9 +20,14 @@
 .sk-ic.is-verify {
   background: linear-gradient(160deg, #5edb7a, #28b04f);
 }
-/* 出卡的 Skill（定时结果卡、早报，§16.19） */
-.sk-ic.is-card {
+/* 出卡（定时结果卡、早报，§16.19）和搭界面 */
+.sk-ic.is-card,
+.sk-ic.is-layout {
   background: linear-gradient(160deg, #c08cff, #8a4dff);
+}
+/* 分诊用团队同事的青绿色（.cc-avatar-team） */
+.sk-ic.is-triage {
+  background: linear-gradient(160deg, #5ad4c8, #1a9c9f);
 }
 .sk-filter {
   margin: 0 6px 4px;
@@ -48,6 +53,27 @@
 .sk-filter .cc-seg > span {
   height: 26px;
   padding: 0 4px;
+}
+/* 名称和类型：类型按五类文字的实际宽度占位，一行放不下时整块换到下一行，还放不下就折成两行 */
+.sk-name-kind {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.sk-name-kind > :first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.sk-name-kind > :last-child {
+  flex: none;
+  max-width: 100%;
+}
+.sk-name-kind .cc-seg {
+  flex-wrap: wrap;
+  height: auto;
+}
+.sk-name-kind .cc-seg > span {
+  flex: 1 0 auto;
+  height: calc(var(--ctl-lg) - 8px);
 }
 .sk-seg.is-ro {
   pointer-events: none;
