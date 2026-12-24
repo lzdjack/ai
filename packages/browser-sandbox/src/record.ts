@@ -1,8 +1,7 @@
 // The recording of one browser run (docs/06 §5.2): screencast frames as they arrive from the container,
 // stamped with the host's clock (the steps are timed on the same clock), encoded into a variable frame
-// rate H.264 MP4 by ffmpeg on the host; and the trace of a run that did not go as expected, with what
-// could sign someone in taken out before it leaves the executor.
-import { spawn } from 'node:child_process';
+// rate H.264 MP4 by ffmpeg where the executor runs it; and the trace of a run that did not go as
+// expected, with what could sign someone in taken out before it leaves the executor.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,55 +19,75 @@ const ENCODE = [
 export const sha256Of = (file: string) =>
   crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
+/** Why a recorded run has no video; its screenshots and replay.json are there all the same. */
+export type NoVideo = 'no_encoder' | 'encode_failed';
+
+/** Runs ffmpeg with these arguments in `dir`, which holds all it reads and writes; null when it worked. */
+export type Encode = (dir: string, args: string[]) => Promise<NoVideo | null>;
+
+const LIST = 'frames.txt';
+const VIDEO = 'replay.mp4';
+
 export class Recorder {
   private readonly frames: { at: number; file: string }[] = [];
-  readonly t0 = Date.now();
+  private t0: number | null = null;
 
   constructor(private readonly dir: string) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  /** ms on the video's clock */
-  now = () => Date.now() - this.t0;
+  /** the video's clock starts: from here on frames are asked for */
+  begin() {
+    this.t0 = Date.now();
+  }
+
+  get begun() {
+    return this.t0 !== null;
+  }
+
+  /** ms on the video's clock; 0 before it starts */
+  now = () => (this.t0 === null ? 0 : Date.now() - this.t0);
 
   frame(jpegBase64: string) {
-    const file = path.join(this.dir, `f${String(this.frames.length).padStart(6, '0')}.jpg`);
-    fs.writeFileSync(file, Buffer.from(jpegBase64, 'base64'));
+    const file = `f${String(this.frames.length).padStart(6, '0')}.jpg`;
+    fs.writeFileSync(path.join(this.dir, file), Buffer.from(jpegBase64, 'base64'));
     this.frames.push({ at: this.now(), file });
   }
 
   /**
-   * Each frame stays until the next one; the first from 0, the last until `end`. Null without frames
-   * or when ffmpeg is missing or fails: the run's other evidence does not depend on the video.
+   * Each frame stays until the next one; the first from 0, the last until `end`. Why there is none
+   * when it did not work: the run's other evidence does not depend on the video.
    */
   async encode(
-    ffmpeg: string,
+    encode: Encode,
     out: string,
     end: number,
-  ): Promise<{ file: string; sha256: string } | null> {
-    if (!this.frames.length) return null;
+  ): Promise<{ file: string; sha256: string } | NoVideo> {
+    if (!this.frames.length) return 'encode_failed';
     const lines: string[] = [];
     this.frames.forEach((f, i) => {
       const from = i === 0 ? 0 : f.at;
       const to = Math.max(from + 40, this.frames[i + 1]?.at ?? end);
-      lines.push(`file '${path.basename(f.file)}'`, `duration ${((to - from) / 1000).toFixed(3)}`);
+      lines.push(`file '${f.file}'`, `duration ${((to - from) / 1000).toFixed(3)}`);
     });
     // the concat demuxer takes the last duration only when the file is named once more
-    lines.push(`file '${path.basename(this.frames.at(-1)!.file)}'`);
-    const list = path.join(this.dir, 'frames.txt');
-    fs.writeFileSync(list, `${lines.join('\n')}\n`);
+    lines.push(`file '${this.frames.at(-1)!.file}'`);
+    fs.writeFileSync(path.join(this.dir, LIST), `${lines.join('\n')}\n`);
     const args = [
-      '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
-      '-fps_mode', 'vfr', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv', ...ENCODE, out,
+      '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', LIST,
+      '-fps_mode', 'vfr', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv', ...ENCODE, VIDEO,
     ]; // prettier-ignore
-    const ok = await new Promise<boolean>((resolve) => {
-      const p = spawn(ffmpeg, args, { cwd: this.dir, stdio: 'ignore' });
-      p.on('error', () => resolve(false));
-      p.on('exit', (code) => resolve(code === 0));
-    });
-    fs.rmSync(this.dir, { recursive: true, force: true });
-    return ok && fs.existsSync(out) ? { file: out, sha256: sha256Of(out) } : null;
+    const made = path.join(this.dir, VIDEO);
+    try {
+      const why = await encode(this.dir, args);
+      if (why) return why;
+      if (!fs.existsSync(made)) return 'encode_failed';
+      fs.renameSync(made, out);
+      return { file: out, sha256: sha256Of(out) };
+    } finally {
+      fs.rmSync(this.dir, { recursive: true, force: true });
+    }
   }
 }
 
