@@ -256,6 +256,9 @@ try {
       '/dev/null',
       '-w',
       '%{http_code}',
+      // NO_PROXY of this machine often names 127.0.0.1, and curl would pass the outlet by
+      '--noproxy',
+      '',
       '-x',
       `http://127.0.0.1:${outlet}`,
       target,
@@ -292,13 +295,15 @@ try {
   );
   if (evs[0]!.computer_kind !== 'personal' || !evs[0]!.computer_owner)
     fail(`出网记录应记成个人电脑、带主人，看到 ${JSON.stringify(evs[0])}`);
-  await page.getByRole('button', { name: '全局 AI' }).click();
+  const dock = page.locator('.cc-dock');
+  await dock.getByRole('button', { name: '设置' }).click();
+  await page.locator('.set-left').getByRole('button', { name: '全局 AI' }).click();
   await page.getByText('最近出网记录').waitFor({ timeout: 20_000 });
   await page.locator('.aig-all').last().click();
   await page.getByText('登记本机验收').first().waitFor({ timeout: 20_000 });
   await shot(page, '3b-出网记录');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '对话' }).click();
+  await dock.getByRole('button', { name: '全局 AI' }).click();
   await card.waitFor({ timeout: 20_000 });
   ok.push(
     `✓ 隔离工作区出网：经本机出口（${outlet}）连本机服务被拦下，出网记录记成个人电脑、${evs[0]!.computer_owner}；沙箱里直连不通`,
