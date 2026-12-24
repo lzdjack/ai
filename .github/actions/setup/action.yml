@@ -1,0 +1,30 @@
+name: 准备环境
+description: 判断是不是只改了文档，装 Node、pnpm 和依赖。先 checkout 再用
+outputs:
+  code:
+    description: 改到了代码是 true；只改了文档和设计文件是 false
+    value: ${{ steps.scope.outputs.code }}
+runs:
+  using: composite
+  steps:
+    # 范围和 tools/verify.mjs 的 DOCS_ONLY 一致，两边一起改；没有改动（推到 main）按改了代码算
+    - id: scope
+      shell: bash
+      run: |
+        base=$(git merge-base HEAD origin/main)
+        changed=$(git -c core.quotepath=off diff --name-only --no-renames "$base")
+        code=$(grep -vE '^(docs|reference|scripts|\.claude)/|^(index\.html|CLAUDE\.md)$' <<<"$changed" || true)
+        if [ -n "$changed" ] && [ -z "$code" ]; then echo "code=false"; else echo "code=true"; fi | tee -a "$GITHUB_OUTPUT"
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    # 测试会在临时目录里建 git 仓库、提交
+    - shell: bash
+      run: |
+        git config --global user.name ci
+        git config --global user.email ci@localhost
+        git config --global init.defaultBranch main
