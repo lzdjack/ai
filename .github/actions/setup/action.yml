@@ -35,12 +35,22 @@ runs:
     - if: inputs.database == 'true'
       shell: bash
       run: |
-        # 数据库的小，先装：起数据库不用等沙箱镜像。输出要接到别处，不然 GitHub 会多等它 5 秒
-        for f in images sandbox; do
-          [ -f ~/$f.tar.zst ] || continue
-          r=0; zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1 || r=$?
-          echo $r > ~/$f.done
-        done > /dev/null 2>&1 < /dev/null &
+        # 输出要接到别处，不然 GitHub 会多等它 5 秒
+        {
+          set +e # 哪步不成都要走到最后写 done，后面的步骤在等它
+          # Docker 的存储也放内存里：沙箱镜像有 2 GB，往硬盘写会把同时在做的都拖慢
+          sudo systemctl stop docker.socket docker containerd
+          sudo mount -t tmpfs -o size=6g tmpfs /var/lib/docker
+          sudo mount -t tmpfs -o size=6g tmpfs /var/lib/containerd
+          sudo systemctl start containerd docker
+          # 数据库的小，先装：起数据库不用等沙箱镜像
+          for f in images sandbox; do
+            [ -f ~/$f.tar.zst ] || continue
+            r=0; zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1 || r=$?
+            echo $r > ~/$f.done
+          done
+          touch ~/docker.done
+        } > ~/docker.log 2>&1 < /dev/null &
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .nvmrc
@@ -65,6 +75,7 @@ runs:
       if: inputs.database == 'true'
       shell: bash
       run: |
+        [ -f ~/images.tar.zst ] || until [ -f ~/docker.done ]; do sleep 0.2; done
         if [ -f ~/images.tar.zst ]; then
           until [ -f ~/images.done ]; do sleep 0.2; done
           cat ~/images.log

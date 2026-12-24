@@ -58,9 +58,13 @@ jobs:
           echo "tree=$tree" >> ~/scope
           # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上不跑，照跑
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            same=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
-              --jq '[.artifacts[] | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
-            if [ "$same" -gt 0 ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
+              --jq '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id')
+            same=
+            for run in $runs; do
+              [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success ] && same=$run
+            done
+            if [ -n "$same" ]; then
               echo "和 PR 上测过的内容一样（$tree），只补跑 macOS"
               sed -i -E 's/^(code|mobile|design)=.*/\1=false/' ~/scope
             fi
@@ -82,6 +86,16 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm verify --only=static $VERIFY_ALL
+      # 记下这次测的是哪份内容：整次都通过的话，合入后内容一样就不再测（上面「看改了什么」）
+      - if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'true'
+        run: echo "${{ needs.scope.outputs.tree }}" > ~/tree
+      - if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-${{ needs.scope.outputs.tree }}
+          path: ~/tree
+          retention-days: 3
+          overwrite: true
 
   design:
     name: 设计对照表
@@ -201,12 +215,3 @@ jobs:
       - run: |
           echo "看改了什么、类型和代码规范、设计对照表、测试、手机端：$RESULTS"
           [[ "$RESULTS" =~ ^success\ success(\ (success|skipped)){3}$ ]]
-          echo "${{ needs.scope.outputs.tree }}" > tree
-      # 记下这份内容全量测过了，合入后一样就不再测（上面「看改了什么」）
-      - if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'true' && needs.tests.result == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: checked-${{ needs.scope.outputs.tree }}
-          path: tree
-          retention-days: 3
-          overwrite: true
