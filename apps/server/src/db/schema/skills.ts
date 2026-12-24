@@ -8,6 +8,7 @@ import {
   integer,
   jsonb,
   text,
+  timestamp,
   unique,
   uniqueIndex,
   uuid,
@@ -47,6 +48,9 @@ export const skills = workspaceTable(
     /** how it came in: {via: online | file | paste | copy, file_name?, from_skill_id?, from_name?,
      *  from_version_no?} */
     origin: jsonb(),
+    /** when a card, layout or triage Skill was last published: 搭界面 takes the workspace one
+     *  published last (06 §16.19). null: never published, or a kind enabled per project */
+    publishedAt: timestamp({ withTimezone: true }),
     createdBy: uuid().references(() => users.id),
   },
   (t) => [

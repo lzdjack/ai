@@ -37,7 +37,7 @@ import {
   type WorkflowIssue,
   type WorkflowNode,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, max, notInArray, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
 import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
@@ -52,6 +52,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Skill = typeof skills.$inferSelect;
 type Version = typeof skillVersions.$inferSelect;
+
+/** 不按项目启用的几类：发布了就能用，记发布时间，一律用最新版 */
+const STANDALONE = ['card', 'layout', 'triage'];
 
 // ---------- the platform's own Skills ----------
 
@@ -270,7 +273,7 @@ async function skillPool(tx: Tx, ctx: ActorCtx, projectId: string): Promise<Pool
       and(
         isNull(skills.deletedAt),
         // 做卡、搭界面和分诊的 Skill 只给定时、团队同事这类引用它的地方用，不进修单轮次
-        notInArray(skills.kind, ['card', 'layout', 'triage']),
+        notInArray(skills.kind, STANDALONE),
         or(isNull(skills.projectId), eq(skills.projectId, projectId)),
       ),
     )
@@ -795,6 +798,7 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       provenance: imported ? 'imported' : via === 'ai' ? 'ai_draft' : 'manual',
       trustTier: imported ? 'T2' : 'T1',
       status: req.draft ? 'draft' : 'active',
+      publishedAt: !req.draft && STANDALONE.includes(req.kind) ? sql`now()` : null,
       defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
       origin: req.origin ?? null,
       createdBy: userId,
@@ -944,7 +948,11 @@ export function addSkillVersion(
     await mustManage(tx, userId);
     const s = await editable(tx, skillId);
     await newVersion(tx, ctx, s, req);
-    return detail(tx, userId, s);
+    const next =
+      s.status === 'active' && STANDALONE.includes(s.kind)
+        ? await updateRow(tx, ctx, skills, s.id, { publishedAt: sql`now()` })
+        : s;
+    return detail(tx, userId, next);
   });
 }
 
@@ -991,6 +999,7 @@ export function rolloutSkill(
     let s = locked;
     if (s.rev !== req.rev) throw new RevConflictError(s.rev);
     let versionId = req.version_id ?? null;
+    let picked: Version | null = null;
     if (req.publish_draft) {
       await mustManage(tx, userId);
       const d = draftOf(await editable(tx, s.id));
@@ -1009,10 +1018,11 @@ export function rolloutSkill(
       });
     } else if (versionId) {
       const [v] = await tx
-        .select({ id: skillVersions.id })
+        .select()
         .from(skillVersions)
         .where(and(eq(skillVersions.id, versionId), eq(skillVersions.skillId, s.id)));
       if (!v) throw new ApiFailure(404, 'skill.version_not_found');
+      picked = v;
     } else {
       const [v] = await tx
         .select({ id: skillVersions.id })
@@ -1034,13 +1044,26 @@ export function rolloutSkill(
       );
     // 出卡、分诊的 Skill 不按项目启用：建定时或配团队同事时点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」、06 §16.18.5）。
     // 对它 rollout 就是发布：有草稿发成下一版，复制来还没发布的按现有的版本发
-    const standalone = s.kind === 'card' || s.kind === 'layout' || s.kind === 'triage';
+    const standalone = STANDALONE.includes(s.kind);
     if (standalone && req.projects.some((p) => p.enabled))
       throw new ApiFailure(
         409,
         s.kind === 'triage' ? 'skill.triage_no_project' : 'skill.card_no_project',
       );
     if (standalone) await mustManage(tx, userId);
+    // 这几类一律用最新版：重新发布旧版就把旧版正文发成新的一版（和可搭界面「退回」一样）
+    if (standalone && picked) {
+      const [last] = await tx
+        .select({ no: max(skillVersions.versionNo) })
+        .from(skillVersions)
+        .where(eq(skillVersions.skillId, s.id));
+      if (picked.versionNo !== last!.no)
+        await newVersion(tx, ctx, await editable(tx, s.id), {
+          body: picked.body,
+          summary: picked.summary,
+          note: req.note ?? null,
+        });
+    }
     let any = standalone;
     for (const p of req.projects) {
       await project(tx, p.project_id);
@@ -1058,8 +1081,11 @@ export function rolloutSkill(
         });
       any ||= p.enabled;
     }
-    if (any && s.status === 'draft')
-      s = await updateRow(tx, ctx, skills, s.id, { status: 'active' });
+    if (standalone || (any && s.status === 'draft'))
+      s = await updateRow(tx, ctx, skills, s.id, {
+        ...(s.status === 'draft' ? { status: 'active' } : {}),
+        ...(standalone ? { publishedAt: sql`now()` } : {}),
+      });
     return detail(tx, userId, s);
   });
 }
