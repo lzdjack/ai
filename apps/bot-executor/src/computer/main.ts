@@ -1,7 +1,7 @@
 // A member's own computer for the AI colleague (docs/06 §16.2 D4, §16.8 local-host, AC5-1):
 // `pnpm computer`. The first start takes the code from 「连上我的电脑」 (CC_COMPUTER_CODE); afterwards it
 // connects with the key it made then. The AI works in one folder (CC_COMPUTER_ROOT): in a sandbox where
-// the system has one (macOS), or directly on this computer when the member chose that.
+// the system has one (macOS, Windows), or directly on this computer when the member chose that.
 // The same executor runs in every server computer (AC5-2): the environment controller starts it in the
 // container as root with a fresh code each time it makes the container, and every run is CC_COMPUTER_RUN_AS.
 // The desktop client starts it too (登记本机, AC5-4b), and hears from it over IPC whether it is online.
@@ -14,6 +14,7 @@ import { openComputerEgress } from './egress.ts';
 import { loadOrEnroll } from './identity.ts';
 import { connectComputer } from './link.ts';
 import { computerWorkspace } from './workspace.ts';
+import { containerProblem } from '../sandbox/container-check.ts';
 
 const VERSION = '1';
 
@@ -30,7 +31,7 @@ const Env = Type.Object({
   CC_COMPUTER_CODE: Type.Optional(Type.String()),
   /**
    * sandbox: each run in the system's sandbox, the member's keys and logins out of reach, out to the
-   * network only under the AI network rules (macOS only).
+   * network only under the AI network rules (macOS, Windows).
    * host: directly on this computer, with the member's own environment.
    */
   CC_COMPUTER_ISOLATION: Type.Optional(
@@ -55,14 +56,23 @@ const Env = Type.Object({
 });
 
 const env = Value.Parse(Env, { ...process.env });
-const isolation = env.CC_COMPUTER_ISOLATION ?? (process.platform === 'darwin' ? 'sandbox' : 'host');
-if (isolation === 'sandbox' && process.platform !== 'darwin') {
+const sandboxable = process.platform === 'darwin' || process.platform === 'win32';
+const isolation = env.CC_COMPUTER_ISOLATION ?? (sandboxable ? 'sandbox' : 'host');
+if (isolation === 'sandbox' && !sandboxable) {
   console.error('this system has no sandbox the computer can use; set CC_COMPUTER_ISOLATION=host');
   process.exit(1);
 }
 const dir =
   env.CC_COMPUTER_DIR ??
   path.join(env.CC_DATA_DIR ?? path.join(os.homedir(), '.cloudcraft-dev'), 'computer');
+// before the one-time code is used: a computer whose sandbox does not hold is not connected as one
+if (isolation === 'sandbox' && process.platform === 'win32') {
+  const why = await containerProblem(path.join(dir, 'check'));
+  if (why !== null) {
+    console.error(`the sandbox does not work on this computer: ${why}`);
+    process.exit(1);
+  }
+}
 const id = await loadOrEnroll({
   dir,
   server: env.CC_COMPUTER_SERVER ?? 'http://127.0.0.1:4100',

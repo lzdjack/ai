@@ -1,7 +1,8 @@
 // One run on a computer, outliving the executor that started it (docs/06 §16.8: a run survives the
 // executor's restart). The executor starts this detached, with the run's folder as its argument; it
 // starts the command in a process group of its own with its output going straight to out.log, kills
-// the group when the time is up, and writes exit.json last. Node builtins only: it runs without the
+// the group when the time is up (on Windows the command is the sandbox's launcher, whose end is the
+// end of everything below it, sandbox/windows-launch.ts), and writes exit.json last. Node builtins only: it runs without the
 // executor's loader.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ interface Spec {
   gid?: number;
 }
 
+const WINDOWS = process.platform === 'win32';
 const dir = process.argv[2]!;
 const spec = JSON.parse(fs.readFileSync(path.join(dir, 'spec.json'), 'utf8')) as Spec;
 const out = fs.openSync(path.join(dir, 'out.log'), 'a');
@@ -35,7 +37,8 @@ const [command, ...args] = spec.argv as [string, ...string[]];
 const child = spawn(command, args, {
   cwd: spec.cwd,
   env: spec.env,
-  detached: true,
+  detached: !WINDOWS,
+  windowsHide: true,
   stdio: ['ignore', out, out],
   ...(spec.uid === undefined ? {} : { uid: spec.uid, gid: spec.gid }),
 });
@@ -54,13 +57,21 @@ if (child.pid)
 const timer = setTimeout(() => {
   timedOut = true;
   try {
-    process.kill(-child.pid!, 'SIGKILL');
+    process.kill(WINDOWS ? child.pid! : -child.pid!, 'SIGKILL');
   } catch {
     // gone already
   }
 }, spec.timeout_ms);
 child.on('exit', (code, signal) => {
   clearTimeout(timer);
-  put('exit.json', { code, signal, timed_out: timedOut });
+  // ended by the executor, which on Windows shows only as an exit code
+  const sent = path.join(dir, 'signal');
+  const by = timedOut ? 'SIGKILL' : fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8') : null;
+  put(
+    'exit.json',
+    WINDOWS && by
+      ? { code: null, signal: by, timed_out: timedOut }
+      : { code, signal, timed_out: timedOut },
+  );
   process.exit(0);
 });

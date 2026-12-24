@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { REMOVE, type Sandbox } from './sandbox.ts';
+import { remove } from '@cloudcraft/kernel-git/files';
+import type { Sandbox } from './sandbox.ts';
 import { processStarted } from './windows-api.ts';
 
 export const RUNNER_LABEL = 'cloudcraft.runner';
@@ -89,7 +90,7 @@ export function sweepOrphans(
     const file = path.join(dir, OWNER_FILE);
     if (!name.startsWith('runner-') || !fs.existsSync(file)) continue;
     if (!ownerGone(parseOwner(fs.readFileSync(file, 'utf8')))) continue;
-    fs.rmSync(dir, REMOVE);
+    remove(dir);
     dirs += 1;
   }
   return { runs, dirs };

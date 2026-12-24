@@ -3,6 +3,7 @@
 // on the host (sent as a header, never written into .git/config or the sandbox).
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
@@ -88,7 +89,7 @@ export function trialBuild(o: TrialBuildOptions): StepHandler {
         ...(ok ? {} : { error: `build failed: ${builds.find((b) => !b.ok)?.repo}` }),
       };
     } finally {
-      fs.rmSync(roundDir, { recursive: true, force: true });
+      remove(roundDir);
     }
   };
 }

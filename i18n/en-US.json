@@ -6194,7 +6194,7 @@
   "aic.reg.sandbox_p1": "It can only read and write its own folder, not your documents, keys or browser profile",
   "aic.reg.sandbox_p2": "Network access follows the AI network rules, same as a server computer",
   "aic.reg.sandbox_p3": "The browser is your installed Chrome with a separate profile; you can watch and take over",
-  "aic.reg.sandbox_none": "This system can't isolate yet; only Mac can for now",
+  "aic.reg.sandbox_none": "This system can't isolate yet; only Mac and Windows can for now",
   "aic.reg.recommended": "Recommended",
   "aic.reg.host": "Use this computer directly",
   "aic.reg.host_sub": "AI can reach your own files and sign-ins",

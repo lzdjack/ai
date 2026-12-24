@@ -20,11 +20,14 @@
 // - Under macOS sandbox-exec where the executor's steps do (process_sandboxed): the user's keys, the
 //   executor's identity and the other services' homes unreadable, writes only in its own home, and
 //   network out to its egress's port only.
-// - An executor that isolates nothing (process without sandbox-exec) starts no npm package or
+// - On Windows in an AppContainer, where the steps run in one: only its own home and the tools, no
+//   network at all; its proxy and its port are brought to it over pipes (sandbox/windows-channel.ts).
+// - An executor that isolates nothing (process without the system's sandbox) starts no npm package or
 //   executable: it fails, saying so.
 // Its environment is clean: the variables of its notes, PORT among them, and the proxy variables. A
 // service that exits or never answers on its port is failed, and started again later.
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -49,7 +52,11 @@ import {
   nativeLinuxDocker,
 } from '@cloudcraft/docker-sandbox';
 import { hostSockets, type HostSockets } from '@cloudcraft/egress-net';
-import { HOME_SECRETS, seatbeltProfile } from '../sandbox/process.ts';
+import { HOME_SECRETS, seatbeltProfile, windowsRun } from '../sandbox/process.ts';
+import { sh } from '../sandbox/sandbox.ts';
+import { deleteContainer } from '../sandbox/windows-api.ts';
+import { wayIn, wayOut, type Channel } from '../sandbox/windows-channel.ts';
+import { RELAY_PORT } from '../sandbox/windows.ts';
 import { pluginEgress, type PluginEgress } from './plugin-egress.ts';
 import type { SealedOpener } from './sealed.ts';
 import type { PluginCall, PluginReply } from './tunnel.ts';
@@ -75,6 +82,8 @@ const SERVICE = 'cc-plugin';
 /** npm's own registry, which npx downloads from unless the executor names another */
 const NPM_REGISTRY = 'https://registry.npmjs.org/';
 
+const WINDOWS = process.platform === 'win32';
+
 type Deploy = NonNullable<RunnerPluginSpec['deploy']>;
 
 interface Running {
@@ -94,6 +103,10 @@ interface Running {
     socket?: HostSockets;
   } | null;
   egress: PluginEgress | null;
+  /** in an AppContainer: its name, and the pipes to it */
+  container: { name: string; channels: Channel[] } | null;
+  /** the loopback port it answers on here: its own, or the one that leads into its AppContainer */
+  port: number;
   /** set once it is to stop: an exit after that is not a failure */
   stopping: boolean;
   retryAt: number;
@@ -165,6 +178,12 @@ export function pluginHost(o: PluginHostOptions) {
         await exited;
         clearTimeout(t);
       }
+      const c = r.container;
+      r.container = null;
+      if (c) {
+        for (const x of c.channels) x.close();
+        deleteContainer(c.name);
+      }
     })();
     halting.add(p);
     return p.finally(() => halting.delete(p));
@@ -175,10 +194,9 @@ export function pluginHost(o: PluginHostOptions) {
     fs.mkdirSync(path.join(home, 'home'), { recursive: true });
     const kind = deployRunOf(r.deploy.run);
     const contained = kind === 'image' || o.isolation === 'container';
-    // a service lives on, on a port of its own: only sandbox-exec is made for that so far
-    if (!contained && !(o.isolation === 'process_sandboxed' && process.platform === 'darwin'))
+    if (!contained && o.isolation !== 'process_sandboxed')
       throw new Error(
-        'this executor isolates nothing (no containers, no sandbox-exec): it starts no plugin service but an image',
+        "this executor isolates nothing (no containers, no sandbox of the system's): it starts no plugin service but an image",
       );
     if (!(await portFree(r.deploy.port))) throw new Error(`port ${r.deploy.port} is in use`);
     const registry = o.registry ?? NPM_REGISTRY;
@@ -188,11 +206,14 @@ export function pluginHost(o: PluginHostOptions) {
       whileStarting: kind === 'npm' ? [hostOf(registry)] : [],
       log: o.log,
     });
-    const file = path.join(home, `service-${r.revision}`);
+    // Windows starts a program by its name's ending; a script goes through sh, which reads its first line
+    const file = path.join(home, `service-${r.revision}${WINDOWS ? '.exe' : ''}`);
     if (kind === 'file' && !fs.existsSync(file)) await download(r.deploy.run, file);
     const child = contained
       ? await inContainer(r, kind, file, registry, r.egress.port)
-      : sandboxed(r, kind, home, file, registry, r.egress.port);
+      : WINDOWS
+        ? await inAppContainer(r, kind, home, file, registry, r.egress.port)
+        : sandboxed(r, kind, home, file, registry, r.egress.port);
     r.child = child;
     const keep = (b: Buffer) => (r.tail = (r.tail + b.toString()).slice(-2000));
     child.stdout?.on('data', keep);
@@ -201,12 +222,12 @@ export function pluginHost(o: PluginHostOptions) {
     child.once('exit', (code, signal) => fail(r, `exited (${code ?? signal})`));
     const end = Date.now() + READY_MS;
     while (r.child === child && !r.stopping) {
-      if (await answers(r.deploy.port)) {
+      if (await answers(r.port)) {
         r.state = 'running';
         r.egress?.started();
         r.failures = 0;
         delete r.error;
-        o.log(`plugin ${r.moduleId}: running on 127.0.0.1:${r.deploy.port}`);
+        o.log(`plugin ${r.moduleId}: running on 127.0.0.1:${r.port}`);
         return;
       }
       if (Date.now() > end) return fail(r, 'never answered on its port');
@@ -362,6 +383,62 @@ export function pluginHost(o: PluginHostOptions) {
     return spawn('sandbox-exec', ['-p', profile, ...argv], { cwd: home, env });
   }
 
+  /** In an AppContainer of its own (Windows): its home on a drive of its own, joined to it by pipes only. */
+  async function inAppContainer(
+    r: Running,
+    kind: 'npm' | 'file' | 'image',
+    home: string,
+    file: string,
+    registry: string,
+    egressPort: number,
+  ): Promise<ChildProcess> {
+    const name = tagOf(r.moduleId);
+    // one an executor that was killed left
+    deleteContainer(name);
+    r.container = { name, channels: [] };
+    const tag = `${name}-${crypto.randomBytes(6).toString('hex')}`;
+    const out = await wayOut(`${tag}-out`, egressPort);
+    r.container.channels.push(out);
+    const serve = await wayIn(`${tag}-in`);
+    r.container.channels.push(serve);
+    r.port = serve.port;
+    // told to stop meanwhile: its stop did not see these yet
+    if (r.stopping) {
+      await halt(r);
+      throw new Error('stopped while starting');
+    }
+    const launchFile = path.join(o.dir, `${name}.launch`);
+    const { argv, env } = windowsRun({
+      name,
+      runDir: home,
+      launchFile,
+      mounts: [],
+      contained: true,
+      script:
+        kind === 'npm'
+          ? `exec npx --yes ${sh(r.deploy.run.replace(/^npm:/, ''))}`
+          : `exec ./${path.basename(file)}`,
+      cwd: home,
+      env: () => ({
+        PORT: String(r.deploy.port),
+        ...r.values,
+        ...proxied(`http://127.0.0.1:${RELAY_PORT}`),
+        ...(kind === 'npm' ? { npm_config_registry: registry } : {}),
+      }),
+      limits: null,
+      channel: { out: out.end, serve: { ...serve.end, port: r.deploy.port } },
+    });
+    const child = spawn(argv[0]!, argv.slice(1), {
+      cwd: o.dir,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // the service's values are in it
+    child.once('exit', () => fs.rmSync(launchFile, { force: true }));
+    return child;
+  }
+
   /** Starts it in place of `before`, which lets go of its port first; listed as starting at once. */
   function launch(
     moduleId: string,
@@ -379,6 +456,8 @@ export function pluginHost(o: PluginHostOptions) {
       child: null,
       docker: null,
       egress: null,
+      container: null,
+      port: deploy.port,
       stopping: false,
       retryAt: 0,
       failures: running.get(moduleId)?.failures ?? 0,
@@ -470,7 +549,7 @@ export function pluginHost(o: PluginHostOptions) {
         (PLUGIN_HEADERS as readonly string[]).includes(k.toLowerCase()),
       ),
     );
-    const res = await fetch(`http://127.0.0.1:${r.deploy.port}${c.path}`, {
+    const res = await fetch(`http://127.0.0.1:${r.port}${c.path}`, {
       method: c.method,
       headers,
       ...(c.method === 'POST' ? { body: new Uint8Array(c.body) } : {}),

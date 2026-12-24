@@ -2,7 +2,7 @@
 // 要先 pnpm dev:up 和 pnpm dev（cc-app、页面、模拟服务都在跑）。不跑 AI 回合，不调模型。
 //   1. 新注册一个账号，起客户端（独立的用户目录）登录，选「使用这台电脑」进工作台
 //   2. AI 同事右栏「我的电脑」：还没有电脑，底部一行「也可以让 AI 用这台电脑 · 登记本机」
-//   3. 点「登记本机」：弹窗两种用法，默认隔离的工作区（macOS），出网照「AI 同事出网」的规则走；
+//   3. 点「登记本机」：弹窗两种用法，默认隔离的工作区（macOS、Windows），出网照「AI 同事出网」的规则走；
 //      「直接用这台电脑」空间没打开，不能选
 //   4. 点「登记本机」：一步连上（不用终端、不复制码），服务端多一台 local-host 电脑，隔离程度对得上
 //   4b. 隔离工作区出网（AC5-4c）：经执行器的本机出口连本机的服务被出口代理拦下（个人电脑连本机要写规则），
@@ -25,7 +25,7 @@ const appBase = `http://127.0.0.1:${c.CC_APP_PORT}`;
 const mailpit = `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}`;
 const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const PASSWORD = 'demo-password-123';
-const SANDBOX = process.platform === 'darwin';
+const SANDBOX = process.platform === 'darwin' || process.platform === 'win32';
 const fail = (m: string): never => {
   throw new Error(m);
 };
@@ -213,9 +213,9 @@ try {
   await sandboxOpt.getByText('出网照「AI 同事出网」的规则走').waitFor({ timeout: 5_000 });
   await shot(page, '2-登记弹窗');
   ok.push(
-    `✓ 弹窗：默认${SANDBOX ? '隔离的工作区' : '（这台不是 Mac，不能隔离）'}；「直接用这台电脑」空间没打开，不能选`,
+    `✓ 弹窗：默认${SANDBOX ? '隔离的工作区' : '（这台电脑不能隔离）'}；「直接用这台电脑」空间没打开，不能选`,
   );
-  if (!SANDBOX) fail('这台不是 Mac：隔离的工作区不能选，下面的步骤要先打开「直接用这台电脑」');
+  if (!SANDBOX) fail('这台电脑不能隔离：隔离的工作区不能选，下面的步骤要先打开「直接用这台电脑」');
 
   // ---------- 4. register: one step, no terminal ----------
   const t0 = Date.now();

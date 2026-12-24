@@ -15,6 +15,8 @@ import {
   type ComputerWelcome,
   egressRunEnv,
 } from '@cloudcraft/core-protocol/computer';
+import { wayOut } from '../sandbox/windows-channel.ts';
+import type { PipeEnd } from '../sandbox/windows.ts';
 import type { ComputerIdentity } from './identity.ts';
 
 /** this many bytes waiting for the gateway and the run is read no more until they are sent */
@@ -23,8 +25,15 @@ const HIGH_WATER = 1 << 20;
 export interface ComputerEgress {
   /** the loopback port the sandbox may connect to */
   port: number;
-  /** what every sandboxed run gets on top: the proxy, its CA, the secret placeholders */
-  runEnv(): Record<string, string>;
+  /** the egress proxy's CA */
+  caFile: string;
+  /** Windows: a run in an AppContainer reaches no port here, it goes out over this pipe */
+  channel?: PipeEnd;
+  /**
+   * what every sandboxed run gets on top: the proxy, its CA, the secret placeholders; `proxy` and `ca`
+   * where the run finds them
+   */
+  runEnv(proxy: string, ca: string): Record<string, string>;
   /** the gateway's word on egress, from each welcome */
   welcome(e: ComputerWelcome['egress']): void;
   close(): void;
@@ -87,12 +96,17 @@ export async function openComputerEgress(o: { id: ComputerIdentity }): Promise<C
     server.listen(0, '127.0.0.1', () => resolve());
   });
   const port = (server.address() as net.AddressInfo).port;
+  // always the same name: a run that outlives this executor has its way out back with the next one
+  const channel =
+    process.platform === 'win32' ? await wayOut(`cc-computer-${o.id.envId}`, port) : null;
 
   return {
     port,
-    runEnv: () => ({
+    caFile,
+    ...(channel ? { channel: channel.end } : {}),
+    runEnv: (proxy, ca) => ({
       ...placeholders,
-      ...egressRunEnv(`http://127.0.0.1:${port}`, caFile),
+      ...egressRunEnv(proxy, ca),
       // Node's own fetch goes by the proxy variables only when asked
       NODE_USE_ENV_PROXY: '1',
     }),
@@ -101,6 +115,9 @@ export async function openComputerEgress(o: { id: ComputerIdentity }): Promise<C
       if (e) fs.writeFileSync(caFile, e.ca_pem, { mode: 0o644 });
       else fs.rmSync(caFile, { force: true });
     },
-    close: () => server.close(),
+    close: () => {
+      channel?.close();
+      server.close();
+    },
   };
 }

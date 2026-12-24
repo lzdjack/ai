@@ -136,6 +136,12 @@ function load() {
     CreateProcessWithLogon: advapi32.func(
       'bool __stdcall CreateProcessWithLogonW(const char16_t *user, const char16_t *domain, const char16_t *password, uint32_t logon, void *app, void *command, uint32_t flags, void *env, const char16_t *cwd, void *startup, _Out_ CC_PROCESS *out)',
     ),
+    CreateFile: kernel32.func(
+      'void * __stdcall CreateFileW(const char16_t *name, uint32_t access, uint32_t share, void *sa, uint32_t how, uint32_t flags, void *template)',
+    ),
+    SetKernelObjectSecurity: advapi32.func(
+      'bool __stdcall SetKernelObjectSecurity(void *h, uint32_t info, void *sd)',
+    ),
     GetCurrentProcess: kernel32.func('void * __stdcall GetCurrentProcess()'),
     OpenProcessToken: advapi32.func(
       'bool __stdcall OpenProcessToken(void *process, uint32_t access, _Out_ void **token)',
@@ -336,6 +342,24 @@ export function openPipes(): void {
   if (status) throw new Error(`cannot open pipes to the run: ${(status >>> 0).toString(16)}`);
 }
 
+/** Lets the runs that carry this capability, and no other AppContainer, open a pipe of this process. */
+export function openPipeTo(pipe: string, sid: string): void {
+  const a = api();
+  const h = a.CreateFile(pipe, 0x60000, 3, null, 3, 0, null) as Ptr; // READ_CONTROL | WRITE_DAC
+  check(h && BigInt.asIntN(64, h) !== -1n, `cannot open ${pipe}`); // INVALID_HANDLE_VALUE
+  const sd: Ptr[] = [null];
+  try {
+    check(
+      a.StringToDescriptor(`D:P(A;;GA;;;SY)(A;;GA;;;${userSid()})(A;;GRGW;;;${sid})`, 1, sd, null),
+      'pipe access',
+    );
+    check(a.SetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, sd[0]), 'pipe access');
+  } finally {
+    if (sd[0]) a.LocalFree(sd[0]);
+    a.CloseHandle(h);
+  }
+}
+
 /**
  * Lets the user's other logon sessions and apps use the window station and desktop this process has.
  * The signed-in user's own (WinSta0) already lets them in and is left alone; a service's, a scheduled
@@ -366,8 +390,14 @@ export function openDesktop(): void {
   }
 }
 
-/** A job whose processes all end when its last handle closes, that is with the process holding it. */
-export function createJob(limits?: { memoryBytes: number; processes: number }): Ptr {
+/**
+ * A job whose processes all end when its last handle closes, that is with the process holding it.
+ * `apart`: they are a run's, which the user's clipboard, display and session settings are not.
+ */
+export function createJob(
+  limits: { memoryBytes: number; processes: number } | null = null,
+  apart = false,
+): Ptr {
   const a = api();
   const job = a.CreateJobObject(null, null) as Ptr;
   check(job, 'job');
@@ -391,8 +421,7 @@ export function createJob(limits?: { memoryBytes: number; processes: number }): 
     peakJob: 0,
   });
   check(a.SetInformationJobObject(job, 9, info, size), 'job limits');
-  if (limits) {
-    // the user's clipboard, display and session settings are not a run's
+  if (apart) {
     const ui = Buffer.alloc(4);
     ui.writeUInt32LE(0xde);
     check(a.SetInformationJobObject(job, 4, ui, ui.length), 'job limits');

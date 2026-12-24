@@ -51,7 +51,9 @@ function fresh(): Fresh {
 function put(file: string, data: string, mode: number) {
   const tmp = `${file}.tmp`;
   fs.rmSync(tmp, { force: true });
-  fs.writeFileSync(tmp, data, { mode });
+  // on Windows a mode without write is the read-only attribute, and such a file cannot be replaced: the
+  // next change of keys would fail. Who may read it is up to the folder there
+  fs.writeFileSync(tmp, data, { mode: process.platform === 'win32' ? 0o600 : mode });
   fs.renameSync(tmp, file);
 }
 

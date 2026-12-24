@@ -4,7 +4,7 @@
 // it running: started again when it stops, its identity deleted when the server no longer accepts it.
 //
 // Two ways to use it, picked in the 登记本机 window and changed later without registering again:
-// - sandbox (隔离的工作区, macOS only): runs in sandbox-exec, in a folder of its own, unable to read the
+// - sandbox (隔离的工作区; macOS, Windows): runs in the system's sandbox, in a folder of its own, unable to read the
 //   member's keys, the app's profile (the page's session is in it) or any identity of this client;
 // - host (直接用这台电脑): runs as the member, in their home folder. The server asks the member before
 //   every command and file change (computer-tools.ts), and only where the space allows it at all.
@@ -15,6 +15,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type {
   LocalComputerCheck,
   LocalComputerMode,
@@ -115,7 +116,7 @@ export function localComputers(o: LocalComputerOptions) {
     s.child = null;
   }
 
-  const sandboxable = process.platform === 'darwin';
+  const sandboxable = process.platform === 'darwin' || process.platform === 'win32';
   function checkMode(mode: LocalComputerMode) {
     if (mode !== 'sandbox' && mode !== 'host') throw new Error('bad mode');
     if (mode === 'sandbox' && !sandboxable) throw new Error('no sandbox on this system');
@@ -244,7 +245,7 @@ export function localComputers(o: LocalComputerOptions) {
   function forgetHere(ws: string) {
     const s = space(ws);
     stop(s);
-    fs.rmSync(dirOf(ws), { recursive: true, force: true });
+    remove(dirOf(ws));
     s.status = none();
     o.changed(ws, s.status);
   }

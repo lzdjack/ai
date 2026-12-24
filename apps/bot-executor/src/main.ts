@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeOrSay } from '@cloudcraft/kernel-git/files';
 import {
   EVIDENCE_TYPES,
   KERNEL_GIT,
@@ -289,10 +290,10 @@ if (leftoverComputers)
 const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
 shutdown = (code) => {
   sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
-  fs.rmSync(workRoot, { recursive: true, force: true });
+  removeOrSay(workRoot, log);
   void Promise.all([pluginsAt.stop(), computersAt.stop()]).finally(() => process.exit(code));
 };
-fs.rmSync(workRoot, { recursive: true, force: true });
+removeOrSay(workRoot, log);
 if (leftovers) log(`ended ${leftovers} run(s) left from a previous life of this executor`);
 // so may others on this machine, that never came back as themselves
 const orphans = sweepOrphans(sandboxesDir, sandbox);
@@ -456,7 +457,14 @@ const loop = startRunnerLoop({
   onPlugins: (specs) => pluginsAt.apply(specs),
   // memory above the line: no new round until it is back under (systems that do not tell: never)
   paused: () => (memoryUsed() ?? 0) > env.CC_RUNNER_MEMORY_PAUSE,
-  onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
+  onSegmentEnd: (step) => {
+    // the step is done and said so: files that will not go are no reason to end this executor
+    try {
+      workspaces.release(step.flow_instance_id);
+    } catch (e) {
+      log(`could not remove the workspace of ${step.flow_instance_id}: ${(e as Error).message}`);
+    }
+  },
   rotateKeys: () => rotateIdentity({ dir, transport, creds, carry: opener.carry }),
   log,
 });

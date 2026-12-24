@@ -3,6 +3,7 @@
 // the repo's. The core handed the command out once and never hands it out again by itself.
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
@@ -44,7 +45,7 @@ export function pluginCommand(o: PluginCommandOptions): StepHandler {
         ...(r.ok ? {} : { error: r.timedOut ? 'timed out' : text.trim().slice(-500) || 'failed' }),
       };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }

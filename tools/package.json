@@ -10,6 +10,7 @@
     "@cloudcraft/config": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/desktop": "workspace:*",
+    "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/llm-gateway": "workspace:*",
     "@cloudcraft/llm-proxy": "workspace:*",
     "@cloudcraft/server": "workspace:*",

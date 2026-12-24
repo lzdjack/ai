@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import {
   fingerprintGroups,
   type LocalRunnerRole,
@@ -65,12 +66,21 @@ export const KEEP_ENV = [
   'TEMP',
   'TMP',
   'SystemRoot',
+  'SystemDrive',
+  'windir',
   'COMSPEC',
   'PATHEXT',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',
+  'ProgramData',
   'PROGRAMFILES',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'CommonProgramFiles',
+  'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE',
+  'OS',
   'PLAYWRIGHT_BROWSERS_PATH',
 ];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -326,10 +336,10 @@ export function localRunners(o: LocalRunnerOptions) {
    */
   function refused(ws: string, role: LocalRunnerRole, run: number) {
     const s = space(ws);
-    fs.rmSync(dirOf(ws, role), { recursive: true, force: true });
+    remove(dirOf(ws, role));
     if (s.run !== run) return;
     stopChildren(s);
-    for (const r of ROLES) fs.rmSync(dirOf(ws, r), { recursive: true, force: true });
+    for (const r of ROLES) remove(dirOf(ws, r));
     s.status = idle();
     o.changed(ws, s.status);
   }

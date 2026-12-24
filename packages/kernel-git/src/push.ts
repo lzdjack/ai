@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { GitPushPolicy } from '@cloudcraft/core-protocol';
+import { remove } from './files.ts';
 
 const exec = promisify(execFile);
 export const ZERO_SHA = /^0+$/;
@@ -176,7 +177,7 @@ export async function withPushedObjects<T>(
     if (pack.length) await indexPack(mirrorDir, pack, env);
     return await fn(env);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    remove(tmp);
   }
 }
 

@@ -29,6 +29,7 @@ import {
   type VerifyResult,
 } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
+import { remove } from './files.ts';
 
 const exec = promisify(execFile);
 const MERGER = ['-c', 'user.name=CloudCraft', '-c', 'user.email=merge@cloudcraft.local'];
@@ -476,7 +477,7 @@ export async function mergeBranches(
         throw new MergeRefused('other', t);
       }
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   }
 }
@@ -491,7 +492,7 @@ export async function deleteRemoteBranch(r: GitReach, branch: string, workRoot =
   } catch (e) {
     if (!/remote ref does not exist|unable to delete .*: remote ref/i.test(errText(e))) throw e;
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    remove(dir);
   }
 }
 

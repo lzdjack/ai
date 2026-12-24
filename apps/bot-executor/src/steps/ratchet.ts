@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { RatchetTest, RepoSpec, StepLogSection } from '@cloudcraft/core-protocol';
 import { OUT, WORK, sh, type Mount, type Sandbox } from '../sandbox/sandbox.ts';
 import { git, type GitOptions } from './git.ts';
@@ -34,7 +35,7 @@ export async function runRatchet(o: {
   const spec = new Map(ws.repos.map((r) => [r.name, r]));
   // outside what the runs can write to
   const home = path.join(ws.dir, 'ratchet');
-  fs.rmSync(home, { recursive: true, force: true });
+  remove(home);
   const log: StepLogSection[] = [];
   const notRun: string[] = [];
   const failed = new Set<string>();

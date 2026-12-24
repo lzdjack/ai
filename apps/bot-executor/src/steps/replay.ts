@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import {
   runBrowserRepro,
   type BrowserRunResult,
@@ -404,7 +405,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       `git checkout -q ${acceptance!.heads[repo]} -- ${accept.get(repo)!.map(sh).join(' ')}`;
     // a browser repro needs the repo's build output at base and at the fix, copied out
     const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
-    fs.rmSync(outDir, { recursive: true, force: true });
+    remove(outDir);
     fs.mkdirSync(path.join(outDir, 'logs'), { recursive: true });
     const build = (when: string) =>
       browser
@@ -860,7 +861,7 @@ async function replayDiagnosis(
   if (missing.length)
     return { outcome: 'failed', output: {}, error: `no test command for ${missing.join(', ')}` };
   const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
-  fs.rmSync(outDir, { recursive: true, force: true });
+  remove(outDir);
   fs.mkdirSync(outDir, { recursive: true });
   const repos = [...byRepo];
   const r = await o.sandbox.run({

@@ -3,15 +3,16 @@
 // call id did is kept on disk: the same call again, after a lost connection or a restart of this
 // executor, gets the first answer back and starts nothing a second time.
 //
-// Isolation (§16.2 D4): `sandbox` wraps each run in macOS sandbox-exec, with a HOME of its own, a clean
-// environment, the user's keys and this computer's identity unreadable and writes only in the root and
-// the run's own folder; `host` runs with the member's own environment, as they asked for. File calls
+// Isolation (§16.2 D4): `sandbox` wraps each run in the system's sandbox (macOS sandbox-exec, an
+// AppContainer on Windows), with a HOME of its own, a clean environment, the user's keys and this
+// computer's identity unreadable and writes only in the root and the run's own folder; `host` runs with the member's own environment, as they asked for. File calls
 // stay inside the root either way, links included.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type {
   BrowserActParams,
   BrowserOpenParams,
@@ -35,7 +36,16 @@ import type {
 import { COMPUTER_TASK_SCOPE, type ComputerScope } from '@cloudcraft/core-protocol/computer';
 import { PUSH_BRANCH, pushBack } from './push-back.ts';
 import { computerBrowser, type BrowserLimits } from './browser.ts';
-import { BASE_ENV, HOME_SECRETS, KEEP_ENV, seatbeltProfile } from '../sandbox/process.ts';
+import {
+  BASE_ENV,
+  HOME_SECRETS,
+  KEEP_ENV,
+  seatbeltProfile,
+  windowsRun,
+} from '../sandbox/process.ts';
+import { deleteContainer, processStarted } from '../sandbox/windows-api.ts';
+import { RELAY_PORT, forScript } from '../sandbox/windows.ts';
+import type { ComputerEgress } from './egress.ts';
 
 // no parameter properties here: in a server computer this runs from source with Node's type stripping
 export class ComputerError extends Error {
@@ -72,6 +82,7 @@ export const COMPUTER_LIMITS: ComputerLimits = {
 
 /** folders searching and listing never go into */
 const SKIP = new Set(['.git', 'node_modules']);
+const WINDOWS = process.platform === 'win32';
 const WRAPPER = path.join(import.meta.dirname, 'wrapper.ts');
 
 const sha256 = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex');
@@ -125,10 +136,10 @@ export function computerWorkspace(o: {
   /** more paths a sandboxed run never reads (the desktop client: its profile, its other identities) */
   denyRead?: string[];
   /**
-   * a member's computer in a sandbox: the one port its runs may connect to, and what they get on top to go
+   * a member's computer in a sandbox: the one way out of its runs, and what they get on top to go
    * through it (AC5-4c); without it a sandboxed run reaches nothing
    */
-  egress?: { port: number; runEnv(): Record<string, string> };
+  egress?: Pick<ComputerEgress, 'port' | 'caFile' | 'channel' | 'runEnv'>;
   limits?: ComputerLimits;
   browserLimits?: BrowserLimits;
 }): Workspace {
@@ -144,6 +155,9 @@ export function computerWorkspace(o: {
   const root = fs.realpathSync(o.root);
   const runs = path.join(o.dir, 'runs');
   const calls = path.join(o.dir, 'calls');
+  /** Windows: what a run has of its own (HOME, temp files), apart from its record, which it never reaches */
+  const boxes = path.join(o.dir, 'boxes');
+  const contained = WINDOWS && o.isolation === 'sandbox';
   fs.mkdirSync(runs, { recursive: true, mode: 0o700 });
   fs.mkdirSync(calls, { recursive: true, mode: 0o700 });
   const denyRead = [
@@ -188,7 +202,9 @@ export function computerWorkspace(o: {
   /** `rel` inside the base, by where it really is (links followed as far as they exist) */
   function resolve(rel: string | undefined, b: Base): string {
     const base = b.dir;
-    const abs = path.resolve(base, rel ?? '.');
+    // a run in an AppContainer has the base as its drive W:, and says so in its output
+    const inBase = contained ? rel?.replace(/^w:[\\/]*/i, './') : rel;
+    const abs = path.resolve(base, inBase ?? '.');
     let probe = abs;
     while (!fs.existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
     const real = path.join(fs.realpathSync(probe), path.relative(probe, abs));
@@ -196,7 +212,7 @@ export function computerWorkspace(o: {
       throw new ComputerError('outside_workspace', `${rel} is outside the working folder`);
     return real;
   }
-  const relOf = (abs: string, b: Base) => path.relative(b.dir, abs) || '.';
+  const relOf = (abs: string, b: Base) => forScript(path.relative(b.dir, abs)) || '.';
 
   /** the run's environment, its HOME and temp dir in `runDir`, made in `making` (moved there after) */
   function envOf(runDir: string, making: string): Record<string, string> {
@@ -226,21 +242,96 @@ export function computerWorkspace(o: {
       XDG_CACHE_HOME: path.join(home, '.cache'),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_TERMINAL_PROMPT: '0',
-      ...o.egress?.runEnv(),
+      ...o.egress?.runEnv(`http://127.0.0.1:${o.egress.port}`, o.egress.caFile),
     };
   }
 
+  /** AppContainers are known to the whole computer by name, call ids only to this one of its workspaces */
+  const mine = sha256(path.resolve(o.dir)).slice(0, 8);
+  const boxOf = (key: string) => ({
+    container: `cc-comp-${mine}-${key}`,
+    dir: path.join(boxes, key),
+    launch: path.join(boxes, `${key}.launch`),
+  });
+
+  /** what starts a run on Windows: in an AppContainer, or for `host` only in a job, as the member */
+  function windowsArgv(key: string, command: string, cwd: string, b: Base) {
+    const box = boxOf(key);
+    if (contained) {
+      // there is no refusing a part of what a run is given
+      const secret = denyRead.find((d) => [b.dir, ...b.sources].some((x) => under(d, x)));
+      if (secret)
+        throw new ComputerError(
+          'bad_request',
+          `the working folder holds ${secret}, which no run may read; use another folder`,
+        );
+    }
+    fs.mkdirSync(box.dir, { recursive: true, mode: 0o700 });
+    const { egress } = o;
+    const ca = path.join(box.dir, 'egress-ca.pem');
+    if (contained && egress && fs.existsSync(egress.caFile)) fs.copyFileSync(egress.caFile, ca);
+    return windowsRun({
+      name: box.container,
+      runDir: box.dir,
+      launchFile: box.launch,
+      mounts: contained
+        ? [
+            { host: b.dir, container: '/work' },
+            ...b.sources.map((host, i) => ({
+              host,
+              container: i ? `/src/${i}` : '/src',
+              readonly: true,
+            })),
+          ]
+        : [],
+      contained,
+      script: command,
+      cwd,
+      env: ({ inScript }) => ({
+        ...(contained && egress?.channel
+          ? egress.runEnv(`http://127.0.0.1:${RELAY_PORT}`, inScript(ca))
+          : {}),
+        // git finds a code folder by the path the member knows it under
+        ...(contained && b.sources.length
+          ? {
+              GIT_CONFIG_COUNT: String(b.sources.length),
+              ...Object.fromEntries(
+                b.sources.flatMap((x, i) => [
+                  [`GIT_CONFIG_KEY_${i}`, `url.file://${inScript(x)}.insteadOf`],
+                  [`GIT_CONFIG_VALUE_${i}`, `file://${x}`],
+                ]),
+              ),
+            }
+          : {}),
+      }),
+      inherit: !contained,
+      limits: null,
+      ...(contained && egress?.channel ? { channel: { out: egress.channel } } : {}),
+    });
+  }
+
+  /** what a finished run had of its own on Windows */
+  function dropBox(key: string) {
+    const box = boxOf(key);
+    if (!fs.existsSync(box.launch)) return;
+    if (contained) deleteContainer(box.container);
+    remove(box.dir);
+    remove(box.launch);
+  }
+
   function start(p: ProcessStartParams, b: Base): ProcessStartResult {
-    const runDir = path.join(runs, keyOf(p.call_id));
+    const key = keyOf(p.call_id);
+    const runDir = path.join(runs, key);
     if (fs.existsSync(runDir)) return { started: false };
     const cwd = resolve(p.cwd, b);
     // made aside and moved into place in one step: the folder is the record, so the same call id never
     // starts a second run, and a folder that is there always has its spec
     const tmp = fs.mkdtempSync(path.join(runs, '.new-'));
     let argv = ['sh', '-c', p.command];
-    if (o.isolation === 'sandbox') {
+    if (o.isolation === 'sandbox' && !WINDOWS) {
       const profile = seatbeltProfile({
         denyRead,
+        within: runDir,
         // a task's own folder: the rest of the working folder unread, the code folders read only
         shared: b.scoped ? [root] : [],
         own: b.scoped ? [b.dir, ...b.sources] : [],
@@ -252,21 +343,25 @@ export function computerWorkspace(o: {
       argv = ['sandbox-exec', '-p', profile, ...argv];
     }
     put(path.join(tmp, 'spec.json'), {
-      argv,
-      cwd,
-      env: envOf(runDir, tmp),
+      ...(WINDOWS
+        ? { ...windowsArgv(key, p.command, cwd, b), cwd: o.dir }
+        : { argv, cwd, env: envOf(runDir, tmp) }),
       timeout_ms: p.timeout_ms,
       ...(o.runAs ? { uid: o.runAs.uid, gid: o.runAs.gid } : {}),
     });
     try {
       fs.renameSync(tmp, runDir);
     } catch (e) {
-      fs.rmSync(tmp, { recursive: true, force: true });
-      if (['EEXIST', 'ENOTEMPTY'].includes((e as NodeJS.ErrnoException).code ?? ''))
-        return { started: false };
+      remove(tmp);
+      // Windows says EPERM for a folder that is there
+      if (fs.existsSync(runDir)) return { started: false };
       throw e;
     }
-    const wrapper = spawn(process.execPath, [WRAPPER, runDir], { detached: true, stdio: 'ignore' });
+    const wrapper = spawn(process.execPath, [WRAPPER, runDir], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
     wrapper.unref();
     return { started: true };
   }
@@ -286,13 +381,21 @@ export function computerWorkspace(o: {
       return age > 30_000 ? lost : undefined;
     }
     // the watcher writes exit.json before it ends: the run itself may be gone a moment earlier
+    if (alive(pid, path.join(runDir, 'pid.json'))) return undefined;
+    // the watcher is gone; one last look, it may have written it just now
+    return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
+  }
+
+  /** whether the process that wrote `record` is; Windows soon gives a pid to another one */
+  function alive(pid: number, record: string): boolean {
     try {
       process.kill(pid, 0);
-      return undefined;
     } catch {
-      // the watcher is gone; one last look, it may have written it just now
-      return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
+      return false;
     }
+    if (!WINDOWS) return true;
+    const started = processStarted(pid);
+    return started === null || started <= fs.statSync(record).mtimeMs + 2_000;
   }
 
   async function read(p: ProcessReadParams): Promise<ProcessReadResult> {
@@ -329,7 +432,9 @@ export function computerWorkspace(o: {
     const pid = readJson<{ pid: number }>(path.join(runDir, 'pid.json'))?.pid;
     if (!pid || exitOf(runDir)) return false;
     try {
-      process.kill(-pid, name);
+      // Windows has no signals: the run ends at once, and its watcher says by which it was meant
+      if (WINDOWS) fs.writeFileSync(path.join(runDir, 'signal'), name);
+      process.kill(WINDOWS ? pid : -pid, name);
       return true;
     } catch {
       return false;
@@ -571,16 +676,16 @@ export function computerWorkspace(o: {
         const dir = path.join(runs, name);
         if (name.startsWith('.new-')) {
           // a start that never got to move it into place
-          if (fs.statSync(dir).mtimeMs < Date.now() - 60_000)
-            fs.rmSync(dir, { recursive: true, force: true });
+          if (fs.statSync(dir).mtimeMs < Date.now() - 60_000) remove(dir);
           continue;
         }
         const exit = path.join(dir, 'exit.json');
+        if (WINDOWS && exitOf(dir)) dropBox(name);
         // still running: kept whatever its age
         if (fs.existsSync(exit))
           done.push({
             at: fs.statSync(exit).mtimeMs,
-            drop: () => fs.rmSync(dir, { recursive: true, force: true }),
+            drop: () => remove(dir),
           });
       }
       for (const name of fs.readdirSync(calls)) {

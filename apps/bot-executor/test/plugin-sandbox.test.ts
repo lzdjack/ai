@@ -1,8 +1,8 @@
 // Plugin services on an executor are kept apart (docs/06 §16.13, AC4d-3b): a service reaches the hosts
 // its deployment notes declare through its own egress and nothing else — not an undeclared host, not
 // this machine's loopback or cloud metadata even when declared, not the network directly — and cannot
-// read the executor's keys. In Docker (an image) and, on macOS, under sandbox-exec (an npm package); an
-// executor that isolates nothing starts no npm package.
+// read the executor's keys. In Docker (an image) and in the system's sandbox (an npm package; macOS,
+// Windows, there a program as well); an executor that isolates nothing starts no npm package.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -17,7 +17,8 @@ import type { SealedOpener } from '../src/runner/sealed.ts';
 import { ensureSandboxImage } from '@cloudcraft/docker-sandbox';
 
 const CONTEXT = path.resolve(import.meta.dirname, '../../../infra/sandbox');
-const mac = process.platform === 'darwin';
+const windows = process.platform === 'win32';
+const sandboxed = windows || process.platform === 'darwin';
 const hasDocker = (() => {
   try {
     execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 10_000 });
@@ -105,25 +106,34 @@ afterAll(() => {
 
 function hostFor(isolation: IsolationTier) {
   const logs: string[] = [];
+  const runnerId = crypto.randomUUID();
+  const at = path.join(dir, `plugins-${isolation}`);
   const h = pluginHost({
-    dir: path.join(dir, `plugins-${isolation}`),
-    sealed: {} as SealedOpener,
-    runnerId: crypto.randomUUID(),
+    dir: at,
+    // values as a test gives them stand for sealed ones
+    sealed: { opened: async (env: unknown) => ({ env }) } as unknown as SealedOpener,
+    runnerId,
     isolation,
     contextDir: CONTEXT,
     denyRead: [key],
     shared: [],
     log: (m) => logs.push(m),
   });
-  return { h, logs };
+  // the service's own folder
+  return { h, logs, home: path.join(at, `cc-plugin-${runnerId.slice(0, 8)}-m1`) };
 }
 
-async function until(h: ReturnType<typeof pluginHost>, state: string, ms = 120_000) {
+async function until(
+  h: ReturnType<typeof pluginHost>,
+  state: string,
+  { ms = 120_000, revision = 'r1' } = {},
+) {
   const end = Date.now() + ms;
   for (;;) {
-    const s = h.states()[0];
+    const s = h.states().find((x) => x.revision === revision);
     if (s?.state === state) return s;
-    if (Date.now() > end) throw new Error(`still ${JSON.stringify(s)}`);
+    if (Date.now() > end || (s?.state === 'failed' && state === 'running'))
+      throw new Error(`still ${JSON.stringify(s)}`);
     await new Promise((r) => setTimeout(r, 300));
   }
 }
@@ -212,8 +222,8 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
     300_000,
   );
 
-  it.runIf(mac)(
-    'macOS 沙箱里：npm 包读不到执行器的钥匙，网络只出得去自己的出口',
+  it.runIf(sandboxed)(
+    '系统沙箱里：npm 包读不到执行器的钥匙，网络只出得去自己的出口',
     async () => {
       const pkg = path.join(dir, 'pkg');
       fs.mkdirSync(pkg);
@@ -226,9 +236,12 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
           bin: { 'cc-test-svc': 'svc.cjs' },
         }),
       );
-      const { h } = hostFor('process_sandboxed');
+      const { h, home } = hostFor('process_sandboxed');
+      // packed as a registry has it, in the service's home: on Windows it reads nothing else
+      fs.mkdirSync(home, { recursive: true });
+      execFileSync('npm', ['pack', '--pack-destination', home], { cwd: pkg, shell: windows });
       try {
-        h.apply([spec(`npm:${pkg}`, await freePort())]);
+        h.apply([spec('npm:./cc-test-svc-1.0.0.tgz', await freePort())]);
         await until(h, 'running');
         await fenced(h);
       } finally {
@@ -238,11 +251,40 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
     180_000,
   );
 
+  it.runIf(windows)(
+    'Windows：下载来的程序和脚本都能起，停了以后进程和 AppContainer 都不留',
+    async () => {
+      const { h, home } = hostFor('process_sandboxed');
+      fs.mkdirSync(home, { recursive: true });
+      // as downloaded; node itself stands in for a program, told what to run by its options
+      fs.copyFileSync(process.execPath, path.join(home, 'service-r1.exe'));
+      fs.writeFileSync(path.join(home, 'service-r2.exe'), SERVICE);
+      fs.writeFileSync(path.join(home, 'svc.cjs'), SERVICE);
+      const program = spec('https://files.test/program', await freePort());
+      program.deploy!.env = { NODE_OPTIONS: '--require=./svc.cjs' } as never;
+      try {
+        h.apply([program]);
+        await until(h, 'running');
+        await fenced(h);
+        h.apply([{ ...spec('https://files.test/script', await freePort()), revision: 'r2' }]);
+        await until(h, 'running', { revision: 'r2' });
+        await fenced(h);
+      } finally {
+        await h.stop();
+      }
+      // this executor's only: others on the computer have theirs
+      const mine = path.basename(home).replace(/-m1$/, '');
+      const left = fs.readdirSync(path.join(process.env.LOCALAPPDATA!, 'Packages'));
+      expect(left.filter((x) => x.startsWith(mine))).toEqual([]);
+    },
+    180_000,
+  );
+
   it('什么都隔离不了的执行器不起 npm 包', async () => {
     const { h } = hostFor('process');
     try {
       h.apply([spec('npm:cc-test-svc', await freePort())]);
-      expect((await until(h, 'failed', 10_000)).error).toMatch(/isolates nothing/);
+      expect((await until(h, 'failed', { ms: 10_000 })).error).toMatch(/isolates nothing/);
     } finally {
       await h.stop();
     }

@@ -8,8 +8,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import {
-  REMOVE,
   WORK,
   sh,
   type Mount,
@@ -97,10 +97,10 @@ export async function prepareDeps(opts: {
     labels: opts.labels,
   });
   if (!result.ok) {
-    fs.rmSync(tmp, REMOVE);
+    remove(tmp);
     return { key, dir, cached: false, result };
   }
-  fs.rmSync(dir, REMOVE);
+  remove(dir);
   fs.renameSync(tmp, dir);
   fs.writeFileSync(path.join(dir, '.ready'), new Date().toISOString());
   return { key, dir, cached: false, result };

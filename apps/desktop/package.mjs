@@ -25,7 +25,7 @@ import path from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
 import { stageExecutor, stageTools } from './pack-local-runner.mjs';
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = import.meta.dirname;
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8'));
 const dataDir = process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev');
