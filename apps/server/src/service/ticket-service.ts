@@ -1395,6 +1395,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           reason: rounds.helpReason,
           executorType: rounds.executorType,
           flowId: rounds.flowInstanceId,
+          card: sql<DeliveryCard | null>`case when ${tickets.status} = 'in_review' then ${rounds.deliveryPayload} end`,
           platformPending: sql<boolean>`exists (
             select 1 from platform_confirms pc
              where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
@@ -1548,6 +1549,12 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
             r.t.status === 'needs_help'
               ? missingOf(r.reason ?? '')
               : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
+          finished: r.card && {
+            at: r.card.delivered_at,
+            project_id: r.t.projectId,
+            files: r.card.repos.reduce((n, x) => n + x.files.length, 0),
+            decided: r.card.decisions.length,
+          },
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),

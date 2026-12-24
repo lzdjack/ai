@@ -33018,6 +33018,7 @@
           "help_reason",
           "question_open",
           "missing",
+          "finished",
           "is_assignee",
           "waiting_on_me",
           "source",
@@ -33087,6 +33088,31 @@
           },
           "missing": {
             "type": "string",
+            "nullable": true
+          },
+          "finished": {
+            "type": "object",
+            "required": [
+              "at",
+              "project_id",
+              "files",
+              "decided"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "project_id": {
+                "type": "string"
+              },
+              "files": {
+                "type": "integer"
+              },
+              "decided": {
+                "type": "integer"
+              }
+            },
             "nullable": true
           },
           "is_assignee": {

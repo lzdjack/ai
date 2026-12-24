@@ -551,6 +551,15 @@ export const TicketSummary = Type.Object({
   question_open: Type.Boolean(),
   /** it stopped because something is missing: what it is, as the AI named it (06 §16.20.1 U10) */
   missing: Nullable(Type.String()),
+  /** it waits for its review: when it was done, how much was settled for the reviewer (01 §10.22) */
+  finished: Nullable(
+    Type.Object({
+      at: Type.String({ format: 'date-time' }),
+      project_id: Type.String(),
+      files: Type.Integer(),
+      decided: Type.Integer(),
+    }),
+  ),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
