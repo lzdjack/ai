@@ -46,7 +46,7 @@ description: '云匠仓库里 Claude 当指挥官：把台账任务或用户提�
 2. 组件不够用时，先在 `tokens/components.css` 加 `.cc-*`（同步更新组件库规范板 `gen-components*.py`），页面和产品代码都用这些类；开发须知里写明「样式已在 components.css 第几节」。
 3. 先出一张精细图自己看渲染（换行、重叠、遮挡、旧元素、亮暗），再铺开其余页面。
 4. 新页面在 `build-all.py` 登记 `GENERATORS` 和 `RENDERS`，用 `python3 scripts/build-all.py --changed` 出图，`--check` 核对。
-5. 每张图进 `scripts/index.template.html`：PC 放第 4 步、手机放第 5 步，亮暗各一个 `<figure>`，图注写任务号、链路步号和「Claude 定稿」，更新分类角标和张数，再 `python3 scripts/build-index.py`。
+5. 每张图进 `scripts/index.template.html`：PC 放第 4 步、手机放第 5 步，亮暗各一个 `<figure>`，图注写任务号、链路步号和「Claude 定稿」，更新分类角标和张数，再 `python3 scripts/build-index.py` 在本机打开看一眼（`index.html` 不进仓库）。
 6. 界面怎么摆、文案、各状态的说明写进 `01` 对应章节；表名、字段、技术词只进 `06` 或图注，不画进界面。
 7. 在开发须知里列全部定稿图名（`reference/images/pages/` 下的文件名，亮暗都有），验收要点按图名对照。
 
@@ -86,8 +86,8 @@ description: '云匠仓库里 Claude 当指挥官：把台账任务或用户提�
 
 ## 6. 开方案 PR
 
-- 从最新 `origin/main` 开 `claude/<任务号小写>-spec`，一个 PR 装下：设计图和生成脚本、`tokens/components.css`、`01`、`06`、`02`、`07` 台账和交接栏、`index.html`。一个提交只做一件事（出图、写方案、拆台账分开提交）。
-- 跑 `python3 scripts/build-index.py`；全量检查由 GitHub 在 PR 上跑，不在本机跑（`07` §3.3）。
+- 从最新 `origin/main` 开 `claude/<任务号小写>-spec`，一个 PR 装下：设计图和生成脚本、`tokens/components.css`、`01`、`06`、`02`、`07` 台账和交接栏、`scripts/index.template.html`。一个提交只做一件事（出图、写方案、拆台账分开提交）。
+- `index.html` 不进仓库，合入后自动生成发布；全量检查由 GitHub 在 PR 上跑，不在本机跑（`07` §3.3）。
 - 推送前 `gh pr view` 看是不是已经合了，已合就从最新 main 另开。PR 描述照 `templates.md`「五」。
 - 更新交接栏：当前任务写「方案待验收」、拆成了什么、下一步「合入后派第一批」。
 
@@ -118,9 +118,9 @@ description: '云匠仓库里 Claude 当指挥官：把台账任务或用户提�
 
 逐条问，有一条答「否」就补：
 - 归属、范围、禁区都查过了？要用户定的都问过了？
-- 定稿图覆盖了第 2 步的全部状态，亮暗都有，都进了 `index.html`？
+- 定稿图覆盖了第 2 步的全部状态，亮暗都有，都进了 `scripts/index.template.html`？
 - `06` 每条都能直接写成代码和测试？配置项有名字和默认值？错误码、权限键、词条前缀都定了？
 - 每个子任务能单独验收？并行批次的文件不重叠？依赖图画了？
 - 验收要点每句都能验（测试文件、图名、走查步骤）？
 - 开发须知写了不许改主意的、可以自己定的、每批做什么和不做什么、端口？
-- `02` 记了取舍？交接栏更新了？`build-index.py` 跑了？
+- `02` 记了取舍？交接栏更新了？

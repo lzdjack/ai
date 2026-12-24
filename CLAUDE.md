@@ -38,9 +38,9 @@
 - **还没上线，不做兼容**（2026-12-06 用户定）：现在没有任何用户数据，方案一律按新的最优解做，直接替换旧实现，不为没上线的旧方案留兼容层、过渡开关、双轨代码或回填迁移；本机开发库和演示数据跟着重建即可。上线以后才讲兼容。
 - 全部在本机跑，内网系统用 `sim/` 模拟；密钥只放 `~/.cloudcraft-dev/.env`，不进仓库、不进对话。
 - 在任务分支上提交，推送并开 PR，由用户验收后合并；Claude 不合并（`07` §8.4）。提交信息写清楚改了什么，不写「最优解」「全面完成」这类评价；一个提交只做一件事。
-- 改了技术边界或交互结构，同步改 `docs/`、受影响的设计图和 `index.html`，不留文档和实现对不上的情况。
-- **所有给人看的内容只汇入一个 `index.html`**，不另建 HTML。改完文档都要运行 `python3 scripts/build-index.py`；新增文档要同时更新 `scripts/build-index.py` 与 `scripts/index.template.html`。
-- 补图、改图都要在同一个改动里放进 `index.html`：PC 图放第 4 步「PC 界面」，移动端图放第 5 步「移动端」，两端都有的两边都放（细则见 `.claude/rules/design.md`）。
+- 改了技术边界或交互结构，同步改 `docs/`、受影响的设计图和总览页模板 `scripts/index.template.html`，不留文档和实现对不上的情况。
+- **所有给人看的内容只汇入一个总览页 `index.html`**，不另建 HTML。它不进仓库：合入 `main` 后 GitHub 自动生成并发布到 https://lzdjack.github.io/ai/ ，改完文档不用跑命令；本机想看就运行 `python3 scripts/build-index.py`。新增文档要同时更新 `scripts/build-index.py` 与 `scripts/index.template.html`。
+- 补图、改图都要在同一个改动里放进总览页（`scripts/index.template.html`）：PC 图放第 4 步「PC 界面」，移动端图放第 5 步「移动端」，两端都有的两边都放（细则见 `.claude/rules/design.md`）。
 - 每次对话结束前更新 `07` §9 交接栏。
 
 ## 目录
@@ -51,5 +51,5 @@ tokens/      theme.css（全部 token）、components.css（组件库唯一样�
 reference/   设计定稿：src/（生成产物）、images/（定稿 PNG）
 scripts/     出图与 index.html 生成（Python）；doc-section.py 按章节读文档
 apps/ packages/ plugins/ sim/ fixtures/ infra/ tools/   代码（结构见 07 §2.2）
-index.html   唯一总览集合页（生成产物，不要直接改）
+index.html   唯一总览集合页（本机生成，不进仓库，不要直接改）
 ```

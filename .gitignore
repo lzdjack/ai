@@ -1,4 +1,6 @@
 .DS_Store
+# 总览页，合入 main 后由 .github/workflows/pages.yml 生成并发布
+/index.html
 __pycache__/
 *.pyc
 .claude/settings.local.json

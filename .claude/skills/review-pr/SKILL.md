@@ -97,7 +97,7 @@ git log --oneline origin/<分支>..origin/main | wc -l   # 落后 main 几个提
 ```
 
 - 记下：打开 / 已合 / 已关、是不是草稿、有没有冲突、目标是不是 `main`、落后 main 多少。用户问「这个 PR 什么状态」时直接用这些回答。
-- 文件按改动量排序后，**先把生成物挑出去不读**：`openapi.json`、`apps/server/drizzle/meta/*`、`index.html`、`reference/src/**`、`pnpm-lock.yaml`、`i18n/en-US*.json`、`apps/server/src/db/sql/builtin-roles.sql`、手机端生成的 `apps/mobile/lib/api/`、`apps/mobile/lib/gen/`。剩下的才是要审的手写代码。
+- 文件按改动量排序后，**先把生成物挑出去不读**：`openapi.json`、`apps/server/drizzle/meta/*`、`reference/src/**`、`pnpm-lock.yaml`、`i18n/en-US*.json`、`apps/server/src/db/sql/builtin-roles.sql`、手机端生成的 `apps/mobile/lib/api/`、`apps/mobile/lib/gen/`。剩下的才是要审的手写代码。
 - 生成物不逐行读，但要看 `apps/server/src/db/sql/security.sql` 的 diff：新表有没有 RLS、只增不改的表是不是真的不能改，这是核对数据隔离最快的办法。
 - 迁移号：对比 `git ls-tree --name-only origin/main apps/server/drizzle/` 和 PR 分支，有没有和 main 撞号。
 - 读代码不检出分支，用 `git show "origin/<分支>:<路径>"` 读文件，用 `git diff origin/main...origin/<分支> -- <路径>` 看改动。**zsh 里路径前的冒号会被当成修饰符，`"$B:apps/..."` 必须整体加引号。** 要跑测试时按 4.2 的轻验证另建工作区。
@@ -121,7 +121,7 @@ PR 很大时按风险分配精力：安全和写库的部分全读，界面代�
 | D 抽象与复用 | 重复造轮子、放错地方的通用函数、靠 `in` 区分的联合参数、命名前缀冲突 |
 | E 界面 | 截图可不可信、对照定稿图；token、`.cc-*`、图标、危险操作样式、各种状态 |
 | F 测试与独立验证 | 方案要求的测试在不在、断言是不是真的测到；有没有改弱旧测试；自己跑过没有 |
-| G 流程 | 分支、提交、`06` 的「> 实现」、台账、交接栏、`build-index` |
+| G 流程 | 分支、提交、`06` 的「> 实现」、台账、交接栏 |
 
 找到疑点要**核实再写**：读到调用方、读到 SQL，必要时按 4.2 的轻验证跑那一个测试文件。拿不准的写成「请确认」，不要写成定论。
 

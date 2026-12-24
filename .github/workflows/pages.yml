@@ -1,0 +1,44 @@
+# 总览页：合入 main 后生成 index.html，和设计图一起发布到 https://lzdjack.github.io/ai/ （docs/07 §3.3）。
+# 仓库里不放 index.html：每个 PR 都要重新生成它，合一个，其余的就都冲突
+name: 总览页
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, reference/images/**, scripts/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 正在发布的发完，中间的跳过，只发最新的
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    name: 生成并发布
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 页面只引用 reference/images 里的图
+      - run: |
+          python3 scripts/build-index.py
+          mkdir -p ~/site/reference
+          mv index.html ~/site/
+          mv reference/images ~/site/reference/
+          mv ~/site _site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          retention-days: 1
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
