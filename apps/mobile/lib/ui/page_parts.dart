@@ -1,6 +1,7 @@
 // The parts of a pushed page (定稿图 `移动端-插件市场-按来源`, `移动端-插件推荐发布与安装策略`, `移动端-Skills与设置`;
 // classes in reference/src/v5/m.css): the nav bar with its back label, section titles, the small tags, the radio
 // cards and chips of a choice, inset groups and the floating dock with the page's one button.
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -471,11 +472,15 @@ class CcSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
+    final screen = MediaQuery.sizeOf(context).height;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    // with the keyboard up it still ends under the status bar
+    final room = screen - keyboard - MediaQuery.viewPaddingOf(context).top - 8;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: keyboard),
       child: CcPhoneWidth(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
+          constraints: BoxConstraints(maxHeight: math.max(0, math.min(screen * .88, room))),
           // blurred like every sheet, or the page's dock shows through the nearly opaque glass
           child: ClipRRect(
             borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),

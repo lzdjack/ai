@@ -155,9 +155,10 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                                 ? descs[i]
                                 : switch (i) {
                                     0 when v.code.isNotEmpty => v.code.map((x) => x.name).join(' · '),
+                                    // the generated method takes them by name order: ro, rw
                                     1 when v.repos.isNotEmpty => l.obS2Summary(
-                                      v.repos.where((r) => r.accessMode == RepoRowAccessMode.readWrite).length,
                                       v.repos.where((r) => r.accessMode == RepoRowAccessMode.readOnly).length,
+                                      v.repos.where((r) => r.accessMode == RepoRowAccessMode.readWrite).length,
                                     ),
                                     _ => descs[i],
                                   },
@@ -391,7 +392,7 @@ class HealthCheckPage extends ConsumerWidget {
         (
           loginFailed == null ? _Mark.ok : _Mark.warn,
           l.obS4CEnvsDone(loginFailed == null ? accounts : 0, envs.length),
-          envs.map((e) => e.tier).toSet().join(' / '),
+          envs.map((e) => obTier(l, e.tier)).toSet().join(' / '),
         ),
       (_Mark.off, l.obS4CPlugins, l.obS4CPluginsSide),
     ];

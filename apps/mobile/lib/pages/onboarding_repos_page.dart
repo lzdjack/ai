@@ -311,24 +311,26 @@ class _RepoCard extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 196),
-                  child: IgnorePointer(
-                    ignoring: busy,
-                    child: CcSegmented<RepoRowAccessMode>(
-                      items: [
-                        (RepoRowAccessMode.readOnly, obSeg(CupertinoIcons.eye, l.obS2Ro)),
-                        (RepoRowAccessMode.readWrite, obSeg(CupertinoIcons.pencil, l.obS2Rw)),
-                      ],
-                      value: r.accessMode,
-                      onChanged: onMode,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 196),
+                    child: IgnorePointer(
+                      ignoring: busy,
+                      child: CcSegmented<RepoRowAccessMode>(
+                        items: [
+                          (RepoRowAccessMode.readOnly, obSeg(CupertinoIcons.eye, l.obS2Ro)),
+                          (RepoRowAccessMode.readWrite, obSeg(CupertinoIcons.pencil, l.obS2Rw)),
+                        ],
+                        value: r.accessMode,
+                        onChanged: onMode,
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              const Spacer(),
               if (rw) ObLink(l.mObRepoTune, onTap: busy ? null : onTune),
               ObLink(l.mObRepoRemove, color: c.text2, onTap: busy ? null : onRemove),
             ],
@@ -820,18 +822,23 @@ class _TuneSheetState extends ConsumerState<_TuneSheet> {
             ),
             child: Row(
               children: [
-                Flexible(
-                  child: Text(
-                    _branch,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _branch,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (_branch.isNotEmpty && _branch == _r.detected?.defaultBranch)
+                        Text(l.obTnDefaultBranchGuess, style: TextStyle(fontSize: 13, color: c.text3)),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                if (_branch.isNotEmpty && _branch == _r.detected?.defaultBranch)
-                  Text(l.obTnDefaultBranchGuess, style: TextStyle(fontSize: 13, color: c.text3)),
-                const Spacer(),
                 Icon(CupertinoIcons.chevron_down, size: 14, color: c.text2),
               ],
             ),

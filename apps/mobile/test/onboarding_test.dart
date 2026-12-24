@@ -389,6 +389,7 @@ void main() {
     expect(find.text(l.obS2Summary(1, 1)), findsOneWidget);
     await _tap(tester, _button(l.mObContinue(l.obS4Name)));
     expect(server.routes, contains('POST $_ws/onboarding/health-check'));
+    expect(find.text('test_gate'), findsNothing);
 
     // 稍后再填: not asked again
     await _open(tester, server, kept);
@@ -454,6 +455,8 @@ void main() {
       9,
     ]);
     await _open(tester, server, {'cc.onboarding.started.ws1': '1'});
+    // one that may be changed, none only to read (the arguments go by name order: ro, rw)
+    expect(find.text(l.obS2Summary(0, 1)), findsOneWidget);
     await _tap(tester, find.text(l.obS3Name));
 
     await _tap(tester, find.text(l.obS3AccAdd));

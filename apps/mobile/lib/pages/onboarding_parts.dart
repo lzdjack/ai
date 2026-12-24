@@ -329,8 +329,16 @@ class ObHint extends StatelessWidget {
 Widget obSeg(IconData icon, String label) => Row(
   mainAxisSize: MainAxisSize.min,
   children: [
-    Icon(icon, size: 13),
+    // the colour of the word beside it, not the theme blue
+    Builder(builder: (context) => Icon(icon, size: 13, color: DefaultTextStyle.of(context).style.color)),
     const SizedBox(width: 5),
     Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
   ],
 );
+
+/// What an environment is for, in words (`ob.tier.*`, as on the PC).
+String obTier(L l, String tier) => switch (tier) {
+  'test_gate' => l.obTierTestGate,
+  'production' => l.obTierProduction,
+  _ => l.obTierDev,
+};
