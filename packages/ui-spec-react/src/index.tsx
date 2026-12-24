@@ -49,7 +49,7 @@ export interface UiFieldContext {
   onAdopt?: (key: UiFieldKey) => void;
   onChange?: (key: UiFieldKey) => void;
   onUndo?: (key: UiFieldKey) => void;
-  /** 仅在 decision.action === 'changed' 时展示「这类单以后都这样分？提一条分诊规则 ›」 */
+  /** 仅在 decision.action === 'changed' 时展示「这类单以后都这样分？以后都这样 ›」 */
   onProposeRule?: (key: UiFieldKey) => void;
 }
 

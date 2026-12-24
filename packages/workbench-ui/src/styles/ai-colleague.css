@@ -1684,84 +1684,138 @@
   line-height: 1.6;
 }
 
-/* —— 记忆与规则（AC7c，定稿图 PC-AI同事-记忆与规则） —— */
+/* —— AI 记住的（SE5a，定稿图 PC-AI同事-AI记住的、-各种状态） —— */
 .aic-left-foot {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--hair);
 }
-.aic-mem-scroll {
+.rm-search {
+  width: 220px;
+  flex: none;
+}
+.rm-scroll {
   -webkit-mask-image: linear-gradient(0deg, transparent 0, #000 36px);
   mask-image: linear-gradient(0deg, transparent 0, #000 36px);
 }
-.aic-mem {
+.rm-list {
   padding: 16px 40px 36px;
 }
-.aic-mem-sec {
-  padding: 14px 16px;
+.rm-card {
+  padding: 4px 16px;
 }
-.aic-mem-sec.is-pending {
+.rm-card.is-first {
   border-color: color-mix(in srgb, var(--orange) 40%, var(--stroke));
 }
-.aic-mem-sub {
-  margin: 3px 0 4px;
-  line-height: 1.55;
-}
-.aic-mem-row {
-  padding: 10px 0;
+.rm-item + .rm-item,
+.rm-item + .rm-editing,
+.rm-editing + .rm-item {
   border-top: 1px solid var(--hair);
-  align-items: flex-start;
 }
-.aic-mem-sec.is-pending .aic-mem-row {
-  border-top: 0;
-  padding-top: 6px;
+.rm-item > .cc-banner,
+.rm-item > .rm-note {
+  margin-top: 11px;
 }
-.aic-mem-txt {
+.rm-row {
+  padding: 11px 0;
+  align-items: center;
+}
+.rm-txt {
   gap: 3px;
   min-width: 0;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.aic-mem-acts {
+.rm-txt > .f12 {
+  line-height: 1.5;
+}
+.rm-say {
+  text-align: left;
+  line-height: inherit;
+  color: var(--text);
+}
+.rm-say:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--border-ctl-hover);
+  text-underline-offset: 3px;
+}
+.rm-acts {
   flex: none;
 }
-.aic-mem-acts > button {
+.rm-act {
   padding: 2px 6px;
 }
-.aic-mem-rule {
-  padding: 3px 0;
+.rm-wait {
+  flex: none;
+  color: var(--ink-orange);
+}
+.rm-clash {
+  padding-bottom: 11px;
+}
+.rm-editing {
+  padding: 11px 0;
+}
+.rm-edit {
+  padding: 12px 14px;
+  border-color: color-mix(in srgb, var(--purple) 38%, var(--stroke));
+}
+.rm-text {
+  min-height: 0;
+  field-sizing: content;
+  resize: none;
+}
+.rm-edit-foot {
+  margin-top: 11px;
+  padding-top: 9px;
   border-top: 1px solid var(--hair);
 }
-.aic-mem-none {
-  padding: 8px 0 2px;
+.rm-bar {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--fill);
+  line-height: 1.5;
 }
-.aic-mem-add {
-  margin-top: 8px;
-  height: var(--ctl-md);
-  padding: 0 12px;
-  border-radius: var(--r-sm);
-  background: var(--well);
-  border: 1px solid var(--hair);
-  color: var(--text-3);
+.rm-gone {
+  padding: 11px 0;
 }
-.aic-mem-add input {
-  border: 0;
-  background: transparent;
-  outline: 0;
-  color: var(--text);
+.rm-note {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--fill);
+  align-items: flex-start;
+  line-height: 1.5;
 }
-.aic-mem-input {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--well);
-  border: 1px solid var(--hair);
-  color: var(--text);
-  line-height: 1.55;
-  resize: vertical;
+.rm-red {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-red);
 }
-.aic-mem-note {
+.rm-full {
+  align-items: center;
+}
+.rm-more {
+  align-self: center;
+}
+.rm-empty {
+  padding: 72px 0;
+  align-items: center;
+  text-align: center;
+}
+.rm-empty-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--fill);
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rm-empty-sub {
   line-height: 1.6;
+}
+.rm-teach {
+  padding: 8px 40px 18px;
 }
 
 /* —— 「动态」收件箱与主动检查（AC7d，定稿图 PC-AI同事-动态） —— */

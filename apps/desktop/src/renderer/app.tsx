@@ -36,6 +36,7 @@ import {
 import {
   AiColleaguePage,
   FEED,
+  REMEMBERED,
   useAboutTopic,
   type CodeLocation,
   FixerDialog,
@@ -932,7 +933,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setDock('ai');
     } else if (slots.openNotice(n)) {
       return;
-    } else if (n.ref_type === 'team_agent' || n.ref_type === 'triage_rule') {
+    } else if (n.ref_type === 'shared_lesson') {
+      slots.closePage();
+      setAiOpen(REMEMBERED);
+      setDock('ai');
+    } else if (n.ref_type === 'team_agent') {
       slots.closePage();
       setSettingsSection('ai');
       setDock('settings');
@@ -1157,6 +1162,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           thisComputer={thisComputer}
           live={live}
           me={me.display_name}
+          myId={me.id}
           tickets={items}
           sources={Object.values(sourceNames).map((x) => x.name)}
           open={aiOpen}

@@ -19,10 +19,16 @@ import type {
   AiRoutineDetail,
   AiRoutineResultList,
   AiMemory,
-  AiMemoryList,
-  CreateAiMemoryRequest,
+  ApproveLessonRequest,
+  CreatedLesson,
+  CreateLessonRequest,
+  LessonRow,
+  RejectLessonRequest,
+  RememberedList,
+  RememberedQuery,
   RunAiProactiveResponse,
-  UpdateAiMemoryRequest,
+  SaveAiMemoryRequest,
+  UpdateLessonRequest,
   UpdateAiProactiveConfigRequest,
   AiRoutineList,
   AiSessionDetail,
@@ -76,10 +82,14 @@ export interface AiCalls {
   routineSeen(id: string): Promise<unknown>;
   /** 主对话里按时间插的定时结果（结果放主对话的，最近 7 天） */
   routineResults(): Promise<AiRoutineResultList>;
-  /** 记忆与规则（AC7c）：我的记忆和团队知识；写一条、改、确认或批准、删 */
-  memories(): Promise<AiMemoryList>;
-  addMemory(body: CreateAiMemoryRequest): Promise<AiMemory>;
-  editMemory(id: string, body: UpdateAiMemoryRequest): Promise<AiMemory>;
+  /** AI 记住的（SE5a）：一个列表；全队共用的教一句、改、点头、删；只有本人的改、确认、删 */
+  remembered(q?: RememberedQuery): Promise<RememberedList>;
+  teach(body: CreateLessonRequest): Promise<CreatedLesson>;
+  editLesson(id: string, body: UpdateLessonRequest): Promise<LessonRow>;
+  approveLesson(id: string, body: ApproveLessonRequest): Promise<LessonRow>;
+  rejectLesson(id: string, body: RejectLessonRequest): Promise<LessonRow>;
+  deleteLesson(id: string, rev: number): Promise<unknown>;
+  editMemory(id: string, body: SaveAiMemoryRequest): Promise<AiMemory>;
   confirmMemory(id: string): Promise<AiMemory>;
   deleteMemory(id: string): Promise<unknown>;
   /** 「动态」收件箱与主动检查（AC7d） */

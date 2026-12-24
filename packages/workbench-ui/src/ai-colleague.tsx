@@ -106,11 +106,11 @@ import {
 } from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
 import {
-  AiMemoryMain,
-  AiMemoryRail,
   ConstraintRow,
-  useAiMemoryBook,
-  type AiMemoryBook,
+  RememberedMain,
+  rememberedSub,
+  useRemembered,
+  type RememberedBook,
 } from './ai-memory.tsx';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -169,8 +169,8 @@ function feedRowSub(book: AiFeedBook, t: Translate): string {
 
 /** 左栏「动态」那一行：不是会话，选中它时中间换成动态收件箱 */
 export const FEED = 'feed';
-/** 左栏「记忆与规则」那一行：不是会话，选中它时中间换成记忆与规则页 */
-export const MEMORY = 'memory';
+/** 左栏「AI 记住的」那一行：不是会话，选中它时中间换成那个列表 */
+export const REMEMBERED = 'remembered';
 
 export function AiSessionsColumn(p: {
   sessions: AiSessionSummary[] | null;
@@ -182,8 +182,8 @@ export function AiSessionsColumn(p: {
   routines?: AiRoutine[];
   /** 「动态」收件箱（AC7d）：主对话正下方；选中时 selected 是 FEED */
   feed?: AiFeedBook;
-  /** 记忆与规则（AC7c）：最下面一行的数字；选中时 selected 是 MEMORY */
-  book?: AiMemoryBook;
+  /** AI 记住的（SE5a）：最下面一行的数字；选中时 selected 是 REMEMBERED */
+  book?: RememberedBook;
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
@@ -316,19 +316,15 @@ export function AiSessionsColumn(p: {
       {p.book && !p.first ? (
         <div className="aic-left-foot">
           <SessionRow
-            on={p.selected === MEMORY}
+            on={p.selected === REMEMBERED}
             lead={
               <span className="aic-ic">
                 <BookIcon />
               </span>
             }
-            title={t('aic.mem.title')}
-            sub={
-              p.book.pending
-                ? t('aic.mem.row_pending', { n: p.book.rules.length, m: p.book.pending })
-                : t('aic.mem.row', { n: p.book.rules.length })
-            }
-            onClick={() => p.onSelect(MEMORY)}
+            title={t('remembered.title')}
+            sub={p.book.list ? rememberedSub(p.book.list, t) : t('remembered.sub')}
+            onClick={() => p.onSelect(REMEMBERED)}
           />
         </div>
       ) : null}
@@ -1127,6 +1123,7 @@ export function AiColleaguePage(p: {
   calls: AiCalls;
   live: AiLive;
   me: string;
+  myId: string;
   tickets: TicketSummary[];
   /** names of the places tickets are collected from (第一次打开的例句) */
   sources: string[];
@@ -1158,9 +1155,9 @@ export function AiColleaguePage(p: {
     if (p.open) setPicked(p.open);
   }, [p.open]);
   // 通知点进来带的是定时的编号或 FEED：打开对应视图
-  const onMemory = picked === MEMORY;
+  const onRemembered = picked === REMEMBERED;
   const onFeed = picked === FEED;
-  const book = useAiMemoryBook(p.calls);
+  const book = useRemembered(p.calls);
   const feed = useAiFeed(p.calls);
   // 会话列表重读（刚答完一轮，或收到 feed_updated / routine_updated）时同步重读
   const bookReload = book.reload;
@@ -1172,11 +1169,12 @@ export function AiColleaguePage(p: {
     }
   }, [list.items, bookReload, feedReload]);
   const id =
-    onMemory || onFeed
+    onRemembered || onFeed
       ? (main?.id ?? null)
       : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
   const model = useAiSession(p.calls, p.live, id, reload);
-  const routine = onMemory || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
+  const routine =
+    onRemembered || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
   /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
   const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onDraft: (slot, id) => {
@@ -1319,7 +1317,7 @@ export function AiColleaguePage(p: {
     <>
       <AiSessionsColumn
         sessions={list.items}
-        selected={onFeed ? FEED : onMemory ? MEMORY : id}
+        selected={onFeed ? FEED : onRemembered ? REMEMBERED : id}
         first={first}
         workItemOf={workItemOf}
         routines={rt.items}
@@ -1327,7 +1325,7 @@ export function AiColleaguePage(p: {
         book={book}
         onSelect={(x) => {
           setPicked(x);
-          if (x === MEMORY) void book.reload().catch(() => {});
+          if (x === REMEMBERED) void book.reload().catch(() => {});
           if (x === FEED) void feed.reload().catch(() => {});
         }}
         onNew={() => void newTopic()}
@@ -1353,13 +1351,8 @@ export function AiColleaguePage(p: {
             </ScrollArea>
           </aside>
         </>
-      ) : onMemory ? (
-        <>
-          <AiMemoryMain book={book} calls={p.calls} />
-          <aside className="glass panel col g12 wb-rail aic-rail">
-            <AiMemoryRail keeps={book.memories?.keeps ?? 30} />
-          </aside>
-        </>
+      ) : onRemembered ? (
+        <RememberedMain book={book} calls={p.calls} me={p.myId} />
       ) : routine ? (
         <>
           <AiRoutineMain
@@ -1433,7 +1426,7 @@ export function AiColleaguePage(p: {
           }
         />
       )}
-      {routine || onMemory || onFeed ? null : (
+      {routine || onRemembered || onFeed ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
           {head.kind === 'main' ? p.team : null}
           {head.kind === 'task' ? (
