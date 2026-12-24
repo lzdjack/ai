@@ -25,8 +25,11 @@ import 'outbox_parts.dart';
 
 /// 打回 / 审核通过 for the round in review, and 本单 AI under them.
 class ReviewDock extends ConsumerStatefulWidget {
-  const ReviewDock({super.key, required this.id, required this.onLog, this.onSent});
+  const ReviewDock({super.key, required this.id, required this.onLog, this.onSent, this.talk = true});
   final String id;
+
+  /// 本单 AI under the buttons; without it only what the review needs
+  final bool talk;
 
   /// 日志 of the round in review
   final VoidCallback onLog;
@@ -81,6 +84,24 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     );
   }
 
+  /// 按改的再做一遍: everything changed of 替你定的 goes back as one opinion, one new round
+  Future<void> _redo(String comment) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(ticketProvider(widget.id).notifier).review(approve: false, comment: comment);
+    } on ApiFailure catch (f) {
+      if (mounted) {
+        final l = L.of(context);
+        setState(() => _error = l.ticketActionReviewFailed(f.offline ? l.mLoginServerDown : f.message));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -89,7 +110,9 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     ref.watch(attachedProvider(widget.id));
     final d = ref.watch(ticketProvider(widget.id)).value;
     final r = d == null ? null : reviewable(d);
-    final blocked = acceptanceBlocked(r);
+    final changes = ref.watch(resultChangesProvider(widget.id));
+    final noCode = r?.delivery?.diagnosis != null;
+    final pass = noCode ? l.wbDiagnosisClose : l.wbResultApprove;
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final unlock = l2 && d!.mobileL2Approve;
     // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
@@ -99,15 +122,16 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
         ? const SizedBox.shrink()
         : !online
         ? _LockedButton(l.mOfflineReviewLocked, icon: CupertinoIcons.wifi_slash)
-        : blocked
+        : changes.isNotEmpty
         ? CcPrimaryButton(
-            icon: CupertinoIcons.checkmark_alt,
-            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+            label: l.wbResultRedo,
+            busy: _busy,
+            onPressed: () => _redo(redoText(l, r.delivery!.decisions, changes)),
           )
         : !l2
         ? CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
-            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+            label: pass,
             busy: _busy,
             onPressed: () => _approve(r, l2: false),
           )
@@ -115,12 +139,21 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
         ? _LockedButton(l.mTkL2Locked)
         : CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
-            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+            label: pass,
             busy: _busy,
             onPressed: () => _approve(r, l2: true),
           );
     // with the keyboard up only 本单 AI stays, over the keyboard (01 §16.4)
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (typing && !widget.talk) return const SizedBox.shrink();
+    // under the result only (定稿图 screen 2); elsewhere the buttons keep to themselves
+    final after = r == null || noCode || widget.talk
+        ? null
+        : changes.isNotEmpty
+        ? l.wbResultAfterRedo(changes.length)
+        : d!.stages?.test ?? false
+        ? l.wbResultAfterTest
+        : l.wbResultAfterMain;
     return Padding(
       padding: EdgeInsets.fromLTRB(10, 0, 10, typing ? 8 : 22),
       child: CcGlass(
@@ -132,40 +165,29 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (r != null && !typing) ...[
-              if (blocked) ...[
+              if (after != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(CupertinoIcons.lock_fill, size: 12, color: c.inkOrange),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          l.ticketAcceptanceLockHintMobile,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.inkOrange),
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    after,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
                   ),
                 ),
-              ],
               Row(
                 children: [
                   Expanded(
-                    flex: 2,
+                    flex: 5,
                     child: online
                         ? TintButton(
                             icon: CupertinoIcons.arrow_uturn_left,
-                            label: l.mTkReject,
+                            label: noCode ? l.wbDiagnosisRecheck : l.wbResultReject,
                             onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
                           )
                         : _LockedButton(l.mTkReject, icon: CupertinoIcons.arrow_uturn_left),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(flex: 3, child: approve),
+                  Expanded(flex: 9, child: approve),
                 ],
               ),
               if (_error != null) ...[
@@ -177,9 +199,9 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
                   danger: true,
                 ),
               ],
-              const SizedBox(height: 10),
+              if (widget.talk) const SizedBox(height: 10),
             ],
-            _AiComposer(id: widget.id, onSent: widget.onSent),
+            if (widget.talk) _AiComposer(id: widget.id, onSent: widget.onSent),
           ],
         ),
       ),
@@ -188,10 +210,13 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
 }
 
 /// How much room the dock takes over the page's content.
-double reviewDockRoom(TicketDetail? d) {
+double reviewDockRoom(TicketDetail? d, {bool talk = true}) {
   final r = d == null ? null : reviewable(d);
-  if (r == null) return 110;
-  return acceptanceBlocked(r) ? 200 : 172;
+  return !talk
+      ? 144
+      : r == null
+      ? 110
+      : 172;
 }
 
 /// 「发到 PC」, and what came of it in a dialog.
@@ -206,16 +231,27 @@ Future<void> sendToPc(BuildContext context, WidgetRef ref, String id) async {
 }
 
 /// The 「…」 menu of a ticket: what can be done with it beyond the dock.
-Future<void> showTicketMenu(BuildContext context, WidgetRef ref, String id) async {
+Future<void> showTicketMenu(
+  BuildContext context,
+  WidgetRef ref,
+  String id, {
+  List<(String, VoidCallback)> more = const [],
+}) async {
   final l = L.of(context);
   final pick = await showCupertinoModalPopup<int>(
     context: context,
     builder: (context) => CupertinoActionSheet(
-      actions: [CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(0), child: Text(l.mTkSendToPc))],
+      actions: [
+        for (final (i, x) in more.indexed)
+          CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(i + 1), child: Text(x.$1)),
+        CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(0), child: Text(l.mTkSendToPc)),
+      ],
       cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(), child: Text(l.mkCancel)),
     ),
   );
-  if (pick == 0 && context.mounted) await sendToPc(context, ref, id);
+  if (pick == null || !context.mounted) return;
+  if (pick > 0) return more[pick - 1].$2();
+  await sendToPc(context, ref, id);
 }
 
 /// A line of text in a dialog with 好的.
@@ -490,8 +526,14 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     if (!ref.read(onlineProvider)) return _queue(v, id);
     setState(() => _sending = true);
     try {
-      // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
-      await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, as: id);
+      final d = ref.read(ticketProvider(widget.id)).value;
+      if (d != null && haltedOf(d)?.session != null) {
+        // the task that stopped listens: this is its answer
+        await ref.read(ticketProvider(widget.id).notifier).answerHalted(v);
+      } else {
+        // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
+        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, as: id);
+      }
       _text.clear();
       _focus.unfocus();
       widget.onSent?.call();

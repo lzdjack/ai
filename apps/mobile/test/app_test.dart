@@ -36,6 +36,8 @@ Map<String, Object?> _ticket(
   'reporter_name': '王敏',
   'help_reason': help,
   'question_open': asking,
+  'missing': null,
+  'finished': null,
   'is_assignee': assignee,
   'waiting_on_me': waiting,
   'source': null,

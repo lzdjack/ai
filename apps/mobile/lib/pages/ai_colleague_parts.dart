@@ -11,7 +11,7 @@ import '../core/ai_colleague.dart';
 import '../core/presence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
-import '../core/tickets.dart' show shortTime;
+import '../core/tickets.dart' show lastNight, shortTime, ticketsProvider;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
@@ -20,6 +20,7 @@ import '../ui/widgets.dart' show CcGlass;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
+import 'night_parts.dart';
 
 const _white = Color(0xFFFFFFFF);
 
@@ -875,7 +876,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
     // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
     // in this conversation, so the tool runs as the one who pressed it
+    final night = widget.hello ? lastNight(ref.watch(ticketsProvider).value ?? const [], now) : null;
     final later = <(DateTime, Widget)>[
+      if (night != null)
+        (night.at, AicNightBlock(night, key: const ValueKey('night'), onUnbuilt: widget.onUnbuilt ?? () {})),
       for (final x in [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled])
         (DateTime.parse(x.at), AicSettledRow(x, key: ValueKey('s${x.id}'))),
       if (widget.hello)
@@ -1154,7 +1158,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             child: Text(l.aicOlder, style: TextStyle(fontSize: 12, color: c.inkBlue)),
           ),
         ),
-      if (widget.hello && d != null && items.isEmpty)
+      if (widget.hello && d != null && items.isEmpty && night == null)
         Padding(
           padding: const EdgeInsets.only(top: 40),
           child: Column(

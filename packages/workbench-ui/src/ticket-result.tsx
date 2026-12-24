@@ -134,7 +134,7 @@ function Later({
       }
       await onDo(a.id, a.strong_auth);
     } catch (e) {
-      setNote(e instanceof Error && e.message ? e.message : t('wb.result.later_failed'));
+      setNote(e instanceof Error && e.message ? e.message : t('wb.result.later_wrong'));
     } finally {
       setBusy(false);
     }

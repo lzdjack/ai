@@ -32,12 +32,17 @@ import 'evidence_parts.dart';
 import 'release_page.dart';
 import 'review_dock.dart';
 import 'no_access_view.dart';
+import 'onboarding_envs_page.dart' show addTestAccount;
 import 'ticket_info_page.dart';
+import 'ticket_result_parts.dart';
 import 'ticket_triage_parts.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
-  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0});
+  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0, this.place});
   final String id;
+
+  /// where it is among the ones gone through (「1 / 5」); null: opened alone, its number is there instead
+  final String? place;
 
   /// the tab it opens on: 4 发布 for a 可以复测 / 发布失败 push (定稿图 `移动端-通知`「点开通知去哪」)
   final int tab;
@@ -53,6 +58,9 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   /// 0 对话, 2 证据, 3 日志, 4 发布 (改动 opens its own page)
   late var _tab = widget.tab;
   final _scroll = ScrollController();
+
+  /// the result has no input under it until one is asked for (定稿图 `移动端-工单-一次看完结果` screen 2)
+  var _talk = false;
 
   @override
   void dispose() {
@@ -72,14 +80,37 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   void _openTicketRef(String raw) {
     final clean = raw.startsWith('ticket:') ? raw.substring(7) : raw;
     final list = ref.read(ticketsProvider).value ?? const <TicketSummary>[];
-    final hit = list
-        .where((t) => t.id == clean || t.no == clean || t.source?.externalKey == clean)
-        .firstOrNull;
+    final hit = list.where((t) => t.id == clean || t.no == clean || t.source?.externalKey == clean).firstOrNull;
     final targetId = hit?.id ?? (clean.contains('-') && clean.length >= 20 ? clean : null);
     if (targetId == null || targetId == widget.id) return;
     Navigator.of(context).push(
-      CupertinoPageRoute<void>(builder: (_) => TicketPage(id: targetId, onUnbuilt: widget.onUnbuilt)),
+      CupertinoPageRoute<void>(
+        builder: (_) => TicketPage(id: targetId, onUnbuilt: widget.onUnbuilt),
+      ),
     );
+  }
+
+  /// The 「…」 menu: beside the result it also leads to what the tabs lead to.
+  Future<void> _menu({required bool plain, required bool result}) => showTicketMenu(
+    context,
+    ref,
+    widget.id,
+    more: [
+      if (plain) ...[
+        if (result && !_talk) (L.of(context).mTkMenuAsk, () => setState(() => _talk = true)),
+        (L.of(context).mTkMenuEvidence, () => setState(() => _tab = 2)),
+        (L.of(context).mTkMenuLog, () => setState(() => _tab = 3)),
+        (L.of(context).mTkMenuRelease, () => setState(() => _tab = 4)),
+        (
+          L.of(context).mTkMenuInfo,
+          () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TicketInfoPage(id: widget.id))),
+        ),
+      ],
+    ],
+  );
+
+  Future<void> _addAccount(TicketDetail d) async {
+    if (await addTestAccount(context, ref, d.projectId, d.rounds.lastOrNull?.reproEnv.name)) await _n.reload();
   }
 
   /// down to the newest words once a question goes in
@@ -143,17 +174,38 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       );
     }
     final r = reviewable(d);
-    final acc = activeAcceptance(d);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.isEmpty
         ? null
         : d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
+    // what it came to, or what it stopped for, before the conversation (01 §10.22)
+    final result = resultRound(d);
+    final halted = haltedOf(d, l);
+    final stopped = halted?.what == null ? null : halted;
+    final plain = _tab == 0 && (result != null || stopped != null);
+    final talk = result == null || _tab != 0 || _talk;
+    final acc = result == null ? d.rounds.lastOrNull?.acceptance : null;
+    final noCode = result?.delivery?.diagnosis != null;
     final opening = flow.indexWhere((x) => x is FlowUser && x.opening);
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm, reopen: d.reopen);
     final releasing = release != null && release.has;
+    Widget l2Notice() => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: CcNotice(
+        icon: CupertinoIcons.lock_fill,
+        // the rules it hit (01 §16.4 item 2)
+        title: l.mTkL2Title(r!.delivery!.riskReasons.map((x) => riskReason(l, x)).nonNulls.join('、')),
+        sub: d.mobileL2Approve ? l.mTkL2SubUnlock(changeOf(r.delivery!).files) : l.mTkL2Sub,
+        red: true,
+        // 01 §16.4 item 2: 「发到 PC 逐行审 ›」, or the files to go through on the phone
+        link: d.mobileL2Approve
+            ? ('${l.mTkL2GoCode} ›', _openChange)
+            : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
+      ),
+    );
     return DefaultTabSwitch(
       onTab: (v) => setState(() => _tab = v),
       child: CcPushedPage(
@@ -163,31 +215,32 @@ class _TicketPageState extends ConsumerState<TicketPage> {
               children: [
                 CcNavBar(
                   back: l.wbListTitle,
-                  title: d.no,
+                  title: widget.place ?? d.no,
                   trailing: CcNavButton(
                     icon: CupertinoIcons.ellipsis,
-                    onTap: () => showTicketMenu(context, ref, widget.id),
+                    onTap: () => _menu(plain: plain, result: result != null),
                   ),
                 ),
-                _Header(d: d),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: CcSegmented<int>(
-                    items: [
-                      (0, Text(l.wbTabChat)),
-                      (1, Text(l.mTkTabCode(card == null ? 0 : changeOf(card).files))),
-                      (2, Text(l.mTkTabEvidence(card?.screenshots.length ?? 0))),
-                      (3, Text(l.mTkTabLog)),
-                      (4, Text(l.wbTabRelease)),
-                    ],
-                    value: _tab,
-                    onChanged: (v) => switch (v) {
-                      0 || 2 || 3 || 4 => setState(() => _tab = v),
-                      1 when card != null => _openChange(),
-                      _ => widget.onUnbuilt(),
-                    },
+                if (plain) _PlainHeader(d: d) else _Header(d: d),
+                if (!plain)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: CcSegmented<int>(
+                      items: [
+                        (0, Text(l.wbTabChat)),
+                        (1, Text(l.mTkTabCode(card == null ? 0 : changeOf(card).files))),
+                        (2, Text(l.mTkTabEvidence(card?.screenshots.length ?? 0))),
+                        (3, Text(l.mTkTabLog)),
+                        (4, Text(l.wbTabRelease)),
+                      ],
+                      value: _tab,
+                      onChanged: (v) => switch (v) {
+                        0 || 2 || 3 || 4 => setState(() => _tab = v),
+                        1 when card != null => _openChange(),
+                        _ => widget.onUnbuilt(),
+                      },
+                    ),
                   ),
-                ),
                 Expanded(
                   child: CustomScrollView(
                     controller: _scroll,
@@ -203,7 +256,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               ? ccDockRoom
                               : releasing
                               ? release.room
-                              : reviewDockRoom(d),
+                              : reviewDockRoom(d, talk: talk),
                         ),
                         sliver: SliverList.list(
                           children: [
@@ -234,6 +287,18 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                             if (_tab == 4)
                               ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
+                              if (plain) const SizedBox(height: 14),
+                              if (result != null) ...[
+                                if (noCode) _DeliveryCard(card: result.delivery!),
+                                ResultCard(
+                                  d: d,
+                                  round: result,
+                                  onCode: _openChange,
+                                  onLog: () => setState(() => _tab = 3),
+                                ),
+                              ],
+                              if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
+                              if (l2) l2Notice(),
                               TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
                               // the triage follows what came in
                               if (opening < 0) TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
@@ -243,6 +308,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   FlowUser() => _UserBubble(x),
                                   FlowBot() => _BotRound(
                                     x,
+                                    // its delivery is the result above
+                                    told: x.round == result?.roundNo,
                                     // 日志 shows the latest round only
                                     onLog: x.round == d.rounds.lastOrNull?.roundNo
                                         ? () => setState(() => _tab = 3)
@@ -256,26 +323,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                     child: TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
                                   ),
                               ],
-                              if (acc != null)
-                                AcceptanceCheckCard(
-                                  check: acc,
-                                  canConfirm: d.isAssignee,
-                                  onConfirm: (checkId, version) => _n.confirmAcceptance(checkId, version),
-                                ),
-                              if (l2)
-                                CcNotice(
-                                  icon: CupertinoIcons.lock_fill,
-                                  // the rules it hit (01 §16.4 item 2)
-                                  title: l.mTkL2Title(
-                                    r!.delivery!.riskReasons.map((x) => riskReason(l, x)).nonNulls.join('、'),
-                                  ),
-                                  sub: d.mobileL2Approve ? l.mTkL2SubUnlock(changeOf(r.delivery!).files) : l.mTkL2Sub,
-                                  red: true,
-                                  // 01 §16.4 item 2: 「发到 PC 逐行审 ›」, or the files to go through on the phone
-                                  link: d.mobileL2Approve
-                                      ? ('${l.mTkL2GoCode} ›', _openChange)
-                                      : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
-                                ),
+                              if (acc != null) AcceptanceCheckCard(check: acc),
                               // the caller's own topic about this ticket: after the conversation, only they see it
                               for (final x in asked)
                                 switch (x) {
@@ -332,7 +380,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                   ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt)
                   : releasing
                   ? release
-                  : ReviewDock(id: widget.id, onLog: () => setState(() => _tab = 3)),
+                  : ReviewDock(id: widget.id, talk: talk, onLog: () => setState(() => _tab = 3)),
             ),
           ],
         ),
@@ -451,6 +499,37 @@ class _Header extends ConsumerWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Above a result or a stop: the title and how it stands, nothing else (定稿图 `移动端-工单-一次看完结果`).
+class _PlainHeader extends StatelessWidget {
+  const _PlainHeader({required this.d});
+  final TicketDetail d;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final s = statusOf(d, L.of(context));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: Text(
+              d.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.text),
+            ),
+          ),
+          const SizedBox(height: 6),
+          CcTag(s.text, tone: s.orange ? CcTagTone.orange : CcTagTone.blue),
         ],
       ),
     );
@@ -605,8 +684,9 @@ class _Card extends StatelessWidget {
 
 /// The Bot's steps of a round in one line, then its delivery.
 class _BotRound extends StatelessWidget {
-  const _BotRound(this.x, {this.onLog});
+  const _BotRound(this.x, {this.onLog, this.told = false});
   final FlowBot x;
+  final bool told;
   final VoidCallback? onLog;
 
   @override
@@ -656,7 +736,7 @@ class _BotRound extends StatelessWidget {
             ],
           ),
         ),
-        if (x.delivery != null) _DeliveryCard(card: x.delivery!, response: x.response, onLog: onLog),
+        if (x.delivery != null && !told) _DeliveryCard(card: x.delivery!, response: x.response, onLog: onLog),
       ],
     );
   }
