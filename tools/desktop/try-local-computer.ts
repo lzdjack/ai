@@ -10,7 +10,7 @@
 //   5. 管理员打开「直接用这台电脑」，在「设置」里换成直接用、保存：执行器重连，服务端看到 host
 //   6. 「移除本机」：服务端那台电脑没了，这台电脑上的身份被删掉，卡片回到登记前
 // 窗口截图（亮色、暗色）放在 ~/.cloudcraft-dev/qa/AC5-4b/。
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -129,6 +129,11 @@ const IDENTITY = path.join(c.CC_DATA_DIR, 'desktop-runner', 'computer', wsId);
 const qa = path.join(c.CC_DATA_DIR, 'qa', 'AC5-4b');
 fs.mkdirSync(qa, { recursive: true });
 const ok: string[] = [];
+const build = spawnSync(process.execPath, ['build-electron.mjs'], {
+  cwd: DESKTOP,
+  stdio: 'inherit',
+});
+if (build.status !== 0) fail('客户端打包失败');
 const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
   'electron',
 ) as unknown as string;
