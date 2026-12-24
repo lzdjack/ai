@@ -173,6 +173,7 @@ RENDERS = [
     ("v5/pc-queue.html", "", "pages/PC-排队"),
     ("v5/pc-market.html", "", "pages/PC-插件市场"),
     ("v5/pc-plugin-tools.html", "", "pages/PC-插件市场-AI同事能用的工具"),
+    ("v5/pc-plugin-no-confirm.html", "", "pages/PC-插件市场-流程免确认"),
     ("v5/pc-plugin-runtime.html", "", "pages/PC-插件运行态规范"),
     ("v5/pc-doubt-chat.html", "", "pages/PC-工单-独立复核疑点"),
     ("v5/pc-doubt-code.html", "", "pages/PC-代码改动-独立复核疑点"),

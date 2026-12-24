@@ -848,6 +848,7 @@ export function marketCalls(ws: string): MarketCalls {
     },
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
     setAiTools: (id, body) => call<ModuleRow>('PUT', `${of(id)}/ai-tools`, body),
+    setNoConfirm: (id, body) => call<ModuleRow>('PUT', `${of(id)}/no-confirm`, body),
     setPolicy: (id, body) => call<ModuleRow>('PUT', `${of(id)}/install-policy`, body),
     selfInstall: (id, on) => call<ModuleRow>(on ? 'POST' : 'DELETE', `${of(id)}/self-install`),
     audience: async () => {

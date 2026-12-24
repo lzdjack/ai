@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>插件详情 · 流程里免确认 · PC</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+</head><body><div class="root">
+<div class="tbar">
+  <div class="br"><span class="lg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7.2L3.6 12 8 16.8"/><path d="M16 7.2l4.4 4.8-4.4 4.8" opacity=".6"/><path d="M9.6 12.3l1.8 1.8 3.2-4"/></svg><svg class="spk" width="11" height="11" viewBox="0 0 24 24" fill="#fff"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="tt"><b>云匠</b><em>CloudCraft</em></span></div>
+  <div class="grow row" style="justify-content:center"><div class="glass tsearch"><i data-i="search" data-s="15"></i><span class="f13 grow">搜索工单、MR、发布记录</span><span class="kbd" style="border-color:var(--hair)">⌘F</span></div></div>
+  <div class="tright">
+    <span class="pill glass tpill"><i data-i="bot" data-s="13"></i>3 个 Bot 在线</span><span class="pill glass tpill"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span>Jira · 2 分钟前</span><span class="pill glass tpill" style="color:var(--ink-orange)"><span class="dot" style="width:7px;height:7px;background:var(--orange)"></span>Tita 采集失败 · 重试中</span>
+    <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
+  </div>
+</div>
+<div class="panels">
+<style>
+.mk-item{display:flex;gap:10px;padding:9px 10px;border-radius:14px;align-items:center;position:relative}
+.mk-item+.mk-item::after{content:"";position:absolute;left:54px;right:10px;top:0;height:1px;background:var(--hair)}
+.mk-item.on{background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent),inset 0 1px 0 rgba(255,255,255,.25)}
+.mk-item.on::after,.mk-item.on+.mk-item::after{display:none}
+.mk-ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 4px 10px -4px rgba(0,0,0,.3)}
+.mk-item.on .mk-sub{color:rgba(255,255,255,.84)!important}
+.mk-item.on .mk-bd{background:rgba(255,255,255,.22)!important;color:#fff!important}
+.mk-bd{height:20px;padding:0 6px;border-radius:6px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.slot-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:10px}
+.slot-c{padding:11px 13px;border-radius:14px;background:var(--fill);border:1px solid var(--hair);min-width:0;overflow:hidden}
+.cmd-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:11px;background:var(--fill);font-size:12.5px}
+.cmd-row+.cmd-row{margin-top:7px}
+.cmd-k{font-family:"SF Mono",ui-monospace,monospace;font-weight:700;color:var(--ink-blue);min-width:118px;flex:none}
+.cmd-v{font-family:"SF Mono",ui-monospace,monospace;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmd-n{font-size:11.5px;color:var(--text-3);white-space:nowrap;flex:none}
+.mcp-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:9px;background:color-mix(in srgb,var(--purple) 11%,transparent);color:var(--ink-purple);font-family:"SF Mono",ui-monospace,monospace;font-size:12px;font-weight:600}
+.inst-pill{height:var(--ctl-xs);padding:0 10px;border-radius:var(--r-sm);font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px;color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
+</style>
+<section class="glass pn" style="width:296px;flex:none;padding:16px 10px 10px">
+  <div class="row" style="padding:0 8px 8px">
+    <span class="f18 w7 grow">插件市场</span>
+    <span class="btn2 sm" style="background:var(--fill);color:var(--text)"><i data-i="plus" data-s="13" data-w="2.3"></i>私有插件</span>
+  </div>
+  <div class="row g8" style="margin:0 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)"><i data-i="search" data-s="14"></i><span class="f12">搜索插件、连接器、主题、MCP…</span></div>
+  <div class="cc-seg cc-seg-sm" style="margin:10px 6px 2px;display:flex">
+    <span class="on" style="flex:1">全部 8</span>
+    <span style="flex:1">已安装 4</span>
+    <span style="flex:1">企业私有</span>
+  </div>
+
+  <div class="g10h">已安装 · 按连接器与能力分类<span>5</span></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(160deg,#FF8A7A,#E0281E)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">紧急回滚（Apollo）</span><span class="mk-bd tg-g">默认安装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">可选扩展 · 停用后只隐藏入口</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(160deg,#FFC54D,#FF7A00)"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M12 2.6l8.4 4.7L12 12 3.6 7.3z" fill="#FFE2A8"/><path d="M3.6 7.3L12 12v9.4l-8.4-4.7z" fill="#fff" opacity=".95"/><path d="M20.4 7.3L12 12v9.4l8.4-4.7z" fill="#fff" opacity=".7"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">Tita / Apollo 部署连接器</span><span class="mk-bd tg-b">官方预装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">发布到测试 / 正式环境</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(155deg,#38BDF8,#2563EB)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">GitLab 代码源连接器</span><span class="mk-bd tg-b">官方预装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">同步代码、MR 和改动</div></div></div>
+  <div class="mk-item on"><span class="mk-ic" style="background:linear-gradient(155deg,#60A5FA,#4F46E5)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">Jira 工单源连接器</span><span class="mk-bd tg-g">已启用</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">按条件收单、同步状态</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(155deg,#5E8BFF,#8B5CF6)"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">Pi 修复引擎</span><span class="mk-bd tg-b">核心默认</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">AI 引擎 · 多模型、实时输出</div></div></div>
+
+  <div class="g10h">可安装 · 扩展生态<span>4</span></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(160deg,#F9A8D4,#EC4899 55%,#DB2777)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">Token 费用检测</span><span class="inst-pill">安装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">每单、每天花了多少 · 顶栏显示</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(155deg,#A855F7,#6366F1)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">高对比暗夜主题</span><span class="inst-pill">安装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">主题 · 装好后在「我的账号 → 外观与语言」切换</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(155deg,#64748B,#334155)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">外部 CLI 引擎（ACP）</span><span class="inst-pill">安装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">AI 引擎 · 复用 Claude Code / Codex</div></div></div>
+  <div class="mk-item"><span class="mk-ic" style="background:linear-gradient(155deg,#60A5FA,#4F46E5)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w6 ell grow">飞书 / 钉钉审批联动</span><span class="inst-pill">安装</span></div><div class="f12 t3 ell mk-sub" style="margin-top:2px">连接器 · 在群里发审批卡</div></div></div>
+</section><main class="glass pn grow" style="min-width:0;padding:18px 22px;gap:12px">
+  <div class="row g14" style="align-items:flex-start;padding-bottom:13px;border-bottom:1px solid var(--hair)">
+    <span class="mk-ic" style="width:52px;height:52px;border-radius:14px;background:linear-gradient(155deg,#60A5FA,#4F46E5)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+    <div class="col grow" style="min-width:0;gap:5px">
+      <div class="row g8"><h1 class="f18 w7" style="font-size:19px;white-space:nowrap">Jira 工单源连接器</h1><span class="tag tg-g">已启用 · 官方集成</span><span class="tag tg-n mono">v2.4.0</span></div>
+      <div class="f12 t2" style="line-height:1.5">按条件收单、同步状态 · 账号在「设置 → 连接器」里配置</div>
+    </div>
+    <div class="row g8" style="flex:none"><button class="btn2" style="background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)">插件设置</button><button class="btn2" style="background:color-mix(in srgb,var(--red) 11%,transparent);color:var(--ink-red)">停用卸载</button></div>
+  </div>
+  <div class="card" style="padding:13px 16px 4px">
+    <div class="row" style="margin-bottom:2px"><span class="sec">流程里免确认</span><span class="grow"></span><span class="f12 t3">流程走到这一步时直接做 · 没勾的先请操作人确认</span></div>
+    <div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">在单子下写评论</span><span class="tag tg-b" style="height:20px">对外发</span></span><span class="f12 t3 mono ell">jira.add_comment</span></div>
+      <span class="f12 t2">免确认</span><span class="cc-switch on"></span></div>
+    <div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">改单子状态</span><span class="tag tg-o" style="height:20px">会改东西</span></span><span class="f12 t3 mono ell">jira.transition</span></div>
+      <span class="f12 t3">每次确认</span><span class="cc-switch"></span></div>
+    <div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">改处理人</span><span class="tag tg-o" style="height:20px">会改东西</span><span class="tag tg-o" style="height:20px">升级后变了</span></span><span class="f12 t3 mono ell">jira.assign</span></div>
+      <span class="f12 t3">每次确认</span><span class="cc-switch"></span></div>
+    <div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">结束迭代</span><span class="tag tg-o" style="height:20px">会改东西</span></span><span class="f12 t3 mono ell">jira.close_sprint</span></div>
+      <span class="f12 t3">高危操作，每次确认</span><span class="cc-switch is-disabled"></span></div>
+    <div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">删附件</span><span class="tag tg-r" style="height:20px">删东西</span></span><span class="f12 t3 mono ell">jira.delete_attachment</span></div>
+      <span class="f12 t3">删东西，每次确认</span><span class="cc-switch is-disabled"></span></div>
+    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex"><i data-i="lock" data-s="12"></i></span>只省掉确认这一步，没有权限的人照样做不了；AI 同事用这些工具仍然每次要确认</div>
+  </div>
+  <div class="card" style="padding:13px 16px 6px">
+    <div class="row" style="margin-bottom:4px"><span class="sec">怎么运行</span><span class="grow"></span><span class="f12 t3">每个空间的每个插件各跑一份，互相看不到</span></div>
+    <div class="kv2"><span class="t2">运行在</span><span class="f13">单独的进程里 · 不和其他插件、不和云匠共用</span></div>
+    <div class="kv2"><span class="t2">能连的地址</span><span class="f13"><span class="mono f12">jira.tita.work</span> · 别的地址一律连不上</span></div>
+    <div class="kv2"><span class="t2">账号密码</span><span class="f13">插件拿不到原文 · 发请求时由云匠在出口处填进去</span></div>
+    <div class="kv2"><span class="t2">最近一次启动</span><span class="f13">今天 09:12 · 运行正常</span></div>
+  </div>
+</main><aside class="glass pn" style="width:288px;flex:none;padding:16px 14px;gap:12px">
+  <div class="card" style="padding:13px 14px">
+    <div class="mini row"><span class="grow">要重新勾</span><span class="tag tg-b" style="height:20px">1</span></div>
+    <div class="f13" style="line-height:1.55">v2.4.0 改了「改处理人」</div>
+    <div class="f12 t3" style="margin-top:2px;line-height:1.5">升级后有变化的工具回到每次确认，看过再勾</div>
+  </div>
+  <div class="card" style="padding:13px 14px">
+    <div class="mini">AI 同事最近用的</div>
+    <div class="kv2"><span class="t2">按条件查单</span><span class="f13">今天 42 次</span></div>
+    <div class="kv2"><span class="t2">看单子详情</span><span class="f13">今天 18 次</span></div>
+    <div class="kv2"><span class="t2">写评论</span><span class="f13">批了 2 · 拦了 1</span></div>
+    <div class="f12 lnk" style="margin-top:8px;font-weight:500">看被拦记录 ›</div>
+  </div>
+  <div class="card" style="padding:13px 14px">
+    <div class="mini">谁能改这一页</div>
+    <div class="f12 t2" style="line-height:1.6">能管插件的人可以改；其他人只看。</div>
+  </div>
+</aside></div>
+<nav class="dockv glass" aria-label="主菜单"><span class="dki"><span class="ap ap-ai"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg></span></span><span class="dsep"></span><span class="dki"><span class="ap ap-chat"><svg width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="cb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M15 9.6c3.4 0 6.1 2.2 6.1 4.9 0 1.4-.7 2.6-1.8 3.5l.5 2.5-2.9-1.4c-.6.2-1.2.3-1.9.3-3.4 0-6.1-2.2-6.1-4.9s2.7-4.9 6.1-4.9z" fill="#B9DBFF"/><path d="M9.6 3.2c-4 0-7.2 2.6-7.2 5.8 0 1.7.9 3.2 2.3 4.2l-.6 3 3.5-1.7c.6.2 1.3.2 2 .2 4 0 7.2-2.6 7.2-5.8S13.6 3.2 9.6 3.2z" fill="url(#cb1)"/><circle cx="6.8" cy="9" r="1" fill="#fff"/><circle cx="9.6" cy="9" r="1" fill="#fff"/><circle cx="12.4" cy="9" r="1" fill="#fff"/></svg></span><b>4</b></span><span class="dki"><span class="ap ap-pub"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 2.6l8.4 4.7L12 12 3.6 7.3z" fill="#FFE2A8"/><path d="M3.6 7.3L12 12v9.4l-8.4-4.7z" fill="#fff" opacity=".95"/><path d="M20.4 7.3L12 12v9.4l8.4-4.7z" fill="#fff" opacity=".7"/><path d="M7.8 4.9l8.4 4.7v3.2" stroke="#FF8A00" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg></span><b>1</b></span><span class="dki"><span class="ap ap-rb"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></svg></span></span><span class="dki"><span class="ap ap-sk"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 13.2l8.6-4.4L12 4.4 3.4 8.8z" fill="#fff"/><path d="M3.4 12.6L12 17l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/><path d="M3.4 16.2L12 20.6l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg></span></span><span class="grow"></span><span class="dki on"><span class="ap ap-mkt"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><path d="M16.9 13.2l1.1 2.7 2.7 1.1-2.7 1.1-1.1 2.7-1.1-2.7-2.7-1.1 2.7-1.1z" fill="#fff"/></svg></span></span><span class="dki"><span class="ap ap-set"><svg width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="gr1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#D9DCE3"/></linearGradient></defs><path d="M12 1.8l1.6 2.4 2.8-.7.5 2.9 2.8.9-.9 2.8 2.2 1.9-2.2 1.9.9 2.8-2.8.9-.5 2.9-2.8-.7L12 22.2l-1.6-2.4-2.8.7-.5-2.9-2.8-.9.9-2.8-2.2-1.9 2.2-1.9-.9-2.8 2.8-.9.5-2.9 2.8.7z" fill="url(#gr1)"/><circle cx="12" cy="12" r="5.2" fill="#8D919B"/><circle cx="12" cy="12" r="2.6" fill="#E9EBF0"/></svg></span></span></nav>
+
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>

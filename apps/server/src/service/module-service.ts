@@ -34,6 +34,7 @@ import {
   type RecommendedModule,
   type RecommendedModuleList,
   type SetAiToolsRequest,
+  type SetNoConfirmRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
   type SetModuleRuntimeRequest,
@@ -66,6 +67,9 @@ import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service
 import {
   approvedOf,
   aiToolsOf,
+  canonical,
+  flowToolsOf,
+  noConfirmAfter,
   keyGate,
   lockModules,
   manifestOf,
@@ -94,6 +98,8 @@ import {
   customOffers,
   executorRuns,
   mcpOf,
+  installedRow,
+  installedRows,
   placeOf,
   viewerOf,
   visibleTo,
@@ -131,6 +137,8 @@ interface Module {
   state: ModuleState;
   /** its package (06 §12.6), at its newest version; null once the package is gone */
   pkg: CustomEntity | null;
+  /** the same at the version installed here, the one calls go to */
+  here: CustomEntity | null;
 }
 
 /**
@@ -140,17 +148,7 @@ interface Module {
 export function manifestHash(full: PluginManifest): string {
   const m = { ...full };
   delete m.recommend;
-  const sorted = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(sorted)
-      : v && typeof v === 'object'
-        ? Object.fromEntries(
-            Object.entries(v)
-              .sort(([a], [b]) => (a < b ? -1 : 1))
-              .map(([k, x]) => [k, sorted(x)]),
-          )
-        : v;
-  return sha256(JSON.stringify(sorted(m)));
+  return sha256(canonical(m));
 }
 
 const snapshotExpiry = (s: SourceSettings, row: ModuleEntity) =>
@@ -188,6 +186,11 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
     for (const id of [...offers.keys()]) if (id !== only) offers.delete(id);
     for (const id of [...rows.keys()]) if (id !== only) rows.delete(id);
   }
+  const here = new Map(
+    (only ? [await installedRow(tx, only)] : await installedRows(tx)).flatMap((r) =>
+      r ? [[r.moduleId, r]] : [],
+    ),
+  );
   const out = new Map<string, Module>();
   for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
     const offer = offers.get(id) ?? null;
@@ -202,6 +205,7 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
       row,
       state,
       pkg,
+      here: here.get(id) ?? null,
     });
   }
   return out;
@@ -284,6 +288,14 @@ const customOf = (p: CustomEntity | null, v: Viewer): ModuleRow['custom'] =>
     ? { kind: p.kind, place: placeOf(p) }
     : null;
 
+/** Only a service's tools are asked about before a flow runs them; one kept to tickets is in no flow. */
+function flowTools(m: Module): ModuleRow['flow_tools'] {
+  if (!installedHere(m) || !m.row || m.here?.kind !== 'mcp' || placeOf(m.here) === 'ticket')
+    return null;
+  const tools = flowToolsOf(m.row, !!mcpOf(m.here).declared);
+  return tools.length ? tools : null;
+}
+
 function toWire(
   s: SourceSettings,
   m: Module,
@@ -323,6 +335,7 @@ function toWire(
       approved: !!m.row && installed && scopesOf(m.row).includes(scope),
     })),
     ai_tools: assistantToolsOf(shown).length ? (installed && m.row ? aiToolsOf(m.row) : []) : null,
+    flow_tools: flowTools(m),
     snapshot_expires_at: expires,
     upgradable: upgradable(m),
     review: upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : null,
@@ -958,6 +971,7 @@ const installing =
       approvedHostScopes: hostScopes as string[],
       approvedSecrets: secrets,
       aiTools: null,
+      noConfirm: {},
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
@@ -1199,6 +1213,7 @@ export function uninstallModule(
         approvedPermissions: {},
         approvedHostScopes: [],
         aiTools: null,
+        noConfirm: {},
         grantsSnapshot: snapshot,
       },
       { expectedRev: rev },
@@ -1264,6 +1279,7 @@ const upgrading =
         version: manifest.version,
         manifestJson: manifest,
         manifestSha256: sha,
+        noConfirm: noConfirmAfter(m.row, manifest),
         // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
         // 同意并升级: every key of the new version as it is
         approvedPermissions: approve
@@ -1338,6 +1354,52 @@ export function setAiTools(
       change: 'ai_tools',
       before: { ai_tools: before },
       after: { ai_tools: after },
+      affected: [],
+    };
+  });
+}
+
+/**
+ * 「流程里免确认」 (06 §12.7 第 4 条): which tools a flow's step runs without asking. Only the card is
+ * waived: the keys, the install policy and the project are checked for each step as before.
+ */
+export function setNoConfirm(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetNoConfirmRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.state !== 'enabled' || !m.row)
+      throw new ApiFailure(
+        409,
+        m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
+      );
+    const now = new Map((flowTools(m) ?? []).map((t) => [t.name, t]));
+    const stray = Object.keys(req.tools).filter((x) => !now.has(x));
+    if (stray.length) throw new ApiFailure(400, 'module.tool_not_found', { tools: stray });
+    const locked = Object.keys(req.tools).filter((x) => req.tools[x] && now.get(x)!.always_asked);
+    if (locked.length) throw new ApiFailure(400, 'module.tool_always_asks', { tools: locked });
+    const before = m.row.noConfirm;
+    const after = Object.fromEntries([
+      ...Object.entries(before).filter(([x]) => !(x in req.tools)),
+      ...Object.entries(req.tools).flatMap(([x, on]) => (on ? [[x, 'on'] as const] : [])),
+    ]);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { noConfirm: after },
+      { expectedRev: req.rev },
+    );
+    return {
+      row,
+      change: 'no_confirm',
+      before: { no_confirm: before },
+      after: { no_confirm: after },
       affected: [],
     };
   });

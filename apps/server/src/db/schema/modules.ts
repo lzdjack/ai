@@ -57,6 +57,11 @@ export const workspaceModules = workspaceTable(
      * `known`: the tools there were when somebody last looked, so an upgrade's new ones are marked
      */
     aiTools: jsonb().$type<{ tools: Record<string, AiPluginToolMode>; known: string[] }>(),
+    /**
+     * the tools a flow's step runs without a confirm card (06 §12.7 第 4 条), by tool name; one not in it
+     * is asked about. `changed`: it was on and an upgrade changed the tool, so it is asked about again
+     */
+    noConfirm: jsonb().$type<Record<string, 'on' | 'changed'>>().notNull().default({}),
     installedBy: uuid().references(() => users.id),
     uninstalledAt: timestamp({ withTimezone: true }),
     /** at uninstall: which roles held its keys and the single-key bindings, deny ones included */

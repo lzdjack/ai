@@ -21,6 +21,7 @@ import {
   type PluginMarketList,
   type AiPluginToolMode,
   type SetAiToolsRequest,
+  type SetNoConfirmRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
@@ -81,6 +82,7 @@ export interface MarketCalls extends PluginSettingsCalls {
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
   setAiTools(id: string, body: SetAiToolsRequest): Promise<ModuleRow>;
+  setNoConfirm(id: string, body: SetNoConfirmRequest): Promise<ModuleRow>;
   /** 谁能用上 of an installed plugin */
   setPolicy(id: string, body: SetInstallPolicyRequest): Promise<ModuleRow>;
   /** 可安装: the caller installs it for themselves (true) or takes it off */
@@ -831,6 +833,7 @@ function Detail(p: {
             {...(can ? { onEnv: () => p.onAct('runtime'), onMove: () => p.onAct('move') } : {})}
           />
           <AiTools m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
+          <NoConfirm m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
           <ForMeCard
             m={m}
             audience={p.audience}
@@ -976,6 +979,100 @@ function AiTools(p: {
   );
 }
 
+/**
+ * 「流程里免确认」(定稿图 `PC-插件市场-流程免确认`, 06 §12.7 第 4 条): the tools flows ask about first, each
+ * with a switch that waives the card; what deletes, is high-risk or gave no manifest keeps its card.
+ */
+function NoConfirm(p: {
+  m: ModuleRow;
+  calls: MarketCalls;
+  onRow: (m: ModuleRow) => void;
+  onFailed: () => Promise<unknown>;
+}) {
+  const t = useT();
+  const { m } = p;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!m.flow_tools || m.state !== 'enabled') return null;
+  const set = (name: string, on: boolean) => {
+    setBusy(true);
+    setError(null);
+    p.calls
+      .setNoConfirm(m.id, { tools: { [name]: on }, ...(m.rev === null ? {} : { rev: m.rev }) })
+      .then(p.onRow, (e: unknown) => {
+        setError(errText(e));
+        return p.onFailed();
+      })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="card mk-card mk-tools">
+      <div className="row" style={{ marginBottom: 2 }}>
+        <span className="mk-sec">{t('mk.nc')}</span>
+        <span className="grow" />
+        <span className="f12 t3">{t('mk.nc_sub')}</span>
+      </div>
+      {m.flow_tools.map((x) => (
+        <div key={x.name} className="row g12 mk-tool">
+          <span className="col grow mk-tool-txt">
+            <span className="row g8">
+              <span className="f13 w6 ell">{x.title}</span>
+              <span className={`cc-tag cc-tag-${KIND_TAG[x.kind]}`}>
+                {t(`mk.ai_kind.${x.kind}`)}
+              </span>
+              {x.changed ? <span className="cc-tag cc-tag-o">{t('mk.nc_changed')}</span> : null}
+            </span>
+            <span className="f12 t3 mono ell">{`${m.id}.${x.name}`}</span>
+          </span>
+          <span className={`f12 ${x.no_confirm ? 't2' : 't3'}`}>
+            {x.always_asked
+              ? t(`mk.nc_always.${x.always_asked}`)
+              : t(x.no_confirm ? 'mk.nc_on' : 'mk.nc_off')}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            className="cc-switch"
+            aria-label={`${t('mk.nc')} ${x.title}`}
+            aria-checked={x.no_confirm}
+            disabled={busy || !m.manage.allowed || !!x.always_asked}
+            onClick={() => set(x.name, !x.no_confirm)}
+          />
+        </div>
+      ))}
+      {error ? <div className="wb-err">{error}</div> : null}
+      <div className="row g6 f12 t3 mk-tool-foot">
+        <LockIcon width={12} height={12} />
+        {t('mk.nc_foot')}
+      </div>
+    </div>
+  );
+}
+
+/** 右栏「要重新勾」：勾过免确认、升级后变了的工具，先回到每次确认 */
+function ChangedTools({ m }: { m: ModuleRow }) {
+  const t = useT();
+  const changed = m.state === 'enabled' ? (m.flow_tools ?? []).filter((x) => x.changed) : [];
+  if (!changed.length) return null;
+  return (
+    <div className="card mk-rcard">
+      <div className="wb-mini row">
+        <span className="grow">{t('mk.nc_again')}</span>
+        <span className="cc-tag cc-tag-b">{changed.length}</span>
+      </div>
+      <div className="f13" style={{ lineHeight: 1.6 }}>
+        {t('mk.nc_again_what', {
+          version: m.installed_version ?? m.version,
+          tools: changed.map((x) => t('mk.ai_wait_tool', { title: x.title })).join(''),
+        })}
+      </div>
+      <div className="f12 t3" style={{ lineHeight: 1.6 }}>
+        {t('mk.nc_again_sub')}
+      </div>
+    </div>
+  );
+}
+
 /** 右栏「等你批准」：升级新加的工具，给不给用等管理插件的人决定 */
 function NewTools({ m }: { m: ModuleRow }) {
   const t = useT();
@@ -1072,6 +1169,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
       <ScrollArea className="grow">
         <div className="col g12">
           <NewTools m={m} />
+          <ChangedTools m={m} />
           <SourceCard m={m} />
           <div className="card mk-rcard">
             <div className="wb-mini">{t('mk.perm')}</div>
