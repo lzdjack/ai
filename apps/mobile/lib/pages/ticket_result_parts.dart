@@ -550,7 +550,7 @@ class _HaltedCardState extends ConsumerState<HaltedCard> {
               if (h.access) button(l.wbHaltAddAccount, widget.onAddAccount, pri: true),
               for (final o in h.options) button(o, () => _say(o)),
               if (h.session == null) button(l.wbHaltGoOn, () => _say(l.wbHaltGoOnSay)),
-              button(l.wbHaltSkip, () => _say(l.wbHaltSkipSay)),
+              if (!h.options.contains(l.wbHaltSkip)) button(l.wbHaltSkip, () => _say(l.wbHaltSkipSay)),
             ],
             if (_error != null) CcErrorText(_error!),
           ],

@@ -301,6 +301,21 @@ function detailOf(args: unknown): string {
     : JSON.stringify(args);
 }
 
+/** 先不做的存的是完整的参数；给人看只列里面的值，一行写完 */
+export function laterWords(detail: string): string {
+  const values = (v: unknown): string[] =>
+    v === null || v === undefined
+      ? []
+      : typeof v === 'object'
+        ? Object.values(v).flatMap(values)
+        : [String(v as string | number | boolean)];
+  try {
+    return values(JSON.parse(detail)).join(' ');
+  } catch {
+    return detail; // 太长，存的时候截断了
+  }
+}
+
 /** 给模型看的被拦说明 */
 export function blockText(b: BlockDraft): string {
   if (b.kind === 'later')

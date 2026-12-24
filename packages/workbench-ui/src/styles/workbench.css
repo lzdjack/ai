@@ -1220,9 +1220,17 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
+/* the card is what one reads first: its title is not faded out under the tabs */
+.wb-flow-scroll:has(.wb-flow.has-result) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
 .wb-res-wrap,
 .wb-flow.has-result > * {
   flex: none;
+}
+.wb-res-wrap {
+  scroll-margin-top: 12px;
 }
 .wb-res {
   margin-left: 40px;

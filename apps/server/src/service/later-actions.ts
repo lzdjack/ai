@@ -17,7 +17,7 @@ import {
   aiSettings,
   aiTasks,
 } from '../db/schema/index.ts';
-import { LATER_DETAIL_CHARS, sameActionOf } from '../ai/guard.ts';
+import { LATER_DETAIL_CHARS, laterWords, sameActionOf } from '../ai/guard.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { MOBILE_ARGS_MAX } from '../ai/tools.ts';
 import { roundAsks } from '../repo/ai-task-repo.ts';
@@ -106,7 +106,7 @@ export async function ticketWork(
       action: {
         id: r.id,
         action: r.action,
-        detail: r.detail,
+        detail: laterWords(r.detail),
         state: stateOf(r),
         strong_auth: strong.has(r.tier),
         pc_only: laterPcOnly(r),

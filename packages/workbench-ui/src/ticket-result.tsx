@@ -422,9 +422,11 @@ export function HaltedCard({
               {t('wb.halt.go_on')}
             </Button>
           )}
-          <Button disabled={busy} onClick={() => say(t('wb.halt.skip_say'))}>
-            {t('wb.halt.skip')}
-          </Button>
+          {h.options.includes(t('wb.halt.skip')) ? null : (
+            <Button disabled={busy} onClick={() => say(t('wb.halt.skip_say'))}>
+              {t('wb.halt.skip')}
+            </Button>
+          )}
         </div>
       ) : null}
       {failed ? <div className="f12 wb-res-bad">{failed}</div> : null}

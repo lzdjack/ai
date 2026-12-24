@@ -11,6 +11,7 @@ import {
   aiSessionViews,
   aiTasks,
   nodeRuns,
+  tickets,
   workItems,
 } from '../db/schema/index.ts';
 import { postAiInbox } from '../ai/inbox.ts';
@@ -19,6 +20,7 @@ import { AI_TASK_STEP } from '../orchestrator/flow.ts';
 import { completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { roundAsks, turnTail, workedSince } from '../repo/ai-task-repo.ts';
 import { runnerCanHostComputers, teamComputerRunner } from '../repo/computer-repo.ts';
+import { publish } from './changes.ts';
 
 /** 这一步为什么停下交给人；节点的原因写成 `stopped: <这里>`（round-reason.ts 换成人话），missing 后面跟缺的是什么 */
 export type StepLimit =
@@ -159,6 +161,21 @@ export async function afterTaskTurn(
   if (await childrenBusy(tx, task.id)) return again('nudge', n, s.taskWaitMs, 'children');
   if (n >= s.taskResumeMax) return giveUp('no_delivery');
   await again('nudge', n + 1, 0, null);
+}
+
+/** 任务会话停下了：开着这张单的页面重读一遍（停下在等人、点头的那件做完了没有，都不改工单这一行） */
+export async function tellTicket(tx: Orm, workspaceId: string, sessionId: string): Promise<void> {
+  const [t] = await tx
+    .select({ id: tickets.id, rev: tickets.rev, projectId: tickets.projectId })
+    .from(aiTasks)
+    .innerJoin(tickets, eq(tickets.id, aiTasks.workItemId))
+    .where(eq(aiTasks.sessionId, sessionId));
+  if (!t) return;
+  await publish(
+    tx,
+    { workspaceId, actorUserId: null, clientSource: 'system_sync' },
+    { entity: 'ticket', entityId: t.id, op: 'upsert', rev: t.rev, projectId: t.projectId },
+  );
 }
 
 /** 子任务还有在干活（或等着接上）的：没有回合、没有没读的输入才算停下 */

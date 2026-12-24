@@ -28,7 +28,7 @@ import {
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { codeHostWriteOn, LATER } from '../ai/guard.ts';
+import { codeHostWriteOn, LATER, laterWords } from '../ai/guard.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
@@ -307,7 +307,7 @@ function blockedItem(
     kind: r.kind as AiBlockedItem['kind'],
     tool: r.toolName,
     action: r.action,
-    detail: r.detail,
+    detail: r.kind === LATER.kind ? laterWords(r.detail) : r.detail,
     reason: reasonText(r.reason),
     session_id: r.sessionId,
     session_title: title,

@@ -601,7 +601,7 @@ describe('修单中途不停', () => {
       { chose: '用现在的提示' },
     ]);
     expect(d.rounds[0]!.later).toMatchObject([
-      { action: 'comment: 正在修，预计今天好', state: 'todo' },
+      { action: 'comment: 正在修，预计今天好', detail: '正在修，预计今天好', state: 'todo' },
     ]);
     expect(posted).toEqual([]);
     // 工单列表上也说得出来
@@ -626,6 +626,14 @@ describe('修单中途不停', () => {
     expect((await release(d.rounds[0]!.later[0]!, G)).status).toBe(404);
 
     // 点了第一件：做完它以后又想做一次、还想做第二件，都仍然先不做
+    const told = () =>
+      su
+        .query(
+          `select count(*)::int n from change_stream where entity = 'ticket' and entity_id = $1`,
+          [id],
+        )
+        .then((r) => r.rows[0].n as number);
+    const before = await told();
     scripts.set(title, [mail('第一条'), mail('第一条'), mail('第二条'), '发了一条。']);
     expect((await release(d.rounds[0]!.later[0]!)).status).toBe(200);
     const after = await until('the comment', async () => {
@@ -633,6 +641,8 @@ describe('修单中途不停', () => {
       return !scripts.get(title)!.length && x.rounds[0]!.later[0]!.state === 'done' && x;
     });
     expect(posted).toEqual(['第一条']);
+    // 做完了告诉开着这张单的页面，不用人刷新
+    await until('the pages are told', async () => (await told()) > before);
     expect(after.rounds[0]!.later.map((l) => [l.action, l.state])).toEqual([
       ['comment: 第一条', 'done'],
       ['comment: 第二条', 'todo'],

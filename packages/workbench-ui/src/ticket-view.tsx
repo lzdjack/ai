@@ -706,6 +706,7 @@ export function TicketView(
   const submit = () => {
     const v = text.trim();
     if (!v || blocked) return;
+    if (r) asked.current = `${k.id}:${r.round}`;
     send(() => p.onAsk?.(v) ?? Promise.resolve());
   };
   // the triage follows what came in: the maker's words, or the first round's line
@@ -716,18 +717,17 @@ export function TicketView(
   const [changes, setChanges] = useState<Changes>({});
   useEffect(() => setChanges({}), [k.id, r?.round]);
   // the newest round is at the bottom: open each ticket there; an answer grows when it comes in. A
-  // result waiting for its review is on top: open there, an answer to a question still comes into view
+  // result waiting for its review is on top: stay there while the conversation loads, until something
+  // is asked here: then its answer comes into view
   const end = useRef<HTMLDivElement>(null);
   const newest = k.flow.at(-1);
   const tail = newest?.kind === 'ai' ? `${newest.state}:${newest.text.length}` : '';
   const top = useRef<HTMLDivElement>(null);
-  const opened = useRef('');
+  const asked = useRef('');
   useEffect(() => {
-    const key = `${k.id}:${r?.round ?? ''}`;
-    const first = opened.current !== key;
-    opened.current = key;
     // braces: scrollIntoView returns a promise in newer browsers, never hand it to React
-    if (r && (first || newest?.kind !== 'ai')) void top.current?.scrollIntoView({ block: 'start' });
+    if (r && asked.current !== `${k.id}:${r.round}`)
+      void top.current?.scrollIntoView({ block: 'start' });
     else void end.current?.scrollIntoView({ block: 'end' });
   }, [k.id, r?.round, k.flow.length, tail]);
   return (

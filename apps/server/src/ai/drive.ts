@@ -57,7 +57,7 @@ import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
 import { haltCall, toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
-import { afterTaskTurn } from '../service/ai-task-resume.ts';
+import { afterTaskTurn, tellTicket } from '../service/ai-task-resume.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
@@ -365,8 +365,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           for (const x of opened.values())
             if (x.session.kind === 'task') {
               const f = (await liveOf(x.conversation.id))?.runFailure;
-              await inTx((tx) =>
-                afterTaskTurn(
+              await inTx(async (tx) => {
+                await afterTaskTurn(
                   tx,
                   {
                     workspaceId: lease.workspaceId,
@@ -375,8 +375,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
                     detail: f?.detail ?? null,
                   },
                   s,
-                ),
-              );
+                );
+                await tellTicket(tx, lease.workspaceId, x.session.id);
+              });
             }
         await harness.close(ctx);
         await releaseAiSession(d.db, lease, wake.at === undefined ? null : new Date(wake.at), s);
