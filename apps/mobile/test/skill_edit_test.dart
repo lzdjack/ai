@@ -177,11 +177,7 @@ void main() {
       final server = _Server();
       await _pump(tester, server, SkillEditPage(id: kind));
       expect(find.text(_l.mSkEnable), findsNothing);
-      final how = {
-        'card': _l.skRailCardHow(_names[kind]!),
-        'layout': _l.skRailLayoutHow,
-        'triage': _l.skRailTriageHow,
-      };
+      final how = {'card': _l.skRailCardHow(_names[kind]!), 'layout': _l.skRailLayoutHow, 'triage': _l.skRailTriageHow};
       expect(find.text(how[kind]!), findsOneWidget);
 
       // not published yet: it goes out as the version it has
