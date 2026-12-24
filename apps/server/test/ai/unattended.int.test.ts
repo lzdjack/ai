@@ -814,7 +814,15 @@ describe('断了自己接着做', () => {
   });
 
   it('接了 3 次都不行：停下交给人，说清为什么', async () => {
-    const id = await arrives('图片不显示', [push, down(), down(), down(), down(), ...done]);
+    const id = await arrives('图片不显示', [
+      push,
+      down(),
+      down(),
+      down(),
+      // 权限不够不是额度用完，不能一直等下去
+      new Error('403 insufficient permissions for this model'),
+      ...done,
+    ]);
     const d = await until('the hand-over', async () => {
       const x = await detail(id);
       return x.rounds[0]!.status === 'needs_help' && x;

@@ -65,9 +65,9 @@ export const resumePending = sql<boolean>`exists (select 1 from work_items w
   where w.singleton_key like 'ai_task_resume:' || ${aiTasks.id}::text || ':%'
     and w.status in ('queued', 'leased'))`;
 
-/** 供应商说额度、频率到顶时的几种说法 */
+/** 供应商说额度、频率到顶时的几种说法；只认说清楚的，权限不够、没开通这些等多久都不会好 */
 const QUOTA =
-  /\b(402|429)\b|quota|rate.?limit|usage.?limit|insufficient|billing|credit|额度|余额|限流/i;
+  /\b(402|429)\b|quota|(rate|usage).?limit|insufficient.?(balance|credit|fund)|credit balance|额度|余额不足|欠费|限流/i;
 
 const SENT = /^(resume|nudge):(\d+):(\d+)$/;
 
