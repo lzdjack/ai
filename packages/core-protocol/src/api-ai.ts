@@ -9,7 +9,6 @@ export { UiElement, UiSpec } from '@cloudcraft/ui-spec';
 import { Type, type Static } from 'typebox';
 import {
   AI_ABOUT_KINDS,
-  AI_MEMORY_SCOPES,
   AI_ACTION_TIERS,
   AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
@@ -418,43 +417,20 @@ export const UpdateAiConstraintRequest = Type.Object({
 export type UpdateAiConstraintRequest = Static<typeof UpdateAiConstraintRequest>;
 
 /**
- * 记忆（AC7c，06 §16.2 D12）：个人的（本人写的、AI 记下的）和团队知识。pending_confirm：个人的是 AI 在读过
- * 外部内容的那一轮记下的，等本人确认；团队知识是成员提的，等能管 AI 设置的人批准。
+ * 只有本人的记忆（06 §16.20 第 9 条）：本人写的、AI 记下的。pending_confirm：AI 在读过外部内容的那一轮记下的，
+ * 等本人确认。列表在 `/remembered`，和全队共用的一起。
  */
 export const AiMemory = Type.Object({
   id: uuid,
-  scope: Type.Enum([...AI_MEMORY_SCOPES]),
   text: Type.String(),
   status: Type.Enum(['active', 'pending_confirm']),
-  /** person：本人写的或改过的（团队知识是谁提的）；ai：AI 在某个话题里记下的 */
-  by: Type.Enum(['person', 'ai']),
-  /** 团队知识：谁提的 */
-  author: Nullable(Type.String()),
-  /** 是我写的 / 我提的 */
-  mine: Type.Boolean(),
-  /** AI 记下的：在哪个话题 */
-  source_session_id: Nullable(uuid),
-  source_title: Nullable(Type.String()),
   updated_at: Type.String({ format: 'date-time' }),
 });
 export type AiMemory = Static<typeof AiMemory>;
-export const AiMemoryList = Type.Object({
-  items: Type.Array(AiMemory),
-  /** 能批准、改、删团队知识 */
-  can_approve: Type.Boolean(),
-  /** 每次回答带上最近几条个人记忆 */
-  keeps: Type.Integer(),
-});
-export type AiMemoryList = Static<typeof AiMemoryList>;
-export const CreateAiMemoryRequest = Type.Object({
-  scope: Type.Enum([...AI_MEMORY_SCOPES]),
+export const SaveAiMemoryRequest = Type.Object({
   text: Type.String({ minLength: 1, maxLength: 500 }),
 });
-export type CreateAiMemoryRequest = Static<typeof CreateAiMemoryRequest>;
-export const UpdateAiMemoryRequest = Type.Object({
-  text: Type.String({ minLength: 1, maxLength: 500 }),
-});
-export type UpdateAiMemoryRequest = Static<typeof UpdateAiMemoryRequest>;
+export type SaveAiMemoryRequest = Static<typeof SaveAiMemoryRequest>;
 
 /**
  * 定时的规则（AC7a，06 §16.2 D13）：time 是当地的「时:分」，weekly 带星期几（0 = 星期日），hourly 带隔几小时

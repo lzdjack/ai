@@ -3,6 +3,7 @@
 // 两部分：一个 Git 服务器（裸仓 + git http-backend，按 Basic 令牌放行），和一个 MCP 服务——它的工具用
 // `_meta["cloudcraft/slot"]` 说明自己补的是云匠的哪个能力槽：code.git_access@1 给一个临时令牌，
 // code.list_branches@1 列分支；另有一个普通工具 ping，用来看能力槽工具不进按钮。
+// 给了 `search` 时再补 code.search@1（自己搜代码）。
 // 合并、开合并请求没提供，由云匠内置的 Git 补上。
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -156,6 +157,18 @@ const TOOLS = [
   },
 ];
 
+const SEARCH_TOOL = {
+  name: 'search_code',
+  description: '在分支上找包含这段字的行',
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: 'object',
+    properties: { repo: { type: 'string' }, ref: { type: 'string' }, query: { type: 'string' }, limit: { type: 'integer' } },
+    required: ['repo', 'ref', 'query', 'limit'],
+  },
+  _meta: { 'cloudcraft/slot': 'code.search@1' },
+};
+
 export interface McpCodeService {
   url: string;
   /** 每次调用：工具名和参数 */
@@ -164,7 +177,13 @@ export interface McpCodeService {
 }
 
 /** 起 MCP 服务：`token` 是调用时要带的访问令牌；仓库都在 `git` 上，每次给的临时令牌加进它的放行名单。 */
-export async function startMcpCodeService(o: { token: string; git: GitHttpServer }): Promise<McpCodeService> {
+export async function startMcpCodeService(o: {
+  token: string;
+  git: GitHttpServer;
+  /** 补 code.search@1：找到的行；抛错就是这次搜不了 */
+  search?: (args: Record<string, unknown>) => unknown[] | Promise<unknown[]>;
+}): Promise<McpCodeService> {
+  const tools = [...TOOLS, ...(o.search ? [SEARCH_TOOL] : [])];
   const sessions = new Set<string>();
   const svc: McpCodeService = {
     url: '',
@@ -175,7 +194,7 @@ export async function startMcpCodeService(o: { token: string; git: GitHttpServer
     content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
     structuredContent,
   });
-  function callTool(name: string, args: Record<string, unknown>) {
+  async function callTool(name: string, args: Record<string, unknown>) {
     svc.calls.push({ tool: name, args });
     const repo = String(args.repo ?? '');
     if (name === 'repo_access') {
@@ -191,6 +210,12 @@ export async function startMcpCodeService(o: { token: string; git: GitHttpServer
         .map((b) => ({ ...b, default: b.name === 'master', protected: b.name === 'master' }));
       return json({ items });
     }
+    if (name === 'search_code')
+      try {
+        return json({ items: await o.search!(args) });
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text', text: (e as Error).message }] };
+      }
     return { content: [{ type: 'text', text: 'pong' }] };
   }
   const server = http.createServer((req, res) => {
@@ -229,10 +254,10 @@ export async function startMcpCodeService(o: { token: string; git: GitHttpServer
       }
       if (!sessions.has(String(req.headers['mcp-session-id']))) return reply(404, { error: 'session not found' });
       if (r.method?.startsWith('notifications/')) return reply(202);
-      if (r.method === 'tools/list') return ok({ tools: TOOLS });
-      if (r.method !== 'tools/call' || !TOOLS.some((x) => x.name === r.params?.name))
+      if (r.method === 'tools/list') return ok({ tools });
+      if (r.method !== 'tools/call' || !tools.some((x) => x.name === r.params?.name))
         return reply(200, { jsonrpc: '2.0', id: r.id, error: { code: -32601, message: 'not found' } });
-      return ok(callTool(r.params!.name!, r.params?.arguments ?? {}));
+      void callTool(r.params!.name!, r.params?.arguments ?? {}).then((x) => ok(x));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));

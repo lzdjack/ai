@@ -267,6 +267,8 @@ function sample(s: Shape | undefined, name = ''): unknown {
     '1',
     // 工单列表按原单字段筛选：连接器:字段:值
     `${crypto.randomUUID()}:field:value`,
+    // 「AI 记住的」翻页：是不是等我点头|时间|编号
+    `1|${new Date().toISOString()}|${crypto.randomUUID()}`,
   ].find((x) => s.pattern && new RegExp(String(s.pattern)).test(x));
   if (known) return known;
   const long = Number(s.minLength ?? /\{(\d+)\}\$$/.exec(String(s.pattern))?.[1] ?? 1);

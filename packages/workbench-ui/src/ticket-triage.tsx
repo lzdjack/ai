@@ -1,21 +1,22 @@
 // 工单对话流里的团队同事分诊卡、各种状态卡、补充信息请求与三个弹窗（AC9d，01 §10.17、06 §16.18.6～.8）。
 import {
+  LESSON_TEXT_MAX,
   TICKET_KINDS,
   TRIAGE_NOTE_MAX,
-  TRIAGE_RULE_TEXT_MAX,
   type AnswerInfoRequestRequest,
   type ChangeTriageFieldRequest,
-  type CreateTriageRuleRequest,
+  type CreatedLesson,
+  type CreateLessonRequest,
   type InfoRequestKey,
   type ProjectRow,
   type RetriageRequest,
   type TicketTriageView,
   type TriageFieldKey,
   type TriageInfoRequestSummary,
-  type TriageRuleRow,
   type TriageSuggestionView,
 } from '@cloudcraft/core-protocol';
 import {
+  BookIcon,
   CheckIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -28,6 +29,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { UiCard, UiFormCard, type UiFieldMeta } from '@cloudcraft/ui-spec-react';
 import { Fragment, useMemo, useRef, useState } from 'react';
+import { namesOf } from './ai-memory.tsx';
 import { hm } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { SmallDialog } from './settings-parts.tsx';
@@ -51,7 +53,8 @@ export interface TriageCalls {
     body: AnswerInfoRequestRequest,
   ): Promise<TicketTriageView>;
   skipInfoRequest(ticketId: string, reqId: string): Promise<TicketTriageView>;
-  proposeRule(body: CreateTriageRuleRequest): Promise<TriageRuleRow>;
+  /** 「以后都这样」：教一句分单时用的（docs/06 §16.20.1 第 9 条） */
+  teach(body: CreateLessonRequest): Promise<CreatedLesson>;
 }
 
 const SEVERITIES = ['P0', 'P1', 'P2', 'P3'] as const;
@@ -100,8 +103,8 @@ export function TicketTriageSection(p: {
   const [error, setError] = useState<string | null>(null);
   const [changing, setChanging] = useState<TriageSuggestionView | null>(null);
   const [retriaging, setRetriaging] = useState(false);
-  const [ruleDraft, setRuleDraft] = useState<string | null>(null);
-  const [ruleDone, setRuleDone] = useState(false);
+  const [always, setAlways] = useState<string | null>(null);
+  const [taught, setTaught] = useState<CreatedLesson | null>(null);
   const cardAnchorRef = useRef<HTMLDivElement>(null);
   const infoAnchorRef = useRef<HTMLDivElement>(null);
 
@@ -172,7 +175,7 @@ export function TicketTriageSection(p: {
     p.ticketStatus !== 'done' &&
     latest?.status !== 'running';
 
-  const openProposeFor = (key: TriageFieldKey) => {
+  const askAlways = (key: TriageFieldKey) => {
     const s = latest?.suggestions.find((x) => x.key === key);
     if (!s?.decision) return;
     const valText = displayDecisionValue(
@@ -183,9 +186,9 @@ export function TicketTriageSection(p: {
       view.assignee_candidates,
       t,
     );
-    setRuleDone(false);
-    setRuleDraft(
-      t('triage.rule.prefill', {
+    setTaught(null);
+    setAlways(
+      t('triage.always.prefill', {
         field: t(`triage.field.${key}`),
         value: valText,
       }),
@@ -325,7 +328,7 @@ export function TicketTriageSection(p: {
                   },
                   onUndo: (key) =>
                     void runMutation(() => p.calls.undo(p.ticketId, latest.id, key), key),
-                  onProposeRule: openProposeFor,
+                  onProposeRule: askAlways,
                 }}
                 missing={{
                   keyLabel: (k) => t(`triage.ask.name.${k}`),
@@ -433,10 +436,31 @@ export function TicketTriageSection(p: {
             ) : null}
 
             {error ? <div className="ob-err">{error}</div> : null}
-            {ruleDone ? (
-              <div className="tr-reply-bar">
+            {always !== null ? (
+              <AlwaysCard
+                key={always}
+                text={always}
+                onClose={() => setAlways(null)}
+                onYes={async (text) => {
+                  setTaught(
+                    await p.calls.teach({
+                      text,
+                      used_for: 'triage',
+                      source_ticket_id: p.ticketId,
+                    }),
+                  );
+                  setAlways(null);
+                }}
+              />
+            ) : null}
+            {taught ? (
+              <div className="tr-reply-bar" role="status">
                 <CheckIcon width={12} height={12} />
-                <span>{t('triage.rule.submitted_toast')}</span>
+                <span>
+                  {taught.status === 'pending'
+                    ? t('remembered.asked', { who: namesOf(taught.deciders, t) })
+                    : t('triage.always.saved')}
+                </span>
               </div>
             ) : null}
           </div>
@@ -514,19 +538,6 @@ export function TicketTriageSection(p: {
           onSubmit={async (note) => {
             await runMutation(() => p.calls.retriage(p.ticketId, note ? { note } : {}));
             setRetriaging(false);
-          }}
-        />
-      ) : null}
-
-      {ruleDraft !== null ? (
-        <ProposeRuleDialog
-          initialText={ruleDraft}
-          ticketNo={p.ticketNo}
-          onClose={() => setRuleDraft(null)}
-          onSubmit={async (text) => {
-            await p.calls.proposeRule({ text, from_ticket_id: p.ticketId });
-            setRuleDraft(null);
-            setRuleDone(true);
           }}
         />
       ) : null}
@@ -974,53 +985,60 @@ function RetriageDialog(p: {
   );
 }
 
-function ProposeRuleDialog(p: {
-  initialText: string;
-  ticketNo: string;
+/** 改完问一句「以后都这样」：那句话能改字，点了才记住 */
+function AlwaysCard(p: {
+  text: string;
   onClose: () => void;
-  onSubmit: (text: string) => Promise<void>;
+  onYes: (text: string) => Promise<void>;
 }) {
   const t = useT();
-  const [text, setText] = useState(p.initialText);
+  const [text, setText] = useState(p.text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const trimmed = text.trim();
   return (
-    <SmallDialog
-      title={t('triage.rule.propose_title')}
-      action={t('triage.rule.submit_to_admin')}
-      cancel={t('ob.cancel')}
-      busy={busy}
-      disabled={!trimmed || trimmed.length > TRIAGE_RULE_TEXT_MAX}
-      error={error}
-      onClose={p.onClose}
-      onSubmit={() => {
-        setBusy(true);
-        setError(null);
-        void p
-          .onSubmit(trimmed)
-          .catch((e) => setError(errText(e)))
-          .finally(() => setBusy(false));
-      }}
-      body={
-        <div className="col g10" style={{ marginTop: 10 }}>
-          <div className="f12 t3">{t('triage.rule.from_ticket', { no: p.ticketNo })}</div>
-          <textarea
-            className="wb-input st-area"
-            rows={3}
-            maxLength={TRIAGE_RULE_TEXT_MAX}
-            placeholder={t('triage.rule.text_ph')}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <div className="row g8 f12 t3">
-            <span className="grow">{t('triage.rule.scope_hint')}</span>
-            <span>
-              {trimmed.length}/{TRIAGE_RULE_TEXT_MAX}
-            </span>
-          </div>
-        </div>
-      }
-    />
+    <div className="card tr-always">
+      <div className="row g8">
+        <span className="tr-always-ic">
+          <BookIcon width={13} height={13} />
+        </span>
+        <span className="f14 w7 grow">{t('triage.always.title')}</span>
+      </div>
+      <textarea
+        className="cc-textarea"
+        rows={1}
+        maxLength={LESSON_TEXT_MAX}
+        placeholder={t('triage.always.ph')}
+        aria-label={t('triage.always.title')}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {error ? <div className="ob-err">{error}</div> : null}
+      <div className="row g8 tr-always-foot">
+        <span className="f12 t3 grow">{t('triage.always.hint')}</span>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          disabled={busy}
+          onClick={p.onClose}
+        >
+          {t('triage.always.no')}
+        </button>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={busy || !text.trim()}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            void p
+              .onYes(text.trim())
+              .catch((e) => setError(errText(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          {t('triage.always.yes')}
+        </button>
+      </div>
+    </div>
   );
 }

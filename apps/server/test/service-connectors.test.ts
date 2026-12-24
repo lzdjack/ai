@@ -88,6 +88,7 @@ const slots: [string, string][] = [
   ['connector-code', 'code.verify@1'],
   ['connector-code', 'code.merge@1'],
   ['connector-code', 'code.git_auth@1'],
+  ['connector-code', 'code.search@1'],
   ['connector-tickets', 'tickets.query_text@1'],
   ['connector-release', 'release.publish@1'],
   ['connector-release', 'release.current@1'],
@@ -239,6 +240,22 @@ describe('插件声明的连接器类型（M2u-3a、M2w-3）', () => {
 
     answers.set('connector-code__code_git_auth', { header: 'Authorization' });
     await expect(code.gitAuth({ token: 't' })).rejects.toThrow(/answered code.git_auth@1/);
+  });
+
+  it('补了 code.search@1 的能自己搜，参数和结果都照契约；没补的没有这个方法（2.4.0，SE3a）', async () => {
+    const [code] = load();
+    const without = tools.filter((x) => x.name !== 'connector-code__code_search');
+    const [bare] = typeConnectors(types, toolsOf(without), () => ({ url, token: TOKEN }), 5000);
+    if (!isCodeSource(code!) || !isCodeSource(bare!)) throw new Error('no code source');
+    expect(bare.searchCode).toBeUndefined();
+    const items = [{ path: 'src/a.ts', line: 3, text: '导出' }];
+    answers.set('connector-code__code_search', { items });
+    calls.length = 0;
+    const q = { ref: 'main', query: '导出', limit: 5 };
+    expect(await code.searchCode!({ a: 1 }, { token: 'mine' }, 'g/web', q)).toEqual(items);
+    expect(calls[0]!.args).toEqual({ repo: 'g/web', ...q });
+    answers.set('connector-code__code_search', { items: [{ path: 'src/a.ts' }] });
+    await expect(code.searchCode!({}, {}, 'g/web', q)).rejects.toThrow(/answered code.search@1/);
   });
 
   it('发布带链接、本人账号和发布目标；收单的查询语句也经服务', async () => {

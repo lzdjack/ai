@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart' hide Key;
+import '../core/ai_colleague.dart' show decidersText;
 import '../core/theme.dart';
 import '../core/ticket.dart';
 import '../core/triage.dart';
@@ -18,11 +19,7 @@ import '../ui_spec/ui_card.dart';
 
 /// 工单对话页顶部的团队同事分诊区（01 §10.17）
 class TicketTriageSection extends ConsumerStatefulWidget {
-  const TicketTriageSection({
-    super.key,
-    required this.ticket,
-    this.onOpenTicketRef,
-  });
+  const TicketTriageSection({super.key, required this.ticket, this.onOpenTicketRef});
 
   final TicketDetail ticket;
   final void Function(String ref)? onOpenTicketRef;
@@ -38,7 +35,8 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
 
   TicketTriageNotifier get _n => ref.read(ticketTriageProvider(widget.ticket.id).notifier);
 
-  Future<void> _run(Future<void> Function() fn, {String? successToast}) async {
+  /// [fn] 返回一句话就把它显示出来
+  Future<void> _run(Future<Object?> Function() fn) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -46,10 +44,8 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
       _toast = null;
     });
     try {
-      await fn();
-      if (mounted && successToast != null) {
-        setState(() => _toast = successToast);
-      }
+      final said = await fn();
+      if (mounted && said is String) setState(() => _toast = said);
     } on Object catch (e) {
       if (mounted) setState(() => _error = triageErrorText(L.of(context), e));
     } finally {
@@ -103,7 +99,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
     final l = L.of(context);
     switch (s.key) {
       case TriageSuggestionViewKey.assignee:
-        final res = await showCupertinoModalPopup<({String userId, String name, String? ruleText})>(
+        final res = await showCupertinoModalPopup<({String userId, String name, String? always})>(
           context: context,
           builder: (_) => AssigneePickerSheet(
             candidates: view.assigneeCandidates,
@@ -112,17 +108,11 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
           ),
         );
         if (res == null || !mounted) return;
-        await _run(
-          () async {
-            await _n.change(latest.id, TriageFieldKey.assignee, res.userId);
-            if (res.ruleText != null && res.ruleText!.trim().isNotEmpty) {
-              await _n.proposeRule(res.ruleText!.trim());
-            }
-          },
-          successToast: res.ruleText != null && res.ruleText!.trim().isNotEmpty
-              ? l.triageRuleSubmittedToast
-              : l.triageFieldNotifiedAssignee(res.name),
-        );
+        await _run(() async {
+          await _n.change(latest.id, TriageFieldKey.assignee, res.userId);
+          final always = res.always?.trim() ?? '';
+          return always.isEmpty ? l.triageFieldNotifiedAssignee(res.name) : _taught(await _n.teach(always), l);
+        });
       case TriageSuggestionViewKey.severity:
         final cur = s.decision?.value?.toString() ?? s.value?.toString() ?? '';
         final picked = await _showSimplePickSheet(
@@ -185,7 +175,10 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
           Row(
             children: [
               Expanded(
-                child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text)),
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                ),
               ),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -238,23 +231,24 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
   Future<void> _openRetriageSheet(TicketTriageView view) async {
     final note = await showCupertinoModalPopup<String>(
       context: context,
-      builder: (_) => _RetriageSheet(
-        remaining: view.teamAgent.hourlyRemaining,
-        limit: view.teamAgent.hourlyLimit,
-      ),
+      builder: (_) => _RetriageSheet(remaining: view.teamAgent.hourlyRemaining, limit: view.teamAgent.hourlyLimit),
     );
     if (note == null || !mounted) return;
     await _run(() => _n.retriage(note: note));
   }
 
-  Future<void> _openProposeRuleSheet(String prefill) async {
+  /// 记住了，或者等谁点头
+  String _taught(CreatedLesson x, L l) =>
+      x.status == CreatedLessonStatus.pending ? l.rememberedAsked(decidersText(x.deciders, l)) : l.triageAlwaysSaved;
+
+  Future<void> _askAlways(String prefill) async {
     final l = L.of(context);
     final text = await showCupertinoModalPopup<String>(
       context: context,
-      builder: (_) => _ProposeRuleSheet(ticketNo: widget.ticket.no, initial: prefill),
+      builder: (_) => _AlwaysSheet(initial: prefill),
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
-    await _run(() => _n.proposeRule(text.trim()), successToast: l.triageRuleSubmittedToast);
+    await _run(() async => _taught(await _n.teach(text), l));
   }
 
   @override
@@ -268,7 +262,9 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
 
     final l = L.of(context);
     final c = context.cc;
-    final agentName = (view.teamAgent.name?.trim().isNotEmpty ?? false) ? view.teamAgent.name!.trim() : l.teamAgentDefaultName;
+    final agentName = (view.teamAgent.name?.trim().isNotEmpty ?? false)
+        ? view.teamAgent.name!.trim()
+        : l.teamAgentDefaultName;
     final olderHistory = [
       for (final h in view.history)
         if (h.id != latest?.id) h,
@@ -318,11 +314,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
           ),
         ] else if (latest?.status == TriageResultViewStatus.failed) ...[
           const SizedBox(height: 10),
-          CcPill(
-            icon: CupertinoIcons.arrow_right_circle,
-            iconColor: c.text3,
-            text: l.mTriageRound1NoWait,
-          ),
+          CcPill(icon: CupertinoIcons.arrow_right_circle, iconColor: c.text3, text: l.mTriageRound1NoWait),
         ],
         if (_error != null) CcErrorText(_error!),
         if (_toast != null) ...[
@@ -378,10 +370,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
                     style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.inkRed, height: 1.45),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    l.triageFailedNotBlocking,
-                    style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.45),
-                  ),
+                  Text(l.triageFailedNotBlocking, style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.45)),
                 ],
               ),
             ),
@@ -397,10 +386,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      l.mTriageFailedRetryHint,
-                      style: TextStyle(fontSize: 12, color: c.text3),
-                    ),
+                    child: Text(l.mTriageFailedRetryHint, style: TextStyle(fontSize: 12, color: c.text3)),
                   ),
                 ],
               ),
@@ -441,9 +427,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
     // 3. 排队中
     if (latest.status == TriageResultViewStatus.queued) {
       final q = view.queue;
-      final desc = q != null
-          ? l.triageQueuedDesc(shortTimeOf(q.estimatedAt, l), q.position)
-          : l.triageQueuedDescShort;
+      final desc = q != null ? l.triageQueuedDesc(shortTimeOf(q.estimatedAt, l), q.position) : l.triageQueuedDescShort;
       return CcGlass(
         radius: 18,
         padding: const EdgeInsets.all(14),
@@ -541,7 +525,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         onProposeRule: showPropose
             ? () {
                 final disp = _formatDecisionValue(l, s.key, dec?.value, view);
-                _openProposeRuleSheet(l.triageRulePrefill(_fieldLabel(l, s.key), disp));
+                _askAlways(l.triageAlwaysPrefill(_fieldLabel(l, s.key), disp));
               }
             : null,
       );
@@ -716,11 +700,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         );
       }
       if (req.status == TriageInfoRequestSummaryStatus.sent && !req.canAnswer) {
-        return CcPill(
-          icon: CupertinoIcons.chat_bubble_text,
-          iconColor: c.inkOrange,
-          text: l.triageInfoFormFooterOther,
-        );
+        return CcPill(icon: CupertinoIcons.chat_bubble_text, iconColor: c.inkOrange, text: l.triageInfoFormFooterOther);
       }
       return const SizedBox.shrink();
     }
@@ -796,10 +776,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
             )
           else if (req.status == TriageInfoRequestSummaryStatus.answered && req.answeredAt != null)
             Text(
-              l.triageInfoRepliedRetriaged(
-                shortTimeOf(req.answeredAt!, l),
-                req.replyAuthor ?? l.triageInfoReporter,
-              ),
+              l.triageInfoRepliedRetriaged(shortTimeOf(req.answeredAt!, l), req.replyAuthor ?? l.triageInfoReporter),
               style: TextStyle(fontSize: 12, color: c.inkGreen),
             )
           else if (req.status == TriageInfoRequestSummaryStatus.unsupported)
@@ -826,12 +803,7 @@ String _askKeyName(L l, String key) => switch (key) {
 // ---------- 选人底部面板（移动端-工单-团队同事分诊卡 screen 2） ----------
 
 class AssigneePickerSheet extends ConsumerStatefulWidget {
-  const AssigneePickerSheet({
-    super.key,
-    required this.candidates,
-    required this.ticketNo,
-    this.suggestedUserId,
-  });
+  const AssigneePickerSheet({super.key, required this.candidates, required this.ticketNo, this.suggestedUserId});
 
   final List<TriageAssigneeCandidate> candidates;
   final String ticketNo;
@@ -843,21 +815,19 @@ class AssigneePickerSheet extends ConsumerStatefulWidget {
 
 class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
   late String? _selectedId = widget.suggestedUserId ?? widget.candidates.firstOrNull?.userId;
-  late String _selectedName = widget.candidates
-          .where((c) => c.userId == _selectedId)
-          .firstOrNull
-          ?.name ??
+  late String _selectedName =
+      widget.candidates.where((c) => c.userId == _selectedId).firstOrNull?.name ??
       widget.candidates.firstOrNull?.name ??
       '';
   final _search = TextEditingController();
-  final _ruleCtrl = TextEditingController();
-  var _proposeRule = false;
+  final _alwaysCtrl = TextEditingController();
+  var _always = false;
   var _query = '';
 
   @override
   void dispose() {
     _search.dispose();
-    _ruleCtrl.dispose();
+    _alwaysCtrl.dispose();
     super.dispose();
   }
 
@@ -872,8 +842,8 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
     setState(() {
       _selectedId = userId;
       _selectedName = name;
-      if (_proposeRule && _ruleCtrl.text.trim().isEmpty) {
-        _ruleCtrl.text = L.of(context).triageRulePrefill(L.of(context).triageFieldAssignee, name);
+      if (_always && _alwaysCtrl.text.trim().isEmpty) {
+        _alwaysCtrl.text = L.of(context).triageAlwaysPrefill(L.of(context).triageFieldAssignee, name);
       }
     });
   }
@@ -888,9 +858,7 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
     final extraMembers = [
       for (final m in members)
         if (!candIds.contains(m.userId) &&
-            (q.isEmpty
-                ? false
-                : (m.displayName.toLowerCase().contains(q) || m.email.toLowerCase().contains(q))))
+            (q.isEmpty ? false : (m.displayName.toLowerCase().contains(q) || m.email.toLowerCase().contains(q))))
           m,
     ];
 
@@ -1020,7 +988,10 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(m.displayName, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)),
+                                Text(
+                                  m.displayName,
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                                ),
                                 Text(m.email, style: TextStyle(fontSize: 12, color: c.text3)),
                               ],
                             ),
@@ -1035,14 +1006,14 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
           ),
         ],
         const SizedBox(height: 10),
-        // 顺手提一条分诊规则（行高 ≥ 48pt）
+        // 顺手教一句「以后都这样」（行高 ≥ 48pt）
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
             setState(() {
-              _proposeRule = !_proposeRule;
-              if (_proposeRule && _ruleCtrl.text.trim().isEmpty && _selectedName.isNotEmpty) {
-                _ruleCtrl.text = l.triageRulePrefill(l.triageFieldAssignee, _selectedName);
+              _always = !_always;
+              if (_always && _alwaysCtrl.text.trim().isEmpty && _selectedName.isNotEmpty) {
+                _alwaysCtrl.text = l.triageAlwaysPrefill(l.triageFieldAssignee, _selectedName);
               }
             });
           },
@@ -1056,13 +1027,11 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
                   height: 22,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: _proposeRule ? c.btnPriBg : c.glass2,
+                    color: _always ? c.btnPriBg : c.glass2,
                     borderRadius: BorderRadius.circular(6),
-                    border: _proposeRule ? null : Border.all(color: c.borderCtlHover, width: 1.5),
+                    border: _always ? null : Border.all(color: c.borderCtlHover, width: 1.5),
                   ),
-                  child: _proposeRule
-                      ? const Icon(CupertinoIcons.checkmark_alt, size: 14, color: Color(0xFFFFFFFF))
-                      : null,
+                  child: _always ? const Icon(CupertinoIcons.checkmark_alt, size: 14, color: Color(0xFFFFFFFF)) : null,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1072,7 +1041,7 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
             ),
           ),
         ),
-        if (_proposeRule) ...[
+        if (_always) ...[
           const SizedBox(height: 4),
           Container(
             decoration: BoxDecoration(
@@ -1081,11 +1050,12 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
               border: Border.all(color: c.hair),
             ),
             child: CupertinoTextField.borderless(
-              controller: _ruleCtrl,
+              controller: _alwaysCtrl,
+              maxLength: 300,
               minLines: 2,
               maxLines: 3,
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-              placeholder: l.triageRuleTextPh,
+              placeholder: l.triageAlwaysPh,
               placeholderStyle: TextStyle(color: c.text3, fontSize: 14),
               style: TextStyle(color: c.text, fontSize: 14),
             ),
@@ -1096,11 +1066,8 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
           label: _selectedName.isNotEmpty ? l.mTriageAssignBtn(_selectedName) : l.triageChangeSave,
           onPressed: _selectedId == null
               ? null
-              : () => Navigator.of(context).pop((
-                  userId: _selectedId!,
-                  name: _selectedName,
-                  ruleText: _proposeRule ? _ruleCtrl.text.trim() : null,
-                )),
+              : () => Navigator.of(context)
+                    .pop((userId: _selectedId!, name: _selectedName, always: _always ? _alwaysCtrl.text.trim() : null)),
         ),
         if (_selectedName.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -1258,32 +1225,25 @@ class _RetriageSheetState extends State<_RetriageSheet> {
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          l.triageRetriageQuota(widget.remaining, widget.limit),
-          style: TextStyle(fontSize: 12, color: c.text3),
-        ),
+        Text(l.triageRetriageQuota(widget.remaining, widget.limit), style: TextStyle(fontSize: 12, color: c.text3)),
         const SizedBox(height: 12),
-        CcPrimaryButton(
-          label: l.triageActionRetriage,
-          onPressed: () => Navigator.of(context).pop(_ctrl.text),
-        ),
+        CcPrimaryButton(label: l.triageActionRetriage, onPressed: () => Navigator.of(context).pop(_ctrl.text)),
       ],
     );
   }
 }
 
-// ---------- 提一条分诊规则面板 ----------
+// ---------- 以后都这样 ----------
 
-class _ProposeRuleSheet extends StatefulWidget {
-  const _ProposeRuleSheet({required this.ticketNo, required this.initial});
-  final String ticketNo;
+class _AlwaysSheet extends StatefulWidget {
+  const _AlwaysSheet({required this.initial});
   final String initial;
 
   @override
-  State<_ProposeRuleSheet> createState() => _ProposeRuleSheetState();
+  State<_AlwaysSheet> createState() => _AlwaysSheetState();
 }
 
-class _ProposeRuleSheetState extends State<_ProposeRuleSheet> {
+class _AlwaysSheetState extends State<_AlwaysSheet> {
   late final _ctrl = TextEditingController(text: widget.initial);
 
   @override
@@ -1302,7 +1262,7 @@ class _ProposeRuleSheetState extends State<_ProposeRuleSheet> {
           children: [
             Expanded(
               child: Text(
-                l.triageRuleProposeTitle,
+                l.triageAlwaysTitle,
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
               ),
             ),
@@ -1318,7 +1278,6 @@ class _ProposeRuleSheetState extends State<_ProposeRuleSheet> {
             ),
           ],
         ),
-        Text(l.triageRuleFromTicket(widget.ticketNo), style: TextStyle(fontSize: 12.5, color: c.text3)),
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
@@ -1330,19 +1289,19 @@ class _ProposeRuleSheetState extends State<_ProposeRuleSheet> {
             controller: _ctrl,
             minLines: 2,
             maxLines: 4,
-            maxLength: 200,
+            maxLength: 300,
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-            placeholder: l.triageRuleTextPh,
+            placeholder: l.triageAlwaysPh,
             placeholderStyle: TextStyle(color: c.text3, fontSize: 14),
             style: TextStyle(color: c.text, fontSize: 14),
             onChanged: (_) => setState(() {}),
           ),
         ),
         const SizedBox(height: 6),
-        Text(l.triageRuleScopeHint, style: TextStyle(fontSize: 12, color: c.text3, height: 1.45)),
+        Text(l.triageAlwaysHint, style: TextStyle(fontSize: 12, color: c.text3, height: 1.45)),
         const SizedBox(height: 12),
         CcPrimaryButton(
-          label: l.triageRuleSubmitToAdmin,
+          label: l.triageAlwaysYes,
           onPressed: _ctrl.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_ctrl.text.trim()),
         ),
       ],

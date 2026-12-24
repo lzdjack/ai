@@ -371,7 +371,7 @@ describe('背景资料', () => {
         ]);
       await tx
         .insert(memoryItems)
-        .values({ ...mine, scope: 'user', text: '喜欢先看日志', sourceTrust: 'untrusted' });
+        .values({ ...mine, text: '喜欢先看日志', sourceTrust: 'untrusted' });
       await tx
         .insert(aiTasks)
         .values({ ...mine, workItemKind: 'none', kind: 'code', branch: 'fix/login' });

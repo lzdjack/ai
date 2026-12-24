@@ -15,6 +15,7 @@ import { connectors, repos } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { filledSlots } from './code-slots.ts';
 import { installedRows } from './custom-plugins.ts';
+import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { manifestOf, moduleRows } from './module-keys.ts';
@@ -155,6 +156,7 @@ export async function setCodeSource(
       cloneUrl: remote.clone_url,
       defaultBranch: remote.default_branch,
     } as never);
+    await queueCodeFetch(tx, ctx, repo.id);
     const row = (await repoRows(tx, [repo.id]))[0]!;
     return saved.normalized_url ? { ...row, normalized_url: saved.normalized_url } : row;
   });

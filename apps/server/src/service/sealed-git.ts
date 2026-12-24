@@ -44,12 +44,14 @@ export async function keyHolders(tx: Tx, keyId: string): Promise<string[]> {
   return rows.filter((r) => r.online).map((r) => r.id);
 }
 
-async function call<T>(
+/** One call to the first of `runnerIds` that does it; `signal` for a wait of its own. */
+export async function callHolder<T>(
   runnerIds: string[],
   method: LocalCall,
   config: Obj,
   credential: Obj,
   args: unknown[],
+  signal?: AbortSignal,
 ): Promise<T> {
   const body = Buffer.from(JSON.stringify({ config, credential, args }));
   for (const id of runnerIds) {
@@ -64,13 +66,13 @@ async function call<T>(
           headers: { 'content-type': 'application/json' },
           body,
         },
-        AbortSignal.timeout(method === 'mergeMergeRequest' ? MERGE_MS : READ_MS),
+        signal ?? AbortSignal.timeout(method === 'mergeMergeRequest' ? MERGE_MS : READ_MS),
       );
     } catch {
       continue;
     }
-    // not connected, or still starting: the next one
-    if (a.status === 502 || a.status === 503) continue;
+    // not connected, still starting, or one that does not do this (the release executor): the next one
+    if (a.status === 502 || a.status === 503 || a.status === 404) continue;
     let b: Obj = {};
     try {
       b = JSON.parse(a.body.toString('utf8')) as Obj;
@@ -95,10 +97,10 @@ async function call<T>(
  */
 export function sealedGit(k: CodeSourceConnector, runnerIds: string[]): CodeSourceConnector {
   const on =
-    <M extends LocalCall>(method: M) =>
+    <M extends LocalCall & keyof CodeSourceConnector>(method: M) =>
     (config: Obj, credential: Obj, ...args: unknown[]) =>
       isSealed(credential)
-        ? call(runnerIds, method, config, credential, args)
+        ? callHolder(runnerIds, method, config, credential, args)
         : (k[method] as (...a: unknown[]) => Promise<unknown>).call(k, config, credential, ...args);
   return {
     ...k,

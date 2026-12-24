@@ -840,7 +840,15 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
     expect((await review({ decision: 'approve', expected_head_sha: head })).status).toBe(200);
     expect(await asks(id)).toEqual([]);
+    // the copy of the repository's code that is searched is fetched again when its default branch moved
+    const codeMoved = async () =>
+      (
+        await su.query(
+          `select count(*)::int as n from work_items where kind = 'code_fetch' and payload ? 'again'`,
+        )
+      ).rows[0].n as number;
     const testMerge = await playMerge(flowId, () => {});
+    expect(await codeMoved()).toBe(0);
     // merged with the reviewer's own token, at the head they approved
     expect(merged.at(-1)).toMatchObject({ token: 'tok-owner', expected: head });
 
@@ -961,6 +969,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     });
     expect((await review({ decision: 'approve', expected_head_sha: head })).status).toBe(200);
     const mainMerge = await playMerge(flowId, () => {});
+    expect(await codeMoved()).toBe(1);
 
     // 11 three gates now hold; a production releaser clicks
     v = await waitNode(id, 'prod_request', 'waiting_human');
@@ -3112,9 +3121,14 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     };
     const prefs = await call('PUT', `${ws()}/notify-settings`, { digest_hour: 0 });
     expect(prefs.status).toBe(200);
+    // a run that crosses midnight must not turn today's approval into yesterday's
+    await su.query(
+      "update platform_confirms set created_at = now() + interval '1 minute' where ticket_id = $1",
+      [c.id],
+    );
     expect(await digest()).toEqual([]);
     await su.query(
-      "update platform_confirms set created_at = created_at - interval '1 day' where ticket_id = $1",
+      "update platform_confirms set created_at = created_at - interval '2 days' where ticket_id = $1",
       [c.id],
     );
     const told = await digest();
