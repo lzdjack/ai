@@ -33,8 +33,8 @@ let evidenceDir = '';
 let projectB = '';
 let projectC = '';
 const { settings } = testAccounts();
-/** `ab` may make tickets in A and B and does not see C; `reader` only looks at A */
-const uid = {} as Record<'owner' | 'ab' | 'reader', string>;
+/** `ab` may make tickets in A and B and does not see C; `solo` only sees A; `reader` only looks at A */
+const uid = {} as Record<'owner' | 'ab' | 'solo' | 'reader', string>;
 type Who = keyof typeof uid;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers of many routes, each checked by its test
@@ -122,6 +122,7 @@ beforeAll(async () => {
     projectC = (await insertRow(tx, ctx, projects, { name: '机密项目', slug: 'c' })).id;
     const people: [Who, string[], string[]][] = [
       ['ab', ['core:tickets:view', 'core:tickets:create'], [A.projectId, projectB]],
+      ['solo', ['core:tickets:view', 'core:tickets:create'], [A.projectId]],
       ['reader', ['core:tickets:view'], [A.projectId]],
     ];
     for (const [name, permissions, at] of people) {
@@ -269,6 +270,17 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
     });
     expect(back.status).toBe(200);
     expect(await waiting('ab')).toEqual([drop.id]);
+  });
+
+  it('只看得到一个地方、空间里还有别处：不直接建到那里，先等着，也不透露别处；说了在哪才建', async () => {
+    const res = await say('solo', { text: '工资条金额不对' });
+    const r = res.body as RequestView;
+    expect(r).toMatchObject({ status: 'waiting', reason: 'not_found', place: null, ticket: null });
+    for (const hidden of [projectB, projectC, 'B 项目', '机密项目'])
+      expect(JSON.stringify(r)).not.toContain(hidden);
+    const done = (await answer('solo', r, A.projectId)).body as RequestView;
+    expect(done.status).toBe('ticketed');
+    expect(await projectOf(done)).toBe(A.projectId);
   });
 
   it('没权限的地方和不存在的说同一句话，请求和单子都不留；一处都不能建的不能提', async () => {

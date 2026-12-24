@@ -65,3 +65,4 @@ export * from './layout-slot.tsx';
 export * from './layout-history.tsx';
 export * from './layout-board.tsx';
 export * from './layout-editor.tsx';
+export * from './top-search.tsx';

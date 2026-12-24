@@ -675,3 +675,24 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
 /* 团队同事的头像（工单对话里分诊卡左边、设置页、通知）：和 Bot 的紫色头像分开 */
 .cc-avatar-team{width:30px;height:30px;border-radius:9px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(160deg,#5AD4C8,#1A9C9F)}
 .cc-avatar-team.is-lg{width:44px;height:44px;border-radius:13px}
+
+/* ---------- 顶栏搜索的结果面板（01 §10.23）：挂在搜索框下面，比搜索框宽；行用 .cc-menu-item ---------- */
+.cc-find{
+  width:600px;max-width:calc(100vw - 48px);padding:0;gap:0;overflow:hidden;
+}
+.cc-find-list{display:flex;flex-direction:column;gap:2px;padding:6px}
+.cc-find-h{display:flex;align-items:center;gap:8px;padding:8px 10px 4px;font-size:var(--fs-sm);font-weight:600;color:var(--text-3)}
+.cc-find-h>span+span{margin-left:auto;font-weight:400}
+.cc-find-row{width:100%;gap:11px;padding:8px 10px;border-radius:var(--r-md)}
+.cc-find-ic{width:30px;height:30px;flex:none;border-radius:var(--r-sm);display:inline-flex;align-items:center;justify-content:center;color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 13%,transparent)}
+.cc-find-ic.is-mr{color:var(--ink-purple);background:color-mix(in srgb,var(--purple) 13%,transparent)}
+.cc-find-ic.is-release{color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 14%,transparent)}
+.cc-find-t,.cc-find-s{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cc-find-t{font-size:var(--fs-base);font-weight:600;color:var(--text)}
+.cc-find-s{margin-top:2px;font-size:var(--fs-sm);color:var(--text-3)}
+.cc-find-s.is-quote{color:var(--text-2)}
+.cc-find mark{color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 15%,transparent);border-radius:3px}
+.cc-find-at{flex:none;align-self:flex-start;margin-top:2px;font-size:var(--fs-sm);color:var(--text-3)}
+.cc-find-note{display:flex;flex-direction:column;align-items:center;gap:6px;padding:30px 28px;text-align:center;font-size:var(--fs-md);line-height:1.6;color:var(--text-3)}
+.cc-find-note b{font-size:var(--fs-base);font-weight:600;color:var(--text)}
+.cc-find-f{display:flex;align-items:center;gap:14px;padding:9px 16px;border-top:1px solid var(--hair);font-size:var(--fs-sm);color:var(--text-3)}

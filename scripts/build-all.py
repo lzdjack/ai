@@ -73,6 +73,7 @@ GENERATORS = [
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
     ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
     ("gen-learning.py",),           # 依赖 shell_pc、pages_pc、se_parts（教它一次、AI 记住的）
+    ("gen-search.py",),             # 依赖 shell_pc、pages_pc（TS1 顶栏搜索）
     ("gen-one-line.py",),           # 依赖 shell_pc、pages_pc、se_parts（说一句就行）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
@@ -174,6 +175,8 @@ RENDERS = [
     ("v5/pc-fixerpick.html", "", "pages/PC-补上修复人"),
     ("v5/join-existing-pc.html", "", "pages/PC-已注册成员确认加入"),
     ("v5/runner-pro-pc.html", "", "pages/PC-开通云端托管Pro"),
+    ("v5/pc-search.html", "", "pages/PC-顶栏搜索"),
+    ("v5/pc-search-states.html", "", "pages/PC-顶栏搜索-各种状态"),
     ("v5/pc-one-line.html", "", "pages/PC-新建工单-说一句"),
     ("v5/pc-one-line-states.html", "", "pages/PC-新建工单-说一句-各种状态", 1440, 1240),
     ("v5/pc-ai-say.html", "", "pages/PC-AI同事-说一句就修"),

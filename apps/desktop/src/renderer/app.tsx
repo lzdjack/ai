@@ -78,6 +78,7 @@ import {
   TicketRail,
   TicketTriageSection,
   TicketView,
+  TopSearch,
   WorkflowEditor,
   groupTickets,
   ticketReleaseNote,
@@ -88,6 +89,7 @@ import {
   type FixerWay,
   type Person,
   type RejectDraft,
+  type SearchTarget,
   type SettingsSection,
   sourcePills,
   type SourceNames,
@@ -114,6 +116,7 @@ import {
   orgCalls,
   platformCalls,
   requestCalls,
+  searchCall,
   pluginCalls,
   marketCalls,
   skillCalls,
@@ -178,6 +181,8 @@ function Shell(p: {
   plugins?: ReactNode;
   pluginPages?: ReactNode;
   widgets?: ReactNode;
+  /** the search box (not in the demo) */
+  search?: ReactNode;
   /** the notification bell (not in the demo) */
   bell?: ReactNode;
   /** the avatar's account menu (not in the demo) */
@@ -197,6 +202,7 @@ function Shell(p: {
             bell={p.bell}
             account={p.account}
             widgets={p.widgets}
+            search={p.search}
           />
         }
         dock={
@@ -455,6 +461,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   );
   // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
   const [wanted, setWanted] = useState<string | null>(null);
+  // a ticket opened from the search: it stays open also when the list, which is filtered and has the
+  // latest 200 only, does not have it. A result about a delivery opens its own round of the release tab
+  const [searched, setSearched] = useState<SearchTarget | null>(null);
+  /** the release tab goes back to the delivery under way */
+  const leaveRound = () => setSearched((x) => x && { ticketId: x.ticketId });
+  useEffect(() => {
+    if (dock !== 'chat') leaveRound();
+  }, [dock]);
   useEffect(
     () =>
       onLink('ticket', (to) => {
@@ -510,11 +524,17 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   );
   const loadDetail = useCallback(
     (id: string) =>
-      Promise.all([calls.detail(id), triageApi.get(id).catch(() => null)]).then(([d, tv]) => {
-        if (d.id !== openId.current) return;
-        setDetail(d);
-        setTriageView(tv);
-      }),
+      Promise.all([calls.detail(id), triageApi.get(id).catch(() => null)])
+        .then(([d, tv]) => {
+          if (d.id !== openId.current) return;
+          setDetail(d);
+          setTriageView(tv);
+        })
+        .catch((e: unknown) => {
+          // gone, or no longer theirs to see: the list decides again what is open
+          if (e instanceof ApiError && e.status === 404) setSearched(null);
+          throw e;
+        }),
     [calls, triageApi],
   );
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
@@ -688,8 +708,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       return;
     }
     const first = groups.flatMap((g) => g.items).find((r) => items.some((x) => x.id === r.id));
+    if (selected && selected === searched?.ticketId) return;
     if (!selected || !items.some((x) => x.id === selected)) setSelected(first?.id ?? null);
-  }, [groups, items, selected, wanted]);
+  }, [groups, items, selected, wanted, searched]);
   // projects (for the new-ticket dialog and the meta line) and their environments
   useEffect(() => {
     void Promise.all([setup.projects(), setup.repos()]).then(async ([ps, rs]) => {
@@ -944,12 +965,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setSettingsProject(projectId);
     setDock('settings');
   };
+  const place = searched && searched.ticketId === detail?.id ? searched.release : undefined;
   const release = useReleaseTab({
     ws,
     me,
     live,
     detail,
     active: tab === 'release' && dock === 'chat',
+    ...(tab === 'release' ? place : {}),
     connectors,
     onRollback: slots.openRollback,
     onOpenTicket: () => setTab('chat'),
@@ -959,6 +982,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     onOpenProject: openProject,
     onReopen: () => setDialog('reopen'),
     onChanged: () => {
+      leaveRound();
       void loadList();
       void loadReleases();
       if (selected) void loadDetail(selected);
@@ -1053,9 +1077,24 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       if (section) setSettingsSection(section);
       setDock(d);
     });
+  const search = useMemo(() => searchCall(ws), [ws]);
+  const openFound = (to: SearchTarget) =>
+    layoutHost.leave(() => {
+      layoutHost.open(null);
+      setWorkflowOf(null);
+      slots.closePage();
+      if (!groups.some((g) => g.items.some((x) => x.id === to.ticketId))) setScope('all');
+      setSearched(to);
+      setWanted(null);
+      setSelected(to.ticketId);
+      setRequestId(null);
+      setTab(to.release ? 'release' : 'chat');
+      setDock('chat');
+    });
   const shell = {
     me,
     sealed,
+    search: <TopSearch search={search} onOpen={openFound} />,
     bell: (
       <NotifyBell
         calls={notices}
@@ -1373,7 +1412,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
               slots.ticket ? { ...vm, extraTabs: [...vm.extraTabs, ...slots.ticket.tabs] } : vm
             }
             tab={tab}
-            onTab={setTab}
+            onTab={(x) => {
+              leaveRound();
+              setTab(x);
+            }}
             busy={busy}
             reviewError={reviewError}
             onApprove={() => void approve()}

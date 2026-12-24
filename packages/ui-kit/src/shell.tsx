@@ -16,10 +16,9 @@ import {
 } from './icons.tsx';
 import { Avatar } from './primitives.tsx';
 
+export const IS_MAC = /Macintosh|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '');
 /** the search shortcut as the keys are named on this computer */
-const SEARCH_KEY = /Macintosh|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '')
-  ? '⌘F'
-  : 'Ctrl+F';
+export const SEARCH_KEY = IS_MAC ? '⌘F' : 'Ctrl+F';
 
 export function AppShell(p: { topBar: ReactNode; dock: ReactNode; children: ReactNode }) {
   return (
@@ -144,6 +143,8 @@ export function TopBar(p: {
   account?: ReactNode;
   /** plugins' read-only capsules (topbar.widgets), right of the status pills */
   widgets?: ReactNode;
+  /** the search box that works; without it (the demo) only its picture */
+  search?: ReactNode;
 }) {
   const t = useT();
   const bots = p.status.filter((s) => s.bot);
@@ -169,11 +170,13 @@ export function TopBar(p: {
         </span>
       </div>
       <div className="grow row cc-topbar-mid" ref={fit.search}>
-        <div className="row g8 cc-topsearch" role="search">
-          <SearchIcon />
-          <span className="f13 grow ell">{t('shell.search.placeholder')}</span>
-          <span className="kbd">{SEARCH_KEY}</span>
-        </div>
+        {p.search ?? (
+          <div className="row g8 cc-topsearch">
+            <SearchIcon />
+            <span className="f13 grow ell">{t('shell.search.placeholder')}</span>
+            <span className="kbd">{SEARCH_KEY}</span>
+          </div>
+        )}
       </div>
       <div className="row g8 cc-topbar-end">
         {[...bots, ...sources.slice(0, outside)].map((s) => (
