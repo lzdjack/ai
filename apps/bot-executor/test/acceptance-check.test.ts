@@ -87,6 +87,7 @@ function flow(id: string, check: Record<string, string>, fix: Record<string, str
     repro_tests: ['demo/check.test.sh'],
     model: null,
     claims: [],
+    decisions: [],
   };
   fs.writeFileSync(
     path.join(flowDir, 'state.json'),

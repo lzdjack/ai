@@ -1,7 +1,7 @@
 // DP11a 测试 2（06 §17.1 第 2 条、第 16 条第 2 项）：
 // - 工单详情 rounds[].acceptance 带出 AcceptanceCheckView（含 checks.before/after/reversed、need_confirm）
 // - 有验收检查没确认 → 审核通过 409 review.acceptance_unconfirmed
-// - 确认时版本不对 → 409 acceptance.stale
+// - 通过时带的版本不对 → 409 review.acceptance_unconfirmed；带对了和通过一起记下
 // - 带正确版本确认后 → 工单详情 confirmed_by 非空，审核通过 200
 import crypto from 'node:crypto';
 import {
@@ -197,7 +197,7 @@ afterAll(async () => {
 });
 
 describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条）', () => {
-  it('未确认验收检查回 409，工单详情带 checks 与 need_confirm，确认版本错回 409，正确确认后审核通过 200', async () => {
+  it('未确认验收检查回 409，工单详情带 checks 与 need_confirm，版本错也回 409，带对版本的通过一起确认 200', async () => {
     const created = await newTicket(db, A, {
       title: '导出的 CSV 少了标题行',
       body: '导出结果第一行直接是数据，没有表头',
@@ -278,30 +278,23 @@ describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条
     expect(blocked.status).toBe(409);
     expect(blocked.body.code).toBe('review.acceptance_unconfirmed');
 
-    // 版本不对确认 → 409 acceptance.stale
-    const stale = await call('POST', `${ws()}/ai/acceptance-checks/${r1.acceptance!.id}/confirm`, {
-      version: r1.acceptance!.version + 1,
+    // 看完以后验收检查又变了 → 还是 409，不会按旧版本确认
+    const stale = await call('POST', `${ws()}/tickets/${ticketId}/review`, {
+      ...reviewBody,
+      acceptance_version: r1.acceptance!.version + 1,
     });
     expect(stale.status).toBe(409);
-    expect(stale.body.code).toBe('acceptance.stale');
+    expect(stale.body.code).toBe('review.acceptance_unconfirmed');
 
-    // 正确版本确认 → 200
-    const confirmed = await call(
-      'POST',
-      `${ws()}/ai/acceptance-checks/${r1.acceptance!.id}/confirm`,
-      { version: r1.acceptance!.version },
-    );
-    expect(confirmed.status).toBe(200);
-
-    // 工单详情里已带出确认人
-    const afterConfirm = (await call('GET', `${ws()}/tickets/${ticketId}`))
-      .body as unknown as TicketDetail;
-    expect(afterConfirm.rounds[0]!.acceptance?.confirmed_by).toBeTruthy();
-    expect(afterConfirm.rounds[0]!.acceptance?.confirmed_at).toBeTruthy();
-
-    // 审核通过 → 200
-    const ok = await call('POST', `${ws()}/tickets/${ticketId}/review`, reviewBody);
+    // 点「通过」时带上看到的版本：审核和确认一起记下，确认人就是审核的人
+    const ok = await call('POST', `${ws()}/tickets/${ticketId}/review`, {
+      ...reviewBody,
+      acceptance_version: r1.acceptance!.version,
+    });
     expect(ok.status).toBe(200);
-    expect((ok.body as unknown as TicketDetail).status).toBe('approved');
+    const approved = ok.body as unknown as TicketDetail;
+    expect(approved.status).toBe('approved');
+    expect(approved.rounds[0]!.acceptance).toMatchObject({ confirmed_by: expect.any(String) });
+    expect(approved.rounds[0]!.acceptance?.confirmed_at).toBeTruthy();
   }, 30_000);
 });

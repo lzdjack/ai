@@ -85,9 +85,9 @@ import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import {
   answerInfoRequestTx,
+  askReporterTx,
   confirmInfoRequestTx,
   loadTicketInfoRequestViewsTx,
-  maybeCreateInfoRequestTx,
   resendInfoRequestTx,
   skipInfoRequestTx,
 } from './info-request-service.ts';
@@ -97,7 +97,7 @@ import { resolveTriageSkill } from './skill-service.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
-import { canSeeProject, ownerOf } from './ticket-owner.ts';
+import { canSeeProject } from './ticket-owner.ts';
 import {
   notifyNewTicket,
   releaseWaitingTriageRound,
@@ -391,9 +391,8 @@ async function applyTriageFieldTx(
               // 自动改项目后有仓库了：先回到 waiting_triage，等本轮 auto 字段全部写完由 releaseWaitingTriageRound 放行
               await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_triage' } as never);
             } else {
-              const owner = await ownerOf(tx, updatedTicket);
               await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_owner' } as never);
-              if (owner) await startWaitingOwnerRound(tx, ctx, ticket.id);
+              await startWaitingOwnerRound(tx, ctx, ticket.id);
             }
           } else if (r1.queueReason === 'waiting_owner' && !isAuto) {
             await startWaitingOwnerRound(tx, ctx, ticket.id);
@@ -689,31 +688,8 @@ export async function completeTriageSubmissionTx(
     });
   }
 
-  // 缺失信息请求（AC9c，06 §16.18.8）：仅按系统固定模板生成，绝不混入单子或模型正文
-  if (checked.missingKeys.length > 0 && settings.ask.mode !== 'off') {
-    const [freshTicket] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, row.ticketId), isNull(tickets.deletedAt)));
-    if (freshTicket && freshTicket.status !== 'done') {
-      const createdReq = await maybeCreateInfoRequestTx(tx, ctx, {
-        ticket: freshTicket,
-        triageResultId: row.id,
-        missingKeys: checked.missingKeys,
-        settings,
-        connectors,
-      });
-      if (createdReq) {
-        const cardCopy = structuredClone(checked.card);
-        for (const el of Object.values(cardCopy.elements)) {
-          if (el.type === 'missing') {
-            el.props.request_id = createdReq.id;
-          }
-        }
-        await updateRow(tx, ctx, triageResults, row.id, { card: cardCopy as never });
-      }
-    }
-  }
+  // 缺信息不急着问（06 §16.20.1 U6）：先按现有材料修，已经修完又没复现出来的才问
+  await askReporterTx(tx, ctx, row.ticketId, connectors);
 
   // 不论有没有自动指定负责人，分诊完成立刻放行 waiting_triage 第 1 轮（06 §16.18.1、§16.18.9）
   await releaseWaitingTriageRound(tx, ctx, row.ticketId);

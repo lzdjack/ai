@@ -136,9 +136,15 @@ export const AI_TAINT_SOURCES = [
   'history',
 ] as const;
 export type AiTaintSource = (typeof AI_TAINT_SOURCES)[number];
-/** 被拦下的原因：能力关了、确定性规则拦的、自动审查拒的、不能放行的硬规则 */
-export const AI_BLOCK_KINDS = ['capability', 'rule', 'auto_review', 'hard'] as const;
+/**
+ * 没做的原因：能力关了、确定性规则拦的、自动审查拒的、不能放行的硬规则；later 是修单时要人点头的动作，先不做，
+ * 看结果时一起问（§16.20.1 U3）
+ */
+export const AI_BLOCK_KINDS = ['capability', 'rule', 'auto_review', 'hard', 'later'] as const;
 export type AiBlockKind = (typeof AI_BLOCK_KINDS)[number];
+/** ask_person 真的停下时缺什么：账号、验证码、权限；或者只有这个人能定、能给的 */
+export const AI_BLOCKED_ON = ['access', 'only_person'] as const;
+export type AiBlockedOn = (typeof AI_BLOCKED_ON)[number];
 /** 插件工具给不给 AI 同事用（§16.13）：不给用、要确认、直接用（只有只读的工具能直接用） */
 export const AI_PLUGIN_TOOL_MODES = ['off', 'ask', 'direct'] as const;
 export type AiPluginToolMode = (typeof AI_PLUGIN_TOOL_MODES)[number];

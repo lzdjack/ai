@@ -7,7 +7,7 @@ import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
-import { AcceptanceCheckView, AiClaim } from './api-ai-task.ts';
+import { AcceptanceCheckView, AiClaim, AiQuestion } from './api-ai-task.ts';
 import { DeliveryStages } from './workflow.ts';
 
 export const TICKET_STATUSES = [
@@ -191,6 +191,8 @@ export const ReviewRequest = Type.Object({
   review_rev: Type.Integer({ minimum: 0 }),
   /** approving: the reviewer ticked that they know of the checks that did not hold (06 §5.7) */
   accept_failed_checks: Type.Optional(Type.Boolean()),
+  /** approving: the version of the acceptance check the card showed; the approval confirms it (06 §16.20.1 U8) */
+  acceptance_version: Type.Optional(Type.Integer({ minimum: 1 })),
   /** required to send back: handed to the bot as is */
   comment: Type.Optional(Type.String({ maxLength: 5000 })),
   reject_category: Type.Optional(
@@ -356,6 +358,35 @@ export const FailedCheck = Type.Object({
 });
 export type FailedCheck = Static<typeof FailedCheck>;
 
+/** 「替你定的」一件：拿不准什么、它选了哪种、为什么、别的选法 */
+export const DeliveryDecision = Type.Object({
+  question: Type.String(),
+  chose: Type.String(),
+  why: Nullable(Type.String()),
+  options: Type.Array(Type.String()),
+});
+export type DeliveryDecision = Static<typeof DeliveryDecision>;
+/** a card shows this many of them at most */
+export const DELIVERY_DECISIONS_MAX = 10;
+
+/**
+ * 「要你点头才做」一件（06 §16.20.1 U3）：修的时候先没做的动作。todo 还没点，doing 点了、AI 还没去做，
+ * done 做了，failed 去做了但没做成
+ */
+export const LaterAction = Type.Object({
+  id: Type.String(),
+  /** 要做什么，系统按参数写的 */
+  action: Type.String(),
+  /** 动作的原文（参数） */
+  detail: Type.String(),
+  state: Type.Enum(['todo', 'doing', 'done', 'failed']),
+  /** 点「做」时要在这台设备上验证本人（空间把这一档设成了这样） */
+  strong_auth: Type.Boolean(),
+  /** 参数太长，手机上看不全，只能在电脑上点 */
+  pc_only: Type.Boolean(),
+});
+export type LaterAction = Static<typeof LaterAction>;
+
 /** The delivery card (01 §3.4): what the model said, next to what the host established. */
 export const DeliveryCard = Type.Object({
   round_no: Type.Integer(),
@@ -400,6 +431,8 @@ export const DeliveryCard = Type.Object({
   diagnosis: Type.Optional(DiagnosisFacts),
   /** the task's explanation, sentence by sentence with the checks it cites (06 §16.12 step 8); a person's hand-over has none */
   claims: Type.Array(AiClaim),
+  /** 替你定的: what the task settled by itself this round, collected from its session (06 §16.20.1 U2) */
+  decisions: Type.Array(DeliveryDecision),
 });
 export type DeliveryCard = Static<typeof DeliveryCard>;
 
@@ -480,6 +513,17 @@ export const TicketSummary = Type.Object({
   help_reason: Nullable(Type.String()),
   /** the task doing the round's AI step asks its owner (06 §16.2 D6; group 「AI 在问你」) */
   question_open: Type.Boolean(),
+  /** it stopped because something is missing: what it is, as the AI named it (06 §16.20.1 U10) */
+  missing: Nullable(Type.String()),
+  /** it waits for its review: when it was done, how much was settled for the reviewer (01 §10.22) */
+  finished: Nullable(
+    Type.Object({
+      at: Type.String({ format: 'date-time' }),
+      project_id: Type.String(),
+      files: Type.Integer(),
+      decided: Type.Integer(),
+    }),
+  ),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
@@ -511,6 +555,8 @@ export const RoundTaskView = Type.Object({
   session_id: Type.String(),
   state: Type.Enum(AI_TASK_STATES),
   step: Nullable(Type.Enum(AI_TASK_STEPS)),
+  /** what it stopped to ask and nobody answered yet (06 §16.20.1 U2) */
+  asked: Nullable(AiQuestion),
 });
 export type RoundTaskView = Static<typeof RoundTaskView>;
 
@@ -618,6 +664,15 @@ export const TicketRound = Type.Object({
   delivery: Nullable(DeliveryCard),
   /** 这一轮的验收检查（Bug 是复现检查）；没有检查或还没判定时为空 */
   acceptance: Nullable(AcceptanceCheckView),
+  /** 要你点头才做的: only the owner of the round's task sees them (06 §16.20.1 U3) */
+  later: Type.Array(LaterAction),
+  /** how often the task broke off and was taken up again by itself this round (06 §16.20.1 U11) */
+  resumed: Type.Integer(),
+  /**
+   * how often this round stopped to wait for a person (06 §16.20.1 U10): the AI asked for what is missing, or
+   * the round went to 需要协助. null: an earlier round, or the caller does not own the round's task
+   */
+  stops: Nullable(Type.Integer()),
   /** null: none was asked for */
   second_review: Nullable(SecondReview),
   review: Nullable(
@@ -663,6 +718,8 @@ export const TicketDetail = Type.Object({
   /** 原单字段: null when its connector has none picked, and for tickets made by hand */
   source_fields: Nullable(TicketSourceFields),
   missing_fixer: Type.Boolean(),
+  /** nobody was named, so it went to the likeliest person: 「算你的，不对就转给别人」 (06 §16.20.1 U5) */
+  owner_likely: Type.Boolean(),
   /** who fixes it (ticket_assignees) */
   assignees: Type.Array(Type.Object({ user_id: Type.String(), display_name: Type.String() })),
   /** where sending back the round under review may start again; null when nothing is in review */
@@ -686,6 +743,8 @@ export const TicketDetail = Type.Object({
       can: Type.Boolean(),
     }),
   ),
+  /** in review: the stages its workflow has after the approval; null otherwise */
+  stages: Nullable(DeliveryStages),
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
   platform_confirm: Nullable(PlatformConfirmView),
   /**

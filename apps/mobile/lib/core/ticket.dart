@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import 'attachments.dart' show AttachedFile, TicketFileAttached;
 import '../l10n/app_localizations.dart';
+import 'ai_colleague.dart' show tellSession;
+import 'evidence.dart' show reasonText;
 import 'local_store.dart';
 import 'session.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
@@ -103,6 +105,8 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
             rejectCategory: category,
             location: location,
             attachmentIds: attachmentIds.isEmpty ? null : attachmentIds,
+            // passing it takes the acceptance check that was shown along (06 §16.20.1 U8)
+            acceptanceVersion: approve ? r.acceptance?.version : null,
           ),
         ),
       );
@@ -153,20 +157,32 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     }
   }
 
-  /// Confirms the current round's acceptance check (01 §10.15, 06 §16.12), then refreshes the ticket detail.
-  Future<void> confirmAcceptance(String checkId, int version) async {
-    final api = ref.read(apiProvider);
-    final ws = _ws;
+  /// 做: lets the one action it left alone through, once (06 §16.20.1 U2). [strong]: the person was checked on this
+  /// phone first.
+  Future<void> doLater(String actionId, {bool strong = false}) async {
     try {
-      await api.ai.postWorkspacesAiAcceptanceChecksByIdConfirm(
-        ws: ws,
-        id: checkId,
-        body: ConfirmAcceptanceRequest(version: version),
-      );
+      await ref
+          .read(apiProvider)
+          .aiGuard
+          .postWorkspacesAiGuardBlockedByIdRelease(
+            ws: _ws,
+            id: actionId,
+            body: ReleaseAiBlockedRequest(strongAuth: strong ? true : null),
+          );
     } on Object catch (e) {
       throw ApiFailure.from(e);
+    } finally {
+      await reload();
     }
-    await _took((a) => a.tickets.getWorkspacesTicketsById(ws: ws, id: id));
+  }
+
+  /// 停下了: tells the task that asked and still listens, or starts the round again with what was said.
+  Future<void> answerHalted(String text) async {
+    final session = haltedOf(state.requireValue)?.session;
+    if (session == null) return retry(text);
+    await tellSession(ref, session, text);
+    await reload();
+    ref.invalidate(ticketsProvider);
   }
 
   /// Marks an approved / delivered ticket complete (05 step 14, 06 §17.1 #5).
@@ -183,16 +199,15 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
 ({String text, bool orange, bool blue, bool green}) statusOf(TicketDetail d, L l) {
   final last = d.rounds.isEmpty ? null : d.rounds.last;
   final round = d.currentRound;
+  final halted = haltedOf(d);
   final human = last?.executor == RoundExecutor.human && d.status == TicketDetailStatus.fixing;
   final text = switch (d.status) {
     TicketDetailStatus.pending => l.wbStatusPending,
     _ when queued(d) => l.wbStatusPending,
-    _ when d.roundTask?.state == AiTaskStateT.asking && last?.status == TicketRoundStatus.fixing =>
-      l.wbStatusTaskAsking,
+    _ when halted != null => halted.what == null ? l.wbStatusTaskAsking : l.wbStatusMissing(halted.what!),
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
     TicketDetailStatus.needsHelp => l.wbStatusNeedsHelp(round),
-    TicketDetailStatus.inReview =>
-      last?.delivery?.diagnosis != null ? l.wbStatusInReviewNoCode : l.wbStatusInReview(round),
+    TicketDetailStatus.inReview => last?.delivery?.diagnosis != null ? l.wbStatusInReviewNoCode : l.wbStatusInReview,
     TicketDetailStatus.rework => l.wbStatusRework(round),
     TicketDetailStatus.approved => l.wbStatusApproved(round),
     TicketDetailStatus.done => d.closeReason == 'no_code_fix' ? l.wbStatusDoneNoCode : l.wbStatusDone,
@@ -200,7 +215,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   };
   return (
     text: text,
-    orange: d.status == TicketDetailStatus.needsHelp,
+    orange: halted != null || d.status == TicketDetailStatus.needsHelp,
     blue: d.status == TicketDetailStatus.inReview,
     green: d.status == TicketDetailStatus.approved || d.status == TicketDetailStatus.done,
   );
@@ -224,14 +239,101 @@ TicketRound? reviewable(TicketDetail d) {
       : null;
 }
 
-/// The active round's acceptance check, if any (01 §10.18, 06 §16.12).
-AcceptanceCheckView? activeAcceptance(TicketDetail d) => d.rounds.isEmpty ? null : d.rounds.last.acceptance;
-
-/// True when the round has an acceptance check that requires human confirmation before approval.
-bool acceptanceBlocked(TicketRound? r) {
-  final c = r?.acceptance;
-  return c != null && c.needConfirm && c.confirmedBy == null;
+/// The round that waits for its reviewer, whoever looks at it: its result comes before the conversation
+/// (01 §10.22).
+TicketRound? resultRound(TicketDetail d) {
+  final r = d.rounds.lastOrNull;
+  return r != null &&
+          d.status == TicketDetailStatus.inReview &&
+          r.status == TicketRoundStatus.delivered &&
+          r.delivery != null
+      ? r
+      : null;
 }
+
+/// What a round stopped for, as the AI named it (core-protocol round-reason.ts missingOf); null: another reason.
+String? missingOf(String reason) => RegExp(r'(?:^|: )stopped: missing (.+)$', dotAll: true).firstMatch(reason)?[1];
+
+/// It really stopped (06 §16.20.1 U1): only a person has what is missing.
+class Halted {
+  const Halted({
+    required this.what,
+    required this.why,
+    required this.options,
+    required this.done,
+    required this.access,
+    required this.session,
+  });
+
+  /// null: it asks something else, in its conversation
+  final String? what;
+  final String? why;
+  final List<String> options;
+
+  /// the steps already done
+  final List<String> done;
+
+  /// an account or a permission is missing: it can be added on the phone
+  final bool access;
+
+  /// the task that asked and still listens; null: the round has to be started again
+  final String? session;
+}
+
+Halted? haltedOf(TicketDetail d, [L? l]) {
+  final r = d.rounds.lastOrNull;
+  if (r == null) return null;
+  final task = d.roundTask;
+  final asking = task?.state == AiTaskStateT.asking && r.status == TicketRoundStatus.fixing;
+  final asked = asking ? task!.asked : null;
+  final what =
+      asked?.text ??
+      (d.status == TicketDetailStatus.needsHelp && r.executor == RoundExecutor.bot ? missingOf(r.reason ?? '') : null);
+  if (!asking && what == null) return null;
+  return Halted(
+    what: what,
+    why: asked?.why,
+    options: asked?.options ?? const [],
+    done: [
+      if (l != null)
+        for (final s in r.steps)
+          if (s.status == 'done')
+            if (s.milestones?.isNotEmpty ?? false) ...s.milestones! else _stepTitle(l, s),
+    ],
+    access: asked?.blocked == AiQuestionBlocked.access,
+    session: asked != null && d.isAssignee ? task!.sessionId : null,
+  );
+}
+
+/// What the reviewer changed of what was settled for them: its place in the list → what it should be. Forgotten
+/// once another delivery is there.
+final resultChangesProvider = NotifierProvider.autoDispose.family<ResultChanges, Map<int, String>, String>(
+  ResultChanges.new,
+);
+
+class ResultChanges extends Notifier<Map<int, String>> {
+  ResultChanges(this.id);
+  final String id;
+
+  @override
+  Map<int, String> build() {
+    ref.watch(ticketProvider(id).select((v) => v.value?.rounds.lastOrNull?.delivery?.deliveryDigest));
+    return const {};
+  }
+
+  /// null takes the change back
+  void put(int i, String? to) => state = {
+    for (final x in state.entries)
+      if (x.key != i) x.key: x.value,
+    i: ?to,
+  };
+}
+
+/// The changes as one opinion: one new round for all of them (ticket-result.tsx ResultBar).
+String redoText(L l, List<DeliveryDecision> decided, Map<int, String> changes) => [
+  l.wbResultRedoHead,
+  for (final i in changes.keys.toList()..sort()) l.wbResultRedoLine(decided[i].chose, decided[i].question, changes[i]!),
+].join('\n');
 
 /// What a round's delivery says about its change: how many files, lines added and removed, the first commit.
 ({int files, int added, int deleted, String sha}) changeOf(DeliveryCard c) => (
@@ -406,8 +508,8 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
     );
     if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
       out.add(FlowDivider(l.wbFlowRoundStopped(r.roundNo)));
-    } else if (r.status == TicketRoundStatus.needsHelp) {
-      out.add(FlowDivider(l.wbStepNeedsHelp(r.reason ?? '')));
+    } else if (r.status == TicketRoundStatus.needsHelp && (r != d.rounds.last || haltedOf(d) == null)) {
+      out.add(FlowDivider(l.wbStepNeedsHelp(reasonText(r.reason ?? '', l))));
     }
     if (r.review?.result == Result.approved) {
       out.add(

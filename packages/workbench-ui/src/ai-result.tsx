@@ -315,16 +315,10 @@ export function TaskResultCard(p: {
   );
 }
 
-/** 右栏 · 验收检查（Bug 是复现检查）：期望结果、谁写的、谁确认的；要确认的给按钮 */
-export function AcceptanceRail(p: {
-  result: AiTaskResult;
-  bug: boolean;
-  onConfirm: (id: string, version: number) => Promise<void>;
-}) {
+/** 右栏 · 验收检查（Bug 是复现检查）：期望结果、谁写的、谁看过的（在工单里点「通过」就算看过） */
+export function AcceptanceRail(p: { result: AiTaskResult; bug: boolean }) {
   const t = useT();
   const a = p.result.acceptance;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
   const name = checkName(p.result, p.bug, t);
   return (
     <div className="card aic-mini">
@@ -351,28 +345,6 @@ export function AcceptanceRail(p: {
                   : t('aic.res.acc.not_needed')}
             </span>
           </div>
-          {!a.confirmed_by && a.need_confirm ? (
-            <button
-              type="button"
-              className="cc-btn cc-btn-sm cc-btn-pri aic-acc-btn"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                setError(false);
-                p.onConfirm(a.id, a.version).then(
-                  () => setBusy(false),
-                  () => {
-                    setBusy(false);
-                    setError(true);
-                  },
-                );
-              }}
-            >
-              <CheckIcon width={13} height={13} />
-              {t('aic.res.acc.confirm', { check: name })}
-            </button>
-          ) : null}
-          {error ? <span className="f12 aic-ink-red">{t('aic.res.acc.failed')}</span> : null}
           <div className="f12 t3 aic-chk-foot">{t('aic.res.acc.foot')}</div>
         </>
       ) : (

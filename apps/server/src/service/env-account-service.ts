@@ -31,6 +31,7 @@ import {
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
+import { accountAdded } from './account-added.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
@@ -198,6 +199,7 @@ export function createEnvAccount(
       sortOrder: n,
     } as never);
     const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
+    await accountAdded(tx, ctx, envId);
     return { account: rowOf(a, ''), flow_id: flowId };
   });
 }
@@ -261,6 +263,7 @@ export function updateEnvAccount(
       .select({ hint: secretItems.hint })
       .from(secretItems)
       .where(eq(secretItems.id, a.secretId))) as [{ hint: string }];
+    await accountAdded(tx, ctx, a.environmentId);
     return { account: rowOf(a, hint), flow_id: flowId };
   });
 }

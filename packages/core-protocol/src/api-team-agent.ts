@@ -68,7 +68,8 @@ export type InfoRequestStatus = (typeof INFO_REQUEST_STATUSES)[number];
 export const TRIAGE_RULE_STATUSES = ['pending', 'active', 'rejected', 'disabled'] as const;
 export type TriageRuleStatus = (typeof TRIAGE_RULE_STATUSES)[number];
 
-export const PROJECT_NO_OWNER_POLICIES = ['wait', 'fallback'] as const;
+/** 没负责人时：自动算给最像的人（默认）、等人认领、交给兜底的人（§16.20.1 U5） */
+export const PROJECT_NO_OWNER_POLICIES = ['auto', 'wait', 'fallback'] as const;
 export type ProjectNoOwnerPolicy = (typeof PROJECT_NO_OWNER_POLICIES)[number];
 
 export const TRIAGE_RULE_ACTIVE_MAX = 30;
@@ -178,7 +179,7 @@ export function defaultTeamAgentSettings(labels: readonly string[] = []): TeamAg
       project: 'suggest',
       assignee: 'suggest',
     },
-    wait_before_fix_min: 3,
+    wait_before_fix_min: 0,
     hourly_limit: 60,
     model: null,
     skill: null,

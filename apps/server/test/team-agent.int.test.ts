@@ -767,12 +767,14 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     const policyUrl = `${wsA()}/projects/${A.projectId}/no-owner-policy`;
     const initialPolicy = (await call('GET', policyUrl, A.userId))
       .body as unknown as ProjectNoOwnerPolicyView;
+    // 默认由系统自己算；这里看的是改成「等人指定」以后
     expect(initialPolicy).toMatchObject({
-      policy: 'wait',
+      policy: 'auto',
       fallback_owner_user_id: null,
       fallback_owner_name: null,
       can_manage: true,
     });
+    expect((await call('PUT', policyUrl, leadId, { policy: 'wait' })).status).toBe(200);
 
     // 1. 收进两张「有测试人（created_by = testerId）但无负责人」的工单
     const rWait1 = report({

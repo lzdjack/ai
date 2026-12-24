@@ -21,7 +21,7 @@ import {
   type UpdateNotifySettings,
   SEND_TO_PC,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
 import { withLeaseTx } from '../db/client.ts';
 import { connectors, notifications, notifySettings, users, workItems } from '../db/schema/index.ts';
@@ -162,6 +162,11 @@ export interface NotifySpec {
   plugin?: { desktop: boolean; mobile?: boolean };
   /** pops up whatever the switches and quiet hours say (「发条测试通知」) */
   alwaysPush?: boolean;
+  /**
+   * notices of this event about different things within this many seconds are one entry (06 §16.20.1
+   * U10: 「修好 5 张，等你看」); instead of the kind's own burst about one thing
+   */
+  mergeSec?: number;
 }
 
 /** One notification per (user, dedupe key); pushed to that user only. */
@@ -192,9 +197,10 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
   }
   // a burst: same kind, same thing, same window (bucket in the key, 06 §3.7); a critical notice
   // never hides in a burst of ordinary ones
-  const bucket = Math.floor(now.getTime() / 1000 / p.burstWindowSec);
-  const burstKey =
-    (spec?.burst || n.plugin) && n.refId
+  const bucket = Math.floor(now.getTime() / 1000 / (n.mergeSec ?? p.burstWindowSec));
+  const burstKey = n.mergeSec
+    ? `merge:${n.eventType}:${severity}:w${bucket}`
+    : (spec?.burst || n.plugin) && n.refId
       ? `burst:${n.eventType}:${n.refId}:${severity}:w${bucket}`
       : null;
 
@@ -321,12 +327,15 @@ export function listNotifications(db: Db, userId: string, wsId: string): Promise
       const spec = kindOfEvent(latest.eventType);
       const read = isRead(g);
       const confirm = latest.refType === CONFIRM_REF ? (cards.get(latest.refId!) ?? null) : null;
+      // merged over several tickets: how many, and which
+      const about = [...new Map(g.map((r) => [r.refId, r])).values()];
+      const merged = latest.burstKey?.startsWith('merge:') && about.length > 1;
       return {
         id: latest.id,
         event_type: latest.eventType,
         kind: kindKeyOf(latest.eventType),
-        title: latest.title,
-        body: latest.body,
+        title: merged ? tr(`notify.${latest.eventType}.merged`, { n: about.length }) : latest.title,
+        body: merged ? about.map((r) => r.body).join(tr('ob.list_sep')) : latest.body,
         link: latest.link,
         ref_type: latest.refType,
         ref_id: latest.refId,
@@ -390,6 +399,51 @@ export async function readNoticesByKey(tx: Tx, ctx: ActorCtx, keys: string[]) {
     .from(notifications)
     .where(and(inArray(notifications.dedupeKey, keys), isNull(notifications.deletedAt)));
   for (const n of rows) await markRead(tx, ctx, n.userId, [n]);
+}
+
+/** The columns as expressions: drizzle takes a table's own columns only when it reads that table */
+const noticeColumns = Object.fromEntries(
+  Object.entries(getTableColumns(notifications)).map(([k, c]) => [k, sql`${c}`.mapWith(c)]),
+);
+
+/** What a ticket asks of people: over once anyone did it, for everyone who was asked */
+const TICKET_ASKS = [
+  'round_needs_help',
+  'round_delivered',
+  'merge_review',
+  'approval_waiting',
+  'release_relay',
+  'retest_ready',
+] as const;
+
+/**
+ * What these notices about a ticket asked for is done, whoever did it: they are read for everyone who
+ * was asked and leave 「待我处理」 (06 §3.7 D10). `about`: only the ones about this step or MR (the part
+ * of the dedupe key after the event); without `events`, all the ticket asks.
+ */
+export async function settleTicketNotices(
+  tx: Tx,
+  ctx: ActorCtx,
+  ticketId: string,
+  o: { events?: readonly (typeof TICKET_ASKS)[number][]; about?: string } = {},
+) {
+  // other people's notices are not readable here (RLS): the function marks them and hands them back
+  const rows = await tx
+    .select(noticeColumns)
+    .from(
+      sql`app_settle_ticket_notices(${ticketId}::uuid, ${sql.param([...(o.events ?? TICKET_ASKS)])}::text[], ${o.about ?? null}::text) as notifications`,
+    );
+  for (const n of rows as (typeof notifications.$inferSelect)[]) {
+    await recordWritten(tx, ctx, notifications, n, 'update');
+    await publish(tx, ctx, {
+      entity: 'notification',
+      entityId: n.id,
+      op: 'upsert',
+      rev: n.rev,
+      row: toWire(n) as unknown as Record<string, unknown>,
+      recipientUserId: n.userId,
+    });
+  }
 }
 
 export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {

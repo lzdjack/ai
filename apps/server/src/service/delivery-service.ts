@@ -110,7 +110,7 @@ import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
-import { notify } from './notify-service.ts';
+import { notify, settleTicketNotices } from './notify-service.ts';
 import { accountsMissing, personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
@@ -1400,6 +1400,11 @@ export function reviewMerge(
         mergedBy: userId,
         comment: comment || null,
       } as never);
+      // the notice is about the step that opened this MR: a bundle's other MRs still wait
+      await settleTicketNotices(tx, ctx, t.id, {
+        events: ['merge_review'],
+        about: mr.nodeRunId ?? undefined,
+      });
       await pgOrchestrator.signal(tx, ctx, flow.id, {
         type: 'node_finished',
         nodeRunId: gate.id,
@@ -1593,6 +1598,7 @@ async function rerunTest(
   }
   const b = await bundleOf(tx, flow.id, envId);
   if (b) await updateRow(tx, ctx, bundles, b.id, { notifySentAt: null } as never);
+  await settleTicketNotices(tx, ctx, t.id);
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: build.key });
   await touchTicket(tx, ctx, t);
 }
@@ -1709,6 +1715,7 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
         } as never);
         await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'effective' } as never);
       }
+      await settleTicketNotices(tx, ctx, t.id, { events: ['retest_ready'] });
       await pgOrchestrator.signal(tx, ctx, flow.id, {
         type: 'node_finished',
         nodeRunId: gate.id,
@@ -1799,6 +1806,7 @@ export function approveDelivery(
       });
     if (req.decision === 'approve') {
       await record('approved');
+      await settleTicketNotices(tx, ctx, t.id, { events: ['approval_waiting'], about: gate.id });
       await pgOrchestrator.signal(tx, ctx, flow.id, {
         type: 'node_finished',
         nodeRunId: gate.id,
@@ -2022,6 +2030,7 @@ export function retryDelivery(
           pausedReason: null,
         } as never);
     }
+    await settleTicketNotices(tx, ctx, t.id, { events: ['release_relay'], about: runs[0].id });
     await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: node.key });
     await touchTicket(tx, ctx, t);
     return { ok: true };

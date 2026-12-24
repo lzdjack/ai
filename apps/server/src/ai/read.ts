@@ -245,6 +245,8 @@ export interface ToolCards {
   change?: AiFileChange;
   command?: AiCommandRun;
   question?: AiQuestion;
+  /** 想停下来问但没让问的：缺的是什么 */
+  missing?: string;
   step?: AiTaskStep;
   task_session_id?: string;
 }
@@ -356,7 +358,9 @@ export async function transcript(
       continue;
     }
     if (e.kind === AI_WORKFLOW_MATERIAL_ENTRY) {
-      const data = e.data as { text?: string; round_no?: number } | null;
+      const data = e.data as { text?: string; round_no?: number; hidden?: boolean } | null;
+      // 系统叫它接着做的话（断了自己接上、去做先没做的那件），给 AI 看的
+      if (data?.hidden) continue;
       const roundNo =
         typeof data?.round_no === 'number' && data.round_no >= 1 ? Math.floor(data.round_no) : 1;
       items.push({

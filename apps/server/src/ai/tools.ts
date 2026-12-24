@@ -35,9 +35,11 @@ import {
 } from './approvals.ts';
 import {
   blockText,
+  LATER,
   markTaint,
   plan,
   recordBlock,
+  setAside,
   type ActionClass,
   type AiReviewer,
   type GuardInput,
@@ -139,7 +141,7 @@ export interface AiToolSession {
 }
 
 /** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
-const MOBILE_ARGS_MAX = 16_000;
+export const MOBILE_ARGS_MAX = 16_000;
 /** 卡上记的规则版本：五层规则（AC4） */
 const POLICY_VERSION = 'guard-1';
 
@@ -470,6 +472,7 @@ async function rule(
     args,
     action,
     cls,
+    task: session.kind === 'task',
   };
   const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
   const card = (more: Partial<CardDraft>): CardDraft => ({
@@ -530,20 +533,31 @@ async function rule(
         })
         .catch(() => null)
     : null;
-  const denied =
-    verdict && !verdict.allow ? { kind: 'auto_review' as const, reason: verdict.reason } : null;
+  // 人说过就直接做的那几样，审查说没提过时改成问人，不拦死（§16.20.1 U4）
+  const asks = !verdict || (!verdict.allow && !!cls.asked);
+  const block =
+    asks && setAside(g)
+      ? LATER
+      : verdict && !verdict.allow && !asks
+        ? { kind: 'auto_review' as const, reason: verdict.reason }
+        : null;
   await inTx(async (tx) => {
-    if (denied) await recordBlock(tx, d.lease.workspaceId, g, p.tier, denied);
+    if (block) await recordBlock(tx, d.lease.workspaceId, g, p.tier, block);
     else
       await insertCard(
         tx,
         d.lease,
-        verdict
-          ? card({ decided: 'auto_review' })
-          : card({ reviewFailed: true, canRemember: true, rationale }),
+        asks
+          ? card({
+              reviewFailed: !verdict,
+              taintSources: p.taint,
+              canRemember: !p.taint.length && !cls.asked,
+              rationale,
+            })
+          : card({ decided: 'auto_review' }),
       );
   });
-  return denied ? { block: blockText(denied) } : null;
+  return block ? { block: blockText(block) } : null;
 }
 
 interface Said {

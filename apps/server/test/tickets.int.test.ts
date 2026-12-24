@@ -578,14 +578,17 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     // not the change, which did not exist yet (06 §16.12 第 2 步)
     const blind = (
       await su.query(
-        `select t.id, t.branch, t.status, t.created_at, i.payload
+        `select t.id, t.branch, t.status, t.created_at, i.payload, s.title
            from ai_tasks t join ai_inbox i on i.session_id = t.session_id
+           join ai_sessions s on s.id = t.session_id
           where t.workflow_instance_id = $1 and t.kind = 'acceptance' order by i.order_no limit 1`,
         [created.flow_id],
       )
     ).rows[0];
     // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
     expect(blind).toMatchObject({ branch: 'fix/main/M-1-acceptance', status: 'done' });
+    // told apart from the fixing task of the same ticket in the task list; the brief keeps the title
+    expect(blind.title).toBe(`写验收检查 · ${blind.payload.brief.title}`);
     expect(blind.payload.brief).toMatchObject({
       writes_acceptance: true,
       repro: '1. 打开 /#/approvals',
@@ -1066,7 +1069,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       level: 'L2',
       reasons: ['protected:acceptance_check'],
     });
-    // approving needs the acceptance check confirmed first; the review records the verdict it saw
+    // approving confirms the acceptance check, at the version seen; the review records the verdict it saw
     const review = (r: { delivery: DeliveryCard }) => ({
       round_no: 2,
       delivery_digest: r.delivery.delivery_digest,
@@ -1079,18 +1082,15 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     expect(early.body.code).toBe('review.acceptance_unconfirmed');
     const acc = (await call('GET', `${ws()}/ai/sessions/${session}/task`)).body
       .result as AiTaskResult;
-    const stale = await call('POST', `${ws()}/ai/acceptance-checks/${acc.acceptance!.id}/confirm`, {
-      version: acc.acceptance!.version + 1,
+    const stale = await call('POST', `${ws()}/tickets/${id}/review`, {
+      ...review(r2),
+      acceptance_version: acc.acceptance!.version + 1,
     });
-    expect(stale.body.code).toBe('acceptance.stale');
-    expect(
-      (
-        await call('POST', `${ws()}/ai/acceptance-checks/${acc.acceptance!.id}/confirm`, {
-          version: acc.acceptance!.version,
-        })
-      ).status,
-    ).toBe(200);
-    const ok = await call('POST', `${ws()}/tickets/${id}/review`, review(r2));
+    expect(stale.body.code).toBe('review.acceptance_unconfirmed');
+    const ok = await call('POST', `${ws()}/tickets/${id}/review`, {
+      ...review(r2),
+      acceptance_version: acc.acceptance!.version,
+    });
     expect(ok.status).toBe(200);
     const saw = await su.query(
       `select r.gate_verdict_id, v.result from reviews r join gate_verdicts v on v.id = r.gate_verdict_id
@@ -1512,23 +1512,17 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     });
     const card2 = (d.rounds as Round[])[1]!.delivery;
     expect(card2.risk_level).toBe('L1');
-    // L1 is approved with its acceptance check confirmed (AC6-6)
+    // approving confirms the acceptance check too (AC6-6)
     const [check] = (
-      await su.query('select id, version from acceptance_checks where work_item_id = $1', [id])
-    ).rows as { id: string; version: number }[];
-    expect(
-      (
-        await call('POST', `${ws()}/ai/acceptance-checks/${check!.id}/confirm`, {
-          version: check!.version,
-        })
-      ).status,
-    ).toBe(200);
+      await su.query('select version from acceptance_checks where work_item_id = $1', [id])
+    ).rows as { version: number }[];
 
     const ok = await review({
       decision: 'approve',
       round_no: 2,
       delivery_digest: card2.delivery_digest,
       review_rev: 0,
+      acceptance_version: check!.version,
     });
     expect(ok.status).toBe(200);
     expect(ok.body.status).toBe('approved');
@@ -3134,7 +3128,7 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
     d = await detail(tk.id);
     expect(d.status).toBe('needs_help');
     expect(d.rounds[0]!.reason).toBe('after 1 auto retries: stopped: model_unreachable');
-    expect(await notices(tk.id)).toEqual(['已自动重跑 1 次，仍失败：连不上模型服务']);
+    expect(await notices(tk.id)).toEqual(['model down · 已自动重跑 1 次，仍失败：连不上模型服务']);
     const record = (await call('GET', `${ws()}/tickets/${tk.id}/rounds/1`)).body as {
       steps: { key: string; attempts: { attempt_no: number; auto_retry: boolean }[] }[];
     };
@@ -3190,7 +3184,7 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
       { key: 'verify', attempt_no: 2, returned: true },
     ]);
     expect(await notices(tk.id)).toEqual([
-      '已自动退回 AI 改了 2 次，仍没过：没通过的检查：既有测试 · web',
+      'checks turn it down · 已自动退回 AI 改了 2 次，仍没过：没通过的检查：既有测试 · web',
     ]);
     const record = (await call('GET', `${ws()}/tickets/${tk.id}/rounds/1`)).body as {
       steps: { key: string; attempts: { returned: boolean }[] }[];
@@ -3263,7 +3257,7 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
     expect([d.status, d.rounds[0]!.reason]).toEqual(['needs_help', error]);
     expect(d.rounds[0]!.auto_retries).toEqual([]);
     // the notice says it in words; what is not known points to the log, never the raw text
-    expect(await notices(bad.id)).toEqual(['执行出错了，原文在「执行日志」里']);
+    expect(await notices(bad.id)).toEqual(['checks fail · 执行出错了，原文在「执行日志」里']);
 
     const before = (await take((await create('started before the change')).flow_id))!;
     await setRetries(0);
@@ -3370,7 +3364,9 @@ describe('修单失败自动重跑与机审退回（M1c，06 §5.8）', () => {
       'needs_help',
       'after 1 auto retries: executor_lost',
     ]);
-    expect(await notices(tk.id)).toEqual(['已自动重跑 1 次，仍失败：执行器掉线，这一步没跑完']);
+    expect(await notices(tk.id)).toEqual([
+      'executor keeps dying · 已自动重跑 1 次，仍失败：执行器掉线，这一步没跑完',
+    ]);
   });
 });
 
@@ -3432,9 +3428,7 @@ describe('无代码结单（M1d，06 §3.1）', () => {
       `select title from notifications where ref_id = $1 and event_type = 'round_delivered'`,
       [tk.id],
     );
-    expect(told.rows.map((r) => r.title)).toEqual([
-      `${tk.no} 第 1 轮：Bot 认为不用改代码，等你确认`,
-    ]);
+    expect(told.rows.map((r) => r.title)).toEqual([`${tk.no} 看完了，不用改代码，等你确认`]);
 
     const other = (
       await su.query<{ id: string }>(`select id from users where email = 'tk-other@test.local'`)

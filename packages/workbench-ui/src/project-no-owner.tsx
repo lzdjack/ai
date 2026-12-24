@@ -1,5 +1,5 @@
 // 设置 → 项目 → 没负责人的单（AC9d，01 §10.17、06 §16.18.3、§16.18.9）：
-// 决定收单进来的无负责人单是排队等认领（wait），还是直接交给指定兜底成员（fallback）。
+// 决定收单进来的无负责人单是直接算给最像的人（auto，默认）、排队等认领（wait），还是交给指定兜底成员（fallback）。
 import type { ProjectNoOwnerPolicy, ProjectNoOwnerPolicyView } from '@cloudcraft/core-protocol';
 import { ChevronDownIcon, UsersIcon, useT } from '@cloudcraft/ui-kit';
 import { useState } from 'react';
@@ -23,7 +23,7 @@ export function ProjectNoOwnerDrawer(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canSave = !readOnly && !busy && (policy === 'wait' || !!ownerId);
+  const canSave = !readOnly && !busy && (policy !== 'fallback' || !!ownerId);
 
   const save = async () => {
     if (!canSave) return;
@@ -71,6 +71,17 @@ export function ProjectNoOwnerDrawer(p: {
         <div className="f13 t2" style={{ lineHeight: 1.65 }}>
           {t('set.no_owner.desc')}
         </div>
+        <button
+          type="button"
+          className={`tr-pick-item${policy === 'auto' ? ' is-on' : ''}`}
+          disabled={readOnly}
+          onClick={() => setPolicy('auto')}
+        >
+          <div className="col g4 grow">
+            <span className="f13 w6">{t('set.no_owner.auto')}</span>
+            <span className="f12 t3">{t('set.no_owner.auto.desc')}</span>
+          </div>
+        </button>
         <button
           type="button"
           className={`tr-pick-item${policy === 'wait' ? ' is-on' : ''}`}

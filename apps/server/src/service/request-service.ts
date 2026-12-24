@@ -27,7 +27,7 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest, ticketOfCollected } from './intake-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
-import { createTicket, ticketSummary } from './ticket-service.ts';
+import { createTicket, startWaitingOwnerRound, ticketSummary } from './ticket-service.ts';
 
 type Row = typeof ticketRequests.$inferSelect;
 type FileRow = typeof requestFiles.$inferSelect;
@@ -89,6 +89,8 @@ async function ticketOf(
     files,
     lenient: !named,
   });
+  // nobody named to fix it: the project may pick one now (§16.20.1 U5)
+  await startWaitingOwnerRound(tx, ctx, ticket.id);
   return ticket.id;
 }
 
@@ -226,6 +228,7 @@ export function answerRequest(
       // handed over again while an earlier ticket of it was open: it went on there
       place = { ...place, project_id: out.project_id! };
       ticketId = out.ticket_id!;
+      await startWaitingOwnerRound(tx, ctx, ticketId);
     } else {
       const files = await tx
         .select()

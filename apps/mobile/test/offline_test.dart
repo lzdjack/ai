@@ -38,6 +38,8 @@ Map<String, Object?> _summary(String id, String title) => {
   'reporter_name': '王敏',
   'help_reason': null,
   'question_open': false,
+  'missing': null,
+  'finished': null,
   'is_assignee': true,
   'waiting_on_me': null,
   'source': null,
@@ -75,6 +77,8 @@ Map<String, Object?> _detail(String id, String title) => {
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'owner_likely': false,
+  'stages': null,
   'rounds': [
     {
       'round_no': 1,
@@ -93,6 +97,9 @@ Map<String, Object?> _detail(String id, String title) => {
       'review_rev': 1,
       'delivery': null,
       'second_review': null,
+      'later': <Object>[],
+      'stops': null,
+      'resumed': 0,
       'review': null,
     },
   ],

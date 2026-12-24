@@ -37,6 +37,14 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   restartLimit: number;
   /** 会话因为意外错误停下后，隔多久再试 */
   failureBackoffMs: number;
+  /**
+   * 修单断了自己接着做（§16.20.1 U11）：最多接几次、各隔多久；电脑离线、额度用完不算次数，隔 taskWaitMs 看一次、
+   * 隔 taskQuotaMs 再试
+   */
+  taskResumeMax: number;
+  taskResumeMs: readonly number[];
+  taskWaitMs: number;
+  taskQuotaMs: number;
   /** 背景资料里最多带几条记忆、几个任务 */
   memoryItems: number;
   activeTasks: number;
@@ -65,6 +73,10 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   modelRetryMs: 2_000,
   restartLimit: 5,
   failureBackoffMs: 5_000,
+  taskResumeMax: 3,
+  taskResumeMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
+  taskWaitMs: MINUTE,
+  taskQuotaMs: 15 * MINUTE,
   memoryItems: 30,
   activeTasks: 20,
 };

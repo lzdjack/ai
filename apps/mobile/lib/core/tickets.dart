@@ -75,13 +75,43 @@ String _status(L l, TicketSummary x, {bool human = false}) {
   if (human) return l.wbStatusHuman(r);
   return switch (x.status) {
     TicketSummaryStatus.needsHelp => l.wbStatusNeedsHelp(r),
-    TicketSummaryStatus.inReview => l.wbStatusInReview(r),
+    TicketSummaryStatus.inReview => l.wbStatusInReview,
     TicketSummaryStatus.fixing => l.wbStatusFixing(r),
     TicketSummaryStatus.pending => l.wbStatusPending,
     TicketSummaryStatus.rework => l.wbStatusRework(r),
     TicketSummaryStatus.approved => l.wbStatusApproved(r),
     _ => l.wbStatusDone,
   };
+}
+
+/// 停下了 (ticket-map.ts groupTickets `halted`).
+bool haltedRow(TicketSummary x) =>
+    (x.questionOpen && x.status == TicketSummaryStatus.fixing) ||
+    (x.missing != null && x.status == TicketSummaryStatus.needsHelp);
+
+typedef LastNight = ({List<TicketSummary> fixed, List<TicketSummary> stopped, DateTime at});
+
+/// What was done since last evening and still waits for the caller (01 §10.22 手机): fixed between 18:00 the day
+/// before and 8:00 today, or stopped since; null: nothing.
+LastNight? lastNight(List<TicketSummary> items, DateTime now) {
+  final day = DateTime(now.year, now.month, now.day);
+  final (from, to) = (day.subtract(const Duration(hours: 6)), day.add(const Duration(hours: 8)));
+  bool within(DateTime at) => !at.isBefore(from) && at.isBefore(to);
+  final mine = items.where((x) => x.isAssignee);
+  final fixed = [
+    for (final x in mine)
+      if (x.finished != null && within(x.finished!.at.toLocal())) x,
+  ];
+  final stopped = [
+    for (final x in mine)
+      if (haltedRow(x) && within(DateTime.parse(x.updatedAt).toLocal())) x,
+  ];
+  if (fixed.isEmpty && stopped.isEmpty) return null;
+  final times = [
+    for (final x in fixed) x.finished!.at.toLocal(),
+    for (final x in stopped) DateTime.parse(x.updatedAt).toLocal(),
+  ];
+  return (fixed: fixed, stopped: stopped, at: times.reduce((a, b) => a.isAfter(b) ? a : b));
 }
 
 Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, DateTime now) {
@@ -95,8 +125,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
     final nofixer = x.missingFixer;
     final waitReporterMe = x.waitingReporterMe == true;
     final waitReporter = x.waitingReporter == true;
-    // the task doing the AI step asks its owner while the round runs on
-    final asking = x.questionOpen && x.status == TicketSummaryStatus.fixing;
+    // it really stopped: only a person has what is missing (06 §16.20.1 U10)
+    final asking = haltedRow(x);
     final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
     final human = x.status == TicketSummaryStatus.fixing && x.executor == RoundExecutor.human;
     final waiting = x.waitingOnMe != null;
@@ -121,7 +151,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         : waiting
         ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
         : asking
-        ? '$no · ${l.wbListTaskAsking}'
+        ? (x.missing == null ? '$no · ${l.wbListTaskAsking}' : l.wbListMissing(x.missing!))
         : waitReporter
         ? '$no · ${l.wbListWaitingReporter}'
         : x.prodRolledBack

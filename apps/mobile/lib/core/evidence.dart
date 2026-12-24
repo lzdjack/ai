@@ -382,7 +382,17 @@ String attemptStatus(L l, RoundLogAttempt a) => switch (a.status) {
   _ => a.status,
 };
 
-const _stops = {'no_delivery', 'model_unreachable', 'timeout', 'max_requests', 'engine_crashed', 'aborted'};
+const _stops = {
+  'no_delivery',
+  'model_unreachable',
+  'timeout',
+  'max_requests',
+  'engine_crashed',
+  'same_call_failed',
+  'too_many_blocks',
+  'no_model',
+  'aborted',
+};
 
 String? _known(String e, L l) {
   if (e == 'facts.no_changes' || e.startsWith('delivered without changing any file')) return l.wbReasonNoChanges;
@@ -420,6 +430,8 @@ String? _known(String e, L l) {
   if (e.startsWith('workspace_lost')) return l.wbReasonWorkspaceLost;
   if (e.startsWith('replay failed: container error')) return l.wbReasonContainer;
   if (e == 'interrupted') return l.wbReasonInterrupted;
+  final missing = e.startsWith('stopped: missing ') ? missingOf(e) : null;
+  if (missing != null) return l.wbReasonStopMissing(missing);
   final stop = RegExp(r'^stopped: ([a-z_]+)').firstMatch(e);
   if (stop != null && _stops.contains(stop[1])) {
     return switch (stop[1]) {
@@ -428,6 +440,9 @@ String? _known(String e, L l) {
       'timeout' => l.wbReasonStopTimeout,
       'max_requests' => l.wbReasonStopMaxRequests,
       'engine_crashed' => l.wbReasonStopEngineCrashed,
+      'same_call_failed' => l.wbReasonStopSameCallFailed,
+      'too_many_blocks' => l.wbReasonStopTooManyBlocks,
+      'no_model' => l.wbReasonStopNoModel,
       _ => l.wbReasonStopAborted,
     };
   }

@@ -1,6 +1,6 @@
 // Change stream writes (docs/06 §3.7, §2.13): in the same transaction as the business write, a short
 // row summary (≤ 2KB) or a tombstone. Sequence numbers are handed out after commit by the relay.
-import type { ActorCtx, Tx } from '../db/client.ts';
+import type { ActorCtx, Orm, Tx } from '../db/client.ts';
 import { changeStream } from '../db/schema/index.ts';
 
 export interface Change {
@@ -14,7 +14,7 @@ export interface Change {
   recipientUserId?: string | null;
 }
 
-export async function publish(tx: Tx, ctx: ActorCtx, c: Change): Promise<void> {
+export async function publish(tx: Tx | Orm, ctx: ActorCtx, c: Change): Promise<void> {
   const row = c.op === 'tombstone' ? null : (c.row ?? null);
   if (row && JSON.stringify(row).length > 2048)
     throw new Error(`change row of ${c.entity} exceeds 2KB; send an address instead`);

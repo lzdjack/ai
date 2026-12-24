@@ -32,7 +32,6 @@ export function useReviewTabs(o: {
   /** the caller reviews the last round now */
   canReview: boolean;
   busy: boolean;
-  acceptanceBlocked?: boolean;
   reviewError?: string | null;
   onApprove: () => void;
   onReject: (draft?: string) => void;
@@ -197,7 +196,6 @@ export function useReviewTabs(o: {
             attached={attached}
             onDetach={() => setAttached(null)}
             busy={o.busy}
-            acceptanceBlocked={o.acceptanceBlocked}
             reviewError={o.reviewError}
             onApprove={o.onApprove}
             onReject={() => o.onReject()}

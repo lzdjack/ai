@@ -28,6 +28,7 @@ import {
   deliveryRejected,
   deliveryStepKey,
   helpReasonText,
+  missingOf,
   isCodeReview,
   type ProjectFixerList,
   type ReproEnv,
@@ -95,6 +96,7 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { roundTasks } from './ai-task-service.ts';
 import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
+import { ticketWork } from './later-actions.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
 import { aiStepConfig, autoRetryLimit } from './ai-settings-service.ts';
@@ -103,7 +105,7 @@ import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
-import { notify } from './notify-service.ts';
+import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
@@ -132,7 +134,10 @@ import {
   roundAcceptances,
   roundTask,
 } from './ai-result.ts';
-import { activeFallbackOwner, canSeeProject, ownerOf } from './ticket-owner.ts';
+import { findOwner } from './auto-owner.ts';
+import { askReporterTx } from './info-request-service.ts';
+import { tellRoundDelivered, tellRoundStopped, type NoticeTicket } from './round-notice.ts';
+import { activeFallbackOwner, canSeeProject } from './ticket-owner.ts';
 import {
   enqueueTriageTx,
   loadTeamAgentSettings,
@@ -204,6 +209,9 @@ async function missingFixers(tx: Tx, ticketId?: string) {
       and(
         eq(identityIssues.status, 'open'),
         isNull(identityIssues.deletedAt),
+        // somebody has it: only a ticket nobody was found for says so (01 §10.22)
+        sql`not exists (select 1 from ticket_assignees a
+          where a.ticket_id = ${identityIssues.ticketId} and a.deleted_at is null)`,
         ticketId ? eq(identityIssues.ticketId, ticketId) : undefined,
       ),
     );
@@ -286,6 +294,8 @@ export async function startRound(
     restart?: { from: string; round: typeof rounds.$inferSelect };
   },
 ) {
+  // whatever the round before asked for is over: sent back, retried anew, taken out of delivery
+  if (o.roundNo > 1) await settleTicketNotices(tx, ctx, o.ticket.id);
   const { env, reproEnv } = await reproductionOf(tx, o.ticket);
   // who the Bot may sign in as there (06 §5.2 browser_login); production only with look-only accounts
   const accounts = env
@@ -819,6 +829,7 @@ export function snapshotHash(item: IntakeItem) {
  * repository start, in the order they came in. Runs in a workspace transaction.
  */
 export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
+  await startOwnerlessRounds(tx, ctx);
   const waiting = await tx
     .select({ round: rounds, ticket: tickets, project: projects })
     .from(rounds)
@@ -863,7 +874,7 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
       }
     }
     // 开工就绪后按负责人规则判断：没负责人且没配兜底人时转成 waiting_owner（06 §16.18.9）
-    const owner = await ownerOf(tx, w.ticket);
+    const owner = await findOwner(tx, ctx, w.ticket);
     if (!owner) {
       await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_owner' } as never);
       continue;
@@ -925,7 +936,7 @@ export async function releaseWaitingTriageRound(
     await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_onboard' } as never);
     return null;
   }
-  const owner = await ownerOf(tx, w.ticket);
+  const owner = await findOwner(tx, ctx, w.ticket);
   if (!owner) {
     await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_owner' } as never);
     await publish(tx, ctx, {
@@ -1028,7 +1039,7 @@ export async function startWaitingOwnerRound(
     await updateRow(tx, ctx, rounds, w.round.id, { queueReason: 'waiting_onboard' } as never);
     return null;
   }
-  const owner = await ownerOf(tx, w.ticket);
+  const owner = await findOwner(tx, ctx, w.ticket);
   if (!owner) return null;
   const ticket = await updateRow(tx, ctx, tickets, w.ticket.id, { status: 'fixing' } as never);
   const flowId = await startRound(tx, ctx, {
@@ -1050,7 +1061,26 @@ export async function startWaitingOwnerRound(
   return flowId;
 }
 
-/** 项目改成兜底负责人时，放行该项目下所有已在 waiting_owner 排队的工单（06 §16.18.9） */
+/** 还没人负责、项目让系统自己算的（§16.20.1 U5）：算得出人就开修，一个都没有的留着，下次再算 */
+async function startOwnerlessRounds(tx: Tx, ctx: ActorCtx) {
+  const waiting = await tx
+    .select({ ticketId: rounds.ticketId })
+    .from(rounds)
+    .innerJoin(projects, eq(projects.id, rounds.projectId))
+    .where(
+      and(
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_owner'),
+        eq(projects.noOwnerPolicy, 'auto'),
+        isNull(rounds.deletedAt),
+        isNull(projects.deletedAt),
+      ),
+    )
+    .orderBy(asc(rounds.createdAt));
+  for (const w of waiting) await startWaitingOwnerRound(tx, ctx, w.ticketId);
+}
+
+/** 项目改成兜底负责人或自动算时，放行该项目下所有已在 waiting_owner 排队的工单（06 §16.18.9） */
 export async function startWaitingOwnerRoundsForProject(
   tx: Tx,
   ctx: ActorCtx,
@@ -1108,6 +1138,7 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
     projectId: closed.projectId,
     row: ticketSummary(closed),
   });
+  await settleTicketNotices(tx, ctx, closed.id);
   return closed;
 }
 
@@ -1399,6 +1430,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           reason: rounds.helpReason,
           executorType: rounds.executorType,
           flowId: rounds.flowInstanceId,
+          card: sql<DeliveryCard | null>`case when ${tickets.status} = 'in_review' then ${rounds.deliveryPayload} end`,
           platformPending: sql<boolean>`exists (
             select 1 from platform_confirms pc
              where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
@@ -1548,6 +1580,16 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
+          missing:
+            r.t.status === 'needs_help'
+              ? missingOf(r.reason ?? '')
+              : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
+          finished: r.card && {
+            at: r.card.delivered_at,
+            project_id: r.t.projectId,
+            files: r.card.repos.reduce((n, x) => n + x.files.length, 0),
+            decided: r.card.decisions.length,
+          },
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
@@ -1653,7 +1695,11 @@ export function ticketDetail(
           .where(eq(rounds.ticketId, id))
       ).map((x) => x.rv);
       const assignees = await tx
-        .select({ user_id: ticketAssignees.userId, display_name: users.displayName })
+        .select({
+          user_id: ticketAssignees.userId,
+          display_name: users.displayName,
+          source: ticketAssignees.source,
+        })
         .from(ticketAssignees)
         .innerJoin(users, eq(users.id, ticketAssignees.userId))
         .where(eq(ticketAssignees.ticketId, id))
@@ -1680,6 +1726,7 @@ export function ticketDetail(
         : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
+      const work = await ticketWork(tx, userId, id, rs.at(-1)?.flowInstanceId ?? null);
       const plugins = await onTicket(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
       const flows = flowIds.length
@@ -1718,16 +1765,28 @@ export function ticketDetail(
             };
           });
       };
-      const autoRetriesOf = (flowId: string | null) => {
+      const runsInOrder = (flowId: string | null) => {
         const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
         // steps opened together (skipped ones before the one that runs) share their time
         const at = (key: string) => plan?.nodes.findIndex((n) => n.key === key) ?? 0;
-        const mine = runs
+        return runs
           .filter((x) => x.flowInstanceId === flowId)
           .sort(
             (a, b) =>
               a.createdAt.getTime() - b.createdAt.getTime() || at(a.nodeKey) - at(b.nodeKey),
           );
+      };
+      /** a failed step a person had to start again */
+      const helpedTimes = (flowId: string | null) =>
+        runsInOrder(flowId).filter(
+          (x, i, all) =>
+            all[i - 1]?.status === 'failed' &&
+            x.autoRetryNo === 0 &&
+            x.autoReturnNo <= all[i - 1]!.autoReturnNo,
+        ).length;
+      const autoRetriesOf = (flowId: string | null) => {
+        const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
+        const mine = runsInOrder(flowId);
         return mine.flatMap((x, i) => {
           const failed = mine[i - 1];
           // the steps after it carry the count on; only the first one follows the failure
@@ -1782,7 +1841,7 @@ export function ticketDetail(
         source: sourceOf(t),
         source_fields: await sourceFieldsOf(tx, t),
         missing_fixer: missing.has(id),
-        assignees,
+        assignees: assignees.map((a) => ({ user_id: a.user_id, display_name: a.display_name })),
         completion:
           t.status === 'approved'
             ? {
@@ -1791,13 +1850,17 @@ export function ticketDetail(
                 can: grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'),
               }
             : null,
+        stages: t.status === 'in_review' ? await currentStages(tx, id) : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
         round_task: roundTask,
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
-        rounds: rs.map((r) => {
+        owner_likely: assignees.length === 1 && assignees[0]!.source === 'likely',
+        rounds: rs.map((r, i) => {
           const rv = rvs.find((x) => x.roundId === r.id);
+          const during = (at: Date) =>
+            at >= r.createdAt && !(rs[i + 1] && at >= rs[i + 1]!.createdAt);
           return {
             round_no: r.roundNo,
             started_at: r.createdAt.toISOString(),
@@ -1831,6 +1894,12 @@ export function ticketDetail(
             auto_retries: autoRetriesOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
+            later: work.later.filter((x) => during(x.at)).map((x) => x.action),
+            resumed: work.resumed.filter(during).length,
+            stops:
+              r === latest && work.asked !== null
+                ? work.asked + helpedTimes(r.flowInstanceId)
+                : null,
             acceptance: r.flowInstanceId ? (acceptances.get(r.flowInstanceId) ?? null) : null,
             second_review: secondReviewView(checks.find((x) => x.roundId === r.id)?.second ?? null),
             review: rv
@@ -1963,16 +2032,28 @@ export async function reviewIn(
   if (approve && failed && !req.accept_failed_checks)
     throw new ApiFailure(409, 'review.failed_checks');
   // the check runner's verdict on the task's change (06 §16.12 step 9): the review records which one it
-  // saw; a failed one is let through only knowingly, and from L1 up (L0 per the risk rules) a person has
-  // confirmed the acceptance check first (step 2)
+  // saw; a failed one is let through only knowingly, and from L1 up (L0 per the risk rules) the reviewer
+  // confirms the acceptance check with it (step 2)
   const task = round.flowInstanceId ? await roundTask(tx, round.flowInstanceId) : null;
   const verdict = task ? await latestVerdict(tx, task.id) : null;
   if (approve && verdict?.result === 'fail' && !req.accept_failed_checks)
     throw new ApiFailure(409, 'review.failed_checks');
   if (approve && verdict && task?.workItemId) {
+    // the card shows the check, approving confirms the version it showed (§16.20.1 U8)
     const a = await acceptanceOfItem(tx, task.workItemId);
-    if (a && !a.confirmedBy && (await needsAcceptanceConfirm(tx, t.projectId, verdict.level)))
+    const seen = a && req.acceptance_version === a.version;
+    if (
+      a &&
+      !a.confirmedBy &&
+      !seen &&
+      (req.acceptance_version || (await needsAcceptanceConfirm(tx, t.projectId, verdict.level)))
+    )
       throw new ApiFailure(409, 'review.acceptance_unconfirmed');
+    if (a && !a.confirmedBy && seen)
+      await tx
+        .update(acceptanceChecks)
+        .set({ confirmedBy: userId, confirmedAt: new Date() })
+        .where(eq(acceptanceChecks.id, a.id));
   }
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
@@ -2024,6 +2105,7 @@ export async function reviewIn(
     status: empty ? 'done' : 'approved',
     ...(empty ? { closedAt: new Date() } : {}),
   } as never);
+  await settleTicketNotices(tx, ctx, t.id, { events: ['round_delivered'] });
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   if (!reg) throw new Error('approving a review needs the connectors');
   await openPlatformConfirm(tx, ctx, reg, t);
@@ -2177,6 +2259,7 @@ async function closeTicket(
     closeReason: reason,
     closedAt: new Date(),
   } as never);
+  await settleTicketNotices(tx, ctx, closed.id);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: closed.id,
@@ -2331,8 +2414,7 @@ export async function roundStepFinished(
         : retries
           ? `after ${retries} auto retries: ${reason}`
           : reason;
-    // the notice says it in the same words as the workbench (06 §5.7)
-    return needsHelp(tx, ctx, round, help, { body: helpReasonText(help, tr) });
+    return needsHelp(tx, ctx, round, help);
   }
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   const node = (flow!.plan as Plan).nodes.find((n) => n.key === run!.nodeKey);
@@ -2377,16 +2459,14 @@ const STOPPED_FOR_TESTS = 'stopped_for_tests';
 const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
   updateRow(tx, ctx, rounds, roundId, { riskLevel: 'L2' } as never);
 
-async function needsHelp(
-  tx: Tx,
-  ctx: ActorCtx,
-  round: typeof rounds.$inferSelect,
-  reason: string,
-  notice: {
-    /** what the notice says below its title, when not the reason itself */
-    body?: string;
-  } = {},
-) {
+const noticeOf = (t: typeof tickets.$inferSelect): NoticeTicket => ({
+  id: t.id,
+  seqNo: t.seqNo,
+  title: t.title,
+  priority: t.priority,
+});
+
+async function needsHelp(tx: Tx, ctx: ActorCtx, round: typeof rounds.$inferSelect, reason: string) {
   await updateRow(tx, ctx, rounds, round.id, { status: 'needs_help', helpReason: reason } as never);
   const t = await updateRow(tx, ctx, tickets, round.ticketId, { status: 'needs_help' } as never);
   await publish(tx, ctx, {
@@ -2397,16 +2477,13 @@ async function needsHelp(
     projectId: t.projectId,
     row: ticketSummary(t),
   });
+  // the notice says it in the same words as the workbench (06 §5.7)
+  const missing = missingOf(reason);
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
-    await notify(tx, ctx, a.userId, {
-      eventType: 'round_needs_help',
-      dedupeKey: `round_needs_help:${round.id}`,
-      refType: 'ticket',
-      refId: t.id,
-      title: tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
-      body: notice.body ?? reason,
-      // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
-      severity: t.priority === 'P1' ? 'critical' : 'normal',
+    await tellRoundStopped(tx, ctx, a.userId, {
+      ticket: noticeOf(t),
+      key: `round_needs_help:${round.id}`,
+      ...(missing ? { missing } : { reason: helpReasonText(reason, tr) }),
     });
 }
 
@@ -2497,6 +2574,7 @@ export async function retryIn(
       : {}),
   } as never);
   const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+  await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -2807,6 +2885,7 @@ async function deliverOne(
         root_cause: String(d.root_cause ?? ''),
         summary: String(d.summary ?? ''),
         verification: String(d.verification ?? ''),
+        decisions: human ? [] : (task?.decisions ?? []),
         repos: repoFacts,
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
         ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),
@@ -2990,19 +3069,12 @@ async function recordDelivery(
     row: ticketSummary(t),
   });
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
-    await notify(tx, ctx, a.userId, {
-      eventType: 'round_delivered',
-      dedupeKey: `round_delivered:${round.id}`,
-      refType: 'ticket',
-      refId: t.id,
-      title: tr(
-        noCode
-          ? 'notify.round_diagnosed.title'
-          : failed.length
-            ? 'notify.round_delivered_unchecked.title'
-            : 'notify.round_delivered.title',
-        { no: ticketNo(t.seqNo), round: round.roundNo, n: failed.length },
-      ),
-      body: t.title,
+    await tellRoundDelivered(tx, ctx, a.userId, {
+      ticket: noticeOf(t),
+      roundId: round.id,
+      failed: failed.length,
+      noCode,
     });
+  // could not reproduce it: now the reporter is asked for what the report leaves out (§16.20.1 U6)
+  if (p.card.diagnosis?.category === 'not_reproduced') await askReporterTx(tx, ctx, t.id);
 }

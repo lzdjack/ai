@@ -28,13 +28,15 @@ import {
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { codeHostWriteOn } from '../ai/guard.ts';
+import { codeHostWriteOn, LATER, laterWords } from '../ai/guard.ts';
+import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
+import { doLater, laterPcOnly, laterStrongAuth } from './later-actions.ts';
 
 const DAY_MS = 24 * 3600_000;
 const WEEK_MS = 7 * DAY_MS;
@@ -44,7 +46,7 @@ const SETTLED = 20;
 const RECENT = 5;
 const PAGE = 30;
 /** 放行一次只给这几种：能力开关和硬规则拦的放不了 */
-const RELEASABLE = ['rule', 'auto_review'] as const;
+const RELEASABLE = ['rule', 'auto_review', 'later'] as const;
 
 export async function getAiGuard(db: Db, userId: string, ws: string): Promise<AiGuardView> {
   return inWorkspace(db, userId, ws, (tx) => view(tx, userId));
@@ -263,7 +265,7 @@ async function blockedRows(
   );
   const where: (SQL | undefined)[] = [
     seen,
-    q?.kind === 'rule' ? inArray(b.kind, ['rule', 'capability', 'hard']) : undefined,
+    q?.kind === 'rule' ? inArray(b.kind, ['rule', 'capability', 'hard', 'later']) : undefined,
     q?.kind === 'auto_review' ? eq(b.kind, 'auto_review') : undefined,
     at ? sql`(${b.createdAt}, ${b.id}) < (${at}::timestamptz, ${id}::uuid)` : undefined,
   ];
@@ -305,7 +307,7 @@ function blockedItem(
     kind: r.kind as AiBlockedItem['kind'],
     tool: r.toolName,
     action: r.action,
-    detail: r.detail,
+    detail: r.kind === LATER.kind ? laterWords(r.detail) : r.detail,
     reason: reasonText(r.reason),
     session_id: r.sessionId,
     session_title: title,
@@ -315,25 +317,31 @@ function blockedItem(
     can_release:
       (RELEASABLE as readonly string[]).includes(r.kind) &&
       r.ownerUserId !== null &&
-      (admin || r.ownerUserId === userId),
+      // 先没做的点了就叫醒主人的会话去做，只有主人能点
+      ((admin && r.kind !== 'later') || r.ownerUserId === userId),
   };
 }
 
 /** 能力开关拦的记成 capability_off.<谁关的>.<能力>，这里换成人话；自动审查的理由是模型写的一句话 */
 function reasonText(reason: string): string {
+  if (reason === LATER.reason) return tr('aig.reason.later');
   const m = /^capability_off\.(workspace|person)\.(\w+)$/.exec(reason);
   if (!m) return reason;
   return tr(`aig.reason.${m[1]}`, { capability: tr(`aig.cap.${m[2]}`) });
 }
 
-/** 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了 */
+/**
+ * 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了。修单时先没做的（§16.20.1 U3）放行后马上叫醒当时那个
+ * 会话去做；空间要求验证本人的那一档、手机上看不全的，和确认卡一样管。
+ */
 export async function releaseAiBlocked(
   db: Db,
   userId: string,
   ws: string,
   id: string,
+  o: { waker: AiWaker; via: 'pc' | 'mobile'; strongAuth: boolean },
 ): Promise<AiBlockedItem> {
-  return inWorkspace(db, userId, ws, async (tx) => {
+  const { item, wake } = await inWorkspace(db, userId, ws, async (tx) => {
     const admin = await canEdit(tx, userId);
     const [r] = await tx
       .select({ b: aiBlockedActions, title: aiSessions.title, user: users.displayName })
@@ -349,14 +357,24 @@ export async function releaseAiBlocked(
     if (!r) throw new ApiFailure(404, 'ai.blocked_not_found');
     const item = blockedItem(r.b, r.title, r.user, userId, admin);
     if (!item.can_release) throw new ApiFailure(409, 'ai.cannot_release');
-    if (item.released) return item;
+    if (item.released) return { item, wake: null };
+    const later = r.b.kind === 'later';
+    if (later && o.via === 'mobile' && laterPcOnly(r.b))
+      throw new ApiFailure(409, 'ai.later_on_pc');
+    if (later && !o.strongAuth && (await laterStrongAuth(tx, r.b.tier)))
+      throw new ApiFailure(409, 'ai.later_strong_auth');
     const [b] = await tx
       .update(aiBlockedActions)
       .set({ releasedAt: sql`now()`, releasedBy: userId, updatedAt: sql`now()` })
       .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
       .returning();
-    return blockedItem(b ?? r.b, r.title, r.user, userId, admin);
+    return {
+      item: blockedItem(b ?? r.b, r.title, r.user, userId, admin),
+      wake: b && later ? await doLater(tx, b) : null,
+    };
   });
+  if (wake) o.waker.wake(wake);
+  return item;
 }
 
 /**

@@ -1291,12 +1291,10 @@ export function AiColleaguePage(p: {
   };
   const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
   // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
-  /** 确认了验收检查：右栏重读 */
-  const [taskRev, setTaskRev] = useState(0);
   const task = useAiTask(
     p.calls,
     summary?.kind === 'task' ? id : null,
-    `${d?.items.length}:${d?.turn?.state}:${taskRev}`,
+    `${d?.items.length}:${d?.turn?.state}`,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   useEffect(() => {
@@ -1453,10 +1451,6 @@ export function AiColleaguePage(p: {
                 ticket={workTicket}
                 onOpenTicket={p.onOpenTicket}
                 onOpenSession={setPicked}
-                onConfirmAcceptance={async (aid, version) => {
-                  await p.calls.confirmAcceptance(aid, version);
-                  setTaskRev((n) => n + 1);
-                }}
               />
             ) : null
           ) : head.kind === 'main' ? (
