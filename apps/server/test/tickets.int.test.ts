@@ -4132,12 +4132,24 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     expect(
       (await su.query('select status from ai_tasks where id = $1', [stopping.id])).rows[0],
     ).toEqual({ status: 'cancelled' });
-    const left = await su.query<{ n: number }>(
-      `select count(*)::int as n from work_items w where w.status in ('queued', 'leased')
-          and w.payload->>'flow_instance_id' = $1`,
-      [stopTk.flow_id],
-    );
-    expect(left.rows[0]!.n).toBe(0);
+    // the item that stopped the task is closed right after the task is, in a transaction of its own
+    const left = async () =>
+      (
+        await su.query<{ singleton_key: string }>(
+          `select w.singleton_key from work_items w where w.status in ('queued', 'leased')
+              and w.payload->>'flow_instance_id' = $1`,
+          [stopTk.flow_id],
+        )
+      ).rows;
+    await expect.poll(left, { timeout: 5000 }).toEqual([]);
+    expect(
+      (
+        await su.query(
+          `select id from ai_tasks where workflow_instance_id = $1 and status = 'active'`,
+          [stopTk.flow_id],
+        )
+      ).rows,
+    ).toEqual([]);
     expect((await call('POST', `${ws()}/tickets/${sid}/stop`)).body.code).toBe(
       'takeover.not_running',
     );

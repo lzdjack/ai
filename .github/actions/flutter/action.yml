@@ -1,0 +1,41 @@
+name: 准备 Flutter
+description: 装 Flutter，取回上次生成的代码。先用 setup 再用它
+outputs:
+  generated:
+    description: true 时生成的代码和源头一致，不用重新生成
+    value: ${{ steps.generated.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: flutter
+      shell: bash
+      run: |
+        v=$(cat apps/mobile/.flutter-version)
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "CC_FLUTTER_SDK=$HOME/development/flutter-$v" >> "$GITHUB_ENV"
+    - id: flutter-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/development/flutter-${{ steps.flutter.outputs.version }}
+          ~/.pub-cache
+        key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}-${{ hashFiles('apps/mobile/pubspec.lock') }}
+    - name: 装 Flutter
+      shell: bash
+      if: steps.flutter-cache.outputs.cache-hit != 'true'
+      run: |
+        [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
+        tools/mobile/bin/flutter precache --universal
+    # 生成的代码连同中间结果：源头一字没变就直接用，变了接着上次的增量生成。
+    # key 要列全 tools/mobile/gen.ts 用到的源头
+    - id: generated
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          apps/mobile/.dart_tool
+          apps/mobile/lib/api
+          apps/mobile/lib/gen
+          apps/mobile/lib/l10n
+          apps/mobile/assets
+        key: mobile-generated-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/theme.css', 'tools/mobile/**', 'packages/ui-kit/src/assets/**', 'apps/mobile/*.yaml', 'apps/mobile/pubspec.lock', 'apps/mobile/.flutter-version') }}
+        restore-keys: mobile-generated-

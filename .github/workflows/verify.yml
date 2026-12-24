@@ -1,0 +1,191 @@
+# 每个 PR 和合入后的 main 都跑（docs/07 §3.3）。不用任何密钥，不调用真实模型
+name: 检查
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# 同一个 PR 推了新提交，旧的那次不用跑完；main 上每次都跑完
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # PR 上检出的是「合进 main 以后」的提交，第一个父提交就是 main：按它算改了什么。其余情况全跑
+  CC_VERIFY_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+  # 设计图有近 800MB，只有对照表那份要看，别的都不拉
+  WITHOUT_IMAGES: |
+    /*
+    !/reference/images/
+  VERIFY_ALL: ${{ github.event_name != 'pull_request' && '--all' || '' }}
+
+jobs:
+  static:
+    name: 类型和代码规范
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/scope
+      - uses: ./.github/actions/setup
+      - run: pnpm verify --only=static $VERIFY_ALL
+      # 记下这次测的是哪份内容：整次都通过的话，合入后内容一样就不再测（.github/actions/scope）
+      - if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'true'
+        run: echo "${{ steps.scope.outputs.tree }}" > ~/tree
+      - if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-${{ steps.scope.outputs.tree }}
+          path: ~/tree
+          retention-days: 3
+          overwrite: true
+
+  design:
+    name: 设计对照表
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/scope
+      # 对照表只核对亮色图，暗色的不拉
+      - if: steps.scope.outputs.design == 'true'
+        run: |
+          git sparse-checkout set --no-cone '/*' '!/reference/images/**/*-暗色.png'
+          python3 scripts/build-all.py --check
+
+  tests:
+    name: 测试 ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 一份跑完约半分钟到四十秒，再多就都花在准备环境上了
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/scope
+      # 只改了界面的只跑受影响的测试，第 1 份就够
+      - id: need
+        if: steps.scope.outputs.full == 'true' || (steps.scope.outputs.code == 'true' && matrix.shard == 1)
+        run: echo run=true >> "$GITHUB_OUTPUT"
+      - if: steps.need.outputs.run
+        uses: ./.github/actions/setup
+        with:
+          database: 'true'
+          # 第 1 份跑要沙箱镜像的测试（tools/ci/shard.mjs 的 IMAGE_SHARDS）
+          sandbox-image: ${{ steps.scope.outputs.full == 'true' && matrix.shard == 1 }}
+      - if: steps.need.outputs.run
+        run: pnpm verify --only=tests --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
+
+  mobile:
+    name: 手机端 ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 第 1 份静态分析，其余分着跑测试（tools/verify.mjs）
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/scope
+      - if: steps.scope.outputs.mobile == 'true'
+        uses: ./.github/actions/setup
+      - id: flutter
+        if: steps.scope.outputs.mobile == 'true'
+        uses: ./.github/actions/flutter
+      - if: steps.scope.outputs.mobile == 'true'
+        run: pnpm verify --only=mobile --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
+        env:
+          CC_MOBILE_GENERATED: ${{ steps.flutter.outputs.generated }}
+
+  macos:
+    name: macOS 隔离测试
+    # 排队可能要十几分钟，放在 PR 上会一直挂着、挡住自动合并，所以合入 main 后才跑
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: 装数据库和 ffmpeg
+        run: tools/ci/macos-postgres.sh
+      # 用系统沙箱隔离的部分，Linux 上会跳过；要 Docker 的几条在这里跳过，由上面的测试跑
+      - name: 执行器和成员电脑的测试
+        run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
+
+  # PR 存的缓存只有它自己能用，main 上存的所有 PR 都能用：每次合入后在 main 上备一份，新 PR 第一次跑就是快的
+  cache:
+    name: 给 PR 备好缓存
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          database: 'true'
+          sandbox-image: 'true'
+      - id: flutter
+        uses: ./.github/actions/flutter
+      - if: steps.flutter.outputs.generated != 'true'
+        run: pnpm mobile:gen
+
+  # 只看这一个就知道能不能合
+  result:
+    name: 检查结果
+    needs: [static, design, tests, mobile]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RESULTS: ${{ needs.static.result }} ${{ needs.design.result }} ${{ needs.tests.result }} ${{ needs.mobile.result }}
+    steps:
+      - run: |
+          echo "类型和代码规范、设计对照表、测试、手机端：$RESULTS"
+          [ "$RESULTS" = "success success success success" ]
