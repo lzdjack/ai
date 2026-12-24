@@ -12911,6 +12911,56 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/search": {
+      "get": {
+        "operationId": "getWorkspacesSearch",
+        "tags": [
+          "search"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/skills": {
       "get": {
         "operationId": "getWorkspacesSkills",
@@ -24315,6 +24365,69 @@
           }
         }
       },
+      "MergeRequestHit": {
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "ticket_no",
+          "ticket_title",
+          "round_no",
+          "repo_path",
+          "updated_at",
+          "number",
+          "state",
+          "source_branch",
+          "target_branch",
+          "stage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "repo_path": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string",
+            "nullable": true
+          },
+          "state": {
+            "enum": [
+              "open",
+              "merged",
+              "rejected",
+              "superseded",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "source_branch": {
+            "type": "string"
+          },
+          "target_branch": {
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ReleaseStage"
+          }
+        }
+      },
       "MergeRequestView": {
         "type": "object",
         "required": [
@@ -27140,6 +27253,75 @@
           },
           "retest_policy": {
             "$ref": "#/components/schemas/ActorPolicy"
+          }
+        }
+      },
+      "ReleaseHit": {
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "ticket_no",
+          "ticket_title",
+          "round_no",
+          "repo_path",
+          "updated_at",
+          "no",
+          "status",
+          "version",
+          "environment_name",
+          "stage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "repo_path": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "waiting_lock",
+              "waiting_human",
+              "running",
+              "paused",
+              "failed",
+              "effective_pending_retest",
+              "effective",
+              "retest_rejected",
+              "superseded",
+              "stale_needs_upgrade",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ReleaseStage"
           }
         }
       },
@@ -30682,6 +30864,85 @@
           }
         }
       },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "tickets",
+          "merge_requests",
+          "releases"
+        ],
+        "properties": {
+          "tickets": {
+            "type": "object",
+            "required": [
+              "items",
+              "next_cursor",
+              "has_more"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketHit"
+                }
+              },
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              },
+              "has_more": {
+                "type": "boolean"
+              }
+            }
+          },
+          "merge_requests": {
+            "type": "object",
+            "required": [
+              "items",
+              "next_cursor",
+              "has_more"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MergeRequestHit"
+                }
+              },
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              },
+              "has_more": {
+                "type": "boolean"
+              }
+            }
+          },
+          "releases": {
+            "type": "object",
+            "required": [
+              "items",
+              "next_cursor",
+              "has_more"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReleaseHit"
+                }
+              },
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              },
+              "has_more": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
       "SecondReview": {
         "type": "object",
         "required": [
@@ -33045,6 +33306,65 @@
           },
           "size_bytes": {
             "type": "integer"
+          }
+        }
+      },
+      "TicketHit": {
+        "type": "object",
+        "required": [
+          "id",
+          "no",
+          "external_key",
+          "title",
+          "status",
+          "close_reason",
+          "current_round",
+          "project_name",
+          "excerpt",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "external_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "fixing",
+              "needs_help",
+              "in_review",
+              "rework",
+              "approved",
+              "done"
+            ],
+            "type": "string"
+          },
+          "close_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "current_round": {
+            "type": "integer"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string"
           }
         }
       },
