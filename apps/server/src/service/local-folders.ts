@@ -31,7 +31,13 @@ const MERGE_MS = 120_000;
 type Obj = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function call<T>(config: Obj, method: LocalCall, args: unknown[]): Promise<T> {
+/** One call to the computer the folders are on; `signal` for a wait of its own. */
+export async function callFolders<T>(
+  config: Obj,
+  method: LocalCall,
+  args: unknown[],
+  signal?: AbortSignal,
+): Promise<T> {
   const computer = String(config.computer ?? '');
   const offline = () => new ApiFailure(409, 'local_folder.offline', { computer });
   let a;
@@ -45,7 +51,7 @@ async function call<T>(config: Obj, method: LocalCall, args: unknown[]): Promise
         headers: { 'content-type': 'application/json' },
         body: Buffer.from(JSON.stringify({ config: { roots: config.roots }, args })),
       },
-      AbortSignal.timeout(method === 'mergeMergeRequest' ? MERGE_MS : READ_MS),
+      signal ?? AbortSignal.timeout(method === 'mergeMergeRequest' ? MERGE_MS : READ_MS),
     );
   } catch {
     throw offline();
@@ -84,19 +90,20 @@ export function kernelLocal(): CodeSourceConnector {
       configSchema: KernelLocalConfig,
       authSchema: Type.Object({}),
     },
-    verify: (config) => call(config, 'verify', []),
-    listRepos: (config, _c, q) => call(config, 'listRepos', [q]),
-    getRepo: (config, _c, id) => call(config, 'getRepo', [id]),
-    readFile: (config, _c, id, file, ref) => call(config, 'readFile', [id, file, ref]),
-    listBranches: (config, _c, id, q) => call(config, 'listBranches', [id, q]),
-    branchHead: (config, _c, id, branch) => call(config, 'branchHead', [id, branch]),
+    verify: (config) => callFolders(config, 'verify', []),
+    listRepos: (config, _c, q) => callFolders(config, 'listRepos', [q]),
+    getRepo: (config, _c, id) => callFolders(config, 'getRepo', [id]),
+    readFile: (config, _c, id, file, ref) => callFolders(config, 'readFile', [id, file, ref]),
+    listBranches: (config, _c, id, q) => callFolders(config, 'listBranches', [id, q]),
+    branchHead: (config, _c, id, branch) => callFolders(config, 'branchHead', [id, branch]),
     gitAuth: () => ({ header: 'X-CloudCraft-Anonymous', value: '1' }),
-    openMergeRequest: (config, _c, id, mr) => call(config, 'openMergeRequest', [id, mr]),
-    getMergeRequest: (config, _c, id, iid) => call(config, 'getMergeRequest', [id, iid]),
-    mergeMergeRequest: (config, _c, id, iid, m) => call(config, 'mergeMergeRequest', [id, iid, m]),
-    closeMergeRequest: (config, _c, id, iid) => call(config, 'closeMergeRequest', [id, iid]),
-    deleteBranch: (config, _c, id, branch) => call(config, 'deleteBranch', [id, branch]),
-    isAncestor: (config, _c, id, a, d) => call(config, 'isAncestor', [id, a, d]),
+    openMergeRequest: (config, _c, id, mr) => callFolders(config, 'openMergeRequest', [id, mr]),
+    getMergeRequest: (config, _c, id, iid) => callFolders(config, 'getMergeRequest', [id, iid]),
+    mergeMergeRequest: (config, _c, id, iid, m) =>
+      callFolders(config, 'mergeMergeRequest', [id, iid, m]),
+    closeMergeRequest: (config, _c, id, iid) => callFolders(config, 'closeMergeRequest', [id, iid]),
+    deleteBranch: (config, _c, id, branch) => callFolders(config, 'deleteBranch', [id, branch]),
+    isAncestor: (config, _c, id, a, d) => callFolders(config, 'isAncestor', [id, a, d]),
   };
   return serveOnServer(p);
 }

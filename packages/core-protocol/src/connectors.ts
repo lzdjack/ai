@@ -87,6 +87,14 @@ export function withSchemaDefaults(schema: unknown, value: unknown): unknown {
   return v;
 }
 
+/** One line of a repository a search found. */
+export interface CodeHit {
+  path: string;
+  /** counted from 1 */
+  line: number;
+  text: string;
+}
+
 export interface CodeSourceConnector {
   manifest: ConnectorManifest;
   verify(
@@ -121,6 +129,17 @@ export interface CodeSourceConnector {
     credential: Record<string, unknown>,
     url: string,
   ): Promise<{ path: string; text: string | null } | null>;
+  /**
+   * Lines of a branch that contain `query` as it is written (06 §16.20.1 第 34 条), only when the
+   * platform searches itself: without it the core searches a copy of its own. Fails when the platform
+   * cannot tell; an empty answer means it looked and found nothing. What comes back is not masked yet.
+   */
+  searchCode?(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    remoteId: string,
+    q: { ref: string; query: string; limit: number },
+  ): Promise<CodeHit[]>;
   /** remote branches for the 主干 / 测试分支 dropdowns (06 §10.3 item 4), filtered by name */
   listBranches(
     config: Record<string, unknown>,

@@ -34,6 +34,7 @@ import {
 import { aiWaker } from './ai/wake.ts';
 import { runPhonePushes } from './service/device-service.ts';
 import { pushChannels, type PushSettings } from './service/push-channels.ts';
+import { startCodeFetches } from './service/code-search-service.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
 import { syncPresetMarket } from './service/preset-market-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
@@ -41,6 +42,9 @@ import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
 import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
 import { relayFrom } from './service/runner-relay.ts';
+
+/** how many repositories are fetched at once */
+const CODE_FETCHES = 4;
 
 export interface SysLoop {
   stop(): Promise<void>;
@@ -78,6 +82,8 @@ export function startSysLoop(
     evidence?: { dir: string; traceDays: number; draftDays?: number };
     /** how often cc-sys looks for external markets due for their read (each has its own day) */
     marketIntervalMs?: number;
+    /** how often cc-sys looks for copies of repositories' code due to be fetched (06 §16.20.1 第 34 条) */
+    codeIntervalMs?: number;
     /** hands events to plugins (06 §12.3); without it none are delivered */
     plugins?: PluginSettings;
     /** verified mail domains checked again (M3o); without it none are */
@@ -215,6 +221,27 @@ export function startSysLoop(
         );
       }, o.marketIntervalMs ?? 60_000)
     : null;
+  // the copies of repositories' code that are searched (06 §16.20.1 第 34 条): several at a time, a large
+  // repository holds up none of the others
+  const copying = new Set<Promise<void>>();
+  let claiming: Promise<unknown> = Promise.resolve();
+  const copy = o.sources?.codeSearch
+    ? setInterval(() => {
+        claiming = claiming.then(async () => {
+          try {
+            const free = CODE_FETCHES - copying.size;
+            for (const p of await startCodeFetches(db, o.sources!, owner, free)) {
+              const run: Promise<void> = p
+                .catch((e: unknown) => o.onError?.(e))
+                .finally(() => copying.delete(run));
+              copying.add(run);
+            }
+          } catch (e) {
+            o.onError?.(e);
+          }
+        });
+      }, o.codeIntervalMs ?? 1_000)
+    : null;
   // verified mail domains (M3o): each workspace's check queues its next one CC_DOMAIN_RECHECK_HOURS later
   let rechecking: Promise<unknown> = Promise.resolve();
   const { domains } = o;
@@ -333,6 +360,7 @@ export function startSysLoop(
       if (purge) clearInterval(purge);
       if (recheck) clearInterval(recheck);
       if (sync) clearInterval(sync);
+      if (copy) clearInterval(copy);
       if (routine) clearInterval(routine);
       clearInterval(triage);
       stopped = true;
@@ -340,6 +368,8 @@ export function startSysLoop(
       await presetting;
       await purging;
       await syncing;
+      await claiming;
+      await Promise.all(copying);
       await rechecking;
       await routining;
       await triaging;
