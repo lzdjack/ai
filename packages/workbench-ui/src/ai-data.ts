@@ -68,8 +68,6 @@ export interface AiCalls {
   aiGuard(): Promise<AiGuardView>;
   /** 任务详情右栏（§16.2 D6）：来源、代码改动、验收检查、这个任务的电脑、子任务 */
   task(sessionId: string): Promise<AiTaskDetail>;
-  /** 人确认验收检查（§16.12 第 2 步），按版本 */
-  confirmAcceptance(id: string, version: number): Promise<unknown>;
   /** 定时（AC7a）：列表、详情、暂停继续、删除、打开看过了 */
   routines(): Promise<AiRoutineList>;
   routine(id: string): Promise<AiRoutineDetail>;

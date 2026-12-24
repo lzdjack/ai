@@ -1060,10 +1060,7 @@
   justify-content: center;
 }
 
-/* 验收检查确认卡 & 审核失败提示（01 §10.15, PC-工单-确认验收检查） */
-.wb-acc.is-pending {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 55%, transparent);
-}
+/* 验收检查（只看）和审核失败提示（01 §10.15） */
 .wb-acc-exp {
   line-height: 1.55;
   margin-bottom: 6px;
@@ -1080,9 +1077,6 @@
   border-radius: 12px;
   border: 1px solid var(--hair);
   background: var(--glass-2);
-}
-.wb-review-lock {
-  color: var(--ink-orange);
 }
 .wb-review-toast-row {
   display: flex;
@@ -1218,4 +1212,107 @@
 }
 .wb-choice-body {
   padding: 0 14px 12px 43px;
+}
+
+/* 一次看完结果（01 §10.22, PC-工单-一次看完结果） */
+.wb-flow.has-result {
+  justify-content: flex-start;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.wb-res-wrap,
+.wb-flow.has-result > * {
+  flex: none;
+}
+.wb-res {
+  margin-left: 40px;
+  padding: 14px 18px 6px;
+}
+.wb-res-top {
+  padding-bottom: 6px;
+}
+.wb-res-sec {
+  padding: 11px 0;
+  border-top: 1px solid var(--hair);
+}
+.wb-res.is-asides {
+  padding-top: 0;
+}
+.wb-res.is-asides > .wb-res-sec:first-child {
+  border-top: 0;
+}
+.wb-res-h {
+  margin-bottom: 5px;
+}
+.wb-res-what {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wb-res-files {
+  margin-top: 6px;
+}
+.wb-res-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 16px;
+}
+.wb-res-checks > span {
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wb-res-checks .ck,
+.wb-halt .ck {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  flex: none;
+  margin-top: 1px;
+  background: var(--btn-ok-bg);
+}
+.wb-res-shots {
+  margin-top: 12px;
+  align-items: stretch;
+}
+.wb-res-line {
+  padding: 5px 0;
+}
+.wb-res-text {
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wb-res-line .cc-btn {
+  flex: none;
+}
+.wb-res-to {
+  color: var(--ink-blue);
+}
+.wb-res-edit {
+  padding: 8px 0 4px;
+}
+.wb-res-bad,
+.wb-res-state.is-failed {
+  color: var(--ink-red);
+}
+.wb-res-state {
+  flex: none;
+  color: var(--text-3);
+}
+.wb-res-state.is-done {
+  color: var(--ink-green);
+}
+.wb-res-bar {
+  padding: 12px 22px;
+  border-top: 1px solid var(--hair);
+}
+.wb-halt {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.wb-halt-h {
+  color: var(--ink-orange);
 }

@@ -6,12 +6,10 @@ import {
   BotIcon,
   BranchIcon,
   Button,
-  CheckBoldIcon,
   CheckIcon,
   ClockIcon,
   LinkIcon,
   LoaderIcon,
-  LockIcon,
   PaperclipIcon,
   PencilIcon,
   Pill,
@@ -19,13 +17,13 @@ import {
   ScrollArea,
   SparkleOutlineIcon,
   Tabs,
-  UndoIcon,
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
-import { FailedChecks, ReviewToast } from './review-parts.tsx';
+import { FailedChecks } from './review-parts.tsx';
+import { HaltedCard, ResultBar, ResultCard, type Changes } from './ticket-result.tsx';
 import type { OpenFile } from './ticket-files.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
@@ -94,6 +92,15 @@ function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) 
         )}
       </span>
     </div>
+  );
+}
+
+function Shots({ d, onOpen }: { d: DeliveryVM; onOpen: (() => void) | undefined }) {
+  return (
+    <>
+      {d.before ? <Shot shot={d.before} after={false} {...(onOpen ? { onOpen } : {})} /> : null}
+      {d.after ? <Shot shot={d.after} after {...(onOpen ? { onOpen } : {})} /> : null}
+    </>
   );
 }
 
@@ -224,8 +231,7 @@ function Delivery({
       </div>
       {d.before || d.after ? (
         <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
-          {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
-          {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
+          <Shots d={d} onOpen={open('evidence')} />
           <div className="col g6 grow" style={{ minWidth: 0 }}>
             <span className="f11 t3 ell">{d.verifiedOn}</span>
             {d.checks.map((c) => (
@@ -265,8 +271,15 @@ function Delivery({
 interface ReviewActions {
   onApprove?: () => void;
   onReject?: () => void;
+  /** 按改的再做一遍: what was changed of 替你定的, as one opinion */
+  onRedo?: ((text: string) => void) | undefined;
+  /** 做: lets one action through that the AI left for a person */
+  onLater?: ((id: string, strongAuth: boolean) => Promise<void>) | undefined;
+  /** 停下了: answers what is missing; 去加账号 */
+  onAnswer?: ((text: string) => Promise<void>) | undefined;
+  onAddAccount?: (() => void) | undefined;
   busy?: boolean;
-  /** error returned when review / approve / confirm failed (shown as .cc-toast, never swallowed) */
+  /** error returned when the review failed (shown as .cc-toast, never swallowed) */
   reviewError?: string | null;
   /** 缺修复人: open the dialog at one of its ways */
   onFixer?: (way: FixerWay) => void;
@@ -289,62 +302,6 @@ interface ReviewActions {
   second?: SecondReviewCalls | undefined;
   /** 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1) */
   onRecall?: ((decision: 'keep' | 'cancel') => Promise<void>) | undefined;
-}
-
-/** What the reviewer does with a round: 审核通过 a change, or 确认结单 when no code has to change. */
-function ReviewRow({
-  sha,
-  acceptanceBlocked,
-  actions,
-}: {
-  sha: string | null;
-  acceptanceBlocked?: boolean;
-  actions: ReviewActions;
-}) {
-  const t = useT();
-  const noCode = sha === null;
-  const blocked = !noCode && Boolean(acceptanceBlocked);
-  return (
-    <div className="col g8">
-      <div className="row g10">
-        {noCode ? (
-          <Button onClick={actions.onReject} disabled={actions.busy}>
-            <UndoIcon />
-            {t('wb.diagnosis.recheck')}
-          </Button>
-        ) : blocked ? (
-          <span className="row g6 f12 w6 wb-review-lock">
-            <LockIcon width={13} height={13} />
-            <span>{t('ticket.acceptance.lock_hint')}</span>
-          </span>
-        ) : (
-          <span className="f12 t3">
-            {t('wb.review.target')}{' '}
-            <span className="mono" style={{ color: 'var(--text)' }}>
-              {sha}
-            </span>
-          </span>
-        )}
-        <span className="grow" />
-        {noCode ? null : (
-          <Button variant="red" onClick={actions.onReject} disabled={actions.busy}>
-            <UndoIcon />
-            {t('wb.review.reject')}
-          </Button>
-        )}
-        <Button
-          variant="pri"
-          style={{ padding: '0 20px' }}
-          onClick={actions.onApprove}
-          disabled={actions.busy || blocked}
-        >
-          <CheckBoldIcon />
-          {noCode ? t('wb.diagnosis.close') : t('wb.review.approve', { sha })}
-        </Button>
-      </div>
-      {actions.reviewError ? <ReviewToast text={actions.reviewError} /> : null}
-    </div>
-  );
 }
 
 /**
@@ -468,6 +425,12 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
             actions.onDecide ? decidedNote(await actions.onDecide(item.card.id, d), t) : null
           }
         />
+      </div>
+    );
+  if (item.kind === 'halted')
+    return (
+      <div style={{ marginLeft: 40 }}>
+        <HaltedCard h={item} onAnswer={actions.onAnswer} onAddAccount={actions.onAddAccount} />
       </div>
     );
   if (item.kind === 'takeover')
@@ -633,13 +596,6 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
         {item.delivery ? (
           <Delivery d={item.delivery} onOpen={actions.onOpenRound} second={actions.second} />
         ) : null}
-        {item.review ? (
-          <ReviewRow
-            sha={item.review.sha}
-            acceptanceBlocked={item.review.acceptanceBlocked}
-            actions={actions}
-          />
-        ) : null}
       </div>
     </div>
   );
@@ -755,14 +711,25 @@ export function TicketView(
   // the triage follows what came in: the maker's words, or the first round's line
   const opening = k.flow.findIndex((f) => f.kind === 'user' && f.opening);
   const triageAfter = opening >= 0 ? opening : k.flow[0]?.kind === 'divider' ? 0 : -1;
-  // the newest round is at the bottom: open each ticket there; an answer grows when it comes in
+  // what the reviewer changed of what was settled for them, until it is handed back
+  const r = k.result;
+  const [changes, setChanges] = useState<Changes>({});
+  useEffect(() => setChanges({}), [k.id, r?.round]);
+  // the newest round is at the bottom: open each ticket there; an answer grows when it comes in. A
+  // result waiting for its review is on top: open there, an answer to a question still comes into view
   const end = useRef<HTMLDivElement>(null);
   const newest = k.flow.at(-1);
   const tail = newest?.kind === 'ai' ? `${newest.state}:${newest.text.length}` : '';
+  const top = useRef<HTMLDivElement>(null);
+  const opened = useRef('');
   useEffect(() => {
+    const key = `${k.id}:${r?.round ?? ''}`;
+    const first = opened.current !== key;
+    opened.current = key;
     // braces: scrollIntoView returns a promise in newer browsers, never hand it to React
-    void end.current?.scrollIntoView({ block: 'end' });
-  }, [k.id, k.flow.length, tail]);
+    if (r && (first || newest?.kind !== 'ai')) void top.current?.scrollIntoView({ block: 'start' });
+    else void end.current?.scrollIntoView({ block: 'end' });
+  }, [k.id, r?.round, k.flow.length, tail]);
   return (
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
@@ -832,16 +799,57 @@ export function TicketView(
       ) : (
         <>
           <ScrollArea className="grow wb-flow-scroll" style={{ minHeight: 0 }}>
-            <div className="col g10 wb-flow" style={{ minHeight: '100%' }}>
+            <div
+              className={`col g10 wb-flow${r ? ' has-result' : ''}`}
+              style={{ minHeight: '100%' }}
+            >
+              {r ? (
+                <div ref={top} className="col g10 wb-res-wrap">
+                  <ResultCard
+                    r={r}
+                    changes={changes}
+                    onChange={(i, to) =>
+                      setChanges((all) => {
+                        const next = { ...all };
+                        if (to === null) delete next[i];
+                        else next[i] = to;
+                        return next;
+                      })
+                    }
+                    onLater={r.canAct ? p.onLater : undefined}
+                    onOpen={p.onOpenRound}
+                    second={p.second}
+                    shots={
+                      r.delivery.before || r.delivery.after ? (
+                        <div className="row g14 wb-res-shots">
+                          <Shots
+                            d={r.delivery}
+                            onOpen={
+                              p.onOpenRound ? () => p.onOpenRound!(r.round, 'evidence') : undefined
+                            }
+                          />
+                        </div>
+                      ) : undefined
+                    }
+                    diagnosis={
+                      r.delivery.diagnosis ? (
+                        <Diagnosis
+                          d={r.delivery}
+                          x={r.delivery.diagnosis}
+                          onLog={p.onOpenRound ? () => p.onOpenRound!(r.round, 'log') : undefined}
+                        />
+                      ) : undefined
+                    }
+                  />
+                </div>
+              ) : null}
               {k.flow.map((f, i) => (
                 <Fragment key={i}>
                   <Flow
                     item={f}
                     actions={{
-                      onApprove: p.onApprove,
-                      onReject: p.onReject,
-                      busy: p.busy,
-                      reviewError: p.reviewError,
+                      onAnswer: p.onAnswer,
+                      onAddAccount: p.onAddAccount,
                       onFixer: p.onFixer,
                       onOpenRound: p.onOpenRound,
                       onDecide: p.onDecide,
@@ -863,6 +871,17 @@ export function TicketView(
               <div ref={end} />
             </div>
           </ScrollArea>
+          {r?.canAct ? (
+            <ResultBar
+              r={r}
+              changes={changes}
+              busy={p.busy}
+              error={p.reviewError}
+              onApprove={p.onApprove}
+              onReject={p.onReject}
+              onRedo={p.onRedo}
+            />
+          ) : null}
           <div className="wb-composer">
             <div className="row g10 wb-composer-box">
               <span className="row g6 wb-composer-tag">
@@ -877,7 +896,11 @@ export function TicketView(
                 value={text}
                 maxLength={2000}
                 placeholder={t(
-                  k.composer.running ? 'wb.ai.placeholder_steer' : 'wb.ai.placeholder',
+                  k.composer.running
+                    ? 'wb.ai.placeholder_steer'
+                    : r?.canAct
+                      ? 'wb.ai.placeholder_result'
+                      : 'wb.ai.placeholder',
                 )}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {

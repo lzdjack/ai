@@ -1,6 +1,6 @@
 // 无代码结单（M1d）: what a concluded round and a ticket closed so look like in the conversation.
 import type { TicketDetail, TicketSummary } from '@cloudcraft/core-protocol';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { groupTickets, ticketVM } from './ticket-map.ts';
 
 const t = (k: string) => k;
@@ -58,11 +58,10 @@ const detail = (over: Record<string, unknown>) =>
   }) as unknown as TicketDetail;
 const vm = (d: TicketDetail) => ticketVM(d, { projectName: 'p', env: null, images: {}, t });
 
-it('诊断交付：对话里是诊断卡和确认结单，没有提交号；发布标签不出现', () => {
+it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布标签不出现', () => {
   const x = vm(detail({}));
-  const bot = x.flow.find((f) => f.kind === 'bot')!;
-  expect(bot).toMatchObject({
-    review: { sha: null },
+  expect(x.result).toMatchObject({
+    after: '',
     delivery: {
       diagnosis: { category: 'wb.diagnosis.category.config', why: 's', verified: false },
     },
@@ -113,33 +112,33 @@ it('确认结单后：详情和列表都写「无需改代码，已结单」，�
   ]);
 });
 
-it('交付卡：只靠测试验证的一轮不画截图框，写改法和复现测试；浏览器复现的一轮截图上写录屏时长', () => {
+it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现测试；浏览器复现的一轮截图上写录屏时长', () => {
   const round1 = detail({}).rounds[0]!;
   const card = (over: Record<string, unknown>) => {
     const code = { ...round1.delivery!, diagnosis: undefined };
     const x = vm(detail({ rounds: [{ ...round1, delivery: { ...code, ...over } }] }));
-    return x.flow.find((f) => f.kind === 'bot' && f.delivery)!;
+    return x.result!;
   };
   const tests = card({ repro: { tests: ['demo-lib/src/a.test.ts'], browser: false } });
   expect(tests).toMatchObject({ round: 1 });
-  expect(tests.kind === 'bot' && tests.delivery).toMatchObject({
+  expect(tests.delivery).toMatchObject({
     rootCause: 'r',
     change: 's',
     reproTests: ['demo-lib/src/a.test.ts'],
   });
-  expect(tests.kind === 'bot' && tests.delivery?.before).toBeUndefined();
-  expect(tests.kind === 'bot' && tests.delivery?.after).toBeUndefined();
+  expect(tests.delivery?.before).toBeUndefined();
+  expect(tests.delivery?.after).toBeUndefined();
 
   const browser = card({
     repro: { tests: [], browser: true },
     screenshots: [{ name: 'head-after', sha256: 'x', evidence_id: null }],
     videos: [{ side: 'after', duration_ms: 41_200 }],
   });
-  expect(browser.kind === 'bot' && browser.delivery).toMatchObject({
+  expect(browser.delivery).toMatchObject({
     after: { duration: '0:41' },
   });
-  expect(browser.kind === 'bot' && browser.delivery?.before).toBeUndefined();
-  expect(browser.kind === 'bot' && browser.delivery?.reproTests).toBeUndefined();
+  expect(browser.delivery?.before).toBeUndefined();
+  expect(browser.delivery?.reproTests).toBeUndefined();
 });
 
 it('「证据」标签上的数字把录屏也算进去', () => {
@@ -223,6 +222,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         reporter_name: '王某',
         help_reason: null,
         question_open: false,
+        missing: null,
         is_assignee: false,
         waiting_on_me: null,
         source: null,
@@ -248,6 +248,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         reporter_name: '林某',
         help_reason: null,
         question_open: false,
+        missing: null,
         is_assignee: false,
         waiting_on_me: null,
         source: null,
@@ -428,27 +429,13 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
   expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
 });
 
-it('DP11b 验收检查门禁：未确认时右栏带 acceptance 且 review.acceptanceBlocked 为 true；确认后解锁', () => {
-  const baseRound = detail({}).rounds[0]!;
-  const codeDelivery = {
-    ...baseRound.delivery!,
-    diagnosis: undefined,
-    repos: [
-      {
-        repo: 'org/app',
-        branch: 'fix/m-1',
-        head_sha: 'abcdef123456',
-        files: ['a.ts'],
-        added: 2,
-        deleted: 1,
-      },
-    ],
-  };
-  const pendingAcc = {
+describe('一次看完结果（06 §16.20.1 U8）', () => {
+  const base = detail({}).rounds[0]!;
+  const acceptance = {
     id: 'acc-1',
     kind: 'acceptance',
     author_kind: 'blind_ai',
-    expected: '页面显示完整名称',
+    expected: '名称被截断',
     tests: ['src/a.test.ts'],
     checks: { before: 'failed', after: 'passed', reversed: 'failed' },
     confirmed_by: null,
@@ -456,33 +443,74 @@ it('DP11b 验收检查门禁：未确认时右栏带 acceptance 且 review.accep
     need_confirm: true,
     version: 1,
   };
-  const locked = vm(
-    detail({
-      rounds: [{ ...baseRound, delivery: codeDelivery, acceptance: pendingAcc }],
-    }),
-  );
-  expect(locked.rail.acceptance).toMatchObject({ check: { id: 'acc-1' }, canConfirm: true });
-  const lockedBot = locked.flow.find((f) => f.kind === 'bot')!;
-  expect(lockedBot.kind === 'bot' && lockedBot.review).toEqual({
-    sha: 'abcdef1',
-    acceptanceBlocked: true,
-  });
-
-  const unlocked = vm(
-    detail({
-      rounds: [
+  const round = (over: object = {}, delivery: object = {}) => ({
+    ...base,
+    stops: 0,
+    resumed: 1,
+    acceptance,
+    later: [
+      {
+        id: 'l1',
+        action: '回一条评论',
+        detail: '',
+        state: 'todo',
+        strong_auth: false,
+        pc_only: false,
+      },
+    ],
+    ...over,
+    delivery: {
+      ...base.delivery!,
+      diagnosis: null,
+      repos: [
         {
-          ...baseRound,
-          delivery: codeDelivery,
-          acceptance: { ...pendingAcc, confirmed_by: '林某', confirmed_at: '2026-12-20T09:05:00Z' },
+          repo: 'org/app',
+          branch: 'fix/m-1',
+          head_sha: 'abcdef123456',
+          files: ['a.ts'],
+          added: 2,
+          deleted: 1,
         },
       ],
-    }),
-  );
-  const unlockedBot = unlocked.flow.find((f) => f.kind === 'bot')!;
-  expect(unlockedBot.kind === 'bot' && unlockedBot.review).toEqual({
-    sha: 'abcdef1',
-    acceptanceBlocked: false,
+      decisions: [
+        { question: '超出怎么办？', chose: '换行', why: null, options: ['换行', '省略'] },
+      ],
+      ...delivery,
+    },
+  });
+  const of = (over: object, r = round()) =>
+    vm(detail({ stages: { test: true, production: true }, ...over, rounds: [r] }));
+
+  it('负责人：结果卡带替定的和先不做的，右栏换成走过的路，不再要先确认验收检查', () => {
+    const v = of({ is_assignee: true, owner_likely: true });
+    expect(v.result).toMatchObject({
+      title: 'wb.result.title_straight',
+      after: 'wb.result.after_test',
+      canAct: true,
+      decisions: [{ chose: '换行' }],
+      later: [{ id: 'l1' }],
+    });
+    expect(v.result!.checks[0]).toBe('wb.result.proven');
+    const bot = v.flow.find((f) => f.kind === 'bot')!;
+    expect(bot.kind === 'bot' && bot.delivery).toBeUndefined();
+    expect(v.rail.acceptance).toBeUndefined();
+    expect(v.rail.result!.steps.map((s) => s.title)).toContain('wb.result.step.yours');
+    expect(v.rail.result!.next).toHaveLength(4);
+  });
+
+  it('别人只能看；停过、看不到停没停过的不说「没停过」；没有测试环境就只说合进主分支', () => {
+    expect(of({ is_assignee: false }).result!.canAct).toBe(false);
+    expect(of({}, round({ stops: 1 })).result!.title).toBe('wb.result.title');
+    expect(of({}, round({ stops: null })).result!.title).toBe('wb.result.title');
+    const trunk = of({ stages: { test: false, production: false } });
+    expect(trunk.result!.after).toBe('wb.result.after_main');
+    expect(trunk.rail.result!.next).toHaveLength(2);
+  });
+
+  it('通过以后不再出结果卡，验收检查回到右栏只看', () => {
+    const v = of({ status: 'approved' }, round({ status: 'approved' }));
+    expect(v.result).toBeUndefined();
+    expect(v.rail.acceptance).toMatchObject({ id: 'acc-1' });
   });
 });
 

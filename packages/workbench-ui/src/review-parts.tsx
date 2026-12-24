@@ -6,7 +6,6 @@ import {
   CheckBoldIcon,
   CheckIcon,
   ChevronDownIcon,
-  LockIcon,
   UndoIcon,
   WarnIcon,
   useT,
@@ -140,7 +139,6 @@ export function ReviewBar(p: {
   attached: CodeLocation | null;
   onDetach: () => void;
   busy?: boolean;
-  acceptanceBlocked?: boolean;
   reviewError?: string | null;
   onApprove: () => void;
   onReject: () => void;
@@ -151,21 +149,14 @@ export function ReviewBar(p: {
   return (
     <div className="col g6 rv-bar-wrap">
       <div className="row g10 rv-bar">
-        {p.acceptanceBlocked ? (
-          <span className="row g6 f12 w6 wb-review-lock">
-            <LockIcon width={13} height={13} />
-            <span>{t('ticket.acceptance.lock_hint')}</span>
-          </span>
-        ) : (
-          <span className="f12 t3">
-            {t('wb.review.target')}{' '}
-            <span className="mono" style={{ color: 'var(--text)' }}>
-              {p.sha}
-            </span>{' '}
-            · {t('rv.round', { n: p.round })}
-            {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
-          </span>
-        )}
+        <span className="f12 t3">
+          {t('wb.review.target')}{' '}
+          <span className="mono" style={{ color: 'var(--text)' }}>
+            {p.sha}
+          </span>{' '}
+          · {t('rv.round', { n: p.round })}
+          {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
+        </span>
         {p.attached ? (
           <span className="cc-pill rv-attached" title={p.attached.path}>
             {t('rv.attached', { at: positionOf(p.attached) })}
@@ -179,12 +170,7 @@ export function ReviewBar(p: {
           <UndoIcon />
           {t('wb.review.reject')}
         </Button>
-        <Button
-          variant="pri"
-          size="lg"
-          onClick={p.onApprove}
-          disabled={p.busy || p.acceptanceBlocked}
-        >
+        <Button variant="pri" size="lg" onClick={p.onApprove} disabled={p.busy}>
           <CheckBoldIcon />
           {t('wb.review.approve', { sha: p.sha })}
         </Button>

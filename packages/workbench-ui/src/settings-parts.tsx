@@ -92,7 +92,8 @@ export interface PlatformCalls {
   setMyAiCapabilities(body: SetMyAiCapabilitiesRequest): Promise<AiGuardView>;
   revokeAiRule(id: string): Promise<AiGuardView>;
   aiBlocked(q: AiBlockedQuery): Promise<AiBlockedList>;
-  releaseAiBlocked(id: string): Promise<AiBlockedItem>;
+  /** strongAuth: the caller proved who they are on this device */
+  releaseAiBlocked(id: string, strongAuth?: boolean): Promise<AiBlockedItem>;
   /** 我的账号 → 让 AI 同事在我的个人电脑上往代码仓库网站写 (AC4d-3c) */
   setMyCodeHostWrite(body: SetMyCodeHostWriteRequest): Promise<AiGuardView>;
   /** 全局 AI → AI 同事出网 (AC4d-3c) */

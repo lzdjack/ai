@@ -9,7 +9,7 @@ import type {
   TicketSummary,
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
-import { helpReasonText, isRecording, ROUND_STOPPED } from '@cloudcraft/core-protocol';
+import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
 import { clock } from './round-map.ts';
@@ -17,6 +17,8 @@ import type {
   DeliveryVM,
   DoubtVM,
   FlowItemVM,
+  ResultStepVM,
+  ResultVM,
   SecondReviewVM,
   StatusTone,
   StepState,
@@ -94,8 +96,9 @@ export function groupTickets(
     const waitingReporterMe = !!x.waiting_reporter_me && x.status !== 'done';
     const waitingReporter = !!x.waiting_reporter && x.status !== 'done';
     const suggestedAssignee = x.status !== 'done' ? (x.triage_suggested_assignee ?? null) : null;
-    // the task doing the AI step asks its owner while the round runs on
-    const asking = x.question_open && x.status === 'fixing';
+    // it really stopped: only a person has what is missing (06 §16.20.1 U10)
+    const halted =
+      (x.question_open && x.status === 'fixing') || (!!x.missing && x.status === 'needs_help');
     // approved and the source still waits for 我已在原单确认 (05 step 13)
     const confirm = x.status === 'approved' && x.platform_pending;
     const src = x.source ? sources[x.source.connector_id] : undefined;
@@ -105,7 +108,7 @@ export function groupTickets(
       ? 'need_action'
       : waitingReporterMe || x.waiting_on_me || human
         ? 'waiting_you'
-        : asking
+        : halted
           ? 'bot_asking'
           : confirm
             ? 'platform_confirm'
@@ -119,7 +122,7 @@ export function groupTickets(
       reporter: { name: reporter, label: reporter.slice(0, 2) },
       status: nofixer
         ? 'red'
-        : waitingReporterMe || waitingReporter || x.waiting_on_me || asking
+        : waitingReporterMe || waitingReporter || x.waiting_on_me || halted
           ? 'orange'
           : human
             ? 'blue'
@@ -141,14 +144,16 @@ export function groupTickets(
                     ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
                     : x.status === 'done' && x.close_reason === 'no_code_fix'
                       ? `${no} · ${t('wb.status.done_no_code')}`
-                      : x.status === 'needs_help' && x.help_reason
-                        ? `${no} · ${helpReasonText(x.help_reason, t)}`
-                        : asking
-                          ? `${no} · ${t('wb.list.task_asking')}`
+                      : halted
+                        ? x.missing
+                          ? t('wb.list.missing', { what: x.missing })
+                          : `${no} · ${t('wb.list.task_asking')}`
+                        : x.status === 'needs_help' && x.help_reason
+                          ? `${no} · ${helpReasonText(x.help_reason, t)}`
                           : x.prod_rolled_back
                             ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
                             : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
-      ...(asking || waitingReporterMe || waitingReporter
+      ...(halted || waitingReporterMe || waitingReporter
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
           ? { noteTone: 'red' as const }
@@ -332,6 +337,131 @@ function deliveryVM(
   };
 }
 
+/** still the same night: finished between 18:00 the day before and 8:00 of today */
+const overnight = (iso: string, now = new Date()) => {
+  const at = new Date(iso);
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return (
+    at.getTime() >= day.getTime() - 6 * 3_600_000 && at.getTime() < day.getTime() + 8 * 3_600_000
+  );
+};
+
+/** The acceptance check in the reviewer's words, in place of its two or three runs (01 §10.22). */
+const ACCEPTANCE_RUNS = ['acceptance_fails_before', 'acceptance_passes_after'];
+
+/** 一次看完结果 (01 §10.22): what the round that waits for its reviewer came to. */
+function resultVM(
+  d: TicketDetail,
+  r: TicketDetail['rounds'][number],
+  delivery: DeliveryVM,
+  canAct: boolean,
+  t: Translate,
+): ResultVM {
+  const c = r.delivery!;
+  const human = c.executor === 'human';
+  const failed = delivery.failed?.length ?? 0;
+  const proven =
+    r.acceptance?.checks.before === 'failed' && r.acceptance.checks.after === 'passed'
+      ? r.acceptance.expected
+      : null;
+  return {
+    round: r.round_no,
+    title: t(
+      failed
+        ? 'wb.result.title_failed'
+        : !human && r.stops === 0
+          ? 'wb.result.title_straight'
+          : 'wb.result.title',
+      { n: failed },
+    ),
+    span: t('wb.result.span', {
+      from: shortTime(r.started_at, t),
+      to: shortTime(c.delivered_at, t),
+    }),
+    delivery,
+    what: human
+      ? (delivery.notes ?? []).map((n) => n.text).filter(Boolean)
+      : [c.root_cause, c.summary].filter(Boolean),
+    checks: [
+      ...(proven ? [t('wb.result.proven', { text: proven })] : []),
+      ...c.checks
+        .filter((k) => k.ok && !(proven && ACCEPTANCE_RUNS.includes(k.key)))
+        .map((k) => t(`wb.check.${k.key}`)),
+      ...(delivery.second?.state === 'clean' ? [t('wb.second.clean')] : []),
+    ],
+    decisions: c.decisions,
+    later: r.later,
+    after: c.diagnosis ? '' : t(d.stages?.test ? 'wb.result.after_test' : 'wb.result.after_main'),
+    canAct,
+  };
+}
+
+/** The result's side (01 §10.22): how the round got here, and what comes after it is passed. */
+function resultRail(
+  d: TicketDetail,
+  r: TicketDetail['rounds'][number],
+  o: { projectName: string; source: string | null; owners: string },
+  t: Translate,
+): NonNullable<TicketDetailVM['rail']['result']> {
+  const c = r.delivery!;
+  const first = d.rounds[0]!;
+  const human = c.executor === 'human';
+  const straight = !human && r.stops === 0;
+  const failed = c.failed_checks?.length ?? 0;
+  const step = (tone: ResultStepVM['tone'], key: string, sub: string): ResultStepVM => ({
+    tone,
+    title: t(`wb.result.step.${key}`, { who: o.owners, n: failed }),
+    sub,
+  });
+  const min = minutesBetween(r.started_at, c.delivered_at);
+  return {
+    title: t(
+      !straight
+        ? 'wb.result.way'
+        : overnight(c.delivered_at)
+          ? 'wb.result.way_night'
+          : 'wb.result.way_straight',
+    ),
+    steps: [
+      step(
+        'green',
+        'received',
+        [shortTime(first.started_at, t), o.source].filter(Boolean).join(' · '),
+      ),
+      ...(d.owner_likely && d.is_assignee
+        ? [step('green', 'yours', t('wb.result.step.yours_sub'))]
+        : o.owners
+          ? [step('green', 'owner', '')]
+          : []),
+      step('green', 'code', o.projectName),
+      step(
+        failed ? 'orange' : 'green',
+        human ? 'human' : failed ? 'fixed_failed' : c.diagnosis ? 'no_code' : 'fixed',
+        r.stops
+          ? t('wb.result.step.stopped', { n: r.stops })
+          : r.resumed
+            ? t('wb.result.step.resumed', { n: r.resumed })
+            : t('wb.result.step.took', { h: Math.floor(min / 60), m: min % 60 }),
+      ),
+      step('blue', 'waiting', shortTime(c.delivered_at, t)),
+    ],
+    next: c.diagnosis
+      ? [step('blue', 'close', t('wb.result.step.you', { who: o.owners }))]
+      : [
+          step('blue', 'pass', t('wb.result.step.you', { who: o.owners })),
+          ...(d.stages?.test
+            ? [
+                step('gray', 'to_test', t('wb.result.step.in_release')),
+                step('gray', 'retest', t('wb.result.step.retest_sub')),
+              ]
+            : [step('gray', 'merge_main', t('wb.result.step.in_release'))]),
+          ...(d.stages?.production
+            ? [step('gray', 'to_prod', t('wb.result.step.in_release'))]
+            : []),
+        ],
+  };
+}
+
 /** What the ticket page shows of the caller's work-item topic (06 §16.9): ai-data's model of it */
 export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent'>;
 
@@ -487,6 +617,12 @@ export function ticketVM(
   // the task doing the round's AI step asks its owner, in the AI colleague's task (06 §16.2 D6)
   const taskAsking =
     d.round_task?.state === 'asking' && last?.executor === 'bot' && last.status === 'fixing';
+  // what is missing, while the task still listens or after the round gave up on it (06 §16.20.1 U10)
+  const asked = taskAsking ? (d.round_task?.asked ?? null) : null;
+  const missing =
+    asked?.text ??
+    (d.status === 'needs_help' && last?.executor === 'bot' ? missingOf(last.reason ?? '') : null);
+  let result: ResultVM | undefined;
   // 「停止本轮」 (06 §3.1): the ticket waits in 需要协助 until 「重新开始」
   const stopped =
     d.status === 'needs_help' && last?.status === 'stopped' && last.reason === ROUND_STOPPED;
@@ -560,8 +696,9 @@ export function ticketVM(
     const running = r === last && r.status === 'fixing' && !delivered;
     if (!running) flow.push(...supplementFlow(r, t));
     const halted = r.executor === 'bot' && r.status === 'stopped' && !delivered;
-    const reviewable =
-      r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
+    // it waits for its reviewer: the result card above the conversation says what it came to
+    const waits = r === last && d.status === 'in_review' && r.status === 'delivered' && delivered;
+    const reviewable = waits && d.is_assignee;
     const second = secondReviewVM(r, reviewable, t);
     // the round's own steps as its workflow version names them; an AI step with milestones shows them
     // in its place (06 §5.1 里程碑). Rounds before templates have none
@@ -571,6 +708,17 @@ export function ticketVM(
         : [{ label: s.title ?? t(`wb.step.${s.key}`), step: s, at: -1 }],
     );
     const per = (f: (s: (typeof r.steps)[number]) => StepState) => bar.map((x) => f(x.step));
+    const delivery = r.delivery
+      ? deliveryVM(
+          r.delivery,
+          prev,
+          o.images,
+          t,
+          o.seen?.round === r.round_no ? o.seen.marks : undefined,
+          second,
+        )
+      : undefined;
+    if (delivery && waits) result = resultVM(d, r, delivery, reviewable, t);
     const working = running && r.executor === 'bot' && bar.length > 0;
     flow.push({
       kind: 'bot',
@@ -615,7 +763,7 @@ export function ticketVM(
                 }),
           }
         : {}),
-      ...(taskAsking && r === last ? { note: t('wb.flow.task_asking') } : {}),
+      ...(taskAsking && r === last ? { note: t('wb.flow.halted') } : {}),
       ...(halted && r.steps.length
         ? {
             stepStates: per((s) =>
@@ -628,31 +776,8 @@ export function ticketVM(
             note: t('wb.flow.stopped_note'),
           }
         : {}),
-      ...(delivered
-        ? {
-            delivery: deliveryVM(
-              r.delivery!,
-              prev,
-              o.images,
-              t,
-              o.seen?.round === r.round_no ? o.seen.marks : undefined,
-              second,
-            ),
-          }
-        : {}),
+      ...(delivery && !waits ? { delivery } : {}),
       ...(second ? { second: { state: second.state, count: second.doubts.length } } : {}),
-      ...(reviewable
-        ? {
-            review: {
-              sha: r.delivery!.diagnosis
-                ? null
-                : (r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''),
-              acceptanceBlocked: Boolean(
-                !r.delivery!.diagnosis && r.acceptance?.need_confirm && !r.acceptance.confirmed_by,
-              ),
-            },
-          }
-        : {}),
     });
     if (running) flow.push(...supplementFlow(r, t));
     // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
@@ -685,6 +810,17 @@ export function ticketVM(
       });
     else if (r.status === 'stopped' && r.reason === ROUND_STOPPED)
       flow.push({ kind: 'divider', text: t('wb.flow.round_stopped', { round: r.round_no }) });
+    else if (r === last && missing)
+      flow.push({
+        kind: 'halted',
+        missing,
+        why: asked?.why ?? null,
+        options: asked?.options ?? [],
+        done: bar.filter((x) => x.step.status === 'done').map((x) => x.label),
+        access: asked?.blocked === 'access',
+        listening: !!asked,
+        canAct: d.is_assignee,
+      });
     else if (r.status === 'needs_help')
       flow.push({
         kind: 'divider',
@@ -956,6 +1092,7 @@ export function ticketVM(
       o.projectName,
       t(`ticket.create.kind.${d.kind}_short`),
       ...(fixers && !nofixer ? [t('wb.meta.fixers', { fixers })] : []),
+      ...(d.owner_likely && d.is_assignee && d.status !== 'done' ? [t('wb.meta.yours')] : []),
     ].join(' · '),
     ...(d.source ? {} : { manual: true }),
     state: waitingReporterMe
@@ -968,41 +1105,51 @@ export function ticketVM(
             ? { tone: 'blue', text: t('triage.pill.waiting_triage') }
             : nofixer
               ? { tone: 'red', text: t('wb.nofixer.state') }
-              : taskAsking
-                ? { tone: 'orange', text: t('wb.status.task_asking') }
-                : d.status === 'approved' && pc?.status === 'pending'
-                  ? { tone: 'green', text: t('wb.status.approved_platform') }
-                  : {
-                      tone: human ? 'blue' : TONE[d.status],
-                      text: t(
-                        human
-                          ? taken.checking
-                            ? 'wb.status.human_checking'
-                            : 'wb.status.human'
-                          : d.status === 'done' && noCode
-                            ? 'wb.status.done_no_code'
-                            : d.status === 'in_review' && noCode
-                              ? 'wb.status.in_review_no_code'
-                              : `wb.status.${d.status}`,
-                        { round: d.current_round },
-                      ),
-                    },
+              : missing
+                ? { tone: 'orange', text: t('wb.status.missing', { what: missing }) }
+                : taskAsking
+                  ? { tone: 'orange', text: t('wb.status.task_asking') }
+                  : d.status === 'approved' && pc?.status === 'pending'
+                    ? { tone: 'green', text: t('wb.status.approved_platform') }
+                    : {
+                        tone: human ? 'blue' : TONE[d.status],
+                        text: t(
+                          human
+                            ? taken.checking
+                              ? 'wb.status.human_checking'
+                              : 'wb.status.human'
+                            : d.status === 'done' && noCode
+                              ? 'wb.status.done_no_code'
+                              : d.status === 'in_review' && noCode
+                                ? 'wb.status.in_review_no_code'
+                                : `wb.status.${d.status}`,
+                          { round: d.current_round },
+                        ),
+                      },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card ? card.screenshots.length + card.videos.length : 0,
     },
     extraTabs: noCode ? [] : [{ key: 'release', label: t('wb.tab.release') }],
+    ...(result ? { result } : {}),
     flow,
     composer: {
       running: !!o.ai?.detail?.turn,
     },
     rail: {
-      ...(last?.acceptance
+      ...(last?.acceptance && !result ? { acceptance: last.acceptance } : {}),
+      ...(result && last
         ? {
-            acceptance: {
-              check: last.acceptance,
-              canConfirm: d.is_assignee && d.status !== 'done',
-            },
+            result: resultRail(
+              d,
+              last,
+              {
+                projectName: o.projectName,
+                source: o.source?.name ?? null,
+                owners: d.is_assignee ? t('wb.result.you') : fixerNames,
+              },
+              t,
+            ),
           }
         : {}),
       ...(d.completion?.can

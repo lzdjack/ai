@@ -5,7 +5,6 @@ import {
   Card,
   CheckBoldIcon,
   CheckIcon,
-  CloseIcon,
   ExternalIcon,
   EyeIcon,
   LockIcon,
@@ -17,7 +16,7 @@ import { useState, type ReactNode } from 'react';
 import { Dialog } from './review-dialogs.tsx';
 import { ReopenCard } from './round-reopen.tsx';
 import { shortTime } from './ticket-map.ts';
-import type { TicketDetailVM } from './types.ts';
+import type { ResultStepVM, TicketDetailVM } from './types.ts';
 
 const BUL: Record<string, string> = {
   blue: 'var(--blue)',
@@ -30,7 +29,7 @@ const BUL: Record<string, string> = {
 
 export function TicketRail({
   rail,
-  onConfirmAcceptance,
+  waiting,
   onComplete,
   onPlatformConfirm,
   onTakeover,
@@ -42,8 +41,8 @@ export function TicketRail({
   rail: TicketDetailVM['rail'];
   /** plugins' cards (ticket.sidebar.cards), under the ticket's own */
   cards?: ReactNode;
-  /** confirms the current round's acceptance check (01 §10.15, 06 §16.12) */
-  onConfirmAcceptance?: ((id: string, version: number) => Promise<void>) | undefined;
+  /** the other tickets that wait for the caller: how many, and the next one */
+  waiting?: { count: number; title: string; onNext: () => void } | undefined;
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
@@ -69,17 +68,33 @@ export function TicketRail({
     <aside className="glass panel col g12 wb-rail">
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <div className="col g12">
-          {rail.acceptance ? (
-            <AcceptanceCard
-              check={rail.acceptance.check}
-              canConfirm={rail.acceptance.canConfirm}
-              onConfirm={onConfirmAcceptance}
-            />
+          {rail.result ? (
+            <>
+              <StepsCard title={rail.result.title} steps={rail.result.steps} />
+              <StepsCard title={t('wb.rail.next')} steps={rail.result.next} />
+              {waiting ? (
+                <Card style={{ padding: '12px 14px' }}>
+                  <div className="wb-mini">{t('wb.result.more', { n: waiting.count })}</div>
+                  <div className="row g8" style={{ marginTop: 4 }}>
+                    <span className="f13 grow ell">{waiting.title}</span>
+                    <button
+                      type="button"
+                      className="f12 w6 wb-link rv-plain"
+                      style={{ flex: 'none' }}
+                      onClick={waiting.onNext}
+                    >
+                      {t('wb.result.next_one')}
+                    </button>
+                  </div>
+                </Card>
+              ) : null}
+            </>
           ) : null}
+          {rail.acceptance ? <AcceptanceCard check={rail.acceptance} /> : null}
           {rail.completion && onComplete ? (
             <CompleteCard facts={rail.completion} onComplete={onComplete} />
           ) : null}
-          {rail.who ? (
+          {rail.who && !rail.result ? (
             <Card style={{ padding: '8px 14px' }}>
               <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
                 {t('wb.rail.who')}
@@ -138,38 +153,40 @@ export function TicketRail({
               </div>
             </Card>
           ) : null}
-          <Card style={{ padding: '12px 14px' }}>
-            <div className="wb-mini">{t('wb.rail.history')}</div>
-            {rail.timeline.map((e, i) => (
-              <div key={i} className="wb-tl">
-                <div className="wb-tl-rail">
-                  <span
-                    className={`wb-tl-bul${e.current ? ' is-current' : ''}`}
-                    style={{ background: BUL[e.tone] }}
-                  />
-                  {i < rail.timeline.length - 1 ? <i /> : null}
-                </div>
-                <div style={i < rail.timeline.length - 1 ? { paddingBottom: 8 } : undefined}>
-                  <div
-                    className="f13 w6"
-                    style={
-                      e.current
-                        ? {
-                            color:
-                              e.tone === 'red' || e.tone === 'orange'
-                                ? `var(--ink-${e.tone})`
-                                : 'var(--ink-blue)',
-                          }
-                        : undefined
-                    }
-                  >
-                    {e.title}
+          {rail.result ? null : (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.history')}</div>
+              {rail.timeline.map((e, i) => (
+                <div key={i} className="wb-tl">
+                  <div className="wb-tl-rail">
+                    <span
+                      className={`wb-tl-bul${e.current ? ' is-current' : ''}`}
+                      style={{ background: BUL[e.tone] }}
+                    />
+                    {i < rail.timeline.length - 1 ? <i /> : null}
                   </div>
-                  <div className="f12 t3">{e.sub}</div>
+                  <div style={i < rail.timeline.length - 1 ? { paddingBottom: 8 } : undefined}>
+                    <div
+                      className="f13 w6"
+                      style={
+                        e.current
+                          ? {
+                              color:
+                                e.tone === 'red' || e.tone === 'orange'
+                                  ? `var(--ink-${e.tone})`
+                                  : 'var(--ink-blue)',
+                            }
+                          : undefined
+                      }
+                    >
+                      {e.title}
+                    </div>
+                    <div className="f12 t3">{e.sub}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </Card>
+              ))}
+            </Card>
+          )}
           {rail.fixerTip ? (
             <Card style={{ padding: '12px 14px' }}>
               <div className="wb-mini">{t('wb.rail.tip')}</div>
@@ -178,7 +195,7 @@ export function TicketRail({
               </div>
             </Card>
           ) : null}
-          {rail.fixerTip ? null : (
+          {rail.fixerTip || rail.result ? null : (
             <>
               <Card style={{ padding: '8px 14px' }}>
                 <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
@@ -374,6 +391,34 @@ export function TicketRail({
   );
 }
 
+/** 昨晚自己走完的 / 接下来 (PC-工单-一次看完结果): steps as a line of dots */
+function StepsCard({ title, steps }: { title: string; steps: ResultStepVM[] }) {
+  return (
+    <Card style={{ padding: '12px 14px' }}>
+      <div className="wb-mini">{title}</div>
+      {steps.map((s, i) => {
+        const more = i < steps.length - 1;
+        return (
+          <div key={i} className="wb-tl">
+            <div className="wb-tl-rail">
+              <span className="wb-tl-bul" style={{ background: BUL[s.tone] }} />
+              {more ? <i /> : null}
+            </div>
+            <div style={more ? { paddingBottom: 9 } : undefined}>
+              <div className="f13 w6">{s.title}</div>
+              {s.sub ? (
+                <div className="f12 t3" style={{ lineHeight: 1.5 }}>
+                  {s.sub}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
 /** 「修复完成 · 由你点」 (design PC-工单-待原平台确认, 05 step 14). Not live in production: one reminder. */
 function CompleteCard({
   facts,
@@ -513,52 +558,25 @@ function CompleteCard({
   );
 }
 
-/** 验收检查确认卡（01 §10.15，定稿图 PC-工单-确认验收检查） */
-function AcceptanceCard({
-  check,
-  canConfirm,
-  onConfirm,
-}: {
-  check: AcceptanceCheckView;
-  canConfirm: boolean;
-  onConfirm?: ((id: string, version: number) => Promise<void>) | undefined;
-}) {
+/** 这一轮的验收检查：谁写的、系统跑过几遍、谁看过；点「通过」就算看过（01 §10.22），这里只看 */
+function AcceptanceCard({ check }: { check: AcceptanceCheckView }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
   const confirmed = Boolean(check.confirmed_by);
-  const pending = check.need_confirm && !confirmed;
   const runText = (v: 'passed' | 'failed' | 'skipped') => t(`ticket.acceptance.run.${v}`);
   const summary = t('ticket.acceptance.runs_summary', {
     before: runText(check.checks.before),
     after: runText(check.checks.after),
     reversed: runText(check.checks.reversed),
   });
-  const confirm = async () => {
-    if (!onConfirm || busy) return;
-    setBusy(true);
-    setFailed(null);
-    try {
-      await onConfirm(check.id, check.version);
-      setOpen(false);
-    } catch (e) {
-      const msg = e instanceof Error && e.message ? e.message : String(e);
-      setFailed(t('ticket.action.failed', { msg }));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <>
-      <Card className={`wb-acc${pending ? ' is-pending' : ''}`} style={{ padding: '12px 14px' }}>
+      <Card style={{ padding: '12px 14px' }}>
         <div className="row g8" style={{ marginBottom: 6 }}>
           <span className="wb-mini grow" style={{ marginBottom: 0 }}>
             {t('ticket.acceptance.title')}
           </span>
-          {pending ? (
-            <span className="wb-tag is-orange">{t('ticket.acceptance.pending_badge')}</span>
-          ) : confirmed ? (
+          {confirmed ? (
             <span className="wb-tag is-green">{t('ticket.acceptance.confirmed_badge')}</span>
           ) : null}
         </div>
@@ -601,12 +619,8 @@ function AcceptanceCard({
             className="f12 ell"
             style={{
               marginLeft: 10,
-              color: confirmed
-                ? 'var(--ink-green)'
-                : pending
-                  ? 'var(--ink-orange)'
-                  : 'var(--text-3)',
-              fontWeight: confirmed || pending ? 600 : undefined,
+              color: confirmed ? 'var(--ink-green)' : 'var(--text-3)',
+              fontWeight: confirmed ? 600 : undefined,
             }}
           >
             {confirmed
@@ -620,65 +634,21 @@ function AcceptanceCard({
           <Button
             size="sm"
             variant="sec"
-            className={pending && canConfirm && onConfirm ? undefined : 'grow'}
+            className="grow"
             style={{ justifyContent: 'center' }}
             onClick={() => setOpen(true)}
           >
             <EyeIcon width={13} height={13} />
             {t('ticket.acceptance.view')}
           </Button>
-          {pending && canConfirm && onConfirm ? (
-            <Button
-              size="sm"
-              variant="pri"
-              className="grow"
-              style={{ justifyContent: 'center' }}
-              disabled={busy}
-              onClick={() => void confirm()}
-            >
-              <CheckIcon width={13} height={13} />
-              {t('ticket.acceptance.confirm')}
-            </Button>
-          ) : null}
-        </div>
-        {failed ? (
-          <div className="f12" style={{ marginTop: 7, color: 'var(--ink-red)' }}>
-            {failed}
-          </div>
-        ) : null}
-        <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.55 }}>
-          {t(confirmed ? 'ticket.acceptance.hint_confirmed' : 'ticket.acceptance.hint_unconfirmed')}
         </div>
       </Card>
-      {open ? (
-        <AcceptanceDialog
-          check={check}
-          canConfirm={pending && canConfirm && !!onConfirm}
-          busy={busy}
-          error={failed}
-          onConfirm={confirm}
-          onClose={() => setOpen(false)}
-        />
-      ) : null}
+      {open ? <AcceptanceDialog check={check} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
 
-function AcceptanceDialog({
-  check,
-  canConfirm,
-  busy,
-  error,
-  onConfirm,
-  onClose,
-}: {
-  check: AcceptanceCheckView;
-  canConfirm: boolean;
-  busy: boolean;
-  error: string | null;
-  onConfirm: () => Promise<void>;
-  onClose: () => void;
-}) {
+function AcceptanceDialog({ check, onClose }: { check: AcceptanceCheckView; onClose: () => void }) {
   const t = useT();
   const confirmed = Boolean(check.confirmed_by);
   const runRows: {
@@ -716,7 +686,7 @@ function AcceptanceDialog({
     <Dialog
       width={560}
       icon={<CheckBoldIcon width={16} height={16} />}
-      iconClass={confirmed ? 'is-blue' : 'is-orange'}
+      iconClass="is-blue"
       title={t('ticket.acceptance.title')}
       sub={t('ticket.acceptance.dialog_sub')}
       onClose={onClose}
@@ -732,18 +702,6 @@ function AcceptanceDialog({
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={onClose}>
             {t('ob.close')}
           </button>
-          {canConfirm ? (
-            <button
-              type="button"
-              className="cc-btn cc-btn-md cc-btn-pri"
-              style={{ padding: '0 18px' }}
-              disabled={busy}
-              onClick={() => void onConfirm()}
-            >
-              <CheckIcon width={14} height={14} />
-              {t('ticket.acceptance.confirm')}
-            </button>
-          ) : null}
         </>
       }
     >
@@ -797,12 +755,6 @@ function AcceptanceDialog({
           </div>
         </div>
       </div>
-      {error ? (
-        <div className="row g8 wb-err" style={{ marginTop: 10 }}>
-          <CloseIcon width={13} height={13} />
-          <span>{error}</span>
-        </div>
-      ) : null}
     </Dialog>
   );
 }

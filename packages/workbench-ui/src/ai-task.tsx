@@ -562,8 +562,6 @@ export function TaskRail(p: {
   ticket: TicketSummary | undefined;
   onOpenTicket: (id: string) => void;
   onOpenSession: (id: string) => void;
-  /** 人确认验收检查（结果卡右栏） */
-  onConfirmAcceptance: (id: string, version: number) => Promise<void>;
 }) {
   const t = useT();
   const { task, brief, computer, subtasks, result } = p.detail;
@@ -599,11 +597,7 @@ export function TaskRail(p: {
       ) : null}
       {result ? (
         <>
-          <AcceptanceRail
-            result={result}
-            bug={w?.kind === 'bug'}
-            onConfirm={p.onConfirmAcceptance}
-          />
+          <AcceptanceRail result={result} bug={w?.kind === 'bug'} />
           <NextRail result={result} />
         </>
       ) : (

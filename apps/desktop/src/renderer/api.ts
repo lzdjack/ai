@@ -722,7 +722,10 @@ export function platformCalls(ws: string): PlatformCalls {
         'GET',
         `${w}/ai-guard/blocked?${new URLSearchParams(q as Record<string, string>)}`,
       ),
-    releaseAiBlocked: (id) => call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`),
+    releaseAiBlocked: (id, strongAuth) =>
+      call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`, {
+        ...(strongAuth ? { strong_auth: true } : {}),
+      }),
     setMyCodeHostWrite: (body) =>
       call<AiGuardView>('PUT', `${w}/ai-guard/mine/code-host-write`, body),
     aiEgress: () => call<AiEgressView>('GET', `${w}/ai-egress`),
@@ -1045,8 +1048,6 @@ export function aiCalls(ws: string): AiCalls {
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),
-    confirmAcceptance: (id, version) =>
-      call<unknown>('POST', `${a}/acceptance-checks/${id}/confirm`, { version }),
     routines: () => call<AiRoutineList>('GET', `${a}/routines`),
     routine: (id) => call<AiRoutineDetail>('GET', `${a}/routines/${id}`),
     setRoutine: (id, status) => call<AiRoutine>('PATCH', `${a}/routines/${id}`, { status }),
