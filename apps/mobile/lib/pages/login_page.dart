@@ -232,6 +232,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             Text(l.authCode, style: label),
                             const SizedBox(height: 8),
                             CcInput(
+                              key: const ValueKey('code'),
                               controller: _code,
                               icon: CupertinoIcons.checkmark_shield,
                               placeholder: l.mLoginCodePlaceholder,
@@ -246,7 +247,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           const SizedBox(height: 18),
                           Text(login ? l.authPassword : l.authSetPassword, style: label),
                           const SizedBox(height: 8),
+                          // keyed: switching 登录 | 注册 keeps focus and the eye with their own field
                           CcInput(
+                            key: const ValueKey('password'),
                             controller: _password,
                             icon: CupertinoIcons.lock,
                             placeholder: login ? null : l.authSetPasswordPlaceholder,

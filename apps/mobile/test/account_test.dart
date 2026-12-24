@@ -463,6 +463,20 @@ void main() {
     await tester.tap(find.text(l.authRegister));
     await _settle(tester);
     expect(find.text(l.authCode), findsOneWidget);
+
+    // address, code, password: the code is readable, the password hidden until the eye is tapped
+    List<bool> hidden() => [for (final e in tester.widgetList<EditableText>(find.byType(EditableText))) e.obscureText];
+    expect(hidden(), [false, false, true]);
+    await tester.tap(find.byIcon(CupertinoIcons.eye));
+    await tester.pump();
+    expect(hidden(), [false, false, false]);
+    await tester.tap(find.byIcon(CupertinoIcons.eye_slash));
+    await tester.pump();
+
+    // and back: the password does not take over the code field's plain text
+    await tester.tap(find.text(l.authLogin).first);
+    await _settle(tester);
+    expect(hidden(), [false, true]);
   });
 
   testWidgets('忘记密码: a code to the address, a new password twice, signed in', (tester) async {
