@@ -17,9 +17,9 @@ import { agentSandbox, type Sandbox } from '../src/sandbox/sandbox.ts';
 
 const CONTEXT = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const has = (cmd: string) => {
+const has = (cmd: string, arg = '-version') => {
   try {
-    execFileSync(cmd, ['-version'], { stdio: 'ignore' });
+    execFileSync(cmd, [arg], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -112,18 +112,23 @@ async function recordsThePage(s: Sandbox, prefix: string) {
   expect(replay.steps[1]!.box).toBeTruthy();
 }
 
-it('容器隔离：代码沙箱镜像里打开页面、录屏、试登录', async () => {
-  const s = await dockerSandbox(CONTEXT);
-  await recordsThePage(s, 'docker');
-  expect(
-    await runBrowserLogin({
-      sandbox: browserIn(s),
-      entryUrl: env,
-      credentialType: 'password',
-      secret: 'x',
-    }),
-  ).toMatchObject({ state: 'no_login', opened: true });
-}, 120_000);
+// the first run on a machine builds the image
+it.runIf(has('docker', 'info'))(
+  '容器隔离：代码沙箱镜像里打开页面、录屏、试登录',
+  async () => {
+    const s = await dockerSandbox(CONTEXT);
+    await recordsThePage(s, 'docker');
+    expect(
+      await runBrowserLogin({
+        sandbox: browserIn(s),
+        entryUrl: env,
+        credentialType: 'password',
+        secret: 'x',
+      }),
+    ).toMatchObject({ state: 'no_login', opened: true });
+  },
+  600_000,
+);
 
 it.runIf(fs.existsSync(CHROME) && has('ffmpeg'))(
   '进程隔离：本机的浏览器和 ffmpeg；找不到 ffmpeg 只少录屏，浏览器起不来说得出来',
