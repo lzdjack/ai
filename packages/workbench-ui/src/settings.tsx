@@ -327,7 +327,13 @@ export function SettingsProjects(p: {
           <div className="col grow">
             <h1>{t('set.head', { name: project.name })}</h1>
             <div className="f12 t3" style={{ marginTop: 2 }}>
-              {canManage ? t('set.head.sub.manage') : t('set.head.sub.view')}
+              {t(
+                !release
+                  ? 'set.head.sub.loading'
+                  : canManage
+                    ? 'set.head.sub.manage'
+                    : 'set.head.sub.view',
+              )}
             </div>
           </div>
           {opLog.button}

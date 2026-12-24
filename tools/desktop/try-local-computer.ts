@@ -10,7 +10,7 @@
 //   5. 管理员打开「直接用这台电脑」，在「设置」里换成直接用、保存：执行器重连，服务端看到 host
 //   6. 「移除本机」：服务端那台电脑没了，这台电脑上的身份被删掉，卡片回到登记前
 // 窗口截图（亮色、暗色）放在 ~/.cloudcraft-dev/qa/AC5-4b/。
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -129,6 +129,11 @@ const IDENTITY = path.join(c.CC_DATA_DIR, 'desktop-runner', 'computer', wsId);
 const qa = path.join(c.CC_DATA_DIR, 'qa', 'AC5-4b');
 fs.mkdirSync(qa, { recursive: true });
 const ok: string[] = [];
+const build = spawnSync(process.execPath, ['build-electron.mjs'], {
+  cwd: DESKTOP,
+  stdio: 'inherit',
+});
+if (build.status !== 0) fail('客户端打包失败');
 const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
   'electron',
 ) as unknown as string;
@@ -251,6 +256,9 @@ try {
       '/dev/null',
       '-w',
       '%{http_code}',
+      // NO_PROXY of this machine often names 127.0.0.1, and curl would pass the outlet by
+      '--noproxy',
+      '',
       '-x',
       `http://127.0.0.1:${outlet}`,
       target,
@@ -287,13 +295,15 @@ try {
   );
   if (evs[0]!.computer_kind !== 'personal' || !evs[0]!.computer_owner)
     fail(`出网记录应记成个人电脑、带主人，看到 ${JSON.stringify(evs[0])}`);
-  await page.getByRole('button', { name: '全局 AI' }).click();
+  const dock = page.locator('.cc-dock');
+  await dock.getByRole('button', { name: '设置' }).click();
+  await page.locator('.set-left').getByRole('button', { name: '全局 AI' }).click();
   await page.getByText('最近出网记录').waitFor({ timeout: 20_000 });
   await page.locator('.aig-all').last().click();
   await page.getByText('登记本机验收').first().waitFor({ timeout: 20_000 });
   await shot(page, '3b-出网记录');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '对话' }).click();
+  await dock.getByRole('button', { name: '全局 AI' }).click();
   await card.waitFor({ timeout: 20_000 });
   ok.push(
     `✓ 隔离工作区出网：经本机出口（${outlet}）连本机服务被拦下，出网记录记成个人电脑、${evs[0]!.computer_owner}；沙箱里直连不通`,

@@ -1011,8 +1011,8 @@ def _tc_body():
         return (f'<div class="card2" style="padding:10px 12px"><div class="f12 t3">{k}</div>'
                 f'<div style="font-size:21px;font-weight:800;margin-top:2px">{v}</div><div class="f11 t3" style="margin-top:2px">{d}</div></div>')
 
-    def price(n, r, w):
-        return f'<div class="row" style="padding:7px 0;border-top:1px solid var(--hair)"><span class="grow f13 w6">{n}</span><span class="f12 t2">读 {r} · 写 {w}</span></div>'
+    def price(n, r, c, w):
+        return f'<div class="row" style="padding:7px 0;border-top:1px solid var(--hair)"><span class="grow f13 w6">{n}</span><span class="f12 t2">读 {r} · 缓存 {c} · 写 {w}</span></div>'
 
     def tk(no, t, v):
         return (f'<div class="row g8" style="padding:8px 0;border-top:1px solid var(--hair)"><span class="f12 lnk" style="font-family:var(--font-mono)">{no}</span>'
@@ -1021,7 +1021,7 @@ def _tc_body():
     stats = stat("今天", "¥36.4", "5 张单 · 9 轮") + stat("这 14 天", "¥421.4", "平均每天 ¥30.1") + stat("平均一张单", "¥8.5", "48 张单") + stat("全局 AI 和起草", "¥12.6", "不算在单子里")
     chart = _pl_card(f'<div class="row"><span class="grow f14 w7">每天花费</span><span class="f11 t3">最高 11-28 ¥52.0</span></div><div class="row" style="gap:5px;height:86px;align-items:flex-end;margin-top:10px">{bh}</div>', "margin-top:8px")
     prices = _pl_card('<div class="row" style="padding-bottom:6px"><span class="grow f13 t3 w6">模型单价 · 每百万 Token</span><span class="f13 lnk w6">改单价</span></div>'
-                      + price("修单模型", "¥10.8", "¥43.2") + price("复核模型", "¥5.4", "¥21.6") + price("向量与起草", "¥0.7", "¥2.2"), "margin-top:8px")
+                      + price("修单模型", "¥10.8", "¥1.08", "¥43.2") + price("复核模型", "¥5.4", "¥0.54", "¥21.6") + price("向量与起草", "¥0.7", "¥0.07", "¥2.2"), "margin-top:8px")
     top = _pl_card('<div class="row" style="padding-bottom:6px"><span class="grow f14 w7">花得最多的单</span><span class="f11 t3">近 14 天</span></div>'
                    + tk("TK-20871", "点击分组后界面卡住", "¥18.2") + tk("TK-20840", "考勤导出部门名乱码", "¥12.4") + tk("TK-20833", "看板拖拽后回弹", "¥9.1"), "margin-top:8px")
     tools = (f'<div class="row g8"><span class="chip glass" style="height:34px;border-radius:11px;padding:0 12px;color:var(--text)">OKR{I("chevd", 14, 2, "color:var(--text-3)")}</span>'

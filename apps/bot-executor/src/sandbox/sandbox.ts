@@ -41,8 +41,8 @@ export const WORK = { container: '/work', env: 'CC_WORK' } as const;
 export const OUT = { container: '/out', env: 'CC_OUT' } as const;
 
 /**
- * code: node, git, pnpm and ripgrep (infra/sandbox/Dockerfile);
- * browser: Playwright's browsers (packages/browser-sandbox).
+ * What a run needs. code: node, git, pnpm and ripgrep; browser: a browser as well, which a host
+ * process is only given then. The code image has both (infra/sandbox/Dockerfile).
  */
 export type SandboxImage = 'code' | 'browser';
 

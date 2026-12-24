@@ -113,7 +113,14 @@ export interface ReleaseVM {
         tester: { id: string | null; name: string; sub: string };
         /** before the release starts the tester can be changed */
         pick?: { options: { id: string; name: string }[] };
-        start?: { label: string; account?: string; who: string; enabled: boolean };
+        start?: {
+          label: string;
+          account?: string;
+          who: string;
+          enabled: boolean;
+          /** what the project still has to set up before it can start; null: nothing */
+          missing: string | null;
+        };
         entry?: { url: string };
         note?: string;
       }
@@ -184,6 +191,8 @@ export interface ReleaseVM {
     prod: { enabled: boolean; account?: string; who: string };
     highlightProd: boolean;
     log: { ts: string; text: string }[];
+    /** what stands in the log's place while it has no line */
+    logEmpty: string;
   };
   /** a cross-repo bundle in this environment (06 §7.4 item 3): its units in dependency order */
   bundle: BundleVM | null;
@@ -288,6 +297,19 @@ const hms = (iso: string) => {
   return `${hm(iso)}:${String(d.getSeconds()).padStart(2, '0')}`;
 };
 const sha7 = (s: string | null | undefined) => (s ? s.slice(0, 7) : '');
+/** 21:04 today, 昨天 21:04, or 12-20 21:04 */
+const when = (iso: string | null | undefined, t: Translate) => {
+  if (!iso) return '';
+  const short = shortTime(iso, t);
+  return short.includes(hm(iso)) ? short : `${short} ${hm(iso)}`;
+};
+/** 21:04–21:06, the day in front when it is not today's; the end's too when it is another day */
+const span = (from: string, to: string, t: Translate) => {
+  const [a, b] = [when(from, t), when(to, t)];
+  if (a === b) return a;
+  const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
+  return `${a}–${sameDay ? hm(to) : b}`;
+};
 /** 「林某通过 · 21:04」: a line and when (or how long), the second left out when unknown */
 const withAt = (line: string, at: string) => (at ? `${line} · ${at}` : line);
 
@@ -598,7 +620,7 @@ export function releaseVM(
       sub =
         tone === 'ok'
           ? stage === 'test'
-            ? t('rel.sub.notified', { who: plain(d.tester_id), at: hm(ns[0]?.finished_at ?? null) })
+            ? t('rel.sub.notified', { who: plain(d.tester_id), at: when(ns[0]?.finished_at, t) })
             : t('rel.sub.notified_all')
           : failed
             ? t('rel.sub.not_sent')
@@ -681,7 +703,7 @@ export function releaseVM(
   const meta = gate
     ? [
         passedRec
-          ? t('rel.meta.retested', { who: plain(passedRec.tester_id), at: hm(passedRec.at) })
+          ? t('rel.meta.retested', { who: plain(passedRec.tester_id), at: when(passedRec.at, t) })
           : '',
         t(stage === 'production' ? 'rel.meta.approval_prod' : 'rel.meta.approval', {
           step: gateName(gate),
@@ -692,18 +714,18 @@ export function releaseVM(
     : awaitingMain
       ? t('rel.meta.main_request', {
           who: plain(passedRec?.tester_id) || t('rel.someone'),
-          at: passedRec ? hm(passedRec.at) : '',
+          at: when(passedRec?.at, t),
         })
       : task
         ? t('rel.meta.task', {
             no: task.no,
             who: name(task.triggered_by),
-            at: hm(task.created_at),
+            at: when(task.created_at, t),
           })
         : approved?.result === 'approved'
           ? t('rel.meta.before', {
               who: name(approved.reviewer_id),
-              at: hm(approved.at),
+              at: when(approved.at, t),
               sha: sha7(fix?.head_sha),
             })
           : t('rel.meta.not_approved');
@@ -950,7 +972,7 @@ export function releaseVM(
                 title: t('rel.gate.retest'),
                 sub: [
                   plain(passedRec.tester_id),
-                  hm(passedRec.at),
+                  when(passedRec.at, t),
                   passedRec.comment ? t('rel.pkg.quote', { text: passedRec.comment }) : '',
                 ]
                   .filter(Boolean)
@@ -1055,7 +1077,7 @@ export function releaseVM(
       title: t('rel.next.title', { n: nextNo }),
       tag: o.ticket.status === 'fixing' ? { tone: 'teal', text: t('rel.next.fixing') } : null,
       what: t('rel.next.what'),
-      sub: nextRound ? t('rel.next.since', { at: hm(nextRound.started_at) }) : '',
+      sub: nextRound ? t('rel.next.since', { at: when(nextRound.started_at, t) }) : '',
       note: t(hasTest ? 'rel.next.note_test' : 'rel.next.note', { round, n: nextNo }),
       open: t('rel.next.open', { n: nextNo }),
     };
@@ -1135,8 +1157,8 @@ export function releaseVM(
           ? t(barred ? 'rel.tester.other' : 'rel.tester.default')
           : notified
             ? retest?.status === 'done'
-              ? t('rel.tester.passed', { at: passedRec ? hm(passedRec.at) : '' })
-              : t('rel.tester.notified', { at: hm(node('test_notify')?.finished_at ?? null) })
+              ? t('rel.tester.passed', { at: when(passedRec?.at, t) })
+              : t('rel.tester.notified', { at: when(node('test_notify')?.finished_at, t) })
             : cancelled
               ? t('rel.tester.not_notified')
               : t('rel.tester.keep'),
@@ -1156,6 +1178,11 @@ export function releaseVM(
               account: account(cfg?.provider_connector_id),
               who: t('rel.start_who', { who: policyText(cfg?.test_deployers, people, t) || unset }),
               enabled: d.can.start_test && (!barred || !!testerId),
+              missing: d.setup_gaps.length
+                ? t('rel.setup.missing', {
+                    list: d.setup_gaps.map((x) => t(`rel.setup.${x}`)).join(t('rel.setup.sep')),
+                  })
+                : null,
             },
           }
         : notified && testEnv
@@ -1183,12 +1210,12 @@ export function releaseVM(
                 ? { tone: 'gray', text: t('rel.res.not_run') }
                 : { tone: 'gray', text: t('rel.res.wait') };
     const time =
-      n?.started_at && n.finished_at && hm(n.started_at) !== hm(n.finished_at)
-        ? `${hm(n.started_at)}–${hm(n.finished_at)}`
+      n?.started_at && n.finished_at
+        ? span(n.started_at, n.finished_at, t)
         : n?.finished_at
-          ? hm(n.finished_at)
+          ? when(n.finished_at, t)
           : n?.started_at
-            ? t('rel.res.since', { at: hm(n.started_at) })
+            ? t('rel.res.since', { at: when(n.started_at, t) })
             : '–';
     return { stage: label, what, time, result };
   };
@@ -1263,10 +1290,7 @@ export function releaseVM(
     buildRow.result = { tone: 'red', text: t('rel.res.failed') };
   }
   if (buildNode?.started_at && publishNode?.finished_at)
-    buildRow.time =
-      hm(buildNode.started_at) === hm(publishNode.finished_at)
-        ? hm(publishNode.finished_at)
-        : `${hm(buildNode.started_at)}–${hm(publishNode.finished_at)}`;
+    buildRow.time = span(buildNode.started_at, publishNode.finished_at, t);
   const verifyWhat = t(
     node(`${p}_verify`)?.status === 'done' ? 'rel.what.verified' : 'rel.what.verify',
     { env: envName, sha: sha7(task?.build_commit) || t('rel.what.this_build') },
@@ -1489,6 +1513,18 @@ export function releaseVM(
     .map((x) => ({ ts: hms(x.at), text: x.text }))
     .concat(rolled ? rollbackLog(rolled) : [])
     .slice(-3);
+  // no line to show: not started, under way, or over without a command that printed anything
+  const ended =
+    (trunkOnly && d.prod_gates.main_merged) ||
+    Boolean(o.ticket.completion?.delivered) ||
+    d.flow?.status === 'done';
+  const logEmpty = ended
+    ? 'rel.log.empty_done'
+    : !d.flow
+      ? 'rel.log.empty'
+      : failed || cancelled
+        ? 'rel.log.empty_ended'
+        : 'rel.log.empty_running';
   const rail: ReleaseVM['rail'] = {
     title: t(gate ? 'rel.rec.approval_title' : 'rel.rec.title'),
     ...(gate && !d.approval_records.length ? { hint: t('rel.rec.approval_none') } : {}),
@@ -1511,6 +1547,7 @@ export function releaseVM(
     },
     highlightProd: d.can.request_main || (hasProd && d.can.release_prod),
     log,
+    logEmpty: t(logEmpty),
   };
 
   // —— single-trunk view (no test env, no prod env; 01 §10.18, 06 §17.1 #5/#6) ——
@@ -1602,7 +1639,7 @@ export function releaseVM(
                       t('rel.trunk.step_review_ok', {
                         who: plain(mainMr?.reviewer_id) || t('rel.someone'),
                       }),
-                      hm(rev.finished_at),
+                      when(rev.finished_at, t),
                     )
                   : rev?.status === 'waiting_human'
                     ? t('rel.sub.waiting_review_branch', {
@@ -1632,7 +1669,7 @@ export function releaseVM(
                         t('rel.trunk.step_merge_ok', {
                           sha: sha7(mainMr?.merge_sha ?? mainMr?.head_sha ?? fix?.head_sha),
                         }),
-                        hm(merge?.finished_at ?? null),
+                        when(merge?.finished_at, t),
                       )
                     : t('rel.trunk.step_merge_idle'))),
             ...(waitTag(merge) ? { tag: waitTag(merge) } : {}),
@@ -1770,7 +1807,7 @@ export function releaseVM(
         ? approved?.result === 'approved'
           ? [
               t('rel.pkg.reviewed', { who: name(approved.reviewer_id) }),
-              hm(approved.at),
+              when(approved.at, t),
               sha7(fix?.head_sha),
             ]
               .filter(Boolean)
@@ -1998,7 +2035,7 @@ function bundleVM(
       t('bundle.meta.from', { no: o.ticketNo, round: o.round }),
       o.envName,
       ...(first
-        ? [t('bundle.meta.by', { who: o.who(first.triggered_by), at: hm(first.created_at) })]
+        ? [t('bundle.meta.by', { who: o.who(first.triggered_by), at: when(first.created_at, t) })]
         : []),
       t('bundle.meta.by_links'),
     ].join(' · '),
@@ -2011,7 +2048,7 @@ function bundleVM(
           sent: true,
           text: t(o.stage === 'test' ? 'bundle.notify.sent_tester' : 'bundle.notify.sent', {
             who: o.tester,
-            at: hm(b.notify_sent_at),
+            at: when(b.notify_sent_at, t),
           }),
           versions: t('bundle.notify.versions_sent', { list: versions }),
         }

@@ -21758,6 +21758,7 @@
           "approval_records",
           "prod_gates",
           "can",
+          "setup_gaps",
           "restart",
           "missing_accounts",
           "environments",
@@ -21877,6 +21878,18 @@
                 "type": "string",
                 "nullable": true
               }
+            }
+          },
+          "setup_gaps": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "no_release_config",
+                "no_test_branch",
+                "no_test_environment",
+                "no_production_environment"
+              ],
+              "type": "string"
             }
           },
           "restart": {
@@ -29034,6 +29047,7 @@
           "browser",
           "browser_repos",
           "retest",
+          "retest_planned",
           "tests",
           "checks",
           "steps",
@@ -29145,6 +29159,9 @@
               }
             },
             "nullable": true
+          },
+          "retest_planned": {
+            "type": "boolean"
           },
           "tests": {
             "type": "array",

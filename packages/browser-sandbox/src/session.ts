@@ -11,6 +11,8 @@ export interface BrowserSession {
   /** resolves once the browser is up; rejects if the container exits first */
   ready: Promise<void>;
   cmd(c: Record<string, unknown>): Promise<Msg>;
+  /** the container has exited: whatever a command answers from then on says nothing of the page */
+  gone(): boolean;
   /** closes the browser and waits a little for the container to exit, then kills it */
   close(): Promise<void>;
   kill(): void;
@@ -77,6 +79,7 @@ export function openBrowser(o: {
       }),
     ]),
     cmd,
+    gone: () => gone,
     async close() {
       await cmd({ op: 'close' });
       proc.stdin.end();

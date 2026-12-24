@@ -1,9 +1,8 @@
 // The Bot's sign-in to an environment (docs/06 §2.4 env_accounts; 01 §11 step 3 「Bot 实测」): the
 // browser container (no network, every request answered by the host) opens the entry page with the
 // account's cookie, or fills the page's own login form with the account's password, and checks that the
-// page no longer asks for a password. The same sign-in serves the Bot's own browser and the host's
-// repro runs (signIn on their session). No site-specific script: a visible password field is the sign of
-// a login page. The secret only goes to the container over stdin and is masked in anything returned.
+// page no longer asks for a password. The host's repro runs sign in the same way (signIn on their
+// session). No site-specific script: a visible password field is the sign of a login page. The secret only goes to the container over stdin and is masked in anything returned.
 import type { AgentSandbox, EnvLoginResult } from '@cloudcraft/core-protocol';
 import { parseCookieInput } from '@cloudcraft/core-protocol';
 import { fetchUpstream, openBrowser, type BrowserSession, type Msg } from './session.ts';
@@ -68,6 +67,7 @@ export async function signIn(
   };
   const probe = async () =>
     (await step({ op: 'probe' })) as { login_form: boolean; identity: string | null };
+  let entered = false;
   const who = (p: { identity: string | null }) => (p.identity ? { identity: p.identity } : {});
   try {
     if (parsed)
@@ -88,6 +88,7 @@ export async function signIn(
     }
     if (opened.status >= 500 || opened.status === 0)
       return { state: 'failed', opened: false, error: `entry page answered ${opened.status}` };
+    entered = true;
     const first = await probe();
     if (a.credentialType === 'cookie')
       return first.login_form
@@ -102,7 +103,7 @@ export async function signIn(
       ? { state: 'failed', opened: true, error: 'the password was not accepted' }
       : { state: 'ok', opened: true, ...who(after) };
   } catch (e) {
-    return fail({ state: 'failed', opened: false, error: (e as Error).message });
+    return fail({ state: 'failed', opened: entered, error: (e as Error).message });
   }
 }
 

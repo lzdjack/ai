@@ -22,7 +22,6 @@
 import {
   deliveryStepKey,
   failedCheckText,
-  isKernelConnector,
   KERNEL_COMMAND,
   grants,
   isApproval,
@@ -39,6 +38,7 @@ import {
   type UnitUpgrade,
   type DeliveryCard,
   type DeliveryNodeView,
+  type DeliverySetupGap,
   type DeliveryStages,
   type DeliveryView,
   type DeliveryWaitReason,
@@ -111,7 +111,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
-import { personalAccountOf } from './personal-accounts.ts';
+import { accountsMissing, personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
 import {
@@ -615,23 +615,7 @@ async function commandReleases(tx: Tx, ids: (string | null)[]) {
 
 /** 409 with the connectors the caller must add their own account to (01 PC-第一次发布-配账号). */
 async function needAccount(tx: Tx, userId: string, connectorIds: (string | null)[]) {
-  const ids = connectorIds.filter((x): x is string => !!x);
-  // the core's own Git and command release run with nobody's own account (06 §12.5)
-  const own = new Set(
-    ids.length
-      ? (
-          await tx
-            .select({ id: connectors.id, pluginId: connectors.pluginId })
-            .from(connectors)
-            .where(inArray(connectors.id, ids))
-        )
-          .filter((c) => isKernelConnector(c.pluginId))
-          .map((c) => c.id)
-      : [],
-  );
-  const missing: string[] = [];
-  for (const id of ids)
-    if (!own.has(id) && !(await personalAccountOf(tx, id, userId))) missing.push(id);
+  const missing = await accountsMissing(tx, userId, connectorIds);
   if (missing.length)
     throw new ApiFailure(409, 'delivery.account_missing', { connector_ids: missing });
 }
@@ -1030,6 +1014,62 @@ export const RELAY = 'relay: ';
 
 // ---------- 5 发起发测试 ----------
 
+/**
+ * What the project still has to set up before a delivery with these stages can start, in the order
+ * the start refuses it. The one rule for both: the start, and the button of the release tab.
+ */
+function setupGaps(o: {
+  stages: DeliveryStages;
+  scope: DeliveryScope;
+  target: Target;
+  testEnv: boolean;
+  prodEnv: boolean;
+}): DeliverySetupGap[] {
+  const { stages, scope } = o;
+  return [
+    ...(scope.missing ? ['no_release_config' as const] : []),
+    ...(stages.test && (!o.target.testBranch || scope.units?.some((u) => !u.test_branch))
+      ? ['no_test_branch' as const]
+      : []),
+    ...(stages.test && !o.testEnv ? ['no_test_environment' as const] : []),
+    ...(stages.production && !o.prodEnv ? ['no_production_environment' as const] : []),
+  ];
+}
+
+/** The same for the ticket's approved round as things stand, before anyone starts it. */
+async function gapsNow(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  stages: DeliveryStages,
+): Promise<DeliverySetupGap[]> {
+  if (!stages.test && !stages.production) return [];
+  const [round] = await tx
+    .select({ id: rounds.id })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round) return [];
+  let scope: DeliveryScope;
+  try {
+    scope = await deliveryScope(tx, t.projectId, await changedRepos(tx, round.id), true);
+  } catch (e) {
+    // a repo not read yet: the delivery says so when it is started
+    if (e instanceof ApiFailure) return [];
+    throw e;
+  }
+  if (!scope.main) return [];
+  const envs = await tx
+    .select({ tier: environments.envTier })
+    .from(environments)
+    .where(and(eq(environments.projectId, t.projectId), isNull(environments.deletedAt)));
+  return setupGaps({
+    stages,
+    scope,
+    target: await targetOf(tx, t.projectId, scope.main.repo_id),
+    testEnv: envs.some((e) => e.tier === 'test_gate'),
+    prodEnv: envs.some((e) => e.tier === 'production'),
+  });
+}
+
 export function startTestRelease(
   db: Db,
   userId: string,
@@ -1063,17 +1103,13 @@ export function startTestRelease(
     // release settings are asked for only when this round's delivery releases (a step its condition
     // skips does not count)
     const stages = await stagesOf(tx, t, round);
-    const {
-      units,
-      specs: repoSpecs,
-      main,
-      missing,
-    } = await deliveryScope(
+    const scope = await deliveryScope(
       tx,
       t.projectId,
       await changedRepos(tx, round.id),
       stages.test || stages.production,
     );
+    const { units, specs: repoSpecs, main, missing } = scope;
     if (!main) throw new ApiFailure(409, 'delivery.nothing_changed');
     if (missing) throw new ApiFailure(409, 'delivery.no_release_config', { repo: missing });
     const target = await targetOf(tx, t.projectId, main.repo_id);
@@ -1112,12 +1148,15 @@ export function startTestRelease(
     if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
     if (barred && inPlan(plan, 'retest') && (!testerId || barred.includes(testerId)))
       throw new ApiFailure(409, 'delivery.other_tester');
-    if (test && (!target.testBranch || units?.some((u) => !u.test_branch)))
-      throw new ApiFailure(409, 'delivery.no_test_branch');
+    const [gap] = setupGaps({
+      stages: { test, production: inPlan(plan, 'prod_build') },
+      scope,
+      target,
+      testEnv: !!testEnv,
+      prodEnv: !!prodEnv,
+    });
+    if (gap) throw new ApiFailure(409, `delivery.${gap}`);
     const providers = await providersOf(tx, plan);
-    if (test && !testEnv) throw new ApiFailure(409, 'delivery.no_test_environment');
-    if (inPlan(plan, 'prod_build') && !prodEnv)
-      throw new ApiFailure(409, 'delivery.no_production_environment');
     // the release runs with the clicker's own account on the provider (06 §7.4 item 1); a bundle
     // starts when the clicker may release one of its units: the others wait for someone who may
     // (04 §5 rule 4, the `test_relay@` nodes)
@@ -2557,6 +2596,7 @@ export function deliveryView(
           approve: false,
           retry: null,
         },
+        setup_gaps: [],
         restart: null,
         missing_accounts: [],
         environments: facts.environments,
@@ -2573,19 +2613,12 @@ export function deliveryView(
         (roundNo === undefined || roundNo === t.currentRound) &&
         latestOne?.status !== 'running';
       if (startable && facts.target) {
-        if (
-          facts.rc &&
-          stages.test &&
-          !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId))
-        )
-          missing.push(facts.rc.providerConnectorId);
-        empty.can.start_test = await allowed(
-          tx,
-          userId,
-          starters(facts.target, stages.test),
-          t,
-          'core:releases:run',
-        );
+        if (facts.rc && stages.test)
+          missing.push(...(await accountsMissing(tx, userId, [facts.rc.providerConnectorId])));
+        empty.setup_gaps = await gapsNow(tx, t, stages);
+        empty.can.start_test =
+          !empty.setup_gaps.length &&
+          (await allowed(tx, userId, starters(facts.target, stages.test), t, 'core:releases:run'));
       }
       if (!flow)
         return {
@@ -2745,17 +2778,12 @@ export function deliveryView(
             ? 'approval'
             : null;
       const restart = at ? await choicesOf(tx, flow, at) : null;
-      if (
-        rc &&
-        (can.release_prod || failed) &&
-        !(await personalAccountOf(tx, rc.providerConnectorId, userId))
-      )
-        missing.push(rc.providerConnectorId);
+      if (rc && (can.release_prod || failed))
+        missing.push(...(await accountsMissing(tx, userId, [rc.providerConnectorId])));
       if (can.review_mr) {
         const unit = cfgOf(plan.nodes.find((n) => n.key === reviewing!.key)).repo_id;
         const [repo] = await tx.select().from(repos).where(eq(repos.id, unit));
-        if (repo?.connectorId && !(await personalAccountOf(tx, repo.connectorId, userId)))
-          missing.push(repo.connectorId);
+        missing.push(...(await accountsMissing(tx, userId, [repo?.connectorId ?? null])));
       }
       return {
         ticket_id: t.id,
@@ -2783,6 +2811,7 @@ export function deliveryView(
         approval_records: history.approvals,
         prod_gates: gates,
         can: { ...can, start_test: empty.can.start_test },
+        setup_gaps: empty.setup_gaps,
         restart,
         missing_accounts: [...new Set(missing)],
         environments: facts.environments,

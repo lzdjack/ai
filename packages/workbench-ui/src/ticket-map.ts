@@ -1021,7 +1021,7 @@ export function ticketVM(
                     },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
-      evidence: card?.screenshots.length ?? 0,
+      evidence: card ? card.screenshots.length + card.videos.length : 0,
     },
     extraTabs: noCode ? [] : [{ key: 'release', label: t('wb.tab.release') }],
     flow,
