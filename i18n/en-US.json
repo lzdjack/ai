@@ -4584,6 +4584,7 @@
   "ex.size": "{cpus} cores · {gb} GB",
   "ex.slots.bot": "Fix slots {n} / {max}",
   "ex.slots.release": "Release slots {n} / {max}",
+  "ex.version": "Version {version}",
   "ex.no_host": "No machine info received yet",
   "ex.pending.until": "Connection command valid until {at}",
   "ex.pending.expired": "The connect command has expired. Unbind it and connect again.",

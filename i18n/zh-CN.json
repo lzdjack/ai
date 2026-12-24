@@ -4822,6 +4822,7 @@
   "ex.size": "{cpus} 核 {gb} GB",
   "ex.slots.bot": "并发修单 {n} / {max}",
   "ex.slots.release": "并发发布 {n} / {max}",
+  "ex.version": "版本 {version}",
   "ex.no_host": "还没有收到机器信息",
   "ex.pending.until": "接入命令 {at} 前有效",
   "ex.pending.expired": "接入命令已过期，请解绑后重新接入",
