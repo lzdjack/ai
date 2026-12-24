@@ -725,8 +725,7 @@ def m_empty_pub():
   <div class="row g6" style="justify-content:center;margin-top:16px">{chips}</div>
   <div class="card2" style="margin-top:22px;display:flex;align-items:center;gap:12px;background:color-mix(in srgb,var(--orange) 12%,transparent);border-color:transparent">
     {I("alert",18,st="color:var(--ink-orange);flex:none")}
-    <div class="col grow" style="min-width:0;gap:2px"><span class="f14 w7">本项目发布参数还没填</span><span class="f12 t2" style="line-height:1.5">不影响修单 · 发起发测试前配好即可</span></div>
-    <span class="chip glass" style="color:var(--text);border:1px solid var(--border-ctl)">去配置</span></div>
+    <div class="col grow" style="min-width:0;gap:2px"><span class="f14 w7">「OKR」的发布参数还没填</span><span class="f12 t2" style="line-height:1.5">不影响修单 · 发起发测试前，在电脑端的项目设置里配好即可</span></div></div>
 </div>{_tb0("pub", 32)}'''
     return phone(inner)
 
@@ -751,14 +750,35 @@ def m_empty_ai():
     return phone(inner)
 
 
+# ---------- 加入提示与账号补充（07 M3g） ----------
+def m_joined():
+    toast = f'''<div class="cc-m-toast" style="position:absolute;left:14px;right:14px;top:58px;z-index:var(--z-drawer)"><span style="color:var(--ink-green);display:flex">{I("check",16,2.6)}</span><span class="grow">已加入「星辰研发中心」</span></div>'''
+    return m_empty_ai().replace('<div class="pad">', toast + '<div class="pad">', 1)
+
+
+def m_acct_sealed():
+    inner = f'''{nav("工单", "TK-20871", "")}{_mhead("发起审批时点击分组，界面卡住", '<span class="tg" style="color:var(--ink-green);background:color-mix(in srgb,var(--green) 14%,transparent)">审核通过 · 第 2 轮</span>', 4)}
+<div class="scrim"></div>
+<div class="sheet">
+  <div class="grab"></div>
+  <div class="row g10">
+    <span class="ii" style="width:36px;height:36px;border-radius:10px;background:var(--orange);color:#fff;display:flex;align-items:center;justify-content:center;flex:none">{I("key",18,2.2)}</span>
+    <div class="col grow" style="min-width:0"><div class="f16 w7">先填你的发布账号</div><div class="f12 t3">发布要用你本人的账号，只填一次</div></div>
+    <span class="f13 t3">取消</span>
+  </div>
+  <div class="f13 t2" style="margin:14px 0 18px;line-height:1.6">团队开了「数据加密」，这个账号要在电脑上核对过发布执行器后填。到电脑端「设置 → 我的账号」填好，再回来继续。</div>
+</div>'''
+    return phone(inner)
+
+
 def m_empty_search():
     inner = f'''<div class="pad">
   <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">11月20日 周四</div><div class="lgt">工单</div></div><span class="me">林</span></div>
   <div class="cc-m-search is-focus" style="margin-top:12px">{I("search",16,st="color:var(--ink-blue)")}<span class="grow" style="color:var(--text)">导出</span><span class="cc-search-clear">{I("x",12,2.4)}</span></div>
   <div class="row g6" style="margin-top:10px"><span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">我的 · 修复中</span><span class="f12 t3">筛选 1 项</span><span class="grow"></span><span class="f13 lnk">清除</span></div>
-  {_ebox(_eic("linear-gradient(160deg,#B7BDC8,#8A92A0)","search"), "「我的 · 修复中」里<br>没有「导出」", "搜的是标题、工单号和原单内容")}
+  {_ebox(_eic("linear-gradient(160deg,#B7BDC8,#8A92A0)","search"), "「我的 · 修复中」里<br>没有「导出」", "搜的是标题和工单号")}
   <button class="bigbtn" style="margin-top:20px;height:48px;background:var(--btn-pri-bg);color:#fff">在全部里找 · 2 张</button>
-  <div class="grp glass" style="margin-top:14px"><div class="ir" style="min-height:50px"><span class="ii" style="background:linear-gradient(135deg,#4F8BFF,#9B5CFF 55%,#FF5FA8)">{I("spark",14,2)}</span><span class="grow f13 t2">问 AI 同事：「上周和导出有关的单」</span>{I("chevr",14,st="color:var(--text-3)")}</div></div>
+  <div class="grp glass" style="margin-top:14px"><div class="ir" style="min-height:50px"><span class="ii" style="background:linear-gradient(135deg,#4F8BFF,#9B5CFF 55%,#FF5FA8)">{I("spark",14,2)}</span><span class="grow f13 t2">问 AI 同事：和「导出」有关的单有哪些？</span>{I("chevr",14,st="color:var(--text-3)")}</div></div>
   <div class="f12 t3" style="text-align:center;margin-top:10px">已完成的单也能搜到；没有权限的单不显示</div>
 </div>{tabbar("chat", 34)}'''
     return phone(inner)
@@ -950,33 +970,6 @@ def m_market_detail():
 <div class="dock2 glass">
   <button class="bigbtn" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red);height:var(--m-btn-h);font-size:14.5px">停用插件并隐藏回滚入口</button>
   <div class="f11 t3" style="text-align:center">停用后保留历史回滚记录，随时可重新开启</div>
-</div>'''
-    return phone(inner)
-
-
-def m_no_runner():
-    tags = '<span class="tg" style="color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 14%,transparent)">等待执行器上线</span>'
-    inner = f'''{nav("工单", "TK-20871")}{_mhead("点击分组后界面卡住", tags, 0)}
-<div class="pad">
-  <div class="card2" style="margin-top:12px;padding:18px 16px;text-align:center">
-    <div style="width:54px;height:54px;border-radius:16px;margin:0 auto;background:linear-gradient(155deg,#34D399,#0284C7);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 12px 24px -8px rgba(2,132,199,.5)">{I("monitor",26,2)}</div>
-    <div class="f16 w7" style="margin-top:12px">当前没有在线执行器</div>
-    <div class="f12 t2" style="margin-top:6px;line-height:1.55">工单已接单并排队，但你的本机执行器未在线，且团队尚未接入远程 Runner。</div>
-  </div>
-  <div class="gh" style="padding:12px 6px 6px">执行器状态</div>
-  <div class="grp glass">
-    <div class="ir" style="min-height:48px"><span class="ii" style="background:linear-gradient(160deg,#5AA0FF,#1F6FFF)">{I("monitor",15,2)}</span><div class="col grow" style="gap:1px"><span class="f14 w6">MacBook Pro · 本机</span><span class="f11 t3">个人默认模式 · 18 分钟前离线</span></div><em style="color:var(--ink-orange)">离线</em></div>
-    <div class="ir" style="min-height:48px"><span class="ii" style="background:linear-gradient(160deg,#A9AEB8,#6E737D)">{I("server",15,2)}</span><div class="col grow" style="gap:1px"><span class="f14 w6">团队远程 Runner</span><span class="f11 t3">私有部署 / 团队内网算力池</span></div><em>未接入</em></div>
-  </div>
-  <div class="gh" style="padding:12px 6px 6px">怎么让 Bot 开始修</div>
-  <div class="card2" style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
-    <div class="row g8" style="align-items:flex-start"><span class="ok2" style="background:var(--btn-pri-bg);margin-top:1px">1</span><span class="f12 t2" style="line-height:1.5">回到电脑打开云匠 PC 端，连上后自动接着修这张单</span></div>
-    <div class="row g8" style="align-items:flex-start"><span class="ok2" style="background:var(--btn-run-bg);margin-top:1px">2</span><span class="f12 t2" style="line-height:1.5">或在 PC 端切到「团队 Runner / 云端托管」</span></div>
-  </div>
-</div>
-<div class="dock2 glass">
-  <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff;height:var(--m-btn-h);font-size:15px">{I("bell",16,2)}执行器上线后提醒我</button>
-  <div class="f11 t3" style="text-align:center">现在也能先补充复现说明，上线后自动带入</div>
 </div>'''
     return phone(inner)
 
@@ -2193,12 +2186,13 @@ BOARDS = {
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),
     "notify": ("移动端 · 通知", [(m_lock, "锁屏推送", "说清哪张单、什么事，点开直达"), (m_notify, "通知设置", "核心发布失败锁定，插件告警随装随锁"), (m_dnd, "免打扰与设备", "免打扰、设备、点开去哪")]),
     "empty": ("移动端 · 空状态", [(m_empty_tk, "工单 · 还没收到单", "Bot 在等单，收单条件和采集状态"), (m_empty_pub, "发布 · 还没有发布", "审核通过后才有；配置没填先提醒"), (m_empty_ai, "AI 同事 · 第一次打开", "首屏 · 点一句就能开始")]),
+    "joined": ("移动端 · 加入提示与账号补充", [(m_joined, "加入团队之后", "顶部提示几秒后自己收起，点一下也收起"), (m_acct_sealed, "团队开了数据加密", "手机上不收账号，说清到电脑上哪里填")]),
     "empty2": ("移动端 · 空状态二", [(m_empty_search, "搜索没有结果", "说清在哪没找到，去全部里找"), (m_empty_sk, "Skills · 我的还没有", "新建、导入、复制内置"), (m_empty_rb, "紧急回滚 · 没有上一次", "只发布过一次，没得回")]),
     "rules": ("移动端 · 审核与排队", [(m_approve, "审核通过 · 有未测项", "勾「我知道有未测项」才能通过"), (m_queue, "工单 · 排队中", "前面是谁、预计几点开始"), (m_tester, "发测试 · 换测试人", "提单人找不到时必须选一个")]),
     "skills": ("移动端 · Skills 与设置", [(m_skills, "Skills", "我的 + 平台内置"), (m_skill_edit, "编辑 Skill", "接着 PC 的草稿写"), (m_settings, "设置", "从头像进入 · 含插件市场与连接器")]),
     "plugin": ("移动端 · 插件自带界面", [(m_plugin_page, "插件页", "底栏扩展位放一个插件页，标题上写来自哪个插件"), (m_plugin_switch, "切换插件页", "点标题换一个，底栏跟着换"), (m_plugin_desktop, "只做了电脑版", "插件声明不支持手机时")]),
     "offline": ("移动端 · 离线", [(m_off_home, "工单 · 没联网", "显示上次同步的单，搜索只在已同步的里找"), (m_off_reply, "审核 · 没联网", "审核、打回要联网；写的话先存着，联网后发出"), (m_off_review, "恢复联网", "补发存着的话；服务端不收的留在原处，重发或删除")]),
-    "market": ("移动端 · 插件市场与执行器", [(m_market_list, "插件市场", "查看与启停，安装与鉴权在 PC 端"), (m_market_detail, "紧急回滚 · 详情", "官方默认安装 · 出现位置与权限"), (m_no_runner, "暂无在线执行器", "个人电脑离线时的轻量引导")]),
+    "market": ("移动端 · 插件市场与执行器", [(m_market_list, "插件市场", "查看与启停，安装与鉴权在 PC 端"), (m_market_detail, "紧急回滚 · 详情", "官方默认安装 · 出现位置与权限")]),
 }
 
 

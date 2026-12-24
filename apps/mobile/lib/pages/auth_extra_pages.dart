@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
@@ -372,6 +373,7 @@ class _InviteJoinPageState extends ConsumerState<InviteJoinPage> {
           .read(authProvider.notifier)
           .registerInto(_email.text, mail ? _code.text : '', _password.text, widget.invitation);
       await ref.read(signedOutFindProvider).answered(widget.invitation);
+      ref.read(joinedProvider.notifier).set(widget.preview.workspaceName);
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } on Object catch (e) {
       if (mounted) setState(() => _error = _message(L.of(context), e));
@@ -576,16 +578,25 @@ class _ResetLinkPageState extends ConsumerState<ResetLinkPage> {
 }
 
 /// 链接已使用或已过期: what to do next.
-class LinkDeadPage extends StatelessWidget {
+class LinkDeadPage extends StatefulWidget {
   const LinkDeadPage({super.key, this.label});
 
   /// the link or code as it was copied
   final String? label;
 
   @override
+  State<LinkDeadPage> createState() => _LinkDeadPageState();
+}
+
+class _LinkDeadPageState extends State<LinkDeadPage> {
+  /// 联系工作空间管理员: signed out, a dead link does not say who the admin is, so the message to send is copied
+  var _copied = false;
+
+  @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    final label = widget.label;
     return _AuthFrame(
       back: l.authLogin,
       tag: l.mAuthDeadTag,
@@ -598,7 +609,7 @@ class LinkDeadPage extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
             child: Text(
-              label!,
+              label,
               style: TextStyle(fontSize: 14, color: c.text3, decoration: TextDecoration.lineThrough),
             ),
           ),
@@ -627,7 +638,19 @@ class LinkDeadPage extends StatelessWidget {
           ],
         ),
       ],
-      bottom: [CcPrimaryButton(label: l.mAuthDeadBack, onPressed: () => Navigator.of(context).pop())],
+      bottom: [
+        CcPrimaryButton(label: l.mAuthDeadBack, onPressed: () => Navigator.of(context).pop()),
+        const SizedBox(height: 10),
+        CcPrimaryButton(
+          secondary: true,
+          icon: _copied ? CupertinoIcons.checkmark_alt : null,
+          label: _copied ? l.mAuthDeadCopied : l.mAuthDeadAsk,
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: l.mAuthDeadMsg));
+            if (mounted) setState(() => _copied = true);
+          },
+        ),
+      ],
     );
   }
 }

@@ -2,7 +2,7 @@
 // release to test, retest, merge back to main, release to production. One delivery flow per approved
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
-import type { ReleasePolicyField } from './api-admin.ts';
+import { RELEASE_CONFIG_FIELDS } from './api-admin.ts';
 import { RollbackVerification } from './api-rollback.ts';
 import { DELIVERY_WAIT_REASONS, RestartChoices, RestartFrom } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
@@ -279,46 +279,71 @@ export const ReleaseConfigRequest = Type.Object({
 export type ReleaseConfigRequest = Static<typeof ReleaseConfigRequest>;
 
 /** GET …/projects/:id/release-config: the project's modifiable repositories and their settings. */
-export interface ReleaseSettingsView {
-  items: {
-    repo_id: string;
-    repo_path: string;
-    connector_name: string | null;
-    main_branch: string;
-    test_branch: string | null;
-    /** the repository's build command (a command release builds with it) */
-    build_command: string | null;
-    /** who does each step of a delivery, released or not */
-    policies: Record<ReleasePolicyField, ActorPolicyView>;
-    /** where it is released; null: not released, only merged */
-    config: {
-      id: string;
-      provider_connector_id: string;
-      target_ref: Record<string, unknown>;
-    } | null;
-    /**
-     * no release settings although the workflow releases and no other repository of the project
-     * builds on this one: a ticket changing it cannot be delivered
-     */
-    release_missing: boolean;
-  }[];
+export const ReleaseSettingsView = Type.Object({
+  items: Type.Array(
+    Type.Object({
+      repo_id: Type.String(),
+      repo_path: Type.String(),
+      connector_name: Nullable(Type.String()),
+      main_branch: Type.String(),
+      test_branch: Nullable(Type.String()),
+      /** the repository's build command (a command release builds with it) */
+      build_command: Nullable(Type.String()),
+      /** who does each step of a delivery, released or not */
+      policies: Type.Object({
+        test_reviewers: ActorPolicyView,
+        test_deployers: ActorPolicyView,
+        retest_policy: ActorPolicyView,
+        main_reviewers: ActorPolicyView,
+        prod_deployers: ActorPolicyView,
+      }),
+      /** where it is released; null: not released, only merged */
+      config: Nullable(
+        Type.Object({
+          id: Type.String(),
+          provider_connector_id: Type.String(),
+          target_ref: Type.Record(Type.String(), Type.Unknown()),
+        }),
+      ),
+      /**
+       * no release settings although the workflow releases and no other repository of the project
+       * builds on this one: a ticket changing it cannot be delivered
+       */
+      release_missing: Type.Boolean(),
+    }),
+  ),
   /** what the project's workflow releases to: with neither, only the merge settings matter */
-  stages: DeliveryStages;
+  stages: DeliveryStages,
   /** the caller may change them (core:projects:manage) */
-  can_manage: boolean;
+  can_manage: Type.Boolean(),
   /** set by the workspace for every project: shown, not changed */
-  locked: ReleasePolicyField[];
-}
+  locked: Type.Array(Type.Enum(Object.values(RELEASE_CONFIG_FIELDS))),
+});
+export type ReleaseSettingsView = Static<typeof ReleaseSettingsView>;
 
-export interface PersonalAccountRow {
-  connector_id: string;
-  connector_name: string;
-  plugin_id: string;
-  category: string;
-  personal_auth_schema: unknown;
+export const PersonalAccountRow = Type.Object({
+  connector_id: Type.String(),
+  connector_name: Type.String(),
+  plugin_id: Type.String(),
+  category: Type.String(),
+  /** the plugin's form for one person's account (a JSON schema) */
+  personal_auth_schema: Type.Unknown(),
   /** null: not set up yet */
-  account: { identity: string | null; hint: string; updated_at: string } | null;
-}
+  account: Nullable(
+    Type.Object({
+      identity: Nullable(Type.String()),
+      hint: Type.String(),
+      updated_at: Type.String(),
+    }),
+  ),
+});
+export type PersonalAccountRow = Static<typeof PersonalAccountRow>;
+export const PersonalAccountList = Type.Object({ items: Type.Array(PersonalAccountRow) });
+/** PUT …/me/accounts/:id: who the platform says the account is, after its test login. */
+export const SavedPersonalAccount = Type.Object({
+  connector_id: Type.String(),
+  identity: Nullable(Type.String()),
+});
 
 /**
  * A merge that ran into its target branch (06 §6.5): found by the trial merge before the MR, or the

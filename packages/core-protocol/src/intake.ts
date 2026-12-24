@@ -250,24 +250,30 @@ export const SaveTriggerRequest = Type.Object(
 );
 export type SaveTriggerRequest = Static<typeof SaveTriggerRequest>;
 
-export interface TriggerRow {
-  id: string;
-  project_id: string;
-  connector_id: string;
-  mode: 'poll' | 'webhook';
-  poll_interval_sec: number;
-  retry_count: number;
-  stale_after_sec: number;
-  condition: Record<string, unknown>;
+export const TriggerRow = Type.Object({
+  id: Type.String(),
+  project_id: Type.String(),
+  connector_id: Type.String(),
+  mode: Type.Enum(['poll', 'webhook']),
+  poll_interval_sec: Type.Number(),
+  retry_count: Type.Number(),
+  stale_after_sec: Type.Number(),
+  condition: Type.Record(Type.String(), Type.Unknown()),
   /** the platform's query for this condition (read-only) */
-  query_text: string;
-  priority_mapping: PriorityMapping;
-  env_field_mapping: EnvFieldMapping;
-  field_conditions: FieldCondition[];
+  query_text: Type.String(),
+  priority_mapping: PriorityMapping,
+  env_field_mapping: EnvFieldMapping,
+  field_conditions: Type.Array(FieldCondition),
   /** reports that entered the target state before this are never collected */
-  collect_since: string;
-  rev: number;
-}
+  collect_since: Type.String(),
+  rev: Type.Number(),
+});
+export type TriggerRow = Static<typeof TriggerRow>;
+export const TriggerList = Type.Object({
+  items: Type.Array(TriggerRow),
+  next_cursor: Type.Null(),
+  has_more: Type.Boolean(),
+});
 
 /** 试采预览 (06 §10.3): runs the query, creates nothing. */
 export const PreviewTriggerRequest = Type.Object({

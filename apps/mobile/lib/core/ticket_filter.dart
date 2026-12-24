@@ -9,7 +9,7 @@ import 'session.dart';
 import 'tickets.dart';
 
 /// A field the list can be filtered by, with its options and how many tickets have each.
-typedef FilterField = Items2;
+typedef FilterField = Items3;
 
 /// The values asked for in one field; the names are kept, so the chip reads without the field list.
 @immutable

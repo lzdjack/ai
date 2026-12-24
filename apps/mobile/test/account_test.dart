@@ -5,6 +5,7 @@
 // invitation opens 设密并加入 and signs up into it. 停用并交接: a member's
 // handover, a successor picked, the member deactivated. An owner (core:*) in a workspace with no
 // repository gets the first-run steps; AI 体检 waits for steps 1–2. 忘记密码: a code mailed, a new password, signed in.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloudcraft/app.dart';
@@ -12,6 +13,7 @@ import 'package:cloudcraft/core/invite.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
+import 'package:cloudcraft/pages/auth_extra_pages.dart' show LinkDeadPage;
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
@@ -327,6 +329,10 @@ void main() {
     final c = _container(tester);
     expect(c.read(authProvider).workspaceId, 'ws2');
     expect(find.text(l.invCardTitle('星辰研发中心')), findsNothing);
+    // 「已加入 X」, put away by itself
+    expect(find.text(l.mInvJoined('星辰研发中心')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text(l.mInvJoined('星辰研发中心')), findsNothing);
 
     // coming back to the front with the same link copied: answered, so no card
     await c.read(inviteProvider.notifier).check();
@@ -358,6 +364,32 @@ void main() {
     expect(reg, containsPair('invitation', 'A1b2' * 10));
     expect(reg, containsPair('email', 'new@demo.test'));
     expect(_container(tester).read(authProvider).status, AuthStatus.signedIn);
+    expect(find.text(l.mInvJoined('星辰研发中心')), findsOneWidget);
+    await tester.tap(find.text(l.mInvJoined('星辰研发中心')));
+    await _settle(tester);
+    expect(find.text(l.mInvJoined('星辰研发中心')), findsNothing);
+  });
+
+  testWidgets('a dead link: 联系工作空间管理员 copies what to send', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final l = await _start(tester, AccountServer(), signIn: false);
+    unawaited(
+      Navigator.of(tester.element(find.text(l.authForgot)))
+          .push(CupertinoPageRoute<void>(builder: (_) => const LinkDeadPage())),
+    );
+    await _settle(tester);
+    await tester.tap(find.text(l.mAuthDeadAsk));
+    await _settle(tester);
+    expect(copied, l.mAuthDeadMsg);
+    expect(find.text(l.mAuthDeadCopied), findsOneWidget);
+    // back in the app it is not taken for an invitation
+    expect(findInvitation(copied!), isNull);
   });
 
   testWidgets('an owner (core:*) in a workspace with no repository: the first-run steps open', (tester) async {

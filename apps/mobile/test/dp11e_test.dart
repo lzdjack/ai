@@ -15,6 +15,7 @@ import 'package:cloudcraft/pages/acceptance_card.dart';
 import 'package:cloudcraft/pages/attachment_parts.dart' show AttachedFiles;
 import 'package:cloudcraft/pages/new_ticket_page.dart';
 import 'package:cloudcraft/pages/release_page.dart' show ReleaseDock;
+import 'package:cloudcraft/ui/page_parts.dart' show CcSheet;
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
@@ -927,4 +928,142 @@ void main() {
     await _settle(tester);
     expect(completeCalls, 1);
   });
+
+  // 07 M3g: 先填你的发布账号
+  for (final sealed in [false, true]) {
+    testWidgets(
+      'releasing without an account: ${sealed ? '数据加密 on, nothing is asked for' : 'asked for, saved, released'}',
+      (tester) async {
+        final l = lookupL(const Locale('zh'));
+        const at = '/v1/workspaces/ws1/tickets/t2/delivery';
+        var saved = false;
+        final tries = <bool>[];
+        final sent = <Object?>[];
+        final d = _ticketDetail(id: 't2', no: 'M-2', title: '下单页加优惠券说明', status: 'approved');
+        final delivery = _trunkDelivery(merged: true)
+          ..['stages'] = {'test': false, 'production': true}
+          ..['can'] = {
+            'start_test': false,
+            'review_mr': false,
+            'retest': false,
+            'approve': false,
+            'request_main': false,
+            'release_prod': true,
+            'retry': null,
+          };
+        final server = _FakeServer((req) {
+          final p = req.path;
+          if (p == '$at/production') {
+            tries.add(saved);
+            if (saved) return (200, delivery);
+            return (
+              409,
+              {
+                'code': 'delivery.account_missing',
+                'message': '先填你本人的账号',
+                'data': {
+                  'connector_ids': ['c9'],
+                },
+              },
+            );
+          }
+          if (p == '/v1/workspaces/ws1/me/accounts') {
+            return (
+              200,
+              {
+                'items': [
+                  {
+                    'connector_id': 'c9',
+                    'connector_name': '发布平台',
+                    'plugin_id': 'any-release',
+                    'category': 'release',
+                    'personal_auth_schema': {
+                      'type': 'object',
+                      'properties': {
+                        'username': {'type': 'string'},
+                        'password': {'type': 'string'},
+                      },
+                    },
+                    'account': null,
+                  },
+                ],
+              },
+            );
+          }
+          if (p == '/v1/workspaces/ws1/me/accounts/c9') {
+            final body = jsonDecode(jsonEncode(req.data)) as Map;
+            sent.add(body);
+            if ((body['credential'] as Map)['password'] != 'right') {
+              return (422, {'code': 'account.verify_failed', 'message': '账号或密码不对'});
+            }
+            saved = true;
+            return (200, {'connector_id': 'c9', 'identity': 'lin'});
+          }
+          if (p.endsWith('/encryption/key')) {
+            return (
+              200,
+              {
+                'mode': sealed ? 'e2e' : 'platform',
+                'key': sealed ? {'id': 'k1', 'public_key': 'AAAA'} : null,
+              },
+            );
+          }
+          if (p == at) return (200, delivery);
+          if (p == '/v1/workspaces/ws1/tickets/t2') return (200, d);
+          if (p == '/v1/workspaces/ws1/tickets') {
+            return (
+              200,
+              {
+                'items': [_ticketSummary(d)],
+                'next_cursor': null,
+                'has_more': false,
+              },
+            );
+          }
+          if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
+          return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
+        });
+        await _start(tester, server);
+        await tester.tap(find.text('下单页加优惠券说明'));
+        await _settle(tester);
+        await tester.tap(find.text('发布'));
+        await _settle(tester);
+        await tester.tap(find.widgetWithText(CcPrimaryButton, l.relGateTitle));
+        await _settle(tester);
+
+        expect(find.text(l.mAcctTitle), findsOneWidget);
+        final go = find.widgetWithText(CcPrimaryButton, l.relAcctSaveAnd(l.relGateTitle));
+        if (sealed) {
+          expect(find.text(l.mAcctSealed), findsOneWidget);
+          expect(go, findsNothing);
+          await tester.tap(find.text(l.mkCancel));
+          await _settle(tester);
+          expect(find.text(l.mAcctTitle), findsNothing);
+          expect(sent, isEmpty);
+          expect(tries, [false]);
+          return;
+        }
+        final fields = find.descendant(of: find.byType(CcSheet), matching: find.byType(EditableText));
+        expect(tester.widget<EditableText>(fields.at(1)).obscureText, isTrue);
+        await tester.enterText(fields.at(0), 'lin');
+        await tester.enterText(fields.at(1), 'wrong');
+        await tester.pump();
+        await tester.tap(go);
+        await _settle(tester);
+        // refused by the platform: why, over what was typed
+        expect(find.text('账号或密码不对'), findsOneWidget);
+        expect(tries, [false]);
+
+        await tester.enterText(fields.at(1), 'right');
+        await tester.pump();
+        await tester.tap(go);
+        await _settle(tester);
+        expect(sent.last, {
+          'credential': {'username': 'lin', 'password': 'right'},
+        });
+        expect(tries, [false, true]);
+        expect(find.text(l.mAcctTitle), findsNothing);
+      },
+    );
+  }
 }

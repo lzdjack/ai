@@ -23,6 +23,7 @@ class BotWaiting extends ConsumerWidget {
     final c = context.cc;
     final sources = ref.watch(intakeSourcesProvider).value ?? const [];
     final runners = ref.watch(runnersProvider).value;
+    final rules = ref.watch(intakeRulesProvider).value ?? const {};
     final online = runners?.where((r) => r.online).length;
     final failed = sources.where((s) => sourceState(s) == SourceState.failed).length;
     final last = sources
@@ -117,7 +118,18 @@ class BotWaiting extends ConsumerWidget {
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Text(s.name, style: TextStyle(fontSize: 14, color: c.text)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(s.name, style: TextStyle(fontSize: 14, color: c.text)),
+                            for (final r in {for (final r in rules[s.connectorId] ?? const <IntakeRule>[]) r.text(l)})
+                              if (r.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(r, style: TextStyle(fontSize: 13, height: 1.4, color: c.text2)),
+                                ),
+                          ],
+                        ),
                       ),
                       Text(
                         switch (sourceState(s)) {
@@ -173,7 +185,14 @@ class _Dot extends StatelessWidget {
 
 /// 搜索没有结果: where it looked, and 在全部里找 when other groups have matches.
 class SearchNone extends StatelessWidget {
-  const SearchNone({super.key, required this.query, this.where, required this.inAll, required this.onAll});
+  const SearchNone({
+    super.key,
+    required this.query,
+    this.where,
+    required this.inAll,
+    required this.onAll,
+    required this.onAsk,
+  });
   final String query;
 
   /// the chosen group; null when searching all
@@ -181,10 +200,14 @@ class SearchNone extends StatelessWidget {
   final int inAll;
   final VoidCallback onAll;
 
+  /// 问 AI 同事: the question goes into its input, sent by the person
+  final void Function(String question) onAsk;
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    final question = l.mHomeNoneAskQ(query);
     return Padding(
       padding: const EdgeInsets.only(top: 24),
       child: Column(
@@ -213,6 +236,45 @@ class SearchNone extends StatelessWidget {
               child: CcPrimaryButton(label: l.mHomeNoneAll(inAll), onPressed: onAll),
             ),
           ],
+          const SizedBox(height: 14),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onAsk(question),
+            child: CcGlass(
+              raised: true,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [c.blue, c.purple]),
+                      borderRadius: BorderRadius.circular(CcSize.rSm),
+                    ),
+                    child: const Icon(CupertinoIcons.sparkles, size: 15, color: Color(0xFFFFFFFF)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      l.mHomeNoneAsk(question),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, height: 1.4, color: c.text2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(CupertinoIcons.chevron_right, size: 14, color: c.text3),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            l.mHomeNoneFoot,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: c.text3),
+          ),
         ],
       ),
     );
