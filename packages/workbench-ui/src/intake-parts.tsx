@@ -133,13 +133,19 @@ export function enteredState(fields: TriggerField[], c: Record<string, unknown>)
 /**
  * The top bar's pill per ticket source (01 §10.6): 「Jira · 2 分钟前」 while it collects, orange
  * 「Tita 采集失败 · 重试中」 when the last run failed (自动重试 still scheduled), 「很久没收到」 when stale.
- * A source that never ran yet has no pill.
+ * A source that never ran yet has no pill. A click opens 设置 → 来源采集.
  */
-export function sourcePills(t: Translate, sources: CollectStatus[]): StatusPillProps[] {
+export function sourcePills(
+  t: Translate,
+  sources: CollectStatus[],
+  onOpen: () => void,
+): StatusPillProps[] {
   const out: StatusPillProps[] = [];
   for (const s of sources) {
+    const of = { id: s.connector_id, onOpen };
     if (s.auth_failed || s.last_run?.ok === false)
       out.push({
+        ...of,
         text: t(s.next_run_at ? 'shell.status.source_retrying' : 'shell.status.source_failed', {
           name: s.name,
         }),
@@ -148,12 +154,14 @@ export function sourcePills(t: Translate, sources: CollectStatus[]): StatusPillP
       });
     else if (s.stale)
       out.push({
+        ...of,
         text: t('shell.status.source_stale', { name: s.name }),
         dot: 'var(--orange)',
         warn: true,
       });
     else if (s.last_ok_at)
       out.push({
+        ...of,
         text: t('shell.status.source_ok', { name: s.name, ago: ago(t, s.last_ok_at) }),
         dot: 'var(--green)',
       });

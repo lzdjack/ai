@@ -231,7 +231,7 @@ function DemoApp({ me }: { me: Me }) {
       active={dock}
       onDock={setDock}
       status={[
-        { text: t('shell.status.bots_online', { count: demo.bots_online }), bot: true },
+        { id: 'bots', text: t('shell.status.bots_online', { count: demo.bots_online }), bot: true },
         ...demo.sources,
       ]}
       chatBadge={demo.badges.chat}
@@ -975,6 +975,15 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     undefined,
     (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
   );
+  const openDock = (d: DockKind, section?: SettingsSection) =>
+    layoutHost.leave(() => {
+      layoutHost.open(null);
+      setAiText(undefined);
+      setWorkflowOf(null);
+      slots.closePage();
+      if (section) setSettingsSection(section);
+      setDock(d);
+    });
   const shell = {
     me,
     sealed,
@@ -991,19 +1000,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     pluginPages: slots.dockPages,
     widgets: slots.widgets,
     account,
-    status: sourcePills(t, sources),
+    status: sourcePills(t, sources, () => openDock('settings', 'sources')),
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,
     active: slots.page ? null : dock,
-    onDock: (d: DockKind) => {
-      layoutHost.leave(() => {
-        layoutHost.open(null);
-        setAiText(undefined);
-        setWorkflowOf(null);
-        slots.closePage();
-        setDock(d);
-      });
-    },
+    onDock: (d: DockKind) => openDock(d),
   };
 
   if (slots.page)
