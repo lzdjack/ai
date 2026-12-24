@@ -18,6 +18,7 @@ import {
   ReopenRoundRequest,
   ReviewRequest,
   UploadAttachmentQuery,
+  UploadTicketFileQuery,
   TICKET_FILE_TYPES,
   TicketAttachment,
   ATTACHMENT_TYPES,
@@ -500,10 +501,11 @@ export function sourceRoutes(
     // screenshots and recordings for a ticket about to be made in the project (06 §17.1 第 17 条)
     f.post(
       '/v1/workspaces/:ws/projects/:id/attachments',
-      { schema: schema(TICKET_FILE_TYPES) },
+      { schema: { ...schema(TICKET_FILE_TYPES), querystring: UploadTicketFileQuery } },
       async (req) => {
         const { ws, id } = p<Static<typeof Item>>(req);
-        return uploadTicketFile(db, evidenceDir, user(req), ws, id, upload(req));
+        const { file_id } = req.query as UploadTicketFileQuery;
+        return uploadTicketFile(db, evidenceDir, user(req), ws, id, upload(req), file_id);
       },
     );
   });

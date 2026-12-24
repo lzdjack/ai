@@ -255,10 +255,7 @@ class NewFilesField extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            seen ? l.mNewFilesSeen : l.mNewFilesKept,
-            style: TextStyle(fontSize: 12, color: c.text3, height: 1.5),
-          ),
+          Text(seen ? l.mNewFilesSeen : l.mNewFilesKept, style: TextStyle(fontSize: 12, color: c.text3, height: 1.5)),
           const SizedBox(height: 8),
         ],
         if (!s.full && !busy)
@@ -287,6 +284,9 @@ class NewFilesField extends ConsumerWidget {
             FileRefusal.type => l.errorAttachmentBadFile,
             FileRefusal.pictureSize => l.errorAttachmentTooLarge,
             FileRefusal.recordingSize => l.errorAttachmentRecordingTooLarge,
+            FileRefusal.noCamera => l.mAttNoCamera,
+            FileRefusal.noAlbum => l.mAttNoAlbum,
+            FileRefusal.unreadable => l.mAttUnreadable,
           }),
         if (s.failed > 0) ...[if (why != null) CcErrorText(why), CcErrorText(l.mNewFilesFailed(s.failed))],
       ],

@@ -534,6 +534,10 @@ export function createTicket(
       .from(projects)
       .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
     if (!project) throw new ApiFailure(404, 'project.not_found');
+    if (req.id) {
+      const made = await madeBefore(tx, req.id, projectId, userId);
+      if (made) return made;
+    }
     const repoSpecs = await projectRepoSpecs(tx, projectId);
     if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
     const assigneeId = req.assignee_user_id ?? userId;
@@ -559,6 +563,7 @@ export function createTicket(
     const waitTriage = team.enabled && team.wait_before_fix_min > 0;
     const seq = await nextTicketNo(tx, ws);
     const ticket = await insertRow(tx, ctx, tickets, {
+      ...(req.id ? { id: req.id } : {}),
       projectId,
       seqNo: seq,
       title: req.title,
@@ -622,6 +627,23 @@ export function createTicket(
     });
     return { ...ticketSummary(ticket), flow_id: flowId };
   });
+}
+
+/** The ticket an earlier try of the same request made (its answer never arrived); tries wait for each other. */
+async function madeBefore(tx: Tx, id: string, projectId: string, userId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:new-ticket'), hashtext(${id}))`);
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(
+      and(eq(tickets.id, id), eq(tickets.projectId, projectId), eq(tickets.createdBy, userId)),
+    );
+  if (!t) return null;
+  const [round] = await tx
+    .select({ flowId: rounds.flowInstanceId })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, 1)));
+  return { ...ticketSummary(t), flow_id: round?.flowId ?? null };
 }
 
 /** What the intake decided for a collected report (06 §4.3, §4.4); the ticket is made from it. */

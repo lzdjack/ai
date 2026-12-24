@@ -55,6 +55,9 @@ export const DELIVERY_WAIT_REASONS = [
 export type DeliveryWaitReason = (typeof DELIVERY_WAIT_REASONS)[number];
 
 export const CreateTicketRequest = Type.Object({
+  /** made by the caller, who may send the same request again when no answer came: the ticket is made once and
+   * the second answer is the same ticket */
+  id: Type.Optional(Type.String({ format: 'uuid' })),
   title: Type.String({ minLength: 1, maxLength: 120 }),
   body: Type.String({ maxLength: 20000 }),
   priority: Type.Optional(

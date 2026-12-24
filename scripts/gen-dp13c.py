@@ -2,6 +2,7 @@
 """DP13c 建单选复现环境、带附件（06 §17.1 第 17 条、01 §10.15）：PC 一板四格，移动端一板三屏。
 PC：① 复现环境菜单打开；② 附件上传中和传失败；③ 对话开头的提单内容；④ 证据页的原单材料和右栏的复现环境。
 移动端：① 新建工单带附件；② 复现环境选择面板；③ 工单对话开头的提单内容。
+移动端另一板四屏：没联网时建单、等联网再创建、恢复联网、存不下。
 外壳复用 shell_pc.py 的展示板和 gen-mobile-dp11.py 用的 m.css 零件。
 用法：python3 scripts/gen-dp13c.py
 """
@@ -172,16 +173,82 @@ PHONES = [(m_new, "新建工单 · 带附件", "点创建时上传；没传上�
           (m_ticket, "工单对话开头", "提单人写的内容和附件，点开看大图、放录屏")]
 
 
-def board():
-    cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in PHONES)
+# ---------- 移动端 · 没联网时建单（M3h 补：附件跟着单子排队） ----------
+def ptr(text):
+    return (f'<div class="row" style="justify-content:center;margin-top:10px"><span class="cc-m-ptr">'
+            f'{I("wifioff",14,2.2,"color:var(--ink-orange)")}{text}</span></div>')
+
+
+def m_q_form(full=False):
+    note = (f'<div class="f12" style="margin:10px 4px 0;color:var(--ink-red);line-height:1.55">手机空间不够，没存下。清理一些空间后再试，填的内容还在</div>' if full else "")
+    inner = f'''{nav("取消", "新建工单", '<span class="f15 w7 lnk" style="justify-self:end">存下</span>')}
+<div class="pad" style="position:absolute;left:0;right:0;top:100px;bottom:34px;overflow:hidden">
+  {ptr("没联网 · 先存在手机里，联网后自动创建")}
+  <div class="grp glass" style="margin-top:14px">
+    <div class="ir" style="min-height:var(--m-row-h)"><span class="f14 grow">修复人</span><span class="av2" style="width:24px;height:24px;font-size:10px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span><span class="f14 t2">林某（我）</span>{I("chevr",15,style="color:var(--text-3)")}</div>
+    <div class="ir" style="min-height:var(--m-row-h)"><span class="f14 grow">复现环境</span><span class="f14 t2">测试环境</span>{I("chevr",15,style="color:var(--text-3)")}</div>
+  </div>
+  {lab("问题标题")}<div class="cc-m-input" style="display:flex;align-items:center"><span class="f15">仓库扫码枪扫不出新条码</span></div>
+  {lab("复现步骤与期望结果")}<div class="cc-m-input" style="height:96px;padding:10px 12px;font-size:14px;line-height:1.55;color:var(--text-2)">3 号货架的新标签扫了没反应，旧标签正常；期望都能扫。</div>
+  {lab("截图和录屏", '<span class="f12 t3" style="font-weight:400">可以不加 · 2 / 6</span>')}
+  <div class="row g8" style="flex-wrap:wrap">{thumb()}{thumb()}</div>
+  <div class="f12 t3" style="margin:6px 4px 0">图片 Bot 能看到，录屏在工单里能看到</div>
+  <div class="row g8" style="margin-top:8px">{add("camera","拍照")}{add("image","截图")}{add("video","录屏")}</div>{note}
+</div>'''
+    return phone(inner)
+
+
+def qcard(title, sub, foot, n=0, bad=False):
+    pic = shot("44px", 44) if n else f'<div class="sh" style="width:44px;height:44px">{I("edit",18)}</div>'
+    return (f'<div style="padding:11px 10px"><div class="row g12">{pic}<div class="col grow" style="gap:3px;min-width:0"><span class="ell" style="font-size:16px;font-weight:600">{title}</span>'
+            f'<span class="f12 t3">{sub}</span></div></div><div class="row g12 f12" style="margin-top:7px;align-items:flex-start">{foot}</div></div>')
+
+
+def m_q_list(online):
+    line = '<div style="height:1px;background:var(--hair);margin:0 12px"></div>'
+    link = lambda t: f'<span class="lnk w6" style="flex:none">{t}</span>'
+    wait = f'<span class="row g6 t3 grow">{I("clock",13,2.2)}等联网再创建</span>{link("删除")}'
+    if online:
+        top = f'<div class="cc-m-toast" style="margin-top:12px"><span style="color:var(--ink-orange)">{I("alert",15,2.4)}</span><span class="w6 grow">已联网 · 有 1 条没发出去</span></div>'
+        send = f'<span class="t3 grow">正在传附件 2 / 2…</span>'
+        bad = f'<span class="row g6 grow" style="color:var(--ink-red);line-height:1.5">{I("alert",13,2.2)}没发出去：这个修复人不能修这个项目</span>{link("重发")}{link("删除")}'
+        q = qcard("仓库扫码枪扫不出新条码", "2 个附件 · 14:20 写的", send, 2) + line + qcard("盘点页合计对不上", "1 个附件 · 14:26 写的", bad, 1)
+        n = 2
+    else:
+        top = ptr("没联网 · 显示的是 10:32 同步的工单")
+        q = qcard("仓库扫码枪扫不出新条码", "2 个附件 · 14:20 写的", wait, 2) + line + qcard("盘点页合计对不上", "没有附件 · 14:26 写的", wait)
+        n = 2
+    tile_ = lambda who, t, d: f'<div class="row g12" style="padding:10px"><span class="av2" style="width:40px;height:40px;font-size:15px;flex:none;background:linear-gradient(160deg,#FFB27A,#F0794C);color:#fff">{who}</span><div class="col grow" style="gap:3px;min-width:0"><span class="ell" style="font-size:16px;font-weight:600">{t}</span><span class="f13 t2 ell">{d}</span></div></div>'
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">11月20日 周四</div><div class="lgt">工单</div></div><span class="me">林</span></div>
+  {top}
+  <div class="search glass" style="margin-top:10px">{I("search",17)}<span>{"搜索工单" if online else "搜索已同步的工单"}</span></div>
+  <div class="stats"><div class="stat glass"><b>2</b><span>等你决定</span></div><div class="stat glass"><b>1</b><span>Bot 在问你</span></div><div class="stat glass"><b>3</b><span>修复中</span></div></div>
+  <div class="gh">还没创建<span>{n}</span></div>
+  <div class="grp glass" style="padding:4px">{q}</div>
+  <div class="gh">等你决定<span>2</span></div>
+  <div class="grp glass" style="padding:4px">{tile_("周", "发起审批时点击分组，界面卡住", "TK-20871 · 待我审核 · 第 2 轮")}{line}{tile_("王", "考勤导出部门名乱码", "TK-20840 · 待我审核 · 第 1 轮")}</div>
+</div>'''
+    return phone(inner)
+
+
+OFFLINE = [(m_q_form, "没联网时建单", "项目、修复人、环境用上次存下的；点「存下」"),
+           (lambda: m_q_list(False), "等联网再创建", "单子和附件都在手机里，关掉 App 也在"),
+           (lambda: m_q_list(True), "恢复联网", "先传附件再建单；没发出去的重发或删除"),
+           (lambda: m_q_form(True), "存不下", "空间不够、排队太多时写明原因，填的不丢")]
+
+
+def board(phones, title, width):
+    cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
     css = CSS[CSS.index(".sh{"):]
-    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 建单选环境和带附件</title>
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css"><style>{css}</style>
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:1430px;gap:44px">{cols}</div>
+</head><body><div class="board" style="width:{width}px;gap:44px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
 (OUT / "pc-dp13c.html").write_text(board_page("建单选环境和带附件 · 各种状态", pc(), CSS), encoding="utf-8")
-(OUT / "m-dp13c.html").write_text(board(), encoding="utf-8")
-print("→ pc-dp13c / m-dp13c")
+(OUT / "m-dp13c.html").write_text(board(PHONES, "移动端 · 建单选环境和带附件", 1430), encoding="utf-8")
+(OUT / "m-offline-new.html").write_text(board(OFFLINE, "移动端 · 没联网时建单", 1890), encoding="utf-8")
+print("→ pc-dp13c / m-dp13c / m-offline-new")

@@ -1,11 +1,17 @@
 // Manual ticket creation page (01 §10.18, 06 §17.1 #1 #17, 定稿图 `移动端-工单-确认验收检查与手动建单` screen 3,
 // `移动端-手动建单-环境与附件`).
-// Opened from the top-right 「+」 button on the ticket list. Returns the newly created ticket ID on success.
+// Opened from the top-right 「+」 button on the ticket list. Returns the newly created ticket ID on success. Without
+// network (定稿图 `移动端-离线-新建工单`) the ticket waits on the phone with its files (core/outbox.dart).
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/attachments.dart';
+import '../core/new_ticket.dart';
+import '../core/outbox.dart';
+import '../core/push.dart' show newUuid;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart';
@@ -14,6 +20,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'attachment_parts.dart';
+import 'outbox_parts.dart';
 
 class NewTicketPage extends ConsumerStatefulWidget {
   const NewTicketPage({super.key});
@@ -53,6 +60,12 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
   var _submitting = false;
   String? _error;
 
+  /// without network, and the projects were never read on this phone
+  var _unread = false;
+
+  /// the ticket's id, made here: sent again when no answer came, the ticket is made once
+  final _id = newUuid();
+
   @override
   void initState() {
     super.initState();
@@ -80,33 +93,14 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       _error = null;
     });
     try {
-      final api = ref.read(apiProvider).projects;
-      final res = await api.getWorkspacesProjects(ws: ws);
-      final facts = await Future.wait(
-        res.items.map(
-          (p) => Future.wait<Object>([
-            api.getWorkspacesProjectsByIdReadiness(ws: ws, id: p.id),
-            api.getWorkspacesProjectsByIdEnvironments(ws: ws, id: p.id),
-          ]),
-        ),
-      );
+      final got = await ref.read(newTicketFormProvider).choices();
       if (!mounted) return;
-      final ready = <String>{};
-      final seeing = <String>{};
-      final envs = <String, List<EnvironmentRow>>{};
-      for (final (i, p) in res.items.indexed) {
-        final readiness = facts[i][0] as ProjectReadiness;
-        final env = facts[i][1] as EnvironmentList;
-        if (readiness.items.any((x) => x.key == ProjectReadinessItemKey.code && x.ok)) ready.add(p.id);
-        if (readiness.seesPictures) seeing.add(p.id);
-        envs[p.id] = env.items;
-      }
-      final first = res.items.where((p) => ready.contains(p.id)).firstOrNull;
+      final first = got.projects.where((p) => got.ready.contains(p.id)).firstOrNull;
       setState(() {
-        _projects = res.items;
-        _ready = ready;
-        _envs = envs;
-        _seeing = seeing;
+        _projects = got.projects;
+        _ready = got.ready;
+        _envs = got.envs;
+        _seeing = got.seeing;
         _projectId = first?.id;
         _loadingProjects = false;
       });
@@ -116,7 +110,8 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       final f = ApiFailure.from(e);
       setState(() {
         _loadingProjects = false;
-        _error = f.offline ? L.of(context).mLoginServerDown : f.message;
+        _unread = f.offline;
+        _error = f.offline ? null : f.message;
       });
     }
   }
@@ -131,12 +126,12 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       _assigneeId = null;
     });
     try {
-      final res = await ref.read(apiProvider).projects.getWorkspacesProjectsByIdFixers(ws: ws, id: projectId);
+      final fixers = await ref.read(newTicketFormProvider).fixers(projectId);
       if (!mounted || _projectId != projectId) return;
-      final self = res.items.where((x) => x.userId == meId).firstOrNull;
+      final self = fixers.where((x) => x.userId == meId).firstOrNull;
       setState(() {
-        _fixers = res.items;
-        _assigneeId = (self ?? res.items.firstOrNull)?.userId;
+        _fixers = fixers;
+        _assigneeId = (self ?? fixers.firstOrNull)?.userId;
         _loadingFixers = false;
       });
     } on Object {
@@ -179,36 +174,56 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     });
     final project = _projectId!;
     final env = _env;
+    final request = CreateTicketRequest(
+      id: _id,
+      title: _title.text.trim(),
+      body: _steps.text.trim(),
+      priority: _priority,
+      kind: _kind,
+      assigneeUserId: _assigneeId,
+      reproEnvCode: env?.envCode,
+      reproWithoutEnv: env == null && _projectEnvs.isNotEmpty ? true : null,
+    );
     try {
+      if (!ref.read(onlineProvider)) return await _keep(project, request);
       final files = await ref.read(newFilesProvider.notifier).sendAll(project);
-      if (files == null || !mounted) return;
+      if (!mounted) return;
+      if (files == null) {
+        // the network went as they were sent: the ticket waits with them; one the server turned down is shown
+        final failed = ref.read(newFilesProvider).items.map((x) => x.failed).nonNulls;
+        if (failed.every((x) => x.offline)) await _keep(project, request);
+        return;
+      }
       final res = await ref
           .read(apiProvider)
           .projects
           .postWorkspacesProjectsByIdTickets(
             ws: ws,
             id: project,
-            body: CreateTicketRequest(
-              title: _title.text.trim(),
-              body: _steps.text.trim(),
-              priority: _priority,
-              kind: _kind,
-              assigneeUserId: _assigneeId,
-              reproEnvCode: env?.envCode,
-              reproWithoutEnv: env == null && _projectEnvs.isNotEmpty ? true : null,
-              attachmentIds: files.isEmpty ? null : files,
-            ),
+            body: CreateTicketRequest.fromJson({
+              ...jsonDecode(jsonEncode(request)) as Map<String, Object?>,
+              if (files.isNotEmpty) 'attachment_ids': files,
+            }),
           );
       ref.invalidate(ticketsProvider);
       if (mounted) Navigator.of(context).pop(res.id);
     } on Object catch (e) {
       if (!mounted) return;
       final f = ApiFailure.from(e);
-      final l = L.of(context);
-      setState(() => _error = l.ticketActionFailed(f.offline ? l.mLoginServerDown : f.message));
+      if (f.offline) return await _keep(project, request);
+      setState(() => _error = L.of(context).ticketActionFailed(f.message));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  /// Without network: it waits on the phone, files and all, and the list shows it (core/outbox.dart).
+  Future<void> _keep(String project, CreateTicketRequest request) async {
+    final files = ref.read(newFilesProvider.notifier).toKeep(project);
+    final refused = await ref.read(outboxProvider.notifier).putTicket(project, request, files);
+    if (!mounted) return;
+    if (refused == null) return Navigator.of(context).pop();
+    setState(() => _error = keepRefusal(L.of(context), refused));
   }
 
   Future<void> _pickFixer() async {
@@ -235,6 +250,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     final c = context.cc;
     final files = ref.watch(newFilesProvider);
     final canSubmit = _canSubmit(files);
+    final online = ref.watch(onlineProvider);
     final me = ref.watch(authProvider).me;
     final selectedFixer = _fixers.where((x) => x.userId == _assigneeId).firstOrNull;
     final fixerName = selectedFixer?.name ?? me?.displayName ?? '';
@@ -258,7 +274,7 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
                   child: _submitting
                       ? const CupertinoActivityIndicator()
                       : Text(
-                          l.ticketCreateSubmitShort,
+                          online ? l.ticketCreateSubmitShort : l.mOfflineKeep,
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -273,13 +289,19 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
               children: [
-                Text(l.mNewSub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.45)),
+                if (online)
+                  Text(l.mNewSub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.45))
+                else
+                  CcPill(icon: CupertinoIcons.wifi_slash, iconColor: c.inkOrange, text: l.mOfflineNew),
                 const SizedBox(height: 14),
                 _FieldLabel(l.wbNewProject),
                 if (_loadingProjects)
                   const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: CupertinoActivityIndicator())
                 else if (_projects.isEmpty)
-                  Text(l.ticketCreateNoProjects, style: TextStyle(fontSize: 14, color: c.text3))
+                  Text(
+                    _unread ? l.mOfflineNoChoices : l.ticketCreateNoProjects,
+                    style: TextStyle(fontSize: 14, color: c.text3, height: 1.45),
+                  )
                 else
                   Wrap(
                     spacing: 8,

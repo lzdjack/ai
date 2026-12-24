@@ -12,6 +12,7 @@ import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/outbox.dart';
+import '../core/push.dart' show newUuid;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -20,6 +21,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'attachment_parts.dart';
+import 'outbox_parts.dart';
 
 /// 打回 / 审核通过 for the round in review, and 本单 AI under them.
 class ReviewDock extends ConsumerStatefulWidget {
@@ -473,8 +475,10 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
   }
 
   /// Without network the words wait under the conversation and go out once there is one (core/outbox.dart).
-  Future<void> _queue(String v) async {
-    await ref.read(outboxProvider.notifier).put(widget.id, v);
+  Future<void> _queue(String v, String id) async {
+    final refused = await ref.read(outboxProvider.notifier).put(widget.id, v, id: id);
+    if (!mounted) return;
+    if (refused != null) return showFailure(context, ApiFailure('outbox.refused', keepRefusal(L.of(context), refused)));
     _text.clear();
     _focus.unfocus();
   }
@@ -482,7 +486,8 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
   Future<void> _send() async {
     final v = _text.text.trim();
     if (v.isEmpty || _sending) return;
-    if (!ref.read(onlineProvider)) return _queue(v);
+    final id = newUuid();
+    if (!ref.read(onlineProvider)) return _queue(v, id);
     setState(() => _sending = true);
     try {
       // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
@@ -493,7 +498,7 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     } on ApiFailure catch (f) {
       // the network went as it was sent: it waits like the rest
       if (f.offline) {
-        await _queue(v);
+        await _queue(v, id);
         return;
       }
       if (mounted) await showFailure(context, f);

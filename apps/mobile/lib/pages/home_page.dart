@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../api/export.dart';
 import '../core/notices.dart';
+import '../core/outbox.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket_filter.dart';
@@ -18,6 +19,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 import 'home_empty.dart';
 import 'new_ticket_page.dart';
+import 'outbox_parts.dart';
 import 'ticket_filter_sheet.dart';
 
 class HomePage extends ConsumerStatefulWidget {
@@ -75,6 +77,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
     final online = ref.watch(onlineProvider);
     final readAt = ref.watch(ticketsReadAtProvider);
+    // 还没创建 (定稿图 `移动端-离线-新建工单` screens 2–3): written without network
+    final drafts = [
+      for (final x in ref.watch(outboxProvider))
+        if (x.draft != null) x,
+    ];
+    final unsent = drafts.where((x) => x.state == QueuedState.failed).length;
     final reload = ref.read(ticketsProvider.notifier).reload;
 
     return Builder(
@@ -146,6 +154,14 @@ class _HomePageState extends ConsumerState<HomePage> {
                       text: l.mOfflineList(shortTime(readAt.toUtc().toIso8601String(), l, now)),
                     ),
                     const SizedBox(height: 10),
+                  ] else if (online && unsent > 0) ...[
+                    const SizedBox(height: 12),
+                    CcToast(
+                      icon: CupertinoIcons.exclamationmark_triangle,
+                      iconColor: c.inkOrange,
+                      text: l.mOfflineUnsent(unsent),
+                    ),
+                    const SizedBox(height: 10),
                   ] else
                     const SizedBox(height: 16),
                   Row(
@@ -200,6 +216,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   TeamLayout(row: true, onUnbuilt: widget.onOpen),
+                  if (drafts.isNotEmpty) QueuedTickets(drafts, now: now),
                   if (!tickets.hasValue && !tickets.hasError)
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
                   else if (tickets.hasError && !tickets.hasValue)
@@ -216,9 +233,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                       text: all.isEmpty ? l.mFltNone : l.mFltNoneMine(all.length),
                       onClear: () => ref.read(ticketFilterProvider.notifier).set(const TicketFilter()),
                     )
-                  else if (shown.isEmpty && (tickets.value?.isEmpty ?? false))
+                  else if (shown.isEmpty && drafts.isEmpty && (tickets.value?.isEmpty ?? false))
                     BotWaiting(onSources: widget.onOpen)
-                  else if (shown.isEmpty)
+                  else if (shown.isEmpty && drafts.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 40),
                       child: Text(

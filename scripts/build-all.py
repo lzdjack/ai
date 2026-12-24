@@ -329,6 +329,7 @@ RENDERS = [
     ("v5/m-rules.html", "", "pages/移动端-审核与排队", 1440, 1000),
     ("v5/m-market.html", "", "pages/移动端-插件市场与执行器", 1440, 1000),
     ("v5/m-offline.html", "", "pages/移动端-离线", 1440, 1000),
+    ("v5/m-offline-new.html", "", "pages/移动端-离线-新建工单", 1890, 1000),
     ("v5/m-plugin.html", "", "pages/移动端-插件自带界面", 1440, 1000),
     ("v5/m-plugin-dist.html", "", "pages/移动端-插件市场-按来源", 1440, 1000),
     ("v5/m-market-paging.html", "", "pages/移动端-插件市场-分页加载", 1440, 1000),
