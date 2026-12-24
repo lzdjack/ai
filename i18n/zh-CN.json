@@ -9,7 +9,7 @@
   "shell.status.source_stale": "{name} · 很久没收到",
   "shell.status.more": "还有 {count} 个来源",
   "shell.dock.label": "主菜单",
-  "shell.dock.ai": "全局 AI",
+  "shell.dock.ai": "AI 同事",
   "shell.dock.chat": "对话",
   "shell.dock.release": "发布",
   "shell.dock.skills": "Skills",

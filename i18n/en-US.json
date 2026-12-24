@@ -9,7 +9,7 @@
   "shell.status.source_stale": "{name} · No recent updates",
   "shell.status.more": "{count} more sources",
   "shell.dock.label": "Main menu",
-  "shell.dock.ai": "Global AI",
+  "shell.dock.ai": "AI Colleague",
   "shell.dock.chat": "Chat",
   "shell.dock.release": "Release",
   "shell.dock.skills": "Skills",
