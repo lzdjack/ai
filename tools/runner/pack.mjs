@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
-import { stageExecutor, stageTools } from '@cloudcraft/desktop/pack-local-runner';
+import { packedVersion, stageExecutor, stageTools } from '@cloudcraft/desktop/pack-local-runner';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const dataDir = process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev');
@@ -35,9 +35,7 @@ const targets = positionals.length ? positionals : ['linux-x64', 'linux-arm64', 
 for (const t of targets)
   if (!TARGETS.includes(t)) throw new Error(`not a package: ${t} (one of ${TARGETS.join(', ')})`);
 
-const version = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: root })
-  .toString()
-  .trim();
+const version = packedVersion(root);
 const ENTRY = {
   bot: 'apps/bot-executor/src/main.ts',
   release: 'apps/bot-executor/src/release/main.ts',

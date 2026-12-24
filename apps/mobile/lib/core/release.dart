@@ -85,7 +85,9 @@ class SideTester extends SideVM {
   final String name;
   final String sub;
   final String? hint;
-  final ({String label, String who, bool enabled})? start;
+
+  /// [missing]: what the project still has to set up before it can start
+  final ({String label, String who, bool enabled, String? missing})? start;
   final String? entry;
   final String? note;
 }
@@ -345,6 +347,20 @@ String hm(String? iso) {
   return '${_two(d.hour)}:${_two(d.minute)}';
 }
 
+String _gapName(DeliveryViewSetupGaps x, L l) => switch (x) {
+  DeliveryViewSetupGaps.noTestBranch => l.relSetupNoTestBranch,
+  DeliveryViewSetupGaps.noTestEnvironment => l.relSetupNoTestEnvironment,
+  DeliveryViewSetupGaps.noProductionEnvironment => l.relSetupNoProductionEnvironment,
+  _ => l.relSetupNoReleaseConfig,
+};
+
+/// 21:04 today, 昨天 21:04, or 12-20 21:04
+String when(String? iso, L l, [DateTime? now]) {
+  if (iso == null) return '';
+  final short = shortTime(iso, l, now ?? DateTime.now());
+  return short.contains(hm(iso)) ? short : '$short ${hm(iso)}';
+}
+
 String sha7(String? s) => s == null ? '' : (s.length > 7 ? s.substring(0, 7) : s);
 
 /// 「tita release --app x --env TEST」 → 「tita release」; 「test · pnpm build」 → 「pnpm build」
@@ -573,7 +589,7 @@ ReleaseVM releaseVM(
       };
     } else {
       sub = tone == StepTone.ok
-          ? (test ? l.relSubNotified(hm(ns.firstOrNull?.finishedAt), plain(d.testerId)) : l.relSubNotifiedAll)
+          ? (test ? l.relSubNotified(when(ns.firstOrNull?.finishedAt, l, at), plain(d.testerId)) : l.relSubNotifiedAll)
           : failed != null
           ? l.relSubNotSent
           : l.relSubNotify;
@@ -624,14 +640,11 @@ ReleaseVM releaseVM(
   final approved = rd?.review;
   final title = l.relTitle(envName, round);
   final meta = awaitingMain
-      ? l.relMetaMainRequest(
-          passedRec == null ? '' : hm(passedRec.at),
-          plain(passedRec?.testerId).ifEmpty(l.relSomeone),
-        )
+      ? l.relMetaMainRequest(when(passedRec?.at, l, at), plain(passedRec?.testerId).ifEmpty(l.relSomeone))
       : task != null
-      ? l.relMetaTask(hm(task.createdAt), task.no, name(task.triggeredBy))
+      ? l.relMetaTask(when(task.createdAt, l, at), task.no, name(task.triggeredBy))
       : approved?.result == Result.approved
-      ? l.relMetaBefore(hm(approved!.at), sha7(fix?.headSha), name(approved.reviewerId))
+      ? l.relMetaBefore(when(approved!.at, l, at), sha7(fix?.headSha), name(approved.reviewerId))
       : l.relMetaNotApproved;
 
   // —— environment cards ——
@@ -806,7 +819,7 @@ ReleaseVM releaseVM(
             title: l.relGateRetest,
             sub: [
               plain(passedRec.testerId),
-              hm(passedRec.at),
+              when(passedRec.at, l, at),
               if ((passedRec.comment ?? '').isNotEmpty) l.relPkgQuote(passedRec.comment!),
             ].where((x) => x.isNotEmpty).join(' · '),
             change: false,
@@ -901,8 +914,8 @@ ReleaseVM releaseVM(
           ? l.relTesterDefault
           : notified
           ? (retest?.status == DeliveryNodeViewStatus.done
-                ? l.relTesterPassed(passedRec == null ? '' : hm(passedRec.at))
-                : l.relTesterNotified(hm(node('test_notify')?.finishedAt)))
+                ? l.relTesterPassed(when(passedRec?.at, l, at))
+                : l.relTesterNotified(when(node('test_notify')?.finishedAt, l, at)))
           : cancelled
           ? l.relTesterNotNotified
           : l.relTesterKeep,
@@ -912,6 +925,9 @@ ReleaseVM releaseVM(
               label: l.relStart(testEnv?.name ?? l.relEnvTest),
               who: l.relStartWho(policyText(cfg?.testDeployers, people, l).ifEmpty(l.relEnvTagNotSet)),
               enabled: d.can.startTest,
+              missing: d.setupGaps.isEmpty
+                  ? null
+                  : l.relSetupMissing(d.setupGaps.map((x) => _gapName(x, l)).join(l.relSetupSep)),
             )
           : null,
       entry: !before && notified ? testEnv?.entryUrl : null,
@@ -1130,7 +1146,7 @@ ReleaseVM releaseVM(
       final rSub = rTone == StepTone.ok
           ? [
               l.relTrunkStepReviewOk(plain(mainMr?.reviewerId).ifEmpty(l.relSomeone)),
-              hm(rev?.finishedAt),
+              when(rev?.finishedAt, l, now),
             ].where((x) => x.isNotEmpty).join(' · ')
           : rTone == StepTone.you
           ? l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(reviewers, people, l))
@@ -1146,7 +1162,7 @@ ReleaseVM releaseVM(
       final mSub = mTone == StepTone.ok
           ? [
               l.relTrunkStepMergeOk(sha7(mainMr?.mergeSha ?? fix?.headSha)),
-              hm(merge?.finishedAt),
+              when(merge?.finishedAt, l, now),
             ].where((x) => x.isNotEmpty).join(' · ')
           : mTone == StepTone.err
           ? _errLine(merge?.error)
@@ -1252,7 +1268,9 @@ ReleaseVM releaseVM(
     retest: pending == null
         ? null
         : (taskId: pending.releaseTaskId, version: pending.version ?? '', sha: sha7(pendingTask?.buildCommit)),
-    passed: passedRec == null ? null : (who: plain(passedRec.testerId).ifEmpty(l.relSomeone), at: hm(passedRec.at)),
+    passed: passedRec == null
+        ? null
+        : (who: plain(passedRec.testerId).ifEmpty(l.relSomeone), at: when(passedRec.at, l, at)),
     gates: gates,
     mainRequest: d.can.requestMain
         ? (
@@ -1471,7 +1489,7 @@ BundleVM? _bundleVM(
   final first = tasks.where((x) => b.units.any((u) => u.releaseTaskId == x.id)).firstOrNull;
   return BundleVM(
     no: b.no,
-    meta: [envName, if (first != null) hm(first.createdAt)].join(' · '),
+    meta: [envName, if (first != null) when(first.createdAt, l)].join(' · '),
     pill: pill,
     units: units,
     failed: bad == null
@@ -1486,7 +1504,9 @@ BundleVM? _bundleVM(
     notify: b.notifySentAt != null
         ? (
             sent: true,
-            text: test ? l.bundleNotifySentTester(hm(b.notifySentAt), tester) : l.bundleNotifySent(hm(b.notifySentAt)),
+            text: test
+                ? l.bundleNotifySentTester(when(b.notifySentAt, l), tester)
+                : l.bundleNotifySent(when(b.notifySentAt, l)),
             versions: l.bundleNotifyVersionsSent(versions),
           )
         : (sent: false, text: l.bundleNotifyWait, versions: l.bundleNotifyVersions(versions)),

@@ -310,6 +310,7 @@ Map<String, Object?> _trunkDelivery({required bool merged, String? waitReason}) 
     'retry': null,
   },
   'restart': null,
+  'setup_gaps': <Object>[],
   'missing_accounts': <Object>[],
   'environments': <Object>[],
   'config': {
@@ -808,7 +809,7 @@ void main() {
       me: 'u1',
       l: lookupL(const Locale('zh')),
     );
-    expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [('lib', '林某通过', '已合入'), ('app', '审核人：赵某', '等审核')]);
+    expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [('lib', '林某 通过', '已合入'), ('app', '审核人：赵某', '等审核')]);
     expect(vm.trunk!.merged, isFalse);
     expect(vm.trunk!.steps.map((s) => s.tone), [StepTone.ok, StepTone.ok, StepTone.you, StepTone.wait]);
   });

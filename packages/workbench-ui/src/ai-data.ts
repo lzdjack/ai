@@ -2,6 +2,8 @@
 // 待确认卡由会话事件补上，正在生成的那段由逐字增量拼出来。命令都带客户端编号，回执说没收下时告诉用户为什么。
 import type {
   AiTaskDetail,
+  AiTaskResult,
+  AiTaskSummary,
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
@@ -596,4 +598,34 @@ export function useAboutTopic(calls: AiCalls, live: AiLive, about: AiAbout | nul
     [calls, id, model, key],
   );
   return { id, model, ask };
+}
+
+/**
+ * When the task's work was over, for how long it ran: stopped, ended or waiting for review; null while the AI still
+ * has it. What is not stopped by hand keeps its last activity.
+ */
+export function taskOverAt(x: AiTaskSummary): string | null {
+  const over = ['stopped', 'failed', 'cancelled', 'done', 'review'].includes(x.state);
+  return over ? (x.stopped_at ?? x.last_activity_at) : null;
+}
+
+export type ChangeFate = 'open' | 'submitted' | 'rejected' | 'approved';
+
+/**
+ * What became of the lines a task changed up to `at`: the last checked round carries what was changed before its
+ * check, what came after it is not submitted yet. null: ended without a round to tell by.
+ */
+export function changeFate(
+  x: AiTaskSummary,
+  result: AiTaskResult | null,
+  at: string | null,
+): ChangeFate | null {
+  if (result && (!at || new Date(at) <= new Date(result.checked_at)))
+    return result.stage === 'review'
+      ? 'submitted'
+      : result.stage === 'rejected'
+        ? 'rejected'
+        : 'approved';
+  if (x.state === 'review' || x.step === 'check' || x.step === 'review') return 'submitted';
+  return x.state === 'done' ? null : 'open';
 }

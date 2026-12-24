@@ -87,6 +87,33 @@
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
+/* 中间的搜索框和右边的胶囊：放不下时先收来源胶囊，全收了还不够再缩短插件胶囊（shell.tsx usePillsOutside） */
+.cc-topbar-mid {
+  justify-content: center;
+  min-width: 0;
+}
+.cc-topbar-end {
+  min-width: 330px;
+  flex: none;
+  justify-content: flex-end;
+}
+.cc-topbar-widgets {
+  flex: none;
+}
+.cc-topbar-widgets:empty {
+  display: none;
+}
+.cc-topbar.is-tight .cc-topbar-mid {
+  min-width: 260px;
+}
+.cc-topbar.is-tight :is(.cc-topbar-end, .cc-topbar-widgets) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.cc-topbar.is-tight .cc-topbar-widgets > .pill {
+  flex: 0 1 auto;
+  min-width: 48px;
+}
 .cc-topsearch {
   width: 440px;
   max-width: 100%;
@@ -102,16 +129,47 @@
   border-color: var(--hair);
 }
 .cc-status-pill {
+  flex: none;
+  max-width: 220px;
   box-shadow: none;
   color: var(--text-2);
   gap: 6px;
 }
-.cc-status-pill.is-warn {
+.cc-status-pill.is-link,
+.cc-status-more {
+  cursor: pointer;
+}
+.cc-status-pill.is-warn,
+.cc-status-row.is-warn {
   color: var(--ink-orange);
 }
-.cc-status-pill .dot {
+.cc-status-pill .dot,
+.cc-status-row .dot {
   width: 7px;
   height: 7px;
+  flex: none;
+}
+/* 收起来的：「+N」和点开的菜单，来源和插件的胶囊共用 */
+.cc-status-more-box {
+  position: relative;
+  flex: none;
+}
+.cc-status-more {
+  height: 28px;
+  font-size: 11.5px;
+  padding: 0 8px;
+  gap: 5px;
+  border: 1px solid var(--stroke);
+  background: var(--glass-2);
+}
+.cc-status-more:not(.is-warn) {
+  color: var(--text-3);
+}
+.cc-status-row {
+  max-width: 320px;
+}
+span.cc-status-row {
+  cursor: default;
 }
 
 /* 顶栏铃铛（34px，头像左边）：有未读时右上角 7px 红点；抽屉打开时蓝色描边 */

@@ -103,7 +103,8 @@ interface RunSummary {
 export function printBrowserVerdict(out: Out, evidenceDir: string): string | null {
   const v = (out.verdict ?? {}) as Record<string, boolean>;
   const b = out.browser as
-    { repo: string; env_url: string; base: RunSummary; head: RunSummary } | undefined;
+    | { repo: string; env_url: string; unproven?: string; base?: RunSummary; head?: RunSummary }
+    | undefined;
   console.log('\n宿主机回放判定');
   const mark = (x: boolean | undefined) => (x ? '✓' : '✗');
   if ('repro_fails_before' in v)
@@ -122,6 +123,8 @@ export function printBrowserVerdict(out: Out, evidenceDir: string): string | nul
     if (out.logs) console.log(JSON.stringify(out.logs, null, 2));
     return null;
   }
+  if (b.unproven) console.log(`  页面复现没跑成：${b.unproven}`);
+  if (!b.base || !b.head) return null;
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (const [label, r] of [
     ['修前', b.base],

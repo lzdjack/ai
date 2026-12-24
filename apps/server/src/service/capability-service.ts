@@ -13,7 +13,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { environments, projects, releaseConfigs, repos, repoTargets } from '../db/schema/index.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
-import { personalAccountOf } from './personal-accounts.ts';
+import { accountsMissing } from './personal-accounts.ts';
 
 /** With several repositories the project shows its most limited one. */
 const RANK: CapabilityState[] = ['no', 'no_account', 'reported', 'own', 'yes', 'none'];
@@ -58,7 +58,7 @@ export function myCapabilities(db: Db, userId: string, ws: string): Promise<MyCa
     const hasAccount = async (connectorId: string | null) => {
       if (!connectorId) return true;
       if (!accounts.has(connectorId))
-        accounts.set(connectorId, !!(await personalAccountOf(tx, connectorId, userId)));
+        accounts.set(connectorId, !(await accountsMissing(tx, userId, [connectorId])).length);
       return accounts.get(connectorId)!;
     };
 

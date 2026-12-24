@@ -302,6 +302,10 @@ export async function stageTools(dataDir, platform = process.platform, arch = pr
   return out;
 }
 
+/** What a package's VERSION says: the commit it is packed from (read by the executor, runner/host.ts). */
+export const packedVersion = (root) =>
+  execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: root }).toString().trim();
+
 /**
  * The executors as they run from the repository, with production dependencies only: the workspace
  * projects they use (sources, no tests) and what they read beside them, in `dest`. Installed from the

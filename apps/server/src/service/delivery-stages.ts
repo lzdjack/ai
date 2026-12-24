@@ -25,18 +25,17 @@ type RoundOf = Pick<typeof rounds.$inferSelect, 'workflowTemplateVersionId' | 'c
 type TicketOf = Pick<typeof tickets.$inferSelect, 'projectId' | 'sourceType' | 'priority'>;
 
 /**
- * The stages one round of the ticket delivers through, before anything started (06 §17.1 item 5: no
- * stage is assumed when there is no flow): the release steps of its workflow version whose condition
- * holds for this round, as compiling it will decide. `seen`: versions read already.
+ * The release steps of the round's workflow version whose condition holds for this round, as
+ * compiling it will decide. `seen`: versions read already.
  */
-export async function stagesOf(
+async function releasesOf(
   tx: Tx | Orm,
   t: TicketOf,
   round: RoundOf,
   seen = new Map<string, WorkflowNode[]>(),
-): Promise<DeliveryStages> {
+): Promise<WorkflowNode[]> {
   const version = round.workflowTemplateVersionId;
-  if (!version) return { test: false, production: false };
+  if (!version) return [];
   let releases = seen.get(version);
   if (!releases) {
     releases = (workflowChain(await graphOfVersion(tx, version)) ?? []).filter(
@@ -54,8 +53,26 @@ export async function stagesOf(
     const facts = roundConditions(repos as Plan['repos'], t, round.cause);
     releases = releases.filter((n) => runWhenMatches(n.run_when, facts));
   }
+  return releases;
+}
+
+/**
+ * The stages one round of the ticket delivers through, before anything started (06 §17.1 item 5: no
+ * stage is assumed when there is no flow). `seen`: versions read already.
+ */
+export async function stagesOf(
+  tx: Tx | Orm,
+  t: TicketOf,
+  round: RoundOf,
+  seen?: Map<string, WorkflowNode[]>,
+): Promise<DeliveryStages> {
+  const releases = await releasesOf(tx, t, round, seen);
   return { test: releases.some(isTestRelease), production: releases.some(isProdRelease) };
 }
+
+/** The round goes to a test environment and someone retests it there. */
+export const retestPlanned = async (tx: Tx | Orm, t: TicketOf, round: RoundOf) =>
+  (await releasesOf(tx, t, round)).some((n) => isTestRelease(n) && !!n.config.retest);
 
 /** The same by the round's number. */
 export async function roundStages(

@@ -1558,7 +1558,7 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           onPressed: s.enabled ? () => _run(s.label, () => _n.startTest(vm.round)) : null,
         ),
       );
-      under = s.who;
+      under = s.missing ?? s.who;
     } else if (vm.trunk?.start case final s?) {
       body = _beside(
         l,
