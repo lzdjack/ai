@@ -13,22 +13,21 @@ import {
   KERNEL_LOCAL,
   MergeRefused,
   RUNNER_PATHS,
-  pluginParts,
   type HeartbeatResponse,
   type RemoteRepo,
   type StepAssignment,
-  type TunnelPluginCall,
 } from '@cloudcraft/core-protocol';
 import { mrIid } from '@cloudcraft/kernel-git';
 import { answerLocalCall, localFolders } from '@cloudcraft/kernel-git/local';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { connectors, projects, repos, users } from '../src/db/schema/index.ts';
+import { connectors, projects, repos, runners, users } from '../src/db/schema/index.ts';
 import { createWorkspace, insertRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
+import { readCode, searchCode } from '../src/service/code-search-service.ts';
 import { kernelLocal } from '../src/service/local-folders.ts';
 import { kernelConnectors } from '../src/service/plugins.ts';
 import { createThisComputer } from '../src/service/runner-admin-service.ts';
@@ -40,11 +39,14 @@ import {
 } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
-import { openTunnel, rpc, runnerKeys } from './runner-rpc.ts';
+import { answeringTunnel, rpc, runnerKeys } from './runner-rpc.ts';
 
 let t: TestDb;
 let db: Db;
-const sources = testSources(kernelConnectors());
+const sources = {
+  ...testSources(kernelConnectors()),
+  codeSearch: { dir: '/nonexistent/no-copy-of-a-folder', waitMs: 10_000, refreshMs: 600_000 },
+};
 const app = () =>
   buildApp({
     db,
@@ -137,50 +139,11 @@ const heartbeat = async (r: Runner) => {
  * heartbeats go over it too, as the executor's do (another tunnel would take its place).
  */
 async function answering(r: Runner, allowed: string[]) {
-  const tunnel = await openTunnel(server, r);
-  if ('refused' in tunnel) throw new Error(`refused ${tunnel.refused}`);
   const c = localFolders({ allowed: () => allowed });
-  const incoming = new Map<string, { got: string[]; head?: TunnelPluginCall['head'] }>();
-  const waiting = new Map<number, (r: { result?: HeartbeatResponse }) => void>();
-  let seq = 0;
-  tunnel.ws.on('message', (d: Buffer) => {
-    const f = JSON.parse(d.toString()) as TunnelPluginCall;
-    if (f.op !== 'plugin_call')
-      return waiting.get((f as unknown as { id: number }).id)?.(f as never);
-    const got = incoming.get(f.id) ?? { got: [] };
-    incoming.set(f.id, got);
-    got.got[f.part] = f.data;
-    got.head ??= f.head;
-    if (got.got.filter((x) => x !== undefined).length < f.parts || !got.head) return;
-    incoming.delete(f.id);
-    expect(got.head.module_id).toBe(KERNEL_LOCAL);
-    void answerLocalCall(c, got.head.path, Buffer.from(got.got.join(''), 'base64')).then((a) => {
-      const parts = pluginParts(Buffer.from(JSON.stringify(a.body)));
-      parts.forEach((data, part) =>
-        tunnel.ws.send(
-          JSON.stringify({
-            op: 'plugin_reply',
-            id: f.id,
-            part,
-            parts: parts.length,
-            ...(part === 0
-              ? { head: { status: a.status, headers: { 'content-type': 'application/json' } } }
-              : {}),
-            data,
-          }),
-        ),
-      );
-    });
+  return answeringTunnel(server, r, (head, body) => {
+    expect(head.module_id).toBe(KERNEL_LOCAL);
+    return answerLocalCall(c, head.path, body);
   });
-  const beat = () =>
-    new Promise<StepAssignment[]>((resolve) => {
-      const id = ++seq;
-      waiting.set(id, (reply) => resolve((reply.result?.assigned ?? []) as StepAssignment[]));
-      tunnel.ws.send(
-        JSON.stringify({ id, method: 'heartbeatAndPoll', body: { free_slots: 1, leases: [] } }),
-      );
-    });
-  return { heartbeat: beat };
 }
 
 describe('本机代码目录（M3k）', () => {
@@ -344,6 +307,29 @@ describe('本机代码目录（M3k）', () => {
       expect(g(app1, 'status', '--porcelain')).toBe('?? notes.txt');
       expect(fs.existsSync(path.join(app1, 'HOOK_RAN'))).toBe(false);
       expect(await lc.getMergeRequest(config, {}, app1, iid)).toMatchObject({ state: 'merged' });
+
+      // searched on this computer (SE3a), on the branch as committed; no copy on the server
+      const as = { workspaceId: me.workspaceId, userId: me.userId };
+      const search = (q: string) => searchCode({ db, sources }, as, row!.id, q, 5);
+      expect(await search('fix')).toEqual({
+        looked: true,
+        items: [{ path: 'b.txt', line: 1, text: 'fix' }],
+      });
+      expect(await search('not tracked')).toEqual({ looked: true, items: [] });
+      expect(await readCode({ db, sources }, as, row!.id, 'b.txt', 1, 9)).toMatchObject({
+        found: true,
+        lines: ['fix'],
+      });
+      const seenAt = (at: string) =>
+        asUser(me, (tx) =>
+          tx
+            .update(runners)
+            .set({ lastHeartbeatAt: sql.raw(at) as never })
+            .where(eq(runners.id, mac.id)),
+        );
+      await seenAt(`now() - interval '5 minutes'`);
+      expect(await search('fix')).toEqual({ looked: false, reason: 'offline' });
+      await seenAt('now()');
 
       // folders taken off the computer are refused there, even with the connector unchanged
       allowed.length = 0;

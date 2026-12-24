@@ -2,6 +2,7 @@
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
+  maskSecrets,
   SEND_TO_PC,
   type AiAboutKind,
   type AiApprovalDecision,
@@ -843,6 +844,8 @@ export async function createAiConstraint(
   if (!said) throw new ApiFailure(422, 'ai.not_your_words');
   const text = (body.text ?? said).trim();
   if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
+  if (maskSecrets(text).lines.length)
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'secret' });
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [c] = await tx
       .insert(constraints)

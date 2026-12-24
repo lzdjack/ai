@@ -50,10 +50,12 @@ import {
 } from '../db/schema/index.ts';
 import { SOFT_DELETABLE_TABLES } from '../db/soft-deletable.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
+import type { Lesson } from '../repo/lessons-repo.ts';
 import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { canDecide, restoredLesson } from './lesson-service.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertLockedKept, lockedPolicies } from './scoped-config-service.ts';
 import { assertNotInUse, lockConnector } from './source-field-service.ts';
@@ -108,6 +110,7 @@ const PARENTS: Record<string, (r: Row) => Array<[string, unknown]>> = {
   ticket_requests: (r) => [['connectors', r.connectorId]],
   workflow_templates: (r) => [['projects', r.projectId]],
   skills: (r) => [['projects', r.projectId]],
+  shared_lessons: (r) => [['projects', r.projectId]],
   project_skills: (r) => [
     ['skills', r.skillId],
     ['projects', r.projectId],
@@ -488,14 +491,14 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
   const table = TABLES[ev.entityType]!;
   const current = p.a.current!;
   if (ev.revertMode === 'soft_undelete') {
-    const patch = await undeletePatch(tx, ev.entityType, p.secret);
+    const patch = await undeletePatch(tx, ev.entityType, p.secret, current);
     const batch = (current.deleteBatchId as string | null) ?? null;
     await restore(tx, ctx, table, ev.entityId, { revertOf: ev.id, batchId: batch, patch });
     for (const c of p.children)
       await restore(tx, ctx, TABLES[c.type]!, c.row.id as string, {
         batchId: batch,
         revertOf: ev.id,
-        patch: await undeletePatch(tx, c.type, await secretState(tx, c.row)),
+        patch: await undeletePatch(tx, c.type, await secretState(tx, c.row), c.row),
       });
     return p.children.length;
   }
@@ -523,9 +526,11 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
 /**
  * What else changes when a deleted row comes back: a connector whose secret is not clean stays
  * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed; a
- * repository takes what the workspace locked meanwhile; a request waits again.
+ * repository takes what the workspace locked meanwhile; a request waits again; a lesson waits for
+ * approval again when its place filled up meanwhile.
  */
-async function undeletePatch(tx: Tx, type: string, secret: string | null): Promise<Row> {
+async function undeletePatch(tx: Tx, type: string, secret: string | null, row: Row): Promise<Row> {
+  if (type === 'shared_lessons') return restoredLesson(tx, row as Lesson);
   if (type === 'connectors' && secret && secret !== 'clean') return { status: 'disabled' };
   if (type === 'triggers') return { collectSince: sql`now()` };
   if (type === 'repo_targets') return await lockedPolicies(tx);
@@ -706,7 +711,11 @@ export function restoreOperation(
     }
     const p = await planOf(tx, s, eventId);
     const { ev, a } = p;
-    if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
+    if (ev.entityType === 'shared_lessons') {
+      // whoever may approve it: its project's managers, or the workspace's for one the whole team uses
+      if (!a.current || !(await canDecide(tx, userId, (a.current as Lesson).projectId)))
+        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
+    } else if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
     if (ev.entityType === 'connectors' && a.current)
       await assertConnectable(tx, a.current.pluginId as string, ctx);
     // a person's own connection is theirs alone

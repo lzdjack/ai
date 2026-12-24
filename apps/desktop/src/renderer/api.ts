@@ -57,8 +57,6 @@ import type {
   TeamAgentView,
   TicketListQuery,
   TicketTriageView,
-  TriageRuleList,
-  TriageRuleRow,
   OtpRequest,
   ReleaseConfigRequest,
   ReleaseSettingsView,
@@ -148,7 +146,9 @@ import type {
   AiRoutineDetail,
   AiRoutineResultList,
   AiMemory,
-  AiMemoryList,
+  CreatedLesson,
+  LessonRow,
+  RememberedList,
   AiRoutineList,
   AiSessionDetail,
   AiSessionGuard,
@@ -773,12 +773,6 @@ export function platformCalls(ws: string): PlatformCalls {
     skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
     teamAgentStats: (days = 7) => call<TeamAgentStats>('GET', `${w}/team-agent/stats?days=${days}`),
-    triageRules: () => call<TriageRuleList>('GET', `${w}/team-agent/rules`),
-    createTriageRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
-    approveTriageRule: (id) => call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/approve`),
-    rejectTriageRule: (id, body) =>
-      call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/reject`, body),
-    disableTriageRule: (id) => call<TriageRuleRow>('POST', `${w}/team-agent/rules/${id}/disable`),
   };
 }
 
@@ -1076,8 +1070,22 @@ export function aiCalls(ws: string): AiCalls {
     deleteRoutine: (id) => call<unknown>('DELETE', `${a}/routines/${id}`),
     routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
     routineResults: () => call<AiRoutineResultList>('GET', `${a}/routine-results`),
-    memories: () => call<AiMemoryList>('GET', `${a}/memories`),
-    addMemory: (body) => call<AiMemory>('POST', `${a}/memories`, body),
+    remembered: (q) => {
+      const s = new URLSearchParams();
+      if (q?.filter) s.set('filter', q.filter);
+      if (q?.q) s.set('q', q.q);
+      if (q?.cursor) s.set('cursor', q.cursor);
+      const qs = s.toString();
+      return call<RememberedList>('GET', `/v1/workspaces/${ws}/remembered${qs ? `?${qs}` : ''}`);
+    },
+    teach: (body) => call<CreatedLesson>('POST', `/v1/workspaces/${ws}/lessons`, body),
+    editLesson: (id, body) => call<LessonRow>('PATCH', `/v1/workspaces/${ws}/lessons/${id}`, body),
+    approveLesson: (id, body) =>
+      call<LessonRow>('POST', `/v1/workspaces/${ws}/lessons/${id}/approve`, body),
+    rejectLesson: (id, body) =>
+      call<LessonRow>('POST', `/v1/workspaces/${ws}/lessons/${id}/reject`, body),
+    deleteLesson: (id, rev) =>
+      call<unknown>('DELETE', `/v1/workspaces/${ws}/lessons/${id}?rev=${rev}`),
     editMemory: (id, body) => call<AiMemory>('PATCH', `${a}/memories/${id}`, body),
     confirmMemory: (id) => call<AiMemory>('POST', `${a}/memories/${id}/confirm`),
     deleteMemory: (id) => call<unknown>('DELETE', `${a}/memories/${id}`),
@@ -1178,7 +1186,7 @@ export function settingsCalls(ws: string): SettingsCalls {
   };
 }
 
-/** 工单分诊、采纳 / 改 / 撤销、补充信息请求与提分诊规则（AC9d） */
+/** 工单分诊、采纳 / 改 / 撤销、补充信息请求、以后都这样（AC9d、SE5a） */
 export function triageCalls(ws: string): TriageCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
@@ -1213,7 +1221,7 @@ export function triageCalls(ws: string): TriageCalls {
       ),
     skipInfoRequest: (ticketId, reqId) =>
       call<TicketTriageView>('POST', `${w}/tickets/${ticketId}/info-requests/${reqId}/skip`),
-    proposeRule: (body) => call<TriageRuleRow>('POST', `${w}/team-agent/rules`, body),
+    teach: (body) => call<CreatedLesson>('POST', `${w}/lessons`, body),
   };
 }
 

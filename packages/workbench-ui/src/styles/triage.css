@@ -137,6 +137,34 @@
   line-height: 1.65;
   white-space: pre-wrap;
 }
+/* 以后都这样（PC-工单-分诊卡-各种状态 第 8 格） */
+.tr-always {
+  padding: 14px 16px;
+  border-color: color-mix(in srgb, var(--purple) 38%, var(--stroke));
+}
+.tr-always-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex: none;
+  color: #fff;
+  background: linear-gradient(160deg, #c58bff, #6a3df0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tr-always .cc-textarea {
+  font-family: inherit;
+  resize: none;
+  min-height: 44px;
+  margin-top: 10px;
+  field-sizing: content;
+}
+.tr-always-foot {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--hair);
+}
 .tr-reply-bar {
   display: flex;
   align-items: center;
@@ -209,25 +237,6 @@
   border-top: 1px solid var(--hair);
 }
 .ta-row:first-of-type {
-  border-top: 0;
-}
-.ta-pending-card {
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--orange) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ta-rule-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 0;
-  border-top: 1px solid var(--hair);
-}
-.ta-rule-row:first-of-type {
   border-top: 0;
 }
 .ta-recent {

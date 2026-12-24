@@ -19,6 +19,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 import { isAncestorIn, mergeBranches, mrIid, pairOf, revOf, runGit } from './index.ts';
+import { readCommit, searchCommit, type CodeReads } from './search.ts';
 
 /** the folders the executor may work in, next to its identity */
 export const LOCAL_FOLDERS_FILE = 'local-folders.json';
@@ -137,7 +138,9 @@ class NotAllowed extends Error {}
 export const isNotAllowed = (e: unknown) => e instanceof NotAllowed;
 
 /** The connector the Bot executor answers kernel.local calls with; `allowed` is read at each call. */
-export function localFolders(o: { allowed: () => string[] }): CodeSourceConnector {
+export function localFolders(o: {
+  allowed: () => string[];
+}): CodeSourceConnector & Pick<CodeReads, 'search' | 'readLines'> {
   const repo = (p: string) => {
     const r = insideAllowed(p, o.allowed());
     if (!r || !isRepo(r)) throw new NotAllowed('this folder was not picked on this computer');
@@ -205,6 +208,25 @@ export function localFolders(o: { allowed: () => string[] }): CodeSourceConnecto
         return null;
       }
     },
+    // the repository itself is here: no copy is kept of it, its branch is searched as it is now
+    async search(_config, _credential, remoteId, q) {
+      const dir = repo(remoteId);
+      const at = await revOf(dir, `refs/heads/${q.ref}`);
+      if (!at) return { looked: false, reason: 'failed' };
+      const signal = AbortSignal.timeout(q.within_ms);
+      try {
+        return { looked: true, items: await searchCommit(dir, at, q.query, q.limit, signal) };
+      } catch (e) {
+        if (signal.aborted) return { looked: false, reason: 'timeout' };
+        throw e;
+      }
+    },
+    async readLines(_config, _credential, remoteId, q) {
+      const dir = repo(remoteId);
+      const at = await revOf(dir, `refs/heads/${q.ref}`);
+      if (!at) return { looked: false, reason: 'failed' };
+      return readCommit(dir, at, q.path, q.from, q.to);
+    },
     async listBranches(_config, _credential, remoteId, q) {
       const dir = repo(remoteId);
       const out = await runGit(dir, [
@@ -260,7 +282,10 @@ export function localFolders(o: { allowed: () => string[] }): CodeSourceConnecto
   };
 }
 
-/** What the server may call on the executor for kernel.local: the connector's methods by name. */
+/**
+ * What the server may call on the executor for kernel.local: the connector's methods by name, and the
+ * reads of its code (search.ts), which an executor that does not do them answers with 404.
+ */
 export const LOCAL_CALLS = [
   'verify',
   'listRepos',
@@ -274,6 +299,9 @@ export const LOCAL_CALLS = [
   'closeMergeRequest',
   'deleteBranch',
   'isAncestor',
+  'search',
+  'readLines',
+  'refreshCode',
 ] as const;
 export type LocalCall = (typeof LOCAL_CALLS)[number];
 /**
@@ -291,14 +319,14 @@ export interface LocalCallBody {
  * `{result}`, 409 `{refusal, message}` for a refused merge, 403 for a folder not picked here.
  */
 export async function answerLocalCall(
-  c: CodeSourceConnector,
+  c: CodeSourceConnector & Partial<CodeReads>,
   callPath: string,
   body: Buffer,
   /** what the call's credential is here (kernel Git: the sealed token opened); none for local folders */
   credentialOf: (b: LocalCallBody) => Promise<Record<string, unknown>> = async () => ({}),
 ): Promise<{ status: number; body: unknown }> {
   const method = callPath.replace(/^\/+/, '') as LocalCall;
-  if (!(LOCAL_CALLS as readonly string[]).includes(method))
+  if (!(LOCAL_CALLS as readonly string[]).includes(method) || !c[method])
     return { status: 404, body: { error: 'no such call' } };
   let b: LocalCallBody;
   try {

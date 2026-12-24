@@ -1,5 +1,5 @@
 // 团队同事与收单分诊契约（docs/06 §16.18.2～.4、§16.18.9、§16.18.11）：
-// 团队同事设置（缺字段补默认值、越界值拒收、问法清理禁链接）、统计、分诊规则、项目「没负责人的单」策略。
+// 团队同事设置（缺字段补默认值、越界值拒收、问法清理禁链接）、统计、项目「没负责人的单」策略。
 import { plain, UiSpec } from '@cloudcraft/ui-spec';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
@@ -65,16 +65,10 @@ export const INFO_REQUEST_STATUSES = [
 ] as const;
 export type InfoRequestStatus = (typeof INFO_REQUEST_STATUSES)[number];
 
-export const TRIAGE_RULE_STATUSES = ['pending', 'active', 'rejected', 'disabled'] as const;
-export type TriageRuleStatus = (typeof TRIAGE_RULE_STATUSES)[number];
-
 /** 没负责人时：自动算给最像的人（默认）、等人认领、交给兜底的人（§16.20.1 U5） */
 export const PROJECT_NO_OWNER_POLICIES = ['auto', 'wait', 'fallback'] as const;
 export type ProjectNoOwnerPolicy = (typeof PROJECT_NO_OWNER_POLICIES)[number];
 
-export const TRIAGE_RULE_ACTIVE_MAX = 30;
-export const TRIAGE_RULE_PENDING_PER_USER_MAX = 5;
-export const TRIAGE_RULE_TEXT_MAX = 200;
 export const TRIAGE_LABELS_MAX = 20;
 export const TRIAGE_LABEL_LEN_MAX = 12;
 export const TRIAGE_ASK_WORDING_MAX = 60;
@@ -569,73 +563,9 @@ export const TeamAgentStats = Type.Object({
   asked: Type.Integer({ minimum: 0 }),
   answered: Type.Integer({ minimum: 0 }),
   failed: Type.Integer({ minimum: 0 }),
-  rules_pending: Type.Integer({ minimum: 0 }),
-  rules_active: Type.Integer({ minimum: 0 }),
   recent: Type.Array(TeamAgentRecentItem),
 });
 export type TeamAgentStats = Static<typeof TeamAgentStats>;
-
-// ---------- API 契约：分诊规则（06 §16.18.11） ----------
-
-export const TriageRuleQuery = Type.Object(
-  { status: Type.Optional(Type.Enum(TRIAGE_RULE_STATUSES)) },
-  closed,
-);
-export type TriageRuleQuery = Static<typeof TriageRuleQuery>;
-
-export const TriageRuleRow = Type.Object({
-  id: Uuid,
-  text: Type.String(),
-  status: Type.Enum(TRIAGE_RULE_STATUSES),
-  proposed_by: Uuid,
-  proposed_by_name: Nullable(Type.String()),
-  from_ticket_id: Nullable(Uuid),
-  from_ticket_no: Nullable(Type.String()),
-  decided_by: Nullable(Uuid),
-  decided_by_name: Nullable(Type.String()),
-  decided_at: Nullable(Type.String()),
-  reject_reason: Nullable(Type.String()),
-  used_count: Type.Integer({ minimum: 0 }),
-  created_at: Type.String(),
-  updated_at: Type.String(),
-  rev: Type.Integer({ minimum: 0 }),
-});
-export type TriageRuleRow = Static<typeof TriageRuleRow>;
-
-export const TriageRuleList = Type.Object({
-  items: Type.Array(TriageRuleRow),
-  active_count: Type.Integer({ minimum: 0 }),
-  active_limit: Type.Integer({ minimum: 1 }),
-  my_pending_count: Type.Integer({ minimum: 0 }),
-  pending_limit: Type.Integer({ minimum: 1 }),
-  next_cursor: Nullable(Type.String()),
-  has_more: Type.Boolean(),
-});
-export type TriageRuleList = Static<typeof TriageRuleList>;
-
-export const CreateTriageRuleRequest = Type.Object(
-  {
-    text: Type.String({ minLength: 1, maxLength: TRIAGE_RULE_TEXT_MAX }),
-    from_ticket_id: Type.Optional(Nullable(Uuid)),
-  },
-  closed,
-);
-export type CreateTriageRuleRequest = Static<typeof CreateTriageRuleRequest>;
-
-export const UpdateTriageRuleRequest = Type.Object(
-  {
-    text: Type.String({ minLength: 1, maxLength: TRIAGE_RULE_TEXT_MAX }),
-    rev: Type.Optional(Type.Integer({ minimum: 0 })),
-  },
-  closed,
-);
-export type UpdateTriageRuleRequest = Static<typeof UpdateTriageRuleRequest>;
-
-export const RejectTriageRuleRequest = Type.Object(
-  { reason: Type.Optional(Nullable(Type.String({ maxLength: 200 }))) },
-  closed,
-);
-export type RejectTriageRuleRequest = Static<typeof RejectTriageRuleRequest>;
 
 // ---------- API 契约：项目「没负责人的单」（06 §16.18.3、§16.18.9） ----------
 

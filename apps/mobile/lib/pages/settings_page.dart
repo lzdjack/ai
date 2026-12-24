@@ -11,7 +11,6 @@ import '../core/push.dart';
 import '../core/session.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
-import '../core/triage.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
@@ -43,7 +42,6 @@ class SettingsPage extends ConsumerWidget {
     final notify = ref.watch(notifySettingsProvider).value;
     final runners = ref.watch(runnersProvider).value;
     final online = runners?.where((r) => r.online).length;
-    final pendingRules = ref.watch(teamAgentStatsProvider).value?.rulesPending ?? 0;
     void go(Widget page) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
     return CcPushedPage(
       child: Column(
@@ -98,7 +96,6 @@ class SettingsPage extends ConsumerWidget {
                       icon: CupertinoIcons.person_2_fill,
                       color: c.teal,
                       label: l.teamAgentDefaultName,
-                      badge: pendingRules > 0 ? pendingRules : null,
                       onTap: () => go(const TeamAgentPage()),
                     ),
                     CcIconRow(

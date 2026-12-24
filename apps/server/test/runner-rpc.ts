@@ -5,9 +5,12 @@ import crypto from 'node:crypto';
 import {
   RUNNER_TUNNEL_PATH,
   attestedBytes,
+  pluginParts,
   type CompleteStepRequest,
+  type HeartbeatResponse,
   type RunnerRpc,
   type StepAssignment,
+  type TunnelPluginCall,
   type TunnelReply,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance } from 'fastify';
@@ -74,6 +77,64 @@ export async function openTunnel(
   });
   ws.send(JSON.stringify({ op: 'hello', runner_id: a.runnerId, secret: a.secret }));
   return (await welcomed) ? { ws, closed } : { refused: await closed };
+}
+
+/**
+ * The executor's tunnel answering the calls relayed to it (kernel.local, the core's Git, a plugin's
+ * service) with `answer`; its heartbeats go over it too, as the executor's do (another tunnel would take
+ * its place).
+ */
+export async function answeringTunnel(
+  app: FastifyInstance,
+  auth: Auth,
+  answer: (
+    head: NonNullable<TunnelPluginCall['head']>,
+    body: Buffer,
+  ) => Promise<{ status: number; body: unknown }>,
+) {
+  const tunnel = await openTunnel(app, auth);
+  if ('refused' in tunnel) throw new Error(`refused ${tunnel.refused}`);
+  const incoming = new Map<string, { got: string[]; head?: TunnelPluginCall['head'] }>();
+  const waiting = new Map<number, (r: { result?: HeartbeatResponse }) => void>();
+  let seq = 0;
+  tunnel.ws.on('message', (d: Buffer) => {
+    const f = JSON.parse(d.toString()) as TunnelPluginCall;
+    if (f.op !== 'plugin_call')
+      return waiting.get((f as unknown as { id: number }).id)?.(f as never);
+    const got = incoming.get(f.id) ?? { got: [] };
+    incoming.set(f.id, got);
+    got.got[f.part] = f.data;
+    got.head ??= f.head;
+    if (got.got.filter((x) => x !== undefined).length < f.parts || !got.head) return;
+    incoming.delete(f.id);
+    void answer(got.head, Buffer.from(got.got.join(''), 'base64')).then((a) => {
+      const parts = pluginParts(Buffer.from(JSON.stringify(a.body)));
+      parts.forEach((data, part) =>
+        tunnel.ws.send(
+          JSON.stringify({
+            op: 'plugin_reply',
+            id: f.id,
+            part,
+            parts: parts.length,
+            ...(part === 0
+              ? { head: { status: a.status, headers: { 'content-type': 'application/json' } } }
+              : {}),
+            data,
+          }),
+        ),
+      );
+    });
+  });
+  return {
+    heartbeat: () =>
+      new Promise<StepAssignment[]>((resolve) => {
+        const id = ++seq;
+        waiting.set(id, (reply) => resolve((reply.result?.assigned ?? []) as StepAssignment[]));
+        tunnel.ws.send(
+          JSON.stringify({ id, method: 'heartbeatAndPoll', body: { free_slots: 1, leases: [] } }),
+        );
+      }),
+  };
 }
 
 /**

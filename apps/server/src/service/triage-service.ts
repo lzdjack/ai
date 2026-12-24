@@ -51,7 +51,6 @@ import {
   tickets,
   triageDecisions,
   triageResults,
-  triageRules,
   users,
   workspaceMembers,
   type StoredTriageSuggestion,
@@ -61,6 +60,7 @@ import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { aiSessionUsage } from '../repo/ai-repo.ts';
+import { lessonTexts, selectTriageLessons } from '../repo/lessons-repo.ts';
 import {
   AI_TRIAGE_TOPIC,
   AI_TRIAGE_WORK,
@@ -73,7 +73,6 @@ import {
   queueTriageWaitTimeoutTx,
   queuedTriagePosition,
   recentFinishedTriages,
-  selectActiveTriageRules,
   selectLockedFieldKeys,
   suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
@@ -204,6 +203,22 @@ async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSelect) {
   };
 }
 
+/**
+ * 全队教过分单用的（06 §16.20 第 9 条）：说代码在哪的由系统拿那段原话去这张单里逐字找，找不到的不给；
+ * 别的都给，由团队同事判断用不用得上。
+ */
+async function triageLessonsOf(
+  tx: AnyTx,
+  ticket: Pick<typeof tickets.$inferSelect, 'title' | 'body'>,
+) {
+  const text = `${ticket.title}\n${ticket.body}`;
+  return (await selectTriageLessons(tx)).filter((l) => !l.match || text.includes(l.match));
+}
+
+/** 对上了的只说结论：那段原话是外部内容，不拼进说明 */
+const triageLessonLine = (l: { text: string; match: string | null; projectId: string | null }) =>
+  l.match ? `The system matched this ticket to where its code is: project ${l.projectId}.` : l.text;
+
 /** 为 submit_triage 构造本回合校验上下文（在团队同事事务里调用） */
 export async function buildTriageCheckContextTx(
   tx: AnyTx,
@@ -216,7 +231,7 @@ export async function buildTriageCheckContextTx(
     .select({ id: projects.id, name: projects.name })
     .from(projects)
     .where(and(eq(projects.status, 'active'), isNull(projects.deletedAt)));
-  const activeRules = await selectActiveTriageRules(tx);
+  const activeRules = await triageLessonsOf(tx, ticket);
   const lockedKeys = await selectLockedFieldKeys(tx, ticket.id);
   const snap = await ticketFieldSnapshot(tx, ticket);
   const enabledAskKeys = new Set<InfoRequestKey>(
@@ -653,15 +668,6 @@ export async function completeTriageSubmissionTx(
     finishedAt: new Date(),
   });
 
-  // 规则引用计数 +1（06 §16.18.2）
-  const ruleIds = [...new Set(stored.flatMap((s) => (s.rule_id ? [s.rule_id] : [])))];
-  if (ruleIds.length) {
-    await tx
-      .update(triageRules)
-      .set({ usedCount: sql`${triageRules.usedCount} + 1`, updatedAt: sql`now()` })
-      .where(and(inArray(triageRules.id, ruleIds), isNull(triageRules.deletedAt)));
-  }
-
   // 直接生效：先 project 后其他，保证 assignee 现查项目可见性时看到的是最新项目
   const order: Record<TriageFieldKey, number> = {
     project: 0,
@@ -794,7 +800,7 @@ function buildTriageTurnPrompt(o: {
   projectName: string;
   currentAssignee: string | null;
   lockedKeys: ReadonlySet<TriageFieldKey>;
-  rules: { id: string; text: string }[];
+  rules: { id: string; text: string; match: string | null; projectId: string | null }[];
   settings: TeamAgentSettings;
   skill: { name: string; version: number; body: string };
   trigger: TriageTrigger;
@@ -849,8 +855,8 @@ function buildTriageTurnPrompt(o: {
       : []),
     ...(o.rules.length
       ? [
-          'Active workspace triage rules (cite rule_id when a rule applies):',
-          ...o.rules.map((r) => `- [${r.id}] ${r.text}`),
+          'What the team taught you about sorting tickets (cite its id as rule_id when one applies):',
+          ...o.rules.map((r) => `- [${r.id}] ${triageLessonLine(r)}`),
         ]
       : []),
     ...(o.note ? [`Member note: ${plain(o.note)}`] : []),
@@ -926,7 +932,7 @@ async function startTriageRun(
   const skill = await resolveTriageSkill(tx, ctx, settings.skill);
   const snap = await ticketFieldSnapshot(tx, ticket);
   const lockedKeys = await selectLockedFieldKeys(tx, ticket.id);
-  const rules = await selectActiveTriageRules(tx);
+  const rules = await triageLessonsOf(tx, ticket);
 
   // 上次分诊结论摘要（压缩历史，06 §16.18.5）
   const [prev] = await tx
@@ -1366,13 +1372,7 @@ async function buildTicketTriageViewTx(
     const userMap = new Map(userRows.map((u) => [u.id, u.name]));
 
     const ruleIds = storedList.flatMap((s) => (s.rule_id ? [s.rule_id] : []));
-    const ruleRows = ruleIds.length
-      ? await tx
-          .select({ id: triageRules.id, text: triageRules.text })
-          .from(triageRules)
-          .where(and(inArray(triageRules.id, ruleIds), isNull(triageRules.deletedAt)))
-      : [];
-    const ruleMap = new Map(ruleRows.map((x) => [x.id, x.text]));
+    const ruleMap = await lessonTexts(tx, ruleIds);
 
     const kLabels = kindLabels();
     const hiddenFieldKeys = new Set<TriageFieldKey>();

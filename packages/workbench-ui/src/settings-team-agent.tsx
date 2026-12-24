@@ -1,11 +1,10 @@
 // 设置 → 全局 AI → 团队同事（AC9d，01 §10.17、06 §16.18.3、§16.18.11）：
-// 留在全局 AI 页往下翻（设置左栏固定 8 项不增删）：两块主卡（基础与权限/生效方式/额度 + 缺信息与分诊规则）+ 右栏统计与最近分诊。
+// 留在全局 AI 页往下翻（设置左栏固定 8 项不增删）：两块主卡（基础与权限/生效方式/额度 + 缺信息）+ 右栏统计与最近分诊。
 import {
   INFO_REQUEST_KEYS,
   TRIAGE_ASK_WORDING_MAX,
   TRIAGE_LABEL_LEN_MAX,
   TRIAGE_LABELS_MAX,
-  TRIAGE_RULE_TEXT_MAX,
   containsLink,
   type InfoRequestKey,
   type SkillListItem,
@@ -15,8 +14,6 @@ import {
   type TriageApplyMode,
   type TriageAskMode,
   type TriageFieldKey,
-  type TriageRuleList,
-  type TriageRuleRow,
   type UpdateTeamAgentRequest,
 } from '@cloudcraft/core-protocol';
 import {
@@ -24,7 +21,6 @@ import {
   CheckBoldIcon,
   ChevronRightIcon,
   PencilIcon,
-  PlusIcon,
   ScrollArea,
   Seg,
   UsersIcon,
@@ -47,20 +43,17 @@ const WAIT_OPTIONS = [0, 1, 2, 3, 5, 10] as const;
 export function useTeamAgent(platform: PlatformCalls) {
   const [view, setView] = useState<TeamAgentView | null>(null);
   const [stats, setStats] = useState<TeamAgentStats | null>(null);
-  const [rules, setRules] = useState<TriageRuleList | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [v, s, r] = await Promise.all([
+      const [v, s] = await Promise.all([
         platform.teamAgent(),
         platform.teamAgentStats(7).catch(() => null),
-        platform.triageRules().catch(() => null),
       ]);
       setView(v);
       setStats(s);
-      setRules(r);
       setError(null);
     } catch (e) {
       setError(errText(e));
@@ -88,63 +81,13 @@ export function useTeamAgent(platform: PlatformCalls) {
     }
   };
 
-  const reloadRulesAndStats = async () => {
-    const [s, r] = await Promise.all([
-      platform.teamAgentStats(7).catch(() => null),
-      platform.triageRules().catch(() => null),
-    ]);
-    if (s) setStats(s);
-    if (r) setRules(r);
-  };
-
   return {
     view,
     stats,
-    rules,
     busy,
     error,
     reload: load,
     save,
-    proposeRule: async (text: string) => {
-      await platform.createTriageRule({ text });
-      await reloadRulesAndStats();
-    },
-    approveRule: async (id: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await platform.approveTriageRule(id);
-        await reloadRulesAndStats();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    rejectRule: async (id: string, reason?: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await platform.rejectTriageRule(id, reason ? { reason } : {});
-        await reloadRulesAndStats();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    disableRule: async (id: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await platform.disableTriageRule(id);
-        await reloadRulesAndStats();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
   };
 }
 
@@ -164,8 +107,6 @@ export function TeamAgentCards(p: {
   const [editModel, setEditModel] = useState(false);
   const [editSkill, setEditSkill] = useState(false);
   const [editWording, setEditWording] = useState<InfoRequestKey | null>(null);
-  const [addingRule, setAddingRule] = useState(false);
-  const [rejectingRule, setRejectingRule] = useState<TriageRuleRow | null>(null);
 
   if (!v) return null;
   const s = v.settings;
@@ -175,8 +116,6 @@ export function TeamAgentCards(p: {
     !!s.skill &&
     (v.resolved_skill?.id !== s.skill.id || v.resolved_skill.version !== s.skill.version);
   const displayName = s.name || t('team_agent.default_name');
-  const pendingRules = (ta.rules?.items ?? []).filter((r) => r.status === 'pending');
-  const activeRules = (ta.rules?.items ?? []).filter((r) => r.status === 'active');
 
   return (
     <>
@@ -370,7 +309,7 @@ export function TeamAgentCards(p: {
         ) : null}
       </Card>
 
-      {/* 第二块：缺信息时 + 分诊规则 */}
+      {/* 第二块：缺信息时 */}
       <Card style={{ padding: '14px 16px' }}>
         <div className="row g8" style={{ marginBottom: 4 }}>
           <span className="wb-sec grow">{t('ta.ask.title')}</span>
@@ -435,103 +374,6 @@ export function TeamAgentCards(p: {
             </div>
           );
         })}
-
-        {/* 分诊规则 */}
-        <div className="row g8" style={{ marginTop: 16, marginBottom: 8 }}>
-          <span className="wb-sec grow">{t('ta.rules.title')}</span>
-          {ta.rules ? (
-            <span className="f12 t3">
-              {t('ta.rules.count', {
-                active: ta.rules.active_count,
-                limit: ta.rules.active_limit,
-              })}
-            </span>
-          ) : null}
-          {v.can_triage || v.can_manage ? (
-            <button
-              type="button"
-              className="cc-btn cc-btn-xs cc-btn-sec"
-              onClick={() => setAddingRule(true)}
-            >
-              <PlusIcon width={11} height={11} />
-              {t('ta.rules.add')}
-            </button>
-          ) : null}
-        </div>
-
-        {pendingRules.length ? (
-          <div className="col g8" style={{ marginBottom: 10 }}>
-            {pendingRules.map((r) => (
-              <div key={r.id} className="ta-pending-card">
-                <div className="row g8">
-                  <span className="cc-tag cc-tag-o">{t('ta.rules.pending_tag')}</span>
-                  <span className="f12 t2 grow">
-                    {t('ta.rules.proposed_by', {
-                      who: r.proposed_by_name || t('ta.rules.member'),
-                      ticket: r.from_ticket_no ? ` · ${r.from_ticket_no}` : '',
-                    })}
-                  </span>
-                </div>
-                <div className="f13 w6" style={{ lineHeight: 1.55 }}>
-                  {r.text}
-                </div>
-                {v.can_manage ? (
-                  <div className="row g8">
-                    <span className="grow" />
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-xs cc-btn-sec"
-                      disabled={ta.busy}
-                      onClick={() => setRejectingRule(r)}
-                    >
-                      {t('ta.rules.reject')}
-                    </button>
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-xs cc-btn-pri"
-                      disabled={ta.busy}
-                      onClick={() => void ta.approveRule(r.id)}
-                    >
-                      {t('ta.rules.approve')}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        {activeRules.length ? (
-          activeRules.map((r) => (
-            <div key={r.id} className="ta-rule-row">
-              <div className="col g4 grow" style={{ minWidth: 0 }}>
-                <span className="f13" style={{ lineHeight: 1.55 }}>
-                  {r.text}
-                </span>
-                <span className="f12 t3">
-                  {t('ta.rules.active_meta', {
-                    who: r.decided_by_name || t('ta.rules.admin'),
-                    count: r.used_count,
-                  })}
-                </span>
-              </div>
-              {v.can_manage ? (
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-xs cc-btn-ghost"
-                  disabled={ta.busy}
-                  onClick={() => void ta.disableRule(r.id)}
-                >
-                  {t('ta.rules.disable')}
-                </button>
-              ) : null}
-            </div>
-          ))
-        ) : !pendingRules.length ? (
-          <div className="f12 t3" style={{ padding: '6px 0' }}>
-            {t('ta.rules.empty')}
-          </div>
-        ) : null}
       </Card>
 
       {editProfile ? (
@@ -610,33 +452,11 @@ export function TeamAgentCards(p: {
           }}
         />
       ) : null}
-
-      {addingRule ? (
-        <AddRuleDialog
-          onClose={() => setAddingRule(false)}
-          onSave={async (text) => {
-            await ta.proposeRule(text);
-            setAddingRule(false);
-          }}
-        />
-      ) : null}
-
-      {rejectingRule ? (
-        <RejectRuleDialog
-          rule={rejectingRule}
-          busy={ta.busy}
-          onClose={() => setRejectingRule(null)}
-          onSave={async (reason) => {
-            await ta.rejectRule(rejectingRule.id, reason);
-            setRejectingRule(null);
-          }}
-        />
-      ) : null}
     </>
   );
 }
 
-/** 全局 AI 页右栏：团队同事本周统计、分诊规则待批与最近分诊 */
+/** 全局 AI 页右栏：团队同事本周统计与最近分诊 */
 export function TeamAgentRail(p: {
   ta: TeamAgentState;
   onOpenTicket?: (ticketId: string) => void;
@@ -680,26 +500,6 @@ export function TeamAgentRail(p: {
         <div className="wb-kv">
           <span className="t2">{t('ta.rail.failed')}</span>
           <span className={`f13 ${s.failed ? 'cn-bad' : 'st-yes'}`}>{s.failed}</span>
-        </div>
-      </Card>
-
-      <Card style={{ padding: '12px 14px' }}>
-        <div className="wb-mini">{t('ta.rail.rules_title')}</div>
-        <div className="wb-kv">
-          <span className="t2">{t('ta.rail.rules_pending')}</span>
-          <span
-            className={`f13 ${s.rules_pending ? 'w6' : 't3'}`}
-            style={s.rules_pending ? { color: 'var(--ink-orange)' } : undefined}
-          >
-            {s.rules_pending}
-          </span>
-        </div>
-        <div className="wb-kv">
-          <span className="t2">{t('ta.rail.rules_active')}</span>
-          <span className="f13">{s.rules_active}</span>
-        </div>
-        <div className="f12 t3" style={{ marginTop: 6, lineHeight: 1.6 }}>
-          {t('ta.rail.rules_how')}
         </div>
       </Card>
 
@@ -1116,86 +916,6 @@ function WordingDialog(p: {
               {trimmed.length}/{TRIAGE_ASK_WORDING_MAX}
             </span>
           </div>
-        </div>
-      }
-    />
-  );
-}
-
-function AddRuleDialog(p: { onClose: () => void; onSave: (text: string) => Promise<void> }) {
-  const t = useT();
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const trimmed = text.trim();
-  return (
-    <SmallDialog
-      title={t('triage.rule.propose_title')}
-      action={t('triage.rule.submit_to_admin')}
-      cancel={t('ob.cancel')}
-      busy={busy}
-      disabled={!trimmed || trimmed.length > TRIAGE_RULE_TEXT_MAX}
-      error={error}
-      onClose={p.onClose}
-      onSubmit={() => {
-        setBusy(true);
-        setError(null);
-        void p
-          .onSave(trimmed)
-          .catch((e) => setError(errText(e)))
-          .finally(() => setBusy(false));
-      }}
-      body={
-        <div className="col g8" style={{ marginTop: 10 }}>
-          <textarea
-            className="wb-input st-area"
-            rows={3}
-            maxLength={TRIAGE_RULE_TEXT_MAX}
-            placeholder={t('triage.rule.text_ph')}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <div className="row g8 f12 t3">
-            <span className="grow">{t('triage.rule.scope_hint')}</span>
-            <span>
-              {trimmed.length}/{TRIAGE_RULE_TEXT_MAX}
-            </span>
-          </div>
-        </div>
-      }
-    />
-  );
-}
-
-function RejectRuleDialog(p: {
-  rule: TriageRuleRow;
-  busy: boolean;
-  onClose: () => void;
-  onSave: (reason: string) => Promise<void>;
-}) {
-  const t = useT();
-  const [reason, setReason] = useState('');
-  return (
-    <SmallDialog
-      title={t('ta.rules.reject_title')}
-      action={t('ta.rules.reject')}
-      cancel={t('ob.cancel')}
-      danger
-      busy={p.busy}
-      onClose={p.onClose}
-      onSubmit={() => void p.onSave(reason.trim())}
-      body={
-        <div className="col g8" style={{ marginTop: 10 }}>
-          <div className="f13 t2" style={{ lineHeight: 1.55 }}>
-            {p.rule.text}
-          </div>
-          <input
-            className="cc-input"
-            maxLength={200}
-            placeholder={t('ta.rules.reject_reason_ph')}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
         </div>
       }
     />

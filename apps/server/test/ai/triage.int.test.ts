@@ -38,14 +38,15 @@ import {
   identityIssues,
   nodeRuns,
   projects,
+  sharedLessons,
   ticketAssignees,
   tickets,
-  triageRules,
   users,
 } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
 import { pgOrchestrator } from '../../src/orchestrator/flow.ts';
 import { startAiNodes } from '../../src/service/ai-node-service.ts';
+import { listRemembered } from '../../src/service/remembered-service.ts';
 import {
   notifications as pgNotifications,
   type Notifications,
@@ -501,8 +502,11 @@ beforeAll(async () => {
     });
     simHiddenId = s2.id;
 
-    // 一条生效中的分诊规则
-    const rule = await insertRow(tx, ctx, triageRules, {
+    // 一条教过的、分单用的
+    const rule = await insertRow(tx, ctx, sharedLessons, {
+      usedFor: 'triage',
+      source: 'manual',
+      sourceTrust: 'trusted',
       text: '凡是涉及账单导出重复数据的单子，优先归入账单结算项目并标后端标签',
       status: 'active',
       proposedBy: A.userId,
@@ -745,13 +749,9 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     expect(recordedPrompts[0]!.messages.join('\n')).toContain('<material>');
     expect(recordedPrompts[0]!.messages.join('\n')).toContain(activeRuleId);
 
-    // 5. 校验规则 used_count + 1
-    const ruleRow = (
-      await su.query<{ used_count: number }>(`select used_count from triage_rules where id = $1`, [
-        activeRuleId,
-      ])
-    ).rows[0]!;
-    expect(ruleRow.used_count).toBe(1);
+    // 5. 「AI 记住的」里那条算用在 1 张单上
+    const book = await listRemembered(db, A.userId, A.workspaceId, {}, 'zh-CN');
+    expect(book.items.find((x) => x.ref.id === activeRuleId)).toMatchObject({ used_60d: 1 });
 
     // 6. 校验 labels 自动生效写进工单且记了 applied_auto（by_user = null），其余字段保持待处理
     const tkAfter = (

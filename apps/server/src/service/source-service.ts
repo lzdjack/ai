@@ -40,6 +40,7 @@ import { PROJECT_CHILD_TABLES } from '../db/soft-deletable.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
+import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
@@ -67,6 +68,17 @@ export interface SourceSettings extends ConnectorSources {
   marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
   artifactLinkBase?: string;
+  /** searching repositories' code (code-search-service.ts); without it none is fetched or searched */
+  codeSearch?: CodeSearchSettings;
+}
+
+export interface CodeSearchSettings {
+  /** where the copies searched are kept; cc-sys writes them, whoever searches reads them */
+  dir: string;
+  /** the longest one repository is waited for */
+  waitMs: number;
+  /** how often a copy is fetched again */
+  refreshMs: number;
 }
 
 const CACHE_MS = 5 * 60_000;
@@ -506,6 +518,8 @@ export function attachRepos(
         defaultBranch: r.default_branch,
       });
       out.push(row.id);
+      // fetched right away, so the first question about its code need not wait
+      if (!local) await queueCodeFetch(tx, ctx, row.id);
     }
     return { items: await repoRows(tx, out) };
   });

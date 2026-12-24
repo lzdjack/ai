@@ -779,25 +779,49 @@ final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResult
   }
 });
 
-/// 记忆与规则页要的两份（AC7c，ai-memory.tsx useAiMemoryBook）：我的记忆和团队知识、我所有记住的要求；
-/// 「话题和任务」最下面那一行的数字也用它。
-typedef AiMemoryBook = ({AiMemoryList memories, List<AiConstraint> rules});
+/// AI 记住的（SE5a，ai-memory.tsx useRemembered）：一个列表，等我点头的在前；「话题和任务」最下面那一行的数字也用它。
+final rememberedProvider = AsyncNotifierProvider.autoDispose<RememberedNotifier, RememberedList>(
+  RememberedNotifier.new,
+);
 
-final aiMemoryBookProvider = FutureProvider.autoDispose<AiMemoryBook>((ref) async {
-  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-  if (ws == null) throw ApiFailure('auth.signed_out', '');
-  final ai = ref.read(apiProvider).ai;
-  try {
-    final (m, r) = await (ai.getWorkspacesAiMemories(ws: ws), ai.getWorkspacesAiConstraints(ws: ws)).wait;
-    return (memories: m, rules: r.items);
-  } on Object catch (e) {
-    throw ApiFailure.from(e);
+class RememberedNotifier extends AsyncNotifier<RememberedList> {
+  @override
+  Future<RememberedList> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) throw ApiFailure('auth.signed_out', '');
+    return _page(ws, null);
   }
-});
 
-/// 待你确认的条数：AI 在读过外部内容的那一轮记下的个人记忆
-int aiMemoryPending(AiMemoryList m) =>
-    m.items.where((x) => x.scope == AiMemoryScope.user && x.status == AiMemoryStatus.pendingConfirm).length;
+  Future<RememberedList> _page(String ws, String? cursor) async {
+    try {
+      return await ref.read(apiProvider).remembered.getWorkspacesRemembered(ws: ws, cursor: cursor);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  /// 再往下看一页
+  Future<void> more() async {
+    final now = state.value;
+    final cursor = now?.nextCursor;
+    if (now == null || cursor == null) return;
+    final next = await _page(ref.read(authProvider).workspaceId!, cursor);
+    if (!ref.mounted || !identical(state.value, now)) return;
+    state = AsyncData(
+      RememberedList(
+        items: [...now.items, ...next.items],
+        nextCursor: next.nextCursor,
+        hasMore: next.hasMore,
+        total: next.total,
+        toDecide: next.toDecide,
+      ),
+    );
+  }
+}
+
+/// 等谁点头：最多写三个人，没有人能点就写管理员
+String decidersText(List<String> names, L l) =>
+    names.isEmpty ? l.rememberedAdmin : names.take(3).join(l.rememberedNamesSep);
 
 /// 一个任务的详情（AC6-7d，ai-task.tsx useAiTask）：页头、任务信息、结果卡都读它。状态和步骤是服务端按记录推算的；
 /// 每回一条、回合起停都重读一次，和电脑上一样。
