@@ -1,0 +1,100 @@
+name: 准备环境
+description: 装 Node、pnpm 和依赖；要数据库的再把它起好。先 checkout 再用
+inputs:
+  database:
+    description: true 时起 PostgreSQL 和测试邮箱（pnpm dev:up）
+    default: 'false'
+  sandbox-image:
+    description: true 时装好代码沙箱镜像（infra/sandbox）
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # 数据库端口落在系统随机分给外连的范围里，不预留偶尔会被占掉
+    - if: inputs.database == 'true'
+      shell: bash
+      run: |
+        sudo sysctl -q -w net.ipv4.ip_local_reserved_ports=47913,55432
+        # 数据库放内存里：用完就扔，不用等写盘
+        mkdir -p ~/.cloudcraft-dev
+        sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs ~/.cloudcraft-dev
+    # 镜像从缓存装，省下每次编译 pg_bigm、装浏览器的时间；没有缓存时照常构建，再存一份
+    - id: images
+      if: inputs.database == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/images.tar.zst
+        key: images-${{ runner.os }}-${{ hashFiles('infra/compose.yaml', 'infra/postgres/Dockerfile') }}
+    - id: sandbox
+      if: inputs.sandbox-image == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/sandbox.tar.zst
+        key: sandbox-${{ runner.os }}-${{ hashFiles('infra/sandbox/**') }}
+    # 装镜像和装依赖互不影响，同时做
+    - if: inputs.database == 'true'
+      shell: bash
+      run: |
+        # 输出要接到别处，不然 GitHub 会多等它 5 秒
+        {
+          set +e # 哪步不成都要走到最后写 done，后面的步骤在等它
+          # Docker 的存储也放内存里：沙箱镜像有 2 GB，往硬盘写会把同时在做的都拖慢
+          sudo systemctl stop docker.socket docker containerd
+          sudo mount -t tmpfs -o size=6g tmpfs /var/lib/docker
+          sudo mount -t tmpfs -o size=6g tmpfs /var/lib/containerd
+          sudo systemctl start containerd docker
+          # 数据库的小，先装：起数据库不用等沙箱镜像
+          for f in images sandbox; do
+            [ -f ~/$f.tar.zst ] || continue
+            r=0; zstd -dc ~/$f.tar.zst | docker load > ~/$f.log 2>&1 || r=$?
+            echo $r > ~/$f.done
+          done
+          touch ~/docker.done
+        } > ~/docker.log 2>&1 < /dev/null &
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        package-manager-cache: false
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.pnpm-store
+        key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+    # pnpm 的版本写在 package.json 的 packageManager 里，由 Node 自带的 corepack 装
+    - shell: bash
+      run: |
+        corepack enable pnpm
+        pnpm install --frozen-lockfile --store-dir ~/.pnpm-store
+    # 测试会在临时目录里建 git 仓库、提交
+    - shell: bash
+      run: |
+        git config --global user.name ci
+        git config --global user.email ci@localhost
+        git config --global init.defaultBranch main
+    - name: 起数据库和测试邮箱
+      if: inputs.database == 'true'
+      shell: bash
+      run: |
+        [ -f ~/images.tar.zst ] || until [ -f ~/docker.done ]; do sleep 0.2; done
+        if [ -f ~/images.tar.zst ]; then
+          until [ -f ~/images.done ]; do sleep 0.2; done
+          cat ~/images.log
+          [ "$(cat ~/images.done)" = 0 ] && export CC_IMAGES_LOADED=1
+        fi
+        pnpm dev:up
+        if [ ! -f ~/images.tar.zst ]; then
+          docker save $(sed -nE 's/^    image: ((cloudcraft|axllent)\/.*)/\1/p' infra/compose.yaml) | zstd -T0 -3 -q -o ~/images.tar.zst
+        fi
+    - name: 装好沙箱镜像
+      if: inputs.sandbox-image == 'true'
+      shell: bash
+      run: |
+        if [ -f ~/sandbox.tar.zst ]; then
+          until [ -f ~/sandbox.done ]; do sleep 0.2; done
+          cat ~/sandbox.log
+        fi
+        # 没有缓存、或者缓存里的装不上，就现场构建
+        [ "$(cat ~/sandbox.done 2>/dev/null)" = 0 ] || pnpm exec tsx packages/docker-sandbox/build-image.ts
+        if [ ! -f ~/sandbox.tar.zst ]; then
+          docker save $(docker images -q cloudcraft/sandbox --format '{{.Repository}}:{{.Tag}}') | zstd -T0 -3 -q -o ~/sandbox.tar.zst
+        fi

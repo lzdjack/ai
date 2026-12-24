@@ -20,6 +20,9 @@ services:
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d "$$POSTGRES_DB"']
       interval: 2s
+      # 刚起来时看得勤一点，好了马上接着往下走
+      start_period: 30s
+      start_interval: 300ms
       timeout: 3s
       retries: 30
 
@@ -31,6 +34,9 @@ services:
     healthcheck:
       test: ['CMD', '/mailpit', 'readyz']
       interval: 2s
+      # 刚起来时看得勤一点，好了马上接着往下走
+      start_period: 30s
+      start_interval: 300ms
       timeout: 3s
       retries: 30
 

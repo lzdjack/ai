@@ -1,0 +1,47 @@
+name: 看改了什么
+description: 算出这台机器要不要跑（tools/ci/scope.mjs）。每个任务拉完代码自己算，不用先等一个任务算好。先 checkout（fetch-depth 2）再用
+outputs:
+  code:
+    description: 改到代码，要跑测试
+    value: ${{ steps.scope.outputs.code }}
+  full:
+    description: 测试要全跑；code 是 true 而它是 false 时只改了界面，第 1 份跑受影响的
+    value: ${{ steps.scope.outputs.full }}
+  mobile:
+    description: 要跑手机端
+    value: ${{ steps.scope.outputs.mobile }}
+  design:
+    description: 要核对设计对照表
+    value: ${{ steps.scope.outputs.design }}
+  tree:
+    description: 这份内容的指纹
+    value: ${{ steps.scope.outputs.tree }}
+runs:
+  using: composite
+  steps:
+    - id: scope
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [ -n "$CC_VERIFY_BASE" ]; then
+          git -c core.quotepath=off diff --name-only --no-renames "$CC_VERIFY_BASE" HEAD > ~/changed
+        else
+          : > ~/changed
+        fi
+        node tools/ci/scope.mjs < ~/changed > ~/scope
+        tree=$(git rev-parse 'HEAD^{tree}')
+        echo "tree=$tree" >> ~/scope
+        # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上不跑，照跑
+        if [ "$GITHUB_EVENT_NAME" = push ]; then
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
+            --jq '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for run in $runs; do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success ]; then
+              echo "和 PR 上测过的内容一样（$tree，运行 $run），不再测"
+              sed -i -E 's/^(code|full|mobile|design)=.*/\1=false/' ~/scope
+              break
+            fi
+          done
+        fi
+        cat ~/scope | tee -a "$GITHUB_OUTPUT"
