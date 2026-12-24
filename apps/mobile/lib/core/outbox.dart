@@ -211,10 +211,21 @@ class OutboxNotifier extends Notifier<List<Queued>> {
   /// [owner] is still the one signed in here, in that workspace
   bool _is(_Owner owner) => ref.mounted && _owner == owner && _ownerOf(ref.read(authProvider)) == owner;
 
+  Future<List<Queued>?> _read(String ws) async {
+    final k = await _kept.read(ws, 'outbox');
+    return k == null ? null : [for (final x in k.body! as List) Queued.fromJson(x as Map<String, Object?>)];
+  }
+
   Future<void> _load(_Owner owner) async {
-    final k = await _kept.read(owner.ws, 'outbox');
-    if (k == null || !_is(owner)) return;
-    final all = [for (final x in k.body! as List) Queued.fromJson(x as Map<String, Object?>)];
+    final List<Queued> all;
+    try {
+      final kept = await _read(owner.ws);
+      if (kept == null) return;
+      all = kept;
+    } on Object {
+      return; // a copy that cannot be read counts as none
+    }
+    if (!_is(owner)) return;
     // files of a ticket that was not kept after all (the app closed in between), or was sent
     final dir = await _kept.filesOf(owner.ws);
     if (dir != null && dir.existsSync()) {
@@ -294,7 +305,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     final owner = _owner;
     if (owner == null) return KeepRefusal.file;
     await _loaded;
-    if (!_is(owner)) return KeepRefusal.file;
+    if (!_is(owner)) return id == null ? _keepAway(owner, make) : KeepRefusal.file;
     if (state.length >= outboxLimit) return KeepRefusal.count;
     final waiting = state.expand((x) => x.draft?.files ?? const <QueuedFile>[]).fold(0, (n, x) => n + x.size);
     if (bytes > 0 && waiting + bytes > outboxFilesLimit) return KeepRefusal.size;
@@ -327,6 +338,32 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     // the network may be back since it went
     if (ref.read(onlineProvider)) unawaited(flush());
     return null;
+  }
+
+  /// A question written just before another workspace was opened stays with the one it was written in: the page it
+  /// came from is gone, so turning it down would lose it unseen. Signed out, nothing is kept.
+  Future<KeepRefusal?> _keepAway(_Owner owner, Future<Queued> Function(String ws) make) async {
+    bool same() {
+      if (!ref.mounted) return false;
+      final a = ref.read(authProvider);
+      return a.status == AuthStatus.signedIn && a.me?.id == owner.user;
+    }
+
+    try {
+      final x = await make(owner.ws);
+      final kept = await _read(owner.ws) ?? const <Queued>[];
+      if (!same()) return KeepRefusal.file;
+      if (kept.length >= outboxLimit) return KeepRefusal.count;
+      await _kept.write(owner.ws, 'outbox', [...kept, x]);
+      // back there meanwhile: what is shown may have been read before this was written
+      if (_is(owner)) await _loaded;
+      if (_is(owner) && !state.any((y) => y.id == x.id)) await _set([...state, x]);
+      return null;
+    } on DatabaseException {
+      return KeepRefusal.space;
+    } on Object {
+      return KeepRefusal.file;
+    }
   }
 
   /// 撤回 or 删除: it is not sent, and its files go.
