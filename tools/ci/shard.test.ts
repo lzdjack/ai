@@ -7,7 +7,7 @@ import * as sharding from './shard.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const { parts, shard } = sharding as {
-  parts(file: string, source: string, titles: string[]): string[][];
+  parts(file: string, source: string, split: { titles: string[] }[]): string[][];
   shard(files: string[], index: number, count: number, read: (f: string) => string): string[];
 };
 const files = execFileSync('git', ['ls-files', '*.test.ts', '*.test.tsx'], {
@@ -34,7 +34,9 @@ describe('测试分份', () => {
   });
 
   it('要拆的段落改了名、或写成拆不了的样子，直接报错，不会悄悄漏跑', () => {
-    expect(() => parts('a.test.ts', "describe('甲', () => {});", ['乙'])).toThrow('乙');
+    expect(() => parts('a.test.ts', "describe('甲', () => {});", [{ titles: ['乙'] }])).toThrow(
+      '乙',
+    );
     expect(() => parts('a.test.ts', "describe.each([1])('甲', () => {});", [])).toThrow('拆不了');
   });
 });
