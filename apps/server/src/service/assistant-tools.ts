@@ -34,6 +34,7 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
+import { like } from '../repo/search-repo.ts';
 import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseRows } from './release-list-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
@@ -168,8 +169,6 @@ const assignedTo = async (tx: Tx, userId: string) =>
 /** Text people or other systems wrote goes to the model fenced, as data. */
 export const material = (body: unknown) =>
   `<material>\n${fence(JSON.stringify(body))}\n</material>`;
-
-const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 function query<T extends TObject>(
   l: Omit<Lookup<T>, 'run' | 'data'> & {

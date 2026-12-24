@@ -16,6 +16,7 @@ export * from './api-settings.ts';
 export * from './engine-routes.ts';
 export * from './api-tickets.ts';
 export * from './api-requests.ts';
+export * from './api-search.ts';
 export * from './api-takeover.ts';
 export * from './permissions.ts';
 export * from './browser-repro.ts';
