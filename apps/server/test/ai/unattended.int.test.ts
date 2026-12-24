@@ -742,7 +742,7 @@ describe('真的停下来', () => {
     expect((await taskOf(id)).status).toBe('active');
     expect(scripts.get(title)).toEqual([]);
 
-    // 任务的主人补上账号：带着新账号自己接着做，不用再说一句话
+    // 管理员替负责人补上账号：任务带着新账号自己接着做，谁都不用再说一句话
     scripts.set(title, [
       [['ask_person', { question: '验证码', blocked: 'access' }]],
       [settle('验证码从哪来？', '用测试环境的固定码')],
@@ -758,7 +758,7 @@ describe('真的停下来', () => {
         secret: 'only-for-tests',
         data_permission: 'read_only',
       },
-      D,
+      A,
     );
     expect(added.status).toBeLessThan(300);
     d = await inReview(id);

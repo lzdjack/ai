@@ -45,6 +45,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { lastRejection, preparedBranch } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
+import { accountText, tellAccount } from './account-added.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
@@ -72,6 +73,8 @@ interface Payload {
   node_run_id?: string;
   /** 修复中有人补了一句（supplement-service.ts）：转给正在做的任务 */
   supplement_id?: string;
+  /** 这个环境的账号变了：告诉正等着账号的任务（account-added.ts） */
+  account_env_id?: string;
   fence_token?: number;
   /** 人停掉了这一轮：取消做这个节点的任务 */
   stop?: boolean;
@@ -567,6 +570,7 @@ type Step =
   | { kind: 'resume'; ws: string; owner: string; runId: string | null; resume: Resume }
   /** 到了最长时间，但任务在等电脑或额度：过一会儿再看 */
   | { kind: 'hold'; runId: string }
+  | { kind: 'account'; ws: string; owner: string; flowId: string; id: string; text: string }
   | {
       kind: 'note';
       ws: string;
@@ -639,6 +643,19 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   ).rows;
   const p = item!.payload;
   if (p.supplement_id) return noteOf(tx, lease, p);
+  if (p.account_env_id) {
+    const task = await flowTask(tx, p.flow_instance_id);
+    const text = await accountText(tx, p.account_env_id);
+    if (!task || !text) return null;
+    return {
+      kind: 'account',
+      ws: lease.workspaceId,
+      owner: task.owner_user_id,
+      flowId: p.flow_instance_id,
+      id: lease.workItemId,
+      text,
+    };
+  }
   if (p.resume)
     return {
       kind: 'resume',
@@ -789,7 +806,9 @@ async function runOne(db: Db, lease: Lease) {
             ? openPort(tx, step.job)
             : step.kind === 'stop'
               ? stopTask(tx, step.runId)
-              : postNote(tx, step).then(() => undefined),
+              : step.kind === 'account'
+                ? tellAccount(tx, step)
+                : postNote(tx, step).then(() => undefined),
       undefined,
       { clientSource: 'system_sync' },
     );

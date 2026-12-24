@@ -18,7 +18,6 @@ import {
   type DeleteResult,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import type { AiWaker } from '../ai/wake.ts';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -166,17 +165,16 @@ export function listEnvAccounts(db: Db, userId: string, ws: string, projectId: s
 }
 
 /** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
-export async function createEnvAccount(
+export function createEnvAccount(
   db: Db,
   s: SourceSettings,
-  waker: AiWaker,
   userId: string,
   ws: string,
   projectId: string,
   envId: string,
   req: CreateEnvAccountRequest,
 ) {
-  const { wake, ...saved } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     await environmentOf(tx, projectId, envId);
     given(req, true);
@@ -201,31 +199,25 @@ export async function createEnvAccount(
       sortOrder: n,
     } as never);
     const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
-    return {
-      account: rowOf(a, ''),
-      flow_id: flowId,
-      wake: await accountAdded(tx, ctx, envId),
-    };
+    await accountAdded(tx, ctx, envId);
+    return { account: rowOf(a, ''), flow_id: flowId };
   });
-  for (const id of wake) waker.wake(id);
-  return saved;
 }
 
 /**
  * Changes an account; a new secret replaces the old ciphertext in place (the old one is gone, 06
  * §2.11) and the Bot tries the account again.
  */
-export async function updateEnvAccount(
+export function updateEnvAccount(
   db: Db,
   s: SourceSettings,
-  waker: AiWaker,
   userId: string,
   ws: string,
   projectId: string,
   id: string,
   req: UpdateEnvAccountRequest,
 ) {
-  const { wake, ...saved } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     const [old] = await tx
       .select()
@@ -271,14 +263,9 @@ export async function updateEnvAccount(
       .select({ hint: secretItems.hint })
       .from(secretItems)
       .where(eq(secretItems.id, a.secretId))) as [{ hint: string }];
-    return {
-      account: rowOf(a, hint),
-      flow_id: flowId,
-      wake: await accountAdded(tx, ctx, a.environmentId),
-    };
+    await accountAdded(tx, ctx, a.environmentId);
+    return { account: rowOf(a, hint), flow_id: flowId };
   });
-  for (const x of wake) waker.wake(x);
-  return saved;
 }
 
 /**

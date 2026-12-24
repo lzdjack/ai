@@ -57,7 +57,6 @@ import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
-import type { AiWaker } from '../ai/wake.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
@@ -133,7 +132,6 @@ export function sourceRoutes(
   a: AccountSettings,
   s: src.SourceSettings,
   evidenceDir: string,
-  waker: AiWaker,
   proxy: ModelProxy | undefined,
 ) {
   const user = (req: FastifyRequest): string => {
@@ -377,9 +375,7 @@ export function sourceRoutes(
     async (req, reply) => {
       const { ws, id, env } = p<Static<typeof EnvItem>>(req);
       const body = req.body as Static<typeof CreateEnvAccountRequest>;
-      return reply
-        .code(201)
-        .send(await acc.createEnvAccount(db, s, waker, user(req), ws, id, env, body));
+      return reply.code(201).send(await acc.createEnvAccount(db, s, user(req), ws, id, env, body));
     },
   );
   app.post(
@@ -409,7 +405,7 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id, account } = p<Static<typeof AccountItem>>(req);
       const body = req.body as Static<typeof UpdateEnvAccountRequest>;
-      return acc.updateEnvAccount(db, s, waker, user(req), ws, id, account, body);
+      return acc.updateEnvAccount(db, s, user(req), ws, id, account, body);
     },
   );
   app.delete(

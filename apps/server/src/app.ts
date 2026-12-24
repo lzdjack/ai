@@ -191,7 +191,7 @@ export function buildApp(o: {
       'phone host page not built; run pnpm --filter @cloudcraft/workbench-ui build',
     );
   const waker = aiWaker(o.db);
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, waker, o.modelProxy);
+  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
