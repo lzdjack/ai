@@ -77,6 +77,7 @@ const replay = (gate: string, results: Record<string, number>, run: Partial<RunR
           repro_tests: ['demo/a.test.ts'],
           model: null,
           claims: [],
+          decisions: [],
         },
       },
       repos: [spec],

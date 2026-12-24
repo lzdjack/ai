@@ -385,6 +385,33 @@ class _EnvSheetState extends ConsumerState<_EnvSheet> {
   }
 }
 
+/// 去加账号 of a ticket that stopped for one (01 §10.22): the same form, on the environment it reproduces in, or the
+/// project's first. True once there is one more account.
+Future<bool> addTestAccount(BuildContext context, WidgetRef ref, String project, String? envName) async {
+  final keep = ref.listenManual(envsProvider(project), (_, _) {});
+  try {
+    var v = await ref.read(envsProvider(project).future);
+    if (v.envs.isEmpty) {
+      if (!context.mounted) return false;
+      final made = await showCupertinoModalPopup<String>(
+        context: context,
+        builder: (_) => _EnvSheet(project: project),
+      );
+      if (made == null) return false;
+      v = await ref.read(envsProvider(project).future);
+    }
+    final env = v.envs.where((e) => e.name == envName).firstOrNull ?? v.envs.first;
+    if (!context.mounted) return false;
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => _AccountSheet(project: project, env: env),
+    );
+    return (ref.read(envsProvider(project)).value?.accounts.length ?? 0) > v.accounts.length;
+  } finally {
+    keep.close();
+  }
+}
+
 /// 添加账号 / 编辑账号.
 class _AccountSheet extends ConsumerStatefulWidget {
   const _AccountSheet({required this.project, required this.env, this.old});

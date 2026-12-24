@@ -122,6 +122,13 @@ export const AiBlockedItem = Type.Object({
 });
 export type AiBlockedItem = Static<typeof AiBlockedItem>;
 
+/** 放行一次。先没做的那一档要验证本人时，客户端在本机验过才带 strong_auth */
+export const ReleaseAiBlockedRequest = Type.Object(
+  { strong_auth: Type.Optional(Type.Boolean()) },
+  closed,
+);
+export type ReleaseAiBlockedRequest = Static<typeof ReleaseAiBlockedRequest>;
+
 export const AiBlockedQuery = Type.Object(
   {
     kind: Type.Optional(Type.Enum(['rule', 'auto_review'])),

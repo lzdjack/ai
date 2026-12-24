@@ -28,10 +28,11 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
-import { taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
+import { openAsks, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
+import { resumePending } from './ai-task-resume.ts';
 import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
@@ -250,6 +251,8 @@ interface TaskFacts {
   step: AiTaskStep | null;
   /** 收件箱里有没人接的消息 */
   inboxQueued: boolean;
+  /** 断了，正等着自己接上（§16.20.1 U11） */
+  resuming: boolean;
   leaseOwner: string | null;
   leaseExpiresAt: Date | null;
   envState: string | null;
@@ -260,7 +263,7 @@ interface TaskFacts {
 
 /**
  * 自上而下取第一个符合的：已停止 / 出错 → 待审核 → 在问你 → 排队中 → 可能卡住 → 进行中。
- * 一轮做完了、没在等活：AI 交回给人了，算「在问你」；有活还没人接（worker 没起来、电脑在排队）算排队中。
+ * 断了等着自己接上的（§16.20.1 U11）算排队中。一轮做完了、没在等活：AI 交回给人了，算「在问你」；有活还没人接（worker 没起来、电脑在排队）算排队中。
  */
 export function taskState(f: TaskFacts, stuckMinutes: number, now: Date): AiTaskState {
   const st = f.task.status;
@@ -269,6 +272,7 @@ export function taskState(f: TaskFacts, stuckMinutes: number, now: Date): AiTask
   const idle = !f.view?.turn;
   const settled = idle && !f.inboxQueued && !f.view?.queued.length;
   const end = f.view?.last_end;
+  if (settled && f.resuming) return 'queued';
   if (settled && end) return end.reason === 'stopped' ? 'stopped' : 'failed';
   if (f.passed) return 'review';
   if (settled || f.view?.turn?.state === 'waiting') return 'asking';
@@ -298,7 +302,7 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
       and coalesce(e.record->'model'->0->>'isError', 'false') <> 'true'
     order by e.id desc limit 1)`;
   const inboxQueued = sql<boolean>`exists (select 1 from ai_inbox i
-    where i.session_id = ${aiSessions.id} and i.status = 'queued' and i.kind in ('message', 'steer'))`;
+    where i.session_id = ${aiSessions.id} and i.status = 'queued' and i.kind in ('message', 'steer', 'material'))`;
   const rows = await tx
     .select({
       sessionId: aiSessions.id,
@@ -309,6 +313,7 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
       viewAt: aiSessionViews.updatedAt,
       step,
       inboxQueued,
+      resuming: resumePending,
       leaseOwner: aiDurableSessions.leaseOwner,
       leaseExpiresAt: aiDurableSessions.leaseExpiresAt,
       envState: aiEnvironments.state,
@@ -379,10 +384,20 @@ export async function roundTasks(
   if (!facts.length) return new Map();
   const stuck = await stuckMinutes(tx);
   const now = new Date();
+  const states = new Map(facts.map((f) => [f.sessionId, taskState(f, stuck, now)]));
+  const asks = await openAsks(
+    tx,
+    facts.filter((f) => states.get(f.sessionId) === 'asking').map((f) => f.durableSessionId),
+  );
   return new Map(
     facts.map((f) => [
       f.task.workflowInstanceId!,
-      { session_id: f.sessionId, state: taskState(f, stuck, now), step: f.step },
+      {
+        session_id: f.sessionId,
+        state: states.get(f.sessionId)!,
+        step: f.step,
+        asked: asks.get(f.durableSessionId) ?? null,
+      },
     ]),
   );
 }

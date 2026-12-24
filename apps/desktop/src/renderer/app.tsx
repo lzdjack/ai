@@ -765,24 +765,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     const msg = e instanceof Error && e.message ? e.message : String(e);
     return t('ticket.action.review_failed', { msg });
   };
-  const confirmAcceptance = async (id: string, version: number) => {
-    try {
-      await aiApi.confirmAcceptance(id, version);
-    } catch (e) {
-      // a stale version: the rail reloads to what the check is now, the card shows the error
-      if (e instanceof ApiError && e.status === 409 && selected) void loadDetail(selected);
-      throw e;
-    }
-    setReviewError(null);
-    if (selected) await loadDetail(selected);
-    void loadList();
-  };
-  const acceptanceBlocked = Boolean(
-    current?.delivery &&
-    !current.delivery.diagnosis &&
-    current.acceptance?.need_confirm &&
-    !current.acceptance.confirmed_by,
-  );
   const review = async (body: {
     decision: 'approve' | 'reject';
     accept_failed_checks?: boolean;
@@ -800,6 +782,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         round_no: current.round_no,
         delivery_digest: current.delivery.delivery_digest,
         review_rev: current.review_rev,
+        // passing it means the acceptance check was read too (06 §16.20.1 U8)
+        ...(body.decision === 'approve' && current.acceptance
+          ? { acceptance_version: current.acceptance.version }
+          : {}),
       } as Parameters<typeof calls.review>[1]);
     } catch (e) {
       // 409: what the page shows is stale (someone else confirmed, reviewed or the bot delivered again)
@@ -822,6 +808,40 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setBusy(false);
     }
   };
+  // 按改的再做一遍: everything changed of 替你定的 goes back as one opinion, one new round
+  const redo = async (comment: string) => {
+    setBusy(true);
+    setReviewError(null);
+    try {
+      await review({ decision: 'reject', comment });
+    } catch (e) {
+      setReviewError(formatReviewError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doLater = async (id: string, strongAuth: boolean) => {
+    try {
+      await platform.releaseAiBlocked(id, strongAuth);
+    } finally {
+      if (selected) await loadDetail(selected);
+    }
+  };
+  // 停下了: the task that asked still listens, or the round starts again with what was said
+  const listening =
+    detail?.is_assignee && detail.round_task?.asked ? detail.round_task.session_id : null;
+  const answerHalted = async (text: string) => {
+    if (!listening) return retry(text);
+    await aiApi.command({
+      type: 'send',
+      client_msg_id: crypto.randomUUID(),
+      session_id: listening,
+      mode: 'auto',
+      text,
+    });
+    if (selected) await loadDetail(selected);
+    void loadList();
+  };
   const unheld = current?.delivery ? checksOf(current.delivery, t) : null;
   const reviewTabs = useReviewTabs({
     calls,
@@ -834,7 +854,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       current?.status === 'delivered' &&
       !!current.delivery,
     busy,
-    acceptanceBlocked,
     reviewError,
     onApprove: () => void approve(),
     onReject: openReject,
@@ -982,6 +1001,17 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setTab(at);
     setDock('chat');
   };
+  // the other results that wait for the caller, beside the one that is open
+  const waitingMine = items.filter(
+    (x) => x.is_assignee && x.status === 'in_review' && x.id !== selected,
+  );
+  const waitingNext = waitingMine[0]
+    ? {
+        count: waitingMine.length,
+        title: waitingMine[0].title,
+        onNext: () => openTicket(waitingMine[0]!.id, 'chat'),
+      }
+    : undefined;
   const lyCalls = useMemo(() => layoutCalls(ws), [ws]);
   const [aiText, setAiText] = useState<string>();
   const [aiKey, setAiKey] = useState(0);
@@ -1344,7 +1374,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onReject={() => openReject()}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
-            onAsk={topic.ask}
+            onRedo={(text) => void redo(text)}
+            onLater={doLater}
+            onAnswer={answerHalted}
+            onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
+            onAsk={listening ? answerHalted : topic.ask}
             onOpenFile={setOpenFile}
             onDecide={async (id, decision) => {
               try {
@@ -1416,7 +1450,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
                   )}
                 </>
               }
-              onConfirmAcceptance={confirmAcceptance}
+              waiting={waitingNext}
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}

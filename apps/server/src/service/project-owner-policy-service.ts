@@ -1,6 +1,6 @@
 // 设置 → 项目 → 没负责人的单（docs/06 §16.18.2、§16.18.3、§16.18.9）：
-// wait（默认，排队等认领 waiting_owner）或 fallback（先交给指定项目成员）；
-// 改成 fallback 时，把该项目下已在 waiting_owner 排队的第 1 轮一起放行。
+// auto（默认，系统自己算给最像的人，§16.20.1 U5）、wait（排队等认领 waiting_owner）或 fallback（先交给指定
+// 项目成员）；改成 auto、fallback 时，把该项目下已在 waiting_owner 排队的第 1 轮一起放行。
 import {
   grants,
   type ProjectNoOwnerPolicy,
@@ -90,7 +90,7 @@ export function saveProjectNoOwnerPolicy(
       } as never,
       { expectedRev: req.rev },
     );
-    if (req.policy === 'fallback') {
+    if (req.policy !== 'wait') {
       await startWaitingOwnerRoundsForProject(tx, ctx, projectId);
     }
     return viewOf(tx, userId, updated);

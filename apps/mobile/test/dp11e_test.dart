@@ -108,6 +108,8 @@ Map<String, Object?> _ticketDetail({
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'owner_likely': false,
+  'stages': null,
   'rounds': [
     {
       'round_no': 1,
@@ -158,8 +160,12 @@ Map<String, Object?> _ticketDetail({
         'by': null,
         'skills': null,
         'diagnosis': null,
+        'decisions': <Object>[],
       },
       'second_review': null,
+      'later': <Object>[],
+      'stops': null,
+      'resumed': 0,
       'review': status == 'approved' || status == 'done'
           ? {
               'result': 'approved',
@@ -191,6 +197,8 @@ Map<String, Object?> _ticketSummary(Map<String, Object?> d) => {
   'reporter_name': '林某',
   'help_reason': null,
   'question_open': false,
+  'missing': null,
+  'finished': null,
   'is_assignee': true,
   'waiting_on_me': null,
   'source': null,
@@ -426,19 +434,19 @@ Future<void> _start(WidgetTester tester, _FakeServer server, {PickedRecording? F
 }
 
 void main() {
-  testWidgets('acceptance check locks approve until confirmed via sheet, then unlocks', (tester) async {
-    var confirmed = false;
+  testWidgets('passing the result takes its acceptance check along; afterwards the check is there to read', (
+    tester,
+  ) async {
     var approved = false;
-    var reviewCalls = 0;
-    Map<String, Object?>? confirmBody;
+    Map<String, Object?>? sent;
 
     final server = _FakeServer((req) {
       final p = req.path;
+      final d = _ticketDetail(
+        status: approved ? 'approved' : 'in_review',
+        acceptance: _acceptance(confirmedBy: approved ? '林某' : null),
+      );
       if (p == '/v1/workspaces/ws1/tickets') {
-        final d = _ticketDetail(
-          status: approved ? 'approved' : 'in_review',
-          acceptance: _acceptance(confirmedBy: confirmed ? '林某' : null),
-        );
         return (
           200,
           {
@@ -448,30 +456,11 @@ void main() {
           },
         );
       }
-      if (p == '/v1/workspaces/ws1/tickets/t1') {
-        return (
-          200,
-          _ticketDetail(
-            status: approved ? 'approved' : 'in_review',
-            acceptance: _acceptance(confirmedBy: confirmed ? '林某' : null),
-          ),
-        );
-      }
-      if (p == '/v1/workspaces/ws1/ai/acceptance-checks/acc-1/confirm' && req.method == 'POST') {
-        confirmBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
-        confirmed = true;
-        return (200, {'ok': true});
-      }
+      if (p == '/v1/workspaces/ws1/tickets/t1') return (200, d);
       if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
-        reviewCalls++;
+        sent = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
         approved = true;
-        return (
-          200,
-          _ticketDetail(
-            status: 'approved',
-            acceptance: _acceptance(confirmedBy: '林某'),
-          ),
-        );
+        return (200, _ticketDetail(status: 'approved', acceptance: _acceptance(confirmedBy: '林某')));
       }
       if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
       if (p.endsWith('/releases')) {
@@ -483,19 +472,18 @@ void main() {
     });
 
     await _start(tester, server);
-
     await tester.tap(find.text('满减优惠券金额计算不对'));
     await _settle(tester);
 
-    expect(find.byType(AcceptanceCheckCard), findsOneWidget);
-    expect(find.text('等你确认'), findsOneWidget);
-    expect(find.text('先确认上面的验收检查，才能审核通过'), findsOneWidget);
-
-    await tester.tap(find.text('审核通过 14e5f19'));
+    // the result says what it proves; nothing to confirm on its own
+    expect(find.byType(AcceptanceCheckCard), findsNothing);
+    expect(find.textContaining('满 100 减 20 的券，小计正好 100 时也要减'), findsOneWidget);
+    await tester.tap(find.text('通过'));
     await _settle(tester);
-    expect(reviewCalls, 0);
+    expect(sent, containsPair('decision', 'approve'));
+    expect(sent, containsPair('acceptance_version', 2));
 
-    // it comes after what the ticket was made with and the delivery: from under the dock
+    expect(find.text('已确认'), findsOneWidget);
     await Scrollable.ensureVisible(tester.element(find.text('看内容')), alignment: .3);
     await _settle(tester);
     await tester.tap(find.text('看内容'));
@@ -504,17 +492,6 @@ void main() {
     expect(find.text('test/fixed-coupon-acceptance.test.js'), findsOneWidget);
     expect(find.text('失败 · 对得上问题'), findsOneWidget);
     expect(find.text('又失败了'), findsOneWidget);
-
-    await tester.tap(find.text('确认验收检查'));
-    await _settle(tester);
-
-    expect(confirmBody, {'version': 2});
-    expect(find.text('已确认'), findsOneWidget);
-    expect(find.text('先确认上面的验收检查，才能审核通过'), findsNothing);
-
-    await tester.tap(find.text('审核通过 14e5f19'));
-    await _settle(tester);
-    expect(reviewCalls, 1);
   });
 
   testWidgets('review failure shows red error toast and does not swallow 409', (tester) async {
@@ -549,7 +526,7 @@ void main() {
     await tester.tap(find.text('满减优惠券金额计算不对'));
     await _settle(tester);
 
-    await tester.tap(find.text('审核通过 14e5f19'));
+    await tester.tap(find.text('通过'));
     await _settle(tester);
 
     expect(find.byType(CcToast), findsOneWidget);

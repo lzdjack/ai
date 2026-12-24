@@ -1817,15 +1817,14 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       risk_level: 'L1',
       risk_reasons: ['checks_failed'],
     });
+    // 列表里 30 分钟内的合成一条；这里看这张单自己的那条
     const noted = async (event: string) =>
       (
-        (await call('GET', `${ws()}/notifications`)).body.items as {
-          event_type: string;
-          ref_id: string;
-          title: string;
-          body: string;
-        }[]
-      ).find((n) => n.event_type === event && n.ref_id === id);
+        await su.query<{ title: string; body: string }>(
+          'select title, body from notifications where event_type = $1 and ref_id = $2',
+          [event, id],
+        )
+      ).rows[0];
     expect((await noted('round_delivered'))!.title).toContain('有 1 项检查没过');
 
     const review = (more: object) =>
@@ -3669,4 +3668,94 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect(await docked()).toEqual([]);
     await ship('停用插件后照常发布');
   }, 90_000);
+});
+
+describe('看一次结果就够（SE1a，06 §16.20.1 U8）', () => {
+  it('改两处「替你定的」只再做一轮；「通过」同时确认验收检查，版本旧了被拒', async () => {
+    const created = await newTicket(db, A, {
+      title: '看一次结果',
+      body: 'x',
+    });
+    const id = created.id as string;
+    const branch = `fix/main/${created.no as string}`;
+    type Round = {
+      status: string;
+      flow_id: string;
+      delivery: { delivery_digest: string };
+      review_rev: number;
+      acceptance: { version: number; confirmed_by: string | null; need_confirm: boolean } | null;
+    };
+    const rounds = async () =>
+      (await call('GET', `${ws()}/tickets/${id}`)).body.rounds as unknown as Round[];
+    const inReview = async (n: number) => {
+      for (let i = 0; i < 100; i++) {
+        const d = (await call('GET', `${ws()}/tickets/${id}`)).body;
+        if (d.status === 'in_review' && d.current_round === n) return (await rounds())[n - 1]!;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`never in review: ${JSON.stringify((await rounds())[n - 1])}`);
+    };
+    const play = async (flowId: string, acceptance?: aiStep.TaskPlay['acceptance']) => {
+      const head = sha();
+      heads.set(`31:${branch}`, head);
+      const change = {
+        repo: 'demo-web',
+        base_sha: sha(),
+        head_sha: head,
+        files: ['M src/a.ts'],
+        added: 1,
+        deleted: 0,
+      };
+      await playSteps(
+        await take(botAuth, flowId),
+        {
+          ...(acceptance ? { acceptance } : {}),
+          delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+          changes: [change],
+        },
+        (step) =>
+          step.node_key === 'verify'
+            ? {
+                verdict: { repro_fails_before: true, repro_passes_after: true },
+                pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+              }
+            : {},
+      );
+    };
+    const review = (n: number, r: Round, body: object) =>
+      call('POST', `${ws()}/tickets/${id}/review`, {
+        round_no: n,
+        delivery_digest: r.delivery.delivery_digest,
+        review_rev: r.review_rev,
+        ...body,
+      });
+
+    await play(created.flow_id as string, {
+      tests: ['demo-web/src/a.acceptance.test.ts'],
+      expected_failure: 'not called',
+    });
+    const first = await inReview(1);
+    expect(first.acceptance).toMatchObject({ confirmed_by: null, need_confirm: true });
+
+    // 改了两处：合成一次打回，只多一轮；同一份结果再发一次不会又多一轮
+    const comment =
+      '替我定的这几处要改：\n- 改哪个页面：考勤页，改成两个都改\n- 提示语：用现在的，改成新的';
+    expect((await review(1, first, { decision: 'reject', comment })).status).toBe(200);
+    expect((await review(1, first, { decision: 'reject', comment })).status).toBe(409);
+    expect(await rounds()).toHaveLength(2);
+
+    await play((await rounds())[1]!.flow_id);
+    const second = await inReview(2);
+    const { version } = second.acceptance!;
+    const stale = await review(2, second, { decision: 'approve', acceptance_version: version + 1 });
+    expect([stale.status, stale.body.code]).toEqual([409, 'review.acceptance_unconfirmed']);
+    expect((await rounds())[1]!.acceptance).toMatchObject({ version, confirmed_by: null });
+    const ok = await review(2, second, { decision: 'approve', acceptance_version: version });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((await rounds())[1]!.acceptance).toMatchObject({
+      version,
+      confirmed_by: expect.any(String),
+    });
+    expect(await rounds()).toHaveLength(2);
+  }, 60_000);
 });

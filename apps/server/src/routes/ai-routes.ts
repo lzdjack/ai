@@ -2,7 +2,6 @@
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
   AiTaskDetail,
-  ConfirmAcceptanceRequest,
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
@@ -44,7 +43,6 @@ import type { AiWaker } from '../ai/wake.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { aiSessionGuard } from '../service/ai-guard-service.ts';
 import { readAiTask } from '../service/ai-task-service.ts';
-import { confirmAcceptance } from '../service/ai-result.ts';
 import {
   aiCommand,
   aiReceipt,
@@ -141,16 +139,6 @@ export function aiRoutes(
     `${B}/sessions/:id/task`,
     { schema: { params: One, response: { 200: AiTaskDetail } } },
     async (req) => readAiTask(db, who(req), (req.params as Static<typeof One>).id),
-  );
-  // 人确认验收检查（§16.12 第 2 步）：结果卡右栏「确认」
-  app.post(
-    `${B}/acceptance-checks/:id/confirm`,
-    { schema: { params: One, body: ConfirmAcceptanceRequest, response: { 200: Ok } } },
-    async (req) => {
-      const p = req.params as Static<typeof One>;
-      await confirmAcceptance(db, who(req), p.id, (req.body as ConfirmAcceptanceRequest).version);
-      return { ok: true as const };
-    },
   );
   app.get(
     `${B}/sessions/:id/guard`,

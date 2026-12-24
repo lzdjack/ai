@@ -262,8 +262,11 @@ export const projects = workspaceTable(
     evidenceKeepDays: integer().notNull().default(90),
     evidenceKeepFrom: text().notNull().default('ticket_end'),
     evidencePurgeHour: integer().notNull().default(3),
-    /** 没负责人的单怎么处理（06 §16.18.2、§16.18.9）：wait 排队等认领，fallback 先交给兜底人 */
-    noOwnerPolicy: text().notNull().default('wait'),
+    /**
+     * 没负责人的单怎么处理（06 §16.18.2、§16.18.9、§16.20.1 U5）：auto 算给最像的人，wait 排队等认领，
+     * fallback 先交给兜底人
+     */
+    noOwnerPolicy: text().notNull().default('auto'),
     /** no_owner_policy = 'fallback' 时必填，必须是项目成员 */
     fallbackOwnerUserId: uuid().references(() => users.id),
   },

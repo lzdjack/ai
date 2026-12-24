@@ -1,7 +1,12 @@
 // View models of the workbench panels. P4 maps the API's ticket DTOs (core-protocol) onto these; U1
 // feeds them sample data shaped like the approved design.
 
-import type { AcceptanceCheckView, AiApprovalCard } from '@cloudcraft/core-protocol';
+import type {
+  AcceptanceCheckView,
+  AiApprovalCard,
+  DeliveryDecision,
+  LaterAction,
+} from '@cloudcraft/core-protocol';
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
@@ -163,8 +168,6 @@ export type FlowItemVM =
       /** e.g. 42 */
       minutes: number;
       delivery?: DeliveryVM;
-      /** sha null: no code change to approve, the ticket is closed (确认结单) */
-      review?: { sha: string | null; acceptanceBlocked?: boolean };
       /** per step: see StepState; all done when left out */
       stepStates?: StepState[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
@@ -198,7 +201,51 @@ export type FlowItemVM =
       canGiveBack: boolean;
     }
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
-  | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
+  | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean }
+  /** 停下了，缺 ××× (01 §10.22): the one thing only a person has */
+  | ({ kind: 'halted' } & HaltedVM);
+
+export interface HaltedVM {
+  /** what is missing, as the AI named it */
+  missing: string;
+  why: string | null;
+  /** answers it offers */
+  options: string[];
+  /** the steps behind it */
+  done: string[];
+  /** an account or a permission: the project's settings are where it is added */
+  access: boolean;
+  /** the task still listens: an answer goes to it; otherwise the round is started again with it */
+  listening: boolean;
+  /** the caller may answer */
+  canAct: boolean;
+}
+
+/** 一次看完结果 (01 §10.22, PC-工单-一次看完结果): what a round that waits for its reviewer came to. */
+export interface ResultVM {
+  round: number;
+  title: string;
+  /** 02:47 开始 · 03:09 做完 */
+  span: string;
+  /** the round itself: files, pictures, checks, or the conclusion that no code has to change */
+  delivery: DeliveryVM;
+  /** what was wrong, what it does now */
+  what: string[];
+  checks: string[];
+  decisions: DeliveryDecision[];
+  later: LaterAction[];
+  /** what passing it leads to, beside the buttons */
+  after: string;
+  /** the caller reviews it */
+  canAct: boolean;
+}
+
+/** one line of the result's side: 昨晚自己走完的, 接下来 */
+export interface ResultStepVM {
+  tone: StatusTone;
+  title: string;
+  sub: string;
+}
 
 /** 原单撤回提醒 (M2k-1, PC-工单-原单已撤回): only while nobody decided yet. */
 export interface SourceRecallVM {
@@ -231,6 +278,8 @@ export interface TicketDetailVM {
   counts: { code: number; evidence: number };
   /** extension tabs enabled for the project (e.g. release) */
   extraTabs: { key: string; label: string }[];
+  /** waits for a review: shown above the conversation */
+  result?: ResultVM;
   flow: FlowItemVM[];
   /** the bottom bar: asks the ticket's AI */
   composer: {
@@ -238,11 +287,10 @@ export interface TicketDetailVM {
     running: boolean;
   };
   rail: {
-    /** 验收检查确认卡（01 §10.15）：本轮有验收检查时排在右栏最上方 */
-    acceptance?: {
-      check: AcceptanceCheckView;
-      canConfirm: boolean;
-    };
+    /** 这一轮的验收检查：只看。待审核时内容在结果卡里，不再出这张 */
+    acceptance?: AcceptanceCheckView;
+    /** in review: how it got here and what comes next, in place of the timeline and the progress */
+    result?: { title: string; steps: ResultStepVM[]; next: ResultStepVM[] };
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
     completion?: {
       prodLive: boolean;

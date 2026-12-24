@@ -431,6 +431,8 @@ class _TriageServer implements HttpClientAdapter {
           'round_task': null,
           'plugin_cards': <Object>[],
           'plugin_badges': <Object>[],
+          'owner_likely': false,
+          'stages': null,
           'rounds': <Object>[],
         });
       case 'GET /v1/workspaces/ws1/tickets/t1/triage':
@@ -901,6 +903,8 @@ void main() {
         'reporter_name': '林某',
         'help_reason': null,
         'question_open': false,
+        'missing': null,
+        'finished': null,
         'is_assignee': false,
         'waiting_on_me': null,
         'source': null,
@@ -925,6 +929,8 @@ void main() {
         'reporter_name': '王芳',
         'help_reason': null,
         'question_open': false,
+        'missing': null,
+        'finished': null,
         'is_assignee': false,
         'waiting_on_me': null,
         'source': null,

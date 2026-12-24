@@ -195,6 +195,7 @@ if (role === 'ai-worker' || role === 'all') {
     proxy,
     attention: routineSettings(c).attention,
     handIn: computer.handIn,
+    askMax: c.CC_AI_TASK_ASK_MAX,
   };
   // 结果卡上的按钮能调的工具：只含个人 AI 同事工具（不含团队同事分诊工具，§16.19「按钮」）
   const aiTools: AiTool[] = [

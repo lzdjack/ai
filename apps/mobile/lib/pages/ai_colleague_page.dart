@@ -12,7 +12,7 @@ import '../core/ai_colleague.dart';
 import '../core/computer.dart' show computersProvider, myComputer;
 import '../core/session.dart';
 import '../core/theme.dart';
-import '../core/tickets.dart' show shortTime, ticketsProvider;
+import '../core/tickets.dart' show lastNight, shortTime, ticketsProvider;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
@@ -113,6 +113,7 @@ class AiColleagueTab extends ConsumerWidget {
     // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet and no 定时, whose result cards land in the feed
     // (ai-colleague.tsx `first`)
     final first =
+        lastNight(tickets, DateTime.now()) == null &&
         (ref.watch(aiRoutinesProvider).value?.isEmpty ?? false) &&
         v?.detail != null &&
         v!.detail!.items.isEmpty &&

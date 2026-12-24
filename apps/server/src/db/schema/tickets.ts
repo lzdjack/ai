@@ -199,6 +199,8 @@ export const ticketAssignees = projectTable(
       'manual',
       'temp_override',
       'triage',
+      // 没负责人时系统算给最像的人（docs/06 §16.20.1 U5），单子上写「算你的，不对就转给别人」
+      'likely',
     ]),
   ],
 );

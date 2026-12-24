@@ -375,9 +375,6 @@ class AicTaskInfoSheet extends ConsumerStatefulWidget {
 }
 
 class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
-  var _busy = false;
-  var _failed = false;
-
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -549,38 +546,9 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
                       ? l.aicResAccNotYet
                       : l.aicResAccNotNeeded,
                 ),
-                if (acc.confirmedBy == null && acc.needConfirm)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: CcPrimaryButton(
-                      icon: CupertinoIcons.checkmark_alt,
-                      label: l.aicResAccConfirm(_checkName(r, bug, l)),
-                      busy: _busy,
-                      onPressed: () async {
-                        setState(() {
-                          _busy = true;
-                          _failed = false;
-                        });
-                        try {
-                          await ref
-                              .read(aiTaskProvider(widget.sessionId).notifier)
-                              .confirmAcceptance(acc.id, acc.version);
-                        } on Object {
-                          if (mounted) setState(() => _failed = true);
-                        } finally {
-                          if (mounted) setState(() => _busy = false);
-                        }
-                      },
-                    ),
-                  ),
               ],
             ],
           ),
-          if (_failed)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-              child: Text(l.aicResAccFailed, style: TextStyle(fontSize: 12.5, color: c.inkRed)),
-            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
             child: Text(l.aicResAccFoot, style: small),

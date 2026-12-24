@@ -1544,6 +1544,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseAiBlockedRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -1904,66 +1914,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/ai/acceptance-checks/{id}/confirm": {
-      "post": {
-        "operationId": "postWorkspacesAiAcceptanceChecksByIdConfirm",
-        "tags": [
-          "ai"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmAcceptanceRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ok"
-                }
-              }
-            }
           },
           "default": {
             "description": "ApiError",
@@ -16438,7 +16388,8 @@
               "capability",
               "rule",
               "auto_review",
-              "hard"
+              "hard",
+              "later"
             ],
             "type": "string"
           },
@@ -18114,7 +18065,9 @@
         "required": [
           "text",
           "why",
-          "options"
+          "options",
+          "chose",
+          "blocked"
         ],
         "properties": {
           "text": {
@@ -18129,6 +18082,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "chose": {
+            "type": "string",
+            "nullable": true
+          },
+          "blocked": {
+            "enum": [
+              "access",
+              "only_person"
+            ],
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -20640,18 +20605,6 @@
           }
         }
       },
-      "ConfirmAcceptanceRequest": {
-        "type": "object",
-        "required": [
-          "version"
-        ],
-        "properties": {
-          "version": {
-            "type": "integer",
-            "minimum": 1
-          }
-        }
-      },
       "ConfirmCard": {
         "type": "object",
         "required": [
@@ -21397,7 +21350,8 @@
           "risk_reasons",
           "delivery_digest",
           "model",
-          "claims"
+          "claims",
+          "decisions"
         ],
         "properties": {
           "round_no": {
@@ -21550,6 +21504,12 @@
             "items": {
               "$ref": "#/components/schemas/AiClaim"
             }
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryDecision"
+            }
           }
         }
       },
@@ -21574,6 +21534,33 @@
           "resolution": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "DeliveryDecision": {
+        "type": "object",
+        "required": [
+          "question",
+          "chose",
+          "why",
+          "options"
+        ],
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "chose": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "nullable": true
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -23297,6 +23284,43 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "LaterAction": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "detail",
+          "state",
+          "strong_auth",
+          "pc_only"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "todo",
+              "doing",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "strong_auth": {
+            "type": "boolean"
+          },
+          "pc_only": {
+            "type": "boolean"
           }
         }
       },
@@ -26600,6 +26624,7 @@
           },
           "policy": {
             "enum": [
+              "auto",
               "wait",
               "fallback"
             ],
@@ -26999,6 +27024,15 @@
             "type": "string",
             "maxLength": 200,
             "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseAiBlockedRequest": {
+        "type": "object",
+        "properties": {
+          "strong_auth": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -28718,6 +28752,10 @@
           "accept_failed_checks": {
             "type": "boolean"
           },
+          "acceptance_version": {
+            "type": "integer",
+            "minimum": 1
+          },
           "comment": {
             "type": "string",
             "maxLength": 5000
@@ -29290,7 +29328,8 @@
         "required": [
           "session_id",
           "state",
-          "step"
+          "step",
+          "asked"
         ],
         "properties": {
           "session_id": {
@@ -29303,6 +29342,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/AiTaskStepT"
+              }
+            ],
+            "nullable": true
+          },
+          "asked": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiQuestion"
               }
             ],
             "nullable": true
@@ -30119,6 +30166,7 @@
         "properties": {
           "policy": {
             "enum": [
+              "auto",
               "wait",
               "fallback"
             ],
@@ -32404,10 +32452,12 @@
           "source",
           "source_fields",
           "missing_fixer",
+          "owner_likely",
           "assignees",
           "restart",
           "reopen",
           "completion",
+          "stages",
           "platform_confirm",
           "source_recall",
           "round_task",
@@ -32504,6 +32554,9 @@
           "missing_fixer": {
             "type": "boolean"
           },
+          "owner_likely": {
+            "type": "boolean"
+          },
           "assignees": {
             "type": "array",
             "items": {
@@ -32569,6 +32622,14 @@
                 "type": "boolean"
               }
             },
+            "nullable": true
+          },
+          "stages": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryStages"
+              }
+            ],
             "nullable": true
           },
           "platform_confirm": {
@@ -32839,6 +32900,9 @@
           "review_rev",
           "delivery",
           "acceptance",
+          "later",
+          "resumed",
+          "stops",
           "second_review",
           "review"
         ],
@@ -33053,6 +33117,19 @@
             ],
             "nullable": true
           },
+          "later": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LaterAction"
+            }
+          },
+          "resumed": {
+            "type": "integer"
+          },
+          "stops": {
+            "type": "integer",
+            "nullable": true
+          },
           "second_review": {
             "allOf": [
               {
@@ -33168,6 +33245,8 @@
           "reporter_name",
           "help_reason",
           "question_open",
+          "missing",
+          "finished",
           "is_assignee",
           "waiting_on_me",
           "source",
@@ -33234,6 +33313,35 @@
           },
           "question_open": {
             "type": "boolean"
+          },
+          "missing": {
+            "type": "string",
+            "nullable": true
+          },
+          "finished": {
+            "type": "object",
+            "required": [
+              "at",
+              "project_id",
+              "files",
+              "decided"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "project_id": {
+                "type": "string"
+              },
+              "files": {
+                "type": "integer"
+              },
+              "decided": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
           },
           "is_assignee": {
             "type": "boolean"

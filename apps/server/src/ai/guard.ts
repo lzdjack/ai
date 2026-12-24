@@ -11,7 +11,7 @@ import {
   type AiTaintSource,
   type AiTierMode,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
 import {
@@ -32,7 +32,16 @@ export interface ActionClass {
   capability?: AiCapability;
   /** 每次都要问人，「以后都允许」也不放：插件工具设成「要确认」的（§16.16） */
   ask?: boolean;
+  /**
+   * 对话里人说过就直接做的（§16.20.1 U4）：只在云匠里面起作用、能撤回。固定走自动审查，审查只看人这一回合的原话
+   * 和动作，所以读过外部内容也一样；审查说没提过或没结论才问人
+   */
+  asked?: boolean;
 }
+
+/** 修单时先不做、等人看结果时点头的动作（§16.20.1 U3）；「直接用这台电脑」的任务照旧每次问 */
+export const setAside = (g: { task: boolean; cls: ActionClass }) =>
+  g.task && g.cls.capability !== 'local_direct';
 
 /** 自动审查：只给用户原话和要做的动作；null = 没结论（出错、超时、看不懂），转给人 */
 export type AiReviewer = (o: {
@@ -121,6 +130,8 @@ export interface GuardInput {
   args: object;
   action: string;
   cls: ActionClass;
+  /** 任务会话里的调用：要问人的先不做（`setAside`） */
+  task: boolean;
 }
 
 export interface BlockDraft {
@@ -133,13 +144,16 @@ export type Plan =
   | { kind: 'block'; block: BlockDraft }
   /** 不用出卡问人：放行规则、放行一次 */
   | { kind: 'pass'; via: 'rule' }
-  | { kind: 'review'; model: string }
+  | { kind: 'review'; model: string; taint: AiTaintSource[] }
   | {
       kind: 'ask';
       strongAuth: boolean;
       taint: AiTaintSource[];
       canRemember: boolean;
     };
+
+/** 先不做，记下来等人看结果时点头 */
+export const LATER: BlockDraft = { kind: 'later', reason: 'later' };
 
 /** 第 1～3 层和规则：在一个事务里定这次怎么办。自动审查要调模型，留给调用方在事务外做 */
 export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiActionTier }> {
@@ -170,13 +184,15 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
   let mode = guard.tiers[tier];
   if (taint.length && TAINT_ASKS.includes(tier)) mode = atLeast(mode, 'ask');
   if (g.cls.ask) mode = atLeast(mode, 'ask');
+  if (g.cls.asked) mode = 'auto_review';
   if (mode === 'direct') return out({ kind: 'allow' });
   const digest = actionDigestOf(g.tool, g.args);
-  // 规则和「放行一次」只在没读过外部内容的回合里用；规则不放不能撤回的
-  if (!taint.length && g.ownerUserId) {
+  // 规则和被拦后的「放行一次」只在没读过外部内容的回合里用；规则不放不能撤回的。先不做的那件是人看着原文点的
+  // 「做」，等同批了这一张卡：只在当时那个会话里放，读过外部内容也算数
+  if (g.ownerUserId) {
     const owner = eq(aiAllowRules.ownerUserId, g.ownerUserId);
     const [rule] =
-      tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask
+      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask
         ? await tx
             .select({ id: aiAllowRules.id })
             .from(aiAllowRules)
@@ -199,6 +215,10 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
           eq(aiBlockedActions.actionDigest, digest),
           isNotNull(aiBlockedActions.releasedAt),
           isNull(aiBlockedActions.usedAt),
+          or(
+            and(eq(aiBlockedActions.kind, 'later'), eq(aiBlockedActions.sessionId, g.sessionId)),
+            taint.length ? sql`false` : ne(aiBlockedActions.kind, 'later'),
+          ),
         ),
       )
       .orderBy(aiBlockedActions.releasedAt)
@@ -212,7 +232,8 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
       return out({ kind: 'pass', via: 'rule' });
     }
   }
-  if (mode === 'auto_review') return out({ kind: 'review', model: guard.auto_review.model });
+  if (mode === 'auto_review') return out({ kind: 'review', model: guard.auto_review.model, taint });
+  if (setAside(g)) return out({ kind: 'block', block: LATER });
   return out({
     kind: 'ask',
     strongAuth: mode === 'ask_strong',
@@ -221,7 +242,7 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
   });
 }
 
-/** 记一条被拦的；同一次调用钩子重跑只记一条 */
+/** 记一条被拦的；同一次调用钩子重跑只记一条，先不做的同一件事再碰到也只记一条 */
 export async function recordBlock(
   tx: Orm,
   workspaceId: string,
@@ -229,6 +250,23 @@ export async function recordBlock(
   tier: AiActionTier,
   b: BlockDraft,
 ): Promise<void> {
+  const digest = actionDigestOf(g.tool, g.args);
+  const later = b.kind === 'later';
+  if (later) {
+    const [open] = await tx
+      .select({ id: aiBlockedActions.id })
+      .from(aiBlockedActions)
+      .where(
+        and(
+          eq(aiBlockedActions.sessionId, g.sessionId),
+          eq(aiBlockedActions.kind, 'later'),
+          eq(aiBlockedActions.actionDigest, digest),
+          isNull(aiBlockedActions.usedAt),
+        ),
+      )
+      .limit(1);
+    if (open) return;
+  }
   await tx
     .insert(aiBlockedActions)
     .values({
@@ -240,14 +278,19 @@ export async function recordBlock(
       kind: b.kind,
       toolName: g.tool,
       tier,
-      actionDigest: actionDigestOf(g.tool, g.args),
+      actionDigest: digest,
       action: g.action,
-      detail: detailOf(g.args).slice(0, DETAIL_CHARS),
+      // 先不做的要照原样再调一次，存完整的参数
+      detail: later
+        ? JSON.stringify(g.args).slice(0, LATER_DETAIL_CHARS)
+        : detailOf(g.args).slice(0, DETAIL_CHARS),
       reason: b.reason,
     })
     .onConflictDoNothing();
 }
 const DETAIL_CHARS = 2_000;
+/** 先不做的参数最多存这么长 */
+export const LATER_DETAIL_CHARS = 100_000;
 
 /** 被拦记录里的原文：参数都是简单值时按顺序拼成一行（命令、地址照原样），有嵌套的才给 JSON */
 function detailOf(args: unknown): string {
@@ -258,8 +301,25 @@ function detailOf(args: unknown): string {
     : JSON.stringify(args);
 }
 
+/** 先不做的存的是完整的参数；给人看只列里面的值，一行写完 */
+export function laterWords(detail: string): string {
+  const values = (v: unknown): string[] =>
+    v === null || v === undefined
+      ? []
+      : typeof v === 'object'
+        ? Object.values(v).flatMap(values)
+        : [String(v as string | number | boolean)];
+  try {
+    return values(JSON.parse(detail)).join(' ');
+  } catch {
+    return detail; // 太长，存的时候截断了
+  }
+}
+
 /** 给模型看的被拦说明 */
 export function blockText(b: BlockDraft): string {
+  if (b.kind === 'later')
+    return 'Not done now: a person has to agree to this action, and this task does not wait for people. It is noted and the person is asked about it when they look at the result; if they agree, you are told to do it then. Do not try it again or look for another way to do it; go on with the rest of the task.';
   if (b.kind === 'capability')
     return `${BLOCKED} this kind of action is switched off for this person or workspace. Do not try it again; tell the person what you wanted to do.`;
   if (b.kind === 'auto_review')

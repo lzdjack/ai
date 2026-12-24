@@ -552,27 +552,39 @@ class AboutTopicNotifier extends Notifier<String?> {
 Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const [], String? as}) async {
   final ws = ref.read(authProvider).workspaceId!;
   final ai = ref.read(apiProvider).ai;
-  final AiReceipt r;
   final String made;
   try {
     made = (await ai.postWorkspacesAiSessions(ws: ws, body: about.request)).id;
-    r = await ai.postWorkspacesAiCommands(
-      ws: ws,
-      body: AiCommand.fromJson({
-        'type': 'send',
-        'client_msg_id': as ?? newUuid(),
-        'session_id': made,
-        'mode': 'auto',
-        'text': text,
-        if (refs.isNotEmpty) 'refs': _wire(refs),
-      }),
-    );
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+  await tellSession(ref, made, text, refs: refs, as: as);
+  return made;
+}
+
+/// Says [text] in the session [id].
+Future<void> tellSession(Ref ref, String id, String text, {List<AiRef> refs = const [], String? as}) async {
+  final AiReceipt r;
+  try {
+    r = await ref
+        .read(apiProvider)
+        .ai
+        .postWorkspacesAiCommands(
+          ws: ref.read(authProvider).workspaceId!,
+          body: AiCommand.fromJson({
+            'type': 'send',
+            'client_msg_id': as ?? newUuid(),
+            'session_id': id,
+            'mode': 'auto',
+            'text': text,
+            if (refs.isNotEmpty) 'refs': _wire(refs),
+          }),
+        );
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
   ref.invalidate(aiSessionsProvider);
   if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
-  return made;
 }
 
 /// References as they go over the wire: the generated toJson leaves enums and nested objects as they are.
@@ -807,23 +819,6 @@ class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
-  }
-
-  /// 人确认验收检查（只有工单处理人能确认，带版本防并发）；确认了重读
-  Future<void> confirmAcceptance(String id, int version) async {
-    try {
-      await ref
-          .read(apiProvider)
-          .ai
-          .postWorkspacesAiAcceptanceChecksByIdConfirm(
-            ws: ref.read(authProvider).workspaceId!,
-            id: id,
-            body: ConfirmAcceptanceRequest(version: version),
-          );
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-    ref.invalidateSelf();
   }
 }
 

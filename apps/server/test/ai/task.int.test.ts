@@ -1,6 +1,6 @@
 // AI 同事的任务（docs/06 §16.2 D6）：在主对话里开任务要先出确认卡，批准后建出任务会话，系统拼的任务单是它的第一条
 // 输入；同一张单同时只有一个在做的顶层任务；任务状态由系统按记录推算（在问你、进行中、可能卡住、已停止、接着做）；
-// 拆子任务时路径重叠的直接退回、不出卡，不重叠的确认后各开一个；别的空间的人看不到。工作进程是正式代码，模型是假的。
+// 拆子任务时路径重叠的退回，不重叠的直接各开一个；别的空间的人看不到。工作进程是正式代码，模型是假的。
 import crypto from 'node:crypto';
 import os from 'node:os';
 import type { AiCommand, AiSessionDetail } from '@cloudcraft/core-protocol';
@@ -224,7 +224,11 @@ describe('AI 同事的任务', () => {
         [
           {
             name: 'ask_person',
-            args: { question: 'Keep the old button style?', options: ['Yes', 'No'] },
+            args: {
+              question: 'Keep the old button style?',
+              options: ['Yes', 'No'],
+              blocked: 'only_person',
+            },
           },
         ],
       ],
@@ -236,6 +240,8 @@ describe('AI 同事的任务', () => {
       text: 'Keep the old button style?',
       why: null,
       options: ['Yes', 'No'],
+      chose: null,
+      blocked: 'only_person',
     });
     expect(toolsOf(d, 'task_step')[0]!.step).toBe('code');
 
@@ -268,7 +274,7 @@ describe('AI 同事的任务', () => {
     expect(d.session.task?.state).toBe('asking');
   });
 
-  it('拆子任务：路径重叠的退回、不出卡；不重叠的确认后各开一个，沿用单子和仓库', async () => {
+  it('拆子任务：路径重叠的退回、不出卡；不重叠的直接各开一个，沿用单子和仓库', async () => {
     const part = (title: string, paths: string[]) => ({ title, goal: `do ${title}`, paths });
     await say(taskSession, {
       calls: [
@@ -296,9 +302,8 @@ describe('AI 同事的任务', () => {
       ],
       say: 'split',
     });
-    const card = await approve(taskSession);
-    expect(card.description).toBe('把这个任务拆成 2 个子任务');
     d = await settled(taskSession, 'split');
+    expect(d.approvals).toEqual([]);
     expect(d.session.task?.children).toBe(2);
 
     const detail = await readAiTask(db, A, taskSession);

@@ -258,6 +258,8 @@ beforeAll(async () => {
     credential: { token: 'jira-pat-intake-0001' },
   });
   src = s.body.id as string;
+  // 这份测试看「等人补上再修」：没负责人先算给谁由 unattended.int.test.ts 测
+  await su.query(`update projects set no_owner_policy = 'wait'`);
 });
 afterAll(async () => {
   await sys?.stop();
@@ -544,6 +546,20 @@ describe('intake (06 §4)', () => {
       (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[]
     ).filter((x) => x.source?.key === unsure.key);
     expect(rows).toMatchObject([{ reason: 'not_found', candidate_project_ids: [] }]);
+
+    // nobody was named to fix it: once a person says where, the project picks someone and starts at once
+    await su.query(`update projects set no_owner_policy = 'auto' where id = $1`, [A.projectId]);
+    const said = await call('POST', `${ws()}/requests/${rows[0]!.id}/answer`, {
+      place: A.projectId,
+      rev: rows[0]!.rev,
+    });
+    expect(said.body).toMatchObject({ status: 'ticketed' });
+    const [t2] = await ticketsOf(unsure.external_id);
+    expect(t2).toMatchObject({ project_id: A.projectId, status: 'fixing' });
+    expect(
+      (await su.query(`select source from ticket_assignees where ticket_id = $1`, [t2!.id])).rows,
+    ).toEqual([{ source: 'likely' }]);
+    await su.query(`update projects set no_owner_policy = 'wait' where id = $1`, [A.projectId]);
     await su.query(`delete from repo_targets where project_id = $1`, [project2]);
   });
 

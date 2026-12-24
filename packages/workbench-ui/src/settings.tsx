@@ -662,14 +662,14 @@ export function SettingsProjects(p: {
                     ? ''
                     : noOwner.policy === 'fallback' && noOwner.fallback_owner_name
                       ? t('set.no_owner.detail_fallback', { name: noOwner.fallback_owner_name })
-                      : t('set.no_owner.detail_wait')
+                      : t(`set.no_owner.detail_${noOwner.policy === 'auto' ? 'auto' : 'wait'}`)
                 }
                 right={
                   noOwner
                     ? done(
                         noOwner.policy === 'fallback' && noOwner.fallback_owner_name
                           ? t('set.no_owner.right_fallback', { name: noOwner.fallback_owner_name })
-                          : t('set.no_owner.right_wait'),
+                          : t(`set.no_owner.right_${noOwner.policy === 'auto' ? 'auto' : 'wait'}`),
                         () => setNoOwnerDrawer(true),
                       )
                     : null

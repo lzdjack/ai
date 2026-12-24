@@ -36,6 +36,8 @@ Map<String, Object?> _summary(String id, String key, String title, {bool mine = 
   'reporter_name': '周某',
   'help_reason': null,
   'question_open': false,
+  'missing': null,
+  'finished': null,
   'is_assignee': mine,
   'waiting_on_me': null,
   'source': report ? {'connector_id': _conn, 'external_key': key, 'url': 'https://jira.example.test/$key'} : null,
@@ -78,6 +80,8 @@ Map<String, Object?> _detail(Map<String, Object?> s, {Map<String, Object?>? fiel
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'owner_likely': false,
+  'stages': null,
   'rounds': <Object>[],
 };
 
