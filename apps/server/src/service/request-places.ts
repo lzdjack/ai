@@ -35,22 +35,18 @@ export async function assertMayRequest(tx: Tx, userId: string): Promise<void> {
 }
 
 /**
- * The one place a request can go, when there is only one: of those the person may use; for a collected
- * report (`null`) of the whole workspace.
+ * The one place a request can go, when the whole workspace has only one. Someone who sees one of several
+ * is asked like anyone else: what they say may be about a project they do not see.
  */
 export async function onlyPlace(tx: Tx, userId: string | null): Promise<string | null> {
-  const find = () =>
+  const rows = await withAllProjects(tx, () =>
     tx
       .select({ id: projects.id })
       .from(projects)
       .where(and(isNull(projects.deletedAt), eq(projects.status, 'active'), withRepo))
-      .orderBy(asc(projects.createdAt));
-  const rows = userId ? await find() : await withAllProjects(tx, find);
-  const may: string[] = [];
-  for (const p of rows) {
-    if (userId && !(await mayCreateIn(tx, userId, p.id))) continue;
-    may.push(p.id);
-    if (may.length > 1) return null;
-  }
-  return may[0] ?? null;
+      .limit(2),
+  );
+  const [only] = rows;
+  if (!only || rows.length > 1) return null;
+  return !userId || (await mayCreateIn(tx, userId, only.id)) ? only.id : null;
 }
