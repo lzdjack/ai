@@ -1,5 +1,5 @@
 // 改了哪些文件，决定要跑哪些检查（docs/07 §3.3）。tools/verify.mjs 和 .github/ 共用。
-// 命令行：从标准输入读改动的文件名，一行一个，打印 code / mobile / design / full / shards；一个都没有时按全都改了算。
+// 命令行：从标准输入读改动的文件名，一行一个，打印 code / mobile / design / full；一个都没有时按全都改了算。
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -14,13 +14,13 @@ export const MOBILE =
  */
 export const UI_ONLY =
   /^(apps\/(web|desktop|mobile)|packages\/(admin-ui|ui-kit|ui-spec-react|workbench-ui))\/(?!.*package\.json$)/;
+/** 改动只有界面和文档。删掉的界面文件看不出谁用过它，按全跑算 */
+export const onlyUi = (files, exists) =>
+  files.length > 0 && files.every((f) => DOCS_ONLY.test(f) || (UI_ONLY.test(f) && exists(f)));
 /** 设计对照表（scripts/build-all.py --check）要核对的 */
 export const DESIGN = /^(docs|reference|scripts|tokens)\//;
 /** 改了检查本身，手机端那份也跑一遍 */
 export const CHECKS = /^(\.github|tools\/ci)\/|^tools\/verify\.mjs$/;
-
-/** 全量测试分成几份：一份跑完约半分钟到四十秒，再多就都花在准备环境上了 */
-const SHARDS = 12;
 
 // 不用 import.meta.main：GitHub 上这一步用机器自带的 Node，版本旧
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -28,15 +28,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const any = (...res) => !files.length || files.some((f) => res.some((re) => re.test(f)));
   const code = !files.length || !files.every((f) => DOCS_ONLY.test(f));
   // 只改了界面的只跑受影响的测试（tools/verify.mjs），一台机器就够
-  const full = !files.length || !files.every((f) => DOCS_ONLY.test(f) || UI_ONLY.test(f));
-  const shards = Array.from({ length: full ? SHARDS : 1 }, (_, i) => i + 1);
+  const full = !onlyUi(files, fs.existsSync);
   console.log(
-    [
-      `code=${code}`,
-      `mobile=${any(MOBILE, CHECKS)}`,
-      `design=${any(DESIGN)}`,
-      `full=${full}`,
-      `shards=${JSON.stringify(shards)}`,
-    ].join('\n'),
+    [`code=${code}`, `mobile=${any(MOBILE, CHECKS)}`, `design=${any(DESIGN)}`, `full=${full}`].join(
+      '\n',
+    ),
   );
 }

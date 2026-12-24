@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { CHECKS, DESIGN, DOCS_ONLY, MOBILE, UI_ONLY } from './ci/scope.mjs';
+import { CHECKS, DESIGN, DOCS_ONLY, MOBILE, onlyUi, UI_ONLY } from './ci/scope.mjs';
 import { shard } from './ci/shard.mjs';
 import { GENERATORS } from './gen.mjs';
 
@@ -143,11 +143,7 @@ const docsOnly = !ALL && base.ok && changed.length > 0 && changed.every((f) => D
 
 /** 只改了界面（和文档）：只跑 import 到改动文件的测试 */
 const uiOnly =
-  !ALL &&
-  base.ok &&
-  !docsOnly &&
-  changed.length > 0 &&
-  changed.every((f) => UI_ONLY.test(f) || DOCS_ONLY.test(f));
+  !ALL && base.ok && !docsOnly && onlyUi(changed, (f) => fs.existsSync(path.join(ROOT, f)));
 
 /** 只和代码有关的步骤 */
 const codeStep = (name, fn) => step(name, docsOnly ? () => ({ skip: '只改了文档和设计文件' }) : fn);
@@ -283,11 +279,12 @@ const vitest = (...args) => start(bin('vitest'), [...args, '--reporter=dot']);
 async function tests() {
   if (uiOnly) {
     if (SHARD && SHARD[0] > 1) return { skip: '只改了界面，第 1 份跑完受影响的' };
-    const code = changed.filter((f) => UI_ONLY.test(f) && fs.existsSync(path.join(ROOT, f)));
-    // 删掉的文件看不出谁用过它，全跑
-    if (code.length === changed.filter((f) => UI_ONLY.test(f)).length)
-      return vitest('related', '--run', '--passWithNoTests', ...code);
-    return vitest('run');
+    return vitest(
+      'related',
+      '--run',
+      '--passWithNoTests',
+      ...changed.filter((f) => UI_ONLY.test(f)),
+    );
   }
   if (!SHARD) return vitest('run');
   const { default: config } = await import('../vitest.config.ts');
