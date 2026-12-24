@@ -59,6 +59,7 @@ import {
 } from './delivery-service.ts';
 import { artifactLinks } from './artifact-links.ts';
 import { PORT_PREFIX, queueMrCleanup } from './merge-cleanup.ts';
+import { codeMoved } from './code-fetch-queue.ts';
 import { ApiFailure } from './errors.ts';
 import { openPersonal } from './personal-accounts.ts';
 import {
@@ -509,6 +510,7 @@ export async function deliveryStepFinished(
         state: 'merged',
         mergeSha: String(output.merge_sha ?? ''),
       } as never);
+      await codeMoved(tx, ctx, c.repo_id, mr.targetBranch);
       // the port/ branch is done with once merged: the record and the resolution stay (06 §6.5)
       if (mr.sourceBranch.startsWith(PORT_PREFIX))
         await queueMrCleanup(tx, ctx, merged as typeof mergeRequests.$inferSelect);

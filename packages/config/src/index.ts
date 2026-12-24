@@ -323,6 +323,9 @@ export const ConfigSchema = Type.Object({
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   // 外部插件市场（06 §12.6 第 2 条）隔多少小时从 git 仓库同步一次
   CC_MARKET_SYNC_HOURS: Type.Integer({ minimum: 1, maximum: 720, default: 24 }),
+  // 搜代码（06 §16.20.1 第 34 条）：一个仓库最多等几秒；专用缓存每几分钟更新一次
+  CC_CODE_SEARCH_WAIT_SECONDS: Type.Integer({ minimum: 1, maximum: 60, default: 10 }),
+  CC_CODE_REFRESH_MINUTES: Type.Integer({ minimum: 1, maximum: 1440, default: 10 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
   // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）

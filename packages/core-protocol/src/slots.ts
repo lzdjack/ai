@@ -58,6 +58,7 @@ export const CODE_SLOTS = [
   'code.merge@1',
   'code.close_mr@1',
   'code.delete_branch@1',
+  'code.search@1',
 ] as const;
 export type CodeSlot = (typeof CODE_SLOTS)[number];
 

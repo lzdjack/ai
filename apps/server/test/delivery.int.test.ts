@@ -826,7 +826,15 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     );
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
     expect((await review({ decision: 'approve', expected_head_sha: head })).status).toBe(200);
+    // the copy of the repository's code that is searched is fetched again when its default branch moved
+    const codeMoved = async () =>
+      (
+        await su.query(
+          `select count(*)::int as n from work_items where kind = 'code_fetch' and payload ? 'again'`,
+        )
+      ).rows[0].n as number;
     const testMerge = await playMerge(flowId, () => {});
+    expect(await codeMoved()).toBe(0);
     // merged with the reviewer's own token, at the head they approved
     expect(merged.at(-1)).toMatchObject({ token: 'tok-owner', expected: head });
 
@@ -947,6 +955,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     });
     expect((await review({ decision: 'approve', expected_head_sha: head })).status).toBe(200);
     const mainMerge = await playMerge(flowId, () => {});
+    expect(await codeMoved()).toBe(1);
 
     // 11 three gates now hold; a production releaser clicks
     v = await waitNode(id, 'prod_request', 'waiting_human');

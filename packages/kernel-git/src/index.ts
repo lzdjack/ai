@@ -56,6 +56,30 @@ const reachOf = (
   header: headerOf(credential),
 });
 
+/** The arguments and environment every git command here runs with. */
+export function gitBase(header: string | null = null): {
+  args: string[];
+  env: Record<string, string | undefined>;
+} {
+  return {
+    args: ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null'],
+    env: {
+      PATH: process.env.PATH,
+      HOME: os.tmpdir(),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_TERMINAL_PROMPT: '0',
+      ...(header
+        ? {
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'http.extraHeader',
+            GIT_CONFIG_VALUE_0: header,
+          }
+        : {}),
+    },
+  };
+}
+
 /** git with no system or user config, no prompt, no helper; the header only for that one command. */
 export async function runGit(
   cwd: string,
@@ -63,29 +87,13 @@ export async function runGit(
   header: string | null = null,
   timeoutMs = 120_000,
 ): Promise<string> {
-  const r = await exec(
-    'git',
-    ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', ...args],
-    {
-      cwd,
-      timeout: timeoutMs,
-      maxBuffer: 32 * 1024 * 1024,
-      env: {
-        PATH: process.env.PATH,
-        HOME: os.tmpdir(),
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_TERMINAL_PROMPT: '0',
-        ...(header
-          ? {
-              GIT_CONFIG_COUNT: '1',
-              GIT_CONFIG_KEY_0: 'http.extraHeader',
-              GIT_CONFIG_VALUE_0: header,
-            }
-          : {}),
-      },
-    },
-  );
+  const base = gitBase(header);
+  const r = await exec('git', [...base.args, ...args], {
+    cwd,
+    timeout: timeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+    env: base.env as NodeJS.ProcessEnv,
+  });
   return r.stdout;
 }
 
@@ -149,7 +157,7 @@ export async function addressesOf(raw: string): Promise<{ address: string; famil
  * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
  * Throws AddressRefused.
  */
-async function pinOf(raw: string): Promise<string[]> {
+export async function pinOf(raw: string): Promise<string[]> {
   const addrs = await addressesOf(raw);
   const u = new URL(raw);
   const host = u.hostname.replace(/^\[|\]$/g, '');

@@ -61,6 +61,7 @@ import {
 import { insertRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
+import { codeMoved } from './code-fetch-queue.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 import { ApiFailure } from './errors.ts';
@@ -172,7 +173,7 @@ async function policyOf(
   return { branches: [], ci_paths };
 }
 
-async function credentialIn(
+export async function credentialIn(
   tx: Tx,
   sources: SourceSettings,
   workspaceId: string,
@@ -336,7 +337,7 @@ export function taskGitAccess(
 }
 
 /** The header the platform takes, made here (the network, outside any transaction). */
-async function headerFor(c: Credential): Promise<string | null> {
+export async function headerFor(c: Credential): Promise<string | null> {
   if (c.kind === 'none') return null;
   if (c.kind === 'bound') {
     const h = headerOf((await accessOf(c.svc)).credential);
@@ -347,7 +348,7 @@ async function headerFor(c: Credential): Promise<string | null> {
   return `${h.header}: ${h.value}`;
 }
 
-const sealedHere = (c: Credential) => c.kind === 'plugin' && isSealed(c.credential);
+export const sealedHere = (c: Credential) => c.kind === 'plugin' && isSealed(c.credential);
 /** 本机代码目录: the folder is on the executor's computer, out of the proxy's reach */
 const localHere = (c: Credential) => c.kind === 'plugin' && c.pluginId === KERNEL_LOCAL;
 
@@ -445,6 +446,7 @@ export async function reportPush(
       outcome: 'pushed',
       via: 'runner',
     });
+    await codeMoved(tx, ctx, req.repo_id, req.ref);
   });
   return { ok: true };
 }
@@ -520,6 +522,7 @@ async function recordPushes(
         reason: refused ? [refused.reason, ...(refused.paths ?? [])].join(' ') : null,
         via: 'proxy',
       });
+    for (const { u, refused } of rows) if (!refused) await codeMoved(tx, ctx, c.repo, u.ref);
   };
   if (forTask(c)) await withWorkspaceTx(db, { userId: c.u, workspaceId: c.ws }, write);
   else await withLeaseTx(db, leaseOf(c), write);
