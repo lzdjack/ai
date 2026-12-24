@@ -3068,6 +3068,8 @@ async function recordDelivery(
     projectId: t.projectId,
     row: ticketSummary(t),
   });
+  // what it had stopped for came, and it went on by itself: nobody clicks 重试 then
+  await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
     await tellRoundDelivered(tx, ctx, a.userId, {
       ticket: noticeOf(t),
