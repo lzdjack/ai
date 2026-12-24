@@ -47,10 +47,10 @@ def label(t, right=""):
     return f'<div class="flb" style="display:flex">{t}<span style="margin-left:auto;font-weight:400" class="t3">{right}</span></div>'
 
 
-def fields(name, desc, kind=0, bad=False):
+def fields(name, desc, bad=False):
     ring = ";border-color:var(--red);box-shadow:0 0 0 3px var(--error-halo)" if bad else ""
     return (label("名称", "取自第一个标题") + f'<div class="fld" style="{ring}">{name}</div>'
-            + label("类型") + seg(["编码", "验证", "出卡"], kind) + purpose(desc))
+            + purpose(desc))
 
 
 def purpose(desc):
@@ -84,8 +84,8 @@ link = phone(via(1)
              + f'<div class="row g8" style="margin-top:10px"><div class="fld grow ell" style="min-width:0;white-space:nowrap;font-size:13px">https://gitlab.company.com/web/docs/-/blob/main/form.md</div><span class="chip" style="height:44px;padding:0 14px;border-radius:12px;background:var(--fill);flex:none">读取</span></div>'
              + picked("link", "form.md", "docs/form.md · 4 行")
              + '<div class="flb">和「复用表单组件」内容很像</div>'
-             + option(False, "新建一个 Skill", "两份都留着，名称和类型自己定")
-             + option(True, "作为它的 v4", "名称和类型沿用它的；它现在没启用的草稿会被这份换掉")
+             + option(False, "新建一个 Skill", "两份都留着，名称自己定")
+             + option(True, "作为它的 v4", "名称沿用它的；它现在没启用的草稿会被这份换掉")
              + purpose("审批、考勤这类表单页面都按这份来。") + preview([*LINES[:3], ("1. 表单统一用 TitaForm，不手写 input。", "")], "共 4 行"), dock())
 
 paste = phone(via(2)

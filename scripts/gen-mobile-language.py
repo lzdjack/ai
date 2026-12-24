@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from shell_m import status  # noqa: E402
 
 ZH = dict(back="设置", title="账号与工作空间", tag="我的账号", ws="工作空间", note="2 个 · 点一下就切换", org="团队", me="个人", mine="alex 的个人空间",
-          code="输入邀请口令加入别的团队", lang="界面语言", now="简体中文 (zh-CN)", out="退出登录")
+          code="输入邀请口令加入别的团队", pers="个性化", pers_v="已写", lang="界面语言", now="简体中文 (zh-CN)", out="退出登录")
 EN = dict(back="Settings", title="Account and workspaces", tag="My account", ws="Workspaces", note="2 · tap to switch", org="Team", me="Personal",
-          mine="alex's workspace", code="Enter an invite code to join another team", lang="Display language", now="English (en-US)", out="Sign out")
+          mine="alex's workspace", code="Enter an invite code to join another team", pers="Personalization", pers_v="Set", lang="Display language", now="English (en-US)", out="Sign out")
 
 
 def I(n, s=16, w=None, st=""):
@@ -42,7 +42,7 @@ def account(t):
     <div class="col grow" style="min-width:0;gap:2px"><span class="f17 w7">alex</span><span class="f12 t3 ell">alex@company.com</span></div><span class="tag">{t["tag"]}</span></div></div>
   <div class="gh">{t["ws"]}<em style="color:var(--text-3);font-weight:500">{t["note"]}</em></div>
   <div class="grp glass">{ws("星","var(--blue)","星辰研发中心",t["org"],True)}{ws(I("user",15,2.4),"var(--text-3)",t["mine"],t["me"])}</div>
-  <div class="grp glass" style="margin-top:14px">{ir("link","var(--purple)",t["code"])}{ir("globe","var(--blue)",t["lang"],t["now"])}</div>
+  <div class="grp glass" style="margin-top:14px">{ir("link","var(--purple)",t["code"])}{ir("spark","var(--orange)",t["pers"],t["pers_v"])}{ir("globe","var(--blue)",t["lang"],t["now"])}</div>
   <div class="grp glass" style="margin-top:14px"><div class="ir" style="justify-content:center;color:var(--ink-red);font-weight:600">{t["out"]}</div></div>
 </div>'''
 

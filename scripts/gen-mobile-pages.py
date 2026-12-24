@@ -356,23 +356,25 @@ def m_rb_result():
 
 
 # ============ 板 4：Skills · 设置 ============
+SK_BG = "linear-gradient(160deg,#C58BFF,#6A3DF0)"
+
+
 def m_skills():
-    def sk(n, d, kind, extra=""):
-        bg = "linear-gradient(160deg,#5AA0FF,#1F6FFF)" if kind == "编码" else "linear-gradient(160deg,#5EDB7A,#28B04F)"
-        return f'<div class="lr"><span class="av2" style="width:38px;height:38px;border-radius:11px;background:{bg}">{I("code" if kind=="编码" else "eye",18,2)}</span><div class="grow mn"><div class="row g6"><span class="lt ell grow">{n}</span>{extra}</div><div class="ls ell" style="margin-top:2px">{d}</div></div></div>'
+    def sk(n, d, extra=""):
+        return f'<div class="lr"><span class="av2" style="width:38px;height:38px;border-radius:11px;background:{SK_BG}">{I("layers",18,2)}</span><div class="grow mn"><div class="row g6"><span class="lt ell grow">{n}</span>{extra}</div><div class="ls ell" style="margin-top:2px">{d}</div></div></div>'
     inner = f'''<div class="pad">
-  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">编码和验证规则</div><div class="lgt">Skills</div></div><span class="nb2 glass">{I("download",17)}</span><span class="nb2" style="margin-left:8px;background:var(--btn-pri-bg);color:#fff">{I("plus",18,2.4)}</span></div>
-  <div class="cc-m-seg" style="margin-top:12px"><span class="on">全部</span><span>编码</span><span>验证</span></div>
-  <div class="gh">我的<span>3</span></div>
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">AI 照着做的方法</div><div class="lgt">Skills</div></div><span class="nb2 glass">{I("download",17)}</span><span class="nb2" style="margin-left:8px;background:var(--btn-pri-bg);color:#fff">{I("plus",18,2.4)}</span></div>
+  <div class="cc-m-seg" style="margin-top:12px"><span class="on">Skills</span><span>学到的 3</span></div>
+  <div class="gh">我的<span>4</span></div>
   <div class="grp glass">
-    {sk("页面交互回归 · 我的版本","草稿 v2 · PC 15:02 保存","验证",'<span class="tag tg-o">草稿</span>')}
-    {sk("复用表单组件","审批 · 考勤 在用","编码")}
-    {sk("权限类问题先换角色","从对话保存 · 考勤","验证")}
+    {sk("页面交互回归 · 我的版本","修单：审批 · PC 15:02 保存",'<span class="tag tg-o">草稿</span>')}
+    {sk("复用表单组件","修单：审批、考勤")}
+    {sk("收银组分诊","分诊")}
+    {sk("旧版弹窗规范","没有地方在用",'<span class="tag tg-n">60 天没用过</span>')}
   </div>
   <div class="gh">平台内置<span>3</span></div>
   <div class="grp glass">
-    {sk("页面交互回归","OKR · 审批 在用","验证",'<span class="tag tg-n">内置</span>')}
-    {sk("最小改动修复","全局默认","编码",'<span class="tag tg-n">内置</span>')}
+    {sk("页面交互回归","修单：OKR、审批",'<span class="tag tg-n">内置</span>')}
   </div>
 </div>{tabbar("sk", 23)}'''
     return phone(inner)
@@ -783,14 +785,13 @@ def m_empty_search():
 
 
 def m_empty_sk():
-    def sk(n, kind):
-        bg = "linear-gradient(160deg,#5AA0FF,#1F6FFF)" if kind == "编码" else "linear-gradient(160deg,#5EDB7A,#28B04F)"
-        return f'<div class="ir" style="min-height:48px"><span class="ii" style="background:{bg}">{I("code" if kind=="编码" else "eye",14,2)}</span><span class="grow">{n}</span><span class="tag tg-n">内置</span></div>'
+    def sk(n):
+        return f'<div class="ir" style="min-height:48px"><span class="ii" style="background:{SK_BG}">{I("layers",14,2)}</span><span class="grow">{n}</span><span class="tag tg-n">内置</span></div>'
     def opt(ic, bg, t, d, pri=False):
         st = "background:color-mix(in srgb,var(--blue) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--blue) 45%,transparent)" if pri else "background:var(--fill)"
         return f'<div class="col" style="flex:1;min-width:0;padding:11px 10px;border-radius:14px;gap:5px;{st}"><span class="ii" style="width:28px;height:28px;border-radius:8px;background:{bg};display:flex;align-items:center;justify-content:center;color:#fff">{I(ic,14,2)}</span><span class="f13 w7">{t}</span><span class="f11 t2" style="line-height:1.45">{d}</span></div>'
     inner = f'''<div class="pad">
-  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">编码和验证规则</div><div class="lgt">Skills</div></div><span class="nb2 glass">{I("download",17)}</span><span class="nb2" style="margin-left:8px;background:var(--btn-pri-bg);color:#fff">{I("plus",18,2.4)}</span></div>
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">AI 照着做的方法</div><div class="lgt">Skills</div></div><span class="nb2 glass">{I("download",17)}</span><span class="nb2" style="margin-left:8px;background:var(--btn-pri-bg);color:#fff">{I("plus",18,2.4)}</span></div>
   <div class="col" style="align-items:center;text-align:center;margin-top:22px">{_eic("linear-gradient(160deg,#C08BFF,#8A4DFF)","layers")}
     <div style="font-size:21px;font-weight:800;margin-top:12px">还没有自己的 Skill</div>
     <div class="f13 t2" style="margin-top:6px">Bot 现在只用平台内置的 4 条规则</div></div>
@@ -800,7 +801,7 @@ def m_empty_sk():
     {opt("copy","linear-gradient(160deg,#5EDB7A,#28B04F)","复制内置","改成自己<br>的版本")}
   </div>
   <div class="gh">平台内置<span>4</span></div>
-  <div class="grp glass">{sk("最小改动修复","编码")}{sk("组件包升级","编码")}{sk("页面交互回归","验证")}{sk("接口回归","验证")}</div>
+  <div class="grp glass">{sk("最小改动修复")}{sk("组件包升级")}{sk("页面交互回归")}{sk("接口回归")}</div>
 </div>{tabbar("sk", 35)}'''
     return phone(inner)
 
@@ -1898,40 +1899,46 @@ def _mem_list(top, body):
     return f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:40px;display:flex;flex-direction:column;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 28px);mask-image:linear-gradient(0deg,transparent 0,#000 28px)">{body}</div>'
 
 
+def _mem_grp(t, n):
+    return f'<div class="row g8" style="padding:10px 0 7px;border-top:1px solid var(--hair)"><span class="f13 w7">{t}</span><span class="tg tg-n">{n}</span></div>'
+
+
 def m_memory():
     pend = (f'<div class="dcard" style="margin:0;padding:13px 14px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))">'
             f'<div class="row g8"><span style="font-size:15px;font-weight:700">待你确认</span><span class="tg tg-o">1</span></div>'
-            f'<div class="f12 t3" style="margin:3px 0 8px;line-height:1.5">记这条的那一轮读过工单原文，你确认了才会用</div>'
-            f'<div style="font-size:14.5px;line-height:1.5">审批中心的测试环境每周三 20:00 重置数据，复测要避开</div>'
-            f'<div class="f12 t3" style="margin-top:3px">AI 在「点击分组后界面卡住」里记下 · 今天 10:12</div>'
-            f'{_mbtns(("不对，删掉", _SEC), ("对，记下", _PRI))}</div>')
+            f'<div style="font-size:14.5px;line-height:1.5;margin-top:6px">老接口 /v1/flow 下个月下线，新代码用 /v2/flow</div>'
+            f'<div class="f12 t3" style="margin-top:3px">李娜提的 · 批准后修审批的每一单都带</div>'
+            f'{_mbtns(("不批", _SEC), ("批准", _PRI))}</div>')
+    team = _mem_sec("共用经验", "全队的 AI 都会带上，你教过一次，同事不用再教",
+                    _mem_grp("审批中心", 14)
+                    + _mem_row("撤回后要清掉草稿缓存，不然再提交状态会错", "你教的 · 近 60 天带进 7 张单")
+                    + _mem_row("审批单的打印样式在 print.less，不在组件里", "周宁教的（已离开）· 近 60 天没用过")
+                    + _mem_grp("全团队", 9)
+                    + _mem_row("正式环境发布窗口是工作日 10:00–17:00", "王敏写的 · 近 60 天带进 31 张单"), 23)
+    inner = f'''{nav("话题和任务", "记忆与规则", "")}
+{_mem_list(100, f"""
+  <div class="f12 t3" style="line-height:1.5;padding:0 2px">你教一次，全队都会 · 只有个人习惯留在你自己这里</div>
+  {pend}
+  {team}""")}'''
+    return phone(inner)
+
+
+def m_memory_more():
+    share = (f'<div style="margin:6px 0 8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--blue) 8%,transparent)"><div class="f13" style="line-height:1.5">有 6 条说的是项目的事，同事现在还用不上</div>'
+             f'<button class="bigbtn" style="margin-top:8px;height:44px;background:var(--btn-pri-bg);color:#fff">挑一挑，给全队用</button></div>')
+    mem = _mem_sec("只有我", "你的个人习惯，别人看不到，管理员也看不到",
+                   share + _mem_row("先给我看结论，再讲过程", "你写的 · 12 月 3 日")
+                   + _mem_row("补卡失败先查班次缓存", "AI 在主对话里记下 · 可以给全队用")
+                   + _mem_add("写一条，默认给全队用"), 8)
     rules = _mem_sec("记住的要求", "你亲口说过、点过「记住」的话，每次回答都带上",
                      _mem_row("「改动超过 3 个文件先问我」", "所有对话 · 一直有效")
                      + _mem_row("「这周先别动支付模块」", "所有对话 · 12 月 20 日前")
                      + _mem_row("「回答用中文，代码注释用英文」", "只在「下周发布节奏」· 一直有效"), 3)
     inner = f'''{nav("话题和任务", "记忆与规则", "")}
 {_mem_list(100, f"""
-  <div class="f12 t3" style="line-height:1.5;padding:0 2px">AI 同事回答时会带上这些 · 你的只有你看得到</div>
-  {pend}
-  {rules}""")}'''
-    return phone(inner)
-
-
-def m_memory_more():
-    mem = _mem_sec("记忆", "带上最近 30 条；改过的算你写的",
-                   _mem_row("我负责审批中心和工单两个项目，前端代码在 approval-web", "你写的 · 12 月 3 日")
-                   + _mem_row("张伟提的单通常在 Safari 上复现", "AI 在主对话里记下 · 12 月 12 日")
-                   + _mem_add("写一条"), 2)
-    team = _mem_sec("团队知识", "每个人的 AI 同事都会带上；成员提，管理员批准才生效",
-                    _mem_row("正式环境发布窗口是工作日 10:00–17:00", "管理员批准 · 11 月 28 日")
-                    + _mem_row("老接口 /v1/flow 下个月下线，新代码用 /v2/flow", "李娜提的 · 待管理员批准",
-                               '<span class="tg tg-o" style="flex:none">待批准</span>')
-                    + _mem_add("提一条团队知识"), 2)
-    inner = f'''{nav("话题和任务", "记忆与规则", "")}
-{_mem_list(100, f"""
   {mem}
-  {team}
-  <div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("lock",13)}改代码的任务和定时不带记忆；批准团队知识要在电脑上</div>""")}'''
+  {rules}
+  <div class="row g6 f12 t3" style="padding:10px 12px;border-radius:12px;background:var(--fill);line-height:1.5">{I("lock",13)}你自己的习惯不进修单，换个人修结果也一样</div>""")}'''
     return phone(inner)
 
 
@@ -2164,7 +2171,7 @@ BOARDS = {
     "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "ai-routine": ("移动端 · AI 同事 · 定时", [(m_routine_card, "建定时 · 确认卡", "几点跑、做什么、能用哪几样工具，确认后不再变"), (m_routine, "定时详情", "每次跑的结果按时间排，要改回主对话说")]),
     "ai-uis": ("移动端 · AI 同事 · 结果卡的零件", [(m_uis_home, "主对话里的早报卡", "定时照 Skill 交的卡按时间插进来；点按钮发进主对话，按你的权限做"), (m_uis_more, "其他零件", "进度、表格、按钮；App 认不得的那一块提示更新")]),
-    "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "记忆可以写、改、删；团队知识在电脑上批准")]),
+    "ai-memory": ("移动端 · AI 同事 · 记忆与规则", [(m_memory, "记忆与规则", "「话题和任务」最下面一行进来；待你确认的排最前"), (m_memory_more, "往下看", "说的是项目的那几条，一次给全队用")]),
     "ai-feed": ("移动端 · AI 同事 · 动态", [(m_feed, "动态", "「话题和任务」最上面进来；主动检查发现和定时结果都在这里"), (m_feed_settings, "主动检查设置", "默认关闭 · 查什么、多久一次、免打扰时段不推送结束后汇总一条")]),
     "ly-blocks": ("移动端 · 可搭界面 · 区块", [(m_ly_board, "团队看板", "工单列表最上面一行进来；电脑上两栏，手机上从上往下排"), (m_ly_ticket, "工单里的团队区块", "放在对话最上面，点标题能收起"), (m_ly_empty, "还没搭的时候", "只有能搭团队界面的人看得到；手机上让 AI 同事起草，拖零件到电脑上")]),
     "ly-states": ("移动端 · 可搭界面 · 卡片的几种样子", [(m_ly_states, "卡片没出数的时候", "一张卡出错、认不得、没数据或正在查，别的卡照常"), (m_ly_noperm, "没权限的人请 AI 起草", "能看预览，保存是灰的")]),

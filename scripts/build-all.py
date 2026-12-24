@@ -73,6 +73,8 @@ GENERATORS = [
     ("gen-flow.py",),
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
     ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
+    ("gen-learning.py",),           # 依赖 shell_pc、pages_pc（SE1 共用经验与学到的草稿）
+    ("gen-mobile-learning.py",),    # 依赖 shell_m
     ("gen-mobile-skill-import.py",),  # 依赖 shell_m（手机上导入 Skill）
     ("gen-missing-gaps.py",),       # 依赖 onboard-pc-4 / onboard-pc-prod / pc-code / pc-evidence
 ]
@@ -96,6 +98,8 @@ RENDERS = [
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
     ("v5/pc-ai-uis.html", "", "pages/PC-AI同事-结果卡零件"),
     ("v5/pc-ai-memory.html", "", "pages/PC-AI同事-记忆与规则"),
+    ("v5/pc-teach.html", "", "pages/PC-AI同事-教它一次"),
+    ("v5/pc-teach-states.html", "", "pages/PC-AI同事-教它一次-各种状态", 1440, 1720),
     ("v5/pc-ai-feed.html", "", "pages/PC-AI同事-动态"),
     ("v5/pc-ly-board.html", "", "pages/PC-可搭界面-团队看板"),
     ("v5/pc-ly-slot.html", "", "pages/PC-可搭界面-工单详情区块空态"),
@@ -114,6 +118,8 @@ RENDERS = [
     ("v5/pc-skills.html", "", "pages/PC-Skills"),
     ("v5/pc-skimport.html", "", "pages/PC-Skills-导入"),
     ("v5/pc-skhistory.html", "", "pages/PC-Skills-版本历史"),
+    ("v5/pc-learned.html", "", "pages/PC-Skills-学到的草稿"),
+    ("v5/pc-learned-states.html", "", "pages/PC-Skills-学到的草稿-各种状态", 1440, 860),
     ("v5/pc-code.html", "", "pages/PC-代码改动"),
     ("v5/web-admin-blueprint.html", "", "pages/PC-企业管理后台-蓝图"),
     ("v5/web-admin-roles.html", "", "pages/PC-企业管理后台-角色策略"),
@@ -325,6 +331,8 @@ RENDERS = [
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-language.html", "", "pages/移动端-界面语言", 1880, 1000),
     ("v5/m-skill-import.html", "", "pages/移动端-Skills-导入", 2320, 1000),
+    ("v5/m-teach.html", "", "pages/移动端-AI同事-教它一次", 2320, 1000),
+    ("v5/m-learned.html", "", "pages/移动端-Skills-学到的草稿", 1880, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-approval.html", "", "pages/移动端-发布-负责人审批", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),
