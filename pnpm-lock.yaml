@@ -471,9 +471,6 @@ importers:
       playwright-core:
         specifier: 1.65.0
         version: 1.65.0
-      typebox:
-        specifier: 1.4.7
-        version: 1.4.7
 
   packages/config:
     dependencies:

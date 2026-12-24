@@ -9,15 +9,15 @@ import type {
   AgentSandbox,
   BrowserLocator,
   BrowserRepro,
+  BrowserRunFacts,
   BrowserStep,
-  DistReplaceInvariants,
   MockRule,
   ReplayFile,
 } from '@cloudcraft/core-protocol';
 import { locatorError } from '@cloudcraft/core-protocol';
 import { INTEGRITY_GUARD, rewriteEntry } from './entry.ts';
 import { DistAssetMatcher } from './matcher.ts';
-import { Recorder, redactTrace, sha256Of } from './record.ts';
+import { Recorder, redactTrace, sha256Of, type Encode, type NoVideo } from './record.ts';
 import { signIn, type SignInAccount } from './login.ts';
 import { fetchUpstream, openBrowser, type Msg } from './session.ts';
 
@@ -35,12 +35,8 @@ export interface BrowserRunOptions {
   timeoutMs?: number;
   /** answers injected for matching requests (06 §5.2 route interception, §14.6 item 6) */
   mockRules?: MockRule[];
-  /** record the run (06 §5.2): the video needs ffmpeg on the host, replay.json does not */
-  record?: {
-    ffmpeg: string;
-    /** the encode runs inside it, e.g. once a transcode slot is free (06 §5.3a); default: at once */
-    gate?: <T>(encode: () => Promise<T>) => Promise<T>;
-  };
+  /** record the run (06 §5.2) and encode the video with this; replay.json does not need it */
+  record?: Encode;
   /** what this run should do; a trace is kept when it does otherwise (default: pass) */
   expectPass?: boolean;
   /** values to take out of the trace wherever they appear (accounts, cookies) */
@@ -61,15 +57,11 @@ export interface BrowserStepResult {
   end_ms?: number;
 }
 
-export interface BrowserRunResult {
-  passed: boolean;
+export interface BrowserRunResult extends BrowserRunFacts {
   /** index of the first step that did not hold */
   failed_step: number | null;
-  /** the run stopped on an expect_text that did not hold (not on a broken click or a crash) */
-  failed_on_assert: boolean;
   steps: BrowserStepResult[];
   screenshots: { name: string; file: string; sha256: string }[];
-  invariants: DistReplaceInvariants;
   console_errors: string[];
   network_errors: { url: string; status: number }[];
   /** requests refused because they left the allowed origins */
@@ -78,6 +70,7 @@ export interface BrowserRunResult {
   stale: string[];
   /** the recorded session (06 §5.2): video, replay.json, and the trace of a run gone unexpectedly */
   video?: { file: string; sha256: string };
+  no_video?: NoVideo;
   replay?: { file: string; sha256: string; duration_ms: number };
   trace?: { file: string; sha256: string };
   error?: string;
@@ -250,14 +243,20 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
   const onAbort = () => session.kill();
   o.signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    await session.ready;
+    try {
+      await session.ready;
+    } catch (e) {
+      res.stopped = 'start';
+      throw e;
+    }
     if (o.login) {
       signingIn = true;
       const r = await signIn(cmd, o.envUrl, o.login).finally(() => (signingIn = false));
-      if (r.state !== 'ok' && r.state !== 'no_login')
+      if (r.state !== 'ok' && r.state !== 'no_login') {
+        res.stopped = session.gone() ? 'lost' : r.opened ? 'sign_in' : 'env';
         throw new Error(`sign-in: ${r.state}${r.error ? ` (${r.error})` : ''}`);
+      }
     }
-    if (rec) await cmd({ op: 'record_start' });
     const steps: BrowserStep[] = o.repro.steps;
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i]! as Record<string, unknown>;
@@ -281,8 +280,16 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
       else r = await cmd({ op, loc, value: s.value });
 
       const data = r.data as
-        | { ok?: boolean; actual?: string | null; box?: ReplayFile['steps'][number]['box'] }
+        | {
+            ok?: boolean;
+            actual?: string | null;
+            box?: ReplayFile['steps'][number]['box'];
+            status?: number;
+          }
         | undefined;
+      // the environment itself is down: there is no page to look at
+      if (op === 'goto' && r.ok === true && (data?.status ?? 0) >= 500)
+        r = { t: 'done', ok: false, error: `the page answered ${data!.status}` };
       const ok = r.ok === true && (op !== 'expect_text' || data?.ok === true);
       const end = rec?.now();
       res.steps.push({
@@ -307,15 +314,28 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
       if (!ok) {
         res.failed_step = i;
         res.failed_on_assert = op === 'expect_text' && r.ok === true && !res.invariants.page_crash;
+        if (session.gone()) res.stopped = 'lost';
         await shot('failed');
         break;
+      }
+      // from the first page on, once it shows something: before that there is only blank
+      if (rec && !rec.begun && op === 'goto') {
+        await cmd({ op: 'content' });
+        rec.begin();
+        await cmd({ op: 'record_start' });
       }
     }
     if (res.failed_step === null) {
       res.passed = !res.invariants.page_crash;
       await shot('final');
     }
-    if (rec) await recorded(rec);
+    if (rec?.begun) await recorded(rec);
+    else
+      for (const s of res.steps) {
+        // there is no video these would be on
+        delete s.start_ms;
+        delete s.end_ms;
+      }
   } catch (e) {
     res.error = (e as Error).message;
   } finally {
@@ -332,9 +352,9 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     await cmd({ op: 'record_stop' });
     const duration = r.now();
     const base = path.join(o.outDir, o.prefix);
-    const encode = () => r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
-    const video = await (o.record!.gate ? o.record!.gate(encode) : encode());
-    if (video) res.video = video;
+    const video = await r.encode(o.record!, `${base}-replay.mp4`, duration);
+    if (typeof video === 'string') res.no_video = video;
+    else res.video = video;
     const file: ReplayFile = {
       schema: 1,
       duration_ms: duration,

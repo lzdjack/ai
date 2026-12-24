@@ -2,7 +2,7 @@
 // secrets masked on the host, sent when the step ends. The page reads it whole, so it keeps to 4 MiB
 // (recordings may be bigger: EVIDENCE_LIMIT is the upload cap, not this).
 import { redactText, redactUrl, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
-import { type StepLog, type StepLogLine, type StepLogSection } from '@cloudcraft/core-protocol';
+import type { BrowserStep, StepLog, StepLogLine, StepLogSection } from '@cloudcraft/core-protocol';
 
 const LOG_LIMIT = 4 * 1024 * 1024;
 
@@ -50,16 +50,29 @@ export function textSection(
   return { ...o, lines, omitted };
 }
 
-export function browserSection(side: 'base' | 'head', r: BrowserRunResult): StepLogSection {
+/** `· expected to contain: 已提交`, for an assert that did not hold */
+const expectation = (s: BrowserStep | undefined) =>
+  s && 'expect_text' in s
+    ? ` · expected ${s.mode === 'equals' ? 'exactly' : s.mode === 'not_contains' ? 'not to contain' : 'to contain'}: ${s.expect_text}`
+    : '';
+
+/** @param judged the run says something about the fix; else nothing in it is right or wrong */
+export function browserSection(
+  side: 'base' | 'head',
+  r: BrowserRunResult,
+  plan: BrowserStep[],
+  judged: boolean,
+): StepLogSection {
   const lines: StepLogLine[] = [
     ...r.steps.map((s): StepLogLine => ({
       text: clean(
         `${s.step + 1}. ${s.op} · ${s.ok ? 'ok' : 'failed'} · ${s.ms} ms${s.error ? ` · ${s.error}` : ''}${
-          s.actual ? ` · actual: ${s.actual}` : ''
-        }`,
+          s.ok ? '' : expectation(plan[s.step])
+        }${s.actual ? ` · actual: ${s.actual}` : ''}`,
       ),
       ...(s.ok ? {} : { level: 'error' as const }),
     })),
+    ...(r.invariants.page_crash ? [{ text: 'the page crashed', level: 'error' as const }] : []),
     ...r.console_errors.map((e): StepLogLine => ({ text: clean(`console: ${e}`), level: 'error' })),
     ...r.network_errors.map((e): StepLogLine => ({
       text: clean(`network: ${e.status} ${e.url}`),
@@ -69,7 +82,7 @@ export function browserSection(side: 'base' | 'head', r: BrowserRunResult): Step
   ];
   return {
     kind: `browser-${side}`,
-    ok: side === 'base' ? r.failed_on_assert : r.passed,
+    ...(judged ? { ok: side === 'base' ? r.failed_on_assert : r.passed } : {}),
     lines,
     omitted: 0,
   };

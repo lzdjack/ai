@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openBotBrowser } from '@cloudcraft/browser-sandbox';
+import { runBrowserRepro } from '@cloudcraft/browser-sandbox';
 import { remove } from '@cloudcraft/kernel-git/files';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cachesDir, workspaceCaches } from '../src/sandbox/caches.ts';
@@ -312,23 +312,34 @@ console.log(cjs, at === process.cwd(), /^[A-Z]:.app$/.test(at));
       .createServer((_q, a) =>
         a
           .setHeader('content-type', 'text/html; charset=utf-8')
-          .end(`<h1>审批</h1><button onclick="this.textContent='点到了'">按钮</button>`),
+          .end('<body><script src="/app/main.js"></script></body>'),
       )
       .listen(0, '127.0.0.1');
     await new Promise((done) => site.once('listening', done));
-    const b = openBotBrowser({
-      // the page is reached through the host: the run itself has no network
-      sandbox: agentSandbox(s, { image: 'browser', network: 'none', mounts: [] }),
-      envUrl: `http://127.0.0.1:${(site.address() as net.AddressInfo).port}/`,
-      readOnly: false,
-    });
+    const dist = path.join(dir, 'dist');
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, 'index.html'), '<script src="/app/main.js"></script>');
+    fs.writeFileSync(
+      path.join(dist, 'main.js'),
+      `document.body.innerHTML = '<button>按钮</button>';
+document.querySelector('button').onclick = (e) => { e.target.textContent = '点到了'; };`,
+    );
     try {
-      const opened = await b.open('/');
-      const ref = /button "按钮" \[ref=(\w+)\]/.exec(opened.text)?.[1];
-      expect(ref, opened.text).toBeTruthy();
-      expect((await b.act({ action: 'click', ref: ref! })).text).toContain('点到了');
+      const r = await runBrowserRepro({
+        // the page is reached through the host: the run itself has no network
+        sandbox: agentSandbox(s, { image: 'browser', network: 'none', mounts: [] }),
+        repro: {
+          repo: 'demo',
+          steps: [{ goto: '/' }, { click: { text: '按钮' } }, { expect_text: '点到了' }],
+        },
+        distDir: dist,
+        envUrl: `http://127.0.0.1:${(site.address() as net.AddressInfo).port}/`,
+        assetUrlPatterns: ['/app/'],
+        outDir: path.join(dir, 'shots'),
+        prefix: 'head',
+      });
+      expect(r.passed, JSON.stringify(r)).toBe(true);
     } finally {
-      await b.close();
       site.close();
     }
   });

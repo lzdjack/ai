@@ -2,7 +2,9 @@
 // and pass on the fix, then the changed repos' typecheck and tests must pass, all in a
 // sandbox with no network. A browser repro (06 §5.2) is replayed on the test environment with the
 // repo's base build, then its fix build swapped in: it must stop on an assertion before and pass
-// after, with the four replacement invariants holding both times. The repro files and the test config
+// after, with the four replacement invariants holding both times. One that could not tell (no browser,
+// the environment down, a step that does not work) only says why: it neither fails the round nor sends
+// it back (06 §16.21 第 9 条). The repro files and the test config
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
 // The Bot's tests may not have got weaker (test-guard), and the repro tests frozen in earlier rounds must
 // still pass (ratchet); a person's change is not held to either, it counts as high risk instead.
@@ -17,6 +19,7 @@ import { remove } from '@cloudcraft/kernel-git/files';
 import {
   runBrowserRepro,
   type BrowserRunResult,
+  type Encode,
   type SignInAccount,
 } from '@cloudcraft/browser-sandbox';
 import {
@@ -25,13 +28,14 @@ import {
   EVIDENCE_TYPES,
   RECORDING_NAMES,
   WORKSPACE_LOST,
+  browserOutcome,
   deliveryRejected,
   diffName,
   evidenceName,
-  invariantsHold,
-  type BrowserRepro,
+  type BrowserOutcome,
   type FailedCheck,
   type HumanDelivery,
+  type PageUnproven,
   type RatchetTest,
   type RepoSpec,
   type StepAssignment,
@@ -72,9 +76,9 @@ export interface ReplayOptions {
     contentType: string,
     data: Buffer,
   ) => Promise<void>;
-  /** records the browser runs (06 §5.2): the video needs it, replay.json does not */
-  ffmpeg?: string;
-  /** builds, browsers and video encodes wait for their slots (06 §5.3a) */
+  /** encodes the browser runs' videos (06 §5.2); replay.json does not need it */
+  encode?: Encode;
+  /** builds and browsers wait for their slots (06 §5.3a) */
   slots: SlotPool;
   /** the secret of the environment account a browser repro signs in as */
   envSecret?: EnvSecret;
@@ -136,13 +140,6 @@ async function onTaskBranch(
   ws.save();
   return ws;
 }
-
-/** The verdicts that take the page opened with the fix's build. */
-const PAGE_CHECKS = [
-  'browser_fails_before',
-  'browser_passes_after',
-  'replacement_invariants',
-] as const;
 
 /** The verdict a run of the replay decides. */
 const CHECK_OF: Record<string, string> = {
@@ -291,43 +288,39 @@ export function replayStep(o: ReplayOptions): StepHandler {
     // the checks the template picked; a plan that names none runs all of them
     const picked = (step.config as { checks?: VerifyCheck[] }).checks;
     const wants = (c: VerifyCheck) => !picked || picked.includes(c);
-    const browser = wants('replay')
-      ? (delivery as { browser_repro?: BrowserRepro }).browser_repro
-      : undefined;
-    const target = browser ? spec.get(browser.repo) : undefined;
+    const pageRepro = wants('replay') ? task?.browser_repro : undefined;
+    const target = pageRepro ? spec.get(pageRepro.repo) : undefined;
     const envUrl = (step.config as { env_url?: string }).env_url;
-    if (browser) {
+    /** why the page repro says nothing about the fix, once that is known (06 §16.21 第 9 条) */
+    let unproven: PageUnproven | null = null;
+    let login: SignInAccount | undefined;
+    if (pageRepro) {
       if (
         target?.verify_strategy !== 'browser_dist_replace' ||
         !target.dist_dir ||
         !target.asset_url_patterns?.length
       )
-        return fail(`${browser.repo} is not set up for browser verification`);
-      if (!envUrl) return fail('browser repro without a test environment (config.env_url)');
-    }
-    // the account the repro signs in as (06 §5.2 browser_login): its secret is fetched for the runs
-    const account = browser?.account
-      ? ((step.config as { env_accounts?: BotEnvAccount[] }).env_accounts ?? []).find(
-          (a) => a.role === browser.account,
-        )
-      : undefined;
-    if (browser?.account && !account)
-      return fail(
-        `the browser repro signs in as "${browser.account}", an account the environment does not have`,
-      );
-    let login: SignInAccount | undefined;
-    if (account) {
-      try {
-        login = {
-          credentialType: account.credential_type,
-          ...(account.account_name ? { accountName: account.account_name } : {}),
-          secret: (await o.envSecret?.(step, account.credential_ref)) ?? '',
-        };
-      } catch (e) {
-        return fail(`the account "${account.role}" could not be fetched: ${(e as Error).message}`);
+        unproven = 'assets';
+      else if (!envUrl) unproven = 'env';
+      else if (pageRepro.account) {
+        // the account the repro signs in as: its secret is fetched for the runs
+        const account = (
+          (step.config as { env_accounts?: BotEnvAccount[] }).env_accounts ?? []
+        ).find((a) => a.role === pageRepro.account);
+        const secret = account
+          ? await o.envSecret?.(step, account.credential_ref).catch(() => '')
+          : '';
+        if (account && secret)
+          login = {
+            credentialType: account.credential_type,
+            ...(account.account_name ? { accountName: account.account_name } : {}),
+            secret,
+          };
+        else unproven = 'account';
       }
-      if (!login.secret) return fail(`the account "${account.role}" could not be fetched`);
     }
+    // the repro that can be tried: its repo is built before and after the fix, and the page opened
+    const browser = unproven ? undefined : pageRepro;
 
     const frozen = human ? [] : ((step.config as { ratchet?: RatchetTest[] }).ratchet ?? []);
     const weakened = human ? [] : await weakenedTests(ws, changes, frozen);
@@ -541,7 +534,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
 
     // the browser runs, once per build, in the sandbox with no network (06 §5.2)
     let runs: { base: BrowserRunResult; head: BrowserRunResult } | null = null;
-    if (browser && passes(`base-build-${browser.repo}`) && passes(`head-build-${browser.repo}`)) {
+    /** the fix builds: what the page repro says is then its own, else the build is what does not hold */
+    const built = !!browser && passes(`head-build-${browser.repo}`);
+    if (built && !passes(`base-build-${browser.repo}`)) unproven = 'base_build';
+    // built, but the output is not where the repository says it is
+    else if (built && ['base', 'head'].some((w) => !fs.existsSync(path.join(outDir, `${w}-dist`))))
+      unproven = 'assets';
+    else if (built) {
       digests[`browser_repro:${browser.repo}`] = crypto
         .createHash('sha256')
         .update(JSON.stringify(browser))
@@ -569,10 +568,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
             signal,
             mockRules: browser.mock_rules ?? [],
             ...(login ? { login } : {}),
-            record: {
-              ffmpeg: o.ffmpeg ?? 'ffmpeg',
-              gate: (encode) => o.slots.hold('transcode', undefined, encode),
-            },
+            ...(o.encode ? { record: o.encode } : {}),
             // the bug shows before the fix and is gone after it; a trace is kept when not
             expectPass: when === 'head',
           }),
@@ -593,6 +589,8 @@ export function replayStep(o: ReplayOptions): StepHandler {
         await upload(side, RECORDING_NAMES.trace, EVIDENCE_TYPES.trace, run.trace?.file);
       }
     }
+    const outcome: BrowserOutcome | null = runs && browserOutcome(runs.base, runs.head);
+    if (outcome?.kind === 'unproven') unproven = outcome.code;
 
     // last, and only when the rest could be run: the work tree is on the branch again
     const ratchet =
@@ -646,17 +644,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
               : {}),
           }
         : {}),
-      ...(browser
+      ...(outcome && outcome.kind !== 'unproven'
         ? {
-            browser_fails_before: !!runs?.base.failed_on_assert,
-            browser_passes_after: !!runs?.head.passed,
-            replacement_invariants:
-              !!runs &&
-              invariantsHold(runs.base.invariants) &&
-              invariantsHold(runs.head.invariants),
+            browser_fails_before: true,
+            browser_passes_after: outcome.kind === 'proved',
+            replacement_invariants: true,
           }
         : {}),
       ...general('build', builds),
+      // built for the page even when the template picked no build: it does not hold all the same
+      ...(browser && !built ? { build: false } : {}),
       ...general('typecheck', typechecks),
       ...general('tests', tests),
       ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
@@ -673,13 +670,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
       network: 'none',
       verdict,
       results,
-      ...(browser && runs
+      ...(pageRepro && (runs || unproven)
         ? {
             browser: {
-              repo: browser.repo,
-              env_url: envUrl,
-              base: summary(runs.base),
-              head: summary(runs.head),
+              repo: pageRepro.repo,
+              env_url: envUrl ?? '',
+              ...(unproven ? { unproven } : {}),
+              ...(runs ? { base: summary(runs.base), head: summary(runs.head) } : {}),
             },
           }
         : {}),
@@ -694,6 +691,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
       digests,
       ms: r.ms,
     };
+    /** the build before the fix, only there for the page: broken on its own, it is not the fix's doing */
+    const aside = (tag: string) => built && tag === `base-build-${browser.repo}`;
+    const pages = runs
+      ? (['base', 'head'] as const).map((side) =>
+          browserSection(side, runs[side], browser!.steps, !unproven),
+        )
+      : [];
     const log = [
       ...Object.entries(results).map(([tag, code]) => {
         const [, kind, repo] = TAG.exec(tag)!;
@@ -704,7 +708,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
             kind: kind!,
             repo,
             exit_code: code,
-            ok: mustFail(tag) ? code !== 0 : code === 0,
+            ...(aside(tag) ? {} : { ok: mustFail(tag) ? code !== 0 : code === 0 }),
           },
           text,
         );
@@ -713,7 +717,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ? [textSection({ kind: 'accept-guard', ok: false }, acceptWrong.join('\n'))]
         : []),
       ...(ratchet?.log ?? []),
-      ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
+      ...pages,
       // what stopped the run itself: a time limit, a git error
       ...(r.ok
         ? []
@@ -728,11 +732,19 @@ export function replayStep(o: ReplayOptions): StepHandler {
             ),
           ]),
     ];
+    /** for the AI: where the page stopped with the fix, what was expected, what was there */
+    const pageLog = () =>
+      pages[1]!.lines
+        .slice(runs!.head.failed_step ?? 0)
+        .map((l) => l.text)
+        .join('\n')
+        .slice(0, TAIL);
     if (!ok) {
       const bad = [
         ...Object.keys(results).filter(
           (k) =>
             (mustFail(k) ? !fails(k) : !passes(k)) &&
+            !aside(k) &&
             !doubts.includes(CHECK_OF[TAG.exec(k)?.[1] ?? '']!),
         ),
         // the fix leaves a repo the acceptance check is about as it was
@@ -745,37 +757,34 @@ export function replayStep(o: ReplayOptions): StepHandler {
           .filter(([k, v]) => !v && k.startsWith('browser_'))
           .map(([k]) => k),
         ...(ratchet?.failed ?? []).map((x) => `head-ratchet-${x}`),
-        ...(browser && runs && !verdict.replacement_invariants ? ['replacement_invariants'] : []),
       ];
       const error = `replay failed: ${bad.join(', ') || 'container error'}`;
-      // a gate set to only remind (06 §5.7): the reviewer gets the change with what did not hold, as
-      // long as every check ran to its end and says something about the change
-      const told = r.ok && !ratchet?.broken && !bad.includes('replacement_invariants');
-      if (step.config.gate !== 'soft' || !told || !deliveryRejected(error))
+      // a gate set to only remind (06 §5.7), or nothing but the page left to hold and no more rounds
+      // for it (06 §16.21 第 11 条), with a test that shows the fix: the reviewer gets the change with
+      // what did not hold, as long as every check ran to its end and says something about the change
+      const shown =
+        (verdict.repro_fails_before && verdict.repro_passes_after) ||
+        (verdict.acceptance_fails_before && verdict.acceptance_passes_after);
+      const soft =
+        step.config.gate === 'soft' ||
+        (step.config.page_soft === true && shown && bad.every((k) => k === 'browser_passes_after'));
+      if (!soft || !r.ok || ratchet?.broken || !deliveryRejected(error))
         return fail(
           error,
           {
             ...output,
-            logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
+            logs: Object.fromEntries(
+              bad.map((k) => [
+                k,
+                k === 'browser_passes_after' ? pageLog() : (logs[k]?.slice(-TAIL) ?? ''),
+              ]),
+            ),
           },
           log,
           // the run broke before the checks could tell; one that ran out of time may be the fix's doing
           !bad.length && !r.timedOut && !ratchet?.broken,
         );
-      // the browser was never opened when the fix does not build: that is the check that did not hold
-      const built = !browser || !!runs;
-      if (!built)
-        output.verdict = {
-          ...Object.fromEntries(
-            Object.entries(verdict).filter(([k]) => !PAGE_CHECKS.includes(k as never)),
-          ),
-          build: false,
-        };
-      notHeld = failedChecks(
-        built ? bad : bad.filter((k) => !PAGE_CHECKS.includes(k as never)),
-        log,
-        browser?.repo ?? null,
-      );
+      notHeld = failedChecks(bad, log, browser?.repo ?? null);
     }
 
     // a person's or a task's commits are on the platform already: the check only reads them
@@ -940,6 +949,7 @@ function summary(r: BrowserRunResult) {
           recording: {
             duration_ms: r.replay.duration_ms,
             video: !!r.video,
+            ...(r.no_video ? { no_video: r.no_video } : {}),
             trace: !!r.trace,
           },
         }
