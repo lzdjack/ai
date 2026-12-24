@@ -30,6 +30,7 @@ import {
 } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { retestPlanned } from './delivery-stages.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 
@@ -108,6 +109,7 @@ export function roundRecord(
     ws,
     async (tx) => {
       const round = await roundOf(tx, ticketId, no);
+      const [ticket] = await tx.select().from(tickets).where(eq(tickets.id, ticketId));
       const card = round.deliveryPayload as DeliveryCard | null;
       const [flow] = round.flowInstanceId
         ? await tx.select().from(flowInstances).where(eq(flowInstances.id, round.flowInstanceId))
@@ -313,6 +315,7 @@ export function roundRecord(
               comment: latest.find((x) => x.rec.comment)?.rec.comment ?? null,
             }
           : null,
+        retest_planned: await retestPlanned(tx, ticket!, round),
         tests: (card?.repro.tests ?? []).map((path) => ({
           path,
           before: exit('base', path),
