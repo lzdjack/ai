@@ -3478,7 +3478,7 @@ def p_myacct(codehost=False):
     ap_f = '''<div class="row g8" style="margin-top:8px"><div class="grow"><div class="flabel">用户名</div><div class="field mono" style="font-size:12px;height:32px">lin.x</div></div>
     <div class="grow"><div class="flabel">密码</div><div class="field mono" style="font-size:12px;letter-spacing:2px;height:32px">••••••••</div></div></div>
     <div class="f11 t3" style="margin-top:5px">按项目接入的发布平台和回滚插件显示</div>'''
-    # 个性化（SE1c）：本人写给 AI 同事的一段话。图 PC-设置-我的账号-往代码仓库网站写 是往下滚以后的样子，不画这张卡
+    # 个性化（SE6）：本人写给 AI 同事的一段话。图 PC-设置-我的账号-往代码仓库网站写 是往下滚以后的样子，不画这张卡
     persona = "" if codehost else f'''<div class="card" style="padding:10px 14px">
     <div class="row g8"><span class="sec grow">个性化</span><span class="f11 t3">只对你自己有效 · 换空间、换手机都带着</span></div>
     <div class="f12 t2" style="margin-top:4px;line-height:1.55">你希望 AI 同事怎么跟你说话？每次回答都会带上。</div>

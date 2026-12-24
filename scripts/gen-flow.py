@@ -33,17 +33,17 @@ STAGES = [("准备 · 模板", 0, 0), ("说一句 / 收单", 1, 2), ("可配节�
 NODES = [
     ("S0", "0", "修复人", 0, "开工与流程模板", "连接器 · 仓 · 环境账号<br>配流程节点 + 节点 Skills", "改模板/Skills 下一轮生效", "orange", "步骤器 · 流程模板"),
     ("S1", "1", "来源 / 建单", 1, "交给 AI", "说一句话或贴张截图<br>平台的单自动进来", "别的都不用填", "blue", "新建工单 · 说一句"),
-    ("S2", "2", "工作台", 2, "AI 找代码", "搜代码、看相似的单<br>拿不准只问一句", "没找到 → 请人来看", "orange", "说一句 · 各种状态"),
+    ("S2", "2", "工作台", 2, "AI 找代码", "搜代码、看相似的单<br>拿不准先按最像的修", "没找到 → 请人来看", "orange", "说一句 · 各种状态"),
     ("S3", "3", "Bot", 3, "Bot 按节点修复", "按工作流节点+节级Skills<br>断网构建+策略门禁", "门禁2次不过→协助", "red", "修复中 · 边界"),
-    ("S3a", "3a", "修复人", 3, "问你 / 接手", "答 ask_user 恢复执行<br>或我来接手/无改关闭", "no_code_fix 阻断发版", "orange", "提问 · 边界"),
-    ("S4", "4", "修复人", 4, "审核代码", "通过→按交付模板流转<br>L2 锁定高危 · 豁免留痕", "打回 → 回 3 新一轮", "red", "代码改动 · 打回"),
-    ("S5", "5", "修复人", 5, "发起环境发布", "选测试人 / 目标环境<br>跳过或极简模板直跳 10", "谁能发：项目模板可配", "gray", "发测试 · 发布前"),
-    ("S6", "6", "MR 审核人", 6, "MR → 环境分支", "冲突自动建 port/ 分支<br>个人执权令牌+SHA校验", "打回 → 回 3", "red", "发布 · 第 1 步"),
+    ("S3a", "3a", "修复人", 3, "停下了 / 接手", "只缺账号、权限才停<br>或我来接手/无改关闭", "no_code_fix 阻断发版", "orange", "提问 · 边界"),
+    ("S4", "4", "修复人", 4, "看结果", "替你定的一次看完<br>通过→自动发到测试", "打回 → 回 3 新一轮", "red", "一次看完结果 · 打回"),
+    ("S5", "5", "修复人", 5, "发到测试环境", "通过后自动开始<br>没有测试段直跳 10", "谁能发：项目模板可配", "gray", "发测试 · 发布前"),
+    ("S6", "6", "MR 审核人", 6, "MR → 环境分支", "看过的没变不用再审<br>冲突自动建新分支", "打回 → 回 3", "red", "发布 · 第 1 步"),
     ("S7", "7", "Bot", 7, "构建 · 发布 · 核对", "craft build/release<br>核对线上提交不倒退", "失败 → 断点重试", "red", "发布 · 失败"),
     ("S8", "8", "工作台", 8, "可测通知", "env_tier=test 已生效<br>对不上提交不发测", "支持环境 paused 暂停", "orange", "发布 · 等复测"),
     ("S9", "9", "测试人", 9, "复测", "通过 → 10", "打回 → 回 3 新一轮", "red", "等复测 · 复测通过"),
-    ("S10", "10", "MR 审核人", 10, "MR → 主分支", "检测主干冲突/幂等合入<br>个人令牌带提交号合入", "冲突 / 打回 → 回 3", "red", "合回主分支 MR"),
-    ("S11", "11", "正式发布人", 11, "发起正式发布", "前置节点全部满足<br>输入 env_code 确认", "缺个人凭据原地弹出配", "orange", "发正式 · 配账号"),
+    ("S10", "10", "MR 审核人", 10, "MR → 主分支", "点发布到正式才提<br>检测和主干的冲突", "冲突 / 打回 → 回 3", "red", "合回主分支 MR"),
+    ("S11", "11", "正式发布人", 11, "发起正式发布", "合并、发布只点一次<br>输入 env_code 确认", "缺个人凭据原地弹出配", "orange", "发正式 · 配账号"),
     ("S12", "12", "Bot", 12, "构建 · 发正式 · 核", "主干最新提交重新 build<br>→ release → 核对", "异常可触发可选回滚插件", "red", "发正式"),
     ("S13", "13", "修复人", 11, "原平台确认", "仅外部源生成确认卡<br>回原单操作后回来点", "手动/no_code_fix 跳过", "orange", "待原平台确认"),
     ("SA", "·", "来源 / 建单", 11, "原单手动操作", "按原工单系统节点<br>人工确认/流转状态", "", "", "在原平台"),
@@ -71,7 +71,7 @@ edge([(n["S1"]["r"], n["S1"]["cy"]), (n["S2"]["cx"], n["S1"]["cy"]), (n["S2"]["c
 edge([(n["S0"]["r"], n["S0"]["cy"]), (n["S2"]["cx"], n["S0"]["cy"]), (n["S2"]["cx"], n["S2"]["b"])], "gray", True,
      ("准备好才开工", n["S2"]["cx"], n["S3"]["cy"]))
 edge([(n["S2"]["r"], n["S2"]["cy"]), (n["S3"]["cx"], n["S2"]["cy"]), (n["S3"]["cx"], n["S3"]["t"])])
-edge([(n["S3"]["cx"] - 16, n["S3"]["b"]), (n["S3"]["cx"] - 16, n["S3a"]["t"])], "orange", False, ("在问你", n["S3"]["cx"] - 16, (n["S3"]["b"] + n["S3a"]["t"]) / 2, "l"))
+edge([(n["S3"]["cx"] - 16, n["S3"]["b"]), (n["S3"]["cx"] - 16, n["S3a"]["t"])], "orange", False, ("缺东西", n["S3"]["cx"] - 16, (n["S3"]["b"] + n["S3a"]["t"]) / 2, "l"))
 edge([(n["S3a"]["cx"] + 16, n["S3a"]["t"]), (n["S3"]["cx"] + 16, n["S3"]["b"])], "orange", False, ("继续", n["S3"]["cx"] + 16, (n["S3"]["b"] + n["S3a"]["t"]) / 2, "r"))
 edge([(n["S3"]["r"], n["S3"]["cy"] - 18), (n["S4"]["cx"], n["S3"]["cy"] - 18), (n["S4"]["cx"], n["S4"]["t"])])
 gx = n["S4"]["l"] - GAP
@@ -195,7 +195,7 @@ html = f'''<!doctype html>
 {labels()}
 <div class="ft">
   <div class="fc"><span class="t">线</span>
-    <div class="fr"><span><i style="border-color:var(--blue)"></i>主流程</span><span><i style="border-color:var(--orange)"></i>Bot 问人，答完回原步骤</span><span><i style="border-color:var(--red);border-top-style:dashed"></i>打回，回到 3 开新一轮</span><span><i style="border-color:var(--text-3);border-top-style:dashed"></i>前置条件 / 并行待办</span><span style="display:inline-flex;align-items:center;gap:6px"><span style="width:22px;height:14px;border-radius:4px;border:1px dashed var(--text-3)"></span>在原平台，不在工作台</span></div></div>
+    <div class="fr"><span><i style="border-color:var(--blue)"></i>主流程</span><span><i style="border-color:var(--orange)"></i>缺只有人有的才停，补上接着做</span><span><i style="border-color:var(--red);border-top-style:dashed"></i>打回，回到 3 开新一轮</span><span><i style="border-color:var(--text-3);border-top-style:dashed"></i>前置条件 / 并行待办</span><span style="display:inline-flex;align-items:center;gap:6px"><span style="width:22px;height:14px;border-radius:4px;border:1px dashed var(--text-3)"></span>在原平台，不在工作台</span></div></div>
   <div class="fc"><span class="t">四份独立记录（不互相代替）</span>
     <div class="fr"><span class="chip"><b>工单状态</b>2–4</span><span class="chip"><b>发布任务</b>5–8 · 11–12</span><span class="chip"><b>测试记录</b>9</span><span class="chip"><b>原平台确认</b>13</span></div></div>
   <div class="fc grow"><span class="t">随时可进的支线</span>
