@@ -44,17 +44,17 @@ body{margin:0}
 <div class="nh"><span class="nb" style="background:#8E8E93">1</span><b>交给 AI</b></div>
 <div class="nr">说一句话或贴张截图<br>平台的单自动进来</div><div class="nn" style="color:var(--blue)">别的都不用填</div><span class="grow"></span><div class="ni">图 · 新建工单 · 说一句</div></div><div class="nd glass" style="left:526px;top:311px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--purple)">2</span><b>AI 找代码</b></div>
-<div class="nr">搜代码、看相似的单<br>拿不准只问一句</div><div class="nn" style="color:var(--orange)">没找到 → 请人来看</div><span class="grow"></span><div class="ni">图 · 说一句 · 各种状态</div></div><div class="nd glass" style="left:680px;top:457px;width:136px;height:116px">
+<div class="nr">搜代码、看相似的单<br>拿不准先按最像的修</div><div class="nn" style="color:var(--orange)">没找到 → 请人来看</div><span class="grow"></span><div class="ni">图 · 说一句 · 各种状态</div></div><div class="nd glass" style="left:680px;top:457px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--teal)">3</span><b>Bot 按节点修复</b></div>
 <div class="nr">按工作流节点+节级Skills<br>断网构建+策略门禁</div><div class="nn" style="color:var(--red)">门禁2次不过→协助</div><span class="grow"></span><div class="ni">图 · 修复中 · 边界</div></div><div class="nd glass" style="left:680px;top:603px;width:136px;height:116px">
-<div class="nh"><span class="nb" style="background:var(--blue)">3a</span><b>问你 / 接手</b></div>
-<div class="nr">答 ask_user 恢复执行<br>或我来接手/无改关闭</div><div class="nn" style="color:var(--orange)">no_code_fix 阻断发版</div><span class="grow"></span><div class="ni">图 · 提问 · 边界</div></div><div class="nd glass" style="left:836px;top:603px;width:136px;height:116px">
-<div class="nh"><span class="nb" style="background:var(--blue)">4</span><b>审核代码</b></div>
-<div class="nr">通过→按交付模板流转<br>L2 锁定高危 · 豁免留痕</div><div class="nn" style="color:var(--red)">打回 → 回 3 新一轮</div><span class="grow"></span><div class="ni">图 · 代码改动 · 打回</div></div><div class="nd glass" style="left:990px;top:603px;width:136px;height:116px">
-<div class="nh"><span class="nb" style="background:var(--blue)">5</span><b>发起环境发布</b></div>
-<div class="nr">选测试人 / 目标环境<br>跳过或极简模板直跳 10</div><div class="nn" style="color:var(--text-3)">谁能发：项目模板可配</div><span class="grow"></span><div class="ni">图 · 发测试 · 发布前</div></div><div class="nd glass" style="left:1146px;top:749px;width:136px;height:116px">
+<div class="nh"><span class="nb" style="background:var(--blue)">3a</span><b>停下了 / 接手</b></div>
+<div class="nr">只缺账号、权限才停<br>或我来接手/无改关闭</div><div class="nn" style="color:var(--orange)">no_code_fix 阻断发版</div><span class="grow"></span><div class="ni">图 · 提问 · 边界</div></div><div class="nd glass" style="left:836px;top:603px;width:136px;height:116px">
+<div class="nh"><span class="nb" style="background:var(--blue)">4</span><b>看结果</b></div>
+<div class="nr">替你定的一次看完<br>通过→自动发到测试</div><div class="nn" style="color:var(--red)">打回 → 回 3 新一轮</div><span class="grow"></span><div class="ni">图 · 一次看完结果 · 打回</div></div><div class="nd glass" style="left:990px;top:603px;width:136px;height:116px">
+<div class="nh"><span class="nb" style="background:var(--blue)">5</span><b>发到测试环境</b></div>
+<div class="nr">通过后自动开始<br>没有测试段直跳 10</div><div class="nn" style="color:var(--text-3)">谁能发：项目模板可配</div><span class="grow"></span><div class="ni">图 · 发测试 · 发布前</div></div><div class="nd glass" style="left:1146px;top:749px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--indigo)">6</span><b>MR → 环境分支</b></div>
-<div class="nr">冲突自动建 port/ 分支<br>个人执权令牌+SHA校验</div><div class="nn" style="color:var(--red)">打回 → 回 3</div><span class="grow"></span><div class="ni">图 · 发布 · 第 1 步</div></div><div class="nd glass" style="left:1300px;top:457px;width:136px;height:116px">
+<div class="nr">看过的没变不用再审<br>冲突自动建新分支</div><div class="nn" style="color:var(--red)">打回 → 回 3</div><span class="grow"></span><div class="ni">图 · 发布 · 第 1 步</div></div><div class="nd glass" style="left:1300px;top:457px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--teal)">7</span><b>构建 · 发布 · 核对</b></div>
 <div class="nr">craft build/release<br>核对线上提交不倒退</div><div class="nn" style="color:var(--red)">失败 → 断点重试</div><span class="grow"></span><div class="ni">图 · 发布 · 失败</div></div><div class="nd glass" style="left:1456px;top:311px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--purple)">8</span><b>可测通知</b></div>
@@ -62,9 +62,9 @@ body{margin:0}
 <div class="nh"><span class="nb" style="background:var(--green)">9</span><b>复测</b></div>
 <div class="nr">通过 → 10</div><div class="nn" style="color:var(--red)">打回 → 回 3 新一轮</div><span class="grow"></span><div class="ni">图 · 等复测 · 复测通过</div></div><div class="nd glass" style="left:1766px;top:749px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--indigo)">10</span><b>MR → 主分支</b></div>
-<div class="nr">检测主干冲突/幂等合入<br>个人令牌带提交号合入</div><div class="nn" style="color:var(--red)">冲突 / 打回 → 回 3</div><span class="grow"></span><div class="ni">图 · 合回主分支 MR</div></div><div class="nd glass" style="left:1920px;top:1041px;width:136px;height:116px">
+<div class="nr">点发布到正式才提<br>检测和主干的冲突</div><div class="nn" style="color:var(--red)">冲突 / 打回 → 回 3</div><span class="grow"></span><div class="ni">图 · 合回主分支 MR</div></div><div class="nd glass" style="left:1920px;top:1041px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--orange)">11</span><b>发起正式发布</b></div>
-<div class="nr">前置节点全部满足<br>输入 env_code 确认</div><div class="nn" style="color:var(--orange)">缺个人凭据原地弹出配</div><span class="grow"></span><div class="ni">图 · 发正式 · 配账号</div></div><div class="nd glass" style="left:2076px;top:457px;width:136px;height:116px">
+<div class="nr">合并、发布只点一次<br>输入 env_code 确认</div><div class="nn" style="color:var(--orange)">缺个人凭据原地弹出配</div><span class="grow"></span><div class="ni">图 · 发正式 · 配账号</div></div><div class="nd glass" style="left:2076px;top:457px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--teal)">12</span><b>构建 · 发正式 · 核</b></div>
 <div class="nr">主干最新提交重新 build<br>→ release → 核对</div><div class="nn" style="color:var(--red)">异常可触发可选回滚插件</div><span class="grow"></span><div class="ni">图 · 发正式</div></div><div class="nd glass" style="left:1920px;top:603px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--blue)">13</span><b>原平台确认</b></div>
@@ -73,10 +73,10 @@ body{margin:0}
 <div class="nr">按原工单系统节点<br>人工确认/流转状态</div><span class="grow"></span><div class="ni">图 · 在原平台</div></div><div class="nd glass" style="left:2230px;top:603px;width:136px;height:116px">
 <div class="nh"><span class="nb" style="background:var(--blue)">14</span><b>修复完成</b></div>
 <div class="nr">持权负责人点完成<br>（含正常完成 / 无代码关闭）</div><div class="nn" style="color:var(--orange)">未完待办温和二次提醒</div><span class="grow"></span><div class="ni">图 · 待原平台确认</div></div>
-<span class="elab el-gray" style="left:594px;top:515px;transform:translate(-50%,-50%)">准备好才开工</span><span class="elab el-orange" style="left:732px;top:588px;transform:translate(calc(-100% - 6px),-50%)">在问你</span><span class="elab el-orange" style="left:764px;top:588px;transform:translate(6px,-50%)">继续</span><span class="elab el-red" style="left:826px;top:559px;transform:translate(6px,-50%)">打回</span><span class="elab el-gray" style="left:1446px;top:727px;transform:translate(-50%,-50%)">仅 Jira / Tita 外部单生成「待原平台确认」（手动单跳过），和发布并行</span><span class="elab el-blue" style="left:1790px;top:941px;transform:translate(-50%,-50%)">通过</span><span class="elab el-gray" style="left:1972px;top:369px;transform:translate(calc(-100% - 6px),-50%)">打开原单</span><span class="elab el-gray" style="left:2004px;top:515px;transform:translate(6px,-50%)">回来标记</span>
+<span class="elab el-gray" style="left:594px;top:515px;transform:translate(-50%,-50%)">准备好才开工</span><span class="elab el-orange" style="left:732px;top:588px;transform:translate(calc(-100% - 6px),-50%)">缺东西</span><span class="elab el-orange" style="left:764px;top:588px;transform:translate(6px,-50%)">继续</span><span class="elab el-red" style="left:826px;top:559px;transform:translate(6px,-50%)">打回</span><span class="elab el-gray" style="left:1446px;top:727px;transform:translate(-50%,-50%)">仅 Jira / Tita 外部单生成「待原平台确认」（手动单跳过），和发布并行</span><span class="elab el-blue" style="left:1790px;top:941px;transform:translate(-50%,-50%)">通过</span><span class="elab el-gray" style="left:1972px;top:369px;transform:translate(calc(-100% - 6px),-50%)">打开原单</span><span class="elab el-gray" style="left:2004px;top:515px;transform:translate(6px,-50%)">回来标记</span>
 <div class="ft">
   <div class="fc"><span class="t">线</span>
-    <div class="fr"><span><i style="border-color:var(--blue)"></i>主流程</span><span><i style="border-color:var(--orange)"></i>Bot 问人，答完回原步骤</span><span><i style="border-color:var(--red);border-top-style:dashed"></i>打回，回到 3 开新一轮</span><span><i style="border-color:var(--text-3);border-top-style:dashed"></i>前置条件 / 并行待办</span><span style="display:inline-flex;align-items:center;gap:6px"><span style="width:22px;height:14px;border-radius:4px;border:1px dashed var(--text-3)"></span>在原平台，不在工作台</span></div></div>
+    <div class="fr"><span><i style="border-color:var(--blue)"></i>主流程</span><span><i style="border-color:var(--orange)"></i>缺只有人有的才停，补上接着做</span><span><i style="border-color:var(--red);border-top-style:dashed"></i>打回，回到 3 开新一轮</span><span><i style="border-color:var(--text-3);border-top-style:dashed"></i>前置条件 / 并行待办</span><span style="display:inline-flex;align-items:center;gap:6px"><span style="width:22px;height:14px;border-radius:4px;border:1px dashed var(--text-3)"></span>在原平台，不在工作台</span></div></div>
   <div class="fc"><span class="t">四份独立记录（不互相代替）</span>
     <div class="fr"><span class="chip"><b>工单状态</b>2–4</span><span class="chip"><b>发布任务</b>5–8 · 11–12</span><span class="chip"><b>测试记录</b>9</span><span class="chip"><b>原平台确认</b>13</span></div></div>
   <div class="fc grow"><span class="t">随时可进的支线</span>

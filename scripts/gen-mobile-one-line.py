@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""SE2 说一句就行 · 移动端两板（06 §16.20 第 29～44 条；01 §10.21）：
-① 新建工单：说一句、在找代码、找到了在修、问你一句、没找到、要不要加进来（6 屏）；
+"""SE4 说一句就行 · 移动端两板（06 §16.20 第 29～44 条；01 §10.21）：
+① 新建工单：说一句、在找代码、找到了在修、拿不准先修、没找到、要不要加进来（6 屏）；
 ② 没联网时：先存在手机里、等联网、恢复联网、存不下（4 屏，M3h 的离线建单换成一个输入框）。
 零件在 se_parts_m.py。
 用法：python3 scripts/gen-mobile-one-line.py
@@ -62,18 +62,15 @@ n3 = phone(head("正在修", "t") + feed(ORIG + f'<div class="dcard" style="marg
                                      f'<div class="row" style="min-height:44px;margin-bottom:-8px"><span class="f14 lnk w6">不是这里</span></div></div>' + spin("正在修", "已经 3 分钟 · 修好了通知你"), 176, 40, False))
 
 
-def pick(n, why):
-    return f'<div class="row g10" style="min-height:58px;padding:8px 13px;border-radius:14px;border:1px solid var(--stroke);background:var(--glass-2)"><div class="col grow" style="gap:1px;min-width:0"><span style="font-size:15px;font-weight:700">{n}</span><span class="f12 t3 ell">{why}</span></div>{I("chevr",15,st="color:var(--text-3)")}</div>'
-
-
-n4 = phone(head("问你一句", "o") + feed(ORIG + f'<div class="dcard" style="margin:0;padding:14px;border-color:color-mix(in srgb,var(--orange) 40%,var(--stroke))"><div style="font-size:15.5px;font-weight:700;line-height:1.45">这句报错两个地方都有，是哪一个？</div>'
-                                     f'<div class="col g8" style="margin-top:12px">{pick("考勤", "相似的单 TK-20877 在这里")}{pick("审批", "你是从审批页面点进来的")}</div>'
-                                     f'<div class="row g8" style="min-height:44px;margin-top:6px"><span class="f14 lnk w6 grow">都不是，我来说</span>{ck()}<span class="f14 t2">以后都这样</span></div></div>', 176, 40, False))
+n4 = phone(head("正在修", "t") + feed(ORIG + f'<div class="dcard" style="margin:0;padding:14px"><div class="row g8"><span style="display:flex;color:var(--ink-green)">{I("check",16,2.8)}</span><span class="grow" style="font-size:15px;font-weight:700">先按考勤修了</span></div>'
+                                     f'<div class="f13 t2" style="margin-top:4px;line-height:1.55">那句报错写在这里，相似的单 TK-20877 也在这里。</div>'
+                                     f'<div class="row g10" style="margin-top:11px;padding:8px 8px 8px 13px;border-radius:14px;border:1px solid var(--stroke)"><span class="grow" style="font-size:14.5px">审批里也有这句话</span><span class="chip" style="height:44px;padding:0 14px;background:var(--fill)">换成审批</span></div>'
+                                     f'<div class="row" style="min-height:44px;margin-bottom:-8px"><span class="f14 lnk w6">都不是</span></div></div>' + spin("正在修", "已经 3 分钟 · 修好了通知你"), 176, 40, False))
 n5 = phone(head("没找到代码", "o") + feed(ORIG + f'<div class="dcard" style="margin:0;padding:14px"><div style="font-size:15.5px;font-weight:700;line-height:1.45">考勤、审批都查了，没找到</div>'
                                       f'<div class="f13 t2" style="margin-top:4px;line-height:1.55">可能名字不一样，也可能是你没有权限。</div>{fld("<span class=t3>说一句在哪，或搜代码的名字</span>")}'
                                       f'{btns(("考勤", SEC), ("审批", SEC), ("OKR", SEC))}{btns(("请王敏看看", PRI), top=8)}</div>', 176, 40, False))
-n6 = phone(head("等你点头", "o") + feed(ORIG + card(f'代码在 {mono("attendance-web")}，要加进来吗？', code("src/patch/index.tsx:41", "补卡失败，请稍后重试")
-                                     + '<div class="f13 t2" style="margin-top:10px;line-height:1.6">加进来以后，AI 能在上面开分支、提合并请求。合并还是要人点。</div>' + btns(("不是这个", SEC), ("加进来，开始修", PRI)), ic="branch"), 176, 40, False))
+n6 = phone(head("等你点头", "o") + feed(ORIG + card(f'代码在 {mono("gate-sdk")}，要加进来吗？', code("src/patch/index.tsx:41", "补卡失败，请稍后重试")
+                                     + '<div class="f13 t2" style="margin-top:10px;line-height:1.6">这个分组只授权了看。加进来以后，AI 能开分支、提合并请求；合并还是要人点。</div>' + btns(("不是这个", SEC), ("加进来，开始修", PRI)), ic="branch"), 176, 40, False))
 
 
 # ---------- 没联网时 ----------
@@ -112,5 +109,5 @@ def lst(online):
 
 
 board("m-one-line", "移动端 · 新建工单 · 说一句", [(n1, "说一句", "工单列表右上「+」进来；别的都不用填"), (n2, "在找代码", "一般几十秒，不用等着"), (n3, "找到了，在修", "写清凭什么；不对就点「不是这里」"),
-                                       (n4, "拿不准，问一句", "每张单最多问一次"), (n5, "没找到", "没权限和没有，说同一句话"), (n6, "要不要加进来", "只问能管的人")], 2756)
+                                       (n4, "拿不准，先修", "先按最像的修，不停下来问"), (n5, "没找到", "没权限和没有，说同一句话"), (n6, "要不要加进来", "授权过「看和修」的不问")], 2756)
 board("m-offline-new", "移动端 · 没联网时新建", [(o1, "没联网时", "照样说一句，点「存下」"), (lst(False), "等联网", "关掉 App 也在"), (lst(True), "恢复联网", "先传附件再交给 AI；没发出去的写明原因"), (o4, "存不下", "写明原因，写的不丢")], 1890)

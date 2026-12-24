@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SE1 AI 记得住（06 §16.20 第 9～27 条；01 §10.20）：PC 三张。
+"""SE5、SE6、SE8、SE9 AI 记得住（06 §16.20.1 第 9～27 条；01 §10.20）：PC 三张。
 ① 在主对话里教它一次；② 教它一次的各种状态（9 格）；③ 「AI 记住的」的各种状态（9 格）。
 「AI 记住的」主图在 pages_pc.py 的 p_aimemory。外壳复用 shell_pc.py，零件在 se_parts.py。
 用法：python3 scripts/gen-learning.py
@@ -14,13 +14,15 @@ from shell_pc import I, page, board_page  # noqa: E402
 from pages_pc import aside, ai_left, ai_line, mem_row  # noqa: E402
 from se_parts import btn, ck, note, head, field, foot, card, me, ai, one, chat, board, board_css  # noqa: E402
 
-RULE = "补卡失败的单，代码在考勤，就算是从审批页面点进去的。"
+RULE = "提到「补卡失败」的单，代码在考勤。"
 
 
-def teach_card(when="马上生效", tone="green", focus=False):
-    return card(head("改到考勤。以后全队遇到这种单都这样，对吗？"), field(RULE, focus),
-                f'<span class="f12 w6" style="color:var(--ink-{tone})">{when}</span>',
-                foot(btn("取消"), btn("只改这一张"), btn("对，以后都这样", "pri"), left="点上面那句能改字"))
+def teach_card(wait=False, moved=True):
+    """已经照做的结果卡：每行能撤销，记住的那句能改"""
+    act = lambda *x: '<span class="row g12 f12 w6" style="flex:none;margin-top:2px">' + "".join(f'<span class="lnk">{t}</span>' for t in x) + '</span>'
+    got = (one("clock", "orange", "记下了，等王敏点头后全队生效", RULE + "你的 AI 现在就会用", act("改", "撤销")) if wait
+           else one("check", "green", "记住了，全队马上能用", RULE, act("改", "撤销")))
+    return card(*([one("check", "green", "TK-20915 已改到考勤", "从审批换过来的", act("撤销"))] if moved else []), got)
 
 
 # ---------- ① 教它一次 ----------
@@ -35,30 +37,31 @@ def p_teach():
     row = lambda ic, c, t, s: (f'<div class="row g8" style="padding:7px 0;align-items:flex-start"><span style="display:flex;color:var(--ink-{c});margin-top:2px">{I(ic,13,2.4)}</span>'
                                f'<span class="f13 grow" style="line-height:1.45">{t}<br><span class="f12 t3">{s}</span></span></div>')
     right = aside(
-        f'<div class="card" style="padding:12px 14px"><div class="mini">确认以后</div>{kv("TK-20915","改到考勤")}{kv("以后的新单","自动去考勤")}{kv("同事","不用再教一遍")}</div>',
+        f'<div class="card" style="padding:12px 14px"><div class="mini">以后会怎样</div>{kv("TK-20915","已经在考勤修")}{kv("以后的新单","自动去考勤")}{kv("同事","不用再教一遍")}</div>',
         f'<div class="card" style="padding:12px 14px"><div class="mini">最近记住的</div>{row("check","green","撤回后要清掉草稿缓存","全队在用 · 用在 7 张单上")}{row("clock","orange","收银的单先看支付渠道","等王敏点头")}{row("user","blue","先给我看结论，再讲过程","只有你")}'
         '<div class="f12 lnk" style="margin-top:6px;font-weight:500">看全部 ›</div></div>',
         '<div class="card" style="padding:12px 14px"><div class="mini">只想留给自己</div><div class="f13 t2" style="line-height:1.6">说一句「只给我自己用」就行。</div></div>')
-    return ai_left("主对话") + main + right
+    return ai_left("主对话").replace("等你确认 1 张卡", "教了它 1 件事") + main + right
 
 
 def share_card():
-    rows = [("补卡失败先查班次缓存，再看接口", True), ("审批单撤回后要清掉草稿缓存", True), ("张伟提的单通常在 Safari 上复现", False)]
+    rows = [("补卡失败先查班次缓存，再看接口", True), ("张伟提的单通常在 Safari 上复现", False)]
     return card(head("这 6 件事也告诉全队？", "一周最多问一次"),
                 '<div class="col">' + "".join(f'<div class="row g10" style="padding:8px 0;border-top:1px solid var(--hair)">{ck(on)}<span class="f13 grow ell{"" if on else " t3"}">{t}</span><span class="f12 t3">改</span></div>' for t, on in rows)
-                + '<div class="f12 t3" style="padding:8px 0 0;border-top:1px solid var(--hair)">还有 3 件 · 展开</div></div>',
+                + '<div class="f12 t3" style="padding:8px 0 0;border-top:1px solid var(--hair)">还有 4 件 · 展开</div></div>',
                 foot(btn("先不"), btn("告诉全队（5）", "pri"), left="去掉的以后不再问"))
 
 
 # ---------- ② 教它一次的各种状态 ----------
 def p_teach_states():
-    s1 = (one("check", "green", "TK-20915 已改到考勤", "14:33"), one("check", "green", "记住了，全队马上能用", "补卡失败的单，代码在考勤", '<span class="f12 lnk" style="flex:none">改</span>'))
-    s2 = (teach_card("王敏点头后全队生效，这之前只有你的 AI 会用", "orange"),)
-    s3 = (card(head("以后全队遇到这种单都去考勤，对吗？"), note("TK-20915 已经开修，不能换了，只记以后的", "blue", "lock"), field("补卡失败的单，代码在考勤。"), foot(btn("取消"), btn("对", "pri"))),)
+    s1 = (me("20915 应该是考勤的，补卡失败的都是"), teach_card())
+    s2 = (teach_card(wait=True),)
+    s3 = (me("这张改到考勤"), card(one("check", "green", "TK-20915 已改到考勤", "14:33", '<span class="f12 lnk w6" style="flex:none;margin-top:2px">撤销</span>'),
+                             f'<div class="row g8"><span class="f12 t3 grow">只改了这一张</span>{btn("以后都这样")}</div>'))
     s4 = (me("这张应该是考勤的"), ai_line("AI 同事 · 14:40"), ai("好，已经改过去了。是哪种单都该去考勤？说一句，下次我就不用问了。"), f'<div class="row g8">{btn("就这一张")}</div>')
-    s5 = (card(head("和李娜教的不一样，换成你这句？"), f'<div class="row g8 f13 t3" style="line-height:1.5"><span style="text-decoration:line-through" class="grow">补卡的单，代码在审批</span><span class="f12" style="flex:none">李娜 11 月教的</span></div>', field("补卡失败的单，代码在考勤。"),
-               foot(btn("取消"), btn("换掉", "pri"), left="会告诉李娜")),)
-    s6 = (card(head("老接口 /v1/flow 下个月下线，记住吗？"), note("这句是从外面写进来的单里看到的。你点了以后，还要在「AI 记住的」里再看一眼原话才生效"), foot(btn("取消"), btn("记住", "pri")), tone="orange"),)
+    s5 = (card(head("换成你这句了", "14:41"), f'<div class="row g8 f13 t3" style="line-height:1.5"><span style="text-decoration:line-through" class="grow">补卡的单，代码在审批</span><span class="f12" style="flex:none">李娜 11 月教的</span></div>', f'<div class="f13 w6">{RULE}</div>',
+               foot(btn("改"), btn("撤销"), left="已经告诉李娜")),)
+    s6 = (card(one("clock", "orange", "先没记：老接口 /v1/flow 下个月下线", "这句是从外面写进来的单里看到的，不是你说的"), foot(btn("不用记"), btn("看原话"), left="放在「AI 记住的」最前面"), tone="orange"),)
     s7 = (share_card(),)
     s8 = ('<span class="f15 w7">打回 TK-20871 第 2 轮</span>', field("不要自己写日期选择，用组件库里现成的。"),
           f'<div class="row g8">{ck()}<span class="f13 w6 grow">以后修审批都这样</span></div>',
@@ -67,9 +70,9 @@ def p_teach_states():
           f'<div class="card" style="padding:10px 14px"><div class="row g8"><span style="display:flex;color:var(--ink-purple)">{I("book",14)}</span><span class="f13 w6 grow">带上了 3 件记住的事</span><span style="display:flex;color:var(--text-3)">{I("chevd",13)}</span></div>'
           + "".join(f'<div class="f13 t2" style="padding:7px 0 0;line-height:1.5">{t} <span class="f12 t3">· {w}</span></div>' for t, w in [("日期选择用组件库里现成的", "你教的"), ("撤回后要清掉草稿缓存", "周宁教的"), ("新代码用 /v2/flow", "王敏教的")]) + '</div>',
           '<div class="f12 t3">换谁来修，带的都一样。</div>')
-    return board(("做完了", "一行一项，写成没成", *s1), ("你点头还不够", "这份代码归王敏管", *s2), ("已经开修了", "这张不动，只记以后的", *s3),
-                 ("没说原因", "先照做，再问一句", *s4), ("和以前教的冲突", "给看旧的那句", *s5), ("话是外面的人写的", "多看一眼原话", *s6),
-                 ("攒了几件，告诉全队", "AI 平时自己记的，不打断你", *s7), ("打回时顺手记", "默认不勾；没写意见时灰掉", *s8), ("工单页", "这一轮带了哪几件", *s9))
+    return board(("说一句就照做", "不先问「对吗」，做错了能撤销", *s1), ("要别人点头", "这份代码归王敏管", *s2), ("没说以后", "只改这一张", *s3),
+                 ("没说原因", "先照做，再问一句", *s4), ("和以前教的不一样", "照新的来，写清换掉了哪句", *s5), ("话是外面的人写的", "不当成你说的", *s6),
+                 ("攒了几件，告诉全队", "AI 平时自己记的，不打断你", *s7), ("打回时顺手记", "默认不勾，勾了才记", *s8), ("工单页", "这一轮带了哪几件", *s9))
 
 
 # ---------- ③ 「AI 记住的」的各种状态 ----------
