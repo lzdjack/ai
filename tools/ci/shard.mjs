@@ -42,6 +42,8 @@ const IMAGE = new Set([
   'apps/server/test/server-computer-docker.int.test.ts',
 ]);
 export const IMAGE_SHARDS = 2;
+/** 装镜像比别的机器多花的时间，抵掉一些测试（按几个进程同时跑算） */
+const IMAGE_SECONDS = 40;
 
 /** 一个文件拆成的几份，每份是传给 vitest 的「文件:行号」，最后一份是没列到的段落 */
 export function parts(file, source, split) {
@@ -75,7 +77,11 @@ export function shard(files, index, count, read = (f) => fs.readFileSync(f, 'utf
   });
   // 要镜像的先放，其余的再往各份里补
   units.sort((a, b) => !!b.image - !!a.image || b.s - a.s || (a.args[0] < b.args[0] ? -1 : 1));
-  const shards = Array.from({ length: count }, () => ({ s: 0, args: [], files: new Set() }));
+  const shards = Array.from({ length: count }, (_, i) => ({
+    s: i < IMAGE_SHARDS ? IMAGE_SECONDS : 0,
+    args: [],
+    files: new Set(),
+  }));
   for (const u of units) {
     const file = u.args[0].replace(/:\d+$/, '');
     const open = u.image ? shards.slice(0, IMAGE_SHARDS) : shards;

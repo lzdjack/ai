@@ -23,7 +23,7 @@ const SANDBOX =
 export const CHECKS = /^(\.github|tools\/ci)\/|^tools\/verify\.mjs$/;
 
 /** 全量测试分成几份：一份跑完约半分钟到四十秒，再多就都花在准备环境上了 */
-const SHARDS = 9;
+const SHARDS = 11;
 
 // 不用 import.meta.main：GitHub 上这一步用机器自带的 Node，版本旧
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

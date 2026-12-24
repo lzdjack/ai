@@ -122,11 +122,16 @@ jobs:
       - run: pnpm verify --only=tests --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
 
   mobile:
-    name: 手机端
+    name: 手机端 ${{ matrix.shard }}
     needs: scope
     if: needs.scope.outputs.mobile == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 第 1 份静态分析，其余分着跑测试（tools/verify.mjs）
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,7 +158,13 @@ jobs:
         run: |
           [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
           tools/mobile/bin/flutter precache --universal
-      - run: pnpm verify --only=mobile $VERIFY_ALL
+      # 生成代码的中间结果，源没变的部分不用重新算；每次仍会重新生成
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/mobile/.dart_tool
+          key: mobile-gen-${{ steps.flutter.outputs.version }}-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/**', 'tools/mobile/**', 'apps/mobile/pubspec.lock', 'packages/core-protocol/**') }}
+          restore-keys: mobile-gen-${{ steps.flutter.outputs.version }}-
+      - run: pnpm verify --only=mobile --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
 
   macos:
     name: macOS 隔离测试

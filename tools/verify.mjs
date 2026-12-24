@@ -19,7 +19,7 @@ const option = (name) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 /** 只跑其中一部分：static（除测试、手机端和设计对照表以外的）、tests、mobile。GitHub 上几台机器各跑一部分 */
 const ONLY = option('only');
-/** 测试分成几份时跑第几份：`--shard=2/8` */
+/** 分成几份时跑第几份：`--shard=2/8`。手机端的第 1 份是静态分析，其余几份分着跑测试 */
 const SHARD = option('shard')?.split('/').map(Number);
 if (ONLY && !['static', 'tests', 'mobile'].includes(ONLY)) throw new Error(`--only=${ONLY}`);
 if (SHARD && !(SHARD[0] >= 1 && SHARD[0] <= SHARD[1])) throw new Error(`--shard=${SHARD}`);
@@ -201,17 +201,23 @@ const mobile = async () => {
     return {
       skip: `没有检查！改到了手机端，但这台机器没装 Flutter SDK（${FLUTTER_SDK}），装法见 apps/mobile/AGENTS.md §1`,
     };
+  const t = Date.now();
   const gen = await start(bin('tsx'), ['tools/mobile/gen.ts']);
   if (!gen.ok) return gen;
+  const note = `其中生成 ${((Date.now() - t) / 1000).toFixed(1)}s`;
   const flutter = (...args) =>
     start(path.join(ROOT, 'tools/mobile/bin/flutter'), args, path.join(ROOT, 'apps/mobile'));
+  const [part, count] = SHARD ?? [];
+  const some = SHARD ? [`--total-shards=${count - 1}`, `--shard-index=${part - 2}`] : [];
   const failed = (
     await Promise.all([
-      flutter('analyze'),
-      flutter('test', '--reporter=failures-only', '--timeout', '60s'),
+      ...(!SHARD || part === 1 ? [flutter('analyze')] : []),
+      ...(!SHARD || part > 1
+        ? [flutter('test', '--reporter=failures-only', '--timeout', '60s', ...some)]
+        : []),
     ])
   ).filter((r) => !r.ok);
-  return { ok: failed.length === 0, out: failed.map((r) => r.out).join('\n\n') };
+  return { ok: failed.length === 0, note, out: failed.map((r) => r.out).join('\n\n') };
 };
 
 // 互不影响，同时跑；测试要读生成物，等它们都过了再开始。手机端的生成要读 openapi.json，排在它重新生成之后
