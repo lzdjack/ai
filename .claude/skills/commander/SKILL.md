@@ -87,7 +87,7 @@ description: '云匠仓库里 Claude 当指挥官：把台账任务或用户提�
 ## 6. 开方案 PR
 
 - 从最新 `origin/main` 开 `claude/<任务号小写>-spec`，一个 PR 装下：设计图和生成脚本、`tokens/components.css`、`01`、`06`、`02`、`07` 台账和交接栏、`index.html`。一个提交只做一件事（出图、写方案、拆台账分开提交）。
-- 跑 `python3 scripts/build-index.py`；动了 `tokens/` 或代码的跑一次 `pnpm verify`（推送钩子也会跑）。
+- 跑 `python3 scripts/build-index.py`；全量检查由 GitHub 在 PR 上跑，不在本机跑（`07` §3.3）。
 - 推送前 `gh pr view` 看是不是已经合了，已合就从最新 main 另开。PR 描述照 `templates.md`「五」。
 - 更新交接栏：当前任务写「方案待验收」、拆成了什么、下一步「合入后派第一批」。
 
@@ -108,7 +108,7 @@ description: '云匠仓库里 Claude 当指挥官：把台账任务或用户提�
 
 子任务全部合入后，我在最新 main 上统一走查，环境和步骤照 `review-pr` 4.3（自己的工作区、`cc_review_<任务号>` 库、另起端口；真实模型先问用户）：
 
-1. 一次 `pnpm verify`。
+1. `main` 最新提交的 GitHub 检查是通过的（`07` §3.3）。
 2. 按父任务的验收要点和方案编号条目逐条走查：PC 和手机、有权限 / 没权限、主流程、出错和空态、冲突、删除恢复。
 3. 亮暗对照截图存 `~/.cloudcraft-dev/qa/<任务号>-收口/`。
 4. 剩下的纯样式问题攒成一个 PR 从最新 main 改（`review-pr` 第 0 步例外 4）；带逻辑的问题开新的子任务派出去。
