@@ -378,9 +378,10 @@ void main() {
       expect((await app.read(ticketsProvider.future)).length, 2);
       await app.read(ticketProvider('1').future);
       await app.read(ticketProvider('2').future);
-      await _settle();
+      await _until('the stream opened', () => stream.urls.isNotEmpty);
       expect(stream.urls.single.queryParameters['since'], isNull);
       await stream.say('hello', {'workspace_id': 'ws1', 'seq': 40});
+      await _until('change 40 kept', () async => (await kept.read('ws1', 'seq'))?.body == 40);
       expect((await kept.read('ws1', 'seq'))?.body, 40);
       expect(await kept.read('ws1', 'ticket/2'), isNotNull);
 
@@ -395,6 +396,7 @@ void main() {
         'rev': 9,
         'row': {'id': '2'},
       });
+      await _until('change 41 kept', () async => (await kept.read('ws1', 'seq'))?.body == 41);
       await app.read(ticketsProvider.future);
       expect(server.calls.where((c) => c == 'GET /v1/workspaces/ws1/tickets').length, lists + 1);
       expect(await kept.read('ws1', 'ticket/2'), isNull);
@@ -417,10 +419,11 @@ void main() {
       // the network is back: the stream picks up after 41; the caller's permissions changed meanwhile
       server.offline = false;
       app.listen(liveProvider, (_, _) {});
-      await _settle();
+      await _until('the stream opened again', () => stream.urls.length > 1);
       expect(stream.urls.last.queryParameters['since'], '41');
       final mes = server.calls.where((c) => c == 'GET /v1/me').length;
       await stream.say('hello', {'workspace_id': 'ws1', 'seq': 41});
+      await _until('the list is read again', () => app.read(ticketsReadAtProvider)!.isAfter(keptAt));
       expect(app.read(onlineProvider), isTrue);
       expect(server.calls.where((c) => c == 'GET /v1/me').length, mes + 1);
       expect(app.read(ticketsReadAtProvider)!.isAfter(keptAt), isTrue);
@@ -431,7 +434,7 @@ void main() {
       await app.read(ticketProvider('9').future);
       sub.close();
       await app.read(ticketsProvider.future);
-      await _settle();
+      await _until('ticket 9 kept', () async => await kept.read('ws1', 'ticket/9') != null);
       expect(await kept.read('ws1', 'ticket/9'), isNotNull);
 
       // someone else's permissions: nothing dropped
@@ -443,6 +446,7 @@ void main() {
         'rev': 3,
         'row': {'user_id': 'u9', 'authz_epoch': 2},
       });
+      await _until('change 42 kept', () async => (await kept.read('ws1', 'seq'))?.body == 42);
       expect(await kept.read('ws1', 'ticket/9'), isNotNull);
 
       // the caller's own: the workspace's copy goes, and what is on screen is read again
@@ -456,7 +460,8 @@ void main() {
         'row': {'user_id': 'u1', 'authz_epoch': 5},
       });
       await app.read(ticketsProvider.future);
-      await _settle();
+      await _until('change 43 kept', () async => (await kept.read('ws1', 'seq'))?.body == 43);
+      await _until('ticket 1 read and kept again', () async => await kept.read('ws1', 'ticket/1') != null);
       expect(await kept.read('ws1', 'ticket/9'), isNull);
       expect(
         server.calls.sublist(before),
@@ -469,7 +474,7 @@ void main() {
       // 退出登录 takes the phone's copy with it
       app = await _open(server, stream, kept, keychain);
       await app.read(authProvider.notifier).logout();
-      await _settle();
+      await _until('the copy is gone', () async => await kept.read('', 'me') == null);
       expect(await kept.read('', 'me'), isNull);
       expect(await kept.read('ws1', 'tickets'), isNull);
       app.dispose();
@@ -544,14 +549,14 @@ void main() {
     await keychain.write('r0');
     final app = await _open(server, stream, LocalStore(inMemoryDatabasePath), keychain);
     app.listen(liveProvider, (_, _) {});
-    await _settle();
+    await _until('the stream opened', () => stream.urls.isNotEmpty);
     await stream.say('hello', {'workspace_id': 'ws1', 'seq': 40});
     Object? watched() => stream.said.whereType<Map<String, Object?>>().lastWhere((m) => m['op'] == 'ai.watch');
 
     // the main conversation and a topic open: the socket is told both, each from where it was read
     final main = app.listen(aiSessionProvider('s1'), (_, _) {});
     final topic = app.listen(aiSessionProvider('s2'), (_, _) {});
-    await _settle();
+    await _until('both are watched', () => '${watched()}'.contains('s1') && '${watched()}'.contains('s2'));
     expect(watched(), {
       'op': 'ai.watch',
       'sessions': [
@@ -589,6 +594,7 @@ void main() {
       ],
       'head_seq': 6,
     });
+    await _until('what the AI said is in', () => app.read(aiSessionProvider('s1')).detail!.items.length > 1);
     expect([for (final x in app.read(aiSessionProvider('s1')).detail!.items) x.text], ['把 M-1 打回', '好的，等你确认。']);
     expect(app.read(aiSessionProvider('s2')).detail!.items.length, 1);
 
@@ -601,7 +607,7 @@ void main() {
 
     // the topic closed: the socket is told only the main conversation is still looked at
     topic.close();
-    await _settle();
+    await _until('the topic is let go', () => !'${watched()}'.contains('s2'));
     expect(watched(), {
       'op': 'ai.watch',
       'sessions': [
