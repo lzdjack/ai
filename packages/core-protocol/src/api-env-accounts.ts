@@ -4,6 +4,7 @@
 // only reaches an executor as an envelope; the Bot's sign-in result is written back to the account.
 import { Type, type Static } from 'typebox';
 import { CredentialEnvelope } from './connectors.ts';
+import { Nullable, Page } from './schema-kit.ts';
 
 export const ENV_CREDENTIAL_TYPES = ['password', 'cookie'] as const;
 export const DATA_PERMISSIONS = ['read_only', 'read_write'] as const;
@@ -47,25 +48,41 @@ export const UpdateEnvAccountRequest = Type.Object(
 );
 export type UpdateEnvAccountRequest = Static<typeof UpdateEnvAccountRequest>;
 
-export interface EnvAccountRow {
-  id: string;
-  environment_id: string;
-  role_name: string;
-  account_name: string | null;
-  credential_type: (typeof ENV_CREDENTIAL_TYPES)[number];
-  data_permission: (typeof DATA_PERMISSIONS)[number];
+/** How the Bot's last sign-in with an account went. */
+export const EnvLogin = Type.Object({
+  state: Type.Enum(ENV_LOGIN_STATES),
+  at: Nullable(Type.String()),
+  error: Nullable(Type.String()),
+  /** who the Bot found itself signed in as (the cookie's account) */
+  identity: Nullable(Type.String()),
+  /** when the cookie stops working, if it says */
+  expires_at: Nullable(Type.String()),
+});
+export type EnvLogin = Static<typeof EnvLogin>;
+
+export const EnvAccountRow = Type.Object({
+  id: Type.String(),
+  environment_id: Type.String(),
+  role_name: Type.String(),
+  account_name: Nullable(Type.String()),
+  credential_type: CredentialType,
+  data_permission: DataPermission,
   /** last characters of the secret for display (•••• 91d0); empty when too short to show any */
-  hint: string;
-  login: {
-    state: EnvLoginState;
-    at: string | null;
-    error: string | null;
-    /** who the Bot found itself signed in as (the cookie's account) */
-    identity: string | null;
-    /** when the cookie stops working, if it says */
-    expires_at: string | null;
-  };
-}
+  hint: Type.String(),
+  login: EnvLogin,
+});
+export type EnvAccountRow = Static<typeof EnvAccountRow>;
+export const EnvAccountList = Page(EnvAccountRow);
+export type EnvAccountList = Static<typeof EnvAccountList>;
+/** An account saved; flow_id: the Bot's sign-in it started (null: nothing about signing in changed). */
+export const EnvAccountSaved = Type.Object({
+  account: EnvAccountRow,
+  flow_id: Nullable(Type.String()),
+});
+export type EnvAccountSaved = Static<typeof EnvAccountSaved>;
+/** 保存前试登录: the sign-in started; its flow holds the result */
+export const EnvLoginStarted = Type.Object({ flow_id: Type.String() });
+export type EnvLoginStarted = Static<typeof EnvLoginStarted>;
 
 /** One sign-in the Bot tries (node config of env_login): the secret is fetched as an envelope. */
 export const EnvLoginTarget = Type.Object({

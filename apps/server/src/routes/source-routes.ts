@@ -3,18 +3,24 @@
 import fs from 'node:fs';
 import {
   AttachReposRequest,
+  AttachReposResponse,
   SetCodeSourceRequest,
   CreateEnvAccountRequest,
+  EnvAccountList,
+  EnvAccountSaved,
+  EnvLoginStarted,
   CreateEnvironmentRequest,
   CreateTicketRequest,
   CreateTicketResponse,
   CreateConnectorRequest,
   ConnectorList,
   DeleteConfigQuery,
+  DeleteResult,
   DeleteProjectQuery,
   CompleteTicketRequest,
   ProjectFixerList,
   EnvironmentList,
+  EnvironmentRow,
   ReopenRoundRequest,
   ReviewRequest,
   UploadAttachmentQuery,
@@ -26,6 +32,10 @@ import {
   RetryRoundRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
+  RemoteBranchList,
+  RemoteRepoList,
+  RepoList,
+  RepoRow,
   UpdateRepoRequest,
   VerifyConnectorRequest,
   SetReviewMark,
@@ -212,7 +222,7 @@ export function sourceRoutes(
   );
   app.get(
     '/v1/workspaces/:ws/connectors/:id/remote-repos',
-    { schema: { params: Item, querystring: RemoteQuery } },
+    { schema: { params: Item, querystring: RemoteQuery, response: { 200: RemoteRepoList } } },
     async (req) => {
       const q = req.query as Static<typeof RemoteQuery>;
       const { ws, id } = p<Static<typeof Item>>(req);
@@ -244,7 +254,7 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/repos/batch-attach',
-    { schema: { params: Ws, body: AttachReposRequest } },
+    { schema: { params: Ws, body: AttachReposRequest, response: { 201: AttachReposResponse } } },
     async (req, reply) =>
       reply
         .code(201)
@@ -258,24 +268,30 @@ export function sourceRoutes(
           ),
         ),
   );
-  app.get('/v1/workspaces/:ws/repos', { schema: { params: Ws } }, async (req) =>
-    src.listRepos(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/repos',
+    { schema: { params: Ws, response: { 200: RepoList } } },
+    async (req) => src.listRepos(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.patch(
     '/v1/workspaces/:ws/repos/:id',
-    { schema: { params: Item, body: UpdateRepoRequest } },
+    { schema: { params: Item, body: UpdateRepoRequest, response: { 200: RepoRow } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return src.updateRepo(db, s, user(req), ws, id, req.body as Static<typeof UpdateRepoRequest>);
     },
   );
-  app.delete('/v1/workspaces/:ws/repos/:id', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return src.deleteRepo(db, user(req), ws, id);
-  });
+  app.delete(
+    '/v1/workspaces/:ws/repos/:id',
+    { schema: { params: Item, response: { 200: DeleteResult } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return src.deleteRepo(db, user(req), ws, id);
+    },
+  );
   app.get(
     '/v1/workspaces/:ws/repos/:id/branches',
-    { schema: { params: Item, querystring: BranchQuery } },
+    { schema: { params: Item, querystring: BranchQuery, response: { 200: RemoteBranchList } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const { q } = req.query as Static<typeof BranchQuery>;
@@ -325,7 +341,13 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/projects/:id/environments',
-    { schema: { params: Item, body: CreateEnvironmentRequest } },
+    {
+      schema: {
+        params: Item,
+        body: CreateEnvironmentRequest,
+        response: { 201: EnvironmentRow },
+      },
+    },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return reply
@@ -344,7 +366,7 @@ export function sourceRoutes(
   // environment accounts (06 §2.4; 01 §11 step 3): saving or changing a secret lets the Bot try it
   app.get(
     '/v1/workspaces/:ws/projects/:id/env-accounts',
-    { schema: { params: Item } },
+    { schema: { params: Item, response: { 200: EnvAccountList } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return acc.listEnvAccounts(db, user(req), ws, id);
@@ -352,7 +374,13 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/projects/:id/environments/:env/accounts',
-    { schema: { params: EnvItem, body: CreateEnvAccountRequest } },
+    {
+      schema: {
+        params: EnvItem,
+        body: CreateEnvAccountRequest,
+        response: { 201: EnvAccountSaved },
+      },
+    },
     async (req, reply) => {
       const { ws, id, env } = p<Static<typeof EnvItem>>(req);
       const body = req.body as Static<typeof CreateEnvAccountRequest>;
@@ -361,7 +389,13 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/projects/:id/environments/:env/accounts/try',
-    { schema: { params: EnvItem, body: CreateEnvAccountRequest } },
+    {
+      schema: {
+        params: EnvItem,
+        body: CreateEnvAccountRequest,
+        response: { 202: EnvLoginStarted },
+      },
+    },
     async (req, reply) => {
       const { ws, id, env } = p<Static<typeof EnvItem>>(req);
       const body = req.body as Static<typeof CreateEnvAccountRequest>;
@@ -370,7 +404,13 @@ export function sourceRoutes(
   );
   app.patch(
     '/v1/workspaces/:ws/projects/:id/env-accounts/:account',
-    { schema: { params: AccountItem, body: UpdateEnvAccountRequest } },
+    {
+      schema: {
+        params: AccountItem,
+        body: UpdateEnvAccountRequest,
+        response: { 200: EnvAccountSaved },
+      },
+    },
     async (req) => {
       const { ws, id, account } = p<Static<typeof AccountItem>>(req);
       const body = req.body as Static<typeof UpdateEnvAccountRequest>;
@@ -379,7 +419,13 @@ export function sourceRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/projects/:id/env-accounts/:account',
-    { schema: { params: AccountItem, querystring: DeleteConfigQuery } },
+    {
+      schema: {
+        params: AccountItem,
+        querystring: DeleteConfigQuery,
+        response: { 200: DeleteResult },
+      },
+    },
     async (req) => {
       const { ws, id, account } = p<Static<typeof AccountItem>>(req);
       const q = req.query as DeleteConfigQuery;

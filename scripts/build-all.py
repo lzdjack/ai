@@ -30,6 +30,7 @@ GENERATORS = [
     ("gen-pages.py",),
     ("gen-onboard.py",),
     ("gen-onboard-m.py",),
+    ("gen-onboard-m2.py",),       # 依赖 gen-onboard-m
     ("gen-mobile-pages.py",),
     ("gen-login.py",),
     ("gen-splash.py",),
@@ -358,6 +359,8 @@ RENDERS = [
     ("v5/m-notices.html", "", "pages/移动端-通知列表", 1880, 1000),
     ("v5/m-auth-extra.html", "", "pages/移动端-重设密码与邀请", 1440, 1000),
     ("v5/onboard-m.html", "", "pages/移动端-首次使用步骤器", 1880, 1000),
+    ("v5/onboard-m-repos.html", "", "pages/移动端-步骤器-2-授权项目与代码", 2320, 1000),
+    ("v5/onboard-m-envs.html", "", "pages/移动端-步骤器-3-环境与账号补充", 2320, 1000),
     ("v5/flow.html", "", "flow/链路总图", 2400, 1300),
     ("v5/phase2-spec.html", "", "phase2/二期-1-需求变更集与活原型"),
     ("v5/phase2-drawer.html", "", "phase2/二期-2-无损抽屉下钻审切片"),
