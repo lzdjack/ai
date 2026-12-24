@@ -673,6 +673,9 @@ importers:
       '@cloudcraft/desktop':
         specifier: workspace:*
         version: link:../apps/desktop
+      '@cloudcraft/kernel-git':
+        specifier: workspace:*
+        version: link:../packages/kernel-git
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../packages/llm-gateway

@@ -28,6 +28,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
+import { remove } from '@cloudcraft/kernel-git/files';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
@@ -461,9 +462,7 @@ await withSim(c, async (simBase) => {
   } finally {
     await electronApp?.close().catch(() => {});
     await gateway?.close();
-    // not rmSync: on Windows it does not wait for the client's last files to be let go
-    const gone = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 };
-    await fs.promises.rm(path.join(RUNNER_BASE, 'runner', wsId), gone);
-    await fs.promises.rm(scratch, gone);
+    remove(path.join(RUNNER_BASE, 'runner', wsId));
+    remove(scratch);
   }
 });
