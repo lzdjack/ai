@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { StepAssignment, UploadArtifactRequest } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
@@ -121,7 +122,7 @@ export function releaseBuild(o: ReleaseBuildOptions): StepHandler {
         output: { version, commit, files: files.length, network: 'none' },
       };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }

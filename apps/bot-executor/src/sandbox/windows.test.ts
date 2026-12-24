@@ -127,23 +127,23 @@ describe('the tools', () => {
     expect(toolDir('D:\\bin\\rg.exe', HOME)).toBe('D:\\bin');
   });
 
-  it("sh: Git's BusyBox first, then one on PATH, then the usual Git's", () => {
+  it("sh: BusyBox first, then one on PATH, then the usual Git's", () => {
     const git = 'D:\\git\\cmd\\git.exe';
     const only =
       (...have: string[]) =>
       (p: string) =>
         have.includes(p);
-    const busybox = 'D:\\git\\ucrt64\\bin\\busybox.exe';
-    expect(findShell(git, 'E:\\sh.exe', only(busybox, 'E:\\sh.exe'))).toEqual([
+    const busybox = 'D:\\busybox\\busybox.exe';
+    expect(findShell(busybox, git, 'E:\\sh.exe', only('E:\\sh.exe'))).toEqual([
       busybox,
       'sh',
       '-X',
     ]);
-    expect(findShell(git, 'E:\\sh.exe', only('E:\\sh.exe'))).toEqual(['E:\\sh.exe']);
-    expect(findShell(git, null, only('D:\\git\\usr\\bin\\sh.exe'))).toEqual([
+    expect(findShell(null, git, 'E:\\sh.exe', only('E:\\sh.exe'))).toEqual(['E:\\sh.exe']);
+    expect(findShell(null, git, null, only('D:\\git\\usr\\bin\\sh.exe'))).toEqual([
       'D:\\git\\usr\\bin\\sh.exe',
     ]);
-    expect(findShell(null, null, only())).toBeNull();
+    expect(findShell(null, null, null, only())).toBeNull();
   });
 });
 

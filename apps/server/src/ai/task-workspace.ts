@@ -45,9 +45,11 @@ export function checkoutScript(g: TaskGit, server: string): string {
         ? [
             `if [ ! -d ${hold} ]; then`,
             `  git init --quiet --bare ${hold}`,
-            `  echo "$PWD/"${d}/.git/objects > ${hold}/objects/info/alternates`,
+            // from its own objects: the executor reads it too, where the folder may have another name
+            `  echo ${q(`../../../${dirs[i]!}/.git/objects`)} > ${hold}/objects/info/alternates`,
             'fi',
-            `git -C ${d} remote set-url --push origin "$PWD/"${hold}`,
+            // ($PWD ends in a slash where the folder is a drive of the run's: Windows)
+            `git -C ${d} remote set-url --push origin "\${PWD%/}/"${hold}`,
           ]
         : [`git -C ${d} config http.extraHeader ${h}`]),
       `git -C ${d} config user.name ${q(g.author.name)}`,

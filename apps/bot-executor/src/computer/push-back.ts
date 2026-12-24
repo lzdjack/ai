@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { GitPushParams, GitPushResult } from '@cloudcraft/core-protocol/computer';
 import { pushRefusals } from '@cloudcraft/kernel-git/push';
 
@@ -69,6 +70,6 @@ export async function pushBack(
     await git(scratch, ['push', '-q', `file://${p.to}`, `refs/pushed:${ref}`]);
     return { update };
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    remove(scratch);
   }
 }

@@ -11,7 +11,7 @@ import type { GitPushResult, ProcessReadResult } from '@cloudcraft/core-protocol
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { computerWorkspace, type Workspace } from '../src/computer/workspace.ts';
 
-const mac = process.platform === 'darwin';
+const sandboxed = process.platform === 'darwin' || process.platform === 'win32';
 const git = (dir: string, ...args: string[]) =>
   execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 
@@ -37,7 +37,7 @@ beforeAll(() => {
   ws = computerWorkspace({
     root: path.join(base, 'root'),
     dir: path.join(base, 'me'),
-    isolation: mac ? 'sandbox' : 'host',
+    isolation: sandboxed ? 'sandbox' : 'host',
   });
 });
 afterAll(async () => {
@@ -79,10 +79,10 @@ it('the task works in its own folder from the code folder, and its push goes bac
   const ready = await sh(
     [
       'set -e',
-      `git clone -q file://${src} app`,
+      `git clone -q 'file://${src}' app`,
       'git init -q --bare .cc-outbox/app.git',
-      'echo "$PWD/app/.git/objects" > .cc-outbox/app.git/objects/info/alternates',
-      'git -C app remote set-url --push origin "$PWD/.cc-outbox/app.git"',
+      'echo ../../../app/.git/objects > .cc-outbox/app.git/objects/info/alternates',
+      'git -C app remote set-url --push origin "${PWD%/}/.cc-outbox/app.git"',
       `git -C app checkout -qb ${branch}`,
       'git -C app config user.email ai@example.test',
       'git -C app config user.name AI',
@@ -96,10 +96,10 @@ it('the task works in its own folder from the code folder, and its push goes bac
   const fixed = ready.out.trim().split('\n').at(-1)!;
   expect(fs.existsSync(path.join(base, 'root', scope, 'app', 'a.txt'))).toBe(true);
 
-  if (mac) {
+  if (sandboxed) {
     // the code folder is read only, the rest of the working folder unread
-    expect((await sh(`touch ${src}/x`)).code).not.toBe(0);
-    expect((await sh(`git -C ${src} branch evil`)).code).not.toBe(0);
+    expect((await sh(`touch '${src}/x'`)).code).not.toBe(0);
+    expect((await sh(`git -C '${src}' branch evil`)).code).not.toBe(0);
     expect((await sh('cat ../../personal.txt')).code).not.toBe(0);
   }
   await expect(ws.handle('fs.read', { ...at(), path: '../../personal.txt' })).rejects.toThrow(

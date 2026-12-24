@@ -166,7 +166,8 @@ export async function injectAll(repo: DemoRepo, dir: string, bugs: Bug[]): Promi
 export async function withSim<T>(c: Config, fn: (base: string) => Promise<T>): Promise<T> {
   // what an executor on another machine reaches too, when this machine's LAN address is set
   const running = `http://${c.CC_LAN_HOST ?? '127.0.0.1'}:${c.CC_SIM_PORT}`;
-  const alive = await fetch(`${running}/__sim/faults`, { signal: AbortSignal.timeout(1000) })
+  // nothing there is refused at once; one on another machine may take a second or two to answer
+  const alive = await fetch(`${running}/__sim/faults`, { signal: AbortSignal.timeout(5000) })
     .then((r) => r.ok)
     .catch(() => false);
   if (alive) return fn(running);

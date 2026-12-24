@@ -83,7 +83,7 @@ describe.runIf(windows)('AppContainer runs', { timeout: MINUTE }, () => {
   afterAll(() => {
     server?.close();
     fs.rmSync(outside, { force: true });
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    remove(dir);
   });
 
   it('reads only what it is given, writes only where it may, keeps a frozen file', async () => {
@@ -165,6 +165,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 crypto.randomBytes(16);
 fs.mkdirSync('real/pkg', { recursive: true });
 fs.writeFileSync('real/pkg/index.mjs', 'export default "linked"');
@@ -223,6 +224,58 @@ console.log(git('-C', 'g', 'log', '--format=%s'));
       'b',
       JSON.stringify(given),
     ]);
+  });
+
+  it('a repository made there, and the commands packages bring', async () => {
+    const bin = path.join(work, 'tool', 'node_modules', '.bin');
+    fs.mkdirSync(path.join(work, 'tool', 'node_modules', 'hi'), { recursive: true });
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, '../hi/cli.js'), 'console.log("hi", process.argv[2]);');
+    // the three files npm and pnpm put there on Windows
+    fs.writeFileSync(
+      path.join(bin, 'hi'),
+      `#!/bin/sh
+basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")
+
+case \`uname\` in
+    *CYGWIN*|*MINGW*|*MSYS*)
+        if command -v cygpath > /dev/null 2>&1; then
+            basedir=\`cygpath -w "$basedir"\`
+        fi
+    ;;
+esac
+
+if [ -x "$basedir/node" ]; then
+  exec "$basedir/node"  "$basedir/../hi/cli.js" "$@"
+else
+  exec node  "$basedir/../hi/cli.js" "$@"
+fi
+`,
+    );
+    fs.writeFileSync(path.join(bin, 'hi.cmd'), '@ECHO off\r\nnode "%~dp0\\..\\hi\\cli.js" %*\r\n');
+    const r = await sandbox().run(
+      code(
+        [workMount()],
+        [
+          'set -e',
+          'cd "$CC_WORK"',
+          'git init -q -b main made',
+          'echo a > made/a.txt',
+          'git -C made add .',
+          'git -C made -c user.name=x -c user.email=x@x commit -qm one',
+          'git -C made log --format=%s',
+          'git init -q --bare -b main made.git',
+          'git -C made push -q ../made.git main',
+          'git clone -q made.git again && cat again/a.txt',
+          'cd tool',
+          'node_modules/.bin/hi one',
+          './node_modules/.bin/hi two',
+          'PATH="$PWD/node_modules/.bin;$PATH" hi three',
+        ],
+      ),
+    );
+    expect(r.output.trim().split(/\r?\n/)).toEqual(['one', 'a', 'hi one', 'hi two', 'hi three']);
+    expect(r.ok, r.output).toBe(true);
   });
 
   it('Node started where the files really are, as pnpm does, finds its modules', async () => {
@@ -381,6 +434,43 @@ setInterval(() => {}, 1000);
     expect(sandbox().sweepOrphans()).toBe(1);
     expect(fs.readdirSync(root())).toEqual([]);
     expect(registered()).toEqual([]);
+  });
+
+  it('a file somebody else holds: waited for, and a run ends all the same', async () => {
+    /** opens `f` for `ms`, letting nobody else at it; resolves once it is open */
+    const hold = async (f: string, ms: number) => {
+      const p = spawn('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `$s=[IO.File]::Open('${f}','Open','Read','None'); 'held'; Start-Sleep -Milliseconds ${ms}; $s.Close()`,
+      ]);
+      const ended = new Promise((done) => p.once('exit', done));
+      await new Promise((held) => p.stdout.once('data', held));
+      return { ended };
+    };
+    const held = path.join(dir, 'held');
+    fs.mkdirSync(held);
+    fs.writeFileSync(path.join(held, 'a.txt'), '');
+    await hold(path.join(held, 'a.txt'), 700);
+    remove(held);
+    expect(fs.existsSync(held)).toBe(false);
+
+    const s = sandbox();
+    const c = s.start({
+      ...code([workMount()], ['read line; echo "$line"']),
+      labels: { t: 'held' },
+    });
+    const at = path.join(root(), c.name, 'drives.json');
+    await until('the run to start', () => fs.existsSync(at));
+    const { ended } = await hold(at, 5000);
+    c.child.stdin.write('hello\n');
+    expect((await c.done).ok).toBe(true);
+    // its directory is still there, and so is what tells a later sweep of it
+    expect(fs.existsSync(path.join(root(), `${c.name}.json`))).toBe(true);
+    expect(fs.existsSync(path.join(root(), `${c.name}.launch`))).toBe(false);
+    await ended;
+    await until('the holder to let go', () => s.killLabeled('t', 'held') === 1, 10_000);
+    expect(fs.readdirSync(root())).toEqual([]);
   });
 
   it('a long-running run talks over stdin, and leaves files where the host finds them', async () => {

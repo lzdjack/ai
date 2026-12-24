@@ -4,6 +4,7 @@
 // or the executor's host); what runs now is that commit. Output goes to the ticket's execution log.
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
@@ -66,7 +67,7 @@ export function commandRelease(o: CommandReleaseOptions): StepHandler {
             error: r.timedOut ? 'timed out' : text.trim().slice(-500) || 'deploy failed',
           };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }

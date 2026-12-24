@@ -276,7 +276,7 @@ export function MyComputerCard(p: {
 }
 
 /**
- * 「让 AI 用这台电脑」：没登记时登记本机，登记过是改用法或移除。两种用法：隔离的工作区（推荐，只有 macOS 有）、
+ * 「让 AI 用这台电脑」：没登记时登记本机，登记过是改用法或移除。两种用法：隔离的工作区（推荐，macOS 和 Windows 有）、
  * 直接用这台电脑（空间管理员打开了才能选；每次跑命令、改文件都先问本人）。下面三行检查：工具、浏览器、连服务器。
  */
 export function RegisterComputerDialog(p: {

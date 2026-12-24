@@ -51,13 +51,13 @@ function run(): number {
       win.defineDevice(`${letter}:`, `\\??\\${dir}`);
     win.openPipes();
     return win.waitFor(
-      win.startInJob(l, win.createJob(l.limits), {
+      win.startInJob(l, win.createJob(l.limits, true), {
         sid: sid.ptr,
         capabilities: c.capabilities,
       }),
     );
   }
-  if (!c) return win.waitFor(win.startInJob(l, win.createJob(l.limits)));
+  if (!c) return win.waitFor(win.startInJob(l, win.createJob(l.limits, l.limits !== null)));
 
   grant(c);
   win.createContainer(c.name);
@@ -75,7 +75,10 @@ function run(): number {
     throw e;
   }
   win.resume(second);
-  return win.waitFor(second);
+  const code = win.waitFor(second);
+  // of a run that is killed instead, whoever started it takes this back
+  win.deleteContainer(c.name);
+  return code;
 }
 
 try {

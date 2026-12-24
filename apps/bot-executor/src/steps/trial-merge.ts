@@ -6,8 +6,8 @@
 // branch, resolves what conflicts and pushes it, and the step runs again with the head the task
 // pushed: it checks that is a real merge of the reviewed fix/ head and the test branch, and builds it.
 // The test branch is never merged into fix/.
-import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { SlotPool } from '../runner/slots.ts';
@@ -92,7 +92,7 @@ export function trialMerge(o: TrialMergeOptions): StepHandler {
         },
       };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }

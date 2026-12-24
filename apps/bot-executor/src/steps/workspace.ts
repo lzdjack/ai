@@ -5,6 +5,7 @@
 // again from the pushed fix/ branch, or from the base ref when nothing was pushed yet.
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
@@ -97,7 +98,7 @@ export class Workspaces {
     const held = this.open(dir, step.repos);
     if (held) return { ws: held, timings: [] };
 
-    fs.rmSync(dir, { recursive: true, force: true });
+    remove(dir);
     const workDir = path.join(dir, 'work');
     fs.mkdirSync(workDir, { recursive: true });
     // P4: the round's branch comes with the plan (fix/<project>/<ticket no>); drills fall back
@@ -112,7 +113,7 @@ export class Workspaces {
       const auth = { ...(await this.o.gitAuth(step, r)), signal };
       auths.set(r.name, auth);
       // a retried step finds what the failed try already cloned
-      fs.rmSync(path.join(workDir, r.name), { recursive: true, force: true });
+      remove(path.join(workDir, r.name));
       await clone(r.clone_url, r.ref, path.join(workDir, r.name), auth);
     }
     const onRemote = async (name: string) => {
@@ -173,7 +174,7 @@ export class Workspaces {
     });
     timings.push(...deps.steps);
     if (!deps.ok) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
       throw new WorkspaceError(
         `${deps.label}: ${deps.result.output.slice(-2000)}`,
         deps.result.output.slice(-SECTION_BYTES),
@@ -195,7 +196,7 @@ export class Workspaces {
   }
 
   release(flowId: string) {
-    fs.rmSync(this.dirOf(flowId), { recursive: true, force: true });
+    remove(this.dirOf(flowId));
   }
 }
 

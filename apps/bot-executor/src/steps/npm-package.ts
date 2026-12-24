@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from '@cloudcraft/kernel-git/files';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { SlotPool } from '../runner/slots.ts';
@@ -256,7 +257,7 @@ export function packagePublish(o: NpmStepOptions): StepHandler {
       });
       return { outcome: 'done', output: { package: name, version, from, commit } };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }
@@ -377,7 +378,7 @@ export function depUpgrade(o: NpmStepOptions): StepHandler {
       await pushBranch(repoDir, 'HEAD', branch, target, auth);
       return { outcome: 'done', output: out(head) };
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   };
 }

@@ -8,7 +8,7 @@
 // publisher gives, then kept in <data dir>/desktop-tools/: Node.js from nodejs.org, pnpm from the npm
 // registry (its wrapper and the native program for the system, @pnpm/exe.<system>), ripgrep from its
 // GitHub releases, Git from GitHub Desktop's portable builds (dugite-native); on Windows Git for
-// Windows' own MinGit with BusyBox, whose sh runs the steps' scripts in an AppContainer (06 §5.3).
+// Windows' own MinGit, and busybox-w32, whose sh runs the scripts in an AppContainer (06 §5.3).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,6 +24,12 @@ const MINGIT = {
   tag: 'v2.56.1.windows.2',
   file: 'MinGit-2.56.1.2-busybox-64-bit.zip',
   sha256: '5384d777e7254568dc79a137e7d04e2b6070076af399d574bff06c3f3ffa53f0',
+};
+/** Windows: the sh of the steps' scripts and of Git (06 §5.3), and the SHA-256 its author gives */
+const BUSYBOX = {
+  version: 'FRP-6354',
+  url: 'https://frippery.org/files/busybox/busybox-w64u-FRP-6354-g5f09fb446.exe',
+  sha256: '36b266923fc5765b42f5f981319f39568498fba60b53ccf26e8fc1e575e2a9a9',
 };
 
 /**
@@ -135,10 +141,21 @@ function toolsFor(platform, arch) {
       // placeholder, as pnpm's own install script does
       npm('pnpm', 'pnpm'),
       { ...npm(`@pnpm/exe.${exe}`, 'pnpm-exe'), into: 'pnpm' },
+      // one program, which goes by the name it is started under; Git looks for `sh`
+      ...(win
+        ? [
+            {
+              dir: 'busybox',
+              url: BUSYBOX.url,
+              sha256: async () => BUSYBOX.sha256,
+              copies: ['busybox.exe', 'sh.exe'],
+            },
+          ]
+        : []),
     ],
     // what local-runner.ts puts first on the executors' PATH, in this order
     // (Git elsewhere goes through bin/git, which tells it where its own files are)
-    path: win ? ['bin', 'node', 'git/cmd', 'rg'] : ['bin', 'node/bin', 'rg'],
+    path: win ? ['bin', 'node', 'git/cmd', 'rg', 'busybox'] : ['bin', 'node/bin', 'rg'],
   };
 }
 
@@ -204,7 +221,13 @@ export async function stageTools(dataDir, platform = process.platform, arch = pr
   const t = toolsFor(platform, arch);
   const base = path.join(dataDir, 'desktop-tools');
   const out = path.join(base, `${platform}-${arch}`);
-  const versions = { node: NODE_VERSION, pnpm: PNPM_VERSION, git: GIT_VERSION, rg: RG_VERSION };
+  const versions = {
+    node: NODE_VERSION,
+    pnpm: PNPM_VERSION,
+    git: GIT_VERSION,
+    rg: RG_VERSION,
+    ...(t.win ? { busybox: BUSYBOX.version } : {}),
+  };
   const manifest = { path: t.path, versions, left_out: LEFT_OUT };
   const stamp = path.join(out, 'tools.json');
   if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === JSON.stringify(manifest, null, 2))
@@ -228,6 +251,10 @@ export async function stageTools(dataDir, platform = process.platform, arch = pr
     }
     const dir = path.join(out, item.into ? `${item.dir}.tmp` : item.dir);
     fs.mkdirSync(dir, { recursive: true });
+    if (item.copies) {
+      for (const name of item.copies) fs.copyFileSync(file, path.join(dir, name));
+      continue;
+    }
     // bsdtar (macOS, Windows 10+) and GNU tar both read these formats
     execFileSync('tar', [
       '-xf',
@@ -315,7 +342,8 @@ export function stageExecutor(
       '--filter',
       `${EXECUTOR}...`,
     ],
-    { cwd: dest, stdio: 'inherit' },
+    // on Windows pnpm is a .cmd, which only a shell starts
+    { cwd: dest, stdio: 'inherit', shell: process.platform === 'win32' },
   );
 
   // the sources of the projects used; the others go again, with their links
@@ -332,6 +360,7 @@ export function stageExecutor(
       fs.rmSync(path.join(dest, 'node_modules', p.name), { recursive: true, force: true });
     }
   }
+  if (platform === 'win32') withoutLinks(dest, projects, used);
   for (const d of fs.readdirSync(dest, { withFileTypes: true }))
     if (d.isDirectory() && fs.readdirSync(path.join(dest, d.name)).length === 0)
       fs.rmdirSync(path.join(dest, d.name));
@@ -340,6 +369,26 @@ export function stageExecutor(
   fs.rmSync(path.join(dest, 'pnpm-lock.yaml'));
   fs.rmSync(path.join(dest, 'pnpm-workspace.yaml'));
   return dest;
+}
+
+/**
+ * On Windows pnpm links the projects by junctions, which hold the absolute path they were made with,
+ * and the installer keeps no links: each project moves to where its links pointed from, the one
+ * node_modules above them all. The executors start with tsx, which reads TypeScript there too; Node by
+ * itself does not, so the other systems' packages (mounted into server computers) keep their links.
+ */
+function withoutLinks(dest, projects, used) {
+  for (const name of used)
+    for (const dep of projects.get(name).deps)
+      fs.rmSync(path.join(dest, projects.get(name).dir, 'node_modules', dep), {
+        recursive: true,
+        force: true,
+      });
+  for (const name of used) {
+    const at = path.join(dest, 'node_modules', name);
+    fs.rmSync(at, { recursive: true, force: true });
+    if (name !== EXECUTOR) fs.renameSync(path.join(dest, projects.get(name).dir), at);
+  }
 }
 
 /** name → {name, dir, deps} for every project of the workspace */

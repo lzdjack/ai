@@ -21,7 +21,8 @@ export interface Launch {
   argv: string[];
   cwd: string;
   env: Record<string, string>;
-  limits: { memoryBytes: number; processes: number };
+  /** null: as much as the computer has */
+  limits: { memoryBytes: number; processes: number } | null;
   /** null: no container, the limits only */
   container: {
     name: string;
@@ -43,14 +44,32 @@ const within = (p: string, dir: string) => {
   return a === b || a.startsWith(b.endsWith('\\') ? b : `${b}\\`);
 };
 
-/** The capability that opens `dir`; anyone can work it out, only the executor can put it in a run. */
-export function capabilityOf(dir: string, rights: Grant['rights']): string {
-  const h = crypto
-    .createHash('sha256')
-    .update(`cloudcraft ${rights} ${fold(dir)}`)
-    .digest();
+/** One end of a pipe the executor opened to a run (windows-channel.ts), and the capability for it. */
+export interface PipeEnd {
+  pipe: string;
+  sid: string;
+}
+
+/** What a run is connected by; it gets a relay in front of its program (windows-relay.mjs). */
+export interface RunChannel {
+  /** the way out: a port in there, put for RELAY_PORT in the run's variables */
+  out?: PipeEnd;
+  /** the way in, to the port the run's service listens on */
+  serve?: PipeEnd & { port: number };
+}
+
+/** Stands in the run's variables for the port of its way out, known only once it runs. */
+export const RELAY_PORT = '{cc-relay-port}';
+
+/** A capability of ours; anyone can work it out, only the executor can put it in a run. */
+export function capabilityNamed(name: string): string {
+  const h = crypto.createHash('sha256').update(`cloudcraft ${name}`).digest();
   return `S-1-15-3-1024-${Array.from({ length: 8 }, (_, i) => h.readUInt32LE(i * 4)).join('-')}`;
 }
+
+/** The capability that opens `dir`. */
+export const capabilityOf = (dir: string, rights: Grant['rights']) =>
+  capabilityNamed(`${rights} ${fold(dir)}`);
 
 /** '3g', '512m' (as docker takes them) in bytes */
 export function bytesOf(size: string): number {
@@ -131,6 +150,8 @@ export function planContainer(o: {
   path: string;
   locks: string[];
   network: boolean;
+  /** capabilities besides those of its directories (the pipes it is connected by) */
+  more?: string[];
 }): ContainerPlan {
   const natural = (p: string) => o.system.some((s) => within(p, s));
   const tools: string[] = [];
@@ -174,7 +195,11 @@ export function planContainer(o: {
     container: {
       name: o.name,
       drives,
-      capabilities: [...new Set(grants.map((g) => g.sid)), ...(o.network ? NETWORK : [])],
+      capabilities: [
+        ...new Set(grants.map((g) => g.sid)),
+        ...(o.more ?? []),
+        ...(o.network ? NETWORK : []),
+      ],
       grants,
       locks: o.locks.flatMap((p) => {
         const d = dirs.find((x) => x.writable && within(p, x.host));
@@ -188,26 +213,20 @@ export function planContainer(o: {
 export const forScript = (p: string) => p.replaceAll('\\', '/');
 
 /**
- * The sh that runs the scripts: Git for Windows' BusyBox build of it (MinGit-busybox) when it is there,
- * a plain Windows program; else the sh of the usual builds, which emulates Unix and does not start in
- * an AppContainer.
+ * The sh that runs the scripts: busybox-w32 as its author builds it, a plain Windows program; else, for
+ * runs that are not contained, Git's own, which emulates Unix and does not start in an AppContainer.
+ * Never the BusyBox of Git for Windows (MinGit-busybox): it reaches no file by a relative path at the
+ * top of a drive, which a run's folder is, and ends at `CDPATH=`, which every command pnpm installs says.
  */
 export function findShell(
+  busybox: string | null,
   git: string | null,
   sh: string | null,
   exists: (p: string) => boolean,
 ): string[] | null {
-  const root = git ? toolDir(git, w.parse(git).root) : null;
-  const busybox = root
-    ? [
-        w.join(root, 'ucrt64', 'bin', 'busybox.exe'),
-        w.join(root, 'mingw64', 'bin', 'busybox.exe'),
-        w.join(root, 'clangarm64', 'bin', 'busybox.exe'),
-        w.join(root, 'usr', 'bin', 'busybox.exe'),
-      ].find(exists)
-    : undefined;
   // -X: the variables it was started with keep their backslashes, which it would turn into slashes
   if (busybox) return [busybox, 'sh', '-X'];
+  const root = git ? toolDir(git, w.parse(git).root) : null;
   const plain = [
     ...(sh ? [sh] : []),
     ...(root ? [w.join(root, 'usr', 'bin', 'sh.exe'), w.join(root, 'bin', 'sh.exe')] : []),

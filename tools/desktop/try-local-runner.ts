@@ -10,10 +10,15 @@
 //   6. 在「设置 → 执行器」解绑 Bot 执行器：本机两台执行器停下，这台电脑上的身份被删掉
 // 客户端窗口截图放在 ~/.cloudcraft-dev/qa/。
 //
-// --packaged（M3j-2）：起 pnpm desktop:pack 打好的安装包（macOS），执行器和 Git、Node、pnpm、rg 都用包里
-// 带的；页面仍从本机 pnpm dev 来。第 3 步之后多核对执行器的 PATH 开头是包里的工具。
+// --packaged（M3j-2，Windows 是 M3i-3）：起 pnpm desktop:pack 打好的安装包，执行器和 Git、Node、pnpm、rg 都用
+// 包里带的；页面仍从本机 pnpm dev 来。macOS 直接起打包目录里的应用，Windows 起安装包装好的那份（先双击装好）。
+// 第 3 步之后多核对执行器的 PATH 开头是包里的工具（Windows 读不到别的进程的环境变量，只核对进程）。
 // 不签名的包（--unsigned 打的）每次重打 macOS 都当成新应用，首次启动会弹钥匙串授权窗把客户端卡住，
 // 所以用替身钥匙串（--use-mock-keychain）起；带证书签名的包用真实钥匙串。
+//
+// 服务端在另一台电脑上（M3i-3：Windows 笔记本上没有服务端）：先用 ssh 把服务端的端口接到这台的 127.0.0.1，再填
+//   CC_TRY_MODEL=<假模型地址>  假模型跑在服务端那台上（服务端要连得到它），这里只把空间的模型网关指过去
+//   CC_TRY_APP_DIR=<目录>      客户端没装在默认位置时，它在哪
 //
 // --real-model（M3 收口）：第 4、5 步不接假模型，用 ~/.cloudcraft-dev/.env 里服务端默认的真实模型修，会花钱；
 // 要先 pnpm llm-proxy。
@@ -29,7 +34,7 @@ import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from '../runner/demo-project.ts';
 import { DRILL_NAMESPACE } from '../runner/drill-db.ts';
-import { drillGateway, serverProxyUp } from '../runner/drill-model.ts';
+import { drillGateway, pointGateway, serverProxyUp } from '../runner/drill-model.ts';
 
 type Json = Record<string, unknown>;
 const c = loadConfig();
@@ -39,7 +44,8 @@ const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const PASSWORD = 'demo-password-123';
 const PACKAGED = process.argv.includes('--packaged');
 const REAL_MODEL = process.argv.includes('--real-model');
-const SHOT = PACKAGED ? 'M3j-2' : 'M3j';
+const WINDOWS = process.platform === 'win32';
+const SHOT = WINDOWS ? 'M3i-3' : PACKAGED ? 'M3j-2' : 'M3j';
 const fail = (m: string): never => {
   throw new Error(m);
 };
@@ -63,7 +69,7 @@ for (const [what, url] of [
   ['cc-app', `${appBase}/healthz`],
   ['页面', `http://127.0.0.1:${c.CC_WEB_PORT}/`],
 ] as const) {
-  const up = await fetch(url, { signal: AbortSignal.timeout(2000) })
+  const up = await fetch(url, { signal: AbortSignal.timeout(5000) })
     .then(() => true)
     .catch(() => false);
   if (!up) {
@@ -167,9 +173,20 @@ fs.mkdirSync(qa, { recursive: true });
 const ok: string[] = [];
 let electronApp: ElectronApplication | null = null;
 
-/** the package pnpm desktop:pack made for this version (macOS) */
+/** the package pnpm desktop:pack made for this version; on Windows, as its installer put it */
 function packagedApp(): string {
-  if (process.platform !== 'darwin') return fail('--packaged 只走查 macOS 的安装包');
+  if (WINDOWS) {
+    const dir =
+      process.env.CC_TRY_APP_DIR ||
+      path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'cloudcraft-desktop');
+    const exe = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).find(
+      (f) => f.endsWith('.exe') && !/^uninstall/i.test(f),
+    );
+    return exe
+      ? path.join(dir, exe)
+      : fail(`${dir} 里没有装好的客户端（先装 pnpm desktop:pack 打的包）`);
+  }
+  if (process.platform !== 'darwin') return fail('--packaged 只走查 macOS 和 Windows 的安装包');
   const { version } = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'package.json'), 'utf8')) as {
     version: string;
   };
@@ -200,7 +217,9 @@ const electronBin = PACKAGED
   ? packagedApp()
   : (createRequire(path.join(DESKTOP, 'package.json'))('electron') as unknown as string);
 /** the package's resources, where it carries the executors and their tools */
-const RESOURCES = path.join(path.dirname(path.dirname(electronBin)), 'Resources');
+const RESOURCES = WINDOWS
+  ? path.join(path.dirname(electronBin), 'resources')
+  : path.join(path.dirname(path.dirname(electronBin)), 'Resources');
 
 /**
  * an ad hoc signed package (--unsigned) is another app to macOS after every pack, so on its first launch
@@ -210,6 +229,7 @@ const RESOURCES = path.join(path.dirname(path.dirname(electronBin)), 'Resources'
  */
 const ADHOC =
   PACKAGED &&
+  !WINDOWS &&
   /Signature=adhoc/.test(
     spawnSync('codesign', ['-dv', path.dirname(path.dirname(path.dirname(electronBin)))], {
       encoding: 'utf8',
@@ -232,18 +252,33 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
     },
   });
   const page = await app.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
+  // a server on another machine: the first page may take a while
+  await page.waitForLoadState('domcontentloaded', { timeout: 90_000 });
   return { app, page };
 }
 
 /** the client's executors for this space, as processes */
 const executorPids = () =>
-  spawnSync(
-    'pgrep',
-    ['-f', PACKAGED ? 'Resources/executor/apps/bot-executor/src' : `desktop-runner/runner/${wsId}`],
-    { encoding: 'utf8' },
-  )
-    .stdout.split('\n')
+  (WINDOWS
+    ? spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'bot-executor.src.(release.)?main\\.ts' -and $_.ExecutablePath -eq $env:CC_TRY_APP } | ForEach-Object { $_.ProcessId }`,
+        ],
+        { encoding: 'utf8', env: { ...process.env, CC_TRY_APP: electronBin } },
+      )
+    : spawnSync(
+        'pgrep',
+        [
+          '-f',
+          PACKAGED ? 'Resources/executor/apps/bot-executor/src' : `desktop-runner/runner/${wsId}`,
+        ],
+        { encoding: 'utf8' },
+      )
+  ).stdout
+    .split(/\r?\n/)
     .filter(Boolean);
 
 /** the PATH an executor process runs with (ps shows a process's environment to its own user) */
@@ -266,7 +301,8 @@ await withSim(c, async (simBase) => {
     });
     const bug = loadBugs().find((b) => b.id === 'B002')!;
     // the AI step is the dev server's task session: this workspace's model is the fake one
-    if (!REAL_MODEL) gateway = await drillGateway(c, call, ws, [bug]);
+    if (process.env.CC_TRY_MODEL) await pointGateway(call, ws, process.env.CC_TRY_MODEL);
+    else if (!REAL_MODEL) gateway = await drillGateway(c, call, ws, [bug]);
 
     // ---------- 2. signed in, a personal space with no executor: the first-run choice ----------
     let { app, page } = await launch();
@@ -295,9 +331,12 @@ await withSim(c, async (simBase) => {
       const pids = executorPids();
       if (pids.length !== 2) fail(`包里的执行器应有两个进程，看到 ${pids.length} 个`);
       const tools = path.join(RESOURCES, 'tools');
-      const want = ['bin', 'node/bin', 'rg'].map((d) => path.join(tools, d));
-      for (const pid of pids) {
-        const first = executorPath(pid).split(':').slice(0, 3);
+      const manifest = JSON.parse(fs.readFileSync(path.join(tools, 'tools.json'), 'utf8')) as {
+        path: string[];
+      };
+      const want = manifest.path.map((d) => path.join(tools, d));
+      for (const pid of WINDOWS ? [] : pids) {
+        const first = executorPath(pid).split(':').slice(0, want.length);
         if (first.join(':') !== want.join(':'))
           fail(`执行器 ${pid} 的 PATH 开头不是包里的工具：${first.join(':')}`);
       }
@@ -305,12 +344,16 @@ await withSim(c, async (simBase) => {
       const v = (cmd: string, args: string[]) =>
         spawnSync(cmd, args, {
           encoding: 'utf8',
-          env: { PATH: [...want, '/usr/bin:/bin'].join(':') },
+          env: WINDOWS
+            ? { SystemRoot: process.env.SystemRoot, PATH: want.join(';') }
+            : { PATH: [...want, '/usr/bin:/bin'].join(':') },
+          // pnpm there is a .cmd, which only a shell starts
+          shell: WINDOWS,
         })
           .stdout.trim()
           .split('\n')[0];
       ok.push(
-        `✓ 两个执行器进程都从安装包启动，PATH 开头是包里的工具：${v('git', ['--version'])}、node ${v('node', ['--version'])}、pnpm ${v('pnpm', ['--version'])}、${v('rg', ['--version'])}`,
+        `✓ 两个执行器进程都从安装包启动，${WINDOWS ? '包里的工具能用' : 'PATH 开头是包里的工具'}：${v('git', ['--version'])}、node ${v('node', ['--version'])}、pnpm ${v('pnpm', ['--version'])}、${v('rg', ['--version'])}`,
       );
     }
 
@@ -418,7 +461,9 @@ await withSim(c, async (simBase) => {
   } finally {
     await electronApp?.close().catch(() => {});
     await gateway?.close();
-    fs.rmSync(path.join(RUNNER_BASE, 'runner', wsId), { recursive: true, force: true });
-    fs.rmSync(scratch, { recursive: true, force: true });
+    // not rmSync: on Windows it does not wait for the client's last files to be let go
+    const gone = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 };
+    await fs.promises.rm(path.join(RUNNER_BASE, 'runner', wsId), gone);
+    await fs.promises.rm(scratch, gone);
   }
 });

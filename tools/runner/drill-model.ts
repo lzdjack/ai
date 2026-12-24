@@ -360,6 +360,24 @@ export const serverProxyUp = (c: Config) =>
     req.end();
   });
 
+/** The workspace's own model gateway, pointed at a fake model the server reaches at `baseUrl`. */
+export async function pointGateway(
+  call: (method: string, p: string, body?: unknown) => Promise<Record<string, unknown>>,
+  ws: string,
+  baseUrl: string,
+): Promise<void> {
+  const now = await call('GET', `${ws}/ai-settings`);
+  await call('PUT', `${ws}/ai-settings/gateway`, {
+    rev: now.rev,
+    gateway: {
+      api: 'openai-completions',
+      base_url: baseUrl,
+      model: 'drill',
+      api_key: 'drill',
+    },
+  });
+}
+
 /**
  * A drill against a running server (pnpm dev: desktop:try, desktop:local, desktop:folders) talks to the
  * fake model through the workspace's own model gateway (设置 → 全局 AI, 06 §2.10 llm_gateway): the
@@ -384,16 +402,7 @@ export async function drillGateway(
         keyFile: path.join(dir, 'llm-proxy.key'),
       });
   const drill = await startDrillModel(bugs.map(bugSubject), play);
-  const now = await call('GET', `${ws}/ai-settings`);
-  await call('PUT', `${ws}/ai-settings/gateway`, {
-    rev: now.rev,
-    gateway: {
-      api: 'openai-completions',
-      base_url: drill.baseUrl,
-      model: 'drill',
-      api_key: 'drill',
-    },
-  });
+  await pointGateway(call, ws, drill.baseUrl);
   return {
     close: async () => {
       await drill.close();
