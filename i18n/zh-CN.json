@@ -2986,6 +2986,7 @@
   "workflow.issue.routing_invalid": "「复测没过回到」只能选修复阶段的步骤，或复测前的发测试",
   "workflow.issue.routing_not_execution": "「没过回到」只能选修复阶段的步骤",
   "workflow.issue.skill_unavailable": "这一步挂的 Skill 已停用或不在这个项目里，请换一个",
+  "error.common.rev_conflict": "刚被别人改过，这次没有生效。请重新打开页面，看过最新内容后再操作",
   "error.workflow.invalid": "流程模板还有问题，不能发布",
   "error.workflow.stale": "模板刚被别人改过，请刷新后再改",
   "error.workflow.no_draft": "没有要发布的改动",
