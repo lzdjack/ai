@@ -1,6 +1,6 @@
 // pnpm verify：唯一检查入口，本地即 CI（docs/07 §3.3）。
 // 全绿时每步只打一行；失败时打印该步输出的末尾并退出 1，省 token。
-// 只改了文档和设计文件时不跑代码检查；内容和上次全部通过时一样就不再跑。`pnpm verify --all` 两条都不管，全跑。
+// 只改了文档和设计文件时不跑代码检查，只改了界面时只跑受影响的测试；内容和上次全部通过时一样就不再跑。`pnpm verify --all` 两条都不管，全跑。
 import './node-version.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -8,16 +8,22 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { CHECKS, DOCS_ONLY, MOBILE, UI_ONLY } from './ci/scope.mjs';
+import { shard } from './ci/shard.mjs';
 import { GENERATORS } from './gen.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TAIL = 60;
 const ALL = process.argv.includes('--all');
-/** 代码、测试和生成器都不读的文件；要加目录先确认没有测试读它（docs/07 §3.3） */
-const DOCS_ONLY = /^(docs|reference|scripts|\.claude)\/|^(index\.html|CLAUDE\.md)$/;
-/** 手机端的代码和它生成物的来源（tools/mobile/gen.ts），说明文档不算 */
-const MOBILE =
-  /^(apps\/mobile|packages\/core-protocol|packages\/ui-kit\/src\/assets|i18n|tokens|tools\/mobile)\/(?!.*\.md$)|^openapi\.json$/;
+const option = (name) =>
+  process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+/** 只跑其中一部分：static（除测试和手机端以外的）、tests、mobile。GitHub 上几台机器各跑一部分 */
+const ONLY = option('only');
+/** 测试分成几份时跑第几份：`--shard=2/8` */
+const SHARD = option('shard')?.split('/').map(Number);
+if (ONLY && !['static', 'tests', 'mobile'].includes(ONLY)) throw new Error(`--only=${ONLY}`);
+if (SHARD && !(SHARD[0] >= 1 && SHARD[0] <= SHARD[1])) throw new Error(`--shard=${SHARD}`);
+const does = (part) => !ONLY || ONLY === part;
 /** 本项目用的 Flutter SDK，位置和 tools/mobile/bin/flutter 找的一样 */
 const FLUTTER_SDK =
   process.env.CC_FLUTTER_SDK ||
@@ -121,8 +127,12 @@ function contentKey() {
 const passed = () =>
   fs.existsSync(PASSED) ? fs.readFileSync(PASSED, 'utf8').split('\n').filter(Boolean) : [];
 
-const base = git(['merge-base', 'HEAD', 'origin/main']);
-const key = contentKey();
+// GitHub 上只拉最近两层提交，没有 origin/main：PR 的合并提交，第一个父提交就是 main（CC_VERIFY_BASE）
+const base = process.env.CC_VERIFY_BASE
+  ? git(['rev-parse', '--verify', process.env.CC_VERIFY_BASE])
+  : git(['merge-base', 'HEAD', 'origin/main']);
+if (process.env.CC_VERIFY_BASE && !base.ok) throw new Error(base.out);
+const key = ONLY ? null : contentKey();
 if (!ALL && key && passed().includes(key)) {
   console.log('✓ 内容和上次全部通过时一样，不再跑（要重跑用 pnpm verify --all）');
   process.exit(0);
@@ -130,6 +140,14 @@ if (!ALL && key && passed().includes(key)) {
 
 const changed = changedFiles();
 const docsOnly = !ALL && base.ok && changed.length > 0 && changed.every((f) => DOCS_ONLY.test(f));
+
+/** 只改了界面（和文档）：只跑 import 到改动文件的测试 */
+const uiOnly =
+  !ALL &&
+  base.ok &&
+  !docsOnly &&
+  changed.length > 0 &&
+  changed.every((f) => UI_ONLY.test(f) || DOCS_ONLY.test(f));
 
 /** 只和代码有关的步骤 */
 const codeStep = (name, fn) => step(name, docsOnly ? () => ({ skip: '只改了文档和设计文件' }) : fn);
@@ -177,7 +195,8 @@ const generated = async () => {
 
 /** 手机端：重新生成（生成物不进仓库），再同时跑静态分析和测试 */
 const mobile = async () => {
-  if (!ALL && base.ok && !changed.some((f) => MOBILE.test(f))) return { skip: '没有改到手机端' };
+  if (!ALL && base.ok && !changed.some((f) => MOBILE.test(f) || (ONLY && CHECKS.test(f))))
+    return { skip: '没有改到手机端' };
   if (!hasFlutter)
     return {
       skip: `没有检查！改到了手机端，但这台机器没装 Flutter SDK（${FLUTTER_SDK}），装法见 apps/mobile/AGENTS.md §1`,
@@ -196,11 +215,13 @@ const mobile = async () => {
 };
 
 // 互不影响，同时跑；测试要读生成物，等它们都过了再开始。手机端的生成要读 openapi.json，排在它重新生成之后
-await Promise.all([
-  codeStep('类型检查', typecheck),
-  codeStep('代码检查与依赖边界', lint),
-  codeStep('生成物是否最新', generated).then(() => step('手机端', mobile)),
-]);
+if (does('static'))
+  await Promise.all([
+    codeStep('类型检查', typecheck),
+    codeStep('代码检查与依赖边界', lint),
+    codeStep('生成物是否最新', generated).then(() => (ONLY ? null : step('手机端', mobile))),
+  ]);
+else if (does('mobile')) await step('手机端', mobile);
 
 /**
  * 本机同一时间只跑一套全量测试（几个工作目录可能同时推送）：两套一起跑都会慢很多，还会把 PostgreSQL 的
@@ -249,13 +270,54 @@ async function withTestLock(fn) {
   }
 }
 
-if (docsOnly) await codeStep('测试');
-else await withTestLock(() => step('测试', () => start(bin('vitest'), ['run', '--reporter=dot'])));
+const vitest = (...args) => start(bin('vitest'), [...args, '--reporter=dot']);
+async function tests() {
+  if (uiOnly) {
+    if (SHARD && SHARD[0] > 1) return { skip: '只改了界面，第 1 份跑完受影响的' };
+    const code = changed.filter((f) => UI_ONLY.test(f) && fs.existsSync(path.join(ROOT, f)));
+    // 删掉的文件看不出谁用过它，全跑
+    if (code.length === changed.filter((f) => UI_ONLY.test(f)).length)
+      return vitest('related', '--run', '--passWithNoTests', ...code);
+    return vitest('run');
+  }
+  if (!SHARD) return vitest('run');
+  const list = run(bin('vitest'), ['list', '--filesOnly', '--json']);
+  if (!list.ok) return list;
+  const files = JSON.parse(list.out.slice(list.out.indexOf('[')))
+    .map((x) => path.relative(ROOT, x.file))
+    .sort();
+  const report = path.join(os.tmpdir(), `cc-verify-${process.pid}.json`);
+  const r = await vitest(
+    'run',
+    ...shard(files, ...SHARD, (f) => fs.readFileSync(path.join(ROOT, f), 'utf8')),
+    '--reporter=json',
+    `--outputFile.json=${report}`,
+  );
+  return { ...r, note: slowest(report) };
+}
+
+/** 这一份里最慢的几个文件：几份长短不齐时照着改 tools/ci/test-seconds.json */
+function slowest(report) {
+  if (!fs.existsSync(report)) return '';
+  const { testResults, numPassedTests } = JSON.parse(fs.readFileSync(report, 'utf8'));
+  fs.rmSync(report);
+  const top = testResults
+    .map((t) => [Math.round((t.endTime - t.startTime) / 1000), path.relative(ROOT, t.name)])
+    .sort((a, b) => b[0] - a[0])
+    .filter(([s]) => s >= 4);
+  return `通过 ${numPassedTests} 条\n${top.map(([s, f]) => `  ${s}s ${f}`).join('\n')}`;
+}
+
+if (does('tests')) {
+  if (docsOnly) await codeStep('测试');
+  else await withTestLock(() => step('测试', tests));
+}
+if (!does('static')) process.exit(0);
 
 await codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
 
 await step('设计对照表', () => {
-  const design = changed.some((f) => /^(docs|reference|scripts|tokens)\//.test(f));
+  const design = ALL || changed.some((f) => /^(docs|reference|scripts|tokens)\//.test(f));
   if (!design) return { skip: '没有改设计文件' };
   return run('python3', ['scripts/build-all.py', '--check']);
 });
@@ -267,7 +329,7 @@ await step('新增依赖', () => {
   const added = [];
   for (const f of pjs) {
     const now = JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
-    const old = git(['show', `origin/main:${f}`]);
+    const old = git(['show', `${base.out}:${f}`]);
     const before = old.ok ? JSON.parse(old.out) : {};
     for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
       for (const dep of Object.keys(now[field] ?? {})) {

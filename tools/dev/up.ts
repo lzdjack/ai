@@ -24,7 +24,9 @@ if (ensureMasterKey(dir)) console.log('· 已生成本机凭据信封主密钥 k
 
 const c = loadConfigOrExit();
 
-must('启动 PostgreSQL 与 mailpit', compose(c, ['up', '-d', '--build', '--wait', '--quiet-pull']));
+// GitHub 上镜像是从缓存装进来的，不用再构建（.github/actions/setup）
+const build = process.env.CC_IMAGES_LOADED ? [] : ['--build'];
+must('启动 PostgreSQL 与 mailpit', compose(c, ['up', '-d', ...build, '--wait', '--quiet-pull']));
 console.log('✓ 容器已就绪');
 
 checkDatabase(c);

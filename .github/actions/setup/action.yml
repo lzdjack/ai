@@ -1,20 +1,23 @@
 name: 准备环境
-description: 判断是不是只改了文档，装 Node、pnpm 和依赖。先 checkout 再用
-outputs:
-  code:
-    description: 改到了代码是 true；只改了文档和设计文件是 false
-    value: ${{ steps.scope.outputs.code }}
+description: 装 Node、pnpm 和依赖；要数据库的再把它起好。先 checkout 再用
+inputs:
+  database:
+    description: true 时起 PostgreSQL 和测试邮箱（pnpm dev:up）
+    default: 'false'
 runs:
   using: composite
   steps:
-    # 范围和 tools/verify.mjs 的 DOCS_ONLY 一致，两边一起改；没有改动（推到 main）按改了代码算
-    - id: scope
+    # 镜像从缓存装，省下每次编译 pg_bigm 的时间；没有缓存时由 dev:up 照常构建，再存一份
+    - id: images
+      if: inputs.database == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/images.tar.zst
+        key: images-${{ runner.os }}-${{ hashFiles('infra/compose.yaml', 'infra/postgres/Dockerfile') }}
+    # 装镜像和装依赖互不影响，同时做
+    - if: steps.images.outputs.cache-hit == 'true'
       shell: bash
-      run: |
-        base=$(git merge-base HEAD origin/main)
-        changed=$(git -c core.quotepath=off diff --name-only --no-renames "$base")
-        code=$(grep -vE '^(docs|reference|scripts|\.claude)/|^(index\.html|CLAUDE\.md)$' <<<"$changed" || true)
-        if [ -n "$changed" ] && [ -z "$code" ]; then echo "code=false"; else echo "code=true"; fi | tee -a "$GITHUB_OUTPUT"
+      run: (zstd -dc ~/images.tar.zst | docker load > ~/images.log 2>&1; echo $? > ~/images.done) &
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
@@ -28,3 +31,18 @@ runs:
         git config --global user.name ci
         git config --global user.email ci@localhost
         git config --global init.defaultBranch main
+    - name: 起数据库和测试邮箱
+      if: inputs.database == 'true'
+      shell: bash
+      env:
+        CACHED: ${{ steps.images.outputs.cache-hit }}
+      run: |
+        if [ "$CACHED" = true ]; then
+          until [ -f ~/images.done ]; do sleep 0.2; done
+          cat ~/images.log
+          [ "$(cat ~/images.done)" = 0 ] && export CC_IMAGES_LOADED=1
+        fi
+        pnpm dev:up
+        if [ "$CACHED" != true ]; then
+          docker save $(sed -nE 's/^    image: ((cloudcraft|axllent)\/.*)/\1/p' infra/compose.yaml) | zstd -T0 -3 -q -o ~/images.tar.zst
+        fi

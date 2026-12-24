@@ -9,66 +9,160 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # 同一个 PR 推了新提交，旧的那次不用跑完；main 上每次都跑完
 concurrency:
   group: verify-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  # PR 上检出的是「合进 main 以后」的提交，第一个父提交就是 main：按它算改了什么。其余情况全跑
+  CC_VERIFY_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+  VERIFY_ALL: ${{ github.event_name != 'pull_request' && '--all' || '' }}
+
 jobs:
-  verify:
-    name: 全量检查
+  scope:
+    name: 看改了什么
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+      mobile: ${{ steps.scope.outputs.mobile }}
+      sandbox: ${{ steps.scope.outputs.sandbox }}
+      full: ${{ steps.scope.outputs.full }}
+      shards: ${{ steps.scope.outputs.shards }}
+      tree: ${{ steps.scope.outputs.tree }}
     steps:
-      # verify 要和 main 的分叉点比，所以要提交历史；历史里的图片很大，文件内容用到才取
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           filter: blob:none
+          sparse-checkout: tools/ci
           persist-credentials: false
-      - id: setup
-        uses: ./.github/actions/setup
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$CC_VERIFY_BASE" ]; then
+            git -c core.quotepath=off diff --name-only --no-renames "$CC_VERIFY_BASE" HEAD > ~/changed
+          else
+            : > ~/changed
+          fi
+          node tools/ci/scope.mjs < ~/changed | tee ~/scope
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> ~/scope
+          # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上多半没跑，照跑
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            same=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
+              --jq '[.artifacts[] | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+            if [ "$same" -gt 0 ]; then
+              echo "和 PR 上测过的内容一样（$tree），只补跑 macOS"
+              sed -i -E 's/^(code|mobile)=.*/\1=false/' ~/scope
+            fi
+          fi
+          cat ~/scope >> "$GITHUB_OUTPUT"
+
+  static:
+    name: 类型和代码规范
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm verify --only=static $VERIFY_ALL
+
+  tests:
+    name: 测试 ${{ matrix.shard }}
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.scope.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          database: 'true'
+      - run: pnpm verify --only=tests --shard=${{ matrix.shard }}/${{ strategy.job-total }} $VERIFY_ALL
+
+  mobile:
+    name: 手机端
+    needs: scope
+    if: needs.scope.outputs.mobile == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - id: flutter
-        if: steps.setup.outputs.code == 'true'
         run: |
           v=$(cat apps/mobile/.flutter-version)
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "CC_FLUTTER_SDK=$HOME/development/flutter-$v" >> "$GITHUB_ENV"
       - id: flutter-cache
-        if: steps.setup.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/development/flutter-${{ steps.flutter.outputs.version }}
             ~/.pub-cache
           key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}-${{ hashFiles('apps/mobile/pubspec.lock') }}
+      - uses: ./.github/actions/setup
       - name: 装 Flutter
-        if: steps.setup.outputs.code == 'true' && steps.flutter-cache.outputs.cache-hit != 'true'
+        if: steps.flutter-cache.outputs.cache-hit != 'true'
         run: |
           [ -x "$CC_FLUTTER_SDK/bin/flutter" ] || git clone -q --depth 1 --branch "${{ steps.flutter.outputs.version }}" https://github.com/flutter/flutter.git "$CC_FLUTTER_SDK"
           tools/mobile/bin/flutter --version
-      - name: 起数据库和测试邮箱
-        if: steps.setup.outputs.code == 'true'
-        run: pnpm dev:up
-      - run: pnpm verify
+      - run: pnpm verify --only=mobile $VERIFY_ALL
 
   macos:
     name: macOS 隔离测试
+    needs: scope
+    if: needs.scope.outputs.sandbox == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
-      - id: setup
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
       - name: 装数据库和 ffmpeg
-        if: steps.setup.outputs.code == 'true'
         run: tools/ci/macos-postgres.sh
-      # 用系统沙箱隔离的部分，Linux 上会跳过；要 Docker 的几条在这里跳过，由全量检查跑
+      # 用系统沙箱隔离的部分，Linux 上会跳过；要 Docker 的几条在这里跳过，由上面的测试跑
       - name: 执行器和成员电脑的测试
-        if: steps.setup.outputs.code == 'true'
         run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
+
+  # 只看这一个就知道能不能合。macOS 不算在里面：排队可能要十几分钟，它的结果单独看
+  result:
+    name: 检查结果
+    needs: [scope, static, tests, mobile]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RESULTS: ${{ needs.scope.result }} ${{ needs.static.result }} ${{ needs.tests.result }} ${{ needs.mobile.result }}
+    steps:
+      - run: |
+          echo "看改了什么、类型和代码规范、测试、手机端：$RESULTS"
+          [[ "$RESULTS" =~ ^success\ success\ (success|skipped)\ (success|skipped)$ ]]
+          echo "${{ needs.scope.outputs.tree }}" > tree
+      # 记下这份内容全量测过了，合入后一样就不再测（上面「看改了什么」）
+      - if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'true' && needs.tests.result == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-${{ needs.scope.outputs.tree }}
+          path: tree
+          retention-days: 3
+          overwrite: true
