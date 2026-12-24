@@ -42,6 +42,8 @@ interface Board {
   defs: SourceFieldDef[];
   reports: Report[];
   fail: string | null;
+  /** what the platform waits for before it answers a pull */
+  hold: Promise<void> | null;
   /** what the plugin was asked for, call by call */
   pulls: { fields?: string[]; limit: number }[];
   asked: number;
@@ -78,6 +80,7 @@ const base: TicketSourceConnector = {
   collect: async (config, _k, q) => {
     const b = boardOf(config);
     b.pulls.push({ limit: q.limit, ...(q.fields ? { fields: q.fields } : {}) });
+    await b.hold;
     if (b.fail) throw new Error(b.fail);
     const items = b.reports.flatMap(({ tag, ...r }) => {
       const matched = q.conditions.filter((c) => c.condition.tag === tag).map((c) => c.id);
@@ -226,7 +229,14 @@ async function ok(method: string, url: string, payload?: unknown, as = owner) {
 }
 
 async function board(name: string, defs: SourceFieldDef[], plugin = 'connector-src') {
-  const b: Board = { defs: structuredClone(defs), reports: [], fail: null, pulls: [], asked: 0 };
+  const b: Board = {
+    defs: structuredClone(defs),
+    reports: [],
+    fail: null,
+    hold: null,
+    pulls: [],
+    asked: 0,
+  };
   boards.set(name, b);
   const c = await ok('POST', '/connectors', {
     plugin_id: plugin,
@@ -586,6 +596,44 @@ describe('custom fields (06 §4.8)', () => {
     expect(refused).toMatchObject({ status: 409, body: { code: 'connector.field_in_use' } });
     expect(JSON.stringify(refused.body)).not.toContain('机密项目');
     expect(JSON.stringify((await pick(src, [])).body)).toContain('机密项目');
+  });
+
+  it('平台还没答复时存了规则：答复回来按新规则重新拉一遍再分，不收进原来的项目', async () => {
+    const { b, src } = await board('midway', [MODULE]);
+    await pick(src, [MODULE.key]);
+    await rule(src, P2, [when(MODULE, 'm1', 'm2')]);
+    /** `change` is done while the platform is being asked */
+    const during = async (change: () => Promise<{ status: number }>) => {
+      let answer = () => {};
+      b.hold = new Promise((done) => (answer = done));
+      const asked = b.pulls.length;
+      const run = collect(src);
+      while (b.pulls.length === asked) await new Promise((done) => setTimeout(done, 10));
+      expect((await change()).status).toBe(200);
+      b.hold = null;
+      answer();
+      return run;
+    };
+
+    // a second project's rule takes it as well now: a person chooses
+    const both = report(b, [val(MODULE, 'm2')]);
+    expect((await during(() => rule(src, P1, [when(MODULE, 'm2')]))).last_run).toMatchObject({
+      ok: true,
+      fetched: 1,
+    });
+    expect(await ticketOf(both)).toBeUndefined();
+    expect((await waiting(both))!.reason).toBe('not_found');
+
+    // the platform condition it was found by is no longer the rule's: not taken
+    const left = report(b, [val(MODULE, 'm1')]);
+    await during(() =>
+      call('PUT', `/connectors/${src}/triggers`, {
+        project_id: P2,
+        condition: { tag: 'b' },
+        retry_count: 0,
+      }),
+    );
+    expect(await ticketOf(left)).toBeUndefined();
   });
 
   it('对方删了字段：标出来、只通知一次、单先等人；拉取失败不动；字段回来就恢复', async () => {
