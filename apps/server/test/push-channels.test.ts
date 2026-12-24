@@ -25,7 +25,8 @@ const part = (jwt: string, i: number) =>
 const push: PhonePush = {
   notification_id: 'n-1',
   workspace_id: 'w-1',
-  ticket_id: 't-1',
+  ref_type: 'ticket',
+  ref_id: 't-1',
   kind: 'review',
   title: '待你审核',
   body: 'M-1',

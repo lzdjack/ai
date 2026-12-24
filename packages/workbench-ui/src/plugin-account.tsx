@@ -21,9 +21,9 @@ const accountFields = (v: PluginSettingsView): PluginSettingField[] =>
 
 /** The enabled plugins that take a secret of one's own. */
 export async function readPluginAccounts(
-  calls: PluginSettingsCalls & { modules(): Promise<{ items: ModuleRow[] }> },
+  calls: PluginSettingsCalls & { installed(): Promise<ModuleRow[]> },
 ): Promise<PluginAccount[]> {
-  const on = (await calls.modules()).items.filter(
+  const on = (await calls.installed()).filter(
     (m) => m.state === 'enabled' && m.contributes.configuration,
   );
   const all = await Promise.all(

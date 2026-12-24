@@ -9,7 +9,6 @@ import type {
   IdentityIssueRow,
   IdentityRow,
   Member,
-  ModuleList,
   ModuleRow,
   OrgUnitRow,
   PluginInfo,
@@ -71,7 +70,7 @@ export function IntakeMembers(p: {
   /** reads again whenever a member, role or department changes (the change stream) */
   follow?: (read: () => Promise<unknown>) => () => void;
   /** the installed plugins, whose permissions roles can be given */
-  modules: () => Promise<ModuleList>;
+  modules: () => Promise<ModuleRow[]>;
   onMarket: () => void;
   onChanged?: () => void;
 }) {
@@ -107,7 +106,7 @@ export function IntakeMembers(p: {
       ]);
       setWs(w);
       setRoles(rs);
-      setModules(pls.items);
+      setModules(pls);
       setUnits(us);
       setMembers(ms);
     } catch (e) {

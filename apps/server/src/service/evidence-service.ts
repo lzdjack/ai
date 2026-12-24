@@ -22,7 +22,7 @@ import {
   type TicketFileType,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
 import { evidences, projects, rounds, tickets } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
@@ -217,6 +217,8 @@ export async function uploadTicketFile(
   ws: string,
   projectId: string,
   u: Upload,
+  /** made by the caller: the same file sent again is kept once */
+  id?: string,
 ): Promise<TicketAttachment> {
   const may = async (tx: Tx) => {
     if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
@@ -226,14 +228,18 @@ export async function uploadTicketFile(
       .from(projects)
       .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
     if (!p) throw new ApiFailure(404, 'project.not_found');
+    return id ? uploadedBefore(tx, id, projectId, userId) : null;
   };
-  await inWorkspace(db, userId, ws, may);
+  const before = await inWorkspace(db, userId, ws, may);
+  if (before) return before;
   const file = await receive(dir, ws, TICKET_FILE_TYPES, u);
   try {
     return await inWorkspace(db, userId, ws, async (tx, ctx) => {
-      await may(tx);
+      const meanwhile = await may(tx);
+      if (meanwhile) return meanwhile;
       const row = await insertRow(tx, ctx, evidences, {
         ...file.row,
+        ...(id ? { id } : {}),
         projectId,
         roundId: null,
         uploadedBy: userId,
@@ -244,6 +250,29 @@ export async function uploadTicketFile(
   } finally {
     file.drop();
   }
+}
+
+/** The file an earlier try of the same upload left; 400 when it is purged since: the caller sends it anew. */
+async function uploadedBefore(
+  tx: Tx,
+  id: string,
+  projectId: string,
+  userId: string,
+): Promise<TicketAttachment | null> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:upload'), hashtext(${id}))`);
+  const [e] = await tx
+    .select()
+    .from(evidences)
+    .where(
+      and(
+        eq(evidences.id, id),
+        eq(evidences.projectId, projectId),
+        eq(evidences.uploadedBy, userId),
+      ),
+    );
+  if (!e) return null;
+  if (e.deletedAt || e.storageState !== 'active') throw new ApiFailure(400, 'attachment.not_found');
+  return { id: e.id, name: e.name };
 }
 
 /**

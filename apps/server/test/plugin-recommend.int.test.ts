@@ -145,7 +145,12 @@ describe('默认什么都不装、步骤器推荐（M2v-7）', () => {
   it('新空间什么都没装，官方集成也一样；没有补装的排队项', async () => {
     const items = await market();
     expect(items.every((m) => m.state === 'not_installed')).toBe(true);
-    expect(items.filter((m) => m.official).map((m) => m.id)).toEqual([GL, JR, TT, UNDO].sort());
+    expect(
+      items
+        .filter((m) => m.official)
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual([GL, JR, TT, UNDO].sort());
     const queued = await su.query(
       `select count(*)::int as n from work_items where workspace_id = $1 and kind = 'official_install'`,
       [A.workspaceId],

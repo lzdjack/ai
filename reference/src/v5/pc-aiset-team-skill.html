@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>设置 · 全局 AI · 团队同事 · 照哪份 Skill</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>.root{height:900px;padding:22px 28px;box-sizing:border-box}
+.sg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:minmax(0,1fr) 210px;gap:20px 18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px;flex:none}.el em{font-style:normal;font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep{flex:1;min-height:0;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:18px 20px;position:relative}
+.ep .dlg{position:relative;left:auto;top:auto;transform:none;width:100%;padding:20px 22px;box-sizing:border-box}
+.ep .cc-uis-field{grid-template-columns:48px minmax(0,120px) minmax(0,1fr) auto}
+.sg>.et{grid-column:span 2}.sg>.et:nth-child(-n+2){grid-column:span 3}</style>
+</head><body><div class="root">
+<div class="sg">
+<div class="et"><div class="el"><span class="no">1</span><b>选一份</b><em>点「改」打开；选中自己写的，右边挑版本，默认最新</em></div><section class="glass ep"><div class="dlg">
+  <span class="f18 w7">照哪份 Skill</span>
+  <div class="f12 t3" style="margin:10px 0;line-height:1.6">团队同事照它判断和写卡。改了从下一次分诊开始用，已经分过的不重来。</div>
+  <div class="col g8"><div class="card flat row g10" style="padding:10px 12px;min-width:0"><span class="cc-radio"></span><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">收单分诊</span><span class="f12 t3 ell">平台内置，有新版自动跟着用</span></div></div><div class="card flat row g10" style="padding:10px 12px;min-width:0"><span class="cc-radio is-checked"></span><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">收银组分诊</span><span class="f12 t3 ell">先看是不是支付渠道的问题，再定优先级</span></div><span class="cc-select cc-select-sm" style="width:116px;flex:none"><span class="cc-sel-val">v3（最新）</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></span></div><div class="card flat row g10" style="padding:10px 12px;min-width:0"><span class="cc-radio"></span><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">海外站分诊</span><span class="f12 t3 ell">按站点和语言分给对应的人</span></div></div></div>
+  <div class="f12 t3" style="margin-top:10px;line-height:1.6">选定的版本不会自动换。这份 Skill 发布了新版本，要回到这里再选一次。</div>
+  <div class="row g10" style="margin-top:14px"><span class="grow"></span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri">保存</span></div></div></section></div>
+<div class="et"><div class="el"><span class="no">2</span><b>还没有自己写的</b><em>只有内置这一份</em></div><section class="glass ep"><div class="dlg">
+  <span class="f18 w7">照哪份 Skill</span>
+  <div class="f12 t3" style="margin:10px 0;line-height:1.6">团队同事照它判断和写卡。改了从下一次分诊开始用，已经分过的不重来。</div>
+  <div class="col g8"><div class="card flat row g10" style="padding:10px 12px;min-width:0"><span class="cc-radio is-checked"></span><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">收单分诊</span><span class="f12 t3 ell">平台内置，有新版自动跟着用</span></div></div></div>
+  <div class="f12 t3" style="margin-top:10px;line-height:1.6">还没有别的可以选。到 Skills 新建一份「分诊」类的，发布以后会出现在这里。</div>
+  <div class="row g10" style="margin-top:14px"><span class="grow"></span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri">保存</span></div></div></section></div>
+<div class="et"><div class="el"><span class="no">3</span><b>选好以后</b><em>写着现在照哪份、哪一版</em></div><section class="glass ep"><div class="card" style="padding:12px 16px 4px"><div class="sec" style="margin-bottom:2px">额度与做法</div>
+  <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">照哪份 Skill</span><span class="f12 t3 ell">怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版</span></div><span class="row g8" style="flex:none"><span class="f13 w6">收银组分诊 · v3</span><span class="f12 lnk">改</span><span class="f12 lnk">去 Skills ›</span></span></div></div></section></div>
+<div class="et"><div class="el"><span class="no">4</span><b>原来选的用不了</b><em>改成了别的类型等；分诊不停</em></div><section class="glass ep"><div class="card" style="padding:12px 16px 4px"><div class="sec" style="margin-bottom:2px">额度与做法</div>
+  <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">照哪份 Skill</span><span class="f12 t3 ell">怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版</span></div><span class="row g8" style="flex:none"><span class="f13 w6">收单分诊 · v2</span><span class="f12 lnk">改</span><span class="f12 lnk">去 Skills ›</span></span></div><div class="f12" style="color:var(--ink-orange);padding:0 0 8px">原来选的那份用不了了，现在照平台内置的分诊。点「改」重新选。</div></div></section></div>
+<div class="et"><div class="el"><span class="no">5</span><b>没有管理权限的人</b><em>只能看，没有「改」</em></div><section class="glass ep"><div class="card" style="padding:12px 16px 4px"><div class="sec" style="margin-bottom:2px">额度与做法</div>
+  <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">照哪份 Skill</span><span class="f12 t3 ell">怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版</span></div><span class="row g8" style="flex:none"><span class="f13 w6">收银组分诊 · v3</span><span class="f12 lnk">去 Skills ›</span></span></div></div></section></div>
+</div>
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>

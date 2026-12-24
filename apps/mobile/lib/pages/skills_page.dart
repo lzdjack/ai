@@ -15,16 +15,14 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_parts.dart' show AiMark;
+import 'skill_import_page.dart';
 
 enum _Filter { all, coding, verify, card }
 
 String _hm(String iso) => DateFormat.Hm().format(DateTime.parse(iso).toLocal());
 
 class SkillsPage extends ConsumerStatefulWidget {
-  const SkillsPage({super.key, required this.onUnbuilt});
-
-  /// a page the phone does not have yet (导入)
-  final VoidCallback onUnbuilt;
+  const SkillsPage({super.key});
 
   @override
   ConsumerState<SkillsPage> createState() => _SkillsPageState();
@@ -34,6 +32,8 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
   var _filter = _Filter.all;
 
   void _open(String? id) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => SkillEditPage(id: id)));
+
+  void _import() => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const SkillImportPage()));
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +76,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                       ],
                     ),
                   ),
-                  _RoundButton(icon: CupertinoIcons.arrow_down_to_line, onTap: widget.onUnbuilt),
+                  _RoundButton(icon: CupertinoIcons.arrow_down_to_line, onTap: _import),
                   const SizedBox(width: 10),
                   _RoundButton(icon: CupertinoIcons.add, blue: true, onTap: () => _open(null)),
                 ],
@@ -110,7 +110,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                   _Empty(
                     builtin: list.items.where(isBuiltin).length,
                     onNew: () => _open(null),
-                    onImport: widget.onUnbuilt,
+                    onImport: _import,
                     onCopy: list.items.where(isBuiltin).isEmpty
                         ? null
                         : () => _open(list.items.firstWhere(isBuiltin).id),
@@ -202,6 +202,8 @@ class _KindMark extends StatelessWidget {
     final (bg, icon) = switch (kind) {
       SkillListItemKind.verify => (c.green, CupertinoIcons.eye),
       SkillListItemKind.card || SkillListItemKind.layout => (c.purple, CupertinoIcons.square_stack_3d_up),
+      // 团队同事的青绿色 (skills.css `.sk-ic.is-triage`)
+      SkillListItemKind.triage => (c.teal, CupertinoIcons.square_stack_3d_up),
       _ => (c.blue, CupertinoIcons.chevron_left_slash_chevron_right),
     };
     return Container(
@@ -227,14 +229,16 @@ class _SkillRow extends StatelessWidget {
     final using = s.usage.map((u) => u.projectName).toList();
     final sub = d != null
         ? '${l.skUseDraft(s.latest.versionNo + 1)} · ${l.mSkSaved(_hm(d.savedAt))}'
+        // a new, imported or copied one not enabled anywhere yet (skills-page.tsx useText)
+        : s.status == SkillListItemStatus.draft
+        ? l.skUseDraft(s.latest.versionNo)
         : s.everywhere
         ? l.skUseEverywhere
-        // 出卡的不按项目启用，发布了就能在建定时的时候点名；复制来的还没发布 (skills-page.tsx useText)
-        : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout) &&
-              s.status == SkillListItemStatus.draft
-        ? l.skUseDraft(s.latest.versionNo)
+        // 出卡的不按项目启用，发布了就能在建定时的时候点名 (skills-page.tsx useText)
         : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout)
         ? l.skUseCard(s.latest.versionNo)
+        : s.kind == SkillListItemKind.triage
+        ? l.skUseTriage(s.latest.versionNo)
         : using.isEmpty
         ? l.skUseNone
         : l.mSkUsing(using.join(' · '));
@@ -267,7 +271,10 @@ class _SkillRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (d != null) CcTag(l.skDraft, tone: CcTagTone.orange) else if (isBuiltin(s)) CcTag(l.skSrcOfficial),
+            if (d != null || s.status == SkillListItemStatus.draft)
+              CcTag(l.skDraft, tone: CcTagTone.orange)
+            else if (isBuiltin(s))
+              CcTag(l.skSrcOfficial),
           ],
         ),
       ),
@@ -427,6 +434,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     _kind = switch (f?.kind.json ?? d.kind.json) {
       'verify' => SaveSkillDraftRequestKind.verify,
       'layout' => SaveSkillDraftRequestKind.layout,
+      'triage' => SaveSkillDraftRequestKind.triage,
       'card' => SaveSkillDraftRequestKind.card,
       _ => SaveSkillDraftRequestKind.coding,
     };
@@ -493,7 +501,10 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     }
   }
 
-  /// 出卡的 Skill：不按项目启用，发布了就能在建定时的时候点名
+  /// 出卡、搭界面、分诊的 Skill 不按项目启用，发布了就能选用 (skills-page.tsx `card`; the server refuses projects)
+  static bool _publishOnly(SkillDetailKind? k) =>
+      k == SkillDetailKind.card || k == SkillDetailKind.layout || k == SkillDetailKind.triage;
+
   Future<void> _publish(SkillDetail d) async {
     final l = L.of(context);
     if (_dirty(d) && await _save() == null) return;
@@ -600,11 +611,11 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                             ),
                           ],
                           CcSection(l.skFName),
-                          _Field(controller: _name, placeholder: l.skFNamePh, readOnly: readOnly),
+                          SkillField(controller: _name, placeholder: l.skFNamePh, readOnly: readOnly),
                           CcSection(l.mSkDesc),
-                          _Field(controller: _desc, placeholder: l.skFDescPh, readOnly: readOnly, lines: 2),
+                          SkillField(controller: _desc, placeholder: l.skFDescPh, readOnly: readOnly, lines: 2),
                           CcSection(l.skFBody, note: 'Markdown'),
-                          _Field(
+                          SkillField(
                             controller: _body,
                             placeholder: l.skFBodyPh,
                             readOnly: readOnly,
@@ -638,7 +649,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                   ? CcDock(
                       child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
                     )
-                  : d?.kind == SkillDetailKind.card
+                  : _publishOnly(d?.kind)
                   ? Builder(
                       builder: (_) {
                         // a draft or unsaved text goes out as the next version; a copy not yet published
@@ -646,7 +657,12 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                         final changed = d!.draft != null || _dirty(d);
                         final publish = changed || d.status == SkillDetailStatus.draft;
                         return CcDock(
-                          note: l.skRailCardHow(d.name),
+                          // where each kind is used (skills-page.tsx EditorRail)
+                          note: switch (d.kind) {
+                            SkillDetailKind.layout => l.skRailLayoutHow,
+                            SkillDetailKind.triage => l.skRailTriageHow,
+                            _ => l.skRailCardHow(d.name),
+                          },
                           child: CcPrimaryButton(
                             label: publish
                                 ? l.skRailPublish(d.latest.versionNo + (changed ? 1 : 0))
@@ -818,19 +834,35 @@ class _Banner extends StatelessWidget {
   }
 }
 
-class _Field extends StatelessWidget {
-  const _Field({
+/// `.fld`: a field of a Skill's form; the import page's too.
+class SkillField extends StatelessWidget {
+  const SkillField({
+    super.key,
     required this.controller,
     required this.placeholder,
-    required this.readOnly,
+    this.readOnly = false,
     this.lines = 1,
+    this.maxLines,
+    this.maxLength,
     this.code = false,
+    this.error = false,
+    this.keyboardType,
+    this.onSubmitted,
   });
   final TextEditingController controller;
   final String placeholder;
   final bool readOnly;
   final int lines;
+
+  /// where a field of several lines stops growing and scrolls; null: never
+  final int? maxLines;
+  final int? maxLength;
   final bool code;
+
+  /// red ring: what the server refused is this field
+  final bool error;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -840,13 +872,17 @@ class _Field extends StatelessWidget {
       decoration: BoxDecoration(
         color: code ? c.glass2 : c.well,
         borderRadius: BorderRadius.circular(CcSize.rLg),
-        border: Border.all(color: c.hair),
+        border: Border.all(color: error ? c.red : c.hair),
+        boxShadow: error ? [BoxShadow(color: c.errorHalo, spreadRadius: 3)] : null,
       ),
       child: CupertinoTextField.borderless(
         controller: controller,
         readOnly: readOnly,
         minLines: lines,
-        maxLines: lines == 1 ? 1 : null,
+        maxLines: lines == 1 ? 1 : maxLines,
+        maxLength: maxLength,
+        keyboardType: keyboardType,
+        onSubmitted: onSubmitted,
         padding: EdgeInsets.zero,
         placeholder: placeholder,
         placeholderStyle: TextStyle(color: c.text3, fontSize: code ? 14 : 16),

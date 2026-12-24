@@ -53,6 +53,7 @@ dependencies:
   flutter_web_auth_2: ^6.1.0
   cryptography: ^2.9.0
   local_auth: ^3.0.3
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:

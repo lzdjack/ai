@@ -17,7 +17,7 @@
 15. reference/src/v5/web-admin-audit.html    (1440×900)  → PC-企业管理后台-安全审计（M2p-5 按时间 / 类型筛选与导出）
 16. reference/src/v5/web-admin-domain-join.html (1440×900) → PC-企业管理后台-域名自动加入（M3o 同域注册自动进空间、每天复查）
 17. reference/src/v5/web-admin-group.html    (1440×900)  → PC-企业管理后台-集团汇总（M3q 集团下各空间的汇总，看不到单）
-21. reference/src/v5/web-admin-group-none.html 等 (1440×900) → PC-企业管理后台-所属集团-未加入 / -已加入、邀请空间加入、添加集团管理员、集团入口与确认（M3q）
+21. reference/src/v5/web-admin-group-none.html 等 (1440×900) → PC-企业管理后台-所属集团-未加入 / -已加入、邀请空间加入、添加集团管理员、集团入口与确认、改集团名称、集团改名冲突与没有权限（M3q）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -450,7 +450,7 @@ WEB_ADMIN_PILL_BLUEPRINT = "企业管理后台 · 网页版（二期蓝图，不
 
 def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_bottom=None,
                    pill=WEB_ADMIN_PILL_BLUEPRINT, back_link=True,
-                   brand=("星辰研发中心", "网页管理后台", "#3478F6,#5B21B6", "shield")):
+                   brand=("星辰研发中心", "网页管理后台", "#3478F6,#5B21B6", "shield"), brand_edit=False):
     css = '''
 .root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
 .bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
@@ -471,6 +471,7 @@ def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_
     side_bottom = WEB_ADMIN_SIDE_BLUEPRINT if side_bottom is None else side_bottom
     pill_html = (f'<span class="pill" style="height:26px;padding:0 12px;border-radius:13px;background:color-mix(in srgb,var(--purple) 14%,transparent);color:var(--ink-purple);font-size:11.5px;font-weight:700">{I("layers",12)}{pill}</span>' if pill else "")
     back_html = '<span class="f12 lnk w6" style="white-space:nowrap">返回桌面工作台 ↗</span>' if back_link else ""
+    edit_html = f'<span class="cc-btn cc-btn-xs cc-btn-ghost" style="width:28px;padding:0">{I("edit",13,2.2)}</span>' if brand_edit else ""
     side_html = "".join(
         f'<div class="wnav{" on" if key == active_nav else ""}">{I(ic,15)}<span class="grow ell">{t}</span>'
         f'<span class="f11 t3 mono">{cnt}</span></div>' for ic, t, cnt, key in nav_items
@@ -491,7 +492,7 @@ def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_
       <aside class="wside">
         <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
           <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,{brand[2]})">{I(brand[3],16,2)}</span>
-          <div class="col"><span class="f13 w7">{brand[0]}</span><span class="f11 t3">{brand[1]}</span></div>
+          <div class="col{" grow" if brand_edit else ""}"><span class="f13 w7">{brand[0]}</span><span class="f11 t3">{brand[1]}</span></div>{edit_html}
         </div>
         {side_html}
         <span class="grow"></span>
@@ -1577,7 +1578,7 @@ def build_web_admin_group():
     return web_admin_wrap("集团管理后台 · 各空间汇总", "/admin/group", "sum", body,
                           nav_items=WEB_ADMIN_NAV_GROUP,
                           side_bottom=admin_user_card("王", "王某", "wang@company.com"), pill=None, back_link=False,
-                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"))
+                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"), brand_edit=True)
 
 
 # =====================================================================
@@ -1849,7 +1850,7 @@ def build_web_admin_group_admins():
     return web_admin_wrap("集团管理后台 · 集团管理员", "/admin/group/admins", "admins", body,
                           nav_items=WEB_ADMIN_NAV_GROUP,
                           side_bottom=admin_user_card("王", "王某", "wang@company.com"), pill=None, back_link=False,
-                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"))
+                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"), brand_edit=True)
 
 
 # =====================================================================
@@ -2047,6 +2048,50 @@ def build_web_admin_group_admin_dialog():
                        "对方会收到通知，在桌面端头像菜单进「集团管理后台」后选择接受或暂不接受。集团管理员身份不给任何空间里的权限。",
                        "添加")
     return build_web_admin_group_admins().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_rename():
+    dlg = group_dialog("改集团名称", "每位集团管理员都能改",
+                       field("集团名称", "云匠科技集团", "最多 60 个字"),
+                       "保存后，这里、各空间的「所属集团」和头像菜单都显示新名称，其他集团管理员会收到通知。",
+                       "保存")
+    return build_web_admin_group().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_edge():
+    css = """
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+"""
+    def tile(no, name, when, body):
+        return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass ep">{body}</section></div>'
+    dlg = group_dialog("改集团名称", "每位集团管理员都能改",
+                       field("集团名称", "云匠科技集团", "最多 60 个字"),
+                       "保存后，这里、各空间的「所属集团」和头像菜单都显示新名称，其他集团管理员会收到通知。",
+                       "保存")
+    dlg = dlg.replace("position:absolute;", "position:static;transform:none;text-align:left;", 1)
+    # the error line sits under the note, as in the other group dialogs
+    dlg = dlg.replace("""    </div>
+  </div>
+  <div class="cc-drawer-ft">""", """    </div>
+    <div class="f12" style="color:var(--ink-red);line-height:1.55">集团名称刚被改成「云匠控股」。确认要用你填的名称，再点一次保存。</div>
+  </div>
+  <div class="cc-drawer-ft">""", 1)
+    t1 = tile(1, "名称刚被别人改过", "两位集团管理员同时改时，后保存的人看到", dlg)
+    t2 = tile(2, "不是集团管理员", "没有权限的人打开，或进入后被移除", f"""<span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FFC54D,#FF7A00)">{I("layers",24,2.2)}</span>
+  <div class="f18 w7" style="margin-top:12px">你不是集团管理员</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">集团管理后台只有集团管理员能进。需要进入，请找集团管理员添加你；<br>管理自己的空间，从桌面端头像菜单进「企业管理后台」。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri">{I("ext",14)}打开桌面工作台</button></div>""")
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>集团管理后台 · 改名冲突与没有权限</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+<style>{css}</style></head><body><div class="root"><div class="eb">{t1}{t2}</div></div>
+<script src="icons.js"></script></body></html>"""
 
 
 def build_web_admin_group_entry():
@@ -2378,6 +2423,8 @@ FILES = {
     "web-admin-group-invite-dialog.html": build_web_admin_group_invite_dialog(),
     "web-admin-group-admin-dialog.html": build_web_admin_group_admin_dialog(),
     "web-admin-group-entry.html": build_web_admin_group_entry(),
+    "web-admin-group-rename.html": build_web_admin_group_rename(),
+    "web-admin-group-edge.html": build_web_admin_group_edge(),
     "domain-joined-pc.html": build_domain_joined_pc(),
     "domain-join-wait-pc.html": build_domain_joined_pc(wait=True),
     "m-domain-join.html": build_m_domain_join(),

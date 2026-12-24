@@ -42,7 +42,7 @@ Map<String, Object?> _view(
   'host_scopes': const <String>[],
 };
 
-Map<String, Object?> _module(String id, String name, {bool official = false, bool custom = false}) => {
+Map<String, Object?> moduleJson(String id, String name, {bool official = false, bool custom = false}) => {
   'id': id,
   'name': name,
   'icon': null,
@@ -96,12 +96,16 @@ class PluginServer extends FakeServer {
       case 'GET /v1/workspaces/ws1/modules':
         return _json(200, {
           'items': [
-            _module('quality-report', '质量周报服务', custom: true),
-            _module('token-cost', 'Token 费用', official: true),
-            _module('board', '研发看板服务', custom: true),
+            moduleJson('quality-report', '质量周报服务', custom: true),
+            moduleJson('token-cost', 'Token 费用', official: true),
+            moduleJson('board', '研发看板服务', custom: true),
           ],
           'next_cursor': null,
           'has_more': false,
+          'total': 3,
+          'groups': const <Object>[],
+          'counts': {'all': 3, 'installed': 3, 'mine': 0},
+          'manage': {'visible': true, 'allowed': true, 'reason_code': null},
         });
       case 'GET /v1/workspaces/ws1/modules/token-cost/views/main/app':
         return down
@@ -133,13 +137,13 @@ class PluginServer extends FakeServer {
   );
 }
 
-Future<void> _pump(WidgetTester tester) async {
+Future<void> pumpAWhile(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
 }
 
-Future<(ProviderContainer, L)> _signedIn(WidgetTester tester, PluginServer server) async {
+Future<(ProviderContainer, L)> signedIn(WidgetTester tester, PluginServer server) async {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
   tester.view.devicePixelRatio = 3;
   tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
@@ -163,13 +167,13 @@ Future<(ProviderContainer, L)> _signedIn(WidgetTester tester, PluginServer serve
   await tester.enterText(fields.at(1), 'right');
   await tester.pump();
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
-  await _pump(tester);
+  await pumpAWhile(tester);
   return (ProviderScope.containerOf(tester.element(find.byType(CcApp))), lookupL(const Locale('zh')));
 }
 
 void main() {
   testWidgets('the slot shows a plugin page, says where it comes from and lists the others', (tester) async {
-    final (app, l) = await _signedIn(tester, PluginServer());
+    final (app, l) = await signedIn(tester, PluginServer());
 
     final pages = app.read(pluginPagesProvider).value!;
     expect(pages.map((p) => p.view.title), ['质量周报', 'Token 费用', '看板']);
@@ -178,14 +182,14 @@ void main() {
 
     // the first page is in the slot; it was made for computers only, so no interface is opened
     await tester.tap(find.byType(CcPluginMark));
-    await _pump(tester);
+    await pumpAWhile(tester);
     expect(find.text(l.mPluginFrom('质量周报服务', l.mPluginSourceCustom)), findsOneWidget);
     expect(find.text(l.mPluginDesktopTitle), findsOneWidget);
     expect(find.text(l.mPluginDesktopBody('质量周报')), findsOneWidget);
 
     // the title lists every page, with the plugin's name where the page is called otherwise
     await tester.tap(find.text('质量周报').first);
-    await _pump(tester);
+    await pumpAWhile(tester);
     expect(find.text(l.mPluginPages(3)), findsOneWidget);
     expect(find.text(l.mPluginSourceOfficial), findsOneWidget);
     expect(find.text('${l.mPluginSourceCustom} · 质量周报服务'), findsOneWidget);
@@ -195,23 +199,23 @@ void main() {
 
   testWidgets('its service stopped: the server\'s words are shown; back again, 重试 opens it', (tester) async {
     final server = PluginServer()..down = true;
-    final (app, _) = await _signedIn(tester, server);
+    final (app, _) = await signedIn(tester, server);
     final page = app.read(pluginPagesProvider).value!.firstWhere((p) => p.view.moduleId == 'token-cost');
     final opening = app.listen(pluginOpeningProvider(page), (_, _) {});
     addTearDown(opening.close);
 
-    await _pump(tester);
+    await pumpAWhile(tester);
     expect((opening.read().error! as ApiFailure).message, '插件出错了：连不上这个服务');
 
     server.down = false;
     app.invalidate(pluginOpeningProvider(page));
-    await _pump(tester);
+    await pumpAWhile(tester);
     expect(opening.read().value?.html, '<p>ok</p>');
   });
 
   testWidgets('a refused tool call comes back in the plugin\'s own words', (tester) async {
     final server = PluginServer();
-    final (app, _) = await _signedIn(tester, server);
+    final (app, _) = await signedIn(tester, server);
 
     final refusal = await tester.runAsync(
       () => app

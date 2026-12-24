@@ -186,7 +186,8 @@ export async function remove(tx: Tx, ctx: ActorCtx, current: Current) {
   });
 }
 
-// 团队发布的空间版优先，未发布的草稿和项目私有版不参与选择。
+// 团队最近发布的空间版优先（按发布时间，不按版本写下的时间），未发布的草稿和项目私有版不参与选择。
+// 每份用最新版，和 Skills 页写的版本一致。
 export async function activeLayoutSkill(tx: Tx) {
   const [skill] = await tx
     .select({
@@ -207,9 +208,9 @@ export async function activeLayoutSkill(tx: Tx) {
     )
     .orderBy(
       eq(skills.provenance, 'official'),
-      desc(skillVersions.createdAt),
-      desc(skillVersions.versionNo),
+      sql`${skills.publishedAt} desc nulls last`,
       skills.id,
+      desc(skillVersions.versionNo),
     )
     .limit(1);
   return skill;

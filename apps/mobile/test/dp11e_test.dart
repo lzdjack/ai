@@ -333,6 +333,7 @@ class _FakeServer implements HttpClientAdapter {
 
   /// the files sent so far: name, type and bytes
   final uploads = <(Object?, String?, List<int>)>[];
+  final uploadIds = <Object?>[];
 
   @override
   Future<ResponseBody> fetch(
@@ -354,6 +355,7 @@ class _FakeServer implements HttpClientAdapter {
     if (p.endsWith('/attachments')) {
       final bytes = [await for (final x in requestStream!) ...x];
       uploads.add((options.queryParameters['name'], options.contentType, bytes));
+      uploadIds.add(options.queryParameters['file_id']);
     }
     final (code, body) = handle(options);
     return _json(code, body);
@@ -624,12 +626,13 @@ void main() {
       }
       if (p == '/v1/workspaces/ws1/projects/p1/attachments') {
         final name = '${req.queryParameters['name']}'.split('.').last;
-        // the network drops on the recording, once
+        // the server fails on the recording, once
         if (name == 'mov' && !dropped) {
           dropped = true;
-          throw DioException.connectionError(requestOptions: req, reason: 'gone');
+          return (500, {'code': 'app.error', 'message': '出错了'});
         }
-        return (201, {'id': 'att-$name', 'name': name});
+        // kept under the number the phone gave it
+        return (201, {'id': req.queryParameters['file_id'], 'name': name});
       }
       if (p == '/v1/workspaces/ws1/projects/p1/tickets' && req.method == 'POST') {
         createdBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
@@ -742,7 +745,9 @@ void main() {
     );
     expect(server.uploads.last.$3, [1, 2, 3]);
     expect(createdBody?['repro_env_code'], 'pre');
-    expect(createdBody?['attachment_ids'], ['att-png', 'att-mov']);
+    expect(createdBody?['attachment_ids'], [server.uploadIds.first, server.uploadIds.last]);
+    // the recording went again under its own number, so the server keeps it once
+    expect(server.uploadIds[1], server.uploadIds[2]);
     expect(createdBody?['title'], '下单页加优惠券说明');
     expect(createdBody?['kind'], 'requirement');
     expect(createdBody?['assignee_user_id'], 'u2');

@@ -8,6 +8,8 @@ import {
   TRIAGE_RULE_TEXT_MAX,
   containsLink,
   type InfoRequestKey,
+  type SkillListItem,
+  type TeamAgentSkillRef,
   type TeamAgentStats,
   type TeamAgentView,
   type TriageApplyMode,
@@ -23,11 +25,12 @@ import {
   ChevronRightIcon,
   PencilIcon,
   PlusIcon,
+  ScrollArea,
   Seg,
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { hm } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
@@ -147,7 +150,11 @@ export function useTeamAgent(platform: PlatformCalls) {
 
 export type TeamAgentState = ReturnType<typeof useTeamAgent>;
 
-export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => void }) {
+export function TeamAgentCards(p: {
+  ta: TeamAgentState;
+  platform: PlatformCalls;
+  onOpenSkills?: () => void;
+}) {
   const t = useT();
   const { ta } = p;
   const v = ta.view;
@@ -155,6 +162,7 @@ export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => voi
   const [editLabels, setEditLabels] = useState(false);
   const [editLimit, setEditLimit] = useState(false);
   const [editModel, setEditModel] = useState(false);
+  const [editSkill, setEditSkill] = useState(false);
   const [editWording, setEditWording] = useState<InfoRequestKey | null>(null);
   const [addingRule, setAddingRule] = useState(false);
   const [rejectingRule, setRejectingRule] = useState<TriageRuleRow | null>(null);
@@ -162,6 +170,10 @@ export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => voi
   if (!v) return null;
   const s = v.settings;
   const canEdit = v.can_manage && !ta.busy;
+  // 选的那份换了类型、被删或没有这一版时，服务端退回内置的；这里要说出来
+  const skillLost =
+    !!s.skill &&
+    (v.resolved_skill?.id !== s.skill.id || v.resolved_skill.version !== s.skill.version);
   const displayName = s.name || t('team_agent.default_name');
   const pendingRules = (ta.rules?.items ?? []).filter((r) => r.status === 'pending');
   const activeRules = (ta.rules?.items ?? []).filter((r) => r.status === 'active');
@@ -338,6 +350,11 @@ export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => voi
                   })
                 : t('ta.quota.skill_default')}
             </span>
+            {v.can_manage ? (
+              <button type="button" className="ob-lnk f12" onClick={() => setEditSkill(true)}>
+                {t('set.edit')}
+              </button>
+            ) : null}
             {p.onOpenSkills ? (
               <button type="button" className="ob-lnk f12 row g4" onClick={p.onOpenSkills}>
                 {t('ta.quota.go_skills')}
@@ -346,6 +363,11 @@ export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => voi
             ) : null}
           </span>
         </div>
+        {skillLost ? (
+          <div className="f12" style={{ color: 'var(--ink-orange)', paddingTop: 4 }}>
+            {t(v.can_manage ? 'ta.skill.lost_manage' : 'ta.skill.lost')}
+          </div>
+        ) : null}
       </Card>
 
       {/* 第二块：缺信息时 + 分诊规则 */}
@@ -555,6 +577,21 @@ export function TeamAgentCards(p: { ta: TeamAgentState; onOpenSkills?: () => voi
           onClose={() => setEditModel(false)}
           onSave={async (model) => {
             if (await ta.save({ model: model || null })) setEditModel(false);
+          }}
+        />
+      ) : null}
+
+      {editSkill ? (
+        <SkillDialog
+          platform={p.platform}
+          current={s.skill}
+          busy={ta.busy}
+          error={ta.error}
+          onClose={() => setEditSkill(false)}
+          onSave={async (skill) => {
+            const ok = await ta.save({ skill });
+            if (ok) setEditSkill(false);
+            return ok;
           }}
         />
       ) : null}
@@ -876,6 +913,160 @@ function ModelDialog(p: {
             value={model}
             onChange={(e) => setModel(e.target.value)}
           />
+        </div>
+      }
+    />
+  );
+}
+
+/** 选项多过这个数，列表自己滚动，弹窗不再变高 */
+const SKILLS_BEFORE_SCROLL = 6;
+
+/** 照哪份 Skill：内置的一直跟最新版（存 null），或团队发布过的一份加一个固定版本 */
+function SkillDialog(p: {
+  platform: PlatformCalls;
+  current: TeamAgentSkillRef | null;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSave: (skill: TeamAgentSkillRef | null) => Promise<boolean>;
+}) {
+  const t = useT();
+  const { platform, current } = p;
+  const [items, setItems] = useState<SkillListItem[] | null>(null);
+  const [picked, setPicked] = useState<TeamAgentSkillRef | null>(current);
+  /** 每份的版本号，新的在前；选中时才读 */
+  const [versions, setVersions] = useState<Record<string, number[]>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    platform.skills().then(
+      (all) => {
+        if (!live) return;
+        const usable = all.filter(
+          (x) =>
+            x.kind === 'triage' &&
+            x.status === 'active' &&
+            !x.project_id &&
+            (x.provenance !== 'official' || x.id === current?.id),
+        );
+        setItems(usable);
+        // 原来选的已经用不了：和正在用的一致，先停在内置那份
+        setPicked((x) => (usable.some((u) => u.id === x?.id) ? x : null));
+      },
+      (e) => live && setLoadError(errText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [platform, current]);
+
+  const pickedId = items?.some((x) => x.id === picked?.id) ? picked?.id : undefined;
+  useEffect(() => {
+    if (!pickedId) return;
+    let live = true;
+    platform.skill(pickedId).then(
+      (d) => {
+        if (!live) return;
+        const nos = d.versions.map((x) => x.version_no).sort((a, b) => b - a);
+        setVersions((m) => ({ ...m, [pickedId]: nos }));
+        // 原来选的那一版没有了，停在最新的
+        setPicked((x) =>
+          x?.id === pickedId && !nos.includes(x.version) ? { id: pickedId, version: nos[0]! } : x,
+        );
+      },
+      (e) => live && setLoadError(errText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [platform, pickedId]);
+
+  const list = items ?? [];
+  const row = (
+    key: string,
+    on: boolean,
+    name: string,
+    sub: string,
+    onPick: () => void,
+    right?: ReactNode,
+  ) => (
+    <div key={key} className={`wb-choice row g10${on ? ' is-on' : ''}`}>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={on}
+        className="wb-choice-head grow"
+        style={{ minWidth: 0 }}
+        onClick={onPick}
+      >
+        <span className={`cc-radio${on ? ' is-checked' : ''}`} aria-hidden />
+        <span className="col g2 grow" style={{ minWidth: 0 }}>
+          <span className="f13 w6 ell">{name}</span>
+          <span className="f12 t3 ell">{sub}</span>
+        </span>
+      </button>
+      {right}
+    </div>
+  );
+
+  const options = (
+    <div className="col g8" role="radiogroup" aria-label={t('ta.quota.skill')}>
+      {row('default', !picked, t('ta.quota.skill_default'), t('ta.skill.default_sub'), () =>
+        setPicked(null),
+      )}
+      {list.map((x) => {
+        const on = pickedId === x.id;
+        const latest = x.latest.version_no;
+        const nos = versions[x.id] ?? [...new Set([latest, picked?.version ?? latest])];
+        return row(
+          x.id,
+          on,
+          x.name,
+          x.description,
+          () => {
+            if (!on) setPicked(current?.id === x.id ? current : { id: x.id, version: latest });
+          },
+          on ? (
+            <Pick
+              value={String(picked!.version)}
+              label={t('sk.h.col.version')}
+              style={{ width: 116, flex: 'none', marginRight: 12 }}
+              options={nos.map(
+                (n) =>
+                  [String(n), t(n === latest ? 'ta.skill.v_latest' : 'ta.skill.v', { n })] as const,
+              )}
+              onChange={(val) => setPicked({ id: x.id, version: Number(val) })}
+            />
+          ) : null,
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <SmallDialog
+      title={t('ta.quota.skill')}
+      action={t('rel.acct.save')}
+      cancel={t('ob.cancel')}
+      busy={p.busy}
+      disabled={!items}
+      error={saveFailed ? p.error : loadError}
+      onClose={p.onClose}
+      onSubmit={() => void p.onSave(picked).then((ok) => setSaveFailed(!ok))}
+      body={
+        <div className="col g10" style={{ marginTop: 10 }}>
+          <div className="f12 t3">{t('ta.skill.hint')}</div>
+          {list.length >= SKILLS_BEFORE_SCROLL ? (
+            <ScrollArea style={{ height: 360 }}>{options}</ScrollArea>
+          ) : (
+            options
+          )}
+          {items ? (
+            <div className="f12 t3">{t(list.length ? 'ta.skill.fixed' : 'ta.skill.none')}</div>
+          ) : null}
         </div>
       }
     />

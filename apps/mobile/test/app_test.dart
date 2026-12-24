@@ -187,6 +187,27 @@ void main() {
     expect(find.text('别人负责的单'), findsNothing);
   });
 
+  // iOS plays the keyboard's spring itself and, when frames are late, may report a height far below zero
+  testWidgets('a keyboard height below zero while it closes does not break signing in', (tester) async {
+    final (app, l) = await _start(tester, FakeServer());
+    tester.view.viewPadding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
+    tester.view.viewInsets = const FakeViewPadding(bottom: -3674 * 3);
+    // as the engine works it out: viewPadding - viewInsets
+    tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 3708 * 3);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    // the page keeps its height: the sign-in button stays above the home indicator
+    final button = tester.getRect(find.widgetWithText(CcPrimaryButton, l.authLogin));
+    expect(button.top, greaterThan(0));
+    expect(button.bottom, lessThan(844 - 34));
+
+    await _signIn(tester, 'right');
+    expect(tester.takeException(), isNull);
+    expect(app.read(authProvider).status, AuthStatus.signedIn);
+    expect(find.byType(ErrorWidget), findsNothing);
+    expect(find.text(l.wbGroupWaitingYou), findsWidgets);
+  });
+
   testWidgets('an expired access token is refreshed once and the list loads', (tester) async {
     final server = FakeServer(ticketsToken: 'a2');
     final (app, l) = await _start(tester, server);

@@ -18,6 +18,7 @@ import {
   aiInbox,
   aiSessions,
 } from '../db/schema/index.ts';
+import { settleCardNotices, tellCard } from './card-notice.ts';
 import { sameActionOf } from './guard.ts';
 import { NotFoundError } from '../db/write.ts';
 import { sessionChanged } from '../repo/ai-repo.ts';
@@ -105,7 +106,10 @@ export async function passGate(
       .set({ status: 'expired', updatedAt: sql`now()` })
       .where(and(eq(aiApprovals.id, id), eq(aiApprovals.status, 'pending')))
       .returning({ id: aiApprovals.id });
-    if (late.length) await sessionChanged(tx, o.call.sessionId, 'card_count');
+    if (late.length) {
+      await sessionChanged(tx, o.call.sessionId, 'card_count');
+      await settleCardNotices(tx, lease.workspaceId, [id]);
+    }
   }
   const read = async () => {
     const [x] = await tx
@@ -133,7 +137,7 @@ export async function passGate(
   return (await read())!;
 }
 
-/** 出一张卡；`decided` 的出来就是已批 */
+/** 出一张卡，并告诉能批的人；`decided` 的出来就是已批，不用告诉 */
 export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): Promise<string> {
   const id = approvalIdOf(lease.durableSessionId, c.callKey);
   await tx.insert(aiApprovals).values({
@@ -162,6 +166,16 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
       ? { status: 'approved', decidedVia: c.decided, decidedAt: sql`clock_timestamp()` }
       : {}),
   });
+  if (!c.decided)
+    await tellCard(tx, {
+      approvalId: id,
+      workspaceId: lease.workspaceId,
+      sessionId: c.sessionId,
+      tier: c.tier,
+      mobileAllowed: c.mobileAllowed,
+      ttlMs: c.ttlMs,
+      eligible: c.eligible,
+    });
   return id;
 }
 
@@ -232,6 +246,7 @@ export async function decideAiApproval(
     });
   if (decided) {
     await sessionChanged(tx, at.sessionId, 'card_count');
+    await settleCardNotices(tx, decided.workspaceId, [d.approvalId]);
     if (d.remember && d.decision === 'approved' && decided.canRemember)
       await tx
         .insert(aiAllowRules)

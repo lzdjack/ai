@@ -273,6 +273,7 @@ describe('通知防轰炸（P10c）', () => {
       'release_failed',
       'platform_confirm',
       'ai_routine',
+      'ai_approval',
       'ai_proactive',
       'team_agent',
       'info_request',

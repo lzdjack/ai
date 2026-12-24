@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""AC9 团队同事收单分诊（06 §16.18、§16.19 suggestion / form 场合；01 §10.17）：PC 五张。
+"""AC9 团队同事收单分诊（06 §16.18、§16.19 suggestion / form 场合；01 §10.17）：PC 六张。
 ① 工单页上的分诊卡（缺修复人、缺信息的 Jira 单）；② 分诊卡的各种状态；③ 补充信息请求（成员在云匠里填 / 留言到原单）；
-④ 设置 → 全局 AI → 团队同事；⑤ 同一页往下：缺信息时怎么问、分诊规则。
+④ 设置 → 全局 AI → 团队同事；⑤ 同一页往下：缺信息时怎么问、分诊规则；⑥ 「照哪份 Skill」的选择弹窗和几种状态。
 卡上的零件用 tokens/components.css 第 12、12.2、12.3 节的 .cc-uis-*，和产品渲染器同一套类。
 外壳复用 shell_pc.py（顶栏、Dock、工单列表、工单头、输入框）和 pages_pc.py 的设置左栏、右栏。
 用法：python3 scripts/gen-team-triage.py
@@ -349,7 +349,7 @@ def p_team():
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">额度与做法</span><span class="f12 t3">用量算在空间上</span></div>
     {_row("每小时最多分诊", "超出的排队，收单和开修不等它", _num(60, "张"))}
     {_row("分诊用的模型", "跟「连接」里的主力模型一样，也可以单独选一个便宜的", _sel("跟主力模型一样"))}
-    {_row("照哪份 Skill 分诊", "怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版", f'<span class="row g8" style="flex:none"><span class="f13 w6">收单分诊 · v1</span><span class="f12 lnk">去 Skills ›</span></span>')}</div>
+    {_row("照哪份 Skill 分诊", "怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版", f'<span class="row g8" style="flex:none"><span class="f13 w6">收单分诊 · v1</span><span class="f12 lnk">改</span><span class="f12 lnk">去 Skills ›</span></span>')}</div>
 </div>
 </main>'''
     return _aiset_left() + main + _team_right()
@@ -393,6 +393,52 @@ def p_team_rules():
 <div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近分诊的''', 1)
 
 
+# ---------- ⑥ 照哪份 Skill：选择弹窗和几种状态 ----------
+def _opt(on, name, sub, right=""):
+    return (f'<div class="card flat row g10" style="padding:10px 12px;min-width:0"><span class="cc-radio{" is-checked" if on else ""}"></span>'
+            f'<div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{name}</span><span class="f12 t3 ell">{sub}</span></div>{right}</div>')
+
+
+def _skill_dlg(opts, note):
+    return f'''<div class="dlg">
+  <span class="f18 w7">照哪份 Skill</span>
+  <div class="f12 t3" style="margin:10px 0;line-height:1.6">团队同事照它判断和写卡。改了从下一次分诊开始用，已经分过的不重来。</div>
+  <div class="col g8">{opts}</div>
+  <div class="f12 t3" style="margin-top:10px;line-height:1.6">{note}</div>
+  <div class="row g10" style="margin-top:14px"><span class="grow"></span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri">保存</span></div></div>'''
+
+
+def _skill_row(val, edit=True, warn=""):
+    links = ('<span class="f12 lnk">改</span>' if edit else "") + '<span class="f12 lnk">去 Skills ›</span>'
+    w = f'<div class="f12" style="color:var(--ink-orange);padding:0 0 8px">{warn}</div>' if warn else ""
+    return f'''<div class="card" style="padding:12px 16px 4px"><div class="sec" style="margin-bottom:2px">额度与做法</div>
+  {_row("照哪份 Skill", "怎么判断、卡上怎么写都在 Skill 里；卡上会写照哪一版", f'<span class="row g8" style="flex:none"><span class="f13 w6">{val}</span>{links}</span>')}{w}</div>'''
+
+
+def p_team_skill():
+    default = "平台内置，有新版自动跟着用"
+    fixed = "选定的版本不会自动换。这份 Skill 发布了新版本，要回到这里再选一次。"
+    s1 = _skill_dlg(_opt(False, "收单分诊", default)
+                    + _opt(True, "收银组分诊", "先看是不是支付渠道的问题，再定优先级", _sel("v3（最新）", 116))
+                    + _opt(False, "海外站分诊", "按站点和语言分给对应的人"), fixed)
+    s2 = _skill_dlg(_opt(True, "收单分诊", default),
+                    "还没有别的可以选。到 Skills 新建一份「分诊」类的，发布以后会出现在这里。")
+    s3 = _skill_row("收银组分诊 · v3")
+    s4 = _skill_row("收单分诊 · v2", warn="原来选的那份用不了了，现在照平台内置的分诊。点「改」重新选。")
+    s5 = _skill_row("收银组分诊 · v3", edit=False)
+    return f'''<div class="sg">
+{tile(1, "选一份", "点「改」打开；选中自己写的，右边挑版本，默认最新", s1)}
+{tile(2, "还没有自己写的", "只有内置这一份", s2)}
+{tile(3, "选好以后", "写着现在照哪份、哪一版", s3)}
+{tile(4, "原来选的用不了", "改成了别的类型等；分诊不停", s4)}
+{tile(5, "没有管理权限的人", "只能看，没有「改」", s5)}
+</div>'''
+
+
+SKILL_CSS = STATES_CSS.replace("height:1760px", "height:900px").replace("grid-auto-rows:minmax(0,1fr)", "grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:minmax(0,1fr) 210px").replace("grid-template-columns:1fr 1fr;", "", 1) + '''
+.sg>.et{grid-column:span 2}.sg>.et:nth-child(-n+2){grid-column:span 3}'''
+
+
 PAGES = {
     "triage": ("工单 · 团队同事分诊卡", "chat", p_triage()),
     "aiset-team": ("设置 · 全局 AI · 团队同事", "set", p_team()),
@@ -404,3 +450,5 @@ for name, (title, sel, body) in PAGES.items():
 (OUT / "pc-triage-states.html").write_text(board_page("工单 · 分诊卡的各种状态", p_states(), STATES_CSS), encoding="utf-8")
 (OUT / "pc-info-request.html").write_text(board_page("工单 · 补充信息请求", p_info(), INFO_CSS), encoding="utf-8")
 print("→ pc-triage-states / pc-info-request")
+(OUT / "pc-aiset-team-skill.html").write_text(board_page("设置 · 全局 AI · 团队同事 · 照哪份 Skill", p_team_skill(), SKILL_CSS), encoding="utf-8")
+print("→ pc-aiset-team-skill")

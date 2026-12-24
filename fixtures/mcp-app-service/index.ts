@@ -169,6 +169,10 @@ export interface McpAppService {
   markReadOnly(name: string): void;
   /** 发新版本：清单里把这项能力也写成只读（版本号随之升一位） */
   declareReadOnly(capability: string): void;
+  /** 发新版本：改清单里这项能力的几个字段，`grow` 过的能力也一起进清单 */
+  revise(capability: string, change: Record<string, unknown>): void;
+  /** 之后的工具调用收下但不回，直到放开（测「做到一半断了」）；返回放开的函数 */
+  hold(): () => void;
   close(): Promise<void>;
 }
 
@@ -193,7 +197,9 @@ export async function startMcpAppService(o: {
   let key: string | null = null;
   // 清单发过的新版本：哪些能力改写成了只读
   let minor = 0;
-  const readOnly = new Set<string>();
+  const changes = new Map<string, Record<string, unknown>>();
+  let grown = false;
+  let held: Promise<void> | null = null;
   const declared = (id: string) => {
     const m = manifestOf(id);
     return {
@@ -201,9 +207,21 @@ export async function startMcpAppService(o: {
       version: `1.${minor}.0`,
       contributes: {
         ...m.contributes,
-        capabilities: m.contributes.capabilities.map((c) =>
-          readOnly.has(c.name) ? { ...c, read_only: true } : c,
-        ),
+        capabilities: [
+          ...m.contributes.capabilities,
+          ...(grown
+            ? [
+                {
+                  name: 'clear-items',
+                  kind: 'tool',
+                  destructive: true,
+                  required_permission: 'do_add_item',
+                  title: '清空看板',
+                  input_schema: LATER[1]!.inputSchema,
+                },
+              ]
+            : []),
+        ].map((c) => ({ ...c, ...changes.get(c.name) })),
       },
     };
   };
@@ -213,15 +231,35 @@ export async function startMcpAppService(o: {
     calls: [],
     lastHost: null,
     credentials: [],
-    grow: () => void tools.push(...LATER.filter((x) => !tools.some((t) => t.name === x.name))),
+    grow: () => {
+      const more = LATER.filter((x) => !tools.some((t) => t.name === x.name));
+      if (!o.manifest) return void tools.push(...more);
+      grown = true;
+      const clear = more.find((x) => x.name === 'clear_items');
+      if (clear)
+        tools.push({
+          ...clear,
+          annotations: { destructiveHint: true },
+          _meta: { 'cloudcraft/capability': 'clear-items' },
+        });
+    },
     trust: (k) => void (key = k),
     markReadOnly: (name) => {
       const t = tools.find((x) => x.name === name);
       if (t) t.annotations = { readOnlyHint: true };
     },
-    declareReadOnly: (capability) => {
-      readOnly.add(capability);
+    declareReadOnly: (capability) => svc.revise(capability, { read_only: true }),
+    revise: (capability, change) => {
+      changes.set(capability, { ...changes.get(capability), ...change });
       minor++;
+    },
+    hold: () => {
+      let free = () => {};
+      held = new Promise((r) => (free = r));
+      return () => {
+        held = null;
+        free();
+      };
     },
     close: () => new Promise((r) => server.close(() => r())),
   };
@@ -247,6 +285,7 @@ export async function startMcpAppService(o: {
       return text(`已挪动 ${String(args.id)}`);
     }
     // add_item
+    if (held) await held;
     const title = String(args.title ?? '').trim();
     if (!title) return text('事项不能为空', true);
     svc.items.push(title);

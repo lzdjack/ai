@@ -28,6 +28,8 @@ pnpm mobile:gen
 - `i18n/zh-CN.json`、`en-US.json` → `lib/l10n/`（词条键转成驼峰，`L.of(context).xxx`）
 - `packages/ui-kit` 的图标 → `assets/`
 
+桌面图标是例外，导出后要提交：`reference/src/v5/logo.svg` 改了才要重跑 `pnpm mobile:icons`（`tools/mobile/icons.ts`，用本机的 Google Chrome 画），不要手工改图标 PNG。覆盖安装后，iOS 锁屏通知可能还显示旧图标（系统缓存），重启手机或模拟器就好。
+
 ## 运行
 
 ```bash

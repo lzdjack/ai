@@ -66,11 +66,22 @@ List<_Example> _examples(List<TicketSummary> items, L l) {
 }
 
 /// a task's session opens the task page (AC6-7d), any other the topic
-void _openTopic(BuildContext context, String id, {required VoidCallback onUnbuilt}) {
-  final kind = ProviderScope.containerOf(
+void _openTopic(BuildContext context, String id, {required VoidCallback onUnbuilt}) => openAiSession(
+  context,
+  id,
+  kind: ProviderScope.containerOf(
     context,
     listen: false,
-  ).read(aiSessionsProvider).value?.where((x) => x.id == id).firstOrNull?.kind;
+  ).read(aiSessionsProvider).value?.where((x) => x.id == id).firstOrNull?.kind,
+  onUnbuilt: onUnbuilt,
+);
+
+void openAiSession(
+  BuildContext context,
+  String id, {
+  required AiSessionSummaryKind? kind,
+  required VoidCallback onUnbuilt,
+}) {
   void open(String next) => _openTopic(context, next, onUnbuilt: onUnbuilt);
   unawaited(
     Navigator.of(context).push(
@@ -139,9 +150,9 @@ class AiColleagueTab extends ConsumerWidget {
                   children: [
                     CcNavButton(
                       icon: CupertinoIcons.chat_bubble_2,
-                      onTap: () => Navigator.of(
-                        context,
-                      ).push(CupertinoPageRoute<void>(builder: (_) => AiTopicsPage(onUnbuilt: onUnbuilt))),
+                      onTap: () =>
+                          Navigator.of(context)
+                              .push(CupertinoPageRoute<void>(builder: (_) => AiTopicsPage(onUnbuilt: onUnbuilt))),
                     ),
                     if (feedUnread > 0)
                       Positioned(

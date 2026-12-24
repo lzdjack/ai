@@ -363,6 +363,8 @@ export interface StepNews {
   /** the question before it was answered */
   confirmed_by?: string;
   declined_by?: string;
+  /** started without asking: written before the call, so one cut off is not taken for a new one */
+  no_confirm?: true;
 }
 
 async function tellStep(tx: Tx, ctx: ActorCtx, nodeRunId: string, news: StepNews) {

@@ -19,6 +19,7 @@ import {
   ModuleRevQuery,
   UpgradeModuleQuery,
   SetAiToolsRequest,
+  SetNoConfirmRequest,
   SetInstallPolicyRequest,
   SetModuleRuntimeRequest,
   SetModuleStateRequest,
@@ -26,6 +27,7 @@ import {
   McpToolResult,
   ModuleExecutorList,
   ModuleList,
+  ModuleListQuery,
   RecommendedModuleList,
   ModuleRow,
   PluginAppResource,
@@ -39,6 +41,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { localeOf } from '../service/i18n.ts';
 import * as mod from '../service/module-service.ts';
 import * as cap from '../service/plugin-call-service.ts';
 import * as cfg from '../service/plugin-settings-service.ts';
@@ -83,8 +86,21 @@ export function moduleRoutes(
 
   app.get(
     '/v1/workspaces/:ws/modules',
-    { schema: { params: Workspace, response: { 200: ModuleList } } },
-    async (req) => mod.listModules(db, s, user(req), p(req).ws),
+    { schema: { params: Workspace, querystring: ModuleListQuery, response: { 200: ModuleList } } },
+    async (req) =>
+      mod.listModules(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        req.query as ModuleListQuery,
+        localeOf(req.headers['accept-language']),
+      ),
+  );
+  app.get(
+    '/v1/workspaces/:ws/modules/:id',
+    { schema: { params: Module, response: { 200: ModuleRow } } },
+    async (req) => mod.getModule(db, s, user(req), p(req).ws, p(req).id),
   );
   // the executors a plugin's service may be run on (06 §12.6 第 4 条, M3t)
   app.get(
@@ -201,6 +217,12 @@ export function moduleRoutes(
     { schema: { params: Module, body: SetAiToolsRequest } },
     async (req) =>
       mod.setAiTools(db, s, user(req), p(req).ws, p(req).id, req.body as SetAiToolsRequest),
+  );
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/no-confirm',
+    { schema: { params: Module, body: SetNoConfirmRequest } },
+    async (req) =>
+      mod.setNoConfirm(db, s, user(req), p(req).ws, p(req).id, req.body as SetNoConfirmRequest),
   );
   app.delete(
     '/v1/workspaces/:ws/modules/:id',

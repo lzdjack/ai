@@ -27,6 +27,7 @@ String kindName(L l, NotifyKindSetting k) => k.source == NotifyKindSettingSource
         'release_failed' => l.notifyKindReleaseFailedName,
         'platform_confirm' => l.notifyKindPlatformConfirmName,
         'ai_routine' => l.notifyKindAiRoutineName,
+        'ai_approval' => l.notifyKindAiApprovalName,
         'ai_proactive' => l.notifyKindAiProactiveName,
         'team_agent' => l.notifyKindTeamAgentName,
         'info_request' => l.notifyKindInfoRequestName,
@@ -44,6 +45,7 @@ String kindHint(L l, NotifyKindSetting k, NotifySettingsView s) => k.source == N
         'release_failed' => l.notifyKindReleaseFailedHint,
         'platform_confirm' => l.notifyKindPlatformConfirmHint('${s.digestHour.toString().padLeft(2, '0')}:00'),
         'ai_routine' => l.notifyKindAiRoutineHint,
+        'ai_approval' => l.notifyKindAiApprovalHint,
         'ai_proactive' => l.notifyKindAiProactiveHint,
         'team_agent' => l.notifyKindTeamAgentHint,
         'info_request' => l.notifyKindInfoRequestHint,
@@ -430,6 +432,7 @@ class _QuietDevicesPageState extends ConsumerState<QuietDevicesPage> {
                             (l.mNtGoReview, l.mNtGoReviewTo),
                             (l.mNtGoAsk, l.mNtGoAskTo),
                             (l.mNtGoRetest, l.mNtGoRetestTo),
+                            (l.mNtGoCard, l.mNtGoCardTo),
                             (l.mNtGoFailed, l.mNtGoFailedTo),
                             (l.mNtGoExpired, l.mNtGoExpiredTo),
                           ])

@@ -163,7 +163,7 @@ describe('集团（M3q，06 §10.1）', () => {
     expect(p.body.organization).toMatchObject({ id: orgId, name: '华东集团', pending: false });
     const r = await exchange(h.body.token);
     expect(r.body).toMatchObject({
-      organization: { id: orgId, name: '华东集团' },
+      organization: { id: orgId, name: '华东集团', rev: 0 },
       enterprise: true,
       can_audit: false,
     });
@@ -337,6 +337,99 @@ describe('集团（M3q，06 §10.1）', () => {
     ).toBe(204);
     expect(await told(A.userId, 'group_admin_declined')).toHaveLength(1);
     expect((await call('GET', '/v1/me/groups', { bearer: tok(memberId) })).body.items).toEqual([]);
+  });
+
+  it('集团管理员改名：各处显示新名称、记进审计并通知其他人；没权限的人改不了也看不到名称', async () => {
+    // zhou is a second group admin again
+    await call('POST', '/admin/api/group/admins', { as: grp, payload: { email: 'zhou@grp.test' } });
+    const zhou = sessionOf(await exchange((await groupHandoff(orgId, memberId)).body.token, true));
+    const rename = (as: Session, name: string, rev: number) =>
+      call('PATCH', '/admin/api/group', { as, payload: { name, rev } });
+    const nameNow = async () =>
+      (await su.query(`select name, rev from organizations where id = $1`, [orgId])).rows[0];
+
+    for (const bad of ['', '   ', 'x'.repeat(61)])
+      expect((await rename(grp, bad, 0)).status).toBe(400);
+    expect((await rename(grp, ' 华东科技集团 ', 0)).status).toBe(204);
+    expect(await nameNow()).toEqual({ name: '华东科技集团', rev: 1 });
+
+    // the same new name for the group's session, the avatar menu and the workspaces' own page
+    expect((await call('GET', '/admin/api/session', { as: zhou })).body.organization).toEqual({
+      id: orgId,
+      name: '华东科技集团',
+      rev: 1,
+    });
+    expect((await call('GET', '/v1/me/groups', { bearer: tok(memberId) })).body.items[0].name).toBe(
+      '华东科技集团',
+    );
+    expect((await call('GET', '/admin/api/group-membership', { as: bWs })).body.group.name).toBe(
+      '华东科技集团',
+    );
+    const renames = async () =>
+      (
+        await su.query(
+          `select workspace_id, actor_user_id, before_snapshot, after_snapshot from events
+           where entity_type = 'organizations' and event_category = 'security_audit'`,
+        )
+      ).rows;
+    expect(await renames()).toEqual([
+      {
+        workspace_id: A.workspaceId,
+        actor_user_id: A.userId,
+        before_snapshot: { name: '华东集团' },
+        after_snapshot: { name: '华东科技集团' },
+      },
+    ]);
+    expect(await told(memberId, 'group_renamed')).toEqual([
+      expect.objectContaining({ workspace_id: A.workspaceId }),
+    ]);
+    expect(await told(A.userId, 'group_renamed')).toEqual([]);
+
+    // read before that change: refused with the name and rev it has now, which then go through
+    const late = await rename(zhou, '华东控股', 0);
+    expect(late).toMatchObject({
+      status: 409,
+      body: { code: 'group.name_changed', data: { name: '华东科技集团', rev: 1 } },
+    });
+    // two at once with the same rev: one wins
+    const both = await Promise.all([rename(zhou, '甲集团', 1), rename(grp, '乙集团', 1)]);
+    expect(both.map((r) => r.status).sort()).toEqual([204, 409]);
+    const kept = await nameNow();
+    expect(kept.rev).toBe(2);
+    // the name it already has records nothing
+    expect((await rename(grp, kept.name, 2)).status).toBe(204);
+    expect(await renames()).toHaveLength(2);
+    expect((await nameNow()).rev).toBe(2);
+
+    // a workspace admin inside the group, someone outside it, one just removed: no way in, and the
+    // refusal names neither the group nor its workspaces
+    const list = await call('GET', '/admin/api/group/admins', { as: grp });
+    const zid = list.body.items.find((x: { email: string }) => x.email === 'zhou@grp.test').id;
+    const unused = await groupHandoff(orgId, memberId);
+    await call('DELETE', `/admin/api/group/admins/${zid}`, { as: grp });
+    const refused = [
+      await rename(bWs, '改掉', 2),
+      await rename(await wsAdmin(C), '改掉', 2),
+      await rename(zhou, '改掉', 2),
+      await call('GET', '/admin/api/session', { as: zhou }),
+      await call('GET', '/admin/api/group/summary', { as: zhou }),
+      await call('GET', '/admin/api/group/admins', { as: zhou }),
+      await call('POST', '/v1/auth/admin-handoff/preview', {
+        payload: { token: unused.body.token },
+      }),
+      await exchange(unused.body.token),
+      await groupHandoff(orgId, C.userId),
+      // a group that does not exist reads the same as one the person is not in
+      await groupHandoff('00000000-0000-4000-8000-000000000000', C.userId),
+    ];
+    for (const r of refused) {
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual({ code: 'group.forbidden', message: '你不是集团管理员' });
+    }
+    expect(
+      (await call('PATCH', '/admin/api/group', { payload: { name: '改掉', rev: 2 } })).status,
+    ).toBe(401);
+    expect(await nameNow()).toEqual(kept);
   });
 
   it('空间退出后集团立刻看不到它；只有在集团里的空间能退出', async () => {

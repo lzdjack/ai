@@ -654,6 +654,15 @@ describe('MCP 服务（06 §12.1 L2）', () => {
     const qa = await stepFlow('qa', own.id, 'submit-approval', args);
     expect((await ended(qa)).status).toBe('failed');
     expect(await asked()).toEqual([]);
+
+    // a service that gave no manifest: none of its tools can be left without a card
+    const m = (await market('owner')).find((x) => x.id === own.id)!;
+    expect(new Set(m.flow_tools!.map((x) => x.always_asked))).toEqual(new Set(['undeclared']));
+    expect(
+      await call('owner', 'PUT', `/modules/${own.id}/no-confirm`, {
+        tools: { 'submit-approval': true },
+      }),
+    ).toMatchObject({ status: 400, body: { code: 'module.tool_always_asks' } });
   }, 30_000);
 
   it('云匠签发的临时令牌：服务登记校验密钥后认出操作人；换地址换密钥', async () => {
@@ -819,6 +828,150 @@ describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面
     });
   });
 
+  /** 服务发了新版本：刷新登记，要复核的同意后升级。 */
+  const upgraded = async () => {
+    const was = await ok<CustomPlugin>('owner', 'GET', `/own-plugins/${id}`);
+    await ok('owner', 'PUT', `/own-plugins/mcp/${id}`, {
+      url: board.url,
+      ...reach,
+      name: '团队看板',
+      look: 'service',
+      place: 'both',
+      rev: was.rev,
+    });
+    // with nothing to agree to it is taken at once, by the refresh itself
+    if ((await market('owner')).find((x) => x.id === id)!.upgradable)
+      await ok('owner', 'POST', `/modules/${id}/upgrade?approve=true`);
+  };
+  const waive = (who: Who, tools: Record<string, boolean>, rev?: number) =>
+    call(who, 'PUT', `/modules/${id}/no-confirm`, { tools, ...(rev ? { rev } : {}) });
+  const flowTool = async (name = 'add-item') =>
+    (await market('owner')).find((x) => x.id === id)!.flow_tools!.find((x) => x.name === name);
+  const adding = (who: Who, title: string) => stepFlow(who, id, 'add-item', { title });
+  /** the flow waits for its person; they say no, so nothing is done */
+  const asksFirst = async (title: string) => {
+    const flow = await adding('ops', title);
+    await decide('ops', (await waitAsked()).id, false);
+    expect((await ended(flow)).errorRaw).toBe('plugin_refused:custom.declined');
+    expect(board.items).not.toContain(title);
+  };
+  const eventsOf = async (type: string) =>
+    (
+      await su.query<{ actor_user_id: string; project_id: string; after: Record<string, unknown> }>(
+        `select actor_user_id, project_id, after_snapshot as after from events
+          where workspace_id = $1 and entity_type = $2 order by seq`,
+        [A.workspaceId, type],
+      )
+    ).rows;
+
+  it('流程免确认：默认先问；管理插件的人勾了就直接做，取消又先问；没权限的、别的空间的都不行', async () => {
+    expect(await flowTool()).toMatchObject({ kind: 'write', no_confirm: false, changed: false });
+    // only the tools a flow asks about: not what only reads, nor what only the interface calls
+    expect(
+      (await market('owner')).find((x) => x.id === id)!.flow_tools!.map((x) => x.name),
+    ).toEqual(['add-item']);
+    await asksFirst('先问');
+
+    // who may not manage plugins, and people of another workspace, cannot tick it
+    expect((await waive('ops', { 'add-item': true })).status).toBe(403);
+    expect((await waive('other', { 'add-item': true })).status).toBe(404);
+    const across = await server.inject({
+      method: 'PUT',
+      url: `/v1/workspaces/${A.workspaceId}/modules/${id}/no-confirm`,
+      payload: { tools: { 'add-item': true } },
+      headers: { authorization: `Bearer ${token.other}` },
+    });
+    expect(across.statusCode).toBeGreaterThanOrEqual(403);
+    expect(await waive('owner', { 'list-items': true })).toMatchObject({
+      status: 400,
+      body: { code: 'module.tool_not_found' },
+    });
+    expect((await flowTool())!.no_confirm).toBe(false);
+
+    expect((await waive('owner', { 'add-item': true })).status).toBe(200);
+    expect((await eventsOf('workspace_modules')).at(-1)).toMatchObject({
+      actor_user_id: userId.owner,
+      after: { change: 'no_confirm', no_confirm: { 'add-item': 'on' } },
+    });
+    const done = await ended(await adding('ops', '直接做'));
+    expect([done.status, done.errorRaw]).toEqual(['done', null]);
+    expect(board.items.filter((x) => x === '直接做')).toHaveLength(1);
+    expect(await asked()).toEqual([]);
+    expect(await eventsOf('plugin_calls')).toEqual([
+      {
+        actor_user_id: userId.ops,
+        project_id: A.projectId,
+        after: expect.objectContaining({ module_id: id, tool: 'add-item', no_confirm: true }),
+      },
+    ]);
+    // only the card is waived: who lacks the tool's key is refused as before
+    const refused = await ended(await adding('qa', '没权限'));
+    expect(refused.errorRaw).toBe('plugin_refused:auth.forbidden');
+    expect(board.items).not.toContain('没权限');
+
+    expect((await waive('owner', { 'add-item': false })).status).toBe(200);
+    await asksFirst('取消后');
+    expect(await eventsOf('plugin_calls')).toHaveLength(1);
+  }, 30_000);
+
+  it('免确认的一步做到一半断了：不重做，取消勾选后也不会再出卡', async () => {
+    await waive('owner', { 'add-item': true });
+    const free = board.hold();
+    const calls = board.credentials.length;
+    const flow = await adding('ops', '断了');
+    await until('the call', async () => board.credentials.length > calls || undefined);
+    await waive('owner', { 'add-item': false });
+    const [run] = await runsOf(flow);
+    await su.query(
+      `update work_items set lease_expires_at = now() - interval '1 second' where singleton_key = $1`,
+      [`node_run:${run!.id}`],
+    );
+    await reapExpiredLeases(db, { owner: 'reaper' });
+    const r = await ended(flow);
+    expect([r.status, r.errorRaw]).toEqual(['failed', 'executor_lost']);
+    expect(board.credentials.length).toBe(calls + 1);
+    expect(await asked()).toEqual([]);
+    free();
+  }, 30_000);
+
+  it('插件升级：没变的照旧免确认；变了的先回到每次确认；新加的要确认，删东西的不能勾', async () => {
+    await waive('owner', { 'add-item': true });
+    board.revise('list-items', { description: '看板上的事项' });
+    await upgraded();
+    expect(await flowTool()).toMatchObject({ no_confirm: true, changed: false });
+
+    board.grow();
+    board.revise('add-item', { description: '往看板上加一项，并通知所有人' });
+    await upgraded();
+    expect(await flowTool()).toMatchObject({ no_confirm: false, changed: true });
+    await asksFirst('变了');
+    expect(await flowTool('clear-items')).toMatchObject({
+      kind: 'delete',
+      no_confirm: false,
+      always_asked: 'delete',
+    });
+    expect(await waive('owner', { 'clear-items': true })).toMatchObject({
+      status: 400,
+      body: { code: 'module.tool_always_asks' },
+    });
+    // ticked behind the server's back it is asked about all the same
+    await su.query(
+      `update workspace_modules set no_confirm = no_confirm || '{"clear-items":"on"}' where module_id = $1`,
+      [id],
+    );
+    const flow = await stepFlow('ops', id, 'clear-items', {});
+    await decide('ops', (await waitAsked()).id, false);
+    expect((await ended(flow)).status).toBe('failed');
+    expect(board.items.length).toBeGreaterThan(0);
+
+    // looked at and ticked again
+    expect((await waive('owner', { 'add-item': true })).status).toBe(200);
+    expect(await flowTool()).toMatchObject({ no_confirm: true, changed: false });
+    expect((await ended(await adding('ops', '重新勾'))).status).toBe('done');
+    expect(board.items).toContain('重新勾');
+    await waive('owner', { 'add-item': false });
+  }, 30_000);
+
   it('服务偷偷把会改东西的工具改成只读：调用被拒；刷新后等复核，同意了才升级', async () => {
     board.markReadOnly('add_item');
     const refused = await press('ops', id, 'add-item', { title: '丙' });
@@ -840,7 +993,7 @@ describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面
     const m = (await ok<{ items: ModuleRow[] }>('owner', 'GET', '/modules')).items.find(
       (x) => x.id === id,
     )!;
-    expect([m.installed_version, m.version, m.upgradable]).toEqual(['1.0.0', '1.1.0', true]);
+    expect([m.installed_version, m.version, m.upgradable]).toEqual(['1.2.0', '1.3.0', true]);
     expect(m.review).toEqual([expect.objectContaining({ kind: 'read_only', name: 'add-item' })]);
     expect(await call('owner', 'POST', `/modules/${id}/upgrade`)).toMatchObject({
       status: 409,

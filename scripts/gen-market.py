@@ -176,7 +176,8 @@ print("ok: pc-market.html (Plugin Market unified)")
 
 
 # ---------- 插件详情 · AI 同事能用的工具（AC4：工具逐个勾选、每个插件独立运行）----------
-def plugin_tools():
+# flow=True：同一页滚到「流程里免确认」（M2w-1），会改东西的工具逐个勾
+def plugin_tools(flow=False):
     jira_off = mrow("Jira 工单源连接器", "按条件收单、同步状态", SVG_MSG, "linear-gradient(155deg,#60A5FA,#4F46E5)", "官方预装", "tg-b")
     jira_on = mrow("Jira 工单源连接器", "按条件收单、同步状态", SVG_MSG, "linear-gradient(155deg,#60A5FA,#4F46E5)", "已启用", "tg-g", on=True)
     lft = left.replace('<div class="mk-item on">', '<div class="mk-item">', 1).replace(jira_off, jira_on, 1)
@@ -198,6 +199,34 @@ def plugin_tools():
     def kv(k, v):
         return f'<div class="kv2"><span class="t2">{k}</span><span class="f13">{v}</span></div>'
 
+    def skip(name, what, kind, on, lock="", changed=False):
+        kc = {"会改东西": "tg-o", "对外发": "tg-b", "删东西": "tg-r"}[kind]
+        nb = '<span class="tag tg-o" style="height:20px">升级后变了</span>' if changed else ""
+        word = lock or ("免确认" if on else "每次确认")
+        return f'''<div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">{what}</span><span class="tag {kc}" style="height:20px">{kind}</span>{nb}</span><span class="f12 t3 mono ell">{name}</span></div>
+      <span class="f12 {"t2" if on else "t3"}">{word}</span><span class="cc-switch{" on" if on else ""}{" is-disabled" if lock else ""}"></span></div>'''
+
+    ai_card = f'''<div class="card" style="padding:13px 16px 4px">
+    <div class="row" style="margin-bottom:2px"><span class="sec">AI 同事能用的工具</span><span class="grow"></span><span class="f12 t3">逐个给 · 新加的工具默认不给用，等管理员勾</span></div>
+    {tool("jira.search", "按条件查单", "只读", 2)}
+    {tool("jira.get_issue", "看单子详情和附件", "只读", 2)}
+    {tool("jira.add_comment", "在单子下写评论", "对外发", 1, lock_direct=True)}
+    {tool("jira.transition", "改单子状态", "会改东西", 1, lock_direct=True)}
+    {tool("jira.assign", "改处理人", "会改东西", 0, lock_direct=True, new=True)}
+    {tool("jira.delete_attachment", "删附件", "删东西", 0, lock_direct=True)}
+    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>会改东西、对外发的工具最多到「要确认」；这一轮读过外部内容时，「直接用」的也改成要确认</div>
+  </div>'''
+    flow_card = f'''<div class="card" style="padding:13px 16px 4px">
+    <div class="row" style="margin-bottom:2px"><span class="sec">流程里免确认</span><span class="grow"></span><span class="f12 t3">流程走到这一步时直接做 · 没勾的先请操作人确认</span></div>
+    {skip("jira.add_comment", "在单子下写评论", "对外发", True)}
+    {skip("jira.transition", "改单子状态", "会改东西", False)}
+    {skip("jira.assign", "改处理人", "会改东西", False, changed=True)}
+    {skip("jira.close_sprint", "结束迭代", "会改东西", False, lock="高危操作，每次确认")}
+    {skip("jira.delete_attachment", "删附件", "删东西", False, lock="删东西，每次确认")}
+    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>只省掉确认这一步，没有权限的人照样做不了；AI 同事用这些工具仍然每次要确认</div>
+  </div>'''
+
     main2 = f'''<main class="glass pn grow" style="min-width:0;padding:18px 22px;gap:12px">
   <div class="row g14" style="align-items:flex-start;padding-bottom:13px;border-bottom:1px solid var(--hair)">
     <span class="mk-ic" style="width:52px;height:52px;border-radius:14px;background:linear-gradient(155deg,#60A5FA,#4F46E5)">{SVG_MSG}</span>
@@ -207,16 +236,7 @@ def plugin_tools():
     </div>
     <div class="row g8" style="flex:none"><button class="btn2" style="background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)">插件设置</button><button class="btn2" style="background:color-mix(in srgb,var(--red) 11%,transparent);color:var(--ink-red)">停用卸载</button></div>
   </div>
-  <div class="card" style="padding:13px 16px 4px">
-    <div class="row" style="margin-bottom:2px"><span class="sec">AI 同事能用的工具</span><span class="grow"></span><span class="f12 t3">逐个给 · 新加的工具默认不给用，等管理员勾</span></div>
-    {tool("jira.search", "按条件查单", "只读", 2)}
-    {tool("jira.get_issue", "看单子详情和附件", "只读", 2)}
-    {tool("jira.add_comment", "在单子下写评论", "对外发", 1, lock_direct=True)}
-    {tool("jira.transition", "改单子状态", "会改东西", 1, lock_direct=True)}
-    {tool("jira.assign", "改处理人", "会改东西", 0, lock_direct=True, new=True)}
-    {tool("jira.delete_attachment", "删附件", "删东西", 0, lock_direct=True)}
-    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>会改东西、对外发的工具最多到「要确认」；这一轮读过外部内容时，「直接用」的也改成要确认</div>
-  </div>
+  {flow_card if flow else ai_card}
   <div class="card" style="padding:13px 16px 6px">
     <div class="row" style="margin-bottom:4px"><span class="sec">怎么运行</span><span class="grow"></span><span class="f12 t3">每个空间的每个插件各跑一份，互相看不到</span></div>
     {kv("运行在", "单独的进程里 · 不和其他插件、不和云匠共用")}
@@ -226,11 +246,13 @@ def plugin_tools():
   </div>
 </main>'''
 
+    wait = (("要重新勾", "v2.4.0 改了「改处理人」", "升级后有变化的工具回到每次确认，看过再勾") if flow
+            else ("等你批准", "v2.4.0 新加了「改处理人」", "升级后新加的工具先不给用，选了「要确认」才能用"))
     right2 = f'''<aside class="glass pn" style="width:288px;flex:none;padding:16px 14px;gap:12px">
   <div class="card" style="padding:13px 14px">
-    <div class="mini row"><span class="grow">等你批准</span><span class="tag tg-b" style="height:20px">1</span></div>
-    <div class="f13" style="line-height:1.55">v2.4.0 新加了「改处理人」</div>
-    <div class="f12 t3" style="margin-top:2px;line-height:1.5">升级后新加的工具先不给用，选了「要确认」才能用</div>
+    <div class="mini row"><span class="grow">{wait[0]}</span><span class="tag tg-b" style="height:20px">1</span></div>
+    <div class="f13" style="line-height:1.55">{wait[1]}</div>
+    <div class="f12 t3" style="margin-top:2px;line-height:1.5">{wait[2]}</div>
   </div>
   <div class="card" style="padding:13px 14px">
     <div class="mini">AI 同事最近用的</div>
@@ -241,11 +263,13 @@ def plugin_tools():
   </div>
   <div class="card" style="padding:13px 14px">
     <div class="mini">谁能改这一页</div>
-    <div class="f12 t2" style="line-height:1.6">能管插件的人可以改；其他人只看。手机上只能看，不能改。</div>
+    <div class="f12 t2" style="line-height:1.6">能管插件的人可以改；其他人只看。{"" if flow else "手机上只能看，不能改。"}</div>
   </div>
 </aside>'''
-    return page("插件详情 · AI 同事能用的工具 · PC", "mkt", EXTRA_CSS + lft + main2 + right2)
+    return page(f"插件详情 · {'流程里免确认' if flow else 'AI 同事能用的工具'} · PC", "mkt", EXTRA_CSS + lft + main2 + right2)
 
 
 (OUT / "pc-plugin-tools.html").write_text(plugin_tools(), encoding="utf-8")
 print("ok: pc-plugin-tools.html")
+(OUT / "pc-plugin-no-confirm.html").write_text(plugin_tools(flow=True), encoding="utf-8")
+print("ok: pc-plugin-no-confirm.html")

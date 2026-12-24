@@ -8,6 +8,8 @@ import {
   extKey,
   isReadKey,
   manifestKeys,
+  moduleKinds,
+  MODULE_GROUPS,
   reviewOf,
   secretFieldsOf,
   settingFilled,
@@ -18,7 +20,10 @@ import {
   type HostScope,
   type InstallModuleRequest,
   type ModuleExecutorList,
+  type ModuleFilter,
+  type ModuleGroup,
   type ModuleList,
+  type ModuleListQuery,
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
@@ -29,6 +34,7 @@ import {
   type RecommendedModule,
   type RecommendedModuleList,
   type SetAiToolsRequest,
+  type SetNoConfirmRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
   type SetModuleRuntimeRequest,
@@ -56,10 +62,14 @@ import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { sha256 } from './auth-crypto.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
+import { tr, type Locale } from './i18n.ts';
 import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
 import {
   approvedOf,
   aiToolsOf,
+  canonical,
+  flowToolsOf,
+  noConfirmAfter,
   keyGate,
   lockModules,
   manifestOf,
@@ -88,6 +98,8 @@ import {
   customOffers,
   executorRuns,
   mcpOf,
+  installedRow,
+  installedRows,
   placeOf,
   viewerOf,
   visibleTo,
@@ -125,6 +137,8 @@ interface Module {
   state: ModuleState;
   /** its package (06 §12.6), at its newest version; null once the package is gone */
   pkg: CustomEntity | null;
+  /** the same at the version installed here, the one calls go to */
+  here: CustomEntity | null;
 }
 
 /**
@@ -134,17 +148,7 @@ interface Module {
 export function manifestHash(full: PluginManifest): string {
   const m = { ...full };
   delete m.recommend;
-  const sorted = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(sorted)
-      : v && typeof v === 'object'
-        ? Object.fromEntries(
-            Object.entries(v)
-              .sort(([a], [b]) => (a < b ? -1 : 1))
-              .map(([k, x]) => [k, sorted(x)]),
-          )
-        : v;
-  return sha256(JSON.stringify(sorted(m)));
+  return sha256(canonical(m));
 }
 
 const snapshotExpiry = (s: SourceSettings, row: ModuleEntity) =>
@@ -182,6 +186,11 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
     for (const id of [...offers.keys()]) if (id !== only) offers.delete(id);
     for (const id of [...rows.keys()]) if (id !== only) rows.delete(id);
   }
+  const here = new Map(
+    (only ? [await installedRow(tx, only)] : await installedRows(tx)).flatMap((r) =>
+      r ? [[r.moduleId, r]] : [],
+    ),
+  );
   const out = new Map<string, Module>();
   for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
     const offer = offers.get(id) ?? null;
@@ -196,6 +205,7 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
       row,
       state,
       pkg,
+      here: here.get(id) ?? null,
     });
   }
   return out;
@@ -262,6 +272,30 @@ function originOf(official: boolean, p: CustomEntity | null, v: Viewer): ModuleO
   return p.visibility === 'people' && p.ownerUserId !== v.userId ? 'shared' : 'here';
 }
 
+/** what is in force here once installed, else what is on offer */
+const shownOf = (m: Module) =>
+  installedHere(m) && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
+
+const marketOf = (p: CustomEntity | null, markets: Seen['markets']) =>
+  p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null;
+
+const madeByMe = (p: CustomEntity | null, v: Viewer) =>
+  !!p && p.workspaceId === v.workspaceId && p.ownerUserId === v.userId;
+
+/** its makers edit it in the workspace it was made in, if they see it */
+const customOf = (p: CustomEntity | null, v: Viewer): ModuleRow['custom'] =>
+  p && p.kind !== 'declarative' && p.workspaceId === v.workspaceId && !p.marketId && visibleTo(p, v)
+    ? { kind: p.kind, place: placeOf(p) }
+    : null;
+
+/** Only a service's tools are asked about before a flow runs them; one kept to tickets is in no flow. */
+function flowTools(m: Module): ModuleRow['flow_tools'] {
+  if (!installedHere(m) || !m.row || m.here?.kind !== 'mcp' || placeOf(m.here) === 'ticket')
+    return null;
+  const tools = flowToolsOf(m.row, !!mcpOf(m.here).declared);
+  return tools.length ? tools : null;
+}
+
 function toWire(
   s: SourceSettings,
   m: Module,
@@ -269,9 +303,8 @@ function toWire(
 ): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
-  const installed = m.state === 'enabled' || m.state === 'disabled';
-  // what is in force here once installed, else what is on offer
-  const shown = installed && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
+  const installed = installedHere(m);
+  const shown = shownOf(m);
   const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
   const expires =
     m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
@@ -285,7 +318,7 @@ function toWire(
     state: m.state,
     official,
     origin: originOf(official, p, v),
-    market: p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null,
+    market: marketOf(p, markets),
     contributes: shown.contributes ?? {},
     permissions: (shown.permissions ?? []).map((p) => {
       const key = extKey(m.id, p.action);
@@ -302,6 +335,7 @@ function toWire(
       approved: !!m.row && installed && scopesOf(m.row).includes(scope),
     })),
     ai_tools: assistantToolsOf(shown).length ? (installed && m.row ? aiToolsOf(m.row) : []) : null,
+    flow_tools: flowTools(m),
     snapshot_expires_at: expires,
     upgradable: upgradable(m),
     review: upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : null,
@@ -310,15 +344,11 @@ function toWire(
     manage: gate(perms, MANAGE),
     install_policy: installed && m.row ? policyOf(m.row) : null,
     for_me: installed && m.row ? forMe(m.row, who) : null,
-    // its makers edit it in the workspace it was made in, if they see it
-    custom:
-      p && p.kind !== 'declarative' && fromHere && !p.marketId && visibleTo(p, v)
-        ? { kind: p.kind, place: placeOf(p) }
-        : null,
+    custom: customOf(p, v),
     package: p && {
       visibility: p.visibility,
       from_here: fromHere,
-      by_me: fromHere && p.ownerUserId === v.userId,
+      by_me: madeByMe(p, v),
     },
     service:
       p && remoteElsewhere(p, v.workspaceId)
@@ -490,7 +520,6 @@ async function deployEnvOf(
 export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
   (await moduleOf(tx, s, id)).state;
 
-/** Every member sees the list; what they may do is in the gates. */
 /** The executors a plugin's service may be run on (M3t), for whoever manages plugins. */
 export function listModuleExecutors(
   db: Db,
@@ -504,18 +533,154 @@ export function listModuleExecutors(
   });
 }
 
+const PAGE = 50;
+/** one order for everybody, whatever the server's own language */
+const byName = new Intl.Collator('zh-CN');
+
+/** Extensions first, then connectors, engines, themes. */
+const rankOf = (c: NonNullable<PluginManifest['contributes']>) =>
+  c.views?.length || c.capabilities?.length
+    ? 0
+    : c.connectors?.length
+      ? 1
+      : c.runtimes?.length
+        ? 2
+        : 3;
+
+/**
+ * Where a plugin stands in the list: its group, the external market's name and id, what it is, its name
+ * and its id, so no two stand alike. A cursor is the last row's: the next page is what stands after it,
+ * whether or not that row is still there.
+ */
+type Standing = [
+  group: number,
+  market: string,
+  marketId: string,
+  rank: number,
+  name: string,
+  id: string,
+];
+const byStanding = (a: Standing, b: Standing): number => {
+  for (const [i, x] of a.entries()) {
+    const y = b[i]!;
+    const d =
+      typeof x === 'number'
+        ? x - (y as number)
+        : byName.compare(x, y as string) || (x < (y as string) ? -1 : x > (y as string) ? 1 : 0);
+    if (d) return d;
+  }
+  return 0;
+};
+const cursorOf = (at: Standing) => Buffer.from(JSON.stringify(at)).toString('base64url');
+function standingOf(cursor: string): Standing {
+  try {
+    const at = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as unknown;
+    if (
+      Array.isArray(at) &&
+      at.length === 6 &&
+      at.every((x, i) => typeof x === (i === 0 || i === 3 ? 'number' : 'string'))
+    )
+      return at as Standing;
+  } catch {
+    // not one of ours
+  }
+  throw new ApiFailure(400, 'common.invalid_request');
+}
+
+/** The market, a page at a time. Every member sees it; what they may do is in the gates. */
 export function listModules(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
+  q: ModuleListQuery = {},
+  locale: Locale = 'zh-CN',
 ): Promise<ModuleList> {
+  const word = q.q?.trim().toLowerCase();
+  return inWorkspace(db, userId, ws, async (tx) => {
+    // read after the membership check: someone else's workspace is not found, whatever the cursor
+    const after = q.cursor ? standingOf(q.cursor) : null;
+    const seen = await seenBy(tx, userId);
+    const { v } = seen;
+    const all = [...(await modulesOf(tx, s)).values()].filter((m) => listedFor(m, v));
+    const holds: Record<ModuleFilter, (m: Module) => boolean> = {
+      all: () => true,
+      installed: installedHere,
+      mine: (m) => madeByMe(m.pkg, v),
+    };
+    const matches = (m: Module) => {
+      if (!word) return true;
+      const c = shownOf(m);
+      const kinds = moduleKinds(
+        { contributes: c.contributes ?? {}, custom: customOf(m.pkg, v) },
+        (key, values) => tr(key, values, locale),
+      );
+      return `${c.name} ${m.id} ${kinds}`.toLowerCase().includes(word);
+    };
+    const onExecutor = (m: Module) =>
+      !!q.by_executor &&
+      installedHere(m) &&
+      !!m.pkg &&
+      remoteElsewhere(m.pkg, v.workspaceId) &&
+      m.row?.runBy === 'executor' &&
+      !!m.row.runnerId;
+    const found = all
+      .filter((m) => holds[q.filter ?? 'all'](m) && matches(m))
+      .map((m) => {
+        const c = shownOf(m);
+        const key: ModuleGroup['key'] = onExecutor(m)
+          ? 'executor'
+          : originOf(!!m.pkg?.verified, m.pkg, v);
+        const market = key === 'market' ? marketOf(m.pkg, seen.markets) : null;
+        const at: Standing = [
+          MODULE_GROUPS.indexOf(key),
+          market?.name ?? '',
+          market?.id ?? '',
+          rankOf(c.contributes ?? {}),
+          c.name,
+          m.id,
+        ];
+        return { m, key, market, at };
+      })
+      .sort((a, b) => byStanding(a.at, b.at));
+    const groups: ModuleGroup[] = [];
+    for (const { key, market } of found) {
+      const g = groups.at(-1);
+      if (g?.key === key && g.market?.id === market?.id) g.count++;
+      else groups.push({ key, market, count: 1 });
+    }
+    const rest = after ? found.filter((x) => byStanding(x.at, after) > 0) : found;
+    const page = rest.slice(0, q.limit ?? PAGE);
+    const more = rest.length > page.length;
+    return {
+      items: page.map((x) => toWire(s, x.m, seen)),
+      next_cursor: more ? cursorOf(page.at(-1)!.at) : null,
+      has_more: more,
+      total: found.length,
+      groups,
+      counts: {
+        all: all.length,
+        installed: all.filter(holds.installed).length,
+        mine: all.filter(holds.mine).length,
+      },
+      manage: gate(seen.perms, MANAGE),
+    };
+  });
+}
+
+/** One plugin as the list would show it: the open one, whichever page it is on. */
+export function getModule(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<ModuleRow> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const seen = await seenBy(tx, userId);
-    const items = [...(await modulesOf(tx, s)).values()]
-      .filter((m) => listedFor(m, seen.v))
-      .map((m) => toWire(s, m, seen));
-    return { items, next_cursor: null, has_more: false };
+    const m = await moduleOf(tx, s, id);
+    if (!listedFor(m, seen.v)) throw new ApiFailure(404, 'module.not_found');
+    return toWire(s, m, seen);
   });
 }
 
@@ -806,6 +971,7 @@ const installing =
       approvedHostScopes: hostScopes as string[],
       approvedSecrets: secrets,
       aiTools: null,
+      noConfirm: {},
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
@@ -1047,6 +1213,7 @@ export function uninstallModule(
         approvedPermissions: {},
         approvedHostScopes: [],
         aiTools: null,
+        noConfirm: {},
         grantsSnapshot: snapshot,
       },
       { expectedRev: rev },
@@ -1112,6 +1279,7 @@ const upgrading =
         version: manifest.version,
         manifestJson: manifest,
         manifestSha256: sha,
+        noConfirm: noConfirmAfter(m.row, manifest),
         // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
         // 同意并升级: every key of the new version as it is
         approvedPermissions: approve
@@ -1186,6 +1354,52 @@ export function setAiTools(
       change: 'ai_tools',
       before: { ai_tools: before },
       after: { ai_tools: after },
+      affected: [],
+    };
+  });
+}
+
+/**
+ * 「流程里免确认」 (06 §12.7 第 4 条): which tools a flow's step runs without asking. Only the card is
+ * waived: the keys, the install policy and the project are checked for each step as before.
+ */
+export function setNoConfirm(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetNoConfirmRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.state !== 'enabled' || !m.row)
+      throw new ApiFailure(
+        409,
+        m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
+      );
+    const now = new Map((flowTools(m) ?? []).map((t) => [t.name, t]));
+    const stray = Object.keys(req.tools).filter((x) => !now.has(x));
+    if (stray.length) throw new ApiFailure(400, 'module.tool_not_found', { tools: stray });
+    const locked = Object.keys(req.tools).filter((x) => req.tools[x] && now.get(x)!.always_asked);
+    if (locked.length) throw new ApiFailure(400, 'module.tool_always_asks', { tools: locked });
+    const before = m.row.noConfirm;
+    const after = Object.fromEntries([
+      ...Object.entries(before).filter(([x]) => !(x in req.tools)),
+      ...Object.entries(req.tools).flatMap(([x, on]) => (on ? [[x, 'on'] as const] : [])),
+    ]);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { noConfirm: after },
+      { expectedRev: req.rev },
+    );
+    return {
+      row,
+      change: 'no_confirm',
+      before: { no_confirm: before },
+      after: { no_confirm: after },
       affected: [],
     };
   });

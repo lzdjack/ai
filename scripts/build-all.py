@@ -30,6 +30,7 @@ GENERATORS = [
     ("gen-pages.py",),
     ("gen-onboard.py",),
     ("gen-onboard-m.py",),
+    ("gen-onboard-m2.py",),       # 依赖 gen-onboard-m
     ("gen-mobile-pages.py",),
     ("gen-login.py",),
     ("gen-splash.py",),
@@ -72,6 +73,7 @@ GENERATORS = [
     ("gen-flow.py",),
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
     ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
+    ("gen-mobile-skill-import.py",),  # 依赖 shell_m（手机上导入 Skill）
     ("gen-missing-gaps.py",),       # 依赖 onboard-pc-4 / onboard-pc-prod / pc-code / pc-evidence
 ]
 
@@ -135,6 +137,8 @@ RENDERS = [
     ("v5/web-admin-group-invite-dialog.html", "", "pages/PC-企业管理后台-邀请空间加入"),
     ("v5/web-admin-group-admin-dialog.html", "", "pages/PC-企业管理后台-添加集团管理员"),
     ("v5/web-admin-group-entry.html", "", "pages/PC-企业管理后台-集团入口与确认"),
+    ("v5/web-admin-group-rename.html", "", "pages/PC-企业管理后台-改集团名称"),
+    ("v5/web-admin-group-edge.html", "", "pages/PC-企业管理后台-集团改名冲突与没有权限"),
     ("v5/domain-joined-pc.html", "", "pages/PC-同域自动加入"),
     ("v5/domain-join-wait-pc.html", "", "pages/PC-同域等管理员同意"),
     ("v5/m-domain-join.html", "", "pages/移动端-同域自动加入", 1440, 1000),
@@ -170,6 +174,7 @@ RENDERS = [
     ("v5/pc-queue.html", "", "pages/PC-排队"),
     ("v5/pc-market.html", "", "pages/PC-插件市场"),
     ("v5/pc-plugin-tools.html", "", "pages/PC-插件市场-AI同事能用的工具"),
+    ("v5/pc-plugin-no-confirm.html", "", "pages/PC-插件市场-流程免确认"),
     ("v5/pc-plugin-runtime.html", "", "pages/PC-插件运行态规范"),
     ("v5/pc-doubt-chat.html", "", "pages/PC-工单-独立复核疑点"),
     ("v5/pc-doubt-code.html", "", "pages/PC-代码改动-独立复核疑点"),
@@ -186,6 +191,7 @@ RENDERS = [
     ("v5/pc-info-request.html", "", "pages/PC-工单-补充信息请求", 1440, 900),
     ("v5/pc-aiset-team.html", "", "pages/PC-设置-全局AI-团队同事"),
     ("v5/pc-aiset-team-rules.html", "", "pages/PC-设置-全局AI-团队同事-缺信息与分诊规则"),
+    ("v5/pc-aiset-team-skill.html", "", "pages/PC-设置-全局AI-团队同事-照哪份Skill", 1440, 900),
     ("v5/m-triage.html", "", "pages/移动端-工单-团队同事分诊卡", 1880, 1000),
     ("v5/m-team-agent.html", "", "pages/移动端-设置-团队同事", 1440, 1000),
     ("v5/pc-dp11-accept.html", "", "pages/PC-工单-确认验收检查"),
@@ -217,6 +223,7 @@ RENDERS = [
     ("v5/pc-connect-mcp.html", "", "pages/PC-插件市场-接入MCP"),
     ("v5/pc-connect-mcp-ui.html", "", "pages/PC-插件市场-接入MCP-带界面", 1440, 1140),
     ("v5/pc-market-sources.html", "", "pages/PC-插件市场-按来源"),
+    ("v5/pc-market-paging.html", "", "pages/PC-插件市场-分页加载"),
     ("v5/pc-market-publish.html", "", "pages/PC-插件市场-发布可见范围"),
     ("v5/pc-market-install.html", "", "pages/PC-插件市场-安装填配置"),
     ("v5/pc-market-install-executor.html", "", "pages/PC-插件市场-安装-我的执行器"),
@@ -317,6 +324,7 @@ RENDERS = [
     ("v5/m-code-ask2.html", "", "pages/移动端-代码改动-问AI的其他状态", 1440, 1000),
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-language.html", "", "pages/移动端-界面语言", 1880, 1000),
+    ("v5/m-skill-import.html", "", "pages/移动端-Skills-导入", 2320, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-approval.html", "", "pages/移动端-发布-负责人审批", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),
@@ -324,8 +332,10 @@ RENDERS = [
     ("v5/m-rules.html", "", "pages/移动端-审核与排队", 1440, 1000),
     ("v5/m-market.html", "", "pages/移动端-插件市场与执行器", 1440, 1000),
     ("v5/m-offline.html", "", "pages/移动端-离线", 1440, 1000),
+    ("v5/m-offline-new.html", "", "pages/移动端-离线-新建工单", 1890, 1000),
     ("v5/m-plugin.html", "", "pages/移动端-插件自带界面", 1440, 1000),
     ("v5/m-plugin-dist.html", "", "pages/移动端-插件市场-按来源", 1440, 1000),
+    ("v5/m-market-paging.html", "", "pages/移动端-插件市场-分页加载", 1440, 1000),
     ("v5/m-plugin-dist2.html", "", "pages/移动端-插件推荐发布与安装策略", 1440, 1000),
     ("v5/m-egress.html", "", "pages/移动端-AI同事出网", 1440, 1000),
     ("v5/m-plugin-dist3.html", "", "pages/移动端-插件状态与部署说明", 1440, 1000),
@@ -347,8 +357,11 @@ RENDERS = [
     ("v5/m-evidence.html", "", "pages/移动端-证据报错发布", 1440, 1000),
     ("v5/m-runtime-extra.html", "", "pages/移动端-运行态与异常补齐", 1440, 1000),
     ("v5/m-notify.html", "", "pages/移动端-通知", 1440, 1000),
+    ("v5/m-notices.html", "", "pages/移动端-通知列表", 1880, 1000),
     ("v5/m-auth-extra.html", "", "pages/移动端-重设密码与邀请", 1440, 1000),
     ("v5/onboard-m.html", "", "pages/移动端-首次使用步骤器", 1880, 1000),
+    ("v5/onboard-m-repos.html", "", "pages/移动端-步骤器-2-授权项目与代码", 2320, 1000),
+    ("v5/onboard-m-envs.html", "", "pages/移动端-步骤器-3-环境与账号补充", 2320, 1000),
     ("v5/flow.html", "", "flow/链路总图", 2400, 1300),
     ("v5/phase2-spec.html", "", "phase2/二期-1-需求变更集与活原型"),
     ("v5/phase2-drawer.html", "", "phase2/二期-2-无损抽屉下钻审切片"),

@@ -85,6 +85,7 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/notifications/test',
   // 插件市场与执行器、插件自带界面、紧急回滚
   'GET /v1/workspaces/{ws}/modules',
+  'GET /v1/workspaces/{ws}/modules/{id}',
   'GET /v1/workspaces/{ws}/module-executors',
   'PUT /v1/workspaces/{ws}/modules/{id}/runtime',
   'POST /v1/workspaces/{ws}/modules/{id}/install',
@@ -107,6 +108,19 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/runners/{id}/revoke',
   'POST /v1/workspaces/{ws}/onboarding/health-check',
   'GET /v1/workspaces/{ws}/flows/{id}',
+  // 首次使用第 2～3 步
+  'GET /v1/workspaces/{ws}/connectors/{id}/remote-repos',
+  'GET /v1/workspaces/{ws}/repos',
+  'POST /v1/workspaces/{ws}/repos/batch-attach',
+  'PATCH /v1/workspaces/{ws}/repos/{id}',
+  'DELETE /v1/workspaces/{ws}/repos/{id}',
+  'GET /v1/workspaces/{ws}/repos/{id}/branches',
+  'POST /v1/workspaces/{ws}/projects/{id}/environments',
+  'GET /v1/workspaces/{ws}/projects/{id}/env-accounts',
+  'POST /v1/workspaces/{ws}/projects/{id}/environments/{env}/accounts',
+  'POST /v1/workspaces/{ws}/projects/{id}/environments/{env}/accounts/try',
+  'PATCH /v1/workspaces/{ws}/projects/{id}/env-accounts/{account}',
+  'DELETE /v1/workspaces/{ws}/projects/{id}/env-accounts/{account}',
   // 组织与成员、停用交接
   'GET /v1/workspaces/{ws}/members',
   'GET /v1/workspaces/{ws}/members/{user}/handover',
@@ -125,6 +139,7 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/skills/{sid}/copy',
   'POST /v1/workspaces/{ws}/skills/{sid}/rollout',
   'GET /v1/workspaces/{ws}/skills',
+  'POST /v1/workspaces/{ws}/skills/read-link',
   'GET /v1/workspaces/{ws}/skills/{sid}',
   'GET /v1/workspaces/{ws}/projects/{id}/skills',
   // AI 同事（AC3d）：主对话、话题、确认卡；工单页的本单 AI 是这张单的工作项话题

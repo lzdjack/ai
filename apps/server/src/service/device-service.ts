@@ -136,7 +136,8 @@ export async function queuePhonePush(
       push: {
         title: n.title,
         body: n.body,
-        ticket_id: n.refType === 'ticket' ? n.refId : null,
+        ref_type: n.refType,
+        ref_id: n.refId,
         kind: n.kind,
         workspace_id: ctx.workspaceId,
         notification_id: n.id,

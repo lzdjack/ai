@@ -40,17 +40,26 @@ class PluginPage {
   int get hashCode => key.hashCode;
 }
 
+/// Every installed plugin, page by page.
+Future<List<ModuleRow>> _installed(CcApi api, String ws) async {
+  final rows = <ModuleRow>[];
+  String? cursor;
+  do {
+    final r = await api.modules.getWorkspacesModules(ws: ws, filter: Filter2.installed, limit: 200, cursor: cursor);
+    rows.addAll(r.items);
+    cursor = r.nextCursor;
+  } while (cursor != null);
+  return rows;
+}
+
 /// The Dock pages with an interface, in the order the workbench gives them (the computer's Dock order).
 final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) return const [];
   final api = ref.read(apiProvider);
   try {
-    final (views, modules) = await (
-      api.views.getWorkspacesViews(ws: ws),
-      api.modules.getWorkspacesModules(ws: ws),
-    ).wait;
-    final byId = {for (final m in modules.items) m.id: m};
+    final (views, modules) = await (api.views.getWorkspacesViews(ws: ws), _installed(api, ws)).wait;
+    final byId = {for (final m in modules) m.id: m};
     return [
       for (final v in views.items)
         if (v.slot == 'dock.items' && v.ui != null)

@@ -294,6 +294,11 @@ describe('plugin capabilities (06 §12.2)', () => {
 
   it('a plugin step of a flow runs for whoever moved the flow, and stops for who may not', async () => {
     startSys();
+    // what needs a high-risk key keeps its card, whoever asks for it to go
+    const locked = await call('owner', 'PUT', `/modules/${ID}/no-confirm`, {
+      tools: { deploy: true },
+    });
+    expect([locked.status, locked.body.code]).toEqual([400, 'module.tool_always_asks']);
     // it changes something: asked first, of an official plugin as of any other
     const asked = await stepFlow('ops');
     await confirmStep('ops');
