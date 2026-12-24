@@ -1,7 +1,9 @@
 // What the executor tells about its machine with each heartbeat (docs/06 §5.3a; 设置 → 执行器): system,
 // size, how busy it is and the version it runs. No paths, no accounts.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import type { IsolationTier, RunnerHost, RunnerHostComputers } from '@cloudcraft/core-protocol';
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -10,9 +12,30 @@ const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   win32: 'Windows',
 };
 
-const { version } = JSON.parse(
-  fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-) as { version: string };
+/**
+ * Which build this is: the VERSION of the package it runs from (the commit it was packed from, beside
+ * its executor/ directory: tools/runner/pack.mjs, apps/desktop/package.mjs), or `dev-<commit>` from a
+ * checkout. Read once: the code that runs is the one it started with.
+ */
+function buildVersion(): string {
+  const root = path.resolve(import.meta.dirname, '../../../..');
+  if (!fs.existsSync(path.join(root, '.git'))) {
+    const file = path.join(root, '..', 'VERSION');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : 'dev';
+  }
+  try {
+    const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    return `dev-${commit.trim()}`;
+  } catch {
+    return 'dev';
+  }
+}
+const version = buildVersion();
 
 const GB = 1024 ** 3;
 const share = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 100) / 100;

@@ -161,6 +161,7 @@ export function SettingsExecutors(p: {
                 n: r.running_steps,
                 max: h.slots,
               }),
+              t('ex.version', { version: h.version }),
             ].join(' · ')
           : t('ex.no_host');
     const drained = r.drain_mode && !r.running_steps;

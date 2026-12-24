@@ -782,6 +782,7 @@ class AicFeed extends ConsumerStatefulWidget {
     this.hello = false,
     this.bottom = 0,
     this.task,
+    this.taskResult,
     this.tail,
     this.onUnbuilt,
   });
@@ -793,6 +794,9 @@ class AicFeed extends ConsumerStatefulWidget {
 
   /// a task's conversation (AC6-7d): tool calls fold into what it did, questions and the stop get their cards
   final AiTaskSummary? task;
+
+  /// a task's last verdict: whether what it changed is committed goes by it
+  final AiTaskResult? taskResult;
 
   /// under the conversation, before the running answer: a task's result card
   final Widget? tail;
@@ -1029,7 +1033,14 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     var tools = <AiItem>[];
     void flush() {
       if (tools.isEmpty) return;
-      body.add(AicTaskDid(key: ValueKey('d${tools.first.id}'), items: tools, line: one));
+      body.add(
+        AicTaskDid(
+          key: ValueKey('d${tools.first.id}'),
+          items: tools,
+          line: one,
+          fate: aicChangeFate(t!, widget.taskResult, tools.last.at, l),
+        ),
+      );
       tools = [];
     }
 

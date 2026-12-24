@@ -10,6 +10,7 @@ import type {
   RoundRecord,
   StepLogLine,
   StepLogSection,
+  RoundVideo,
 } from '@cloudcraft/core-protocol';
 import { evidenceName, RECORDING_NAMES } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
@@ -68,10 +69,22 @@ export function clock(ms: number) {
 /** The checks that the test and browser rows already tell one by one. */
 const COVERED = /^(?:repro|browser)_/;
 
+/** The code a check ran on: most run on the fixed code, some before the fix or with it taken out. */
+const ranOn = (key: string) =>
+  key.endsWith('_fails_before')
+    ? 'rv.ev.check_ran_before'
+    : key.endsWith('_fails_reversed')
+      ? 'rv.ev.check_ran_reversed'
+      : key === 'replacement_invariants'
+        ? 'rv.ev.check_ran_both'
+        : key === 'diagnosis_tests'
+          ? 'rv.ev.check_ran_current'
+          : 'rv.ev.check_ran';
+
 /**
  * The verification table: each step of the browser repro, each repro test, the other checks, then
  * the retest in the test environment. `latest`: the round is the ticket's last one, so a round
- * checked by tests alone still has that retest ahead of it.
+ * checked by tests alone still has that retest ahead of it, when its workflow has one.
  */
 export function verifyRows(r: RoundRecord, t: Translate, latest = false): VerifyRow[] {
   const rows: VerifyRow[] = [];
@@ -132,7 +145,7 @@ export function verifyRows(r: RoundRecord, t: Translate, latest = false): Verify
     rows.push({
       key: `check-${c.key}`,
       plan: t(`wb.check.${c.key}`),
-      actual: t('rv.ev.check_ran'),
+      actual: t(ranOn(c.key)),
       verdict: c.ok ? 'pass' : 'fail',
       evidence: { kind: 'log' },
     });
@@ -155,7 +168,7 @@ export function verifyRows(r: RoundRecord, t: Translate, latest = false): Verify
       verdict: x.outcome === 'pending' ? 'waiting' : x.outcome === 'passed' ? 'pass' : 'fail',
       evidence: { kind: 'release' },
     });
-  else if (latest && !r.browser && r.repos.length)
+  else if (latest && r.retest_planned && !r.browser && r.repos.length)
     rows.push({
       key: 'retest',
       plan: t('rv.ev.retest.plan'),
@@ -182,6 +195,30 @@ export function imagePairs(images: RoundImage[], t: Translate): ImagePair[] {
     pair[x.side] = x;
   }
   return out;
+}
+
+/** where the recordings of a round stand among its pairs: one entry, played side by side */
+export const VIDEOS = -1;
+
+/**
+ * The before / after under a whole file (design PC-完整文件与证据预览): the recordings when both
+ * sides play, else the last complete pair of screenshots, where the fix shows. `pair`: what it opens.
+ */
+export function relatedEvidence(pairs: ImagePair[], videos: RoundVideo[], t: Translate) {
+  const clips = videos.filter((v) => v.video_id && !v.purged);
+  if (clips.length === 2 || !pairs.length)
+    return clips.map((v) => ({
+      side: v.side,
+      pair: VIDEOS,
+      label: `${t('rv.ev.video')}${t('rt.dot')}${clock(v.duration_ms)}`,
+    }));
+  const pair = Math.max(
+    0,
+    pairs.findLastIndex((x) => x.before && x.after),
+  );
+  return (['before', 'after'] as const)
+    .filter((side) => pairs[pair]![side])
+    .map((side) => ({ side, pair, label: pairs[pair]!.label }));
 }
 
 export type LogTone = 'ok' | 'err' | 'run' | 'wait';

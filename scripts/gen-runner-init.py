@@ -275,7 +275,7 @@ def page(err):
       <div class="isl-top">
         <div class="isl-l">
           <span class="live-dot"></span>
-          <span>下载浏览器组件（没装 Chrome 时才要）</span>
+          <span>下载浏览器组件（没装 Chrome、Edge 时）</span>
         </div>
         <div class="isl-r">
           <span class="isl-pct">68%</span>

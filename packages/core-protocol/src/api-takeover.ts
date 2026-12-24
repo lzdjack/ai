@@ -2,6 +2,7 @@
 // locally and hands the result to the machine gate.
 import type { AiClaim } from './api-ai-task.ts';
 import { Type, type Static } from 'typebox';
+import type { BrowserRepro } from './browser-repro.ts';
 import {
   RestartFrom,
   type DeliveryDecision,
@@ -69,6 +70,10 @@ export interface TaskDelivery extends HumanDelivery {
    * runs on the code as it is and which must pass.
    */
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
+  /** steps that show the bug on a page, for the replay to run on both builds (06 §16.21) */
+  browser_repro?: BrowserRepro;
+  /** why the change is not checked on a page, in the AI's words for the reviewer */
+  no_browser_repro?: string;
 }
 
 /**

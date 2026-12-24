@@ -57,7 +57,8 @@ const dayTime = (iso: string) => {
 /**
  * How the round was checked beyond the screenshots (design PC-证据-没在页面上验过): sent to the test
  * environment and waiting for its retest, or retested; before that, a round checked by tests alone
- * says so (no warning: a backend change has no page to check) and the retest that follows review.
+ * says so (no warning: a backend change has no page to check) and, when the workflow has one, the
+ * retest that follows review.
  */
 function RetestCard(p: {
   r: RoundRecord;
@@ -141,20 +142,18 @@ function RetestCard(p: {
           </button>
         ) : null}
       </div>
-      <div className="row g6">
-        {x?.outcome === 'rejected' ? (
-          <>
-            <span className="wb-tag is-red">{t('rv.ev.retest.tag_rejected')}</span>
-            <span className="f12 grow t2 ell">{x.comment}</span>
-            {link('rv.ev.retest.see', p.onRelease)}
-          </>
-        ) : (
-          <>
-            <span className="wb-tag is-blue">{t('rv.ev.tag_later')}</span>
-            <span className="f12 grow t2 ell">{t('rv.ev.later_hint')}</span>
-          </>
-        )}
-      </div>
+      {x?.outcome === 'rejected' ? (
+        <div className="row g6">
+          <span className="wb-tag is-red">{t('rv.ev.retest.tag_rejected')}</span>
+          <span className="f12 grow t2 ell">{x.comment}</span>
+          {link('rv.ev.retest.see', p.onRelease)}
+        </div>
+      ) : r.retest_planned ? (
+        <div className="row g6">
+          <span className="wb-tag is-blue">{t('rv.ev.tag_later')}</span>
+          <span className="f12 grow t2 ell">{t('rv.ev.later_hint')}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
