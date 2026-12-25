@@ -1,6 +1,9 @@
 // 「AI 记住的」（docs/06 §16.20.1 第 47 条）：一个列表，和全队共用的提、改、点头。只有本人的在 ai-routes。
+// 教一次的结果卡撤销「改到哪」也在这里（第 22、23 条）。
 import {
   ApproveLessonRequest,
+  ChangedTicketProject,
+  ChangeTicketProjectRequest,
   CreatedLesson,
   CreateLessonRequest,
   DeleteLessonQuery,
@@ -19,6 +22,7 @@ import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
 import * as lessons from '../service/lesson-service.ts';
 import { listRemembered } from '../service/remembered-service.ts';
+import { changeTicketProject } from '../service/teach-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Ws = Type.Object({ ws: uuid });
@@ -64,10 +68,33 @@ export function rememberedRoutes(app: FastifyInstance, db: Db, a: AccountSetting
     `${B}/lessons/:id`,
     { schema: { params: One, querystring: DeleteLessonQuery, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      const { rev } = req.query as DeleteLessonQuery;
-      await lessons.deleteLesson(db, user(req), p(req).ws, p(req).id, rev);
+      await lessons.deleteLesson(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.query as DeleteLessonQuery,
+      );
       return reply.code(204).send();
     },
+  );
+  app.post(
+    `${B}/tickets/:id/project`,
+    {
+      schema: {
+        params: One,
+        body: ChangeTicketProjectRequest,
+        response: { 200: ChangedTicketProject },
+      },
+    },
+    async (req) =>
+      changeTicketProject(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        (req.body as ChangeTicketProjectRequest).project_id,
+      ),
   );
   app.post(
     `${B}/lessons/:id/approve`,

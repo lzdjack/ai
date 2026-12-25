@@ -4,7 +4,7 @@ import { obj, str } from '@cloudcraft/durable-session';
 import { and, eq, gte, inArray } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { aiOutletClaims, aiSessions, aiTasks, rounds } from '../db/schema/index.ts';
-import { activeLessonsFor } from '../repo/lessons-repo.ts';
+import { lessonsKnownTo } from '../repo/lessons-repo.ts';
 import { mostSimilar } from '../repo/relevance.ts';
 import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { inRead } from '../service/assistant-tools.ts';
@@ -43,7 +43,11 @@ const recall = (d: WorkToolDeps) =>
           );
         if (!here) return null;
         const mine = (await activeMemoriesOf(tx, c.userId)).map((m) => ({ ...m, from: 'person' }));
-        const team = (await activeLessonsFor(tx, c.userId)).map((l) => ({ ...l, from: 'team' }));
+        const team = (await lessonsKnownTo(tx, c.userId)).map((l) => ({
+          ...l,
+          // 还在等人点头的只算他自己的
+          from: l.status === 'active' ? 'team' : 'person',
+        }));
         return mostSimilar(tx, [...mine, ...team], a.query, FOUND_MAX);
       });
       if (!found) return { text: 'Not done: only in the main conversation or a topic.' };

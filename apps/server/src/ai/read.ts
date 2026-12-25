@@ -30,6 +30,7 @@ import {
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 import type { Db, Orm } from '../db/client.ts';
+import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 
@@ -250,6 +251,8 @@ export interface ToolCards {
   step?: AiTaskStep;
   task_session_id?: string;
   request_id?: string;
+  /** 教一次：哪张单从哪到哪、记了哪一条；显示什么由读的一方按本人此刻的权限补 */
+  taught?: TaughtRecord;
 }
 
 /** 一页会话记录整理成显示用的条目；最早的在前 */
@@ -267,7 +270,13 @@ export async function transcript(
     afterSeq?: number;
     limit: number;
   },
-): Promise<{ items: AiItem[]; hasMore: boolean; headSeq: number }> {
+): Promise<{
+  items: AiItem[];
+  hasMore: boolean;
+  headSeq: number;
+  /** 教过的：条目编号 → 存着的，调用方补成卡 */
+  taught: Map<number, TaughtRecord>;
+}> {
   const storage = await readStorage(r, o.workspaceId, o.durableSessionId);
   const head = await r.client.query<{ seq: string }>(
     'select next_seq - 1 as seq from ai_durable_sessions where id = $1',
@@ -280,7 +289,8 @@ export async function transcript(
     'select 1 from ai_record_conversations where durable_session_id = $1 and id = $2',
     [o.durableSessionId, o.conversationId],
   );
-  if (!known.rowCount) return { items: [], hasMore: false, headSeq };
+  const taught = new Map<number, TaughtRecord>();
+  if (!known.rowCount) return { items: [], hasMore: false, headSeq, taught };
   let all: EntryRecord[];
   let shown: EntryRecord[];
   let hasMore: boolean;
@@ -290,7 +300,7 @@ export async function transcript(
       [o.durableSessionId, o.afterSeq],
     );
     const first = rows[0]?.id ? Number(rows[0].id) : undefined;
-    if (first === undefined) return { items: [], hasMore: false, headSeq };
+    if (first === undefined) return { items: [], hasMore: false, headSeq, taught };
     const page = await storage.scanEntries(
       { conversationId, minEntryId: first as never, order: 'ascending' },
       o.limit,
@@ -418,6 +428,7 @@ export async function transcript(
         if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
         continue;
       }
+      if (tr.details?.taught) taught.set(base.id, tr.details.taught);
       const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
@@ -465,5 +476,5 @@ export async function transcript(
       });
     }
   }
-  return { items, hasMore, headSeq };
+  return { items, hasMore, headSeq, taught };
 }

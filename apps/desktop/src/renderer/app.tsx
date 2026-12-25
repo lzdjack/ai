@@ -320,6 +320,8 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
 
 export interface AppProps {
   me: Me;
+  /** the account changed */
+  onMe: (me: Me) => void;
   /** the workspace on screen (switched in the avatar menu) */
   workspaceId: string;
   entry?: AppEntry;
@@ -335,7 +337,7 @@ export function App(p: AppProps) {
   return <LiveApp {...p} />;
 }
 
-function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
+function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const triageApi = useMemo(() => triageCalls(ws), [ws]);
@@ -1267,6 +1269,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             theme={theme}
             look={look}
             onChanged={changed}
+            onInstructions={(text) => api.setPreferences({ ai_instructions: text }).then(onMe)}
           />
         ) : settingsSection === 'notify' ? (
           <NotifySettings calls={notices} nav={nav} device={thisDevice(t)} follow={followModules} />

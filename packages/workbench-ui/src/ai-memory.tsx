@@ -220,12 +220,12 @@ function metaOf(r: RememberedRow, me: string, t: Translate): string {
   return parts.join(' · ');
 }
 
-interface Failure {
+export interface Failure {
   code?: string;
   message?: string;
   data?: Record<string, unknown>;
 }
-const failureOf = (e: unknown) => e as Failure;
+export const failureOf = (e: unknown) => e as Failure;
 
 /** 没存上：像密码的说清去掉什么，别的照服务端说的 */
 function Failed(p: { e: Failure; onUnused?: () => void }) {
@@ -255,7 +255,7 @@ function Failed(p: { e: Failure; onUnused?: () => void }) {
 }
 
 /** 原地改字：一个输入框，左下说改完会怎样 */
-function EditText(p: {
+export function EditText(p: {
   text: string;
   max: number;
   hint: string;

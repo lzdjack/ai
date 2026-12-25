@@ -160,13 +160,17 @@ export const Me = Type.Object({
   locale: Type.String(),
   /** a plugin skin `<module_id>/<theme id>`; null: the default look */
   theme_id: Type.Union([Type.String(), Type.Null()]),
+  /** 「个性化」：本人写给 AI 同事的一段话（06 §16.20.1 第 18 条），只有本人读得到 */
+  ai_instructions: Type.Union([Type.String(), Type.Null()]),
   workspaces: Type.Array(WorkspaceSummary),
 });
 export type Me = Static<typeof Me>;
 
 export const LOCALES = ['system', 'zh-CN', 'en-US'] as const;
 export type LocalePref = (typeof LOCALES)[number];
-/** 「我的账号」 language and skin; saved on the account, so every device follows */
+/** 「个性化」 去首尾空格以后最多几个字 */
+export const AI_INSTRUCTIONS_MAX = 1500;
+/** 「我的账号」 language, skin and 「个性化」; saved on the account, so every device follows */
 export const UpdatePreferencesRequest = Type.Object(
   {
     locale: Type.Optional(
@@ -174,6 +178,10 @@ export const UpdatePreferencesRequest = Type.Object(
     ),
     theme_id: Type.Optional(
       Type.Union([Type.String({ pattern: '^[a-z0-9-]{1,64}/[a-z0-9-]{1,64}$' }), Type.Null()]),
+    ),
+    /** null 或空串清掉；像有密码的不收（account.ai_instructions_secret） */
+    ai_instructions: Type.Optional(
+      Type.Union([Type.String({ maxLength: AI_INSTRUCTIONS_MAX * 4 }), Type.Null()]),
     ),
   },
   { additionalProperties: false, minProperties: 1 },

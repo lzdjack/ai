@@ -703,6 +703,14 @@ export const BookIcon = line(
     <path d="M4 19.5A2.5 2.5 0 006.5 22H20v-5" />
   </>,
 );
+export const FlagIcon = line(
+  14,
+  2,
+  <>
+    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+    <path d="M4 22v-7" />
+  </>,
+);
 export const ReviewIcon = line(
   14,
   2.2,

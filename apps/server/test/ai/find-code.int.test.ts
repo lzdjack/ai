@@ -199,6 +199,8 @@ type Step = [name: string, args: Args | ((got: Got[]) => Args)] | string;
 const scripts = new Map<string, Step[]>();
 /** 每次找代码时模型读到的整段话和工具结果 */
 const heard: string[] = [];
+/** 同上，连系统提示和前面的每一条 */
+const whole: string[] = [];
 let noModel = false;
 let hang = false;
 const faux = fauxProvider({ tokensPerSecond: 5000 });
@@ -227,6 +229,7 @@ const answer: Responder = (context, options) => {
   const got = turn.flatMap((m) =>
     m.role === 'toolResult' ? [{ tool: m.toolName, text: textOf(m) }] : [],
   );
+  whole.push(context.messages.map(textOf).join('\n'));
   heard.push([said, ...got.map((g) => g.text)].join('\n'));
   const material = said.slice(said.indexOf('<material>'));
   const steps = [...scripts].find(([k]) => material.includes(k))?.[1] ?? [];
@@ -502,6 +505,8 @@ afterAll(async () => {
 
 describe('找代码（第 13 项）', () => {
   it('搜到唯一一处：核对过就建单开修，依据写明哪个文件哪一行；线索进任务单', async () => {
+    // 每个人都写了「个性化」，找代码时一个字都不带（第 18 条、第 50 条第 7 项）
+    await su.query(`update users set ai_instructions = '叫我老刘，先说结论'`);
     const r = await say('lin', '补卡点了提交，弹补卡失败，请稍后重试', [
       ['read_ticket', {}],
       list,
@@ -531,6 +536,8 @@ describe('找代码（第 13 项）', () => {
       others: [],
       question: null,
     });
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.join('\n')).not.toMatch(/老刘|How this person wants you to talk/);
     const { rows } = await su.query(
       'select title, kind, priority, body, project_id, created_by from tickets where id = $1',
       [r.ticket!.id],
