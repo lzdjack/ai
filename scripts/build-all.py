@@ -77,6 +77,8 @@ GENERATORS = [
     ("gen-one-line.py",),           # 依赖 shell_pc、pages_pc、se_parts（说一句就行）
     ("gen-same-problem.py",),       # 依赖 shell_pc、pages_pc、se_parts（SD 同一个问题只修一遍）
     ("gen-mobile-same-problem.py",),  # 依赖 se_parts_m（SD）
+    ("gen-server-logs.py",),        # 依赖 shell_pc、pages_pc、se_parts（SE10 查服务器日志）
+    ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
     ("gen-mobile-learning.py",),    # 依赖 se_parts_m（教它一次、AI 记住的）
@@ -185,6 +187,10 @@ RENDERS = [
     ("v5/pc-result-once.html", "", "pages/PC-工单-一次看完结果"),
     ("v5/pc-same-problem.html", "", "pages/PC-工单-几个人说的是同一个问题"),
     ("v5/pc-same-states.html", "", "pages/PC-工单-同一个问题-各种状态", 1440, 1080),
+    ("v5/pc-server-logs.html", "", "pages/PC-设置-项目-服务器日志"),
+    ("v5/pc-server-logs-add.html", "", "pages/PC-设置-项目-服务器日志-加一份"),
+    ("v5/pc-server-logs-ticket.html", "", "pages/PC-工单-查了服务器日志"),
+    ("v5/pc-server-logs-states.html", "", "pages/PC-设置-项目-服务器日志-各种状态", 1440, 1340),
     ("v5/pc-ai-read.html", "", "pages/PC-连接器-AI能看哪些代码"),
     ("v5/pc-reject.html", "", "pages/PC-打回原因"),
     ("v5/runner-init-pc.html", "", "pages/PC-执行器初始化"),
@@ -345,6 +351,7 @@ RENDERS = [
     ("v5/m-teach.html", "", "pages/移动端-AI同事-教它一次", 2756, 1000),
     ("v5/m-result-once.html", "", "pages/移动端-工单-一次看完结果", 1440, 1000),
     ("v5/m-same-problem.html", "", "pages/移动端-工单-同一个问题只修一遍", 2756, 1000),
+    ("v5/m-server-logs.html", "", "pages/移动端-工单-查了服务器日志", 1880, 1000),
     ("v5/m-one-line.html", "", "pages/移动端-新建工单-说一句", 2756, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-approval.html", "", "pages/移动端-发布-负责人审批", 1440, 1000),
