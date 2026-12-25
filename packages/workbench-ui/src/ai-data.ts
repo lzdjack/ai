@@ -22,6 +22,8 @@ import type {
   AiRoutineResultList,
   AiMemory,
   ApproveLessonRequest,
+  ChangeTicketProjectRequest,
+  ChangedTicketProject,
   CreatedLesson,
   CreateLessonRequest,
   LessonRow,
@@ -88,7 +90,10 @@ export interface AiCalls {
   editLesson(id: string, body: UpdateLessonRequest): Promise<LessonRow>;
   approveLesson(id: string, body: ApproveLessonRequest): Promise<LessonRow>;
   rejectLesson(id: string, body: RejectLessonRequest): Promise<LessonRow>;
-  deleteLesson(id: string, rev: number): Promise<unknown>;
+  /** undo：刚教的那一句不要了，它换掉的那条放回来 */
+  deleteLesson(id: string, rev: number, undo?: boolean): Promise<unknown>;
+  /** 教一次的结果卡上撤销「改到哪」：换回原来的地方 */
+  moveTicket(id: string, body: ChangeTicketProjectRequest): Promise<ChangedTicketProject>;
   editMemory(id: string, body: SaveAiMemoryRequest): Promise<AiMemory>;
   confirmMemory(id: string): Promise<AiMemory>;
   deleteMemory(id: string): Promise<unknown>;
@@ -227,6 +232,8 @@ export interface AiSessionModel {
   failed: boolean;
   streaming: AiStreaming | null;
   sent: AiSent[];
+  /** 重读这一条：卡上点过什么以后 */
+  refresh(entryId: number): Promise<void>;
   /** 往前再读一页 */
   older(): Promise<void>;
   /** refs：问的时候指着的东西（代码几行、一步日志、Skill 草稿），最多 5 条 */
@@ -393,6 +400,14 @@ export function useAiSession(
       failed,
       streaming,
       sent,
+      async refresh(entryId) {
+        const d = await calls.read(sid(), { before: entryId + 1, limit: 1 });
+        setDetail((x) =>
+          x && x.session.id === d.session.id
+            ? { ...x, items: x.items.map((y) => d.items.find((z) => z.id === y.id) ?? y) }
+            : x,
+        );
+      },
       async older() {
         const d = now.current.detail;
         const first = d?.items[0];

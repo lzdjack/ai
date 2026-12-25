@@ -20137,6 +20137,7 @@
               "state",
               "text",
               "match",
+              "place",
               "refused",
               "outside",
               "known",
@@ -20167,6 +20168,10 @@
                 "type": "string"
               },
               "match": {
+                "type": "string",
+                "nullable": true
+              },
+              "place": {
                 "type": "string",
                 "nullable": true
               },

@@ -61,7 +61,7 @@ async function refusalOf(tx: Tx, userId: string, t: Ticket, to: string) {
   if (t.status === 'approved' || t.status === 'done') return no(409, 'request.locked');
   if (await canChangeProjectTx(tx, t.id)) return null;
   // 已经开修的走「不是这里」，换出来的新单也要他能建
-  if (!(await requestOf(tx, t.id))) return no(409, 'ticket.project_locked');
+  if (!(await requestOf(tx, t.id))) return no(409, 'ticket.already_started');
   return (await mayCreateIn(tx, userId, to)) ? null : no(404, 'request.place_unavailable');
 }
 
@@ -347,6 +347,7 @@ async function lessonView(
 ): Promise<AiTaught['lesson']> {
   const none = {
     match: null,
+    place: null,
     refused: null,
     outside: false,
     known: false,
@@ -394,6 +395,8 @@ async function lessonView(
     state,
     text: l.text,
     match: l.match,
+    place:
+      l.match && l.projectId ? ((await seenPlace(tx, userId, l.projectId))?.name ?? null) : null,
     outside: !!r.outside,
     known: !!r.known,
     replaced:

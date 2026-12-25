@@ -1961,3 +1961,92 @@
 .aic-proactive-goto {
   margin-top: 8px;
 }
+
+/* —— 教它一次（SE6，图 PC-AI同事-教它一次） —— */
+.aic-taught {
+  padding: 14px 16px;
+  border-color: color-mix(in srgb, var(--purple) 38%, var(--stroke));
+}
+.aic-taught.is-unsaid {
+  border-color: color-mix(in srgb, var(--orange) 38%, var(--stroke));
+}
+.aic-taught .rq-row > .is-wait,
+.aic-recent > .is-wait {
+  color: var(--ink-orange);
+}
+.aic-taught .rq-row > .is-off {
+  color: var(--text-3);
+}
+.aic-taught-txt {
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aic-taught-acts {
+  flex: none;
+  margin-top: 2px;
+}
+.aic-taught-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex: none;
+  color: #fff;
+  background: linear-gradient(160deg, #c58bff, #6a3df0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.aic-taught-old {
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.aic-taught-old > .f12 {
+  flex: none;
+}
+.aic-taught-new {
+  line-height: 1.5;
+}
+.aic-fate-v {
+  margin-left: 12px;
+}
+.aic-recent {
+  align-items: flex-start;
+  padding: 7px 0;
+  line-height: 1.45;
+}
+.aic-recent > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.aic-recent > .is-ok {
+  color: var(--ink-green);
+}
+.aic-recent > .is-on {
+  color: var(--ink-blue);
+}
+.aic-recent-all {
+  margin-top: 6px;
+}
+.aic-team-taught {
+  width: 100%;
+  max-width: 420px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.aic-team-taught > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.aic-team-taught > svg:first-child {
+  color: var(--ink-purple);
+}
+.aic-team-taught:hover {
+  box-shadow: inset 0 0 0 1px var(--border-ctl-hover);
+}

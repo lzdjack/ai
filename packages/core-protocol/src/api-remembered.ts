@@ -216,6 +216,8 @@ export const AiTaught = Type.Object({
       text: Type.String(),
       /** 说的是代码在哪：原话里的那一小段，「改」改的是它 */
       match: Nullable(Type.String()),
+      /** 说的是代码在哪：在哪个地方 */
+      place: Nullable(Type.String()),
       refused: Nullable(Type.String()),
       /** unsaid 时：这一轮读过外面来的内容 */
       outside: Type.Boolean(),

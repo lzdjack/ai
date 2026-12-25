@@ -276,6 +276,7 @@ describe('教一次', () => {
         state: 'active',
         text: '提到「补卡失败」的单，代码在考勤',
         match: '补卡失败',
+        place: '考勤',
         known: false,
         deciders: [],
         can_edit: true,

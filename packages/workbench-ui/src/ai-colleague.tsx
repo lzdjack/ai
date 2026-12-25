@@ -111,6 +111,7 @@ import {
   type AiCardHandlers,
 } from './ai-routine.tsx';
 import { shortTime } from './ticket-map.ts';
+import { onlyThisOne, TaughtCard, TeachRail, TeamTaught, type TeachWorld } from './ai-teach.tsx';
 import {
   ConstraintRow,
   RememberedMain,
@@ -190,6 +191,8 @@ export function AiSessionsColumn(p: {
   feed?: AiFeedBook;
   /** AI 记住的（SE5a）：最下面一行的数字；选中时 selected 是 REMEMBERED */
   book?: RememberedBook;
+  /** 今天在主对话里教了几件（SE6） */
+  taughtToday?: number;
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
@@ -233,7 +236,13 @@ export function AiSessionsColumn(p: {
             on={p.selected === main.id}
             lead={<AiOrb size={28} />}
             title={t('aic.main')}
-            sub={p.first ? '' : sessionSub(main, t, null)}
+            sub={
+              p.first
+                ? ''
+                : p.taughtToday && !main.pending_cards && main.turn_state === 'idle'
+                  ? t('teach.today', { at: sessionSub(main, t, null), n: p.taughtToday })
+                  : sessionSub(main, t, null)
+            }
             onClick={() => p.onSelect(main.id)}
           />
         ) : null}
@@ -441,6 +450,8 @@ export interface AiConversationProps {
   onViewTask?: () => void;
   /** 工作项话题：回到工单 */
   onOpenWorkItem?: () => void;
+  /** 只在主对话：还没说过话时，问候语下面 */
+  hello?: ReactNode;
   /** 只在主对话：输入框上面的几句 */
   suggestions?: string[];
   onForked: (id: string) => void;
@@ -460,6 +471,8 @@ export interface AiConversationProps {
   taskResult?: AiTaskResult | null;
   /** 说一句就建的单（06 §16.20.1 第 43 条）：结果卡跟着单子变 */
   requests?: RequestWorld;
+  /** 教它一次（SE6）：主对话和话题里的结果卡 */
+  teach?: Omit<TeachWorld, 'onChanged'> & { onChanged: () => Promise<unknown> };
   /** 只在主对话：可以贴截图、录屏 */
   onUpload?: UploadFile;
 }
@@ -549,6 +562,23 @@ export function AiConversation(p: AiConversationProps) {
     );
   };
   const lastEnd = items.findLast((x) => x.kind === 'turn_end');
+  const teach: TeachWorld | undefined = p.teach && {
+    ...p.teach,
+    onChanged: async (x) => {
+      await Promise.all([m.refresh(x.id), p.teach!.onChanged()]);
+    },
+  };
+  /** 只改了这一张、AI 又顺口问了原因：答「就这一张」就到此为止 */
+  const askedWhy =
+    !running &&
+    last?.kind === 'assistant' &&
+    /[?？]/.test(last.text) &&
+    onlyThisOne(
+      items.slice(items.findLastIndex((x) => x.kind === 'user') + 1).findLast((x) => x.taught)
+        ?.taught,
+    )
+      ? last
+      : null;
   for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     if (task && x.kind === 'tool' && !x.question) {
@@ -627,6 +657,20 @@ export function AiConversation(p: AiConversationProps) {
       );
     else if (x.kind === 'tool' && x.request_id && p.requests)
       flow.push(<RequestCard key={x.id} id={x.request_id} world={p.requests} />);
+    else if (x.kind === 'tool' && x.taught && teach)
+      flow.push(
+        <TaughtCard
+          key={x.id}
+          item={x}
+          taught={x.taught}
+          world={teach}
+          onAlways={
+            running || busy || items.slice(i + 1).some((y) => y.kind === 'user')
+              ? null
+              : () => void run(() => m.send(t('teach.always')))
+          }
+        />,
+      );
     else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} />);
     else if (x.kind === 'turn_end') flow.push(<TurnEnd key={x.id} item={x} />);
     else if (x.kind === 'assistant') {
@@ -648,6 +692,18 @@ export function AiConversation(p: AiConversationProps) {
             {x.text}
             {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
           </div>
+          {x === askedWhy ? (
+            <div className="row g8">
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                disabled={busy}
+                onClick={() => void run(() => m.send(t('teach.just_this')))}
+              >
+                {t('teach.just_this')}
+              </button>
+            </div>
+          ) : null}
           {e ? (
             <div className="row g12 aic-acts">
               {v && u ? (
@@ -734,7 +790,11 @@ export function AiConversation(p: AiConversationProps) {
               <AiOrb size={30} />
               <div className="col grow aic-head-txt">
                 <span className="f16 w7">{t('aic.main')}</span>
-                <span className="f12 t3 ell">{t('aic.main_sub', { name: p.head.me })}</span>
+                <span className="f12 t3 ell">
+                  {items.findLast((x) => x.taught || x.request_id)?.taught
+                    ? t('teach.main_sub')
+                    : t('aic.main_sub', { name: p.head.me })}
+                </span>
               </div>
             </>
           ) : (
@@ -786,6 +846,7 @@ export function AiConversation(p: AiConversationProps) {
               <AiOrb size={52} />
               <div className="aic-hello-h">{t('aic.hello')}</div>
               <div className="f13 t3">{t('aic.hello_sub')}</div>
+              {p.hello}
             </div>
           ) : null}
           {flow}
@@ -983,7 +1044,7 @@ export function AiConversation(p: AiConversationProps) {
 
 // ---------- 第一次打开 ----------
 
-function FirstOpen(p: { model: AiSessionModel; examples: AiExample[] }) {
+function FirstOpen(p: { model: AiSessionModel; examples: AiExample[]; children?: ReactNode }) {
   const t = useT();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1005,6 +1066,7 @@ function FirstOpen(p: { model: AiSessionModel; examples: AiExample[] }) {
         <AiOrb size={52} />
         <div className="aic-hello-h">{t('aic.first.title')}</div>
         <div className="f13 t2 aic-first-sub">{t('aic.first.sub')}</div>
+        {p.children}
         <div className="aic-first-ex">
           {p.examples.map((x) => (
             <button
@@ -1261,7 +1323,27 @@ export function AiColleaguePage(p: {
   const routine =
     onRemembered || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
   /** 主对话里最近说的那件事 */
-  const lastRequest = model.detail?.items.findLast((x) => x.request_id)?.request_id;
+  const lastDone = model.detail?.items.findLast((x) => x.request_id || x.taught);
+  const lastRequest = lastDone?.request_id;
+  const lastTaught = lastDone?.taught;
+  const [taughtToday, setTaughtToday] = useState(0);
+  useEffect(() => {
+    const now = model.detail;
+    if (now?.session.kind !== 'main') return;
+    const today = new Date().toDateString();
+    setTaughtToday(
+      now.items.filter(
+        (x) =>
+          (x.taught?.lesson?.state === 'active' || x.taught?.lesson?.state === 'pending') &&
+          x.at &&
+          new Date(x.at).toDateString() === today,
+      ).length,
+    );
+  }, [model.detail]);
+  const toRemembered = () => {
+    setPicked(REMEMBERED);
+    void book.reload().catch(() => {});
+  };
   /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
   const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onDraft: (slot, id) => {
@@ -1408,6 +1490,7 @@ export function AiColleaguePage(p: {
         routines={rt.items}
         feed={feed}
         book={book}
+        taughtToday={taughtToday}
         onSelect={(x) => {
           setPicked(x);
           if (x === REMEMBERED) void book.reload().catch(() => {});
@@ -1474,7 +1557,9 @@ export function AiColleaguePage(p: {
           </aside>
         </>
       ) : first ? (
-        <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)} />
+        <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)}>
+          <TeamTaught n={book.list?.taught} onOpen={toRemembered} />
+        </FirstOpen>
       ) : (
         <AiConversation
           key={id ?? ''}
@@ -1483,6 +1568,7 @@ export function AiColleaguePage(p: {
           onOpenWorkItem={workTicket ? () => p.onOpenTicket(workTicket.id) : undefined}
           onViewTask={task?.computer ? () => setViewing(false) : undefined}
           suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
+          hello={<TeamTaught n={book.list?.taught} onOpen={toRemembered} />}
           onForked={(next) => {
             void reload();
             setPicked(next);
@@ -1511,6 +1597,14 @@ export function AiColleaguePage(p: {
           }
           taskResult={task?.result ?? null}
           requests={p.requests}
+          teach={{
+            calls: p.calls,
+            onRemembered: toRemembered,
+            onChanged: async () => {
+              p.onChanged();
+              await book.reload();
+            },
+          }}
           onUpload={head.kind === 'main' ? p.onUpload : undefined}
         />
       )}
@@ -1531,6 +1625,13 @@ export function AiColleaguePage(p: {
               ) : head.kind === 'main' ? (
                 <>
                   {lastRequest ? <RequestRail id={lastRequest} world={p.requests} /> : null}
+                  {lastTaught ? (
+                    <TeachRail
+                      taught={lastTaught}
+                      list={book.q ? null : book.list}
+                      onRemembered={toRemembered}
+                    />
+                  ) : null}
                   <Decisions
                     sessions={list.items ?? []}
                     tickets={p.tickets}
