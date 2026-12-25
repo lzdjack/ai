@@ -9,6 +9,7 @@ import { bindArgs, type UiAction, type UiSpec } from '@cloudcraft/ui-spec';
 import {
   flowInstances,
   nodeRuns,
+  requestFiles,
   rounds,
   scheduleFires,
   schedules,
@@ -28,7 +29,12 @@ export interface Ask {
 const missing = () => new ApiFailure(422, 'ai.ref_not_found');
 
 /** 核对引用并补上名字；指到看不见的、不存在的就整条退回，不让 AI 去猜 */
-export async function resolveRefs(tx: Orm, refs: AiRef[], c?: LayoutContext): Promise<AiRef[]> {
+export async function resolveRefs(
+  tx: Orm,
+  me: string,
+  refs: AiRef[],
+  c?: LayoutContext,
+): Promise<AiRef[]> {
   return Promise.all(
     refs.map(async (r): Promise<AiRef> => {
       switch (r.kind) {
@@ -50,6 +56,23 @@ export async function resolveRefs(tx: Orm, refs: AiRef[], c?: LayoutContext): Pr
         case 'setup':
           if (!r.setup_step) throw missing();
           return { kind: 'setup', setup_step: r.setup_step };
+        case 'file': {
+          if (!r.file_id) throw missing();
+          // 本人传的、还没跟着哪句话交出去的
+          const [f] = await tx
+            .select({ name: requestFiles.name })
+            .from(requestFiles)
+            .where(
+              and(
+                eq(requestFiles.id, r.file_id),
+                eq(requestFiles.uploadedBy, me),
+                isNull(requestFiles.requestId),
+                isNull(requestFiles.deletedAt),
+              ),
+            );
+          if (!f) throw missing();
+          return { kind: 'file', file_id: r.file_id, title: f.name.slice(0, 200) };
+        }
         case 'card_action':
           return cardAction(tx, r, c);
         case 'code':
@@ -140,6 +163,12 @@ function refLine(r: AiRef): string {
       return at({ read_with: 'read_skill', skill: r.skill_id, name: r.title });
     case 'setup':
       return at({ read_with: 'setup_status', step: r.setup_step });
+    case 'file':
+      return at({
+        attached: r.title,
+        file_id: r.file_id,
+        note: 'You cannot open it here; hand it over with new_ticket file_ids',
+      });
     case 'card_action':
       return at({
         card_button: r.title,

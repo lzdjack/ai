@@ -104,7 +104,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** 解析工具返回里的 JSON（兼容 <material> 包裹和末尾 [call id: ...] 行） */
-function parseToolJson(text: string): Record<string, unknown> | null {
+export function parseToolJson(text: string): Record<string, unknown> | null {
   const withoutCallId = text.replace(/\n\[call id: [^\]]+\]\s*$/, '').trim();
   const fenced = /<material(?:\s[^>]*)?>\s*([\s\S]*?)\s*<\/material>/i.exec(withoutCallId);
   const body = (fenced ? fenced[1]! : withoutCallId).trim();

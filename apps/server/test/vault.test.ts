@@ -49,6 +49,11 @@ describe('凭据宿主', () => {
         taskId === 't'
           ? { branch: 'ai/t', repos: [], author: { name: 'n', email: 'e@x.test' } }
           : null,
+      searchPlace: async (a, query, limit) =>
+        a.place === 'p'
+          ? { looked: true, items: [{ path: 'a.ts', line: limit, text: query }] }
+          : null,
+      readPlace: async () => ({ looked: false, reason: 'timeout' }),
     };
     server = await serveVault(at, v);
     const client = vaultClient(at);
@@ -67,6 +72,13 @@ describe('凭据宿主', () => {
     expect(await client.repoGuides('w', 'u')).toEqual([{ label: 'r/README.md', text: 'hi' }]);
     expect(await client.taskGit('w', 'u', 't')).toMatchObject({ branch: 'ai/t' });
     expect(await client.taskGit('w', 'u', 'other')).toBeNull();
+    const ask = { ws: 'w', session: { id: 's', token: 1 }, place: 'p' };
+    expect(await client.searchPlace(ask, 'x', 3)).toEqual({
+      looked: true,
+      items: [{ path: 'a.ts', line: 3, text: 'x' }],
+    });
+    expect(await client.searchPlace({ ...ask, place: 'q' }, 'x', 3)).toBeNull();
+    expect(await client.readPlace(ask, 'a.ts', 1, 2)).toMatchObject({ looked: false });
     await expect(
       client.pluginCall({ ...call, target: { moduleId: 'm', tool: 'gone' } }),
     ).rejects.toMatchObject({ status: 403, code: 'capability.not_found' });

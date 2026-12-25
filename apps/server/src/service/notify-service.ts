@@ -427,11 +427,27 @@ export async function settleTicketNotices(
   ticketId: string,
   o: { events?: readonly (typeof TICKET_ASKS)[number][]; about?: string } = {},
 ) {
+  await settle(tx, ctx, 'ticket', ticketId, o.events ?? TICKET_ASKS, o.about);
+}
+
+/** What a request asks of people (06 §16.20.1 第 36、38 条); over the same way. */
+const REQUEST_ASKS = ['request_asking', 'request_handed_over'] as const;
+export const settleRequestNotices = (tx: Tx, ctx: ActorCtx, requestId: string) =>
+  settle(tx, ctx, 'request', requestId, REQUEST_ASKS);
+
+async function settle(
+  tx: Tx,
+  ctx: ActorCtx,
+  refType: string,
+  refId: string,
+  events: readonly string[],
+  about?: string,
+) {
   // other people's notices are not readable here (RLS): the function marks them and hands them back
   const rows = await tx
     .select(noticeColumns)
     .from(
-      sql`app_settle_ticket_notices(${ticketId}::uuid, ${sql.param([...(o.events ?? TICKET_ASKS)])}::text[], ${o.about ?? null}::text) as notifications`,
+      sql`app_settle_notices(${refType}, ${refId}::uuid, ${sql.param([...events])}::text[], ${about ?? null}::text) as notifications`,
     );
   for (const n of rows as (typeof notifications.$inferSelect)[]) {
     await recordWritten(tx, ctx, notifications, n, 'update');

@@ -41,6 +41,7 @@ import {
   aiRecordEntries,
   aiSessionViews,
   aiSessions,
+  evidences,
   identityIssues,
   outbox,
   projects,
@@ -48,6 +49,7 @@ import {
   rounds,
   skills,
   ticketAssignees,
+  ticketRequests,
   tickets,
   triageDecisions,
   triageResults,
@@ -142,7 +144,7 @@ export const DEFAULT_TRIAGE_SETTINGS: TriageSettings = {
 
 type AnyTx = Tx | Orm;
 
-function fieldLabels(): Record<TriageFieldKey, string> {
+export function fieldLabels(): Record<TriageFieldKey, string> {
   return {
     project: tr('triage.field.project'),
     kind: tr('triage.field.kind'),
@@ -152,7 +154,7 @@ function fieldLabels(): Record<TriageFieldKey, string> {
   };
 }
 
-function kindLabels(): Record<TicketKind, string> {
+export function kindLabels(): Record<TicketKind, string> {
   return {
     bug: tr('triage.kind.bug'),
     requirement: tr('triage.kind.requirement'),
@@ -170,7 +172,7 @@ export function rawTicketTextOf(t: typeof tickets.$inferSelect, sourceFields: st
 }
 
 /** 当前工单各分诊字段的机读值与展示值 */
-async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSelect) {
+export async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSelect) {
   const [proj] = await tx
     .select({ name: projects.name })
     .from(projects)
@@ -207,16 +209,16 @@ async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSelect) {
  * 全队教过分单用的（06 §16.20 第 9 条）：说代码在哪的由系统拿那段原话去这张单里逐字找，找不到的不给；
  * 别的都给，由团队同事判断用不用得上。
  */
-async function triageLessonsOf(
-  tx: AnyTx,
-  ticket: Pick<typeof tickets.$inferSelect, 'title' | 'body'>,
-) {
-  const text = `${ticket.title}\n${ticket.body}`;
+export async function triageLessonsOf(tx: AnyTx, text: string) {
   return (await selectTriageLessons(tx)).filter((l) => !l.match || text.includes(l.match));
 }
 
 /** 对上了的只说结论：那段原话是外部内容，不拼进说明 */
-const triageLessonLine = (l: { text: string; match: string | null; projectId: string | null }) =>
+export const triageLessonLine = (l: {
+  text: string;
+  match: string | null;
+  projectId: string | null;
+}) =>
   l.match ? `The system matched this ticket to where its code is: project ${l.projectId}.` : l.text;
 
 /** 为 submit_triage 构造本回合校验上下文（在团队同事事务里调用） */
@@ -231,7 +233,7 @@ export async function buildTriageCheckContextTx(
     .select({ id: projects.id, name: projects.name })
     .from(projects)
     .where(and(eq(projects.status, 'active'), isNull(projects.deletedAt)));
-  const activeRules = await triageLessonsOf(tx, ticket);
+  const activeRules = await triageLessonsOf(tx, `${ticket.title}\n${ticket.body}`);
   const lockedKeys = await selectLockedFieldKeys(tx, ticket.id);
   const snap = await ticketFieldSnapshot(tx, ticket);
   const enabledAskKeys = new Set<InfoRequestKey>(
@@ -263,7 +265,7 @@ export async function buildTriageCheckContextTx(
 
 // ---------- 共享字段写入（直接生效 / 采纳 / 改 / 撤销共用；06 §16.18.5、§16.18.7） ----------
 
-async function hasActiveRelease(tx: Tx, ticketId: string): Promise<boolean> {
+export async function hasActiveRelease(tx: Tx, ticketId: string): Promise<boolean> {
   const [rt] = await tx
     .select({ id: releaseTasks.id })
     .from(releaseTasks)
@@ -287,7 +289,7 @@ async function roundOneOf(tx: AnyTx, ticketId: string) {
   return r ?? null;
 }
 
-async function canChangeProjectTx(tx: Tx, ticketId: string): Promise<boolean> {
+export async function canChangeProjectTx(tx: Tx, ticketId: string): Promise<boolean> {
   const r1 = await roundOneOf(tx, ticketId);
   if (!r1 || r1.status !== 'queued') return false;
   return !(await hasActiveRelease(tx, ticketId));
@@ -310,6 +312,154 @@ function sameJsonValue(key: TriageFieldKey, a: unknown, b: unknown): boolean {
     return x.length === y.length && x.every((v, i) => v === y[i]);
   }
   return (a ?? null) === (b ?? null);
+}
+
+/**
+ * 还没开修的单换到另一个项目（06 §16.20.1 第 23 条）：分诊、「不是这里」都走这里。单子、轮次、负责人、身份待处理和
+ * 附件一起搬，第 1 轮按新项目重新算在等什么，收单行跟着改。换不了的 409；auto 时静默跳过、返回 null。
+ */
+export async function moveTicketProjectTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  ticket: typeof tickets.$inferSelect,
+  projectId: string,
+  o: {
+    /** 谁换的；空是系统按 AI 说的换 */
+    actor: string | null;
+    auto: boolean;
+    /** 权限已经由调用方按自己的规则判断过（「不是这里」：能建单或本人写的，第 37 条） */
+    allowed?: boolean;
+    /** 调用方自己记分诊决定 */
+    logged?: boolean;
+  },
+): Promise<typeof tickets.$inferSelect | null> {
+  const refuse = (status: number, code: string, data?: unknown) => {
+    if (o.auto) return null;
+    throw new ApiFailure(status, code, data);
+  };
+  if (!UUID_RE.test(projectId)) return refuse(400, 'triage.invalid_value');
+  if (!(await canChangeProjectTx(tx, ticket.id))) return refuse(409, 'ticket.project_locked');
+  if (o.actor && !o.allowed) {
+    const may = async (id: string) =>
+      (await canSeeProject(tx, o.actor!, id)) &&
+      grants(await permissionsOf(tx, o.actor!, id), PERM_ASSIGN);
+    if (!(await may(ticket.projectId)) || !(await may(projectId)))
+      return refuse(403, 'auth.forbidden', { permission: PERM_ASSIGN });
+  }
+  const [target] = await tx
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(eq(projects.id, projectId), eq(projects.status, 'active'), isNull(projects.deletedAt)),
+    )
+    .limit(1);
+  if (!target) return refuse(400, 'triage.invalid_value');
+  if (ticket.projectId === projectId) return ticket;
+
+  const from = ticket.projectId;
+  const moved = await updateRow(tx, ctx, tickets, ticket.id, { projectId } as never);
+  const rRows = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, ticket.id), isNull(rounds.deletedAt)));
+  for (const r of rRows) await updateRow(tx, ctx, rounds, r.id, { projectId } as never);
+  const aRows = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, ticket.id), isNull(ticketAssignees.deletedAt)));
+  for (const a of aRows) await updateRow(tx, ctx, ticketAssignees, a.id, { projectId } as never);
+  const iRows = await tx
+    .select({ id: identityIssues.id })
+    .from(identityIssues)
+    .where(and(eq(identityIssues.ticketId, ticket.id), isNull(identityIssues.deletedAt)));
+  for (const i of iRows) await updateRow(tx, ctx, identityIssues, i.id, { projectId } as never);
+  if (rRows.length) {
+    const eRows = await tx
+      .select({ id: evidences.id })
+      .from(evidences)
+      .where(
+        inArray(
+          evidences.roundId,
+          rRows.map((r) => r.id),
+        ),
+      );
+    for (const e of eRows) await updateRow(tx, ctx, evidences, e.id, { projectId } as never);
+  }
+  const by = o.actor ? 'person' : 'ai';
+  const [request] = await tx
+    .select()
+    .from(ticketRequests)
+    .where(and(eq(ticketRequests.ticketId, ticket.id), isNull(ticketRequests.deletedAt)))
+    .limit(1);
+  if (request?.place)
+    await updateRow(tx, ctx, ticketRequests, request.id, {
+      place: {
+        ...request.place,
+        project_id: projectId,
+        by,
+        sure: true,
+        excluded: [...new Set([...(request.place.excluded ?? []), from])].filter(
+          (id) => id !== projectId,
+        ),
+        moved: { by, at: new Date().toISOString() },
+      },
+      ...(o.actor ? { decidedBy: o.actor } : {}),
+    } as never);
+
+  // 重新判断开工准备（waiting_onboard）与负责人放行（06 §16.18.7）
+  const r1 = await roundOneOf(tx, ticket.id);
+  if (r1 && r1.status === 'queued') {
+    const repoSpecs = await projectRepoSpecs(tx, projectId);
+    if (!repoSpecs.length) {
+      if (r1.queueReason !== 'waiting_onboard')
+        await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_onboard' } as never);
+    } else if (r1.queueReason === 'waiting_onboard') {
+      if (o.auto) {
+        // 自动改项目后有仓库了：先回到 waiting_triage，等本轮 auto 字段全部写完由 releaseWaitingTriageRound 放行
+        await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_triage' } as never);
+      } else {
+        await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_owner' } as never);
+        await startWaitingOwnerRound(tx, ctx, ticket.id);
+      }
+    } else if (r1.queueReason === 'waiting_owner' && !o.auto) {
+      await startWaitingOwnerRound(tx, ctx, ticket.id);
+    }
+  }
+  if (!o.logged) {
+    // 分诊过的单：人换了地方也算「改」了分诊的结果；没分诊过的只有操作记录
+    const [sorted] = await tx
+      .select({ id: triageResults.id })
+      .from(triageResults)
+      .where(
+        and(
+          eq(triageResults.ticketId, ticket.id),
+          eq(triageResults.status, 'done'),
+          isNull(triageResults.deletedAt),
+        ),
+      )
+      .orderBy(desc(triageResults.runNo))
+      .limit(1);
+    if (sorted)
+      await insertRow(tx, ctx, triageDecisions, {
+        triageResultId: sorted.id,
+        ticketId: ticket.id,
+        key: 'project',
+        action: 'changed',
+        value: projectId as never,
+        previous: from as never,
+        byUser: o.actor,
+      });
+    const [now] = await tx.select().from(tickets).where(eq(tickets.id, ticket.id));
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: now!.id,
+      op: 'upsert',
+      rev: now!.rev,
+      projectId,
+      row: ticketSummary(now!),
+    });
+  }
+  return moved;
 }
 
 interface ApplyFieldOptions {
@@ -350,70 +500,17 @@ async function applyTriageFieldTx(
 
   switch (key) {
     case 'project': {
-      if (typeof value !== 'string' || !UUID_RE.test(value)) {
+      if (typeof value !== 'string') {
         if (isAuto) return false;
         throw new ApiFailure(400, 'triage.invalid_value');
       }
-      if (!(await canChangeProjectTx(tx, ticket.id))) {
-        if (isAuto) return false;
-        throw new ApiFailure(409, 'triage.project_locked');
-      }
-      if (opts.actorUserId && !(await canSeeProject(tx, opts.actorUserId, value))) {
-        throw new ApiFailure(403, 'auth.forbidden', { permission: PERM_ASSIGN });
-      }
-      const [targetProj] = await tx
-        .select()
-        .from(projects)
-        .where(
-          and(eq(projects.id, value), eq(projects.status, 'active'), isNull(projects.deletedAt)),
-        )
-        .limit(1);
-      if (!targetProj) {
-        if (isAuto) return false;
-        throw new ApiFailure(400, 'triage.invalid_value');
-      }
-      if (ticket.projectId !== value) {
-        updatedTicket = await updateRow(tx, ctx, tickets, ticket.id, { projectId: value } as never);
-        // 同步 project_id 到该单已有的轮次、负责人与身份待处理行
-        const rRows = await tx
-          .select({ id: rounds.id })
-          .from(rounds)
-          .where(and(eq(rounds.ticketId, ticket.id), isNull(rounds.deletedAt)));
-        for (const r of rRows)
-          await updateRow(tx, ctx, rounds, r.id, { projectId: value } as never);
-        const aRows = await tx
-          .select({ id: ticketAssignees.id })
-          .from(ticketAssignees)
-          .where(and(eq(ticketAssignees.ticketId, ticket.id), isNull(ticketAssignees.deletedAt)));
-        for (const a of aRows)
-          await updateRow(tx, ctx, ticketAssignees, a.id, { projectId: value } as never);
-        const iRows = await tx
-          .select({ id: identityIssues.id })
-          .from(identityIssues)
-          .where(and(eq(identityIssues.ticketId, ticket.id), isNull(identityIssues.deletedAt)));
-        for (const iss of iRows)
-          await updateRow(tx, ctx, identityIssues, iss.id, { projectId: value } as never);
-
-        // 重新判断开工准备（waiting_onboard）与负责人放行（06 §16.18.7）
-        const r1 = await roundOneOf(tx, ticket.id);
-        if (r1 && r1.status === 'queued') {
-          const repoSpecs = await projectRepoSpecs(tx, value);
-          if (!repoSpecs.length) {
-            if (r1.queueReason !== 'waiting_onboard')
-              await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_onboard' } as never);
-          } else if (r1.queueReason === 'waiting_onboard') {
-            if (isAuto) {
-              // 自动改项目后有仓库了：先回到 waiting_triage，等本轮 auto 字段全部写完由 releaseWaitingTriageRound 放行
-              await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_triage' } as never);
-            } else {
-              await updateRow(tx, ctx, rounds, r1.id, { queueReason: 'waiting_owner' } as never);
-              await startWaitingOwnerRound(tx, ctx, ticket.id);
-            }
-          } else if (r1.queueReason === 'waiting_owner' && !isAuto) {
-            await startWaitingOwnerRound(tx, ctx, ticket.id);
-          }
-        }
-      }
+      const moved = await moveTicketProjectTx(tx, ctx, ticket, value, {
+        actor: opts.actorUserId,
+        auto: isAuto,
+        logged: true,
+      });
+      if (!moved) return false;
+      updatedTicket = moved;
       break;
     }
 
@@ -864,7 +961,7 @@ function buildTriageTurnPrompt(o: {
     '<skill>',
     o.skill.body,
     '</skill>',
-    'Use the provided tools (read_ticket, find_similar_tickets, list_projects_brief, suggest_assignees) and finish by calling submit_triage once with valid source call ids.',
+    'Use the provided tools (read_ticket, find_similar_tickets, list_code_places, suggest_assignees) and finish by calling submit_triage once with valid source call ids.',
     '</system_note>',
     '<material>',
     fence(JSON.stringify(ticketPayload)),
@@ -932,7 +1029,7 @@ async function startTriageRun(
   const skill = await resolveTriageSkill(tx, ctx, settings.skill);
   const snap = await ticketFieldSnapshot(tx, ticket);
   const lockedKeys = await selectLockedFieldKeys(tx, ticket.id);
-  const rules = await triageLessonsOf(tx, ticket);
+  const rules = await triageLessonsOf(tx, `${ticket.title}\n${ticket.body}`);
 
   // 上次分诊结论摘要（压缩历史，06 §16.18.5）
   const [prev] = await tx
@@ -1012,7 +1109,7 @@ async function startTriageRun(
   return session.durableSessionId;
 }
 
-function mapEndReasonToError(reason: string | null | undefined): TriageErrorCode {
+export function mapEndReasonToError(reason: string | null | undefined): TriageErrorCode {
   switch (reason) {
     case 'no_model':
     case 'model_error':

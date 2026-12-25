@@ -502,6 +502,7 @@ export async function aiCommand(
         ? {
             refs: await resolveRefs(
               r.orm,
+              who.userId,
               c.refs,
               layouts ? { ...layouts, userId: who.userId, ws: who.workspaceId } : undefined,
             ),

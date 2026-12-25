@@ -208,11 +208,17 @@ export const aiSessions = workspaceTable(
         sql`kind = 'topic' and about_kind is not null and parent_session_id is null and deleted_at is null`,
       ),
     uniqueIndex('ai_sessions_triage_key')
-      .on(t.agentProfileId, t.workItemId)
+      // 找代码按谁的权限找就是谁的会话（§16.20.1 第 38 条）：请别人来看是另一条
+      .on(
+        t.agentProfileId,
+        t.workItemId,
+        sql`coalesce(${t.ownerUserId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
       .where(sql`kind = 'triage' and deleted_at is null`),
     index('ai_sessions_owner_idx').on(t.workspaceId, t.ownerUserId, t.kind),
   ],
-  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+  // 找代码用掉的 token、停下来问过几次只经数据库函数给合计（app_find_code_tokens、app_request_stats）
+  { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
 );
 
 // ---------- pi-durable 的记录 ----------

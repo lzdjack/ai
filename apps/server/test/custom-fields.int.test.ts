@@ -18,7 +18,7 @@ import type {
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { Type } from 'typebox';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
@@ -32,6 +32,7 @@ import {
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { ticketMaterial } from '../src/service/ticket-material.ts';
+import { DEFAULT_FIND_SETTINGS } from '../src/service/find-code-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -301,6 +302,13 @@ const waiting = async (r: Report) =>
   ((await ok('GET', '/requests?status=waiting')).items as RequestView[]).find(
     (x) => x.source?.key === r.key,
   );
+/** the AI was to look for it first */
+const asked = (r: Report) =>
+  vi.waitFor(async () => {
+    const x = await waiting(r);
+    expect(x).toBeDefined();
+    return x!;
+  }, 5000);
 const recentOf = async (r: Report) =>
   ((await ok('GET', '/intake/recent')).items as RecentIntake[]).filter((x) => x.key === r.key);
 const missingNotes = async (src: string) =>
@@ -330,6 +338,8 @@ beforeAll(async () => {
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     collectIntervalMs: 50,
+    // no AI here: with nothing left to spend, a report two rules take waits for a person at once
+    find: { ...DEFAULT_FIND_SETTINGS, dailyTokens: 0 },
     sources,
     checker: createDb(t.checkerUrl, { max: 2 }),
   });
@@ -501,8 +511,8 @@ describe('custom fields (06 §4.8)', () => {
     await rule(src, P2, [when(LEVEL, 'l1')]);
     const both = report(b, [val(MODULE, 'm1'), val(LEVEL, 'l1')]);
     await collect(src);
-    const multi = (await waiting(both))!;
-    expect(multi.reason).toBe('not_found');
+    const multi = await asked(both);
+    expect(multi.reason).toBe('quota');
     expect([...multi.candidate_project_ids].sort()).toEqual([P1, P2].sort());
 
     // a rule without field conditions takes what no other does, and only that
@@ -580,7 +590,7 @@ describe('custom fields (06 §4.8)', () => {
     b.fail = null;
     await collect(src);
     expect(await ticketOf(both)).toBeUndefined();
-    expect((await waiting(both))!.reason).toBe('not_found');
+    expect((await asked(both)).reason).toBe('quota');
     // the manager is told of their own project only
     const told = (await ok('GET', '/requests?status=waiting', undefined, manager))
       .items as RequestView[];
@@ -622,7 +632,7 @@ describe('custom fields (06 §4.8)', () => {
       fetched: 1,
     });
     expect(await ticketOf(both)).toBeUndefined();
-    expect((await waiting(both))!.reason).toBe('not_found');
+    expect((await asked(both)).reason).toBe('quota');
 
     // the platform condition it was found by is no longer the rule's: not taken
     const left = report(b, [val(MODULE, 'm1')]);

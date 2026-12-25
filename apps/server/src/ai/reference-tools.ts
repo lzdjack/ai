@@ -136,8 +136,8 @@ const readChange = (d: WorkToolDeps) =>
   });
 
 /** 发给模型的图：长边不超过这么多像素，base64 不超过这么大 */
-const PICTURE = { side: 1568, maxBytes: 1024 * 1024 };
-const BLIND =
+export const PICTURE = { side: 1568, maxBytes: 1024 * 1024 };
+export const BLIND =
   'The model in use cannot see pictures, so this one was not opened. Do not guess what is in it: work from the text, and ask the person to describe it when the answer depends on it.';
 
 /** 看一张人给的图：建单带的、打回时附的；录屏只有名字 */

@@ -1,45 +1,69 @@
-// 说一句就行 (docs/06 §16.20.1 第 29～32、46～48 条): a problem is kept as it was said, and becomes a ticket
-// as soon as its place is known — named by the person, by a collection rule, or the only one there is.
-// Until then it waits for someone to say where. Its author reads it, whoever was asked, and those who
-// manage projects; to anyone else it does not exist.
+// 说一句就行 (docs/06 §16.20.1 第 29～38、44、46～48 条): a problem is kept as it was said, and becomes a ticket
+// as soon as its place is known — named by the person, by a collection rule, the only one there is, or found
+// by the AI (find-code-service.ts). 「不是这里」 makes it a request again. Its author reads it, whoever was
+// asked, and those who manage projects; to anyone else it does not exist. Handed to someone else to look
+// into, its author is told how far it is and nothing more.
 import {
   grants,
-  maskSecrets,
   SECRET_MASK,
   type AnswerRequest,
   type CreateRequest,
   type DeleteResult,
   type IntakeItem,
+  type NotHere,
   type RequestFields,
   type RequestList,
   type RequestListQuery,
-  type RequestPlace,
+  type RequestProgress,
+  type RequestStats,
+  type RequestStatus,
   type RequestView,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
-import { connectors, projects, requestFiles, ticketRequests, tickets } from '../db/schema/index.ts';
-import { insertRow, softDelete, updateRow } from '../db/write.ts';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
+import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { projects, requestFiles, ticketRequests, tickets, users } from '../db/schema/index.ts';
+import type { StoredPlace } from '../db/schema/intake.ts';
+import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
+import { lookingAt, queueFind, taughtBy, type RequestRow as Row } from '../repo/find-code-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { filesForRequest } from './evidence-service.ts';
+import { findAgain, lockRequest, PERM_MANAGE } from './find-code-service.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { hintsOf, publishRequest, ticketOfCollected } from './intake-service.ts';
+import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import { hintsOf, publishRequest } from './intake-service.ts';
+import { notify, settleRequestNotices } from './notify-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
-import { createTicket, startWaitingOwnerRound, ticketSummary } from './ticket-service.ts';
-
-type Row = typeof ticketRequests.$inferSelect;
-type FileRow = typeof requestFiles.$inferSelect;
+import {
+  assertMovable,
+  filesOf,
+  masked,
+  requestTitle,
+  stopMoved,
+  ticketFor,
+} from './request-ticket.ts';
+import { ticketSummary } from './ticket-service.ts';
+import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 
 const PAGE = 50;
-const TITLE_MAX = 120;
-const masked = (s: string) => maskSecrets(s).text;
+const STATS_DAYS = 30;
 
 /** Those this person may read; the rest do not exist for them. */
 async function readable(tx: Tx, userId: string) {
   const live = isNull(ticketRequests.deletedAt);
-  if (grants(await permissionsOf(tx, userId), 'core:projects:manage')) return live;
+  if (grants(await permissionsOf(tx, userId), PERM_MANAGE)) return live;
   return and(
     live,
     or(
@@ -58,45 +82,9 @@ async function requestRow(tx: Tx, userId: string, id: string): Promise<Row> {
   return r;
 }
 
-/** The first line of what was said; of only files, the name of the first. */
-function titleOf(text: string, files: FileRow[]) {
-  const line = text
-    .split('\n')
-    .map((l) => l.trim())
-    .find(Boolean);
-  return (line ?? tr('request.title_of_file', { name: files[0]?.name ?? '' })).slice(0, TITLE_MAX);
-}
-
-/** Its ticket in that place, for what a person said. */
-async function ticketOf(
-  tx: Tx,
-  ctx: ActorCtx,
-  r: { createdBy: string; text: string; fields: RequestFields },
-  files: FileRow[],
-  place: RequestPlace,
-  /** the person filled in the rest knowing this was the place */
-  named: boolean,
-) {
-  const { ticket } = await createTicket(tx, ctx, {
-    projectId: place.project_id,
-    createdBy: r.createdBy,
-    title: r.fields.title ?? titleOf(r.text, files),
-    body: r.text,
-    kind: r.fields.kind,
-    priority: r.fields.priority,
-    assigneeId: r.fields.assignee_user_id,
-    reproEnvCode: r.fields.repro_env_code,
-    files,
-    lenient: !named,
-  });
-  // nobody named to fix it: the project may pick one now (§16.20.1 U5)
-  await startWaitingOwnerRound(tx, ctx, ticket.id);
-  return ticket.id;
-}
-
 /**
  * A request, kept once however often it is sent under the same id. With a place it is a ticket within the
- * same transaction; without one it waits.
+ * same transaction; without one its code is looked for.
  */
 export function createRequest(
   db: Db,
@@ -104,56 +92,72 @@ export function createRequest(
   ws: string,
   req: CreateRequest,
 ): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, (tx, ctx) => createRequestTx(tx, ctx, userId, req, 'manual'));
+}
+
+/** The same within a transaction of this person's: for the AI colleague's new_ticket too (第 43 条). */
+export async function createRequestTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  req: CreateRequest,
+  origin: 'manual' | 'chat',
+): Promise<RequestView> {
   const text = masked((req.text ?? '').trim());
   if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const id = req.id ?? crypto.randomUUID();
-    if (req.id) {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:request'), hashtext(${id}))`);
-      const [had] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, id));
-      if (had) {
-        if (had.createdBy !== userId || had.deletedAt)
-          throw new ApiFailure(404, 'request.not_found');
-        return (await views(tx, userId, [had]))[0]!;
-      }
+  const id = req.id ?? crypto.randomUUID();
+  if (req.id) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:request'), hashtext(${id}))`);
+    const [had] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, id));
+    if (had) {
+      if (had.createdBy !== userId || had.deletedAt) throw new ApiFailure(404, 'request.not_found');
+      return (await views(tx, userId, [had]))[0]!;
     }
-    await assertMayRequest(tx, userId);
-    const { project_id: asked, ...rest } = req.fields ?? {};
-    const fields: RequestFields = {
-      ...rest,
-      ...(rest.title ? { title: masked(rest.title) } : {}),
-    };
-    let place: RequestPlace | null = null;
-    if (asked) {
-      if (!(await placeable(tx, userId, asked)))
-        throw new ApiFailure(404, 'request.place_unavailable');
-      place = { project_id: asked, by: 'person' };
-    } else {
-      const only = await onlyPlace(tx, userId);
-      if (only) place = { project_id: only, by: 'only' };
-    }
-    const files = await filesForRequest(tx, userId, req.file_ids ?? []);
-    const ticketId = place
-      ? await ticketOf(tx, ctx, { createdBy: userId, text, fields }, files, place, !!asked)
-      : null;
-    const row = await insertRow(tx, ctx, ticketRequests, {
-      id,
-      origin: 'manual',
-      text,
-      fields,
-      createdBy: userId,
-      scopeUserId: userId,
-      status: ticketId ? 'ticketed' : 'waiting',
-      reason: ticketId ? null : 'not_found',
-      place,
-      ticketId,
-      decidedBy: asked ? userId : null,
-    });
-    for (const f of files)
-      await updateRow(tx, ctx, requestFiles, f.id, { requestId: row.id } as never);
+  }
+  await assertMayRequest(tx, userId);
+  const { project_id: asked, ...rest } = req.fields ?? {};
+  const fields: RequestFields = {
+    ...rest,
+    ...(rest.title ? { title: masked(rest.title) } : {}),
+  };
+  let place: StoredPlace | null = null;
+  if (asked) {
+    if (!(await placeable(tx, userId, asked)))
+      throw new ApiFailure(404, 'request.place_unavailable');
+    place = { project_id: asked, by: 'person', sure: true };
+  } else {
+    const only = await onlyPlace(tx, userId);
+    if (only) place = { project_id: only, by: 'only', sure: true };
+  }
+  const files = await filesForRequest(tx, userId, req.file_ids ?? []);
+  const row = await insertRow(tx, ctx, ticketRequests, {
+    id,
+    origin,
+    text,
+    fields,
+    createdBy: userId,
+    scopeUserId: userId,
+    status: 'finding',
+    decidedBy: asked ? userId : null,
+  });
+  for (const f of files)
+    await updateRow(tx, ctx, requestFiles, f.id, { requestId: row.id } as never);
+  if (!place) {
+    await queueFind(tx, ctx, row.id);
     await publishRequest(tx, ctx, row);
     return (await views(tx, userId, [row]))[0]!;
+  }
+  const { ticketId } = await ticketFor(tx, ctx, row, files, place.project_id!, {
+    named: !!asked,
+    by: userId,
   });
+  const now = await updateRow(tx, ctx, ticketRequests, row.id, {
+    status: 'ticketed',
+    place,
+    ticketId,
+  } as never);
+  await publishRequest(tx, ctx, now);
+  return (await views(tx, userId, [now]))[0]!;
 }
 
 /** A place this person may send a request to. One they do not see and one that is not there are the same. */
@@ -178,8 +182,11 @@ export function listRequests(
       .from(ticketRequests)
       .where(
         and(
-          await readable(tx, userId),
-          q.status ? eq(ticketRequests.status, q.status) : undefined,
+          // on a ticket's own page: whoever reads the ticket
+          q.ticket_id
+            ? and(isNull(ticketRequests.deletedAt), inTicket(q.ticket_id))
+            : await readable(tx, userId),
+          q.status ? await inStatus(tx, userId, q.status) : undefined,
           q.cursor
             ? sql`(${ticketRequests.createdAt}, ${ticketRequests.id}) <
                   (select c.created_at, c.id from ticket_requests c where c.id = ${q.cursor}::uuid)`
@@ -198,16 +205,65 @@ export function listRequests(
   });
 }
 
-export function getRequest(db: Db, userId: string, ws: string, id: string): Promise<RequestView> {
-  return inWorkspace(
-    db,
-    userId,
-    ws,
-    async (tx) => (await views(tx, userId, [await requestRow(tx, userId, id)]))[0]!,
+/** by status as the reader is told it: one that someone else looks into only waits, until that is over */
+async function inStatus(tx: Tx, userId: string, status: RequestStatus) {
+  const away = and(
+    ne(ticketRequests.origin, 'collect'),
+    eq(ticketRequests.createdBy, userId),
+    ne(ticketRequests.scopeUserId, userId),
+  )!;
+  const own = and(eq(ticketRequests.status, status), sql`${away} is not true`);
+  if (status !== 'waiting') return own;
+  const over = await withAllProjects(tx, () =>
+    tx
+      .select({ id: ticketRequests.id })
+      .from(ticketRequests)
+      .innerJoin(tickets, eq(tickets.id, ticketRequests.ticketId))
+      .where(
+        and(away, or(inArray(tickets.status, ['approved', 'done']), isNotNull(tickets.deletedAt))),
+      ),
+  );
+  return or(
+    own,
+    and(
+      away,
+      over.length
+        ? notInArray(
+            ticketRequests.id,
+            over.map((r) => r.id),
+          )
+        : undefined,
+    ),
   );
 }
 
-/** Where its code is, said by a person: the ticket is made there at once. */
+/** the request a ticket came from, of a ticket the reader sees */
+const inTicket = (ticketId: string) =>
+  and(
+    eq(ticketRequests.ticketId, ticketId),
+    sql`exists (select 1 from ${tickets} where ${tickets.id} = ${ticketRequests.ticketId}
+      and ${tickets.deletedAt} is null)`,
+  );
+
+export function getRequest(db: Db, userId: string, ws: string, id: string): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    // whoever was asked to look may have dropped it: its author still reads that much
+    const [own] = await tx
+      .select()
+      .from(ticketRequests)
+      .where(
+        and(
+          eq(ticketRequests.id, id),
+          eq(ticketRequests.createdBy, userId),
+          isNotNull(ticketRequests.deletedAt),
+        ),
+      );
+    const r = own && handedOver(own, userId) ? own : await requestRow(tx, userId, id);
+    return (await views(tx, userId, [r]))[0]!;
+  });
+}
+
+/** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */
 export function answerRequest(
   db: Db,
   userId: string,
@@ -215,46 +271,254 @@ export function answerRequest(
   id: string,
   req: AnswerRequest,
 ): Promise<RequestView> {
+  const text = masked((req.text ?? '').trim());
+  if (!req.place && !text) throw new ApiFailure(422, 'request.empty');
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const r = await held(tx, userId, id);
+    // two people were asked, the first answer counts
     if (r.status !== 'waiting' && r.status !== 'asking')
-      throw new ApiFailure(409, 'request.not_asking');
+      throw new ApiFailure(
+        409,
+        r.status === 'ticketed' && !r.askedCount
+          ? 'request.already_ticketed'
+          : 'request.not_asking',
+      );
+    sameRev(r, req.rev);
+    if (!req.place)
+      return (
+        await views(tx, userId, [await findAgain(tx, ctx, r, { text: joined(r, text) })])
+      )[0]!;
     if (!(await placeable(tx, userId, req.place)))
       throw new ApiFailure(404, 'request.place_unavailable');
-    let place: RequestPlace = { project_id: req.place, by: 'person' };
-    let ticketId: string;
-    if (r.origin === 'collect') {
-      const out = await ticketOfCollected(tx, ctx, r, req.place);
-      // handed over again while an earlier ticket of it was open: it went on there
-      place = { ...place, project_id: out.project_id! };
-      ticketId = out.ticket_id!;
-      await startWaitingOwnerRound(tx, ctx, ticketId);
-    } else {
-      const files = await tx
-        .select()
-        .from(requestFiles)
-        .where(and(eq(requestFiles.requestId, r.id), isNull(requestFiles.deletedAt)))
-        .orderBy(asc(requestFiles.createdAt));
-      ticketId = await ticketOf(
-        tx,
-        ctx,
-        { createdBy: r.createdBy ?? userId, text: r.text, fields: r.fields },
-        files,
-        place,
-        false,
-      );
-    }
-    const row = await updateRow(
-      tx,
-      ctx,
-      ticketRequests,
-      r.id,
-      { status: 'ticketed', reason: null, place, ticketId, decidedBy: userId } as never,
-      { expectedRev: req.rev },
-    );
+    const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), req.place, { by: userId });
+    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+      status: 'ticketed',
+      reason: null,
+      question: null,
+      askedUserId: null,
+      // a report handed over again while an earlier ticket of it was open went on there
+      place: { ...r.place, project_id: made.projectId, by: 'person', sure: true },
+      ticketId: made.ticketId,
+      decidedBy: userId,
+    } as never);
+    await settleRequestNotices(tx, ctx, r.id);
     await publishRequest(tx, ctx, row);
     return (await views(tx, userId, [row]))[0]!;
   });
+}
+
+/**
+ * 「不是这里」 (第 37 条): with the right place, the ticket goes there — as it is while its fix has not begun,
+ * as a new one with the same number once it has; without one it is looked for again, and not there.
+ */
+export function notHere(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: NotHere,
+): Promise<RequestView> {
+  const text = masked((req.text ?? '').trim());
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const r = await lockRequest(tx, id);
+    if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+    const [t] = r.ticketId
+      ? await tx.select().from(tickets).where(eq(tickets.id, r.ticketId)).for('update')
+      : [];
+    if (!t) {
+      await requestRow(tx, userId, id);
+      throw new ApiFailure(
+        r.ticketId ? 404 : 409,
+        r.ticketId ? 'request.not_found' : 'request.not_asking',
+      );
+    }
+    if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
+      throw new ApiFailure(404, 'request.not_found');
+    sameRev(r, req.rev);
+    await assertMovable(tx, t);
+    if (req.place && !(await placeable(tx, userId, req.place)))
+      throw new ApiFailure(404, 'request.place_unavailable');
+    const done = async (row: Row) => (await views(tx, userId, [row]))[0]!;
+    if (req.place === t.projectId) return done(r);
+    const from = t.projectId;
+    const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
+    const leads = clues.length ? { evidence: [], others: [], clues } : null;
+    if (req.place && (await canChangeProjectTx(tx, t.id))) {
+      await moveTicketProjectTx(tx, ctx, t, req.place, {
+        actor: userId,
+        auto: false,
+        allowed: true,
+      });
+      const row = await updateRow(tx, ctx, ticketRequests, r.id, { leads } as never);
+      await publishRequest(tx, ctx, row);
+      return done(row);
+    }
+    const stopped = await stopMoved(tx, ctx, r, t);
+    const place: StoredPlace = {
+      ...r.place,
+      project_id: req.place ?? null,
+      by: req.place ? 'person' : null,
+      sure: !!req.place,
+      excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== req.place),
+      moved: { by: 'person', at: new Date().toISOString() },
+    };
+    if (!req.place)
+      return done(
+        await findAgain(tx, ctx, r, {
+          ...stopped,
+          place,
+          leads,
+          ...(text ? { text: joined(r, text) } : {}),
+        }),
+      );
+    const made = await ticketFor(
+      tx,
+      ctx,
+      { ...r, ...stopped } as Row,
+      await filesOf(tx, r.id),
+      req.place,
+      { by: userId },
+    );
+    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+      ...stopped,
+      status: 'ticketed',
+      place: { ...place, project_id: made.projectId },
+      leads,
+      ticketId: made.ticketId,
+      decidedBy: userId,
+    } as never);
+    await publishRequest(tx, ctx, row);
+    return done(row);
+  });
+}
+
+/** 重新找, and 找一找 of whoever was asked to look (第 38 条): as that person. */
+export function restartRequest(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  rev: number,
+): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const r = await held(tx, userId, id);
+    if (!mayRestart(r, userId)) throw new ApiFailure(409, 'request.not_asking');
+    sameRev(r, rev);
+    return (await views(tx, userId, [await findAgain(tx, ctx, r)]))[0]!;
+  });
+}
+
+/** 请人来看 (第 38 条): from now on it is looked into as that person; the author hears only how far it is. */
+export function handOverRequest(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  rev: number,
+): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const r = await held(tx, userId, id);
+    if (!mayHandOver(r, userId)) throw new ApiFailure(409, 'request.not_asking');
+    sameRev(r, rev);
+    const to = await helperFor(tx, userId);
+    if (!to) throw new ApiFailure(404, 'request.no_helper');
+    await settleRequestNotices(tx, ctx, r.id);
+    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+      status: 'waiting',
+      reason: 'handed_over',
+      scopeUserId: to.user_id,
+      askedUserId: to.user_id,
+      question: null,
+      leads: null,
+      place: {
+        project_id: null,
+        by: null,
+        sure: false,
+        ...r.place,
+        said: r.text.length,
+      } satisfies StoredPlace,
+    } as never);
+    const [me] = await tx
+      .select({ name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    await notify(tx, ctx, to.user_id, {
+      eventType: 'request_handed_over',
+      dedupeKey: `request_handed_over:${r.id}`,
+      refType: 'request',
+      refId: r.id,
+      title: tr('notify.request_handed_over.title', { name: me?.name ?? '' }),
+      body: requestTitle(row, await filesOf(tx, r.id)),
+    });
+    await publishRequest(tx, ctx, row);
+    return (await views(tx, userId, [row]))[0]!;
+  });
+}
+
+/** 第 44 条: how often the AI was right at once, and how often a ticket stopped for a person. */
+export function requestStats(
+  db: Db,
+  userId: string,
+  ws: string,
+  days = STATS_DAYS,
+): Promise<RequestStats> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const { rows } = await withAllProjects(tx, () =>
+      tx.execute<Record<'total' | 'first_right' | 'asked' | 'stops', string>>(
+        sql`select * from app_request_stats(now() - make_interval(days => ${days}))`,
+      ),
+    );
+    const n = rows[0]!;
+    const total = Number(n.total);
+    return {
+      total,
+      first_right: Number(n.first_right),
+      asked: Number(n.asked),
+      stops_per_ticket: total ? Number(n.stops) / total : 0,
+    };
+  });
+}
+
+const joined = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
+
+function sameRev(r: Row, rev: number) {
+  if (r.rev !== rev) throw new RevConflictError(r.rev);
+}
+
+/** Someone else looks into it now (第 38 条): what they find is not its author's to read. */
+const handedOver = (r: Row, userId: string) =>
+  r.origin !== 'collect' && r.createdBy === userId && !!r.scopeUserId && r.scopeUserId !== userId;
+
+/** who it is looked for as; a collected one belongs to nobody, so whoever reads it may */
+const mayRestart = (r: Row, userId: string) =>
+  r.status === 'waiting' && (r.scopeUserId ?? userId) === userId;
+
+const mayHandOver = (r: Row, userId: string) =>
+  r.origin !== 'collect' &&
+  r.createdBy === userId &&
+  r.scopeUserId === userId &&
+  (r.status === 'asking' || (r.status === 'waiting' && r.reason === 'not_found'));
+
+/** 「请王敏看看」: of those who manage projects, the one who last had a ticket. Offered whatever was found. */
+async function helperFor(
+  tx: Tx,
+  userId: string,
+): Promise<{ user_id: string; name: string } | null> {
+  const ids = (await membersWith(tx, PERM_MANAGE)).filter((id) => id !== userId);
+  if (!ids.length) return null;
+  const [p] = await withAllProjects(tx, () =>
+    tx
+      .select({ user_id: users.id, name: users.displayName })
+      .from(users)
+      .where(inArray(users.id, ids))
+      .orderBy(
+        sql`(select max(a.created_at) from ticket_assignees a
+          where a.user_id = ${users.id} and a.deleted_at is null) desc nulls last`,
+        asc(users.createdAt),
+      )
+      .limit(1),
+  );
+  return p ?? null;
 }
 
 /** 不修了: off the list, back from 操作记录. */
@@ -267,31 +531,22 @@ export function deleteRequest(
 ): Promise<DeleteResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const r = await held(tx, userId, id);
+    if (r.status === 'ticketed') throw new ApiFailure(409, 'request.already_ticketed');
     const row = await softDelete(tx, ctx, ticketRequests, r.id, {
       expectedRev: rev,
       patch: { status: 'archived' },
     });
+    await settleRequestNotices(tx, ctx, r.id);
     await publishRequest(tx, ctx, row);
     return { ok: true as const, event_id: await deleteEventOf(tx, r.id) };
   });
 }
 
-/** The row, held for a change; 409 once it is a ticket. The connector first, as a pull does. */
+/** The row, held for a change; not by its author once someone else looks into it. */
 async function held(tx: Tx, userId: string, id: string): Promise<Row> {
-  const { connectorId } = await requestRow(tx, userId, id);
-  if (connectorId)
-    await tx
-      .select({ id: connectors.id })
-      .from(connectors)
-      .where(eq(connectors.id, connectorId))
-      .for('no key update');
-  await tx
-    .select({ id: ticketRequests.id })
-    .from(ticketRequests)
-    .where(eq(ticketRequests.id, id))
-    .for('update');
-  const r = await requestRow(tx, userId, id);
-  if (r.status === 'ticketed') throw new ApiFailure(409, 'request.already_ticketed');
+  await requestRow(tx, userId, id);
+  const r = await lockRequest(tx, id);
+  if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
   return r;
 }
 
@@ -320,29 +575,54 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
     : [];
   const hints = await hintsOf(
     tx,
-    rows.filter((r) => r.connectorId && r.status !== 'ticketed'),
+    rows.filter((r) => r.connectorId && r.status !== 'ticketed' && !handedOver(r, userId)),
   );
   const seenProjects = new Set(
     (await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))).map(
       (p) => p.id,
     ),
   );
+  const away = rows.filter((r) => handedOver(r, userId));
+  const progress = await progressOf(tx, away);
+  const names = await namesOf(
+    tx,
+    rows.flatMap((r) => (r.scopeUserId && r.createdBy !== r.scopeUserId ? r.scopeUserId : [])),
+  );
+  const looking = await lookingAt(
+    tx,
+    rows.flatMap((r) => (r.status === 'finding' && !away.includes(r) ? r.id : [])),
+  );
+  const taught = await taughtBy(
+    tx,
+    rows
+      .flatMap((r) => (r.leads?.evidence ?? []).filter((e) => e.kind === 'lesson'))
+      .map((e) => e.ref!),
+  );
+  // 「不是这里」: its author, or whoever may make a ticket where it is
+  const mayMove = new Set<string>();
+  for (const id of new Set(seenTickets.map((x) => x.projectId)))
+    if (await mayCreateIn(tx, userId, id)) mayMove.add(id);
+  const helper = rows.some((r) => mayHandOver(r, userId)) ? await helperFor(tx, userId) : null;
+  const sees = (x: { project_id: string }) => seenProjects.has(x.project_id);
   return rows.map((r) => {
     const own = files.filter((f) => f.requestId === r.id);
     const item = r.item as IntakeItem | null;
-    const title = item
-      ? masked(item.title).slice(0, TITLE_MAX)
-      : (r.fields.title ?? titleOf(r.text, own));
-    const ticket = seenTickets.find((t) => t.id === r.ticketId);
+    const hidden = away.includes(r);
+    // what whoever looks into it added is theirs
+    const text = hidden ? r.text.slice(0, r.place?.said) : r.text;
+    const ticket = hidden ? undefined : seenTickets.find((t) => t.id === r.ticketId);
+    const title = ticket?.title ?? requestTitle({ ...r, text }, own);
     const hint = hints.get(r.id);
+    const { project_id, by, sure, moved, took_sec } = r.place ?? {};
+    const open = r.status === 'waiting' || r.status === 'asking';
     return {
       id: r.id,
       origin: r.origin as RequestView['origin'],
-      status: r.status as RequestView['status'],
-      reason: r.reason as RequestView['reason'],
+      status: hidden ? 'waiting' : (r.status as RequestView['status']),
+      reason: hidden ? 'handed_over' : (r.reason as RequestView['reason']),
       title,
-      text: r.text,
-      masked: r.text.includes(SECRET_MASK) || title.includes(SECRET_MASK),
+      text,
+      masked: text.includes(SECRET_MASK) || title.includes(SECRET_MASK),
       files: own.map((f) => ({
         id: f.id,
         name: f.name,
@@ -357,7 +637,44 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
             url: item.url,
           }
         : null,
-      place: r.place && seenProjects.has(r.place.project_id) ? r.place : null,
+      place:
+        !hidden && project_id && by && seenProjects.has(project_id)
+          ? {
+              project_id,
+              by,
+              sure: sure === true,
+              ...(by === 'ai' && took_sec ? { took_sec } : {}),
+            }
+          : null,
+      evidence: hidden
+        ? []
+        : (r.leads?.evidence ?? []).filter(sees).map((e) => {
+            const name = e.kind === 'lesson' && taught.get(e.ref ?? '');
+            return name ? { ...e, by: name } : e;
+          }),
+      others: hidden ? [] : (r.leads?.others ?? []).filter(sees),
+      looking: looking.get(r.id) ?? null,
+      question:
+        r.question && !hidden
+          ? {
+              ...r.question,
+              looked: r.question.looked.filter(sees),
+              candidates: r.question.candidates.filter(sees),
+            }
+          : null,
+      moved: hidden ? null : (moved ?? null),
+      helper: mayHandOver(r, userId) ? helper : null,
+      handed_to: helpedBy(r, names),
+      progress: progress.get(r.id) ?? null,
+      can: {
+        answer: open && !hidden,
+        restart: mayRestart(r, userId),
+        move:
+          r.status === 'ticketed' &&
+          !!ticket &&
+          (r.createdBy === userId || mayMove.has(ticket.projectId)) &&
+          !['approved', 'done'].includes(ticket.status),
+      },
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],
       uncovered: hint?.uncovered ?? [],
       ticket: ticket ? ticketView(ticket) : null,
@@ -366,6 +683,51 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       rev: r.rev,
     };
   });
+}
+
+function helpedBy(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestView['handed_to'] {
+  const who = r.origin === 'collect' ? undefined : names.get(r.scopeUserId ?? '');
+  return who ? { ...who, at: r.status === 'ticketed' ? r.updatedAt.toISOString() : null } : null;
+}
+
+/** How far those are that someone else looks into: five words, whatever was found (第 38 条). */
+async function progressOf(tx: Tx, rows: Row[]) {
+  const ids = rows.flatMap((r) => r.ticketId ?? []);
+  const status = new Map(
+    ids.length
+      ? (
+          await withAllProjects(tx, () =>
+            tx
+              .select({
+                id: tickets.id,
+                status: tickets.status,
+                closed: tickets.closeReason,
+                gone: tickets.deletedAt,
+              })
+              .from(tickets)
+              .where(inArray(tickets.id, ids)),
+          )
+        ).map((t) => [t.id, t.gone || t.closed === 'cancelled' ? 'dropped' : t.status])
+      : [],
+  );
+  return new Map(
+    rows.map((r): [string, RequestProgress] => {
+      const s = r.ticketId ? status.get(r.ticketId) : undefined;
+      if (r.deletedAt || s === 'dropped') return [r.id, 'dropped'];
+      if (!s) return [r.id, 'looking'];
+      if (s === 'approved' || s === 'done') return [r.id, 'done'];
+      return [r.id, s === 'in_review' ? 'review' : 'fixing'];
+    }),
+  );
+}
+
+async function namesOf(tx: Tx, ids: string[]) {
+  if (!ids.length) return new Map<string, { user_id: string; name: string }>();
+  const rows = await tx
+    .select({ user_id: users.id, name: users.displayName })
+    .from(users)
+    .where(inArray(users.id, ids));
+  return new Map(rows.map((u) => [u.user_id, u]));
 }
 
 function ticketView(t: typeof tickets.$inferSelect): NonNullable<RequestView['ticket']> {

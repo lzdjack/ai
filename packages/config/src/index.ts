@@ -263,6 +263,13 @@ export const ConfigSchema = Type.Object({
   CC_TRIAGE_MAX_RESUBMIT: Type.Integer({ minimum: 0, maximum: 10, default: 2 }),
   CC_TRIAGE_FAILURE_STREAK: Type.Integer({ minimum: 1, maximum: 50, default: 3 }),
   CC_TRIAGE_NOTIFY_INTERVAL_MIN: Type.Integer({ minimum: 1, maximum: 1440, default: 60 }),
+  // 自己找代码（06 §16.20.1 第 35、44 条）：一次最多搜几个仓库、搜几次、找多久；每个空间一天最多用多少 token
+  // （0 = 不找，直接让人选）；修单的 AI 发现找错了，一张单最多自己换几次地方
+  CC_AI_FIND_MAX_REPOS: Type.Integer({ minimum: 1, maximum: 50, default: 5 }),
+  CC_AI_FIND_MAX_SEARCHES: Type.Integer({ minimum: 1, maximum: 100, default: 12 }),
+  CC_AI_FIND_TIMEOUT_MS: Type.Integer({ minimum: 10000, maximum: 600000, default: 120000 }),
+  CC_AI_FIND_DAILY_TOKENS: Type.Integer({ minimum: 0, default: 500000 }),
+  CC_AI_FIND_MAX_MOVES: Type.Integer({ minimum: 0, maximum: 5, default: 1 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist

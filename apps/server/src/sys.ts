@@ -18,6 +18,7 @@ import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { ensureDomainRechecks, runDomainRechecks } from './service/domain-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
+import { runFindCode, type FindCodeSettings } from './service/find-code-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { runInfoRequests } from './service/info-request-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
@@ -96,6 +97,8 @@ export function startSysLoop(
     routineIntervalMs?: number;
     /** 团队同事收单分诊（06 §16.18.5、§16.18.10）：认领 ai_triage / triage_watch / triage_wait_timeout */
     triage?: TriageSettings;
+    /** 自己找代码（06 §16.20.1 第 33 条）：认领 find_code / find_code_watch */
+    find?: FindCodeSettings;
     /** how often cc-sys looks for triage work items */
     triageIntervalMs?: number;
     onError?: (e: unknown) => void;
@@ -274,6 +277,7 @@ export function startSysLoop(
   const triage = setInterval(() => {
     triaging = triaging.then(async () => {
       await runTriage(db, triageCfg, owner, triageWaker).catch((e: unknown) => o.onError?.(e));
+      await runFindCode(db, o.find, owner, triageWaker).catch((e: unknown) => o.onError?.(e));
       if (o.sources)
         await runInfoRequests(db, o.sources, owner).catch((e: unknown) => o.onError?.(e));
     });

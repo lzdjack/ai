@@ -34,13 +34,56 @@ export const REQUEST_REASONS = [
 ] as const;
 export type RequestReason = (typeof REQUEST_REASONS)[number];
 
-/** where its code is and who said so: a person, the collection rule, or there is only one place */
-export const REQUEST_PLACE_BY = ['person', 'rule', 'only'] as const;
+/** where its code is and who said so: a person, the collection rule, there is only one place, the AI */
+export const REQUEST_PLACE_BY = ['person', 'rule', 'only', 'ai'] as const;
 export const RequestPlace = Type.Object({
   project_id: Type.String(),
   by: Type.Enum([...REQUEST_PLACE_BY]),
+  /** by ai: what it goes by points here and nowhere else (第 35 条); false: 「先按考勤修了」 */
+  sure: Type.Boolean(),
+  /** by ai: how long it looked */
+  took_sec: Type.Optional(Type.Integer()),
 });
 export type RequestPlace = Static<typeof RequestPlace>;
+
+/** what a place goes by, checked by the system (第 35 条): code that is there, something taught, a ticket approved there */
+export const REQUEST_EVIDENCE_KINDS = ['code', 'lesson', 'similar'] as const;
+export const RequestEvidence = Type.Object({
+  kind: Type.Enum([...REQUEST_EVIDENCE_KINDS]),
+  project_id: Type.String(),
+  /** code: the repository's path on its platform, the file in it, the line, and the words found there */
+  repo: Type.Optional(Type.String()),
+  path: Type.Optional(Type.String()),
+  line: Type.Optional(Type.Integer()),
+  text: Type.Optional(Type.String()),
+  quote: Type.Optional(Type.String()),
+  /** where the words come from: what was written, or a screenshot */
+  from: Type.Optional(Type.Enum(['report', 'picture'])),
+  /** lesson, similar: which one; `label` is what people call it */
+  ref: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  /** lesson: who taught it */
+  by: Type.Optional(Type.String()),
+});
+export type RequestEvidence = Static<typeof RequestEvidence>;
+
+/** Another place that fits, or one offered when nothing was found, and why. */
+export const RequestCandidate = Type.Object({ project_id: Type.String(), why: Type.String() });
+export type RequestCandidate = Static<typeof RequestCandidate>;
+
+/** What was found out before a person is asked (第 36 条); only places its reader sees. */
+export const RequestQuestion = Type.Object({
+  /** the places gone through; looked: false: its code could not be read yet, which is not 「没找到」 */
+  looked: Type.Array(Type.Object({ project_id: Type.String(), looked: Type.Boolean() })),
+  candidates: Type.Array(RequestCandidate),
+  /** a name in the person's own words that nothing they see goes by */
+  named: Nullable(Type.String()),
+});
+export type RequestQuestion = Static<typeof RequestQuestion>;
+
+/** All its author hears of a request someone else looks into (第 38 条). */
+export const REQUEST_PROGRESS = ['looking', 'fixing', 'review', 'done', 'dropped'] as const;
+export type RequestProgress = (typeof REQUEST_PROGRESS)[number];
 
 export const REQUEST_TEXT_MAX = 4000;
 
@@ -75,12 +118,41 @@ export const CreateRequest = Type.Object(
 );
 export type CreateRequest = Static<typeof CreateRequest>;
 
-/** POST …/requests/:id/answer: where the code is. */
+/** POST …/requests/:id/answer: where the code is, or a few more words to look again with. */
 export const AnswerRequest = Type.Object(
-  { place: Uuid, rev: Type.Integer() },
+  {
+    place: Type.Optional(Uuid),
+    text: Type.Optional(Type.String({ maxLength: REQUEST_TEXT_MAX })),
+    rev: Type.Integer(),
+  },
   { additionalProperties: false },
 );
 export type AnswerRequest = Static<typeof AnswerRequest>;
+
+/** POST …/requests/:id/not-here (第 37 条): the right place, or nothing: it is looked for again. */
+export const NotHere = AnswerRequest;
+export type NotHere = AnswerRequest;
+
+/** POST …/requests/:id/hand-over and …/restart. */
+export const RequestRev = Type.Object({ rev: Type.Integer() }, { additionalProperties: false });
+export type RequestRev = Static<typeof RequestRev>;
+
+/** GET …/requests/stats (第 44 条), over the last `days`. */
+export const RequestStatsQuery = Type.Object({
+  days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
+});
+export type RequestStatsQuery = Static<typeof RequestStatsQuery>;
+export const RequestStats = Type.Object({
+  /** those the AI looked for and that are tickets now; said by a person at once or the only place: not counted */
+  total: Type.Integer(),
+  /** of them, found by the AI and never moved */
+  first_right: Type.Integer(),
+  /** of them, a person was asked */
+  asked: Type.Integer(),
+  /** how often a ticket stopped for a person, on average */
+  stops_per_ticket: Type.Number(),
+});
+export type RequestStats = Static<typeof RequestStats>;
 
 /** POST …/request-files: the file is the body; one sent again under the same `file_id` is kept once. */
 export const UploadRequestFileQuery = Type.Object({
@@ -93,7 +165,10 @@ export const DeleteRequestQuery = Type.Object({ rev: Type.Integer() });
 export type DeleteRequestQuery = Static<typeof DeleteRequestQuery>;
 
 export const RequestListQuery = Type.Object({
+  /** as its reader is told: one that someone else looks into waits, until it is fixed or dropped */
   status: Type.Optional(Type.Enum([...REQUEST_STATUSES])),
+  /** the one a ticket came from; whoever reads the ticket reads it */
+  ticket_id: Type.Optional(Uuid),
   /** the last row of the page before */
   cursor: Type.Optional(Uuid),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
@@ -122,6 +197,24 @@ export const RequestView = Type.Object({
   ),
   /** where it was said to go, or went; null also when the reader does not see that place */
   place: Nullable(RequestPlace),
+  /** what the place goes by, and the other places that fit too; only of places the reader sees */
+  evidence: Type.Array(RequestEvidence),
+  others: Type.Array(RequestCandidate),
+  /** finding: what it is at */
+  looking: Nullable(Type.Object({ similar: Type.Integer(), query: Nullable(Type.String()) })),
+  question: Nullable(RequestQuestion),
+  /** it was somewhere else before (「不是这里」): who moved it, and when */
+  moved: Nullable(Type.Object({ by: Type.Enum(['person', 'ai']), at: Type.String() })),
+  /** who may be asked to look (第 38 条); named whether or not there is anything to be found */
+  helper: Nullable(Type.Object({ user_id: Type.String(), name: Type.String() })),
+  /** who was asked to look; `at`: when they had seen to it that it is being fixed */
+  handed_to: Nullable(
+    Type.Object({ user_id: Type.String(), name: Type.String(), at: Nullable(Type.String()) }),
+  ),
+  /** its author, once someone else looks into it: the only thing told */
+  progress: Nullable(Type.Enum([...REQUEST_PROGRESS])),
+  /** the reader may answer, look again, or say 「不是这里」 now */
+  can: Type.Object({ answer: Type.Boolean(), restart: Type.Boolean(), move: Type.Boolean() }),
   /** the collection rules that found it name these; only those the reader sees */
   candidate_project_ids: Type.Array(Type.String()),
   /** field_unmatched: the values no rule takes */

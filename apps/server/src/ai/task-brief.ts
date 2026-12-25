@@ -7,6 +7,8 @@ export const TASK_STEP_TOOL = 'task_step';
 export const ASK_PERSON_TOOL = 'ask_person';
 export const SPLIT_TASK_TOOL = 'split_task';
 export const REQUEST_CHECK_TOOL = 'request_check';
+/** 任务里发现代码不在这里（§16.20.1 第 35 条） */
+export const NOT_HERE_TOOL = 'not_here';
 export const SUBMIT_ACCEPTANCE_TOOL = 'submit_acceptance_check';
 
 const list = (title: string, xs: string[]) =>
@@ -35,6 +37,10 @@ export function briefText(b: AiTaskBrief): string {
       b.repos.map((r) => `${r.path} (${r.clone_url}, branch ${r.default_branch})`),
     ),
     ...list('Change only these paths', b.paths),
+    ...list(
+      `Seen while looking for whose code this is; only a lead, overturn it when the code says otherwise (when the code to change is in none of the repositories above, call ${NOT_HERE_TOOL})`,
+      b.leads,
+    ),
     b.ai_notes
       ? `Added by the AI that opened this task (not checked by a person): ${b.ai_notes}`
       : '',

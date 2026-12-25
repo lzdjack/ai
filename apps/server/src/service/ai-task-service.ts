@@ -24,6 +24,7 @@ import {
   projects,
   repos,
   repoTargets,
+  ticketRequests,
   tickets,
   users,
 } from '../db/schema/index.ts';
@@ -221,6 +222,7 @@ export async function createTask(
     })),
     paths: n.paths,
     ai_notes: n.aiNotes,
+    leads: workItemId ? await leadsOf(tx, workItemId) : [],
     parent_task_id: parent?.id ?? null,
     ...(n.node && n.kind !== 'acceptance' ? { workflow_round: n.node.roundNo } : {}),
     ...(n.kind === 'acceptance' ? { writes_acceptance: true as const } : {}),
@@ -452,4 +454,27 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
         })),
     };
   });
+}
+
+/** 找代码时看到的（docs/06 §16.20.1 第 35 条），写进这张单的任务单；修的时候可以推翻 */
+async function leadsOf(tx: Tx, ticketId: string): Promise<string[]> {
+  const [r] = await tx
+    .select({ leads: ticketRequests.leads })
+    .from(ticketRequests)
+    .where(and(eq(ticketRequests.ticketId, ticketId), isNull(ticketRequests.deletedAt)));
+  return [
+    ...(r?.leads?.evidence ?? []).flatMap((e) =>
+      e.kind === 'code' ? [`${e.repo} ${e.path}:${e.line}: ${e.text}`] : [],
+    ),
+    ...(r?.leads?.clues ?? []),
+  ];
+}
+
+/** 这个任务在当前这一轮里推过代码没有（Git 代理记的，不信 AI 说的） */
+export async function pushedThisRound(tx: Tx, t: typeof aiTasks.$inferSelect): Promise<boolean> {
+  const { rows } = await tx.execute(sql`
+    select 1 from git_pushes g where g.task_id = ${t.id} and g.outcome = 'pushed'
+      and g.created_at >= coalesce((select r.created_at from rounds r
+        where r.flow_instance_id = ${t.workflowInstanceId}), '-infinity') limit 1`);
+  return rows.length > 0;
 }

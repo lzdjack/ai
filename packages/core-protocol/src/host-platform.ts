@@ -193,6 +193,8 @@ export type DeepLink =
   | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: 'code' }
   /** an AI colleague topic (a card the phone sent to the computer, 「在电脑上提醒我」) */
   | { kind: 'ai_session'; workspace_id: string; session_id: string }
+  /** something said that has no ticket yet (06 §16.20.1) */
+  | { kind: 'request'; workspace_id: string; request_id: string }
   /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
   | { kind: 'join'; invitation: string }
   /** `cloudcraft://sso?code=…` / `?error=…`: the company's sign-in finished in the browser (M3p) */
@@ -206,6 +208,10 @@ export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') 
 /** `cloudcraft://workspaces/<ws>/ai/<session>` */
 export const aiSessionLink = (workspaceId: string, sessionId: string) =>
   `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/ai/${encodeURIComponent(sessionId)}`;
+
+/** `cloudcraft://workspaces/<ws>/requests/<id>` */
+export const requestLink = (workspaceId: string, requestId: string) =>
+  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/requests/${encodeURIComponent(requestId)}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -234,6 +240,14 @@ export function parseDeepLink(link: string): DeepLink | null {
   const [a, ws, b, id] = parts;
   if (parts.length === 4 && a === 'workspaces' && b === 'ai' && UUID.test(ws!) && UUID.test(id!))
     return { kind: 'ai_session', workspace_id: ws!, session_id: id! };
+  if (
+    parts.length === 4 &&
+    a === 'workspaces' &&
+    b === 'requests' &&
+    UUID.test(ws!) &&
+    UUID.test(id!)
+  )
+    return { kind: 'request', workspace_id: ws!, request_id: id! };
   if (
     parts.length === 4 &&
     a === 'workspaces' &&

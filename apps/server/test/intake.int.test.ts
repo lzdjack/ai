@@ -16,12 +16,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { Type } from 'typebox';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { DEFAULT_FIND_SETTINGS } from '../src/service/find-code-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -219,6 +220,8 @@ beforeAll(async () => {
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     collectIntervalMs: 50,
+    // no AI here: with nothing left to spend, a report whose place is not known waits for a person at once
+    find: { ...DEFAULT_FIND_SETTINGS, dailyTokens: 0 },
     sources,
     checker: createDb(t.checkerUrl, { max: 2 }),
   });
@@ -476,9 +479,10 @@ describe('intake (06 §4)', () => {
     expect(await ticketsOf(gone.external_id)).toHaveLength(0);
     const waiting = async () =>
       (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[];
+    await vi.waitFor(async () => expect(await waiting()).toHaveLength(2), 5000);
     const list = await waiting();
     const multi = list.find((x) => x.source?.key === both.key)!;
-    expect(multi).toMatchObject({ origin: 'collect', reason: 'not_found', ticket: null });
+    expect(multi).toMatchObject({ origin: 'collect', reason: 'quota', ticket: null });
     expect(multi.candidate_project_ids.sort()).toEqual([A.projectId, project2].sort());
     const left = list.find((x) => x.source?.key === gone.key)!;
     expect(left.reason).toBe('skipped_transient');
@@ -512,6 +516,49 @@ describe('intake (06 §4)', () => {
     expect(await waiting()).toEqual([]);
   });
 
+  it.each([
+    ['being fixed', 'fixing', 'fixing'],
+    ['handed in', 'delivered', 'in_review'],
+  ])(
+    '「不是这里」 of a collected ticket %s: a new one takes its number and its report, collected again it is not made twice',
+    async (_name, round, status) => {
+      const r = report({ tags: ['a'] });
+      platform.reports.push(r);
+      await collect();
+      const [old] = await ticketsOf(r.external_id);
+      await su.query(`update rounds set status = $2 where ticket_id = $1`, [old!.id, round]);
+      await su.query(`update tickets set status = $2 where id = $1`, [old!.id, status]);
+      const of = async (ticketId: string) =>
+        (await call('GET', `${ws()}/requests?ticket_id=${ticketId}`)).body.items as RequestView[];
+      const [req] = await of(old!.id as string);
+      const moved = await call('POST', `${ws()}/requests/${req!.id}/not-here`, {
+        place: project2,
+        rev: req!.rev,
+      });
+      expect(moved.body).toMatchObject({
+        status: 'ticketed',
+        place: { project_id: project2, by: 'person' },
+        ticket: { no: req!.ticket!.no },
+      });
+      const now = await ticketsOf(r.external_id);
+      expect(now).toHaveLength(1);
+      expect(now[0]).toMatchObject({ project_id: project2 });
+      expect(now[0]!.id).not.toBe(old!.id);
+      const rounds = await su.query(
+        `select id, status, round_no from rounds where ticket_id = $1`,
+        [now[0]!.id],
+      );
+      expect(rounds.rows).toMatchObject([{ status: 'queued', round_no: 1 }]);
+      const page = await call('GET', `${ws()}/tickets/${now[0]!.id as string}`);
+      expect(JSON.stringify(page.body)).not.toContain(old!.id);
+      // the same hand-over again, twice
+      await collect();
+      await collect();
+      expect((await ticketsOf(r.external_id)).map((x) => x.id)).toEqual([now[0]!.id]);
+      expect(await of(old!.id as string)).toEqual([]);
+    },
+  );
+
   it('a rule that names no project: its reports wait while there are several, one that names a project goes first', async () => {
     const saved = await call('PUT', `${ws()}/connectors/${src}/triggers`, {
       project_id: null,
@@ -529,7 +576,7 @@ describe('intake (06 §4)', () => {
     expect(t1).toMatchObject({ project_id: A.projectId });
     expect(
       (await su.query(`select place from ticket_requests where ticket_id = $1`, [t1!.id])).rows,
-    ).toEqual([{ place: { project_id: A.projectId, by: 'only' } }]);
+    ).toEqual([{ place: { project_id: A.projectId, by: 'only', sure: true } }]);
 
     // a second place: nobody knows which one any more
     await su.query(
@@ -542,10 +589,13 @@ describe('intake (06 §4)', () => {
     await collect();
     await collect();
     expect(await ticketsOf(unsure.external_id)).toEqual([]);
-    const rows = (
-      (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[]
-    ).filter((x) => x.source?.key === unsure.key);
-    expect(rows).toMatchObject([{ reason: 'not_found', candidate_project_ids: [] }]);
+    const rows = await vi.waitFor(async () => {
+      const found = (
+        (await call('GET', `${ws()}/requests?status=waiting`)).body.items as RequestView[]
+      ).filter((x) => x.source?.key === unsure.key);
+      expect(found).toMatchObject([{ reason: 'quota', candidate_project_ids: [] }]);
+      return found;
+    }, 5000);
 
     // nobody was named to fix it: once a person says where, the project picks someone and starts at once
     await su.query(`update projects set no_owner_policy = 'auto' where id = $1`, [A.projectId]);

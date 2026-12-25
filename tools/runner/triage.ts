@@ -143,7 +143,7 @@ async function startTriageDrillModel(): Promise<{
                 index: 1,
                 id: `call_proj_${calls}`,
                 type: 'function',
-                function: { name: 'list_projects_brief', arguments: '{}' },
+                function: { name: 'list_code_places', arguments: '{}' },
               },
             ],
           }),

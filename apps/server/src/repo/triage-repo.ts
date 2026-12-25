@@ -173,6 +173,8 @@ export async function ensureTriageSessionRepo(
           eq(aiSessions.agentProfileId, teamProfileId),
           eq(aiSessions.workItemId, ticketId),
           eq(aiSessions.kind, 'triage'),
+          // the one that looked for a request's code is about the request, not a ticket
+          isNull(aiSessions.aboutKind),
           isNull(aiSessions.deletedAt),
         ),
       )
@@ -451,7 +453,7 @@ export async function findSimilarTicketsRepo(
   });
 }
 
-/** 本空间所有未归档项目及其仓库和收单条件（list_projects_brief 工具用） */
+/** 本空间所有未归档项目及其仓库和收单条件（list_code_places 工具用） */
 export async function listProjectsBriefRepo(tx: AnyTx) {
   const projs = await tx
     .select({ id: projects.id, name: projects.name, slug: projects.slug })

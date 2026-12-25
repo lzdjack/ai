@@ -123,7 +123,9 @@ export function turnClock(
     }
     const limit =
       session.kind === 'triage'
-        ? s.triageTurnMs
+        ? session.aboutKind === 'request'
+          ? s.findTurnMs
+          : s.triageTurnMs
         : session.kind === 'task'
           ? s.taskTurnMs
           : s.turnMs;

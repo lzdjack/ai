@@ -541,6 +541,8 @@ export const TicketSummary = Type.Object({
   waiting_reporter: Type.Optional(Type.Boolean()),
   /** 有正在等待当前查看者（站内提单人本人）填写的补充信息表单 */
   waiting_reporter_me: Type.Optional(Type.Boolean()),
+  /** being fixed where the AI thinks its code is, though somewhere else fits too: that place's name (第 35 条) */
+  guessed_place: Nullable(Type.String()),
   updated_at: Type.String(),
 });
 export type TicketSummary = Static<typeof TicketSummary>;

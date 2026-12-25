@@ -12,7 +12,8 @@ import { aiSessions, aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks } from '../repo/ai-task-repo.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
-import { createTask } from '../service/ai-task-service.ts';
+import { createTask, pushedThisRound } from '../service/ai-task-service.ts';
+import { DEFAULT_FIND_SETTINGS, moveByAi } from '../service/find-code-service.ts';
 import { tr } from '../service/i18n.ts';
 import { tellRoundStopped } from '../service/round-notice.ts';
 import {
@@ -27,6 +28,7 @@ import {
 import type { ActionClass } from './guard.ts';
 import {
   ASK_PERSON_TOOL,
+  NOT_HERE_TOOL,
   REQUEST_CHECK_TOOL,
   SPLIT_TASK_TOOL,
   START_TASK_TOOL,
@@ -411,6 +413,51 @@ const submitAcceptanceTool = (d: WorkToolDeps) =>
       }),
   });
 
+/** 代码不在这张单的几个仓库里（§16.20.1 第 35 条）：这张单停下，带着线索换地方重新找 */
+const notHereTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: NOT_HERE_TOOL,
+    version: '1',
+    description:
+      'In a task: the code this ticket is about is in none of its repositories. Only when you have looked and nothing there can be changed to fix it, and before you push anything. The ticket stops here and its place is looked for again with what you found; it cannot be used when a person said the place.',
+    parameters: obj({
+      why: str({ minLength: 1, maxLength: 400, description: 'what you looked at, for a person' }),
+      clue: opt(
+        str({
+          maxLength: 400,
+          description: 'what may tell where it is: a service, a page, a name',
+        }),
+      ),
+    }),
+    effect: 'idempotent',
+    classify: () => ON_COMPUTER,
+    describe: (a) => a.why,
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const taskId = s.taskId;
+        return acting(d, call, async (tx, ctx) => {
+          const [t] = await tx.select().from(aiTasks).where(eq(aiTasks.id, taskId));
+          if (!t?.workItemId || t.parentTaskId) return Refused('task.not_here');
+          if (await pushedThisRound(tx, t))
+            return Refused('request.locked, code was pushed already: finish it or ask the person');
+          const clue = [a.why, a.clue].filter(Boolean).join(' ');
+          const out = await moveByAi(tx, ctx, t.workItemId, clue, d.find ?? DEFAULT_FIND_SETTINGS);
+          if (!out)
+            return Refused(
+              `request.locked, this place was not found by the system: tell the person with ${ASK_PERSON_TOOL} (blocked: only_person)`,
+            );
+          return {
+            text:
+              out === 'finding'
+                ? 'Noted: the place is looked for again and this task is over. End your turn.'
+                : 'Noted: a person is asked where it is and this task is over. End your turn.',
+          };
+        });
+      }),
+  });
+
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskStep(d),
@@ -418,4 +465,5 @@ export const taskTools = (d: WorkToolDeps): AiTool[] => [
   splitTask(d),
   requestCheckTool(d),
   submitAcceptanceTool(d),
+  notHereTool(d),
 ];

@@ -39,7 +39,7 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     burst: true,
     desktop: true,
     mobile: true,
-    events: ['round_needs_help'],
+    events: ['round_needs_help', 'request_asking', 'request_handed_over'],
   },
   {
     key: 'review',
@@ -49,7 +49,7 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     events: ['round_delivered', 'merge_review', 'approval_waiting', 'release_relay'],
   },
   { key: 'retest', actionable: true, desktop: true, mobile: true, events: ['retest_ready'] },
-  { key: 'test_result', desktop: true, mobile: false, events: ['retest_passed'] },
+  { key: 'test_result', desktop: true, mobile: false, events: ['retest_passed', 'request_fixed'] },
   {
     key: 'release_failed',
     locked: true,

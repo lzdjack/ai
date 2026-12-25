@@ -18,6 +18,7 @@ import { taskTools } from './ai/task-tools.ts';
 import { memoryTools } from './ai/memory-tools.ts';
 import { recallTools } from './ai/recall-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
+import { findCodeTools } from './ai/find-code-tools.ts';
 import { triageTools } from './ai/triage-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import type { AiTool } from './ai/tools.ts';
@@ -43,6 +44,7 @@ import {
   pushSettings,
   secondReviewSettings,
   sourceSettings,
+  findCodeSettings,
   triageSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
@@ -151,6 +153,7 @@ if (role === 'sys' || role === 'all')
     },
     routines: routineSettings(c),
     triage: triageSettings(c),
+    find: findCodeSettings(c),
     onError: (e) => console.error('cc-sys', e),
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
@@ -200,6 +203,7 @@ if (role === 'ai-worker' || role === 'all') {
     attention: routineSettings(c).attention,
     handIn: computer.handIn,
     askMax: c.CC_AI_TASK_ASK_MAX,
+    find: findCodeSettings(c),
   };
   // 结果卡上的按钮能调的工具：只含个人 AI 同事工具（不含团队同事分诊工具，§16.19「按钮」）
   const aiTools: AiTool[] = [
@@ -210,6 +214,15 @@ if (role === 'ai-worker' || role === 'all') {
     ...memoryTools(workDeps),
     ...recallTools(workDeps, c.CC_AI_TASK_RECALL_MAX),
     ...computer.tools,
+    ...findCodeTools({
+      db,
+      vault,
+      evidenceDir: workDeps.evidenceDir,
+      proxy,
+      find: findCodeSettings(c),
+      leaseSettings: settings,
+      connectors: sources?.connectors,
+    }),
     ...triageTools({
       db,
       triage: triageSettings(c),

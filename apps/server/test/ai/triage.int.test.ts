@@ -589,7 +589,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     const triageSkill = allSkills.items.find((s) => s.skill_key === INTAKE_TRIAGE);
     expect(triageSkill).toBeDefined();
     expect(triageSkill!.kind).toBe('triage');
-    expect(triageSkill!.latest.version_no).toBe(2);
+    expect(triageSkill!.latest.version_no).toBe(3);
 
     const pool = await projectSkillList(db, A.userId, A.workspaceId, A.projectId);
     expect(pool.items.some((s) => s.skill_key === INTAKE_TRIAGE || s.kind === 'triage')).toBe(
@@ -644,7 +644,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
           [
             fauxToolCall('find_tickets', {}),
             fauxToolCall('read_ticket', {}),
-            fauxToolCall('list_projects_brief', {}),
+            fauxToolCall('list_code_places', {}),
             fauxToolCall('find_similar_tickets', { query: '账单导出分页重复' }),
           ],
           { stopReason: 'toolUse' },
@@ -665,7 +665,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
       }
       if (done.length === 5) {
         const readCall = done.find((c) => c.name === 'read_ticket')!;
-        const projCall = done.find((c) => c.name === 'list_projects_brief')!;
+        const projCall = done.find((c) => c.name === 'list_code_places')!;
         const simCall = done.find((c) => c.name === 'find_similar_tickets')!;
         const assCall = done.find((c) => c.name === 'suggest_assignees')!;
         capturedSim = simCall.text;
@@ -813,7 +813,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
       .body as unknown as TicketTriageView;
     expect(viewOwner.latest?.status).toBe('done');
     expect(viewOwner.latest?.missing_keys).toEqual(['repro_steps']); // error_text 已剔除
-    expect(viewOwner.latest?.skill).toMatchObject({ id: triageSkill!.id, version: 2 });
+    expect(viewOwner.latest?.skill).toMatchObject({ id: triageSkill!.id, version: 3 });
     expect(JSON.stringify(viewOwner.latest?.card)).toContain('ticket:M-901');
     expect(JSON.stringify(viewOwner.latest?.card)).toContain('ticket:M-902');
     // field 零件不含 button / diff
@@ -1036,12 +1036,12 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     });
     expect(openedTask.owner_user_id).toBe(fixerId);
 
-    // 7. 已开修后再改项目 → 409 triage.project_locked；但把负责人改成另一名项目成员 fixer2Id 允许
+    // 7. 已开修后再改项目 → 409 ticket.project_locked；但把负责人改成另一名项目成员 fixer2Id 允许
     const locked = await call('POST', `${base}/${mainResultId}/fields/project/change`, adminId, {
       value: A.projectId,
     });
     expect(locked.status).toBe(409);
-    expect(locked.body.code).toBe('triage.project_locked');
+    expect(locked.body.code).toBe('ticket.project_locked');
 
     const changedAssignee = await call(
       'POST',

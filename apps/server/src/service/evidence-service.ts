@@ -354,16 +354,28 @@ export function readEvidenceJson(dir: string, e: typeof evidences.$inferSelect):
   return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as unknown) : null;
 }
 
-/** The file of an evidence the user can see (RLS decides), or 404. */
+/** The file of an evidence the user can see (RLS decides), or one they uploaded themselves; else 404. */
 export function evidenceFile(db: Db, dir: string, userId: string, ws: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx) => {
     const [e] = await tx
       .select()
       .from(evidences)
       .where(and(eq(evidences.id, id), isNull(evidences.deletedAt)));
-    if (!e || e.storageState !== 'active') throw new ApiFailure(404, 'evidence.not_found');
-    const file = fileOf(dir, ws, e.sha256, e.contentType);
-    if (!fs.existsSync(file)) throw new ApiFailure(404, 'evidence.not_found');
-    return { file, contentType: e.contentType, sha256: e.sha256 };
+    const [own] = e
+      ? []
+      : await tx
+          .select()
+          .from(requestFiles)
+          .where(
+            and(
+              eq(requestFiles.id, id),
+              eq(requestFiles.uploadedBy, userId),
+              isNull(requestFiles.deletedAt),
+            ),
+          );
+    const f = e?.storageState === 'active' ? e : own;
+    const file = f && fileOf(dir, ws, f.sha256, f.contentType);
+    if (!file || !fs.existsSync(file)) throw new ApiFailure(404, 'evidence.not_found');
+    return { file, contentType: f.contentType, sha256: f.sha256 };
   });
 }

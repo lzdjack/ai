@@ -35,7 +35,12 @@ import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
 import type { AiReviewer } from './guard.ts';
-import { backgroundHook, INSTRUCTIONS, TRIAGE_INSTRUCTIONS } from './context.ts';
+import {
+  backgroundHook,
+  INSTRUCTIONS,
+  FIND_CODE_INSTRUCTIONS,
+  TRIAGE_INSTRUCTIONS,
+} from './context.ts';
 import {
   inboxByClientId,
   markWithdrawn,
@@ -56,7 +61,14 @@ import { coreTools } from './core-tools.ts';
 import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
-import { haltCall, toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
+import {
+  forTriage,
+  haltCall,
+  toolGate,
+  toolRegistration,
+  type AiTool,
+  type AiToolSession,
+} from './tools.ts';
 import { afterTaskTurn, tellTicket } from '../service/ai-task-resume.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
 import { SessionView, type Generating } from './view.ts';
@@ -156,7 +168,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
 
   async function run(): Promise<void> {
     await loadSessions();
-    const isTriage = [...sessions.values()].some((x) => x.kind === 'triage');
+    const triage = [...sessions.values()].find((x) => x.kind === 'triage');
     const { background, layoutSkill } = backgroundHook(s, inTx, sessionOf, {
       db: d.db,
       ws: lease.workspaceId,
@@ -171,15 +183,24 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       reviewer: d.reviewer,
       session: sessionOf,
     };
-    const tools = isTriage
-      ? d.tools.filter((t) => t.triageOnly)
+    const tools = triage
+      ? d.tools.filter((t) => forTriage(t, triage))
       : [...coreTools(inTx), ...d.tools.filter((t) => !t.triageOnly)];
     const registry = createRegistry();
     registry.install(
       defineExtension({
         name: 'cloudcraft',
         sections: [
-          section('role', () => (isTriage ? TRIAGE_INSTRUCTIONS : INSTRUCTIONS), { tag: false }),
+          section(
+            'role',
+            () =>
+              !triage
+                ? INSTRUCTIONS
+                : triage.aboutKind === 'request'
+                  ? FIND_CODE_INSTRUCTIONS
+                  : TRIAGE_INSTRUCTIONS,
+            { tag: false },
+          ),
         ],
         tools: tools.map((t) => toolRegistration(t, toolDeps)),
         hooks: [
@@ -250,7 +271,12 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           conversationId === root.id ? root : await harness.conversation(conversationId, ctx);
         if (!conversation) throw new Error(`conversation ${conversationId} is missing`);
         const session = await sessionOf(conversationId);
-        const maxTurns = session.kind === 'triage' ? s.triageMaxModelCalls : s.maxTurns;
+        const maxTurns =
+          session.kind !== 'triage'
+            ? s.maxTurns
+            : session.aboutKind === 'request'
+              ? s.findMaxModelCalls
+              : s.triageMaxModelCalls;
         const agent = await conversation.agent(ctx);
         if (agent.maxTurns !== maxTurns) await conversation.configure({ maxTurns }, ctx);
         const view = new SessionView({

@@ -30,6 +30,7 @@ import {
   AI_SETUP_STEPS,
   AI_TURN_END_REASONS,
 } from './ai-colleague.ts';
+import { ATTACHMENTS_PER_REQUEST } from './api-attachments.ts';
 import {
   AiCommandRun,
   AiFileChange,
@@ -106,6 +107,8 @@ export const AiRef = Type.Object({
   /** skill：哪份，问的时候草稿是第几版 */
   skill_id: Type.Optional(uuid),
   rev: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** file：POST …/request-files 传上来、还没用掉的那一份 */
+  file_id: Type.Optional(uuid),
   /** setup：向导的哪一步 */
   setup_step: Type.Optional(Type.Enum([...AI_SETUP_STEPS])),
   /**
@@ -121,13 +124,13 @@ export const AiRef = Type.Object({
   args: Type.Optional(
     Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()])),
   ),
-  /** 服务端写的：单号、Skill 的名字或按钮上的字 */
+  /** 服务端写的：单号、Skill 的名字、按钮上的字或附件名 */
   title: Type.Optional(Type.String({ maxLength: 200 })),
   /** 服务端写的：log 那一步自己起的名字 */
   step_title: Type.Optional(Type.String({ maxLength: 200 })),
 });
 export type AiRef = Static<typeof AiRef>;
-const Refs = Type.Optional(Type.Array(AiRef, { minItems: 1, maxItems: 5 }));
+const Refs = Type.Optional(Type.Array(AiRef, { minItems: 1, maxItems: ATTACHMENTS_PER_REQUEST }));
 
 /** 建议稿（§16.1 Skills）：AI 写好的整篇，人点「用这一版」才进草稿 */
 export const AiSuggestion = Type.Object({
@@ -223,6 +226,8 @@ export const AiItem = Type.Object({
   step: Type.Optional(AiTaskStepT),
   /** tool：开出来的任务（主对话里显示成任务卡） */
   task_session_id: Type.Optional(uuid),
+  /** tool：主对话里说一句报的问题（§16.20.1 第 43 条），卡跟着它走到哪一步变 */
+  request_id: Type.Optional(uuid),
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({

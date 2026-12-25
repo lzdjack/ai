@@ -22,6 +22,7 @@ import {
   sendAiCardToPc,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
+import { getRequest } from '../../src/service/request-service.ts';
 import { createSkill, skillDetail } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
@@ -173,6 +174,43 @@ const supplements = async () =>
   ).rows[0]!.s.map((x) => x.text);
 
 describe('AI 同事替人办事', () => {
+  it('说一句报个问题：带着贴的截图建单，不出卡；别人传的附件指不了', async () => {
+    const shot = async (who: Who) => {
+      const id = crypto.randomUUID();
+      await su.query(
+        `insert into request_files (id, workspace_id, uploaded_by, name, sha256, content_type, size_bytes)
+         values ($1, $2, $3, 'shot.png', 'x', 'image/png', 10)`,
+        [id, who.workspaceId, who.userId],
+      );
+      return id;
+    };
+    const a = await createAiTopic(db, A, {});
+    const [mine, theirs] = [await shot(A), await shot(O)];
+    await expect(
+      say(A, a.id, { calls: [] }, [{ kind: 'file', file_id: theirs }]),
+    ).rejects.toMatchObject({ code: 'ai.ref_not_found' });
+    await say(
+      A,
+      a.id,
+      { calls: [[{ name: 'new_ticket', args: { text: '补卡点了没反应', file_ids: [mine] } }]] },
+      [{ kind: 'file', file_id: mine }],
+    );
+    const d = await ended(A, a.id, 1);
+    expect(d.approvals).toEqual([]);
+    expect(lastAsked()).toContain(`file_id="${mine}"`);
+    expect(d.items.find((x) => x.kind === 'user')?.refs).toEqual([
+      { kind: 'file', file_id: mine, title: 'shot.png' },
+    ]);
+    const id = d.items.find((x) => x.tool?.name === 'new_ticket')?.request_id;
+    const r = await getRequest(db, A.userId, A.workspaceId, id!);
+    expect(r).toMatchObject({ origin: 'chat', text: '补卡点了没反应', created_by: A.userId });
+    expect(r.files.map((f) => f.id)).toEqual([mine]);
+    // 交出去的不能再跟着另一句话交一次
+    await expect(
+      say(A, a.id, { calls: [] }, [{ kind: 'file', file_id: mine }]),
+    ).rejects.toMatchObject({ code: 'ai.ref_not_found' });
+  });
+
   it('一张单一个话题：再点回到原来那个，模型知道在哪张单上，别的空间的人开不了', async () => {
     const a = await createAiTopic(db, A, { work_item_id: ticketId });
     expect(a).toMatchObject({ kind: 'topic', title: 'Login button does nothing' });

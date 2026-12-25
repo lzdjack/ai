@@ -34,7 +34,7 @@ import {
 } from '@cloudcraft/kernel-git/search';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { withLeaseTx, type Db, type Lease, type Tx } from '../db/client.ts';
+import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { connectors, repos, runners, workItems } from '../db/schema/index.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { CODE_FETCH, queueCodeFetch } from './code-fetch-queue.ts';
@@ -55,8 +55,15 @@ const LEASE_SECONDS = 12 * 60;
 
 type Obj = Record<string, unknown>;
 type Deps = { db: Db; sources: SourceSettings };
-/** as whom the repository is read (row security); see above for what is not checked */
-type As = { workspaceId: string; userId: string };
+/**
+ * as whom the repository is read (row security); see above for what is not checked. `inTx`: the caller's own
+ * way in, for one nobody owns (a report collected for the whole workspace)
+ */
+export type As = { workspaceId: string } & ({ userId: string } | { inTx: InTx });
+type InTx = <T>(fn: (tx: Tx, ctx: ActorCtx) => Promise<T>) => Promise<T>;
+
+const enter = <T>(d: Deps, as: As, fn: (tx: Tx, ctx: ActorCtx) => Promise<T>): Promise<T> =>
+  'inTx' in as ? as.inTx(fn) : inWorkspace(d.db, as.userId, as.workspaceId, fn);
 
 // ---------- which way a repository is looked at ----------
 
@@ -184,9 +191,7 @@ async function ask<T extends CodeSearch | CodeRead>(
   const signal = AbortSignal.timeout(waitMs);
   try {
     return await within(signal, async () => {
-      const o = await inWorkspace(d.db, as.userId, as.workspaceId, (tx) =>
-        openRepo(tx, d.sources, as.workspaceId, repoId),
-      );
+      const o = await enter(d, as, (tx) => openRepo(tx, d.sources, as.workspaceId, repoId));
       if (!o) throw new ApiFailure(404, 'repo.not_found');
       // what an executor may take: it answers a little before the wait is over
       return f(o, signal, () => Math.max(500, ends - Date.now() - 1000));
@@ -213,9 +218,7 @@ async function copyOf(d: Deps, as: As, repoId: string, place: CodePlace, signal:
     if (c) return c;
     if (!asked) {
       asked = true;
-      await inWorkspace(d.db, as.userId, as.workspaceId, (tx, ctx) =>
-        queueCodeFetch(tx, ctx, repoId, { changed: false }),
-      );
+      await enter(d, as, (tx, ctx) => queueCodeFetch(tx, ctx, repoId, { changed: false }));
     }
     if ((cache.failedAt(place) ?? 0) >= since) return 'failed' as const;
     await sleep(POLL_MS);

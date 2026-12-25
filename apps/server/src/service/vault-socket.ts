@@ -4,12 +4,14 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import { ApiFailure } from './errors.ts';
-import type { Vault, VaultPluginCall } from './vault.ts';
+import type { Vault, VaultCodeAsk, VaultPluginCall } from './vault.ts';
 
 const MAX_BODY = 1024 * 1024;
 /** a plugin call has its own limit at the vault; this only catches a vault that stopped answering */
 const CALL_MS = 15 * 60_000;
 const GUIDES_MS = 60_000;
+/** one repository is waited for 10 seconds at most (code-search-service.ts) */
+const CODE_MS = 30_000;
 
 type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
 
@@ -27,7 +29,14 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(a === undefined ? undefined : JSON.stringify(a));
       };
-      let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string };
+      let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string } & {
+        ask?: VaultCodeAsk;
+        query?: string;
+        limit?: number;
+        path?: string;
+        from?: number;
+        to?: number;
+      };
       try {
         body = JSON.parse(text) as typeof body;
       } catch {
@@ -44,7 +53,11 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                 body.userId &&
                 body.taskId
               ? () => v.taskGit(body.ws!, body.userId!, body.taskId!)
-              : null;
+              : req.method === 'POST' && req.url === '/search-place' && body.ask
+                ? () => v.searchPlace(body.ask!, body.query ?? '', body.limit ?? 20)
+                : req.method === 'POST' && req.url === '/read-place' && body.ask && body.path
+                  ? () => v.readPlace(body.ask!, body.path!, body.from ?? 1, body.to ?? 1)
+                  : null;
       if (!run) return send(404);
       run().then(
         (ok) => send(200, { ok }),
@@ -91,5 +104,7 @@ export function vaultClient(socketPath: string): Vault {
     pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
+    searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
+    readPlace: (ask, path, from, to) => call('/read-place', { ask, path, from, to }, CODE_MS),
   };
 }
