@@ -1588,6 +1588,8 @@ describe('没接进来的仓库（第 15 项）', () => {
       ticket: null,
       attach: { repo: 'gate-sdk', state: 'ask', granted_by: null },
       can: { attach: true },
+      // 点头之前看得到是哪一行
+      evidence: [{ kind: 'code', path: 'src/tip.ts', line: 1, quote: FAR.gate.text }],
     });
     expect(await noticesOf(id)).toEqual([
       expect.objectContaining({ user_id: uid.wang, event_type: 'request_asking' }),
@@ -1866,6 +1868,7 @@ describe('没接进来的仓库（第 15 项）', () => {
     await attach();
     const hers = await get('wang', id);
     expect(hers).toMatchObject({ reason: 'not_connected', attach: { state: 'ask' } });
+    expect(hers.evidence).toHaveLength(1);
     await clean('looking');
     const told = (await noticesOf(id)).filter((n) => n.user_id === uid.lin);
     expect(JSON.stringify(told)).not.toContain('attendance');

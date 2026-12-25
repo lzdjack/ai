@@ -705,6 +705,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       learnt.find((l) => l.sourceTicketId === ticket.id && l.projectId === ticket.projectId);
     const { project_id, by, sure, moved, took_sec } = r.place ?? {};
     const open = r.status === 'waiting' || r.status === 'asking';
+    const attach = manages && !hidden ? attachOf(r, names) : null;
     return {
       id: r.id,
       origin: r.origin as RequestView['origin'],
@@ -743,10 +744,13 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
           : null,
       evidence: hidden
         ? []
-        : (r.leads?.evidence ?? []).filter(sees).map((e) => {
-            const name = e.kind === 'lesson' && taught.get(e.ref ?? '');
-            return name ? { ...e, by: name } : e;
-          }),
+        : (r.leads?.evidence ?? [])
+            // 等人点头加进来的还没有项目：找到的那行给点头的人看
+            .filter((e) => sees(e) || (attach?.state === 'ask' && e.kind === 'code'))
+            .map((e) => {
+              const name = e.kind === 'lesson' && taught.get(e.ref ?? '');
+              return name ? { ...e, by: name } : e;
+            }),
       others: hidden ? [] : (r.leads?.others ?? []).filter(sees),
       looking: looking.get(r.id) ?? null,
       question:
@@ -768,7 +772,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
         : null,
       helper: mayHandOver(r, userId) ? helper : null,
       handed_to: helpedBy(r, names),
-      attach: manages && !hidden ? attachOf(r, names) : null,
+      attach,
       progress: progress.get(r.id) ?? null,
       can: {
         answer: open && !hidden,
