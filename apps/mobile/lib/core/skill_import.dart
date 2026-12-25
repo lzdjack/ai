@@ -164,7 +164,6 @@ class SkillImport {
   /// A new Skill of its own, a draft that applies nowhere yet. Returns its id.
   Future<String> create({
     required String name,
-    required CreateSkillRequestKind kind,
     required String description,
     required String body,
     required Origin origin,
@@ -175,7 +174,6 @@ class SkillImport {
         ws: ws,
         body: CreateSkillRequest(
           name: name.trim(),
-          kind: kind,
           description: desc,
           summary: desc.isEmpty ? null : _cut(desc, 120),
           body: body,
@@ -189,7 +187,7 @@ class SkillImport {
     return d.id;
   }
 
-  /// The draft of the Skill it looks like: that one keeps its name and kind.
+  /// The draft of the Skill it looks like: that one keeps its name.
   Future<String> asVersionOf(String sid, {required String description, required String body}) async {
     final desc = description.trim();
     await _call((api, ws) async {
@@ -199,7 +197,6 @@ class SkillImport {
         sid: sid,
         body: SaveSkillDraftRequest(
           name: cur.draft?.name ?? cur.name,
-          kind: SaveSkillDraftRequestKind.fromJson((cur.draft?.kind.json ?? cur.kind.json)!),
           description: desc.isEmpty ? cur.description : desc,
           body: body,
           rev: cur.rev,

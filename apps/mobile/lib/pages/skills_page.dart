@@ -17,8 +17,6 @@ import '../ui/widgets.dart';
 import 'ai_parts.dart' show AiMark;
 import 'skill_import_page.dart';
 
-enum _Filter { all, coding, verify, card }
-
 String _hm(String iso) => DateFormat.Hm().format(DateTime.parse(iso).toLocal());
 
 class SkillsPage extends ConsumerStatefulWidget {
@@ -29,8 +27,6 @@ class SkillsPage extends ConsumerStatefulWidget {
 }
 
 class _SkillsPageState extends ConsumerState<SkillsPage> {
-  var _filter = _Filter.all;
-
   void _open(String? id) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => SkillEditPage(id: id)));
 
   void _import() => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const SkillImportPage()));
@@ -41,14 +37,8 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
     final c = context.cc;
     final async = ref.watch(skillsProvider);
     final list = async.value;
-    bool keep(SkillListItem s) => switch (_filter) {
-      _Filter.all => true,
-      _Filter.coding => s.kind == SkillListItemKind.coding,
-      _Filter.verify => s.kind == SkillListItemKind.verify,
-      _Filter.card => (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout),
-    };
-    final mine = list?.items.where((s) => !isBuiltin(s) && keep(s)).toList() ?? const [];
-    final builtin = list?.items.where((s) => isBuiltin(s) && keep(s)).toList() ?? const [];
+    final mine = list?.items.where((s) => !isBuiltin(s)).toList() ?? const [];
+    final builtin = list?.items.where(isBuiltin).toList() ?? const [];
     final noneOfMine = list != null && !list.items.any((s) => !isBuiltin(s));
     return CustomScrollView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -81,17 +71,6 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                   _RoundButton(icon: CupertinoIcons.add, blue: true, onTap: () => _open(null)),
                 ],
               ),
-              const SizedBox(height: 12),
-              CcSegmented<_Filter>(
-                items: [
-                  (_Filter.all, Text(l.mSkAll)),
-                  (_Filter.coding, Text(l.skKindCoding)),
-                  (_Filter.verify, Text(l.skKindVerify)),
-                  (_Filter.card, Text(l.skKindCard)),
-                ],
-                value: _filter,
-                onChanged: (f) => setState(() => _filter = f),
-              ),
               if (list == null)
                 Padding(
                   padding: const EdgeInsets.only(top: 40),
@@ -117,12 +96,12 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                   )
                 else if (mine.isNotEmpty)
                   CcGroup(
-                    rows: [for (final s in mine) _SkillRow(s, people: list.people, onTap: () => _open(s.id))],
+                    rows: [for (final s in mine) _SkillRow(s, staleDays: list.staleDays, onTap: () => _open(s.id))],
                   ),
                 if (builtin.isNotEmpty) ...[
                   _Group(title: l.skGroupBuiltin, n: builtin.length),
                   CcGroup(
-                    rows: [for (final s in builtin) _SkillRow(s, people: list.people, onTap: () => _open(s.id))],
+                    rows: [for (final s in builtin) _SkillRow(s, staleDays: list.staleDays, onTap: () => _open(s.id))],
                   ),
                 ],
               ],
@@ -190,35 +169,33 @@ class _Group extends StatelessWidget {
   }
 }
 
-/// The kind's mark: an eye for 验证, code brackets for 编码.
-/// 改代码蓝、验证绿、出卡紫（skills-page.tsx KindIcon）
-class _KindMark extends StatelessWidget {
-  const _KindMark(this.kind);
-  final SkillListItemKind kind;
+/// A Skill's mark (skills.css `.sk-ic`)
+class _SkillMark extends StatelessWidget {
+  const _SkillMark();
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    final (bg, icon) = switch (kind) {
-      SkillListItemKind.verify => (c.green, CupertinoIcons.eye),
-      SkillListItemKind.card || SkillListItemKind.layout => (c.purple, CupertinoIcons.square_stack_3d_up),
-      // 团队同事的青绿色 (skills.css `.sk-ic.is-triage`)
-      SkillListItemKind.triage => (c.teal, CupertinoIcons.square_stack_3d_up),
-      _ => (c.blue, CupertinoIcons.chevron_left_slash_chevron_right),
-    };
     return Container(
       width: 40,
       height: 40,
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(CcSize.rMd)),
-      child: Icon(icon, size: 20, color: const Color(0xFFFFFFFF)),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [c.purple.withValues(alpha: 0.75), c.purple],
+        ),
+        borderRadius: BorderRadius.circular(CcSize.rMd),
+      ),
+      child: const Icon(CupertinoIcons.layers_alt, size: 20, color: Color(0xFFFFFFFF)),
     );
   }
 }
 
 class _SkillRow extends StatelessWidget {
-  const _SkillRow(this.s, {required this.people, required this.onTap});
+  const _SkillRow(this.s, {required this.staleDays, required this.onTap});
   final SkillListItem s;
-  final Map<String, String> people;
+  final int staleDays;
   final VoidCallback onTap;
 
   @override
@@ -226,22 +203,7 @@ class _SkillRow extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     final d = s.draft;
-    final using = s.usage.map((u) => u.projectName).toList();
-    final sub = d != null
-        ? '${l.skUseDraft(s.latest.versionNo + 1)} · ${l.mSkSaved(_hm(d.savedAt))}'
-        // a new, imported or copied one not enabled anywhere yet (skills-page.tsx useText)
-        : s.status == SkillListItemStatus.draft
-        ? l.skUseDraft(s.latest.versionNo)
-        : s.everywhere
-        ? l.skUseEverywhere
-        // 出卡的不按项目启用，发布了就能在建定时的时候点名 (skills-page.tsx useText)
-        : (s.kind == SkillListItemKind.card || s.kind == SkillListItemKind.layout)
-        ? l.skUseCard(s.latest.versionNo)
-        : s.kind == SkillListItemKind.triage
-        ? l.skUseTriage(s.latest.versionNo)
-        : using.isEmpty
-        ? l.skUseNone
-        : l.mSkUsing(using.join(' · '));
+    final sub = [skillPlaces(s, l), if (d != null) l.mSkSaved(_hm(d.savedAt))].join(' · ');
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -249,7 +211,7 @@ class _SkillRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         child: Row(
           children: [
-            _KindMark(s.kind),
+            const _SkillMark(),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -273,6 +235,8 @@ class _SkillRow extends StatelessWidget {
             ),
             if (d != null || s.status == SkillListItemStatus.draft)
               CcTag(l.skDraft, tone: CcTagTone.orange)
+            else if (s.stale)
+              CcTag(l.skStale(staleDays))
             else if (isBuiltin(s))
               CcTag(l.skSrcOfficial),
           ],
@@ -401,7 +365,6 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
   final _name = TextEditingController();
   final _desc = TextEditingController();
   final _body = TextEditingController();
-  var _kind = SaveSkillDraftRequestKind.coding;
   bool _filled = false;
   bool _busy = false;
 
@@ -431,13 +394,6 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     _name.text = f?.name ?? d.name;
     _desc.text = f?.description ?? d.description;
     _body.text = f?.body ?? d.latest.body;
-    _kind = switch (f?.kind.json ?? d.kind.json) {
-      'verify' => SaveSkillDraftRequestKind.verify,
-      'layout' => SaveSkillDraftRequestKind.layout,
-      'triage' => SaveSkillDraftRequestKind.triage,
-      'card' => SaveSkillDraftRequestKind.card,
-      _ => SaveSkillDraftRequestKind.coding,
-    };
     _savedAt = f?.savedAt;
     _filled = true;
   }
@@ -466,7 +422,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     try {
       final d = await ref
           .read(skillProvider(_id).notifier)
-          .save(name: _name.text, kind: _kind, description: _desc.text, body: _body.text);
+          .save(name: _name.text, description: _desc.text, body: _body.text);
       if (_id == null) {
         // the new Skill's own page from now on
         ref.invalidate(skillProvider(d.id));
@@ -498,27 +454,6 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
         _busy = false;
         _error = e.offline || e.message.isEmpty ? l.mLoginServerDown : e.message;
       });
-    }
-  }
-
-  /// 出卡、搭界面、分诊的 Skill 不按项目启用，发布了就能选用 (skills-page.tsx `card`; the server refuses projects)
-  static bool _publishOnly(SkillDetailKind? k) =>
-      k == SkillDetailKind.card || k == SkillDetailKind.layout || k == SkillDetailKind.triage;
-
-  Future<void> _publish(SkillDetail d) async {
-    final l = L.of(context);
-    if (_dirty(d) && await _save() == null) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final done = await ref.read(skillProvider(d.id).notifier).publish();
-      if (mounted) setState(() => _fill(done));
-    } on ApiFailure catch (e) {
-      if (mounted) setState(() => _error = e.offline || e.message.isEmpty ? l.mLoginServerDown : e.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -598,18 +533,6 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                             _Banner(icon: CupertinoIcons.lock, text: l.skHeadBuiltin(d.latest.versionNo))
                           else if (_savedAt != null)
                             _Banner(icon: CupertinoIcons.desktopcomputer, text: l.mSkResume(_hm(_savedAt!))),
-                          if (_id == null) ...[
-                            CcSection(l.skFKind),
-                            CcSegmented<SaveSkillDraftRequestKind>(
-                              items: [
-                                (SaveSkillDraftRequestKind.coding, Text(l.skKindCoding)),
-                                (SaveSkillDraftRequestKind.verify, Text(l.skKindVerify)),
-                                (SaveSkillDraftRequestKind.card, Text(l.skKindCard)),
-                              ],
-                              value: _kind,
-                              onChanged: (k) => setState(() => _kind = k),
-                            ),
-                          ],
                           CcSection(l.skFName),
                           SkillField(controller: _name, placeholder: l.skFNamePh, readOnly: readOnly),
                           CcSection(l.mSkDesc),
@@ -648,30 +571,6 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
               child: readOnly
                   ? CcDock(
                       child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
-                    )
-                  : _publishOnly(d?.kind)
-                  ? Builder(
-                      builder: (_) {
-                        // a draft or unsaved text goes out as the next version; a copy not yet published
-                        // goes out as it is (skills-page.tsx `publish`)
-                        final changed = d!.draft != null || _dirty(d);
-                        final publish = changed || d.status == SkillDetailStatus.draft;
-                        return CcDock(
-                          // where each kind is used (skills-page.tsx EditorRail)
-                          note: switch (d.kind) {
-                            SkillDetailKind.layout => l.skRailLayoutHow,
-                            SkillDetailKind.triage => l.skRailTriageHow,
-                            _ => l.skRailCardHow(d.name),
-                          },
-                          child: CcPrimaryButton(
-                            label: publish
-                                ? l.skRailPublish(d.latest.versionNo + (changed ? 1 : 0))
-                                : l.skRailPublished(d.latest.versionNo),
-                            busy: _busy,
-                            onPressed: !ready || !publish ? null : () => _publish(d),
-                          ),
-                        );
-                      },
                     )
                   : CcDock(
                       note: d == null ? l.skEmptyNote : l.mSkNext(d.latest.versionNo),
@@ -913,19 +812,25 @@ class _EnableSheetState extends ConsumerState<_EnableSheet> {
     final c = context.cc;
     final d = ref.watch(skillProvider(widget.id)).value;
     if (d == null) return const SizedBox.shrink();
-    final checked = _checked ??= {for (final p in d.projects) p.projectId: p.applies};
+    // the version that goes out: a draft as the next one; a project still on an older one starts unticked
+    // (skills-page.tsx EditorRail)
+    final n = d.latest.versionNo + (d.draft != null ? 1 : 0);
+    bool uses(SkillProjectUse p) => p.applies && p.versionNo == n;
+    final checked = _checked ??= {for (final p in d.projects) p.projectId: uses(p)};
     final on = [
       for (final p in d.projects)
-        if (p.canManage && checked[p.projectId]! && !p.applies) p,
+        if (p.canManage && checked[p.projectId]! && !uses(p)) p,
     ];
     final off = [
       for (final p in d.projects)
-        if (p.canManage && !checked[p.projectId]! && p.applies) p,
+        if (p.canManage && !checked[p.projectId]! && uses(p)) p,
     ];
-    // a draft goes out as the next version; else the latest is what gets turned on
-    final n = d.latest.versionNo + (d.draft != null && on.isNotEmpty ? 1 : 0);
+    // nothing ticked or unticked: it is only published, for the fixed steps, schedules and workflows to pick
+    final only = on.isEmpty && off.isEmpty && (d.draft != null || d.status == SkillDetailStatus.draft);
     String names(List<SkillProjectUse> ps) => ps.map((p) => '「${p.name}」').join(l.orgSep);
-    final label = on.isNotEmpty && off.isNotEmpty
+    final label = only
+        ? l.skRailPublish(n)
+        : on.isNotEmpty && off.isNotEmpty
         ? l.skRailConfirmBoth(n, names(off), names(on))
         : on.isNotEmpty
         ? l.skRailConfirm(n, names(on))
@@ -981,7 +886,7 @@ class _EnableSheetState extends ConsumerState<_EnableSheet> {
         CcPrimaryButton(
           label: label,
           busy: _busy,
-          onPressed: on.isEmpty && off.isEmpty
+          onPressed: !only && on.isEmpty && off.isEmpty
               ? null
               : () async {
                   setState(() {
