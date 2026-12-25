@@ -18,7 +18,9 @@ const ccAiTones = [Color(0xFF4F8BFF), Color(0xFF9B5CFF), Color(0xFFFF5FA8)];
 const _aiSvg =
     '<svg viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/>'
     '<path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg>';
-const _skillsSvg =
+
+/// The Skills art, on the Dock tile and on each Skill of the Skills page
+const ccSkillsSvg =
     '<svg viewBox="0 0 24 24"><path d="M12 13.2l8.6-4.4L12 4.4 3.4 8.8z" fill="#fff"/>'
     '<path d="M3.4 12.6L12 17l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>'
     '<path d="M3.4 16.2L12 20.6l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg>';
@@ -60,7 +62,7 @@ class CcDockIcon extends StatelessWidget {
           stops: [0, .55, 1],
         ),
         null,
-        SvgPicture.string(_skillsSvg, width: 24, height: 24),
+        SvgPicture.string(ccSkillsSvg, width: 24, height: 24),
       ),
     };
     return ClipRRect(

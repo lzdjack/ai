@@ -3,6 +3,7 @@
 // With none of their own yet, the empty card of `移动端-空状态-2` offers 在线新建 / 导入 / 复制内置的改.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
@@ -13,6 +14,7 @@ import '../core/theme.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
+import '../ui/tab_bar.dart' show ccSkillsSvg;
 import '../ui/widgets.dart';
 import 'ai_parts.dart' show AiMark;
 import 'skill_import_page.dart';
@@ -175,19 +177,20 @@ class _SkillMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.cc;
     return Container(
       width: 40,
       height: 40,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [c.purple.withValues(alpha: 0.75), c.purple],
+        // linear-gradient(160deg, …)
+        gradient: const LinearGradient(
+          begin: Alignment(-.44, -1.2),
+          end: Alignment(.44, 1.2),
+          colors: [Color(0xFFC08CFF), Color(0xFF8A4DFF)],
         ),
         borderRadius: BorderRadius.circular(CcSize.rMd),
       ),
-      child: const Icon(CupertinoIcons.layers_alt, size: 20, color: Color(0xFFFFFFFF)),
+      child: SvgPicture.string(ccSkillsSvg, width: 22, height: 22),
     );
   }
 }
