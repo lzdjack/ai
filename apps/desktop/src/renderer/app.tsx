@@ -1429,6 +1429,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             setDock('chat');
           }}
         />
+        {always.toast}
       </Shell>
     );
 
@@ -1748,6 +1749,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       ) : null}
       {release.dialogs}
       {reviewTabs.dialog}
+      {always.toast}
       {slots.drawer}
       {fixer && fixerIssue ? (
         <FixerDialog
