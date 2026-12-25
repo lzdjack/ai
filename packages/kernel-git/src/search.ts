@@ -207,13 +207,21 @@ function notOpened(large: Set<string>): string[] {
   return out;
 }
 
-/** The lines of commit `sha` with `query` in them as it is written, at most `limit`. */
+/** Whether a path of the repository is inside `folder` of it ('.': the whole repository). */
+export const inFolder = (file: string, folder: string) =>
+  folder === '.' || file.startsWith(`${folder}/`);
+
+/**
+ * The lines of commit `sha` with `query` in them as it is written, at most `limit`, in `folder` alone when
+ * one is given.
+ */
 export async function searchCommit(
   dir: string,
   sha: string,
   query: string,
   limit: number,
   signal: AbortSignal,
+  folder = '.',
 ): Promise<CodeHit[]> {
   const text = searchText(query);
   const max = Math.max(1, Math.min(limit, SEARCH_MAX_ITEMS));
@@ -238,6 +246,7 @@ export async function searchCommit(
       text,
       sha,
       '--',
+      ...(folder === '.' ? [] : [`:(top,literal)${folder}`]),
       ...notOpened(large),
     ],
     signal,
@@ -445,12 +454,12 @@ export const staleAfter = (refreshMs: number) => Math.max(6 * refreshMs, 10 * 60
 
 /** The calls an executor answers beside its connector's (LOCAL_CALLS). */
 export interface CodeReads {
-  /** lines with `query` in them on the branch `ref` */
+  /** lines with `query` in them on the branch `ref`, in `folder` of the repository ('.': all of it) */
   search(
     config: Record<string, unknown>,
     credential: Record<string, unknown>,
     remoteId: string,
-    q: { ref: string; query: string; limit: number; within_ms: number } & CopySpec,
+    q: { ref: string; query: string; folder: string; limit: number; within_ms: number } & CopySpec,
   ): Promise<CodeSearch>;
   readLines(
     config: Record<string, unknown>,
@@ -513,7 +522,7 @@ export function keptCode(cache: CodeCache): CodeReads {
     search: (config, credential, _repo, q) =>
       at<CodeSearch>(config, credential, q, async (dir, sha, signal) => ({
         looked: true,
-        items: await searchCommit(dir, sha, q.query, q.limit, signal),
+        items: await searchCommit(dir, sha, q.query, q.limit, signal, q.folder),
       })),
     readLines: (config, credential, _repo, q) =>
       at<CodeRead>(config, credential, q, (dir, sha) => readCommit(dir, sha, q.path, q.from, q.to)),

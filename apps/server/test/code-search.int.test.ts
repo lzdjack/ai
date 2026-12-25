@@ -355,6 +355,17 @@ describe('平台自己能搜（code.search@1）', () => {
           [{ token: TOKEN }, git.urlOf('okr/own'), { ref: 'master', query: 'one', limit: 3 }],
         ]);
         expect(await read(id, 'a.ts', 2, 2)).toMatchObject({ lines: ['password=********'] });
+        // 只要一个目录里的：平台搜的是整个仓库，给满了又没有这个目录的，不能说「没有」
+        const at = (path: string, n: number) =>
+          Array.from({ length: n }, (_, i): CodeHit => ({ path, line: i + 1, text: 'one' }));
+        const inside = () => searchCode({ db, sources }, as(), id, 'one', 3, 'packages/a');
+        kernel.searchCode = (_c, _k, _r, q) => Promise.resolve(at('packages/ab/x.ts', q.limit));
+        expect(await inside()).toEqual({ looked: false, reason: 'failed' });
+        kernel.searchCode = () => Promise.resolve(at('packages/ab/x.ts', 9));
+        expect(hitsOf(await inside())).toEqual([]);
+        kernel.searchCode = () =>
+          Promise.resolve([...at('packages/ab/x.ts', 90), ...at('packages/a/x.ts', 10)]);
+        expect(hitsOf(await inside()).map((h) => h.path)).toEqual(Array(3).fill('packages/a/x.ts'));
         const before = fs.readdirSync(copies).length;
         await sysTurn();
         expect(fs.readdirSync(copies).length).toBe(before);

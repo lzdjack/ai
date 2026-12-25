@@ -2,6 +2,7 @@
 // （解开它的配置）、调插件的服务、读仓库里的说明文件。回合进程（ai-worker）不拿主密钥，经本机 socket 找它
 // （vault-socket.ts），只拿回结果；插件答回来的东西里出现这次发出去的密钥值，一律抹掉再交给模型。
 import type { McpToolResult } from '@cloudcraft/core-protocol';
+import { inFolder, insidePath } from '@cloudcraft/kernel-git/search';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { withAiSessionTx } from '../ai/sessions.ts';
 import { placeForSession, type CodePlace } from '../repo/find-code-repo.ts';
@@ -148,20 +149,16 @@ export function localVault(
     return p && look(as, p);
   };
   return {
+    // one repository of several projects: only this project's own folder is searched and read
     searchPlace: (a, query, limit) =>
-      codeAt(a, async (as, p) => {
-        const own = p.packageDir !== '.';
-        const out = await searchCode({ db, sources }, as, p.repoId, query, own ? 100 : limit);
-        // one repository of several projects: only this project's own folder
-        return own && out.looked
-          ? {
-              ...out,
-              items: out.items.filter((i) => i.path.startsWith(`${p.packageDir}/`)).slice(0, limit),
-            }
-          : out;
-      }),
+      codeAt(a, (as, p) => searchCode({ db, sources }, as, p.repoId, query, limit, p.packageDir)),
     readPlace: (a, path, from, to) =>
-      codeAt(a, (as, p) => readCode({ db, sources }, as, p.repoId, path, from, to)),
+      codeAt(a, async (as, p) => {
+        const file = insidePath(path);
+        if (!file || !inFolder(file, p.packageDir))
+          return { looked: true, found: false, why: 'missing' } as const;
+        return readCode({ db, sources }, as, p.repoId, file, from, to);
+      }),
     async pluginCall(c) {
       const o = needPlugins(plugins);
       const job = await inWorkspace(

@@ -215,7 +215,8 @@ export function localFolders(o: {
       if (!at) return { looked: false, reason: 'failed' };
       const signal = AbortSignal.timeout(q.within_ms);
       try {
-        return { looked: true, items: await searchCommit(dir, at, q.query, q.limit, signal) };
+        const items = await searchCommit(dir, at, q.query, q.limit, signal, q.folder);
+        return { looked: true, items };
       } catch (e) {
         if (signal.aborted) return { looked: false, reason: 'timeout' };
         throw e;

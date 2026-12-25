@@ -937,7 +937,7 @@ describe('三个项目只有两个的权限（第 18 项）', () => {
   });
 });
 
-describe('同时来很多条', () => {
+describe('同时来很多条、同仓多项目', () => {
   /** 这一批里交给了 AI 的，每条的输入现在怎样 */
   const delivered = async (batch: string) =>
     (
@@ -1027,6 +1027,31 @@ describe('同时来很多条', () => {
       { status: 'asking', reason: null, n: 3 },
       { status: 'waiting', reason: 'quota', n: 7 },
     ]);
+  });
+
+  it('同一个仓库里两个项目：别的目录里的字不算这个项目的依据', async () => {
+    await su.query(`update repo_targets set package_dir = 'packages/att' where id = $1`, [
+      placeIds.att,
+    ]);
+    files.att['packages/pay/x.ts'] = "const t = '只在薪酬目录里的字';\n";
+    const r = await say('lin', '点了以后写着只在薪酬目录里的字', [
+      submit(() => ({
+        evidence: [codeAt('att', 'packages/pay/x.ts', 1, '只在薪酬目录里的字')],
+      })),
+      submit(() => ({})),
+    ]);
+    expect(r.status).not.toBe('ticketed');
+    expect(r.evidence).toEqual([]);
+  });
+
+  it('同一个仓库里别的目录命中很多，也搜得到自己目录里的', async () => {
+    await su.query(`update repo_targets set package_dir = 'packages/att' where id = $1`, [
+      placeIds.att,
+    ]);
+    files.att['packages/aaa/many.ts'] = "const x = '保存失败了哦';\n".repeat(150);
+    files.att['packages/att/own.ts'] = "const x = '保存失败了哦';\n";
+    await say('lin', '提示保存失败了哦', [search('att', '保存失败了哦'), nothing]);
+    expect(heard.at(-1)).toContain('packages/att/own.ts');
   });
 }, 60_000);
 
