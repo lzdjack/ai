@@ -27,7 +27,7 @@ class RequestPage extends ConsumerStatefulWidget {
 }
 
 class _RequestPageState extends ConsumerState<RequestPage> {
-  late final _of = requestById(widget.id);
+  String get _of => widget.id;
   var _left = false;
 
   /// It became a ticket: that is what is shown from here on.
@@ -86,7 +86,10 @@ class _RequestPageState extends ConsumerState<RequestPage> {
     final async = ref.watch(requestProvider(_of));
     // deleted, or not theirs to see any more: what was read is not shown either
     final r = requestGone(async.error) ? null : async.value;
-    if (r?.ticket case final Ticket t) _toTicket(t.id);
+    // read again: what was there may point at the ticket it has just been taken off
+    if (!async.isLoading || async.hasError) {
+      if (r?.ticket case final Ticket t) _toTicket(t.id);
+    }
     final reload = ref.read(requestProvider(_of).notifier).reload;
     if (r == null || r.ticket != null) {
       return CcPushedPage(
@@ -145,7 +148,7 @@ class _RequestPageState extends ConsumerState<RequestPage> {
                       if (r.status == RequestViewStatus.finding && r.progress == null)
                         FindingCard(r)
                       else
-                        AskCard(of: _of, r: r),
+                        AskCard(r: r),
                     ],
                   ),
                 ),

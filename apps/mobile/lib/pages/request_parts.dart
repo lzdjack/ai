@@ -17,6 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'attachment_parts.dart' show AttachedFiles;
+import 'same_parts.dart' show saidBefore;
 
 CcTagTone tagTone(RowTone t) => switch (t) {
   RowTone.red => CcTagTone.red,
@@ -408,6 +409,10 @@ class FindingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
+    // found already: whether somebody said it before (06 §16.22)
+    if (r.looking?.forValue == RequestLookingFor.same) {
+      return GoingCard(title: l.sameFinding, sub: l.sameFindingSub);
+    }
     final at = [
       if ((r.looking?.similar ?? 0) > 0) l.requestFindingSimilar(r.looking!.similar),
       if ((r.looking?.query ?? '').isNotEmpty) l.requestFindingQuery(r.looking!.query!),
@@ -658,8 +663,7 @@ bool foundWorthSaying(RequestView r) =>
 
 /// 单子开头：AI 在哪找到的，不对就说一声
 class FoundCard extends ConsumerStatefulWidget {
-  const FoundCard({super.key, required this.of, required this.r, required this.onNext});
-  final RequestOf of;
+  const FoundCard({super.key, required this.r, required this.onNext});
   final RequestView r;
 
   /// it is looked for elsewhere: it may have left this ticket
@@ -680,7 +684,7 @@ class _FoundCardState extends ConsumerState<FoundCard> with _Run {
 
   void _move({String? place, String? text}) => unawaited(
     run(() async {
-      final next = await ref.read(requestProvider(widget.of).notifier).notHere(widget.r, place: place, text: text);
+      final next = await ref.read(requestProvider(widget.r.id).notifier).notHere(widget.r, place: place, text: text);
       if (mounted) widget.onNext(next);
     }),
   );
@@ -689,6 +693,8 @@ class _FoundCardState extends ConsumerState<FoundCard> with _Run {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final r = widget.r;
+    // read by its own id from here on: kept while something is asked of it
+    ref.watch(requestProvider(r.id).select((_) => null));
     final names = ref.watch(placeNamesProvider);
     if (!foundWorthSaying(r)) return const SizedBox.shrink();
     final place = names[r.place!.projectId];
@@ -745,8 +751,7 @@ class _FoundCardState extends ConsumerState<FoundCard> with _Run {
 
 /// What it stopped for, and the ways on.
 class AskCard extends ConsumerStatefulWidget {
-  const AskCard({super.key, required this.of, required this.r, this.bare = false});
-  final RequestOf of;
+  const AskCard({super.key, required this.r, this.bare = false});
   final RequestView r;
 
   /// inside another card
@@ -766,7 +771,7 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
     if (old.r.id != widget.r.id || old.r.rev != widget.r.rev) _say = false;
   }
 
-  RequestNotifier get _n => ref.read(requestProvider(widget.of).notifier);
+  RequestNotifier get _n => ref.read(requestProvider(widget.r.id).notifier);
   void _answer({String? place, String? text}) => unawaited(run(() => _n.answer(widget.r, place: place, text: text)));
 
   @override
@@ -858,9 +863,7 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
         ),
       if (error != null) CcErrorText(error!),
     ];
-    return widget.bare
-        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body)
-        : _Card(children: body);
+    return widget.bare ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body) : _Card(children: body);
   }
 }
 
@@ -948,8 +951,7 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final of = requestById(widget.id);
-    final async = ref.watch(requestProvider(of));
+    final async = ref.watch(requestProvider(widget.id));
     final r = requestGone(async.error) ? null : async.value;
     // gone, not theirs to see, or not read yet: the conversation goes on without it, as on PC
     if (r == null) return const SizedBox.shrink();
@@ -964,7 +966,7 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
         : null;
     final asking = _askedAt == r.rev;
     void move({String? place, String? text}) =>
-        unawaited(run(() => ref.read(requestProvider(of).notifier).notHere(r, place: place, text: text)));
+        unawaited(run(() => ref.read(requestProvider(widget.id).notifier).notHere(r, place: place, text: text)));
     return CcGlass(
       raised: true,
       padding: const EdgeInsets.all(14),
@@ -990,7 +992,18 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
             FindingCard(r),
           ] else if (ticket == null) ...[
             const SizedBox(height: 10),
-            AskCard(of: of, r: r, bare: true),
+            AskCard(r: r, bare: true),
+          ] else if (r.joined case final joined?) ...[
+            const SizedBox(height: 10),
+            Text(
+              saidBefore(l, joined, state.text),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text, height: 1.5),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              r.files.isEmpty ? l.sameSaidSub : l.sameSaidSubFiles,
+              style: TextStyle(fontSize: 13, color: c.text2, height: 1.55),
+            ),
           ] else if (place != null) ...[
             if (_added(l, r, ref.watch(authProvider.select((a) => a.me?.id))) case final added?) ...[
               const SizedBox(height: 10),
@@ -1023,6 +1036,8 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
                 Expanded(
                   child: Text(ticket.no, style: TextStyle(fontSize: 12, color: c.text3)),
                 ),
+                if (r.joined != null && r.can.split)
+                  _Chip(l.sameNot, onTap: busy ? null : () => unawaited(run(() => splitRequest(ref, r)))),
                 if (r.can.move)
                   _Chip(l.requestNotHere, onTap: busy ? null : () => setState(() => _askedAt = asking ? null : r.rev)),
                 _Chip(l.requestGo, onTap: () => widget.onTicket(ticket.id)),

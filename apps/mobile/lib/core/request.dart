@@ -24,19 +24,53 @@ const _kept = 'requests';
 /// Gone or never this person's to see: one sentence for both.
 bool requestGone(Object? e) => e is ApiFailure && (e.code == 'request.not_found' || e.code == 'http.404');
 
-/// A report by its own id, or the one a ticket came from (null: the ticket was made another way).
-typedef RequestOf = ({String? id, String? ticket});
+/// Everything people said that a ticket answers, the earliest first (06 §16.22); none: it was made another way.
+final reportsProvider = FutureProvider.autoDispose.family<List<RequestView>, String>((ref, ticket) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return const [];
+  try {
+    final page = await ref.read(apiProvider).requests.getWorkspacesRequests(ws: ws, ticketId: ticket, limit: 100);
+    return page.items.reversed.toList();
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
-RequestOf requestById(String id) => (id: id, ticket: null);
-RequestOf requestOfTicket(String id) => (id: null, ticket: id);
+/// How many people that is: a collected one goes by the name it came with.
+int reportersOf(List<RequestView> reports) =>
+    {for (final r in reports) (r.origin == RequestViewOrigin.collect ? r.saidBy : r.createdBy) ?? r.id}.length;
 
-final requestProvider = AsyncNotifierProvider.autoDispose.family<RequestNotifier, RequestView?, RequestOf>(
+/// 不是同一个 / 还没好 / 单独修我这个: it has a ticket of its own from here on.
+Future<RequestView> splitRequest(WidgetRef ref, RequestView r) async {
+  final ws = ref.read(authProvider).workspaceId!;
+  final container = ProviderScope.containerOf(ref.context, listen: false);
+  try {
+    return await container
+        .read(apiProvider)
+        .requests
+        .postWorkspacesRequestsByIdSplit(
+          ws: ws,
+          id: r.id,
+          body: RequestRev(rev: r.rev),
+        );
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  } finally {
+    // refused too: someone else may have been first
+    container.invalidate(requestProvider(r.id), asReload: true);
+    container.invalidate(openRequestsProvider);
+    container.invalidate(ticketsProvider);
+  }
+}
+
+/// A report by its own id.
+final requestProvider = AsyncNotifierProvider.autoDispose.family<RequestNotifier, RequestView?, String>(
   RequestNotifier.new,
 );
 
 class RequestNotifier extends AsyncNotifier<RequestView?> {
-  RequestNotifier(this.of);
-  final RequestOf of;
+  RequestNotifier(this.id);
+  final String id;
 
   String get _ws => ref.read(authProvider).workspaceId!;
 
@@ -68,16 +102,13 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
 
   Future<RequestView?> _read(String ws) async {
     final api = ref.read(apiProvider).requests;
-    if (of.ticket case final String ticket) {
-      return (await api.getWorkspacesRequests(ws: ws, ticketId: ticket, limit: 1)).items.firstOrNull;
-    }
     try {
-      return await api.getWorkspacesRequestsById(ws: ws, id: of.id!);
+      return await api.getWorkspacesRequestsById(ws: ws, id: id);
     } on Object catch (e) {
       final f = ApiFailure.from(e);
       // without network, as the list last had it
       final kept = f.offline ? await _keptRequests(ref.read(localStoreProvider), ws) : null;
-      final hit = kept?.where((x) => x.id == of.id).firstOrNull;
+      final hit = kept?.where((x) => x.id == id).firstOrNull;
       if (hit == null) throw f;
       return hit;
     }
@@ -291,7 +322,10 @@ String progressText(L l, RequestView r) {
   return switch (r.ticket?.status.json) {
     null =>
       r.status == RequestViewStatus.finding
-          ? (tone: RowTone.blue, text: l.requestStFinding)
+          ? (
+              tone: RowTone.blue,
+              text: r.looking?.forValue == RequestLookingFor.same ? l.sameFindingShort : l.requestStFinding,
+            )
           : r.can.attach
           ? (tone: RowTone.orange, text: l.mReqStConfirm)
           : r.reason == RequestViewReason.notFound || r.status == RequestViewStatus.asking

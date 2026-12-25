@@ -117,6 +117,33 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     }
   }
 
+  /// 合到一起: [into] goes on with it, and is what comes back (06 §16.22).
+  Future<TicketDetail> merge(String into) async {
+    try {
+      final next = await ref
+          .read(apiProvider)
+          .tickets
+          .postWorkspacesTicketsByIdMerge(
+            ws: _ws,
+            id: id,
+            body: MergeTicketRequest(into: into, rev: state.requireValue.rev),
+          );
+      if (ref.mounted) ref.invalidate(ticketsProvider);
+      return next;
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  /// 不是: the two are never offered to be put together again.
+  Future<void> notSame(String other) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdNotSame(
+      ws: _ws,
+      id: id,
+      body: NotSameRequest(ticketId: other, rev: state.requireValue.rev),
+    ),
+  );
+
   /// 「发到 PC」: a notice on the caller's own computer that opens this ticket's change there.
   Future<void> sendToPc() async {
     try {

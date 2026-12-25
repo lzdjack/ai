@@ -138,7 +138,18 @@ class ForgottenNotifier extends Notifier<RememberedRow?> {
   }
 }
 
-/// 全局 AI 的设置：手机上只用「从打回里自己学」这一项
+/// 近 30 天同一个问题少修了几遍（06 §16.22）；读不到就不写
+final sameStatsProvider = FutureProvider.autoDispose<RequestStats?>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return null;
+  try {
+    return await ref.read(apiProvider).requests.getWorkspacesRequestsStats(ws: ws, days: 30);
+  } on Object {
+    return null;
+  }
+});
+
+/// 全局 AI 的设置：手机上只用「从打回里自己学」和「同一个问题合到一起修」这两项
 final aiSettingsProvider = AsyncNotifierProvider.autoDispose<AiSettingsNotifier, AiSettingsView>(
   AiSettingsNotifier.new,
 );
@@ -156,15 +167,16 @@ class AiSettingsNotifier extends AsyncNotifier<AiSettingsView> {
   }
 
   /// 别人刚改过：重读一次，不然以后每次都带着旧的版本号
-  Future<void> setLearn(bool on) async {
+  Future<void> setLearn(bool on) => _save((rev) => UpdateAiSettingsRequest(rev: rev, learnFromFeedback: on));
+
+  Future<void> setJoinSame(bool on) => _save((rev) => UpdateAiSettingsRequest(rev: rev, joinSame: on));
+
+  Future<void> _save(UpdateAiSettingsRequest Function(int rev) body) async {
     try {
       final next = await ref
           .read(apiProvider)
           .aiSettings
-          .patchWorkspacesAiSettings(
-            ws: ref.read(authProvider).workspaceId!,
-            body: UpdateAiSettingsRequest(rev: state.requireValue.rev, learnFromFeedback: on),
-          );
+          .patchWorkspacesAiSettings(ws: ref.read(authProvider).workspaceId!, body: body(state.requireValue.rev));
       if (ref.mounted) state = AsyncData(next);
     } on Object catch (e) {
       final f = ApiFailure.from(e);

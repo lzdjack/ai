@@ -17,6 +17,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'plugin_page.dart';
+import 'same_parts.dart' show SameNoticeActions;
 
 /// The row the person tapped, already marked read; null when the sheet was only closed.
 Future<NotificationItem?> showNotices(BuildContext context) =>
@@ -193,6 +194,9 @@ class _NoticeRow extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     final k = n.confirm;
+    // what became of what they said: they may still want it fixed (06 §16.22)
+    final dropped = n.eventType == 'request_dropped';
+    final about = (dropped || n.eventType == 'request_fixed') && n.refType == 'request' && n.refId != null;
     // answered by someone: struck through, with who did
     final done = k != null && k.state != ConfirmCardState.pending;
     final critical = n.severity == NotifySeverity.critical;
@@ -217,7 +221,7 @@ class _NoticeRow extends StatelessWidget {
                     Expanded(
                       child: Text(
                         n.title,
-                        maxLines: 1,
+                        maxLines: about ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 14,
@@ -246,11 +250,12 @@ class _NoticeRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     n.body,
-                    maxLines: k == null ? 2 : 6,
+                    maxLines: k == null && !about ? 2 : 6,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, height: 1.45, color: c.text2),
                   ),
                 ],
+                if (about) SameNoticeActions(request: n.refId!, dropped: dropped, onOpen: onOpen),
                 if (critical || n.count > 1) ...[
                   const SizedBox(height: 5),
                   Wrap(

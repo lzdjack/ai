@@ -46,6 +46,7 @@ class _TeamAgentPageState extends ConsumerState<TeamAgentPage> {
     final async = ref.watch(teamAgentProvider);
     final view = async.value;
     final learn = ref.watch(aiSettingsProvider).value;
+    final saved = ref.watch(sameStatsProvider).value?.joined ?? 0;
 
     return CcPushedPage(
       child: Column(
@@ -122,6 +123,42 @@ class _TeamAgentPageState extends ConsumerState<TeamAgentPage> {
                                       value: learn.learnFromFeedback,
                                       onChanged: learn.canEdit && !_busy
                                           ? (v) => _save(() => ref.read(aiSettingsProvider.notifier).setLearn(v))
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        // 同一个问题合到一起修（06 §16.22）
+                        const SizedBox(height: 12),
+                        CcCard(
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 52),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(l.sameSetOn, style: TextStyle(fontSize: 15, color: c.text)),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            saved > 0 ? l.sameSetCount(saved) : l.sameSetSub,
+                                            style: TextStyle(fontSize: 12, color: c.text3, height: 1.45),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    CcSwitch(
+                                      value: learn.joinSame,
+                                      onChanged: learn.canEdit && !_busy
+                                          ? (v) => _save(() => ref.read(aiSettingsProvider.notifier).setJoinSame(v))
                                           : null,
                                     ),
                                   ],
