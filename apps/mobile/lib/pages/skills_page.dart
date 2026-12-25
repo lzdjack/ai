@@ -211,6 +211,13 @@ class _SkillRow extends StatelessWidget {
     final c = context.cc;
     final d = s.draft;
     final sub = [skillPlaces(s, l), if (d != null) l.mSkSaved(_hm(d.savedAt))].join(' · ');
+    final tag = d != null || s.status == SkillListItemStatus.draft
+        ? CcTag(l.skDraft, tone: CcTagTone.orange)
+        : s.stale
+        ? CcTag(l.skStale(staleDays))
+        : isBuiltin(s)
+        ? CcTag(l.skSrcOfficial)
+        : null;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -224,11 +231,18 @@ class _SkillRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    d?.name ?? s.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          d?.name ?? s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                        ),
+                      ),
+                      ?tag,
+                    ],
                   ),
                   const SizedBox(height: 3),
                   Text(
@@ -240,12 +254,6 @@ class _SkillRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (d != null || s.status == SkillListItemStatus.draft)
-              CcTag(l.skDraft, tone: CcTagTone.orange)
-            else if (s.stale)
-              CcTag(l.skStale(staleDays))
-            else if (isBuiltin(s))
-              CcTag(l.skSrcOfficial),
           ],
         ),
       ),
@@ -768,7 +776,7 @@ class _SuggestionCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.45,
-                    color: x.kind == 'add' ? c.inkGreen : c.inkRed,
+                    color: x.kind == 'add' ? c.text2 : c.inkRed,
                     decoration: x.kind == 'del' ? TextDecoration.lineThrough : null,
                   ),
                 ),
