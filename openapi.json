@@ -29002,6 +29002,25 @@
           }
         }
       },
+      "RequestCan": {
+        "type": "object",
+        "required": [
+          "answer",
+          "restart",
+          "move"
+        ],
+        "properties": {
+          "answer": {
+            "type": "boolean"
+          },
+          "restart": {
+            "type": "boolean"
+          },
+          "move": {
+            "type": "boolean"
+          }
+        }
+      },
       "RequestCandidate": {
         "type": "object",
         "required": [
@@ -29025,12 +29044,7 @@
         ],
         "properties": {
           "kind": {
-            "enum": [
-              "code",
-              "lesson",
-              "similar"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/RequestEvidenceKind"
           },
           "project_id": {
             "type": "string"
@@ -29051,11 +29065,7 @@
             "type": "string"
           },
           "from": {
-            "enum": [
-              "report",
-              "picture"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/RequestEvidenceFrom"
           },
           "ref": {
             "type": "string"
@@ -29067,6 +29077,21 @@
             "type": "string"
           }
         }
+      },
+      "RequestEvidenceFrom": {
+        "enum": [
+          "report",
+          "picture"
+        ],
+        "type": "string"
+      },
+      "RequestEvidenceKind": {
+        "enum": [
+          "code",
+          "lesson",
+          "similar"
+        ],
+        "type": "string"
       },
       "RequestFields": {
         "type": "object",
@@ -29109,6 +29134,41 @@
         },
         "additionalProperties": false
       },
+      "RequestHandedTo": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RequestHelper": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "RequestList": {
         "type": "object",
         "required": [
@@ -29132,6 +29192,59 @@
           }
         }
       },
+      "RequestLooked": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "looked"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "looked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RequestLooking": {
+        "type": "object",
+        "required": [
+          "similar",
+          "query"
+        ],
+        "properties": {
+          "similar": {
+            "type": "integer"
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RequestMoved": {
+        "type": "object",
+        "required": [
+          "by",
+          "at"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/RequestMovedBy"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestMovedBy": {
+        "enum": [
+          "person",
+          "ai"
+        ],
+        "type": "string"
+      },
       "RequestPlace": {
         "type": "object",
         "required": [
@@ -29144,13 +29257,7 @@
             "type": "string"
           },
           "by": {
-            "enum": [
-              "person",
-              "rule",
-              "only",
-              "ai"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/RequestPlaceBy"
           },
           "sure": {
             "type": "boolean"
@@ -29159,6 +29266,25 @@
             "type": "integer"
           }
         }
+      },
+      "RequestPlaceBy": {
+        "enum": [
+          "person",
+          "rule",
+          "only",
+          "ai"
+        ],
+        "type": "string"
+      },
+      "RequestProgress": {
+        "enum": [
+          "looking",
+          "fixing",
+          "review",
+          "done",
+          "dropped"
+        ],
+        "type": "string"
       },
       "RequestQuestion": {
         "type": "object",
@@ -29171,19 +29297,7 @@
           "looked": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "project_id",
-                "looked"
-              ],
-              "properties": {
-                "project_id": {
-                  "type": "string"
-                },
-                "looked": {
-                  "type": "boolean"
-                }
-              }
+              "$ref": "#/components/schemas/RequestLooked"
             }
           },
           "candidates": {
@@ -29359,20 +29473,11 @@
             }
           },
           "looking": {
-            "type": "object",
-            "required": [
-              "similar",
-              "query"
-            ],
-            "properties": {
-              "similar": {
-                "type": "integer"
-              },
-              "query": {
-                "type": "string",
-                "nullable": true
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestLooking"
               }
-            },
+            ],
             "nullable": true
           },
           "question": {
@@ -29384,91 +29489,39 @@
             "nullable": true
           },
           "moved": {
-            "type": "object",
-            "required": [
-              "by",
-              "at"
-            ],
-            "properties": {
-              "by": {
-                "enum": [
-                  "person",
-                  "ai"
-                ],
-                "type": "string"
-              },
-              "at": {
-                "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestMoved"
               }
-            },
+            ],
             "nullable": true
           },
           "helper": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "name"
-            ],
-            "properties": {
-              "user_id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestHelper"
               }
-            },
+            ],
             "nullable": true
           },
           "handed_to": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "name",
-              "at"
-            ],
-            "properties": {
-              "user_id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "at": {
-                "type": "string",
-                "nullable": true
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestHandedTo"
               }
-            },
+            ],
             "nullable": true
           },
           "progress": {
-            "enum": [
-              "looking",
-              "fixing",
-              "review",
-              "done",
-              "dropped"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestProgress"
+              }
             ],
-            "type": "string",
             "nullable": true
           },
           "can": {
-            "type": "object",
-            "required": [
-              "answer",
-              "restart",
-              "move"
-            ],
-            "properties": {
-              "answer": {
-                "type": "boolean"
-              },
-              "restart": {
-                "type": "boolean"
-              },
-              "move": {
-                "type": "boolean"
-              }
-            }
+            "$ref": "#/components/schemas/RequestCan"
           },
           "candidate_project_ids": {
             "type": "array",

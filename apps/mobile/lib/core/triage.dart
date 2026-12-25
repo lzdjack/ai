@@ -30,7 +30,7 @@ String triageErrorText(L l, Object err) {
     'triage.already_decided' => l.errorTriageAlreadyDecided,
     'triage.same_as_current' => l.errorTriageSameAsCurrent,
     'triage.value_conflict' => l.errorTriageValueConflict,
-    'triage.project_locked' => l.errorTriageProjectLocked,
+    'ticket.project_locked' => l.errorTicketProjectLocked,
     'triage.assignee_exists' => l.errorTriageAssigneeExists,
     'triage.invalid_value' => l.errorTriageInvalidValue,
     'triage.nothing_to_undo' => l.errorTriageNothingToUndo,

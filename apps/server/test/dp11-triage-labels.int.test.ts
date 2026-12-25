@@ -254,17 +254,17 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('DP11c 分诊标签目录、Skill v2 与模型/用量入库（06 §17.1 第 7 条）', () => {
+describe('DP11c 分诊标签目录、内置 Skill 与模型/用量入库（06 §17.1 第 7 条）', () => {
   it('read_ticket 返回 labels_catalog；目录内标签写上、目录外标签丢掉；triage_results 记模型与 token 用量', async () => {
     expect(TRIAGE_LABEL_CATALOG_MAX).toBe(200);
 
-    // 确认内置「收单分诊」Skill 已升级到 v2 且指向 read_ticket 的 labels_catalog
+    // 确认内置「收单分诊」Skill 是第 3 版（SE3b 加了找代码的做法）且指向 read_ticket 的 labels_catalog
     const skill = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
       (tx, ctx) => resolveTriageSkill(tx, ctx, null),
     );
-    expect(skill.version).toBe(2);
+    expect(skill.version).toBe(3);
     expect(skill.body).toContain('read_ticket');
     expect(skill.body).toContain('labels_catalog');
 
