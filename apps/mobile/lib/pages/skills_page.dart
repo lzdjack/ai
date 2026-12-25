@@ -14,7 +14,6 @@ import '../core/theme.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
-import '../ui/tab_bar.dart' show ccSkillsSvg;
 import '../ui/widgets.dart';
 import 'ai_parts.dart' show AiMark;
 import 'skill_import_page.dart';
@@ -171,7 +170,12 @@ class _Group extends StatelessWidget {
   }
 }
 
-/// A Skill's mark (skills.css `.sk-ic`)
+/// The layers icon of the component library (ui-kit `LayersIcon`), at the design's stroke
+const _layersSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M12 2l10 5-10 5L2 7z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>';
+
+/// A Skill's mark (定稿图 `移动端-Skills与设置`)
 class _SkillMark extends StatelessWidget {
   const _SkillMark();
 
@@ -186,11 +190,11 @@ class _SkillMark extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment(-.44, -1.2),
           end: Alignment(.44, 1.2),
-          colors: [Color(0xFFC08CFF), Color(0xFF8A4DFF)],
+          colors: [Color(0xFFC58BFF), Color(0xFF6A3DF0)],
         ),
         borderRadius: BorderRadius.circular(CcSize.rMd),
       ),
-      child: SvgPicture.string(ccSkillsSvg, width: 22, height: 22),
+      child: SvgPicture.string(_layersSvg, width: 19, height: 19),
     );
   }
 }
