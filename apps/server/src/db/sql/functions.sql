@@ -819,6 +819,19 @@ language sql stable security definer set search_path = public, pg_temp as $$
   ), p_since) u
 $$;
 
+-- 每份 Skill 有几个定时照它做、最近一次到点是什么时候（06 §16.20.1 第 8 条）。定时只有本人看得到，所以在这里跨过去，
+-- 只给个数和时间，不给是谁的、做什么
+create or replace function app_skill_schedules() returns table (skill_id uuid, n int, last_at timestamptz)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select s.skill_id, (count(distinct s.id) filter (where s.deleted_at is null))::int, max(f.planned_at)
+  from schedules s
+  left join schedule_fires f on f.workspace_id = s.workspace_id and f.schedule_id = s.id
+    and f.inbox_id is not null
+  where s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+    and s.skill_id is not null
+  group by s.skill_id
+$$;
+
 -- ---------- 集团 (M3q, 06 §10.1): what a group admin may read across the group's workspaces ----------
 -- A group admin is no member of most of these workspaces, so the crossing is here: each function
 -- checks the caller first and returns numbers and names only, never rows of a workspace.
@@ -1130,6 +1143,7 @@ revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
 revoke all on function app_ai_usage(uuid[], timestamptz) from public;
 revoke all on function app_ai_step_usage(uuid, timestamptz) from public;
+revoke all on function app_skill_schedules() from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
 revoke all on function app_sso_lookup(text, text) from public;
@@ -1153,6 +1167,7 @@ grant execute on function app_preview_invitation(text) to cc_app;
 grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
 grant execute on function app_ai_usage(uuid[], timestamptz) to cc_app;
 grant execute on function app_ai_step_usage(uuid, timestamptz) to cc_app;
+grant execute on function app_skill_schedules() to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;

@@ -8,76 +8,31 @@
   justify-content: center;
   flex: none;
   color: #fff;
+  background: linear-gradient(160deg, #c08cff, #8a4dff);
 }
 .sk-ic.is-big {
   width: 40px;
   height: 40px;
   border-radius: 11px;
 }
-.sk-ic.is-coding {
-  background: linear-gradient(160deg, #5aa0ff, #1f6fff);
-}
-.sk-ic.is-verify {
-  background: linear-gradient(160deg, #5edb7a, #28b04f);
-}
-/* 出卡（定时结果卡、早报，§16.19）和搭界面 */
-.sk-ic.is-card,
-.sk-ic.is-layout {
-  background: linear-gradient(160deg, #c08cff, #8a4dff);
-}
-/* 分诊用团队同事的青绿色（.cc-avatar-team） */
-.sk-ic.is-triage {
-  background: linear-gradient(160deg, #5ad4c8, #1a9c9f);
-}
 .sk-filter {
   margin: 0 6px 4px;
 }
 .sk-filter .cc-seg,
-.sk-seg .cc-seg,
 .sk-imp-seg .cc-seg {
   display: flex;
   width: 100%;
 }
 .sk-filter .cc-seg > span,
-.sk-seg .cc-seg > span,
 .sk-imp-seg .cc-seg > span {
   flex: 1;
   justify-content: center;
 }
-/* 六类带张数一行放不下（列表 300px 宽），每行三个 */
-.sk-filter .cc-seg {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  height: auto;
-}
-.sk-filter .cc-seg > span {
-  height: 26px;
-  padding: 0 4px;
-}
-/* 名称和类型：类型按五类文字的实际宽度占位，一行放不下时整块换到下一行，还放不下就折成两行 */
-.sk-name-kind {
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-.sk-name-kind > :first-child {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-.sk-name-kind > :last-child {
-  flex: none;
-  max-width: 100%;
-}
-.sk-name-kind .cc-seg {
-  flex-wrap: wrap;
-  height: auto;
-}
-.sk-name-kind .cc-seg > span {
-  flex: 1 0 auto;
-  height: calc(var(--ctl-lg) - 8px);
-}
-.sk-seg.is-ro {
-  pointer-events: none;
-  opacity: 0.7;
+/* 修单时给 AI 的 Skill 超过上限 */
+.sk-over {
+  margin: 4px 8px;
+  line-height: 1.5;
+  color: var(--ink-orange);
 }
 .sk-row {
   gap: 10px;

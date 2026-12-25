@@ -4,12 +4,15 @@ import {
   ImportSkillLinkRequest,
   SaveSkillDraftRequest,
   SetProjectSkillRequest,
+  SetSkillStageRequest,
   SkillRolloutRequest,
   SkillVersionRequest,
   ProjectSkillList,
   SkillDetail,
   SkillLinkFile,
   SkillList,
+  SkillStageList,
+  SkillStageView,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -19,6 +22,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
+import { listSkillStages, setSkillStage } from '../service/skill-stages.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -26,6 +30,7 @@ const Workspace = Type.Object({ ws: uuid });
 const Project = Type.Object({ ws: uuid, id: uuid });
 const Skill = Type.Object({ ws: uuid, sid: uuid });
 const ProjectSkill = Type.Object({ ws: uuid, id: uuid, sid: uuid });
+const Stage = Type.Object({ ws: uuid, stage: Type.String({ maxLength: 60 }) });
 type P = Partial<Static<typeof ProjectSkill>> & { ws: string };
 
 export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
@@ -55,6 +60,19 @@ export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s:
       sk.workspaceSkillList(db, user(req), p(req).ws, (tx) =>
         assist.linkSourcesOf(tx, s, user(req)),
       ),
+  );
+  app.get(
+    '/v1/workspaces/:ws/skill-stages',
+    { schema: { params: Workspace, response: { 200: SkillStageList } } },
+    async (req) => listSkillStages(db, user(req), p(req).ws),
+  );
+  app.put(
+    '/v1/workspaces/:ws/skill-stages/:stage',
+    { schema: { params: Stage, body: SetSkillStageRequest, response: { 200: SkillStageView } } },
+    async (req) => {
+      const { ws, stage } = req.params as Static<typeof Stage>;
+      return setSkillStage(db, user(req), ws, stage, req.body as never);
+    },
   );
   app.post(
     '/v1/workspaces/:ws/skills/read-link',

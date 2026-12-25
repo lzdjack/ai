@@ -856,7 +856,7 @@ export const schedules = workspaceTable(
     unseenRuns: integer().notNull().default(0),
     /** 结果发到哪（AC7b）：routine 只在定时页面，main 同时按时间插进主对话 */
     deliver: text().notNull().default('routine'),
-    /** 照哪份 Skill 做（card 种类），建的时候记下最新版；每次跑都照这一版 */
+    /** 照哪份 Skill 做，建的时候记下最新版；每次跑都照这一版 */
     skillId: uuid(),
     skillVersion: integer(),
   },
@@ -872,7 +872,13 @@ export const schedules = workspaceTable(
     sameWs('schedules_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
     sameWs('schedules_session_fk', t.workspaceId, t.sessionId, aiSessions),
   ],
-  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+  {
+    audit: false,
+    ownerColumn: 'owner_user_id',
+    ownerNullable: true,
+    // 一份 Skill 有几个定时在用，只经 app_skill_schedules 数
+    definerAccess: true,
+  },
 );
 
 export const scheduleFires = workspaceTable(
@@ -898,7 +904,7 @@ export const scheduleFires = workspaceTable(
     enumCheck('schedule_fires_outcome_check', 'outcome', AI_ROUTINE_OUTCOMES),
     unique('schedule_fires_key').on(t.scheduleId, t.plannedAt),
   ],
-  { audit: false },
+  { audit: false, definerAccess: true },
 );
 
 /** 约束清单：只收用户的原话，记着出自哪个会话的哪一条 */

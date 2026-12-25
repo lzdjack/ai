@@ -10,8 +10,6 @@ import {
   type SaveSkillDraftRequest,
   type AiSuggestion,
   type SkillDetail,
-  SKILL_KINDS,
-  type SkillKind,
   type SkillLinkFile,
   type SkillList,
   type SkillListItem,
@@ -21,10 +19,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
-  CodeIcon,
   CopyIcon,
   DownloadIcon,
-  EyeIcon,
   FileIcon,
   HistoryIcon,
   LayersIcon,
@@ -64,8 +60,9 @@ export interface SkillAi {
 }
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
-type Filter = 'all' | SkillKind;
-type Form = { name: string; kind: SkillKind; description: string; body: string };
+const FILTERS = ['all', 'mine', 'builtin', 'unused'] as const;
+type Filter = (typeof FILTERS)[number];
+type Form = { name: string; description: string; body: string };
 const NEW = 'new';
 
 /** What the page reaches of the open editor. */
@@ -78,18 +75,9 @@ interface EditorHandle {
   create: () => Promise<SkillDetail | null>;
 }
 
-const KindIcon = (p: { kind: SkillKind; size?: number }) =>
-  p.kind === 'verify' ? (
-    <EyeIcon width={p.size ?? 16} height={p.size ?? 16} />
-  ) : p.kind === 'card' || p.kind === 'layout' || p.kind === 'triage' ? (
-    <LayersIcon width={p.size ?? 16} height={p.size ?? 16} />
-  ) : (
-    <CodeIcon width={p.size ?? 16} height={p.size ?? 16} />
-  );
-
-const SkillIcon = (p: { kind: SkillKind; big?: boolean }) => (
-  <span className={`sk-ic is-${p.kind}${p.big ? ' is-big' : ''}`}>
-    <KindIcon kind={p.kind} size={p.big ? 20 : 16} />
+const SkillIcon = (p: { big?: boolean }) => (
+  <span className={`sk-ic${p.big ? ' is-big' : ''}`}>
+    <LayersIcon width={p.big ? 20 : 16} height={p.big ? 20 : 16} />
   </span>
 );
 
@@ -101,15 +89,38 @@ function sourceText(s: Pick<SkillListItem, 'provenance' | 'origin'>, t: Translat
   return t('sk.src.online');
 }
 
+/** 正在用在哪：本人看得见的项目写名字，看不见的只写个数 */
+function placesOf(s: SkillListItem, t: Translate): string[] {
+  const { projects, stages, schedules, workflows } = s.used_in;
+  const names = s.usage.map((u) => u.project_name).join(t('ob.list_sep'));
+  const hidden = projects - s.usage.length;
+  return [
+    s.everywhere
+      ? t('sk.use.everywhere')
+      : names && hidden > 0
+        ? t('sk.use.projects_more', { names, n: hidden })
+        : names
+          ? t('sk.use.projects', { names })
+          : hidden > 0
+            ? t('sk.use.projects_n', { n: hidden })
+            : null,
+    ...stages.map((x) => t(`sk.use.stage.${x}`)),
+    workflows ? t('sk.use.workflows', { n: workflows }) : null,
+    schedules ? t('sk.use.schedules', { n: schedules }) : null,
+  ].filter((x) => x !== null);
+}
+
+const unused = (s: SkillListItem) =>
+  !s.everywhere &&
+  !s.used_in.projects &&
+  !s.used_in.stages.length &&
+  !s.used_in.schedules &&
+  !s.used_in.workflows;
+
 function useText(s: SkillListItem, t: Translate) {
-  if (s.draft) return t('sk.use.draft', { n: s.latest.version_no + 1 });
-  if (s.status === 'draft') return t('sk.use.draft', { n: s.latest.version_no });
-  if (s.everywhere) return t('sk.use.everywhere');
-  // 出卡、搭界面、分诊的不按项目启用，发布了就能在定时或团队同事设置里选用
-  if (s.kind === 'card' || s.kind === 'layout') return t('sk.use.card', { n: s.latest.version_no });
-  if (s.kind === 'triage') return t('sk.use.triage', { n: s.latest.version_no });
-  if (s.usage.length) return s.usage.map((u) => u.project_name).join(' · ');
-  return t('sk.use.none');
+  const places = unused(s) ? [t('sk.use.none')] : placesOf(s, t);
+  if (isDraft(s)) places.push(t('sk.use.draft', { n: s.latest.version_no + (s.draft ? 1 : 0) }));
+  return places.join(' · ');
 }
 
 const isDraft = (s: { draft: unknown; status: string }) => !!s.draft || s.status === 'draft';
@@ -127,14 +138,25 @@ function SkillListPanel(p: {
 }) {
   const t = useT();
   const items = p.list?.items ?? [];
-  const count = (k: Filter) => items.filter((x) => k === 'all' || x.kind === k).length;
-  const shown = items.filter((x) => p.filter === 'all' || x.kind === p.filter);
+  const shown = items.filter((x) =>
+    p.filter === 'mine'
+      ? x.provenance !== 'official'
+      : p.filter === 'builtin'
+        ? x.provenance === 'official'
+        : p.filter === 'unused'
+          ? unused(x)
+          : true,
+  );
   // no Skill of one's own yet: 「我的 0」 stays with a dashed placeholder (01 §10.10)
   const noneMine = !!p.list && !items.some((x) => x.provenance !== 'official');
   const groups = [
     { key: 'mine', items: shown.filter((x) => x.provenance !== 'official') },
     { key: 'builtin', items: shown.filter((x) => x.provenance === 'official') },
-  ].filter((g) => g.items.length || (g.key === 'mine' && noneMine && p.selected !== NEW));
+  ].filter(
+    (g) =>
+      g.items.length ||
+      (g.key === 'mine' && noneMine && p.filter !== 'builtin' && p.selected !== NEW),
+  );
   return (
     <section className="glass panel col wb-list">
       <div className="row g8" style={{ padding: '0 8px 8px' }}>
@@ -153,16 +175,18 @@ function SkillListPanel(p: {
           size="sm"
           value={p.filter}
           onChange={p.onFilter}
-          items={(['all', ...SKILL_KINDS] as const).map((k) => ({
-            key: k,
-            label: t(`sk.filter.${k}`, { n: count(k) }),
-          }))}
+          items={FILTERS.map((k) => ({ key: k, label: t(`sk.filter.${k}`) }))}
         />
       </div>
+      {p.list?.catalog.over.map((x) => (
+        <div key={x.project_id} className="f12 sk-over">
+          {t('sk.over', { project: x.project_name, n: x.count, max: p.list!.catalog.max })}
+        </div>
+      ))}
       <ScrollArea className="grow">
         {p.selected === NEW ? (
           <div className="wb-row is-on sk-row">
-            <SkillIcon kind="coding" />
+            <SkillIcon />
             <div className="col grow" style={{ minWidth: 0 }}>
               <span className="wb-row-title ell">{t('sk.head.new')}</span>
             </div>
@@ -191,7 +215,7 @@ function SkillListPanel(p: {
                   onClick={() => p.onSelect(s.id)}
                   onKeyDown={(e) => e.key === 'Enter' && p.onSelect(s.id)}
                 >
-                  <SkillIcon kind={s.kind} />
+                  <SkillIcon />
                   <div className="col grow" style={{ minWidth: 0 }}>
                     <div className="row g6">
                       <span className="wb-row-title ell grow">{s.name}</span>
@@ -199,12 +223,14 @@ function SkillListPanel(p: {
                         <span className={`cc-tag ${on ? 'sk-tag-on' : 'cc-tag-o'}`}>
                           {t('sk.draft')}
                         </span>
+                      ) : s.stale ? (
+                        <span className={`cc-tag ${on ? 'sk-tag-on' : 'cc-tag-n'}`}>
+                          {t('sk.stale', { n: p.list!.stale_days })}
+                        </span>
                       ) : null}
                     </div>
                     <span className="sk-row-desc ell">{s.description || s.latest.summary}</span>
-                    <span className="sk-row-meta ell">
-                      {[t(`sk.kind.${s.kind}`), sourceText(s, t), useText(s, t)].join(' · ')}
-                    </span>
+                    <span className="sk-row-meta ell">{useText(s, t)}</span>
                   </div>
                 </div>
               );
@@ -327,13 +353,12 @@ const formOf = (d: SkillDetail): Form =>
   d.draft
     ? {
         name: d.draft.name,
-        kind: d.draft.kind,
         description: d.draft.description,
         body: d.draft.body,
       }
-    : { name: d.name, kind: d.kind, description: d.description, body: d.latest.body };
+    : { name: d.name, description: d.description, body: d.latest.body };
 const same = (a: Form, b: Form) =>
-  a.name === b.name && a.kind === b.kind && a.description === b.description && a.body === b.body;
+  a.name === b.name && a.description === b.description && a.body === b.body;
 const hm = (iso: string) => {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -358,9 +383,7 @@ function SkillEditor(p: {
 }) {
   const t = useT();
   const d = p.detail;
-  const saved = d
-    ? formOf(d)
-    : { name: '', kind: 'coding' as SkillKind, description: '', body: '' };
+  const saved = d ? formOf(d) : { name: '', description: '', body: '' };
   const [form, setForm] = useState<Form>(saved);
   const [busy, setBusy] = useState<'save' | 'copy' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -425,7 +448,6 @@ function SkillEditor(p: {
       const name = form.name.trim() || t('sk.ai.untitled');
       const made = await p.calls.create({
         name,
-        kind: form.kind,
         description: desc,
         ...(desc ? { summary: desc } : {}),
         body: form.body.trim() ? form.body : `# ${name}\n`,
@@ -458,9 +480,8 @@ function SkillEditor(p: {
   const shown = form;
   const src = d ? copyFrom(d.origin, p.list) : null;
   const sub = !d
-    ? [t('sk.head.kind', { kind: t(`sk.kind.${form.kind}`) }), t('sk.head.unsaved')]
+    ? [t('sk.head.unsaved')]
     : [
-        t('sk.head.kind', { kind: t(`sk.kind.${d.kind}`) }),
         d.provenance === 'official'
           ? t('sk.head.builtin', { n: d.latest.version_no })
           : src
@@ -475,8 +496,8 @@ function SkillEditor(p: {
             ? t('sk.head.saved', { hm: hm(d.draft.saved_at) })
             : d.provenance === 'official'
               ? null
-              : // not enabled anywhere yet: still a draft, same words as the list row
-                t(d.status === 'draft' ? 'sk.use.draft' : 'sk.head.published', {
+              : // never published: still a draft
+                t(d.status === 'draft' ? 'sk.head.draft' : 'sk.head.published', {
                   n: d.latest.version_no,
                 }),
       ].filter(Boolean);
@@ -485,7 +506,7 @@ function SkillEditor(p: {
     <main className="glass panel col grow wb-main">
       <header className="wb-head sk-head">
         <div className="row g10">
-          <SkillIcon kind={form.kind} big />
+          <SkillIcon big />
           <div className="col grow" style={{ minWidth: 0 }}>
             <h1 className="ell">{shown.name || t('sk.head.new')}</h1>
             <div className="f12 t3 ell" style={{ marginTop: 2 }}>
@@ -523,33 +544,17 @@ function SkillEditor(p: {
         </div>
       </header>
       <div className="col g12 grow sk-form">
-        <div className="row g12 sk-name-kind">
-          <label className="col">
-            <span className="wb-flabel">{t('sk.f.name')}</span>
-            <input
-              className="wb-input sk-input"
-              value={shown.name}
-              maxLength={40}
-              readOnly={!editable}
-              placeholder={t('sk.f.name_ph')}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-          </label>
-          <div className="col">
-            <span className="wb-flabel">{t('sk.f.kind')}</span>
-            <div className={`sk-seg${editable ? '' : ' is-ro'}`}>
-              <Seg
-                size="lg"
-                value={form.kind}
-                onChange={(k) => editable && setForm({ ...form, kind: k })}
-                items={SKILL_KINDS.map((k) => ({
-                  key: k,
-                  label: t(`sk.kind.${k}`),
-                }))}
-              />
-            </div>
-          </div>
-        </div>
+        <label className="col">
+          <span className="wb-flabel">{t('sk.f.name')}</span>
+          <input
+            className="wb-input sk-input"
+            value={shown.name}
+            maxLength={40}
+            readOnly={!editable}
+            placeholder={t('sk.f.name_ph')}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
+        </label>
         <label className="col">
           <span className="wb-flabel">{t('sk.f.desc')}</span>
           <input
@@ -772,8 +777,11 @@ function EditorRail(p: {
     (x) => x.can_manage && !checked[x.project_id] && initial[x.project_id],
   );
   const names = (xs: typeof on) => xs.map((x) => x.name).join(t('ob.list_sep'));
-  const label =
-    on.length && off.length
+  // no project ticked or unticked: it goes out on its own, for the fixed steps, schedules and workflows to pick
+  const only = publish && d.editable && !on.length && !off.length;
+  const label = only
+    ? t('sk.rail.publish', { n: target })
+    : on.length && off.length
       ? t('sk.rail.confirm_both', { n: target, on: names(on), off: names(off) })
       : on.length
         ? t('sk.rail.confirm', { n: target, projects: names(on) })
@@ -800,32 +808,12 @@ function EditorRail(p: {
       p.onDone(
         await p.calls.rollout(cur.id, {
           rev: cur.rev,
-          ...(cur.draft && on.length ? { publish_draft: true } : {}),
+          ...(cur.draft && (only || on.length) ? { publish_draft: true } : {}),
           projects: [
             ...on.map((x) => ({ project_id: x.project_id, enabled: true })),
             ...off.map((x) => ({ project_id: x.project_id, enabled: false })),
           ],
         }),
-      );
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // 出卡、搭界面、分诊的 Skill 不按项目启用，只发布；各在哪里用上，右栏按类型写
-  const standalone =
-    d.kind === 'card' || d.kind === 'layout' || d.kind === 'triage' ? d.kind : null;
-  const publishCard = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const cur = p.dirty ? await p.saveFirst() : d;
-      if (!cur) return;
-      // a copy not yet published has no draft: it goes out as the version it has
-      p.onDone(
-        await p.calls.rollout(cur.id, { rev: cur.rev, publish_draft: !!cur.draft, projects: [] }),
       );
     } catch (e) {
       setError(errText(e));
@@ -840,76 +828,52 @@ function EditorRail(p: {
   return (
     <aside className="glass panel col g12 wb-rail">
       {p.ai}
-      {standalone ? (
-        <div className="card sk-card">
-          <div className="wb-mini">{t(`sk.rail.${standalone}`)}</div>
-          <div className="f12 t2">{t(`sk.rail.${standalone}_how`, { name: d.name })}</div>
-          {d.provenance === 'official' ? null : (
-            <button
-              type="button"
-              className="cc-btn cc-btn-pri sk-wide"
-              disabled={busy || !publish}
-              onClick={() => void publishCard()}
-            >
-              {publish
-                ? t('sk.rail.publish', { n: target })
-                : t('sk.rail.published', { n: d.latest.version_no })}
-            </button>
-          )}
-          {error ? <div className="wb-err">{error}</div> : null}
-        </div>
-      ) : (
-        <div className="card sk-card">
-          <div className="wb-mini">{t('sk.rail.enable')}</div>
-          {d.projects.length ? (
-            d.projects.map((x) => (
-              <label
-                key={x.project_id}
-                className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}
+      <div className="card sk-card">
+        <div className="wb-mini">{t('sk.rail.enable')}</div>
+        {d.projects.length ? (
+          d.projects.map((x) => (
+            <label key={x.project_id} className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}>
+              <span
+                className={`cc-checkbox${checked[x.project_id] ? ' is-checked' : ''}${x.can_manage ? '' : ' is-disabled'}`}
+                role="checkbox"
+                aria-checked={!!checked[x.project_id]}
+                tabIndex={x.can_manage ? 0 : -1}
+                onClick={() =>
+                  x.can_manage && setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
+                }
+                onKeyDown={(e) =>
+                  e.key === ' ' &&
+                  x.can_manage &&
+                  setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
+                }
               >
-                <span
-                  className={`cc-checkbox${checked[x.project_id] ? ' is-checked' : ''}${x.can_manage ? '' : ' is-disabled'}`}
-                  role="checkbox"
-                  aria-checked={!!checked[x.project_id]}
-                  tabIndex={x.can_manage ? 0 : -1}
-                  onClick={() =>
-                    x.can_manage &&
-                    setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
-                  }
-                  onKeyDown={(e) =>
-                    e.key === ' ' &&
-                    x.can_manage &&
-                    setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
-                  }
-                >
-                  {checked[x.project_id] ? <CheckIcon width={11} height={11} /> : null}
-                </span>
-                <span className={`f13 grow ell${x.can_manage ? '' : ' t3'}`}>{x.name}</span>
-                <span className="f12 t3" style={{ flex: 'none' }}>
-                  {status(x)}
-                </span>
-              </label>
-            ))
-          ) : (
-            <div className="f12 t3">{t('sk.rail.no_projects')}</div>
-          )}
-          <div className="cc-divider" style={{ margin: '6px 0' }} />
-          <div className="row g8 f13" style={{ padding: '4px 0' }}>
-            <span className="cc-radio is-checked" aria-hidden />
-            {t('sk.rail.next')}
-          </div>
-          <div className="f11 t3 sk-note">{runningNote(d, t)}</div>
-          <button
-            type="button"
-            className="cc-btn cc-btn-pri sk-wide"
-            disabled={busy || (!on.length && !off.length)}
-            onClick={() => void go()}
-          >
-            {label}
-          </button>
-          {error ? <div className="wb-err">{error}</div> : null}
+                {checked[x.project_id] ? <CheckIcon width={11} height={11} /> : null}
+              </span>
+              <span className={`f13 grow ell${x.can_manage ? '' : ' t3'}`}>{x.name}</span>
+              <span className="f12 t3" style={{ flex: 'none' }}>
+                {status(x)}
+              </span>
+            </label>
+          ))
+        ) : (
+          <div className="f12 t3">{t('sk.rail.no_projects')}</div>
+        )}
+        <div className="cc-divider" style={{ margin: '6px 0' }} />
+        <div className="row g8 f13" style={{ padding: '4px 0' }}>
+          <span className="cc-radio is-checked" aria-hidden />
+          {t('sk.rail.next')}
         </div>
-      )}
+        <div className="f11 t3 sk-note">{runningNote(d, t)}</div>
+        <button
+          type="button"
+          className="cc-btn cc-btn-pri sk-wide"
+          disabled={busy || (!only && !on.length && !off.length)}
+          onClick={() => void go()}
+        >
+          {label}
+        </button>
+        {error ? <div className="wb-err">{error}</div> : null}
+      </div>
       <div className="card sk-card">
         <div
           className="wb-mini sk-mini-link"
@@ -1046,11 +1010,11 @@ function SkillHistory(p: {
       <main className="glass panel col grow wb-main">
         <header className="wb-head sk-head">
           <div className="row g10">
-            <SkillIcon kind={d.kind} big />
+            <SkillIcon big />
             <div className="col grow" style={{ minWidth: 0 }}>
               <h1 className="ell">{t('sk.h.title', { name: d.name })}</h1>
               <div className="f12 t3 ell" style={{ marginTop: 2 }}>
-                {t('sk.h.sub', { kind: t(`sk.kind.${d.kind}`), n: d.versions.length })}
+                {t('sk.h.sub', { n: d.versions.length })}
               </div>
             </div>
             <button type="button" className="cc-btn cc-btn-sec" onClick={p.onBack}>
@@ -1304,7 +1268,7 @@ function ImportDialog(p: {
   const [reading, setReading] = useState(false);
   const [file, setFile] = useState<{ name: string; size: number } | null>(null);
   const [raw, setRaw] = useState('');
-  const [form, setForm] = useState<Form>({ name: '', kind: 'coding', description: '', body: '' });
+  const [form, setForm] = useState<Form>({ name: '', description: '', body: '' });
   const [as, setAs] = useState<'new' | 'version'>('new');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1365,7 +1329,6 @@ function ImportDialog(p: {
         p.onDone(
           await p.calls.saveDraft(similar.id, {
             name: cur.draft?.name ?? cur.name,
-            kind: form.kind,
             description: desc || cur.description,
             body: masked.text,
             rev: cur.rev,
@@ -1375,7 +1338,6 @@ function ImportDialog(p: {
         p.onDone(
           await p.calls.create({
             name: form.name.trim(),
-            kind: form.kind,
             description: desc,
             ...(desc ? { summary: desc.slice(0, 120) } : {}),
             body: masked.text,
@@ -1522,31 +1484,15 @@ function ImportDialog(p: {
           onChange={(e) => take(e.target.value)}
         />
       )}
-      <div className="row g12 sk-name-kind" style={{ marginTop: 14 }}>
-        <label className="col">
-          <span className="wb-flabel">{t('sk.imp.name')}</span>
-          <input
-            className="wb-input sk-input"
-            value={form.name}
-            maxLength={40}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-          />
-        </label>
-        <div className="col">
-          <span className="wb-flabel">{t('sk.f.kind')}</span>
-          <div className="sk-seg">
-            <Seg
-              size="lg"
-              value={form.kind}
-              onChange={(k) => setForm({ ...form, kind: k })}
-              items={SKILL_KINDS.map((k) => ({
-                key: k,
-                label: t(`sk.kind.${k}`),
-              }))}
-            />
-          </div>
-        </div>
-      </div>
+      <label className="col" style={{ marginTop: 14 }}>
+        <span className="wb-flabel">{t('sk.imp.name')}</span>
+        <input
+          className="wb-input sk-input"
+          value={form.name}
+          maxLength={40}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+        />
+      </label>
       <label className="col" style={{ marginTop: 12 }}>
         <span className="wb-flabel">{t('sk.imp.desc')}</span>
         <input

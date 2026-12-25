@@ -32,7 +32,7 @@ import {
   type Notifications,
 } from '../src/realtime/notifications.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
-import { resolveTriageSkill } from '../src/service/skill-service.ts';
+import { resolveStageSkill } from '../src/service/skill-stages.ts';
 import {
   DEFAULT_TRIAGE_SETTINGS,
   runTriage,
@@ -262,7 +262,7 @@ describe('DP11c 分诊标签目录、Skill v2 与模型/用量入库（06 §17.1
     const skill = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
-      (tx, ctx) => resolveTriageSkill(tx, ctx, null),
+      (tx, ctx) => resolveStageSkill(tx, ctx, 'triage'),
     );
     expect(skill.version).toBe(2);
     expect(skill.body).toContain('read_ticket');

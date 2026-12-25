@@ -37,6 +37,7 @@ import {
   workspaceMembers,
 } from '../db/schema/index.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { mostSimilar } from '../repo/relevance.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { textOf } from '../ai/refs.ts';
 import { newSession, type Who } from './ai-colleague-service.ts';
@@ -253,33 +254,36 @@ export async function queueFire(tx: Tx, ctx: ActorCtx, id: string, owner: string
 }
 
 /**
- * 建定时时引用的做卡 Skill：按键或名字找空间里生效的 card 种类，记下最新版。找不到返回能用的那几份的键，
- * 让 AI 照着改。
+ * 建定时时引用的 Skill：在本空间发布过、没归档的里按键或名字找，记下最新版。找不到返回用途最像的 5 份，
+ * 让 AI 照着挑（06 §16.20.1 第 4 条）。
  */
 export async function cardSkill(tx: Tx, ctx: ActorCtx, name: string) {
   await ensureBuiltinSkills(tx, ctx);
   const rows = await tx
-    .select({ id: skills.id, key: skills.skillKey, name: skills.name })
+    .select({
+      id: skills.id,
+      key: skills.skillKey,
+      name: skills.name,
+      description: skills.description,
+      updatedAt: skills.updatedAt,
+      version: sql<number>`max(${skillVersions.versionNo})::int`,
+    })
     .from(skills)
-    .where(
-      and(
-        eq(skills.kind, 'card'),
-        eq(skills.status, 'active'),
-        isNull(skills.deletedAt),
-        isNull(skills.projectId),
-      ),
-    );
+    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
+    .where(and(eq(skills.status, 'active'), isNull(skills.deletedAt), isNull(skills.projectId)))
+    .groupBy(skills.id);
   const want = name.trim().toLowerCase();
-  const hit = rows.find((x) => x.key.toLowerCase() === want || x.name.toLowerCase() === want);
-  if (!hit) return { missing: rows.map((x) => x.key) };
-  const [v] = await tx
-    .select({ no: skillVersions.versionNo })
-    .from(skillVersions)
-    .where(eq(skillVersions.skillId, hit.id))
-    .orderBy(desc(skillVersions.versionNo))
-    .limit(1);
-  if (!v) return { missing: rows.map((x) => x.key) };
-  return { skill: { id: hit.id, version: v.no } };
+  const hit =
+    rows.find((x) => x.key.toLowerCase() === want) ??
+    rows.find((x) => x.name.toLowerCase() === want);
+  if (hit) return { skill: { id: hit.id, version: hit.version } };
+  const like = await mostSimilar(
+    tx,
+    rows.map((x) => ({ ...x, text: `${x.key} ${x.name} ${x.description}` })),
+    name,
+    5,
+  );
+  return { missing: like.map((x) => ({ key: x.key, name: x.name, description: x.description })) };
 }
 
 /** 定时能用哪几样工具；不是定时的会话为空 */

@@ -129,6 +129,8 @@ import type {
   SkillDetail,
   SkillLinkFile,
   SkillList,
+  SkillStageList,
+  SkillStageView,
   CodeService,
   CodeSourceCheck,
   SetCodeSourceRequest,
@@ -777,6 +779,9 @@ export function platformCalls(ws: string): PlatformCalls {
     saveTeamAgent: (body) => call<TeamAgentView>('PATCH', `${w}/team-agent`, body),
     skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
+    skillStages: () => call<SkillStageList>('GET', `${w}/skill-stages`).then((r) => r.items),
+    setSkillStage: (stage, body) =>
+      call<SkillStageView>('PUT', `${w}/skill-stages/${encodeURIComponent(stage)}`, body),
     teamAgentStats: (days = 7) => call<TeamAgentStats>('GET', `${w}/team-agent/stats?days=${days}`),
   };
 }

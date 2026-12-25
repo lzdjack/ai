@@ -19,7 +19,6 @@ import {
 } from '../repo/team-agent-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { resolveTriageSkill } from './skill-service.ts';
 import { releaseWaitingTriageRoundsForWorkspace } from './ticket-service.ts';
 
 const PERM_MANAGE = 'core:team_agent:manage';
@@ -41,14 +40,12 @@ async function buildTeamAgentView(
   const row = await ensureTeamAgentRow(tx, ws);
   const perms = await permissionsOf(tx, userId);
   const settings = readTeamAgentSettings(row.settings, serverTeamAgentDefaults());
-  const resolved = await resolveTriageSkill(tx, ctx, settings.skill);
   return {
     id: row.id,
     rev: row.rev,
     can_manage: grants(perms, PERM_MANAGE),
     can_triage: grants(perms, PERM_TRIAGE),
     settings,
-    resolved_skill: { id: resolved.id, name: resolved.name, version: resolved.version },
     updated_at: row.updatedAt.toISOString(),
   };
 }
