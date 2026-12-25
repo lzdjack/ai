@@ -272,6 +272,59 @@ describe('AI 能看哪些代码（SE7a）', () => {
     expect((await rowOf(code)).ai_access).toEqual(before.ai_access);
   });
 
+  it('普通成员从操作记录的恢复预览里看不到分组名和档位，记录照旧列出；能管连接器的人看得到', async () => {
+    const { rev, ai_access } = await rowOf(code);
+    const want = groups(['web', 'look'], ['hr/time', 'fix']);
+    expect((await save(code, want, rev)).status).toBe(200);
+    const list = await call('GET', '/operation-logs?entity_type=connectors', undefined, member);
+    const ev = (list.body.items as OpLogItem[]).find(
+      (x) => x.changed_fields.includes('ai_access') && x.action !== 'create',
+    )!;
+    expect(ev.entity_id).toBe(code);
+    expect(JSON.stringify(list.body)).not.toContain('hr/time');
+    const url = `/operation-logs/${ev.id}/restore-preview`;
+    const seen = await call('GET', url, undefined, member);
+    expect(seen.status).toBe(200);
+    expect(seen.body).toMatchObject({ changes: [], steps: [], hidden: true });
+    expect(JSON.stringify(seen.body)).not.toMatch(/hr|"web"|look|fix/);
+    const mine = await ok<RestorePreview>('GET', url);
+    expect(mine.hidden).toBe(false);
+    expect(mine.changes).toEqual([{ field: 'ai_access', restored: ai_access, current: want }]);
+  });
+
+  it('改了连接器的设置（平台地址）退回「只看接进来的」；只改名字、换令牌、原样再存都不动', async () => {
+    const before = await rowOf(code);
+    expect(before.ai_access!.mode).toBe('groups');
+    const patch = async (body: Obj) => {
+      const r = await call('PATCH', `/connectors/${code}`, body);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (await rowOf(code)).ai_access;
+    };
+    expect(await patch({ name: 'renamed' })).toEqual(before.ai_access);
+    expect(await patch({ credential: { token: 'new' } })).toEqual(before.ai_access);
+    expect(await patch({ config: {} })).toEqual(before.ai_access);
+    expect(await patch({ config: { base_url: 'https://other.test' } })).toEqual(ATTACHED);
+    // the same change says so in 操作记录
+    expect((await changes())[0]!.changed_fields).toEqual(
+      expect.arrayContaining(['config', 'ai_access']),
+    );
+  });
+
+  it('只读到配置的页数；整个读取超过时限就报错，不一直等', async () => {
+    const url = `/connectors/${code}/repo-groups`;
+    sources.repoGroups = { maxPages: 1, atOnce: 5, waitMs: 5000 };
+    expect(await ok('GET', url)).toMatchObject({
+      items: [{ path: 'web', repos: 100 }],
+      has_more: true,
+    });
+    slowMs = 250;
+    sources.repoGroups = { maxPages: 50, atOnce: 1, waitMs: 400 };
+    const r = await call('GET', url);
+    expect([r.status, r.body.code]).toEqual([502, 'connector.groups_timeout']);
+    slowMs = 0;
+    delete sources.repoGroups;
+  });
+
   it('平台连不上：分组读不出来写明原因，已经选的照样能改', async () => {
     down = true;
     const r = await call('GET', `/connectors/${code}/repo-groups`);

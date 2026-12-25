@@ -3463,6 +3463,7 @@
   "ol.state.ok": "可以恢复",
   "ol.state.no": "不能恢复",
   "ol.state.done": "已恢复",
+  "ol.hidden": "没有可看的内容：改前改后只给能管理这项配置的人看",
   "ol.diff.field": "内容",
   "ol.diff.restored": "恢复后",
   "ol.diff.current": "现在",

@@ -67,6 +67,14 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   connectors: ['ticket_fields', 'field_unmatched', 'ai_access'],
 };
 
+/**
+ * Restorable fields whose values are shown only to who may manage the row (06 §16.20.1 第 39 条): the
+ * record stays listed for everyone who reads 操作记录, its preview leaves these out.
+ */
+export const MANAGER_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  connectors: ['ai_access'],
+};
+
 /** Track B: versioned things go back by pointing at an earlier, unchangeable version. */
 export const VERSION_FIELDS: Readonly<Record<string, readonly string[]>> = {
   workflow_templates: ['current_version_id'],

@@ -3463,6 +3463,7 @@
   "ol.state.ok": "Can restore",
   "ol.state.no": "Can't restore",
   "ol.state.done": "Restored",
+  "ol.hidden": "Nothing to show: only people who can manage this setting see its before and after.",
   "ol.diff.field": "Field",
   "ol.diff.restored": "After restore",
   "ol.diff.current": "Current",

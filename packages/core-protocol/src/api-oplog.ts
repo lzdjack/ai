@@ -94,6 +94,8 @@ export interface RestorePreview {
   event: OpLogItem;
   /** 恢复后 vs 现在, by column */
   changes: Array<{ field: string; restored: unknown; current: unknown }>;
+  /** more was changed than `changes` says: only who manages the row sees those values */
+  hidden: boolean;
   /** names of the people those values mention by id */
   names: Record<string, string>;
   /** whose fields `target_ref`, `condition` or `config_json` are: the plugin's own field names apply */
