@@ -141,6 +141,16 @@ it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现�
   });
   expect(browser.delivery?.before).toBeUndefined();
   expect(browser.delivery?.reproTests).toBeUndefined();
+  expect(browser.delivery?.noPage).toBeUndefined();
+
+  // it could have been shown on a page and was not: one more line, and no test is claimed
+  const skipped = card({
+    repro: { tests: [], browser: false, no_page: { code: 'ai_skipped', note: 'n' } },
+  });
+  expect(skipped.delivery).toMatchObject({
+    noPage: 'wb.no_page.ai_skipped',
+    verifiedOn: 'wb.delivery.verified_human',
+  });
 });
 
 it('「证据」标签上的数字把录屏也算进去', () => {

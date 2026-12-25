@@ -1,6 +1,7 @@
 // From a round's record (core-protocol round-record.ts) to what the evidence and log tabs say about
 // it. Pure functions.
 import type {
+  NoPage,
   RoundBrowserStep,
   BrowserLocator,
   BrowserStep,
@@ -40,7 +41,32 @@ export function stepText(s: BrowserStep, t: Translate): string {
 }
 
 /** later: done after the review, in the test environment; waiting: sent there, not retested yet */
-export type Verdict = 'pass' | 'fail' | 'untested' | 'later' | 'waiting';
+/** `unproven`: the page repro ran or tried to, and says nothing about the fix (06 §16.21). */
+export type Verdict = 'pass' | 'fail' | 'untested' | 'unproven' | 'later' | 'waiting';
+
+/** Why the page shows nothing about the fix, in the reviewer's words. */
+export const noPageText = (x: NoPage, t: Translate) =>
+  t(`wb.no_page.${x.code}`, { note: x.note ?? '' });
+
+/** The same as one line among the checks of a delivery. */
+export const noPageLine = (x: NoPage, t: Translate) =>
+  x.code === 'ai_skipped' ? noPageText(x, t) : t('wb.no_page.line', { why: noPageText(x, t) });
+
+/** Sending the round back can bring a page repro: the rest is the machine's or the environment's. */
+export const canAskPage = (x: NoPage | null) =>
+  !!x && ['ai_skipped', 'not_before', 'before_broke', 'after_broke'].includes(x.code);
+
+/** The page showed the bug before the fix, and what became of it after. */
+export const shownOnPage = (r: Pick<RoundRecord, 'browser' | 'no_page'>) =>
+  !!r.browser && !r.no_page;
+
+/** Repro tests or the ticket's acceptance check ran against the fix. */
+export const provenByTests = (r: { checks: { key: string }[] }, tests: unknown[]) =>
+  tests.length > 0 || r.checks.some((c) => c.key.startsWith('acceptance_'));
+
+/** What a side's recording shows until it plays: the last screenshot of that side. */
+export const posterOf = (images: RoundImage[], side: 'before' | 'after') =>
+  images.findLast((x) => x.side === side && x.evidence_id && !x.purged)?.evidence_id ?? null;
 
 export interface VerifyRow {
   key: string;
@@ -84,7 +110,7 @@ const ranOn = (key: string) =>
 /**
  * The verification table: each step of the browser repro, each repro test, the other checks, then
  * the retest in the test environment. `latest`: the round is the ticket's last one, so a round
- * checked by tests alone still has that retest ahead of it, when its workflow has one.
+ * not shown on a page still has that retest ahead of it, when its workflow has one.
  */
 export function verifyRows(r: RoundRecord, t: Translate, latest = false): VerifyRow[] {
   const rows: VerifyRow[] = [];
@@ -109,7 +135,10 @@ export function verifyRows(r: RoundRecord, t: Translate, latest = false): Verify
     }
     return null;
   };
-  r.browser?.steps.forEach((s, i) => {
+  // a browser that never opened has nothing to say step by step: the row under them says why
+  const steps = r.browser?.steps ?? [];
+  const opened = !r.no_page || steps.some((s) => s.before || s.after);
+  (opened ? steps : []).forEach((s, i) => {
     const shot = 'screenshot' in s.plan ? s.plan.screenshot : null;
     rows.push({
       key: `step-${i}`,
@@ -122,6 +151,14 @@ export function verifyRows(r: RoundRecord, t: Translate, latest = false): Verify
       evidence: shot ? { kind: 'image', name: `head-${shot}`, label: shot } : stretch(s),
     });
   });
+  if (r.no_page && r.no_page.code !== 'ai_skipped')
+    rows.push({
+      key: 'page',
+      plan: t('wb.no_page.plan'),
+      actual: noPageText(r.no_page, t),
+      verdict: 'unproven',
+      evidence: null,
+    });
   // the tests of a conclusion without a change run once, on the current code: the check row says it
   const concluded = r.checks.some((c) => c.key === 'diagnosis_tests');
   for (const x of concluded ? [] : r.tests)
@@ -168,7 +205,7 @@ export function verifyRows(r: RoundRecord, t: Translate, latest = false): Verify
       verdict: x.outcome === 'pending' ? 'waiting' : x.outcome === 'passed' ? 'pass' : 'fail',
       evidence: { kind: 'release' },
     });
-  else if (latest && r.retest_planned && !r.browser && r.repos.length)
+  else if (latest && r.retest_planned && !shownOnPage(r) && r.repos.length)
     rows.push({
       key: 'retest',
       plan: t('rv.ev.retest.plan'),

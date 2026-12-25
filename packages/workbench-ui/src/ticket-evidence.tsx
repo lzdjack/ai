@@ -24,10 +24,24 @@ import {
   WarnIcon,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useState, type ReactNode } from 'react';
-import { clock, imageLabel, verifyRows, videoName, type Verdict } from './round-map.ts';
+import {
+  canAskPage,
+  clock,
+  imageLabel,
+  noPageText,
+  posterOf,
+  provenByTests,
+  shownOnPage,
+  verifyRows,
+  videoName,
+  type Verdict,
+} from './round-map.ts';
 import { shortTime } from './ticket-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
 import { FileViewer, type OpenFile } from './ticket-files.tsx';
+
+/** a file's address once it is here */
+const ready = (u: string | undefined) => (u === 'loading' || u === 'failed' ? undefined : u);
 
 type Filter = 'all' | 'source' | 'before' | 'after';
 
@@ -43,6 +57,7 @@ const TONE: Record<Verdict, string> = {
   pass: 'green',
   fail: 'red',
   untested: 'orange',
+  unproven: 'gray',
   later: 'blue',
   waiting: 'blue',
 };
@@ -56,9 +71,9 @@ const dayTime = (iso: string) => {
 
 /**
  * How the round was checked beyond the screenshots (design PC-证据-没在页面上验过): sent to the test
- * environment and waiting for its retest, or retested; before that, a round checked by tests alone
- * says so (no warning: a backend change has no page to check) and, when the workflow has one, the
- * retest that follows review.
+ * environment and waiting for its retest, or retested; before that, a round not shown on a page
+ * says what checked it and why no page did (no warning: a backend change has no page to check) and,
+ * when the workflow has one, the retest that follows review.
  */
 function RetestCard(p: {
   r: RoundRecord;
@@ -121,18 +136,30 @@ function RetestCard(p: {
         </div>
       </div>
     );
-  if (r.browser || !r.repos.length) return null;
+  if (shownOnPage(r) || !r.repos.length) return null;
   const names = new Set(r.repos.map((x) => x.repo));
-  const pageable = r.browser_repos.some((n) => names.has(n));
+  const pageable = !!r.no_page || r.browser_repos.some((n) => names.has(n));
+  const tested = !r.no_page || provenByTests(r, r.tests);
+  const why = !r.no_page
+    ? t(pageable ? 'rv.ev.tested.sub_page' : 'rv.ev.tested.sub')
+    : !tested && r.no_page.code === 'ai_skipped'
+      ? r.no_page.note // the title says the rest
+      : noPageText(r.no_page, t);
   return (
     <div className="col g8 rv-card">
       <div className="col rv-shot rv-state is-info">
-        <CheckIcon width={22} height={22} />
-        <span className="f13 w6">{t('rv.ev.tested.title')}</span>
-        <span className="f12 t2">{t(pageable ? 'rv.ev.tested.sub_page' : 'rv.ev.tested.sub')}</span>
+        {tested ? (
+          <CheckIcon width={22} height={22} />
+        ) : (
+          <MonitorIcon width={22} height={22} style={{ color: 'var(--text-3)' }} />
+        )}
+        <span className="f13 w6">{t(tested ? 'rv.ev.tested.title' : 'rv.ev.tested.none')}</span>
+        <span className="f12 t2 rv-state-why" title={why ?? undefined}>
+          {why}
+        </span>
         {!pageable ? (
           <span className="f12 t3">{t('rv.ev.tested.no_page')}</span>
-        ) : p.onReject ? (
+        ) : p.onReject && canAskPage(r.no_page) ? (
           <button
             type="button"
             className="f12 wb-link rv-plain"
@@ -205,11 +232,11 @@ export function TicketEvidence(p: {
               {t('rv.ev.env')} · <span className="mono">{hostOf(r.browser.env_url)}</span>
             </span>
           ) : null}
-          {r.repos.length ? (
+          {r.repos.length && (!r.no_page || provenByTests(r, r.tests)) ? (
             <span className="rv-chip">
               <LayersIcon width={13} height={13} />
               {t(
-                r.browser
+                shownOnPage(r)
                   ? r.tests.length
                     ? 'rv.ev.by_both'
                     : 'rv.ev.by_browser'
@@ -273,6 +300,7 @@ export function TicketEvidence(p: {
               key={`video:${x.side}`}
               video={x}
               url={x.video_id ? urls[x.video_id] : undefined}
+              poster={ready(urls[posterOf(r.images, x.side) ?? ''])}
               seen={seen.has(`evidence:${videoName(x.side)}`)}
               onMark={(v) => p.onMark(videoName(x.side), v)}
               onPlay={() => p.onZoom(videoName(x.side), 0)}
@@ -299,12 +327,13 @@ export function TicketEvidence(p: {
               {[
                 t('rv.ev.summary', {
                   n: rows.length,
-                  run: rows.length - count('untested') - count('later') - count('waiting'),
+                  run: rows.filter((x) => x.verdict === 'pass' || x.verdict === 'fail').length,
                   ok: count('pass'),
                 }),
                 ...(
                   [
                     ['rv.ev.summary_bad', count('fail') + count('untested')],
+                    ['rv.ev.summary_unproven', count('unproven')],
                     ['rv.ev.summary_later', count('later')],
                     ['rv.ev.summary_waiting', count('waiting')],
                   ] as const
@@ -333,6 +362,8 @@ export function TicketEvidence(p: {
                           <CheckBoldIcon width={11} height={11} />
                         ) : x.verdict === 'later' || x.verdict === 'waiting' ? (
                           <ClockIcon width={11} height={11} />
+                        ) : x.verdict === 'unproven' ? (
+                          '–'
                         ) : (
                           '!'
                         )}
@@ -476,10 +507,11 @@ function ImageCard(p: {
   );
 }
 
-/** A recorded browser run (design PC-证据): its first frame, how long it is, a play button. */
+/** A recorded browser run (design PC-证据): what it came to, how long it is, a play button. */
 function VideoCard(p: {
   video: RoundVideo;
   url: string | undefined;
+  poster: string | undefined;
   seen: boolean;
   onMark: (v: boolean) => void;
   onPlay: () => void;
@@ -489,13 +521,16 @@ function VideoCard(p: {
   const after = x.side === 'after';
   const side = t(after ? 'rv.ev.tag_after' : 'rv.ev.tag_before');
   const gone = x.purged ? 'purged' : !x.video_id ? 'lost' : p.url === 'failed' ? 'failed' : null;
+  const why = gone === 'lost' ? x.no_video : null;
   return (
     <div className="col g8 rv-card">
       {gone ? (
         <div className="col rv-shot rv-gone">
           <PlayIcon width={22} height={22} />
-          <span className="f13 w6">{t(`rv.ev.video_gone.${gone}`)}</span>
-          <span className="f12 t2">{t(`rv.ev.gone.${gone}_hint`)}</span>
+          <span className="f13 w6">
+            {t(why ? `rv.pv.no_video.${why}` : `rv.ev.video_gone.${gone}`)}
+          </span>
+          {why ? null : <span className="f12 t2">{t(`rv.ev.gone.${gone}_hint`)}</span>}
         </div>
       ) : (
         <button
@@ -504,8 +539,8 @@ function VideoCard(p: {
           aria-label={t('rv.ev.play', { name: side })}
           onClick={p.onPlay}
         >
-          {p.url && p.url !== 'loading' ? (
-            <video src={p.url} muted playsInline preload="metadata" />
+          {ready(p.url) || p.poster ? (
+            <video src={ready(p.url)} poster={p.poster} muted playsInline preload="metadata" />
           ) : null}
           <span className={`wb-shot-tag${after ? ' is-ok' : ''}`}>
             {t('rv.ev.video_tag', { side, time: clock(x.duration_ms) })}

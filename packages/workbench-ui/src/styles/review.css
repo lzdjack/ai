@@ -518,6 +518,14 @@
 .rv-state .f12 {
   line-height: 1.5;
 }
+/* what the AI wrote may run long: three lines, the rest on hover */
+.rv-state-why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .rv-state-go {
   margin-top: 6px;
   height: var(--ctl-xs);
@@ -583,6 +591,10 @@
 }
 .rv-ck.is-untested {
   background: var(--btn-warn-bg);
+}
+.rv-ck.is-unproven {
+  color: var(--text-2);
+  background: var(--fill);
 }
 .rv-ck.is-later,
 .rv-ck.is-waiting {

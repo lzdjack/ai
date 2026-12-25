@@ -59,6 +59,16 @@ function Check({ c }: { c: DeliveryVM['checks'][number] }) {
   );
 }
 
+/** One more line under the checks: why nothing was shown on a page (06 §16.21 第 21 条). */
+function NoPageLine({ text }: { text: string }) {
+  return (
+    <div className="wb-step wb-no-page">
+      <span className="ck">–</span>
+      <span>{text}</span>
+    </div>
+  );
+}
+
 function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) {
   const t = useT();
   return (
@@ -214,6 +224,7 @@ function Delivery({
               {d.checks.map((c) => (
                 <Check key={c.label} c={c} />
               ))}
+              {d.noPage ? <NoPageLine text={d.noPage} /> : null}
             </div>
             {d.reproTests?.map((f) => (
               <div key={f} className="row g8 f12 wb-delivery-test">
@@ -237,6 +248,7 @@ function Delivery({
             {d.checks.map((c) => (
               <Check key={c.label} c={c} />
             ))}
+            {d.noPage ? <NoPageLine text={d.noPage} /> : null}
           </div>
         </div>
       ) : null}
