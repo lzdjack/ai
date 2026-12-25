@@ -15,7 +15,8 @@ import {
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { tr } from './i18n.ts';
 import { localDate, localMinutes, notify, prefsOf } from './notify-service.ts';
-import { ticketNo } from './ticket-service.ts';
+import { ticketNo, sourceReports } from './ticket-service.ts';
+import { reportsOfTickets } from '../repo/request-repo.ts';
 
 export const DIGEST = 'digest';
 const EVERY_MS = 15 * 60_000;
@@ -49,10 +50,9 @@ async function remind(tx: Tx, ctx: ActorCtx, now: Date) {
   const rows = await tx
     .select({
       userId: ticketAssignees.userId,
-      ticketId: tickets.id,
-      no: tickets.seqNo,
-      key: tickets.externalKey,
-      title: tickets.title,
+      t: tickets,
+      connectorId: platformConfirms.connectorId,
+      externalId: platformConfirms.externalId,
       platform: connectors.name,
       since: platformConfirms.createdAt,
     })
@@ -74,6 +74,10 @@ async function remind(tx: Tx, ctx: ActorCtx, now: Date) {
       ),
     )
     .orderBy(asc(platformConfirms.createdAt));
+  const reports = await reportsOfTickets(tx, [...new Set(rows.map((r) => r.t.id))]);
+  // each report by its own number on its platform (06 §16.22 第 38 条)
+  const keyOf = (r: (typeof rows)[number]) =>
+    sourceReports(r.t, reports.get(r.t.id) ?? []).get(`${r.connectorId}:${r.externalId}`)?.key;
   for (const userId of new Set(rows.map((r) => r.userId))) {
     const mine = rows.filter((r) => r.userId === userId);
     const p = await prefsOf(tx, userId);
@@ -87,8 +91,8 @@ async function remind(tx: Tx, ctx: ActorCtx, now: Date) {
     const named = due.slice(0, NAMED).map((r) =>
       tr('notify.platform_confirm.item', {
         platform: r.platform,
-        no: r.key ?? ticketNo(r.no),
-        title: r.title,
+        no: keyOf(r) ?? ticketNo(r.t.seqNo),
+        title: r.t.title,
       }),
     );
     const left = due.length - named.length;
@@ -102,7 +106,7 @@ async function remind(tx: Tx, ctx: ActorCtx, now: Date) {
       ].join(tr('notify.platform_confirm.sep')),
       // opens the one that has waited longest; the others are next to it in the list
       refType: 'ticket',
-      refId: due[0]!.ticketId,
+      refId: due[0]!.t.id,
     });
   }
 }

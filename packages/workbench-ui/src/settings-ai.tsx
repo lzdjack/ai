@@ -43,6 +43,7 @@ const FIELD: Record<string, string> = {
   limits: 'limits',
   vision_models: 'vision',
   learn_from_feedback: 'learn',
+  join_same: 'join_same',
 };
 
 export function SettingsAi(p: {
@@ -361,7 +362,16 @@ export function SettingsAi(p: {
             {guard.error ? <div className="ob-err">{guard.error}</div> : null}
             <AiGuardCards g={guard} />
             <AiEgressCards g={egress} />
-            <TeamAgentCards ta={teamAgent} platform={platform} onOpenSkills={p.onOpenSkills} />
+            <TeamAgentCards
+              ta={teamAgent}
+              platform={platform}
+              onOpenSkills={p.onOpenSkills}
+              joinSame={{
+                on: ai.join_same,
+                disabled: !edit || busy,
+                onChange: (join_same) => void save({ join_same }),
+              }}
+            />
             {teamAgent.view ? (
               <LearnCard
                 on={ai.learn_from_feedback}

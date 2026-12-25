@@ -9,7 +9,7 @@ import {
   type IntakeItem,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
-import { withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
+import { readAs, withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import {
   aiDurableSessions,
@@ -30,6 +30,7 @@ import { enqueueWork } from '../orchestrator/queue.ts';
 import { permissionsOf } from '../service/iam-service.ts';
 import { mayCreateIn } from '../service/request-places.ts';
 import { parseToolJson } from '../service/triage-check.ts';
+import type { RequestRow } from './request-repo.ts';
 
 export const FIND_CODE_WORK = 'find_code';
 export const FIND_CODE_WATCH_WORK = 'find_code_watch';
@@ -37,7 +38,7 @@ export const PERM_MANAGE = 'core:projects:manage';
 
 type AnyTx = Tx | Orm;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export type RequestRow = typeof ticketRequests.$inferSelect;
+export type { RequestRow };
 
 /** 排上找一次；同一行同时只有一次在排：已经排着的改成这次的时间 */
 export async function queueFind(tx: AnyTx, ctx: ActorCtx, requestId: string, runAfter?: Date) {
@@ -319,6 +320,34 @@ export async function ensureFindSession(
   return session!;
 }
 
+/**
+ * 这一行已经有的会话先锁上，再去锁这一行：AI 交结果时也是先会话、再提单，反过来两边会互相等住。上一回合还没收尾、又要
+ * 开始下一回合时会碰上
+ */
+export async function lockFindSessions(tx: Tx, requestId: string) {
+  const [r] = await tx
+    .select({ owner: ticketRequests.scopeUserId })
+    .from(ticketRequests)
+    .where(eq(ticketRequests.id, requestId));
+  if (!r) return;
+  const lock = () =>
+    tx
+      .select({ id: aiDurableSessions.id })
+      .from(aiDurableSessions)
+      .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
+      .where(
+        and(
+          eq(aiSessions.kind, 'triage'),
+          eq(aiSessions.aboutKind, 'request'),
+          eq(aiSessions.aboutId, requestId),
+          isNull(aiSessions.deletedAt),
+        ),
+      )
+      .orderBy(aiDurableSessions.id)
+      .for('no key update', { of: aiDurableSessions });
+  await (r.owner ? readAs(tx, r.owner, lock) : lock());
+}
+
 /** 这个空间今天（按 UTC 的一天）找代码用掉的 token（第 44 条） */
 export async function findTokensToday(tx: AnyTx): Promise<number> {
   const { rows } = await tx.execute<{ n: string }>(
@@ -399,20 +428,4 @@ export async function guessedPlaces(tx: AnyTx, ticketIds: string[]) {
       ),
     );
   return new Map(rows.map((r) => [r.id, r.place]));
-}
-
-/** The request a ticket came from, when its author asked someone else to look: they do not see the ticket. */
-export async function handedOverFrom(tx: AnyTx, ticketId: string): Promise<RequestRow | undefined> {
-  const [r] = await tx
-    .select()
-    .from(ticketRequests)
-    .where(
-      and(
-        eq(ticketRequests.ticketId, ticketId),
-        isNull(ticketRequests.deletedAt),
-        ne(ticketRequests.origin, 'collect'),
-        ne(ticketRequests.scopeUserId, ticketRequests.createdBy),
-      ),
-    );
-  return r;
 }

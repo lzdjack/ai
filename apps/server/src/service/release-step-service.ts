@@ -82,6 +82,7 @@ import { isServed, isServedRelease, type ServedRelease } from './service-connect
 import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
+import { tellUsable } from './round-notice.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
 type Flow = typeof flowInstances.$inferSelect;
@@ -518,6 +519,8 @@ export async function deliveryStepFinished(
       // the port/ branch is done with once merged: the record and the resolution stay (06 §6.5)
       if (mr.sourceBranch.startsWith(PORT_PREFIX))
         await queueMrCleanup(tx, ctx, merged as typeof mergeRequests.$inferSelect);
+      // without a production stage the fix can be used once it is on the main branch
+      if (c.direction === 'to_main') await tellUsable(tx, ctx, flow.ticketId!);
     }
     // a unit's change reached the test branch the units linking to it build from
     if (c.unit && c.direction === 'to_env')

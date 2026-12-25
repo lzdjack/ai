@@ -20,7 +20,7 @@ import {
   type TicketFileType,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
 import { evidences, requestFiles, rounds, tickets } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
@@ -354,7 +354,10 @@ export function readEvidenceJson(dir: string, e: typeof evidences.$inferSelect):
   return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as unknown) : null;
 }
 
-/** The file of an evidence the user can see (RLS decides), or one they uploaded themselves; else 404. */
+/**
+ * The file of an evidence the user can see (RLS decides), one they uploaded themselves, or one that came with
+ * what somebody said of a ticket they see (docs/06 §16.22 第 23 条); else 404.
+ */
 export function evidenceFile(db: Db, dir: string, userId: string, ws: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx) => {
     const [e] = await tx
@@ -369,7 +372,13 @@ export function evidenceFile(db: Db, dir: string, userId: string, ws: string, id
           .where(
             and(
               eq(requestFiles.id, id),
-              eq(requestFiles.uploadedBy, userId),
+              or(
+                eq(requestFiles.uploadedBy, userId),
+                sql`exists (select 1 from ticket_requests r
+                  left join ticket_requests f on f.id = r.joined_to
+                  join tickets t on t.id = coalesce(r.ticket_id, f.ticket_id) and t.deleted_at is null
+                  where r.id = ${requestFiles.requestId} and r.deleted_at is null)`,
+              ),
               isNull(requestFiles.deletedAt),
             ),
           );

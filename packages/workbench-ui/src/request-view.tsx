@@ -1,7 +1,12 @@
 // What became of something said (06 §16.20.1 第 33～38、43 条; 01 §10.21; design PC-新建工单-说一句-各种状态 3～6,
 // 8～10, PC-AI同事-说一句就修): its code is being looked for, was found, is asked for, or someone else looks.
 // The report's own page, the top of its ticket and the card in the conversation are made of these.
-import type { ChangeData, RequestEvidence, RequestView } from '@cloudcraft/core-protocol';
+import type {
+  ChangeData,
+  RequestEvidence,
+  RequestJoined,
+  RequestView,
+} from '@cloudcraft/core-protocol';
 import {
   BranchIcon,
   CheckBoldIcon,
@@ -9,6 +14,7 @@ import {
   Pick,
   Pill,
   SearchIcon,
+  UsersIcon,
   useT,
   WarnIcon,
   type Live,
@@ -25,8 +31,10 @@ export interface Place {
 
 export interface RequestCalls {
   get(id: string): Promise<RequestView>;
-  /** the one a ticket came from; null: made another way */
-  ofTicket(ticketId: string): Promise<RequestView | null>;
+  /** what everyone said that a ticket answers, the earliest first; empty: it was made another way */
+  reportsOf(ticketId: string): Promise<RequestView[]>;
+  /** 「不是同一个 / 分开 / 还没好 / 单独修我这个」: a ticket of its own, fixed at once */
+  split(r: RequestView): Promise<RequestView>;
   answer(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
   notHere(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
   /** connect the repository its code is in, or 「不是这个」 */
@@ -71,19 +79,18 @@ export const unreadOf = (e: unknown): Unread =>
 /** A request, read again as it moves; while its code is looked for, what it is at has no change of its own. */
 export function useRequest(
   w: Pick<RequestWorld, 'calls' | 'live'>,
-  of: { id: string } | { ticketId: string } | null,
+  id: string | null,
 ): [RequestView | null, (r: RequestView) => void, { unread: Unread | null; read: () => void }] {
   const [r, setR] = useState<RequestView | null>(null);
   const [unread, setUnread] = useState<Unread | null>(null);
-  const id = of && 'id' in of ? of.id : null;
-  const ticketId = of && 'ticketId' in of ? of.ticketId : null;
   const { calls, live } = w;
   const now = useRef(r);
   now.current = r;
   const read = useCallback(async () => {
-    let next: RequestView | null;
+    if (!id) return;
+    let next: RequestView;
     try {
-      next = id ? await calls.get(id) : ticketId ? await calls.ofTicket(ticketId) : null;
+      next = await calls.get(id);
     } catch (e) {
       const why = unreadOf(e);
       setUnread(why);
@@ -93,21 +100,21 @@ export function useRequest(
     }
     setUnread(null);
     // an answer that crossed a newer one is dropped
-    setR((had) => (had && next && had.id === next.id && had.rev > next.rev ? had : next));
-  }, [calls, id, ticketId]);
+    setR((had) => (had && had.id === next.id && had.rev > next.rev ? had : next));
+  }, [calls, id]);
   useEffect(() => {
     setR(null);
     setUnread(null);
-    if (!id && !ticketId) return;
+    if (!id) return;
     return live.follow(
       read,
       (c) =>
         // its author hears of a ticket they do not see only by notice
         c.entity === 'notification' ||
         (c.entity === 'ticket_request' && (!now.current || c.entity_id === now.current.id)) ||
-        (c.entity === 'ticket' && c.entity_id === (ticketId ?? now.current?.ticket?.id)),
+        (c.entity === 'ticket' && c.entity_id === now.current?.ticket?.id),
     );
-  }, [live, read, id, ticketId]);
+  }, [live, read, id]);
   const looking = r?.status === 'finding';
   useEffect(() => {
     if (!looking) return;
@@ -215,6 +222,24 @@ export function CodeFound({ e }: { e: RequestEvidence }) {
 
 // ---------- 说法 ----------
 
+/** 昨天 / 今天 / 12 月 3 日, as it stands inside a sentence */
+function dayOf(iso: string, t: Translate, now = new Date()) {
+  const d = new Date(iso);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const n = Math.round((day(now) - day(d)) / 86_400_000);
+  if (n === 0) return t('same.day.today');
+  if (n === 1) return t('same.day.yesterday');
+  return t('same.day.on', { m: d.getMonth() + 1, d: d.getDate() });
+}
+
+/** 李娜昨天已经提过这个问题，正在修 */
+export const saidBefore = (t: Translate, j: RequestJoined, state: string) =>
+  t(j.first.me ? 'same.said_by_you' : j.first.name ? 'same.said' : 'same.said_someone', {
+    name: j.first.name ?? '',
+    day: dayOf(j.first.at, t),
+    state,
+  });
+
 /** 截图上的「补卡失败」就写在这里，相似的单 TK-20877 也在这里 */
 export function whyHere(t: Translate, evidence: readonly RequestEvidence[]): string {
   const code = evidence.find((e) => e.kind === 'code');
@@ -242,9 +267,13 @@ export function requestState(t: Translate, r: RequestView): { tone: Tone; text: 
     return { tone: 'teal', text: t(`request.pg.${r.progress}`, { name: r.handed_to?.name ?? '' }) };
   if (!s)
     return r.status === 'finding'
-      ? { tone: 'teal', text: t('request.st.finding') }
+      ? {
+          tone: 'teal',
+          text: t(r.looking?.for === 'same' ? 'same.finding.short' : 'request.st.finding'),
+        }
       : { tone: 'orange', text: t('request.st.asking') };
-  if (s === 'approved' || s === 'done') return { tone: 'green', text: t('request.st.done') };
+  if (s === 'approved' || s === 'done')
+    return { tone: 'green', text: t(s === 'done' ? 'request.st.done' : 'same.st.approved') };
   if (s === 'in_review')
     return r.ticket!.mine
       ? { tone: 'blue', text: t('request.st.in_review') }
@@ -282,6 +311,7 @@ function whyWaiting(t: Translate, r: RequestView, w: RequestWorld): string {
 
 export function Finding({ r }: { r: RequestView }) {
   const t = useT();
+  const same = r.looking?.for === 'same';
   const at = [
     r.looking?.similar ? t('request.finding.similar', { n: r.looking.similar }) : null,
     r.looking?.query ? t('request.finding.query', { q: r.looking.query }) : null,
@@ -290,9 +320,13 @@ export function Finding({ r }: { r: RequestView }) {
     <div className="row g10 rq-row is-spin" role="status">
       <span className="cc-spinner" />
       <div className="col grow" style={{ minWidth: 0 }}>
-        <span className="f13 w6">{t('request.finding')}</span>
+        <span className="f13 w6">{t(same ? 'same.finding' : 'request.finding')}</span>
         <span className="f12 t3">
-          {at.length ? at.join(t('request.sep')) : t('request.finding.start')}
+          {same
+            ? t('same.finding.sub')
+            : at.length
+              ? at.join(t('request.sep'))
+              : t('request.finding.start')}
         </span>
       </div>
     </div>
@@ -482,7 +516,8 @@ export function FoundBlock(p: {
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r.id, r.rev]);
   const place = useFoundPlace(w, r);
-  if (!r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved && !r.remembered)) return null;
+  if (r.joined || !r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved && !r.remembered))
+    return null;
   const code = r.evidence.find((e) => e.kind === 'code');
   const guess = r.place.by === 'ai' && !r.place.sure;
   const others = guess ? r.others.filter((o) => w.placeName(o.project_id)) : [];
@@ -750,14 +785,15 @@ function Progress({ r }: { r: RequestView }) {
 export function RequestCard(p: { id: string; world: RequestWorld }) {
   const t = useT();
   const { world: w } = p;
-  const [r, setR] = useRequest(w, { id: p.id });
+  const [r, setR] = useRequest(w, p.id);
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r?.rev]);
   const place = useFoundPlace(w, r);
   if (!r) return null;
   const state = requestState(t, r);
-  const found = !!r.ticket && !!r.place;
+  const joined = r.joined;
+  const found = !joined && !!r.ticket && !!r.place;
   const code = r.evidence.find((e) => e.kind === 'code');
   const why = whyHere(t, r.evidence);
   const other = r.place && !r.place.sure ? r.others.find((o) => w.placeName(o.project_id)) : null;
@@ -767,6 +803,11 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       w.onChanged();
     });
   const forget = () => void run(async () => setR(await w.calls.forget(r)));
+  const split = () =>
+    void run(async () => {
+      setR(await w.calls.split(r));
+      w.onChanged();
+    });
   return (
     <div className="card col g10 rq-card">
       <div className="row g8">
@@ -777,6 +818,24 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       </div>
       {r.status === 'finding' ? (
         <Finding r={r} />
+      ) : joined ? (
+        <Row
+          icon={<UsersIcon className="is-on" width={14} height={14} strokeWidth={2.4} />}
+          title={saidBefore(t, joined, state.text)}
+          sub={t(r.files.length ? 'same.said.sub_files' : 'same.said.sub')}
+          end={
+            r.can.split ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                disabled={busy}
+                onClick={split}
+              >
+                {t('same.not')}
+              </button>
+            ) : null
+          }
+        />
       ) : found ? (
         <>
           <Added r={r} me={w.me} />
@@ -848,7 +907,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
 export function RequestRail(p: { id: string; world: RequestWorld }) {
   const t = useT();
   const { world: w } = p;
-  const [r] = useRequest(w, { id: p.id });
+  const [r] = useRequest(w, p.id);
   const place = useFoundPlace(w, r);
   if (!r || r.progress) return null;
   const s = r.ticket?.status;
@@ -862,25 +921,35 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
   type Dot = 'done' | 'now' | 'ask' | 'next';
   const steps: { dot: Dot; title: string; sub: string }[] = [
     { dot: 'done', title: t('request.rail.heard'), sub: r.ticket?.title ?? r.title },
-    r.ticket
+    r.joined && r.ticket
       ? {
           dot: 'done',
-          title: t('request.rail.find'),
-          sub: r.place?.took_sec ? t('request.rail.found', { place, n: r.place.took_sec }) : place,
+          title: t('same.rail.step'),
+          sub: t('same.rail.step.sub', { no: r.ticket.no }),
         }
-      : r.status === 'finding'
-        ? { dot: 'now', title: t('request.rail.finding'), sub: t('request.finding.start') }
-        : {
-            dot: 'ask',
+      : r.ticket
+        ? {
+            dot: 'done',
             title: t('request.rail.find'),
-            sub: t(
-              r.can.attach
-                ? 'request.rail.attach'
-                : r.attach?.state === 'no_build'
-                  ? 'request.rail.no_build'
-                  : 'request.rail.not_found',
-            ),
-          },
+            sub: r.place?.took_sec
+              ? t('request.rail.found', { place, n: r.place.took_sec })
+              : place,
+          }
+        : r.status === 'finding'
+          ? r.looking?.for === 'same'
+            ? { dot: 'now', title: t('same.finding'), sub: t('same.finding.sub') }
+            : { dot: 'now', title: t('request.rail.finding'), sub: t('request.finding.start') }
+          : {
+              dot: 'ask',
+              title: t('request.rail.find'),
+              sub: t(
+                r.can.attach
+                  ? 'request.rail.attach'
+                  : r.attach?.state === 'no_build'
+                    ? 'request.rail.no_build'
+                    : 'request.rail.not_found',
+              ),
+            },
     {
       dot: over ? 'done' : halted ? 'ask' : r.ticket ? 'now' : 'next',
       title: t(over ? 'request.rail.fixed' : 'request.rail.fix'),

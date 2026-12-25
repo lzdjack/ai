@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../core/composer.dart';
 import '../core/ai_colleague.dart';
+import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/outbox.dart';
@@ -36,6 +37,7 @@ import 'release_page.dart';
 import 'request_page.dart';
 import 'request_parts.dart';
 import 'review_dock.dart';
+import 'same_parts.dart';
 import 'no_access_view.dart';
 import 'onboarding_envs_page.dart' show addTestAccount;
 import 'ticket_info_page.dart';
@@ -43,11 +45,14 @@ import 'ticket_result_parts.dart';
 import 'ticket_triage_parts.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
-  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0, this.place});
+  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0, this.place, this.note});
   final String id;
 
   /// where it is among the ones gone through (「1 / 5」); null: opened alone, its number is there instead
   final String? place;
+
+  /// why it is this one that opened (06 §16.22)
+  final SameNote? note;
 
   /// the tab it opens on: 4 发布 for a 可以复测 / 发布失败 push (定稿图 `移动端-通知`「点开通知去哪」)
   final int tab;
@@ -117,10 +122,29 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   /// 不是这里: the same ticket goes on elsewhere, or it is looked for again without one
   void _moved(RequestView r) {
     if (r.ticket?.id == widget.id) {
+      ref.invalidate(reportsProvider(widget.id), asReload: true);
       _n.reload();
       return;
     }
     swapPage(context, RequestPage(id: r.id, onUnbuilt: widget.onUnbuilt));
+  }
+
+  /// 不是同一个, 合到一起: what goes on with it, in place of this one (06 §16.22)
+  void _toSame(RequestView? said, String? ticket, SameNote? note) => swapPage(
+    context,
+    ticket == null
+        ? RequestPage(id: said!.id, onUnbuilt: widget.onUnbuilt)
+        : TicketPage(id: ticket, onUnbuilt: widget.onUnbuilt, note: note),
+  );
+
+  var _left = false;
+  void _toMerged(Object? data) {
+    if (_left || data is! Map) return;
+    _left = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _toSame(null, data['ticket_id'] as String, SameMovedNote(was: data['was'] as String, no: data['no'] as String));
+    });
   }
 
   Future<void> _addAccount(TicketDetail d) async {
@@ -164,12 +188,28 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final unsent = queued.where((x) => x.state == QueuedState.failed).length;
     // 无权查看 (定稿图 `移动端-运行态补充` screen 2): hidden from this account, so nothing of it shows
     final err = async.error;
+    // put with another ticket since: that one opens, and says why (06 §16.22)
+    if (err is ApiFailure && err.code == 'ticket.merged') {
+      _toMerged(err.data);
+      return CcPushedPage(
+        child: Column(
+          children: [
+            CcNavBar(back: l.wbListTitle, title: ''),
+            const Expanded(child: Center(child: CupertinoActivityIndicator())),
+          ],
+        ),
+      );
+    }
     if (d == null && err is ApiFailure && (err.code == 'ticket.not_found' || err.code == 'auth.forbidden')) {
       return const CcPushedPage(child: NoAccessView());
     }
     // where the AI found it, for one that began with something said (第 34 条)
-    final began = ref.watch(requestProvider(requestOfTicket(widget.id)));
-    final report = began.value;
+    final began = ref.watch(reportsProvider(widget.id));
+    final reports = began.value ?? const <RequestView>[];
+    final report = reports.where((r) => r.joined == null).firstOrNull;
+    // the reader's own words, when somebody had said it before them (06 §16.22)
+    final mine = mineOf(reports, ref.watch(authProvider.select((a) => a.me?.id)));
+    final joined = mine?.joined == null ? null : mine;
     // it is being fixed for the first time, and nothing waits for anyone (定稿图 `移动端-新建工单-说一句` screens 3–4)
     final first = d != null && _tab == 0 && _firstFix(d);
     // which of the two it looks like is known once that is read: it does not jump
@@ -216,6 +256,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm, reopen: d.reopen);
     final releasing = release != null && release.has;
+    final same = SameSection(d: d, reports: reports, note: widget.note, onOpen: _toSame);
     Widget l2Notice() => Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: CcNotice(
@@ -327,7 +368,15 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
                               if (plain) const SizedBox(height: 14),
+                              if (!fresh || opening < 0) same,
                               if (result != null) ...[
+                                LateReports(
+                                  d: d,
+                                  reports: reports,
+                                  onRedo: r == null || !d.isAssignee
+                                      ? null
+                                      : (words) => showRejectSheet(context, widget.id, r, words: words),
+                                ),
                                 if (noCode) _DeliveryCard(card: result.delivery!),
                                 ResultCard(
                                   d: d,
@@ -349,7 +398,10 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   for (final r in d.rounds.where((r) => r.roundNo == x.round)) RoundLessons(r.lessons),
                                 switch (x) {
                                   FlowDivider() when fresh => const SizedBox.shrink(),
-                                  FlowUser() when fresh && x.opening => SaidBlock(text: x.text, files: x.files),
+                                  FlowUser() when fresh && x.opening => SaidBlock(
+                                    text: joined?.text ?? x.text,
+                                    files: joined == null ? x.files : [for (final f in joined.files) f.attached],
+                                  ),
                                   FlowBot() when fresh => _Fixing(since: d.rounds.last.startedAt),
                                   FlowDivider() => _Divider(x.text),
                                   FlowUser() => _UserBubble(x),
@@ -365,7 +417,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   FlowQueued() => _QueuedCard(x),
                                 },
                                 if (i == opening) ...[
-                                  if (report != null) _found(report),
+                                  if (report != null && !(fresh && joined != null)) _found(report),
+                                  if (fresh) same,
                                   TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef, gap: 10),
                                 ],
                               ],
@@ -439,7 +492,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   Widget _found(RequestView r) => foundWorthSaying(r)
       ? Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: FoundCard(of: requestOfTicket(widget.id), r: r, onNext: _moved),
+          child: FoundCard(r: r, onNext: _moved),
         )
       : const SizedBox.shrink();
 
@@ -456,7 +509,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
     if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
     ref.invalidate(ticketTriageProvider(widget.id));
-    ref.invalidate(requestProvider(requestOfTicket(widget.id)));
+    ref.invalidate(reportsProvider(widget.id));
     await _n.reload();
   }
 }

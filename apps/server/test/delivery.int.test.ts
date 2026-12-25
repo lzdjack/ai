@@ -3041,6 +3041,53 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
       (x) => x.id === id,
     )!;
 
+  it('两张原单合到一张上：各等各的确认，都点了才算（§16.22 第 38 条）', async () => {
+    const tita = await source('connector-confirm-src', 'Tita 2');
+    const a = await collected(tita, 'OKR-501');
+    const b = await collected(tita, 'OKR-502');
+    // as the collection keeps them
+    for (const [id, key] of [
+      [a.id, 'OKR-501'],
+      [b.id, 'OKR-502'],
+    ] as const)
+      await su.query(
+        `insert into ticket_requests (workspace_id, origin, status, ticket_id, connector_id, external_id, scope_user_id, delivery_key, item)
+         select workspace_id, 'collect', 'ticketed', id, connector_id, external_id, $2, delivery_key,
+                jsonb_build_object('external_id', $3::text, 'key', $3::text, 'title', title,
+                  'url', 'http://platform.test/' || $3::text, 'snapshot', source_snapshot,
+                  'fixers', '[]'::jsonb, 'testers', '[]'::jsonb)
+           from tickets where id = $1`,
+        [id, A.userId, key],
+      );
+    const merged = await call('POST', `${ws()}/tickets/${b.id}/merge`, {
+      into: a.id,
+      rev: (await detail(b.id)).rev,
+    });
+    expect(merged).toMatchObject({ status: 200 });
+    await finishRound(await take(botAuth, a.flowId), a.branch);
+    await approve(a.id, 1, { held: true });
+    const confirms = async () =>
+      ((await detail(a.id)).platform_confirms as { key: string; status: string }[])
+        .map((x) => [x.key, x.status])
+        .sort();
+    expect(await confirms()).toEqual([
+      ['OKR-501', 'pending'],
+      ['OKR-502', 'pending'],
+    ]);
+    const confirm = (external_id: string) =>
+      call('POST', `${ws()}/tickets/${a.id}/platform-confirm`, { external_id });
+    expect((await confirm('OKR-502')).status).toBe(200);
+    expect(await confirms()).toEqual([
+      ['OKR-501', 'pending'],
+      ['OKR-502', 'confirmed'],
+    ]);
+    expect((await detail(a.id)).completion).toMatchObject({ platform_confirmed: false });
+    expect(await listed(a.id)).toMatchObject({ platform_pending: true });
+    expect((await confirm('OKR-501')).status).toBe(200);
+    expect((await detail(a.id)).completion).toMatchObject({ platform_confirmed: true });
+    expect(await listed(a.id)).toMatchObject({ platform_pending: false });
+  });
+
   it('外部单审核通过生成一条待确认，只有修复人点「我已在原单确认」才算；打回再通过不重复生成；没确认时修复完成先提醒', async () => {
     const tita = await source('connector-confirm-src', 'Tita');
     const plain = await source('connector-plain-src', 'Plain');
@@ -3051,12 +3098,24 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     await approve(c.id, 1, { held: true });
     let d = await detail(c.id);
     expect(d.status).toBe('approved');
-    expect(d.platform_confirm).toEqual({
-      status: 'pending',
-      confirmed_by_name: null,
-      confirmed_at: null,
-      platform: 'Tita',
-    });
+    expect(d.platform_confirms).toEqual([
+      {
+        connector_id: tita,
+        external_id: expect.any(String),
+        key: 'OKR-412',
+        url: 'http://platform.test/OKR-412',
+        handler_name: null,
+        recalled: false,
+        can: true,
+        status: 'pending',
+        confirmed_by_name: null,
+        confirmed_at: null,
+        platform: 'Tita',
+      },
+    ]);
+    const which = {
+      external_id: (d.platform_confirms as { external_id: string }[])[0]!.external_id,
+    };
     expect(d.completion).toMatchObject({ prod_live: false, platform_confirmed: false });
     expect(await listed(c.id)).toMatchObject({ status: 'approved', platform_pending: true });
 
@@ -3067,7 +3126,7 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     await approve(p.id, 1);
     for (const id of [manual.id, p.id]) {
       d = await detail(id);
-      expect(d.platform_confirm).toBeNull();
+      expect(d.platform_confirms).toEqual([]);
       expect(d.completion).toMatchObject({ platform_confirmed: null });
       expect(await listed(id)).toMatchObject({ platform_pending: false });
     }
@@ -3085,13 +3144,13 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     expect(d).toMatchObject({
       status: 'done',
       close_reason: 'no_code_fix',
-      platform_confirm: null,
+      platform_confirms: [],
       completion: null,
     });
     expect(
       (await call('POST', `${ws()}/tickets/${q.id}/delivery/test`, { round_no: 1 })).status,
     ).toBe(409);
-    const none = await call('POST', `${ws()}/tickets/${manual.id}/platform-confirm`);
+    const none = await call('POST', `${ws()}/tickets/${manual.id}/platform-confirm`, which);
     expect(none.status).toBe(409);
     expect(none.body.code).toBe('ticket.platform_confirm_none');
 
@@ -3158,23 +3217,18 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
 
     // only a fixer confirms; who and when are kept; confirming again changes nothing
     const member = await invitedMember('dl-pc-member', [A.projectId]);
-    const denied = await call(
-      'POST',
-      `${ws()}/tickets/${c.id}/platform-confirm`,
-      undefined,
-      member,
-    );
+    const denied = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`, which, member);
     expect(denied.status).toBe(403);
     expect(denied.body.code).toBe('review.not_assignee');
-    const ok = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`);
+    const ok = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`, which);
     expect(ok.status).toBe(200);
-    const pc = ok.body.platform_confirm as Record<string, unknown>;
+    const [pc] = ok.body.platform_confirms as Record<string, unknown>[];
     expect(pc).toMatchObject({ status: 'confirmed', confirmed_by_name: expect.any(String) });
-    expect(pc.confirmed_at).toEqual(expect.any(String));
+    expect(pc!.confirmed_at).toEqual(expect.any(String));
     expect(ok.body.completion).toMatchObject({ platform_confirmed: true });
-    const again = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`);
+    const again = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`, which);
     expect(again.status).toBe(200);
-    expect(again.body.platform_confirm).toEqual(pc);
+    expect(again.body.platform_confirms).toEqual([pc]);
     expect(await listed(c.id)).toMatchObject({ platform_pending: false });
     // confirmed: nothing left to remind about
     await su.query("delete from notifications where event_type = 'platform_confirm'");
@@ -3192,7 +3246,7 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     });
     expect(done.status).toBe(200);
     expect(done.body).toMatchObject({ status: 'done', completion: null });
-    expect((done.body.platform_confirm as { status: string }).status).toBe('confirmed');
+    expect(done.body.platform_confirms).toMatchObject([{ status: 'confirmed' }]);
   }, 60_000);
 });
 

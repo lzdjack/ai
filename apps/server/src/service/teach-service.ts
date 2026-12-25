@@ -6,7 +6,7 @@ import {
   type AiTaught,
   type ChangedTicketProject,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import { projects, sharedLessons, ticketRequests, tickets, users } from '../db/schema/index.ts';
 import { placeLessonsOf } from '../repo/lessons-repo.ts';
@@ -18,10 +18,10 @@ import { notHereTx } from './request-service.ts';
 import { ticketName } from './ticket-action.ts';
 import { canSeeProject } from './ticket-owner.ts';
 import { canChangeProjectTx, hasActiveRelease, moveTicketProjectTx } from './triage-service.ts';
+import { primaryOf } from '../repo/request-repo.ts';
 
 const ASSIGN = 'core:tickets:assign';
 type Ticket = typeof tickets.$inferSelect;
-type Request = typeof ticketRequests.$inferSelect;
 
 /** 会话里存的：哪张单从哪改到哪、记了哪一条，别的都现查 */
 export interface TaughtRecord {
@@ -35,15 +35,6 @@ export interface TaughtRecord {
 
 const mayAssign = async (tx: Tx, userId: string, projectId: string) =>
   grants(await permissionsOf(tx, userId, projectId), ASSIGN);
-
-const requestOf = async (tx: Tx, ticketId: string): Promise<Request | undefined> =>
-  (
-    await tx
-      .select()
-      .from(ticketRequests)
-      .where(and(eq(ticketRequests.ticketId, ticketId), isNull(ticketRequests.deletedAt)))
-      .limit(1)
-  )[0];
 
 /** 这个人现在能不能把这张单换到那儿；不能时为什么。看不到的地方和没有的地方说同一句话 */
 async function refusalOf(tx: Tx, userId: string, t: Ticket, to: string) {
@@ -61,7 +52,7 @@ async function refusalOf(tx: Tx, userId: string, t: Ticket, to: string) {
   if (t.status === 'approved' || t.status === 'done') return no(409, 'request.locked');
   if (await canChangeProjectTx(tx, t.id)) return null;
   // 已经开修的走「不是这里」，换出来的新单也要他能建
-  if (!(await requestOf(tx, t.id))) return no(409, 'ticket.already_started');
+  if (!(await primaryOf(tx, t.id))) return no(409, 'ticket.already_started');
   return (await mayCreateIn(tx, userId, to)) ? null : no(404, 'request.place_unavailable');
 }
 
@@ -77,7 +68,7 @@ async function putTicketIn(
   if (!t) throw new ApiFailure(404, 'ticket.not_found');
   const no = await refusalOf(tx, userId, t, to);
   if (no) throw no;
-  const r = await requestOf(tx, t.id);
+  const r = await primaryOf(tx, t.id);
   if (t.projectId === to) return { ticketId: t.id, requestId: r?.id ?? null };
   if (await canChangeProjectTx(tx, t.id)) {
     await moveTicketProjectTx(tx, ctx, t, to, { actor: userId, auto: false, allowed: true });
@@ -326,7 +317,10 @@ async function ticketView(
   const [q] =
     'request_id' in r && r.request_id
       ? await tx
-          .select({ ticketId: ticketRequests.ticketId })
+          .select({
+            ticketId: sql<string | null>`coalesce(${ticketRequests.ticketId}, (select
+            p.ticket_id from ticket_requests p where p.id = ${ticketRequests.joinedTo}))`,
+          })
           .from(ticketRequests)
           .where(eq(ticketRequests.id, r.request_id))
       : [];

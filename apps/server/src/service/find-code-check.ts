@@ -9,6 +9,7 @@ export const LIST_PLACES_TOOL = 'list_code_places';
 export const SEARCH_CODE_TOOL = 'search_code';
 export const READ_CODE_TOOL = 'read_code';
 export const SUBMIT_PLACE_TOOL = 'submit_place';
+export const SUBMIT_SAME_TOOL = 'submit_same';
 export const VIEW_ATTACHMENT_TOOL = 'view_attachment';
 /** view_attachment 真的把图给了模型时返回的开头 */
 export const PICTURE_SHOWN = 'The picture follows.';

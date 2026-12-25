@@ -2,6 +2,9 @@
 // environments and tickets (06 §2.5).
 import fs from 'node:fs';
 import {
+  MergeTicketRequest,
+  NotSameRequest,
+  PlatformConfirmRequest,
   AttachReposRequest,
   AttachReposResponse,
   SetCodeSourceRequest,
@@ -73,6 +76,8 @@ import * as src from '../service/source-service.ts';
 import * as codeSource from '../service/code-source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
+import { mergeTicket, notSame } from '../service/same-service.ts';
+import { DEFAULT_SAME_SETTINGS, type SameSettings } from '../service/same-settings.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
@@ -137,6 +142,7 @@ export function sourceRoutes(
   s: src.SourceSettings,
   evidenceDir: string,
   proxy: ModelProxy | undefined,
+  same: SameSettings = DEFAULT_SAME_SETTINGS,
 ) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -615,10 +621,28 @@ export function sourceRoutes(
   // 我已在原单确认 (05 step 13, 06 §2.7)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/platform-confirm',
-    { schema: { params: Item, response: Detail } },
+    { schema: { params: Item, body: PlatformConfirmRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.confirmPlatform(db, user(req), ws, id);
+      const { external_id } = req.body as PlatformConfirmRequest;
+      return tk.confirmPlatform(db, user(req), ws, id, external_id);
+    },
+  );
+  // 同一个问题合到一起 / 不是同一个（06 §16.22 第 18 条）
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/merge',
+    { schema: { params: Item, body: MergeTicketRequest, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return mergeTicket(db, user(req), ws, id, req.body as MergeTicketRequest, same.tellMax);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/not-same',
+    { schema: { params: Item, body: NotSameRequest, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return notSame(db, user(req), ws, id, req.body as NotSameRequest);
     },
   );
   // 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1, 06 §3.1)

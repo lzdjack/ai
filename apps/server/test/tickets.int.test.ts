@@ -3478,7 +3478,7 @@ describe('无代码结单（M1d，06 §3.1）', () => {
     expect(closed.body).toMatchObject({
       status: 'done',
       close_reason: 'no_code_fix',
-      platform_confirm: null,
+      platform_confirms: [],
       completion: null,
     });
     expect((await review(tk.id, ok)).status).toBe(409);

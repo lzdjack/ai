@@ -278,7 +278,7 @@ export async function learnPlace(
   tx: Tx,
   ctx: ActorCtx,
   userId: string,
-  o: { phrase: string | undefined; report: string; projectId: string; ticketId: string },
+  o: { phrase: string | undefined; report: string; projectId: string; ticketId: string | null },
 ): Promise<void> {
   const match = o.phrase;
   if (!match || match.trim().length < LESSON_MATCH_MIN || !o.report.includes(match)) return;

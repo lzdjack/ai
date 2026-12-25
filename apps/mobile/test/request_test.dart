@@ -15,6 +15,7 @@ import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/new_ticket_page.dart';
 import 'package:cloudcraft/pages/request_page.dart';
 import 'package:cloudcraft/pages/request_parts.dart';
+import 'package:cloudcraft/pages/same_parts.dart' show SameNoticeActions;
 import 'package:cloudcraft/pages/ticket_page.dart';
 import 'package:cloudcraft/ui/page_parts.dart';
 import 'package:cloudcraft/ui/widgets.dart';
@@ -67,18 +68,47 @@ Map<String, Object?> _request([Map<String, Object?> change = const {}]) => {
   'handed_to': null,
   'progress': null,
   'attach': null,
-  'can': {'answer': true, 'restart': false, 'move': false, 'attach': false},
+  'can': {'answer': true, 'restart': false, 'move': false, 'attach': false, 'split': false},
   'candidate_project_ids': <Object>[],
   'uncovered': <Object>[],
   'ticket': null,
+  'joined': null,
   'created_by': 'u1',
+  'said_by': '林某',
   'created_at': _ago,
   'rev': 1,
   ...change,
 };
 
-Map<String, Object?> _ticketDetail({String status = 'fixing'}) => {
-  'id': 't1',
+/// What two people said, the earliest first; the second is the caller's, put with it later.
+List<Map<String, Object?>> _both({bool split = true, String by = 'ai'}) => [
+  _request({
+    'id': 'q0',
+    'status': 'ticketed',
+    'text': '补卡点了提交就一直转，也不报错',
+    'created_by': 'u2',
+    'said_by': '李娜',
+    'ticket': _ticket,
+    'can': {'answer': false, 'restart': false, 'move': false, 'attach': false, 'split': false},
+  }),
+  _request({
+    'status': 'joined',
+    'ticket': _ticket,
+    'can': {'answer': false, 'restart': false, 'move': false, 'attach': false, 'split': split},
+    'joined': {
+      'by': by,
+      'by_name': null,
+      'at': _ago,
+      'first': {'name': '李娜', 'at': _ago, 'me': false},
+      'evidence': [
+        {'kind': 'code', 'path': 'src/patch.ts', 'line': 88, 'text': 'x'},
+      ],
+    },
+  }),
+];
+
+Map<String, Object?> _ticketDetail({String id = 't1', String status = 'fixing'}) => {
+  'id': id,
   'no': 'M-105',
   'title': '补卡提交后一直转圈',
   'body': _said,
@@ -101,7 +131,11 @@ Map<String, Object?> _ticketDetail({String status = 'fixing'}) => {
   ],
   'restart': null,
   'completion': null,
-  'platform_confirm': null,
+  'platform_confirms': <Object>[],
+  'maybe_same': <Object>[],
+  'late_reports': <Object>[],
+  'cancelled': null,
+  'can': {'merge': true},
   'source_recall': null,
   'no_credit': false,
   'round_task': null,
@@ -142,6 +176,15 @@ class _Server implements HttpClientAdapter {
   Map<String, Object?>? request;
   (int, Object)? failure;
 
+  /// everything said that a ticket answers, instead of [request]; the server's order: the newest first
+  List<Map<String, Object?>>? reports;
+
+  /// what is different about every ticket read
+  Map<String, Object?> detail = const {};
+
+  /// t1 was put with this one
+  String? mergedInto;
+
   /// what it is after the next answer
   Map<String, Object?>? next;
 
@@ -152,6 +195,9 @@ class _Server implements HttpClientAdapter {
   var failRecording = false;
   var refuse = false;
   var offline = false;
+
+  /// how long a report takes to be read
+  Duration? slow;
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? body, Future<void>? cancel) async {
@@ -182,6 +228,8 @@ class _Server implements HttpClientAdapter {
           return _json(200, {'ok': true, 'event_id': 'ev1'});
         }
         request = next ?? request;
+      } else if (slow case final Duration d) {
+        await Future<void>.delayed(d);
       }
       return request == null
           ? _json(404, {'code': 'request.not_found', 'message': '没有找到这条，可能已经处理过了'})
@@ -191,6 +239,7 @@ class _Server implements HttpClientAdapter {
     if (p == '/requests') {
       final r = request;
       final ofTicket = o.queryParameters['ticket_id'];
+      if (reports != null && ofTicket != null) return _json(200, list([...reports!.reversed]));
       return _json(
         200,
         list([
@@ -201,6 +250,22 @@ class _Server implements HttpClientAdapter {
               r,
         ]),
       );
+    }
+    final ticket = RegExp(r'^/tickets/(t\d)(?:/(merge|not-same))?$').firstMatch(p);
+    if (ticket != null) {
+      if (ticket.group(2) case final String act) {
+        done.add((act, said()));
+        if (failure case (final int status, final Object body)) return _json(status, body);
+        if (act == 'merge') return _json(200, _ticketDetail(id: 't2'));
+        detail = const {};
+      } else if (mergedInto != null && ticket.group(1) == 't1') {
+        return _json(409, {
+          'code': 'ticket.merged',
+          'message': '已经合到 M-126',
+          'data': {'ticket_id': mergedInto, 'no': 'M-126', 'was': 'M-131'},
+        });
+      }
+      return _json(200, {..._ticketDetail(id: ticket.group(1)!), ...detail});
     }
     final ready = RegExp(r'^/projects/(p\d)/readiness$').firstMatch(p)?.group(1);
     if (ready != null) {
@@ -254,7 +319,6 @@ class _Server implements HttpClientAdapter {
         ],
       }),
       'GET /tickets' => _json(200, list([])),
-      'GET /tickets/t1' => _json(200, _ticketDetail()),
       _ when p.endsWith('/environments') => _json(200, list([])),
       _ when p.endsWith('/triage') => _json(404, {'code': 'not_found', 'message': 'none'}),
       _ => _json(200, <String, Object>{'items': <Object>[], 'has_more': false}),
@@ -385,7 +449,7 @@ void main() {
     // it is read again by itself, until it is a ticket: then that is what is shown
     server.request = _request({
       'rev': 2,
-      'looking': {'similar': 3, 'query': '补卡失败'},
+      'looking': {'for': 'place', 'similar': 3, 'query': '补卡失败'},
     });
     await tester.pump(const Duration(seconds: 3));
     await _settle(tester);
@@ -398,7 +462,7 @@ void main() {
       'status': 'ticketed',
       'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
       'evidence': [_code],
-      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false, 'split': false},
       'ticket': _ticket,
     });
     await tester.pump(const Duration(seconds: 3));
@@ -494,7 +558,7 @@ void main() {
       'reason': 'handed_over',
       'progress': 'looking',
       'handed_to': {'user_id': 'u2', 'name': '王敏', 'at': _ago},
-      'can': {'answer': false, 'restart': false, 'move': false, 'attach': false},
+      'can': {'answer': false, 'restart': false, 'move': false, 'attach': false, 'split': false},
     });
     await tester.tap(find.text(_l.requestHandOver('王敏')));
     await _settle(tester);
@@ -542,7 +606,7 @@ void main() {
     await now({
       'status': 'waiting',
       'reason': 'failed',
-      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false, 'split': false},
     });
     await tester.tap(find.text(_l.requestRestartAgain));
     await _settle(tester);
@@ -553,7 +617,7 @@ void main() {
       'reason': 'handed_over',
       'created_by': 'u2',
       'handed_to': {'user_id': 'u1', 'name': '林某', 'at': _ago},
-      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false, 'split': false},
     });
     expect(find.text(_l.requestRestart), findsOneWidget);
     expect(find.byType(CupertinoTextField), findsOneWidget);
@@ -562,7 +626,7 @@ void main() {
       'status': 'waiting',
       'reason': 'failed',
       'attach': {'repo': 'gate-sdk', 'state': 'no_build', 'granted_by': null},
-      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false, 'split': false},
     });
     // what is missing, not that the AI went wrong
     expect(find.textContaining('gate-sdk 接进来了，但认不出怎么构建'), findsOneWidget);
@@ -579,7 +643,7 @@ void main() {
       'reason': 'not_connected',
       'evidence': [_code],
       'attach': {'repo': 'gate-sdk', 'state': 'ask', 'granted_by': null},
-      'can': {'answer': true, 'restart': false, 'move': false, 'attach': true},
+      'can': {'answer': true, 'restart': false, 'move': false, 'attach': true, 'split': false},
     };
     await open(tester, ask);
     expect(find.text(_l.mReqStConfirm), findsOneWidget);
@@ -615,7 +679,7 @@ void main() {
           'state': 'added',
           'granted_by': {'user_id': 'u2', 'name': '王敏'},
         },
-        'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
+        'can': {'answer': false, 'restart': false, 'move': true, 'attach': false, 'split': false},
         'ticket': _ticket,
       });
     await tester.pump(const Duration(seconds: 3));
@@ -663,12 +727,12 @@ void main() {
       'rev': 2,
       'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
       'evidence': [_code],
-      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false, 'split': false},
       'ticket': _ticket,
     });
     Future<void> found() async {
       server.request = ticketed;
-      app(tester).invalidate(requestProvider(requestById('q1')));
+      app(tester).invalidate(requestProvider('q1'));
     }
 
     // on the way back the list stays what is underneath
@@ -722,7 +786,7 @@ void main() {
         {'project_id': 'p2', 'why': '也有这句话'},
         {'project_id': 'hidden', 'why': '也有这句话'},
       ],
-      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false, 'split': false},
       'ticket': _ticket,
     });
     await start(tester);
@@ -836,7 +900,7 @@ void main() {
             'status': 'waiting',
             'reason': 'not_connected',
             'attach': {'repo': 'gate-sdk', 'state': 'ask', 'granted_by': null},
-            'can': {'answer': true, 'restart': false, 'move': false, 'attach': true},
+            'can': {'answer': true, 'restart': false, 'move': false, 'attach': true, 'split': false},
           }),
           r('to build', {
             'status': 'waiting',
@@ -877,5 +941,169 @@ void main() {
         TicketGroup.botFixing: [('looking', _l.requestRowFinding), ('with another', _l.requestPgFixing)],
       },
     );
+  });
+
+  group('several people said the same (06 §16.22; 定稿图 `移动端-工单-同一个问题只修一遍`)', () {
+    Future<void> ticket(WidgetTester tester) async {
+      await start(tester);
+      Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+          .push(
+            CupertinoPageRoute<void>(
+              builder: (_) => TicketPage(id: 't1', onUnbuilt: () {}),
+            ),
+          )
+          .ignore();
+      await _settle(tester);
+    }
+
+    testWidgets('said before: their own words, who said it first, who else; 不是同一个 opens one of its own', (
+      tester,
+    ) async {
+      server.reports = _both();
+      await ticket(tester);
+      expect(find.text(_l.sameSaid(_l.sameDayToday, '李娜', _l.sameStFixing)), findsOneWidget);
+      expect(find.text(_said), findsOneWidget);
+      expect(find.text('补卡点了提交就一直转，也不报错'), findsNothing);
+
+      await tester.tap(find.text('${_l.sameRowPeople(2)} ›'));
+      await _settle(tester);
+      expect(find.text(_l.sameRailPeople(2)), findsOneWidget);
+      expect(find.text('补卡点了提交就一直转，也不报错'), findsOneWidget);
+      // only what was put here later comes off
+      expect(find.text(_l.sameApart), findsOneWidget);
+
+      server.next = _request({
+        'status': 'ticketed',
+        'rev': 2,
+        'ticket': {..._ticket, 'id': 't2', 'no': 'M-131'},
+      });
+      await tester.tap(find.text(_l.sameApart));
+      await tester.pump();
+      server.reports = [server.next!];
+      await _settle(tester);
+      expect(server.done.single.$1, 'split');
+      expect(server.done.single.$2, {'rev': 1});
+      expect(find.text(_l.sameSplit), findsOneWidget);
+      expect(find.text(_l.sameSplitSub('M-105', 'M-131')), findsOneWidget);
+      expect(find.byType(TicketPage), findsOneWidget);
+    });
+
+    testWidgets('one person said it twice: listed too, so the second can come off', (tester) async {
+      server.reports = [
+        for (final r in _both())
+          r
+            ..['said_by'] = '李娜'
+            ..['created_by'] = 'u-li',
+      ];
+      await ticket(tester);
+      expect(find.text('${_l.sameRowPeople(2)} ›'), findsNothing);
+      await tester.tap(find.text('${_l.sameRailSee} ›'));
+      await _settle(tester);
+      expect(find.text(_l.sameApart), findsOneWidget);
+    });
+
+    testWidgets('还没好 in the notice opens the new ticket, not the one it was taken off', (tester) async {
+      server.request = _both().last;
+      await start(tester);
+      Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+          .push(
+            CupertinoPageRoute<void>(
+              builder: (context) => CupertinoPageScaffold(
+                child: Center(
+                  child: SameNoticeActions(
+                    request: 'q1',
+                    dropped: false,
+                    onOpen: () => Navigator.of(context)
+                        .push(
+                          CupertinoPageRoute<void>(
+                            builder: (_) => RequestPage(id: 'q1', onUnbuilt: () {}),
+                          ),
+                        )
+                        .ignore(),
+                  ),
+                ),
+              ),
+            ),
+          )
+          .ignore();
+      await _settle(tester);
+      server.next = _request({
+        'status': 'ticketed',
+        'rev': 2,
+        'ticket': {..._ticket, 'id': 't2', 'no': 'M-131'},
+      });
+      server.slow = const Duration(milliseconds: 200);
+      await tester.tap(find.text(_l.sameUsableSplit));
+      await _settle(tester);
+      expect(server.done.single.$1, 'split');
+      expect(tester.widget<TicketPage>(find.byType(TicketPage)).id, 't2');
+    });
+
+    testWidgets('may be the same: 合到一起 leads to the other; refused, it says why and stays', (tester) async {
+      server
+        ..reports = [_both().last..['joined'] = null]
+        ..detail = {
+          'maybe_same': [
+            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': ''},
+          ],
+        }
+        ..failure = (409, {'code': 'ticket.merge_approved', 'message': '合不过去了'});
+      await ticket(tester);
+      expect(find.text(_l.sameMaybe('补卡页面点提交没反应')), findsOneWidget);
+      await tester.tap(find.text(_l.sameMerge));
+      await _settle(tester);
+      expect(find.text('合不过去了'), findsOneWidget);
+      server.failure = null;
+      await tester.tap(find.text(_l.sameMerge));
+      await _settle(tester);
+      expect(server.done.last.$1, 'merge');
+      expect(server.done.last.$2, {'into': 't2', 'rev': 1});
+      expect(find.text(_l.sameMoved('M-105', 'M-105')), findsOneWidget);
+    });
+
+    testWidgets('without the right to both, neither button does anything', (tester) async {
+      server
+        ..reports = [_both().last..['joined'] = null]
+        ..detail = {
+          'can': {'merge': false},
+          'maybe_same': [
+            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': ''},
+          ],
+        };
+      await ticket(tester);
+      expect(find.text(_l.sameMaybeSubNoRight('M-126')), findsOneWidget);
+      await tester.tap(find.text(_l.sameMerge));
+      await tester.tap(find.text(_l.sameMaybeNo));
+      await _settle(tester);
+      expect(server.done, isEmpty);
+    });
+
+    testWidgets('an old link opens the one it was put with, and says so', (tester) async {
+      server
+        ..reports = _both()
+        ..mergedInto = 't2';
+      await ticket(tester);
+      expect(find.text(_l.sameMoved('M-126', 'M-131')), findsOneWidget);
+      expect(find.byType(TicketPage), findsOneWidget);
+    });
+
+    testWidgets('given up: who, why, and 单独修我这个', (tester) async {
+      server
+        ..reports = _both()
+        ..detail = {
+          'status': 'done',
+          'close_reason': 'cancelled',
+          'cancelled': {'by_name': '李娜', 'at': _ago, 'reason': '换新的补卡页'},
+        };
+      await ticket(tester);
+      expect(find.text(_l.sameDroppedMine('补卡提交后一直转圈')), findsOneWidget);
+      expect(find.textContaining('换新的补卡页'), findsOneWidget);
+      server.next = _request({'rev': 2});
+      await tester.tap(find.text(_l.sameDroppedSplit));
+      await _settle(tester);
+      expect(server.done.single.$1, 'split');
+      // its place is looked for again: the report's own page
+      expect(find.byType(RequestPage), findsOneWidget);
+    });
   });
 }

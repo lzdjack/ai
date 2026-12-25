@@ -18,6 +18,7 @@ import type { Tx } from '../db/client.ts';
 import {
   aiSessions,
   evidences,
+  requestFiles,
   nodeRuns,
   rounds,
   skills,
@@ -171,7 +172,11 @@ const viewAttachment = (d: WorkToolDeps) =>
           const files = await ticketFiles(tx, t);
           const hit = files.find((f) => f.name === a.file);
           const [row] = hit
-            ? await tx.select().from(evidences).where(eq(evidences.id, hit.id))
+            ? hit.request_id
+              ? (await tx.select().from(requestFiles).where(eq(requestFiles.id, hit.id))).map(
+                  (f) => ({ ...f, storageState: 'active' }),
+                )
+              : await tx.select().from(evidences).where(eq(evidences.id, hit.id))
             : [];
           const model =
             (await sessionModel(tx, call.outlet.durableSessionId)) ?? (await mainModel(tx, info));

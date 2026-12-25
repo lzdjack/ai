@@ -61,7 +61,12 @@ import {
   RejectDialog,
   RequestPane,
   FoundBlock,
-  useRequest,
+  SameCards,
+  SameToast,
+  SameTop,
+  useReports,
+  waitingNames,
+  type SameNote,
   type RequestWorld,
   ReopenDialog,
   checksOf,
@@ -535,6 +540,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
     });
   }, [live, ws]);
+  // several people said the same problem (06 §16.22): the ticket to open next with a line that says why
+  const follow = useRef<{ id: string; note: SameNote } | null>(null);
+  const [sameNote, setSameNote] = useState<SameNote | null>(null);
+  const [sameBusy, setSameBusy] = useState(false);
+  const [sameError, setSameError] = useState<string | null>(null);
+  const noSameError = useCallback(() => setSameError(null), []);
   // an answer for a ticket that is no longer open is dropped
   const openId = useRef(selected);
   openId.current = selected;
@@ -559,6 +570,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           setTriageView(tv);
         })
         .catch((e: unknown) => {
+          // put with another ticket since: that one opens, and says why (06 §16.22)
+          if (e instanceof ApiError && e.code === 'ticket.merged' && id === openId.current) {
+            const to = e.data as { ticket_id: string; no: string; was: string };
+            follow.current = { id: to.ticket_id, note: { kind: 'moved', was: to.was, no: to.no } };
+            setSearched({ ticketId: to.ticket_id });
+            setSelected(to.ticket_id);
+            return;
+          }
           if (id === openId.current) setLost(id);
           // gone, or no longer theirs to see: the list decides again what is open
           if (e instanceof ApiError && e.status === 404) setSearched(null);
@@ -633,7 +652,60 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     onOpenTicket: (id) => openTicket(id, 'chat'),
     ...(setsModel ? { onModelSettings: () => toSettings('ai') } : {}),
   };
-  const [origin, setOrigin] = useRequest(world, detail ? { ticketId: detail.id } : null);
+  const [said, readSaid] = useReports(world, detail?.id ?? null);
+  const origin = said.find((r) => !r.joined) ?? null;
+  // what a click just did to the ticket on screen, until another one is opened
+  useEffect(() => {
+    setSameNote(follow.current?.id === selected ? follow.current!.note : null);
+    follow.current = null;
+  }, [selected]);
+  const sameRun = async (what: () => Promise<unknown>) => {
+    setSameBusy(true);
+    try {
+      await what();
+    } catch (e) {
+      // someone was first, or it is too late: said, and what is on screen is read again
+      setSameError((e as Error).message);
+      if (selected) void loadDetail(selected).catch(() => {});
+      void readSaid().catch(() => {});
+    } finally {
+      setSameBusy(false);
+    }
+  };
+  const same = detail
+    ? {
+        busy: sameBusy,
+        onSplit: (r: RequestView) =>
+          void sameRun(async () => {
+            const next = await requests.split(r);
+            if (next.ticket)
+              follow.current = {
+                id: next.ticket.id,
+                note: {
+                  kind: 'split',
+                  no: next.ticket.no,
+                  from: detail.source?.external_key ?? detail.no,
+                },
+              };
+            await openRequest(next);
+          }),
+        onMerge: (into: { ticket_id: string; no: string }) =>
+          void sameRun(async () => {
+            const was = detail.source?.external_key ?? detail.no;
+            const next = await calls.merge(detail.id, into.ticket_id, detail.rev);
+            follow.current = {
+              id: next.id,
+              note: { kind: 'moved', was, no: next.source?.external_key ?? next.no },
+            };
+            await loadList();
+            setSelected(next.id);
+          }),
+        onNotSame: (other: { ticket_id: string }) =>
+          void sameRun(async () =>
+            setDetail(await calls.notSame(detail.id, other.ticket_id, detail.rev)),
+          ),
+      }
+    : null;
   // the Dock's release list, read all along: its badge counts what waits on the caller
   const loadReleases = useCallback(() => delivery.releases().then(setReleases), [delivery]);
   useEffect(() => live.follow(loadReleases, aboutTickets), [live, loadReleases]);
@@ -650,9 +722,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     setDetail(await calls.complete(detail.id, confirmed ? { confirm_unfinished: true } : {}));
     void loadList();
   };
-  const platformConfirm = async () => {
+  const platformConfirm = async (externalId: string) => {
     if (!detail) return;
-    setDetail(await calls.platformConfirm(detail.id));
+    setDetail(await calls.platformConfirm(detail.id, externalId));
     void loadList();
   };
   const sourceRecall = async (decision: 'keep' | 'cancel') => {
@@ -786,7 +858,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   };
   // open the first ticket of the list
   useEffect(() => {
-    if (wanted && items.some((x) => x.id === wanted)) {
+    if (wanted) {
+      // not in the list: an old one, or put with another ticket since; reading it tells
+      if (!items.some((x) => x.id === wanted)) setSearched({ ticketId: wanted });
       setSelected(wanted);
       setWanted(null);
       return;
@@ -985,6 +1059,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         release: releases ? ticketRelease(releases, detail.id, t) : null,
         rolledBack: !!items.find((x) => x.id === detail.id)?.prod_rolled_back,
         triage: triageView,
+        reports: said,
+        me: me.id,
       })
     : null;
   const waiting = items.filter(
@@ -1525,6 +1601,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             reviewError={reviewError}
             onApprove={() => void approve()}
             onReject={() => openReject()}
+            onSendBack={openReject}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onRedo={(text) => void redo(text)}
@@ -1552,13 +1629,18 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             badges={slots.ticket?.badges}
             moreTabs={slots.ticket?.moreTabs}
             tools={slots.ticket?.tools}
+            same={
+              detail && same ? (
+                <SameTop detail={detail} reports={said} me={me.id} note={sameNote} {...same} />
+              ) : undefined
+            }
             found={
               detail && origin?.ticket?.id === detail.id ? (
                 <FoundBlock
                   r={origin}
                   world={world}
                   onNext={(r) => {
-                    setOrigin(r);
+                    void readSaid().catch(() => {});
                     if (r.ticket?.id !== detail.id) void openRequest(r);
                     else void loadDetail(detail.id);
                   }}
@@ -1615,6 +1697,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                     />
                   )}
                 </>
+              }
+              same={
+                detail && same ? (
+                  <SameCards
+                    detail={detail}
+                    reports={said}
+                    world={world}
+                    sourceName={(id) => connectors.find((c) => c.id === id)?.name ?? ''}
+                    onOpen={setOpenFile}
+                    busy={same.busy}
+                    onSplit={same.onSplit}
+                  />
+                ) : undefined
               }
               waiting={waitingNext}
               onRelease={() => setTab('release')}
@@ -1765,6 +1860,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       {release.dialogs}
       {reviewTabs.dialog}
       {always.toast}
+      {sameError ? <SameToast text={sameError} onGone={noSameError} /> : null}
       {slots.drawer}
       {fixer && fixerIssue ? (
         <FixerDialog
@@ -1774,6 +1870,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           identities={fixer.identities}
           me={fixer.people.find((x) => x.id === me.id)}
           initial={fixer.way}
+          waiting={waitingNames(said, me.id, t)}
           onClose={() => setFixer(null)}
           onResolve={async (body) => {
             await intake.resolveIssue(fixerIssue.id, body);

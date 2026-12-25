@@ -7,6 +7,7 @@ import {
   CheckBoldIcon,
   CheckIcon,
   UndoIcon,
+  UsersIcon,
   useT,
   WarnIcon,
 } from '@cloudcraft/ui-kit';
@@ -14,6 +15,7 @@ import type { DeliveryDecision, LaterAction } from '@cloudcraft/core-protocol';
 import { useContext, useState, type ReactNode } from 'react';
 import { AiVerifyMe } from './ai-cards.tsx';
 import { FailedChecks, ReviewToast } from './review-parts.tsx';
+import { SameLine } from './same-view.tsx';
 import { DoubtBox, type SecondReviewCalls } from './second-review.tsx';
 import type { HaltedVM, ResultVM } from './types.ts';
 
@@ -206,6 +208,7 @@ export function ResultCard({
   changes,
   onChange,
   onLater,
+  onLate,
   onOpen,
   second,
   shots,
@@ -215,6 +218,8 @@ export function ResultCard({
   changes: Changes;
   onChange: (i: number, to: string | null) => void;
   onLater?: ((id: string, strongAuth: boolean) => Promise<void>) | undefined;
+  /** 按这句再做一遍: what was said after it was done, as the reason to send it back */
+  onLate?: ((text: string) => void) | undefined;
   onOpen?: ((round: number, what: 'code' | 'prev' | 'log') => void) | undefined;
   second?: SecondReviewCalls | undefined;
   /** the pictures before and after, when the browser left any */
@@ -225,9 +230,29 @@ export function ResultCard({
   const t = useT();
   const d = r.delivery;
   const asides = <Asides r={r} changes={changes} onChange={onChange} onLater={onLater} />;
+  const late = r.late.map((x, i) => (
+    <SameLine
+      key={i}
+      tone="orange"
+      icon={UsersIcon}
+      title={t('same.late', { name: x.name })}
+      sub={t('same.late.sub', { text: x.text })}
+    >
+      {onLate ? (
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          onClick={() => onLate(t('same.late.reason', { name: x.name, text: x.text }))}
+        >
+          {t('same.late.redo')}
+        </button>
+      ) : null}
+    </SameLine>
+  ));
   if (diagnosis)
     return (
       <>
+        {late}
         {diagnosis}
         {r.decisions.length || r.later.length ? (
           <div className="card wb-res is-asides">{asides}</div>
@@ -239,8 +264,13 @@ export function ResultCard({
     <div className="card wb-res">
       <div className="row g8 wb-res-top">
         <span className="f15 w7 grow">{r.title}</span>
-        <span className="f12 t3">{r.span}</span>
+        <span className="f12 t3">
+          {[r.people ? t('same.row.people', { n: r.people }) : null, r.span]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
       </div>
+      {late.length ? <div className="col g8 sm-late">{late}</div> : null}
       <Section title={t('wb.result.what')}>
         {r.what.map((x, i) => (
           <div key={i} className="f13 wb-res-what">

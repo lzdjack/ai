@@ -306,7 +306,9 @@ interface ReviewActions {
   /** takes back what the ticket's AI has not read yet */
   onWithdraw?: ((clientMsgId: string) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
-  onPlatformConfirm?: (() => Promise<void>) | undefined;
+  onPlatformConfirm?: ((externalId: string) => Promise<void>) | undefined;
+  /** 按这句再做一遍: opens 打回 with the words filled in */
+  onSendBack?: ((text: string) => void) | undefined;
   /** 我来接手 (asks first), and what its card does */
   onTakeover?: (() => void) | undefined;
   takeover?: TakeoverCalls | undefined;
@@ -330,19 +332,21 @@ function PlatformConfirm({
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const confirm = async () => {
+  const confirm = async (id: string) => {
     if (!onConfirm) return;
     setBusy(true);
     setFailed(null);
     try {
-      await onConfirm();
+      await onConfirm(id);
     } catch (e) {
       setFailed(e instanceof Error && e.message ? e.message : t('wb.platform.failed'));
     } finally {
       setBusy(false);
     }
   };
-  const platform = item.platform;
+  const { platform, items } = item;
+  const one = items.length === 1 ? items[0]! : null;
+  const gone = items.filter((x) => x.recalled).map((x) => x.key);
   return (
     <div className="row g10" style={{ alignItems: 'flex-start' }}>
       <span className="wb-botav">
@@ -353,32 +357,78 @@ function PlatformConfirm({
           <span className="wb-icbox is-purple" style={{ width: 26, height: 26, borderRadius: 8 }}>
             <CheckIcon width={15} height={15} strokeWidth={2.4} />
           </span>
-          <span className="f15 w7 grow">{t('wb.platform.title', { platform })}</span>
-          <span className="f12 t3">{t('wb.platform.when')}</span>
+          <span className="f15 w7 grow">
+            {one ? t('wb.platform.title', { platform }) : t('same.platform.title')}
+          </span>
+          <span className="f12 t3">
+            {one ? t('wb.platform.when') : t('same.platform.count', { n: items.length })}
+          </span>
         </div>
-        <div className="col g8" style={{ marginTop: 12 }}>
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="row g10 f13">
-              <span className="wb-platform-no">{n}</span>
-              {t(`wb.platform.step${n}`, { platform })}
+        {one ? (
+          <>
+            <div className="col g8" style={{ marginTop: 12 }}>
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="row g10 f13">
+                  <span className="wb-platform-no">{n}</span>
+                  {t(`wb.platform.step${n}`, { platform })}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        {item.canConfirm ? (
-          <div className="row g8" style={{ marginTop: 14 }}>
-            {item.url ? (
-              <a className="cc-btn cc-btn-sec" href={item.url} target="_blank" rel="noreferrer">
-                {t('wb.open_source', { source: platform })}
-              </a>
+            {one.can ? (
+              <div className="row g8" style={{ marginTop: 14 }}>
+                {one.url ? (
+                  <a className="cc-btn cc-btn-sec" href={one.url} target="_blank" rel="noreferrer">
+                    {t('wb.open_source', { source: platform })}
+                  </a>
+                ) : null}
+                <Button variant="pri" disabled={busy} onClick={() => void confirm(one.id)}>
+                  <CheckIcon width={14} height={14} strokeWidth={2.6} />
+                  {t('wb.rail.confirmed_on_source')}
+                </Button>
+                <span className="grow" />
+                <span className="f12 t3">{t('wb.platform.link_not_enough')}</span>
+              </div>
             ) : null}
-            <Button variant="pri" disabled={busy} onClick={() => void confirm()}>
-              <CheckIcon width={14} height={14} strokeWidth={2.6} />
-              {t('wb.rail.confirmed_on_source')}
-            </Button>
-            <span className="grow" />
-            <span className="f12 t3">{t('wb.platform.link_not_enough')}</span>
+          </>
+        ) : (
+          // 几张原单：每张各点各的
+          <div className="col" style={{ marginTop: 6 }}>
+            {items.map((x) => (
+              <div key={x.id} className="row g8 sm-orig">
+                <Pill tone="blue">{x.platform}</Pill>
+                {x.url ? (
+                  <a className="mono f12 wb-link" href={x.url} target="_blank" rel="noreferrer">
+                    {x.key}
+                  </a>
+                ) : (
+                  <span className="mono f12">{x.key}</span>
+                )}
+                <span className="f12 t3 grow ell">{x.handler}</span>
+                <span
+                  className={`f12 ${x.done === null ? 'is-open' : 'is-done'}`}
+                  title={x.done ?? ''}
+                >
+                  {t(x.done === null ? 'same.platform.open' : 'same.platform.clicked')}
+                </span>
+                {x.can ? (
+                  <Button
+                    size="sm"
+                    variant="sec"
+                    disabled={busy}
+                    onClick={() => void confirm(x.id)}
+                  >
+                    {t('same.platform.mine')}
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+            {gone.length ? (
+              <span className="f12 t3" style={{ paddingTop: 8 }}>
+                {t('same.platform.recalled', { keys: gone.join(t('ob.list_sep')) })}
+              </span>
+            ) : null}
           </div>
-        ) : null}
+        )}
         {failed ? (
           <div className="f12" style={{ marginTop: 8, color: 'var(--ink-red)' }}>
             {failed}
@@ -648,6 +698,9 @@ function RecallBanner({
           {t(`wb.recall.title.${r.kind}`, { platform: r.platform, at: r.at })}
         </span>
         <span className="f12 t2">{t('wb.recall.sub')}</span>
+        {sure && r.waiting ? (
+          <span className="f12 w6">{t('same.cancel.waiting', { names: r.waiting })}</span>
+        ) : null}
       </div>
       {r.url ? (
         <a
@@ -700,6 +753,8 @@ export function TicketView(
     triage?: ReactNode;
     /** where the AI found its code (06 §16.20.1 第 37 条), under what was said */
     found?: ReactNode;
+    /** what became of what several people said (06 §16.22), under the tabs */
+    same?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -808,6 +863,7 @@ export function TicketView(
         {p.banner}
       </header>
       {k.recall ? <RecallBanner r={k.recall} onRecall={p.onRecall} /> : null}
+      {p.same}
       {p.panel ? (
         p.panel
       ) : (
@@ -831,6 +887,7 @@ export function TicketView(
                       })
                     }
                     onLater={r.canAct ? p.onLater : undefined}
+                    onLate={r.canAct ? p.onSendBack : undefined}
                     onOpen={p.onOpenRound}
                     second={p.second}
                     shots={

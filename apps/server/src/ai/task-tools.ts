@@ -7,7 +7,7 @@ import {
   DIAGNOSIS_CATEGORIES,
   TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
-import { arr, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
+import { arr, int, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks } from '../repo/ai-task-repo.ts';
@@ -31,6 +31,7 @@ import type { ActionClass } from './guard.ts';
 import {
   ASK_PERSON_TOOL,
   NOT_HERE_TOOL,
+  SAME_AS_TOOL,
   REQUEST_CHECK_TOOL,
   SPLIT_TASK_TOOL,
   START_TASK_TOOL,
@@ -38,6 +39,7 @@ import {
   TASK_STEP_TOOL,
 } from './task-brief.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
+import { sameAs } from '../service/same-change.ts';
 
 /** 开任务：在任务自己的电脑上干活，人这回合说过就直接开（§16.20.1 U4） */
 const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', asked: true };
@@ -470,6 +472,46 @@ const notHereTool = (d: WorkToolDeps) =>
       }),
   });
 
+/** 另一张单已经改了这一处（§16.22 第 25 条）：核对过就合过去，这个任务到此为止 */
+const sameAsTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: SAME_AS_TOOL,
+    version: '1',
+    description:
+      'In a task: another ticket, one the task brief names as possibly the same, already changed the very place that has to change here, so its change fixes this too. Read its change first with read_ticket and read_diff. Only before you push anything. The system compares it with what that ticket really changed; when it holds, this ticket goes on with that one and stops here.',
+    parameters: obj({
+      ticket_no: str({
+        minLength: 1,
+        maxLength: 40,
+        description: 'as the brief has it, like M-126',
+      }),
+      path: str({ minLength: 1, maxLength: 400, description: 'the file you would change' }),
+      line: int({ minimum: 1, description: 'the line in it' }),
+      why: str({ minLength: 1, maxLength: 400, description: 'why it is the same, for a person' }),
+    }),
+    effect: 'idempotent',
+    classify: () => ON_COMPUTER,
+    describe: (a) => a.why,
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const taskId = s.taskId;
+        return acting(d, call, async (tx, ctx) => {
+          const [t] = await tx.select().from(aiTasks).where(eq(aiTasks.id, taskId));
+          if (!t?.workItemId || t.parentTaskId) return Refused('task.not_here');
+          if (await pushedThisRound(tx, t))
+            return Refused('ticket.merge_closed, code was pushed already: finish it');
+          const out = await sameAs(tx, ctx, d.evidenceDir, t.workItemId, a);
+          return 'refused' in out
+            ? Refused(`ticket.merge_closed, ${out.refused}: go on with the fix`)
+            : {
+                text: `Noted: this ticket goes on with ${out.no} and this task is over. End your turn.`,
+              };
+        });
+      }),
+  });
+
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskStep(d),
@@ -478,4 +520,5 @@ export const taskTools = (d: WorkToolDeps): AiTool[] => [
   requestCheckTool(d),
   submitAcceptanceTool(d),
   notHereTool(d),
+  sameAsTool(d),
 ];

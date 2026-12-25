@@ -34,6 +34,8 @@ Map<String, Object?> _ticket(
   'current_round': 1,
   'executor': 'bot',
   'reporter_name': '王敏',
+  'people': 1,
+  'said_by_me': false,
   'help_reason': help,
   'question_open': asking,
   'no_credit': false,

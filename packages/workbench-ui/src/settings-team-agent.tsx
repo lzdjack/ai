@@ -132,6 +132,8 @@ export function TeamAgentCards(p: {
   ta: TeamAgentState;
   platform: PlatformCalls;
   onOpenSkills?: () => void;
+  /** 同一个问题合到一起修 (06 §16.22): one of the workspace's AI settings */
+  joinSame: { on: boolean; disabled: boolean; onChange: (on: boolean) => void };
 }) {
   const t = useT();
   const { ta } = p;
@@ -273,6 +275,21 @@ export function TeamAgentCards(p: {
             />
           </div>
         ))}
+        <div className="ta-row">
+          <div className="col g2 grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6">{t('same.set.on')}</span>
+            <span className="f12 t3">{t('same.set.sub')}</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={p.joinSame.on}
+            aria-label={t('same.set.on')}
+            disabled={p.joinSame.disabled}
+            className={`cc-switch${p.joinSame.on ? ' on' : ''}`}
+            onClick={() => p.joinSame.onChange(!p.joinSame.on)}
+          />
+        </div>
         <div className="ta-row">
           <div className="col g2 grow" style={{ minWidth: 0 }}>
             <span className="f13 w6">{t('ta.wait.title')}</span>
@@ -615,6 +632,20 @@ export function TeamAgentRail(p: {
                 <span className="f12 t3">{label}</span>
               </div>
             ))}
+          </div>
+        </Card>
+      ) : null}
+
+      {finds && (finds.joined || finds.split) ? (
+        <Card style={{ padding: '12px 14px 6px' }}>
+          <div className="wb-mini">{t('same.set.stats', { n: FIND_DAYS })}</div>
+          <div className="wb-kv">
+            <span className="t2">{t('same.set.joined')}</span>
+            <span className="f13 w6">{t('same.set.times', { n: finds.joined })}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('same.set.split')}</span>
+            <span className="f13">{t('same.set.times', { n: finds.split })}</span>
           </div>
         </Card>
       ) : null}

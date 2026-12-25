@@ -132,7 +132,9 @@ bool _going(RequestView x) => x.status == RequestViewStatus.finding || x.progres
 
 String _reportNote(L l, RequestView x, OpenReports r) {
   if (x.progress != null) return progressText(l, x);
-  if (x.status == RequestViewStatus.finding) return l.requestRowFinding;
+  if (x.status == RequestViewStatus.finding) {
+    return x.looking?.forValue == RequestLookingFor.same ? l.sameFinding : l.requestRowFinding;
+  }
   if (x.reason == RequestViewReason.handedOver && x.createdBy != null) {
     return l.requestRowAsked(r.names[x.createdBy] ?? '');
   }
@@ -167,7 +169,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
   // 「我的」: assigned to me, a delivery step waits on me, waiting on me to supply info, or nobody fixes yet
   for (final x in items.where(
     (x) =>
-        (x.isAssignee || x.waitingOnMe != null || x.missingFixer || x.waitingReporterMe == true) &&
+        // said by them too, whoever's ticket it is
+        (x.isAssignee || x.waitingOnMe != null || x.missingFixer || x.waitingReporterMe == true || x.saidByMe) &&
         x.status != TicketSummaryStatus.done,
   )) {
     final nofixer = x.missingFixer;
@@ -226,7 +229,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
                 : guessed != null
                 ? RowTone.teal
                 : (_tone[x.status] ?? RowTone.gray),
-            note: note,
+            note: x.people > 1 ? '$note · ${l.sameRowPeople(x.people)}' : note,
             noteTone: asking || waitReporterMe || waitReporter
                 ? RowTone.orange
                 : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),

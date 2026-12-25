@@ -89,7 +89,8 @@ const GUESSED: ReadonlySet<TicketStatus> = new Set(['pending', 'fixing']);
 
 function reportNote(x: RequestView, w: WaitingReports, t: Translate) {
   if (x.progress) return t(`request.pg.${x.progress}`, { name: x.handed_to?.name ?? '' });
-  if (x.status === 'finding') return t('request.row.finding');
+  if (x.status === 'finding')
+    return t(x.looking?.for === 'same' ? 'same.finding' : 'request.row.finding');
   if (x.reason === 'handed_over' && x.created_by)
     return t('request.row.asked', { name: w.nameOf(x.created_by) });
   if (x.can.attach) return t('request.row.attach');
@@ -114,7 +115,9 @@ export function groupTickets(
         x.is_assignee ||
         !!x.waiting_on_me ||
         x.missing_fixer ||
-        !!x.waiting_reporter_me) &&
+        !!x.waiting_reporter_me ||
+        // said by them too, whoever's ticket it is
+        !!x.said_by_me) &&
       (scope === 'all' || x.status !== 'done'),
   );
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
@@ -200,6 +203,7 @@ export function groupTickets(
           : {}),
       time: shortTime(x.updated_at, t),
     };
+    if (x.people > 1) row.note = `${row.note} · ${t('same.row.people', { n: x.people })}`;
     by.set(key, [...(by.get(key) ?? []), row]);
   }
   // one that was collected has nobody else to wait on, like a ticket with no fixer
@@ -437,13 +441,32 @@ export function afterApproveText(d: Pick<TicketDetail, 'after_approve' | 'stages
 }
 
 /** 一次看完结果 (01 §10.22): what the round that waits for its reviewer came to. */
+/** Those who said it, the same person once: by name for a collected one. */
+export const reportersOf = (reports: RequestView[]) => [
+  ...new Set(reports.map((r) => (r.origin === 'collect' ? r.said_by : r.created_by) ?? r.id)),
+];
+
+/** 李娜、王芳: whoever else is told when the ticket is given up */
+export const waitingNames = (reports: RequestView[], me: string, t: Translate) =>
+  reports.length > 1
+    ? [
+        ...new Set(
+          reports.flatMap((r) =>
+            r.created_by === me && r.origin !== 'collect' ? [] : (r.said_by ?? []),
+          ),
+        ),
+      ].join(t('ob.list_sep'))
+    : '';
+
 function resultVM(
   d: TicketDetail,
   r: TicketDetail['rounds'][number],
   delivery: DeliveryVM,
   canAct: boolean,
   t: Translate,
+  reports: RequestView[],
 ): ResultVM {
+  const people = reportersOf(reports).length;
   const c = r.delivery!;
   const human = c.executor === 'human';
   const failed = delivery.failed?.length ?? 0;
@@ -481,6 +504,12 @@ function resultVM(
     after: c.diagnosis ? '' : afterApproveText(d, t),
     toMain: !c.diagnosis && d.after_approve?.goes === 'main',
     canAct,
+    ...(people > 1 ? { people } : {}),
+    late: reports.flatMap((x) =>
+      d.late_reports.includes(x.id)
+        ? [{ name: x.said_by ?? t('same.someone'), text: x.text || x.title }]
+        : [],
+    ),
   };
 }
 
@@ -645,10 +674,30 @@ const supplementState = (
 
 /** Notes sent while a round ran, each with what the Bot made of it. */
 function supplementFlow(r: TicketDetail['rounds'][number], t: Translate): FlowItemVM[] {
-  return r.supplements.map((s): FlowItemVM => {
+  const flow: FlowItemVM[] = [];
+  /** 王芳、林某也遇到了: those that came one after another, with the same thing made of them */
+  let also = { names: [] as string[], state: '', at: '' };
+  const tell = () => {
+    const { names, state, at } = also;
+    if (names.length)
+      flow.push({
+        kind: 'divider',
+        text: t(`same.flow.${state}`, { names: names.join(t('ob.list_sep')), at }),
+      });
+    also = { names: [], state: '', at: '' };
+  };
+  for (const s of r.supplements) {
     const state = supplementState(r, s);
     const at = shortTime(s.at, t);
-    return {
+    if (s.request_id) {
+      const word = state === 'sent' || state === 'late' ? state : 'read';
+      if (also.state !== word) tell();
+      const names = new Set([...also.names, s.by_name || t('same.someone')]);
+      also = { names: [...names], state: word, at };
+      continue;
+    }
+    tell();
+    flow.push({
       kind: 'supplement',
       text: s.text,
       by: s.by_me
@@ -656,8 +705,10 @@ function supplementFlow(r: TicketDetail['rounds'][number], t: Translate): FlowIt
         : t('wb.supplement.other', { name: s.by_name, at }),
       state: { tone: SUPPLEMENT_TONE[state], text: t(`wb.supplement.${state}`) },
       reply: s.note ?? t(`wb.supplement.${state}.text`),
-    };
-  });
+    });
+  }
+  tell();
+  return flow;
 }
 
 /** 本轮采用: the round's material, the caller's and others' notes, the rules it loaded. */
@@ -666,7 +717,8 @@ function usedVM(
   r: TicketDetail['rounds'][number],
   t: Translate,
 ): NonNullable<TicketDetailVM['rail']['used']> {
-  const last = r.supplements[r.supplements.length - 1];
+  const notes = r.supplements.filter((s) => !s.request_id);
+  const last = notes.at(-1);
   const state = last && supplementState(r, last);
   return {
     material: t(d.source ? 'wb.rail.used.material.source' : 'wb.rail.used.material.manual'),
@@ -682,7 +734,7 @@ function usedVM(
       last && state
         ? {
             text: t('wb.rail.used.count', {
-              n: r.supplements.length,
+              n: notes.length,
               status: t(`wb.supplement.${state}`),
             }),
             tone: state === 'adopted' ? 'ok' : 'muted',
@@ -717,6 +769,10 @@ export function ticketVM(
     rolledBack?: boolean;
     /** 团队同事分诊状态（AC9d，用于头部胶囊、右栏谁来处理与经过时间线） */
     triage?: TicketTriageView | null;
+    /** what everyone said that it answers, the earliest first (06 §16.22) */
+    reports?: RequestView[];
+    /** the caller */
+    me?: string;
   },
 ): TicketDetailVM {
   const { t } = o;
@@ -844,7 +900,7 @@ export function ticketVM(
           second,
         )
       : undefined;
-    if (delivery && waits) result = resultVM(d, r, delivery, reviewable, t);
+    if (delivery && waits) result = resultVM(d, r, delivery, reviewable, t, o.reports ?? []);
     const working = running && r.executor === 'bot' && bar.length > 0;
     // the Bot has not begun, or its steps are not known yet: nothing is done
     const queued = r.executor === 'bot' && r.status === 'queued' && !delivered;
@@ -978,25 +1034,41 @@ export function ticketVM(
       });
   });
   // 还差一件事：回原平台确认 — under the approved line, alongside the release (05 step 13)
-  const pc = d.platform_confirm;
-  if (pc)
-    flow.push(
-      pc.status === 'pending'
-        ? {
-            kind: 'platform',
-            platform: pc.platform,
-            url: d.source?.url ?? null,
-            canConfirm: d.is_assignee,
-          }
-        : {
-            kind: 'divider',
-            text: t('wb.platform.done', {
-              name: pc.confirmed_by_name ?? '',
-              platform: pc.platform,
-              at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
-            }),
-          },
-    );
+  const confirms = d.platform_confirms;
+  const open = confirms.filter((c) => c.status === 'pending');
+  const pc = open[0] ?? confirms[0];
+  const platforms = [...new Set(confirms.map((c) => c.platform))].join(t('ob.list_sep'));
+  if (open.length)
+    flow.push({
+      kind: 'platform',
+      platform: platforms,
+      items: confirms.map((c) => ({
+        id: c.external_id,
+        key: c.key,
+        platform: c.platform,
+        url: c.url,
+        handler: c.handler_name,
+        recalled: c.recalled,
+        can: c.can,
+        done:
+          c.status === 'confirmed'
+            ? [c.confirmed_by_name, c.confirmed_at && shortTime(c.confirmed_at, t)]
+                .filter(Boolean)
+                .join(' · ')
+            : null,
+      })),
+    });
+  else
+    for (const c of confirms)
+      flow.push({
+        kind: 'divider',
+        text: t(confirms.length > 1 ? 'same.platform.done' : 'wb.platform.done', {
+          name: c.confirmed_by_name ?? '',
+          platform: c.platform,
+          key: c.key,
+          at: c.confirmed_at ? shortTime(c.confirmed_at, t) : '',
+        }),
+      });
   // 原单撤回提醒 (M2k-1): when the collection found it, and what the fixer decided
   const sr = d.source_recall;
   const fixerNames = d.assignees.map((a) => a.display_name).join(t('ob.list_sep'));
@@ -1230,6 +1302,7 @@ export function ticketVM(
             at: shortTime(sr.at, t),
             url: d.source?.url ?? null,
             canDecide: d.is_assignee,
+            waiting: waitingNames(o.reports ?? [], o.me ?? '', t),
           },
         }
       : {}),
@@ -1261,7 +1334,7 @@ export function ticketVM(
                     ? { tone: 'orange', text: t('wb.status.no_credit') }
                     : releaseMine
                       ? { tone: 'orange', text: o.release!.text }
-                      : d.status === 'approved' && pc?.status === 'pending'
+                      : d.status === 'approved' && open.length
                         ? { tone: 'green', text: t('wb.status.approved_platform') }
                         : d.status === 'in_review' && !d.is_assignee && fixers
                           ? { tone: 'gray', text: t('wb.status.in_review_by', { who: fixers }) }
@@ -1399,10 +1472,12 @@ export function ticketVM(
           : {}),
         platform: recalled
           ? t('wb.rail.platform_recalled')
-          : !d.source
+          : !d.source && !pc
             ? t('wb.rail.platform_none')
-            : pc?.status === 'pending'
-              ? t('wb.rail.platform_waiting')
+            : open.length
+              ? confirms.length > 1
+                ? t('same.platform.left', { n: open.length })
+                : t('wb.rail.platform_waiting')
               : pc
                 ? t('wb.rail.platform_done', {
                     at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
@@ -1412,9 +1487,10 @@ export function ticketVM(
                       ? 'wb.rail.platform_not_needed'
                       : 'wb.rail.not_started',
                   ),
-        ...(pc?.status === 'pending' ? { platformPending: true } : {}),
-        ...(pc?.status === 'pending' && d.is_assignee
-          ? { confirm: { url: d.source?.url ?? null } }
+        ...(open.length ? { platformPending: true } : {}),
+        // several: each has its own button in the conversation
+        ...(open.length === 1 && confirms.length === 1 && open[0]!.can
+          ? { confirm: { id: open[0]!.external_id, url: open[0]!.url } }
           : {}),
       },
       ...(last?.executor === 'bot' && d.status !== 'done' ? { used: usedVM(d, last, t) } : {}),
@@ -1433,7 +1509,7 @@ export function ticketVM(
       ...(lastSecond?.state === 'found' && lastSecond.canAct && lastSecond.open
         ? { doubtTip: true }
         : {}),
-      ...(pc ? { afterConfirm: pc.platform } : {}),
+      ...(pc ? { afterConfirm: platforms } : {}),
     },
   };
 }

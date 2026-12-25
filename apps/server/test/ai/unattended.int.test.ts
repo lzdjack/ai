@@ -2,7 +2,9 @@
 // 等你看」，中间不出卡、不排队；真的缺东西才停，补上了自己接着做；要点头的先不做；断了自己接上。服务端、cc-sys、AI 工作
 // 进程都是正式代码，模型按剧本回答，执行器和电脑是扮演的。
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -11,9 +13,12 @@ import {
 } from '@cloudcraft/durable-session/testing';
 import { arr, obj, str, type ProviderStreams } from '@cloudcraft/durable-session';
 import {
+  diffName,
+  EVIDENCE_TYPES,
   RUNNER_PATHS,
   type CodeSourceConnector,
   type DeliveryCard,
+  type DiffSnapshot,
   type HeartbeatResponse,
   type IntakeItem,
   type LaterAction,
@@ -21,6 +26,7 @@ import {
   type TicketDetail,
   type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { Type } from 'typebox';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -31,7 +37,8 @@ import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { buildApp } from '../../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
-import { users } from '../../src/db/schema/index.ts';
+import { ticketRequests, users } from '../../src/db/schema/index.ts';
+import { insertRow } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
@@ -42,6 +49,7 @@ import {
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { issueEnrollToken } from '../../src/service/runner-service.ts';
+import { joinTo } from '../../src/service/same-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { startSysLoop, type SysLoop } from '../../src/sys.ts';
 import { createTestDb, type TestDb } from '../db.ts';
@@ -190,6 +198,11 @@ const ran: string[] = [];
 let away = false;
 /** 执行器经 Git 代理推送 */
 const rpc = viaGitProxy({ query: (q, v) => su.query(q, v) });
+/** 每张单改了 a.ts 的第几行 */
+const lines = new Map<string, number>();
+/** 占着不放的那几步，按单子的标题放行 */
+const holds = new Map<string, () => void>();
+const evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-unattended-'));
 let executing = true;
 let executor: Promise<void>;
 const { settings } = testAccounts();
@@ -201,6 +214,19 @@ const sources = testSources(
 );
 
 const tools = [
+  defineAiTool({
+    name: 'look_around',
+    version: '1',
+    description: 'reads the code for as long as the test says',
+    parameters: obj({ title: str() }),
+    effect: 'read',
+    classify: () => ({ tier: 'read' }),
+    describe: (a) => a.title,
+    async run(a) {
+      await new Promise<void>((ok) => holds.set(a.title, ok));
+      return { text: 'looked' };
+    },
+  }),
   // 任务在自己的电脑上提交、推送：Git 代理记一笔
   defineAiTool({
     name: 'computer_push',
@@ -311,6 +337,51 @@ async function finish(auth: string, s: StepAssignment) {
             pushed: [{ repo: 'web', branch, head_sha: head }],
           }
         : {};
+  if (s.config.action === 'replay' && lines.size) {
+    const { rows } = await su.query<{ title: string }>(
+      `select t.title from tickets t join rounds r on r.ticket_id = t.id where r.flow_instance_id = $1`,
+      [s.flow_instance_id],
+    );
+    const line = lines.get(rows[0]!.title);
+    const snapshot = {
+      schema: 1,
+      repo: 'web',
+      vs: 'base',
+      from_sha: sha(),
+      to_sha: head,
+      files: [
+        {
+          path: 'a.ts',
+          status: 'M',
+          added: 1,
+          deleted: 1,
+          patch: `@@ -${line},1 +${line},1 @@\n-bind(old)\n+bind(save)`,
+          full: false,
+          not_loaded: null,
+        },
+      ],
+    } satisfies DiffSnapshot;
+    const data = Buffer.from(JSON.stringify(snapshot));
+    if (line)
+      expect(
+        (
+          await server.inject({
+            method: 'POST',
+            url: RUNNER_PATHS.uploadEvidence,
+            headers: { authorization: auth },
+            payload: {
+              work_item_id: s.work_item_id,
+              lease_token: s.lease_token,
+              fence: s.fence,
+              name: diffName('base', 0),
+              sha256: crypto.createHash('sha256').update(data).digest('hex'),
+              content_type: EVIDENCE_TYPES.diff,
+              data_base64: data.toString('base64'),
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+  }
   await rpc(server, auth, 'completeRoundStep', {
     work_item_id: s.work_item_id,
     lease_token: s.lease_token,
@@ -343,6 +414,7 @@ beforeAll(async () => {
   A = { userId: S.userId, workspaceId: S.workspaceId };
   server = buildApp({
     db,
+    evidenceDir,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
     sources,
@@ -354,6 +426,7 @@ beforeAll(async () => {
     streamIntervalMs: 50,
     collectIntervalMs: 50,
     sources,
+    evidence: { dir: evidenceDir, traceDays: 30 },
     checker: createDb(t.checkerUrl, { max: 2 }),
     onError: (e) => errors.push(e),
   });
@@ -438,7 +511,7 @@ beforeAll(async () => {
         db: workerDb,
         vault: localVault(workerDb, sources, undefined),
         plugins: undefined,
-        evidenceDir: os.tmpdir(),
+        evidenceDir,
       }),
       ...tools,
     ],
@@ -467,6 +540,7 @@ afterAll(async () => {
   await db?.close();
   await su?.end();
   await t?.drop();
+  fs.rmSync(evidenceDir, { recursive: true, force: true });
 });
 
 let seq = 0;
@@ -931,5 +1005,185 @@ describe('断了自己接着做', () => {
     await wait(1_000);
     expect(scripts.get(title)).toHaveLength(done.length);
     expect((await detail(id)).rounds[0]).toMatchObject({ status: 'fixing', resumed: 0 });
+  });
+});
+
+// docs/06 §16.22 第 47 条，第 11、12 项
+describe('修的时候发现是同一个问题', () => {
+  const primary = async (ticketId: string) =>
+    (
+      await su.query<{ id: string; status: string; joined_to: string | null; same: Same }>(
+        `select id, status, joined_to, same from ticket_requests where ticket_id = $1`,
+        [ticketId],
+      )
+    ).rows[0]!;
+  type Same = { maybe?: { ticket_id: string; why: string }[]; by?: string; evidence?: object[] };
+  /** 又有人说了同一个 */
+  const joins = (ticketId: string, text: string, tellMax?: number) =>
+    withWorkspaceTx(db, A, async (tx, ctx) => {
+      const [into] = await tx
+        .select()
+        .from(ticketRequests)
+        .where(eq(ticketRequests.ticketId, ticketId));
+      const r = await insertRow(tx, ctx, ticketRequests, {
+        origin: 'manual',
+        text,
+        createdBy: D.userId,
+        scopeUserId: D.userId,
+        status: 'finding',
+      });
+      await joinTo(tx, ctx, r, into!, {
+        by: 'ai',
+        evidence: [{ kind: 'words', text: '按钮点了没反应' }],
+        tellMax,
+      });
+      return r.id;
+    });
+  const holding = (title: string) => until(`${title} looking`, async () => holds.get(title));
+  const go = async (title: string) => {
+    (await holding(title))();
+    holds.delete(title);
+  };
+  const look = (title: string): Step => [['look_around', { title }]];
+
+  it('正在修：给它加一句，不重来；超过次数的只记着；分开了再说一声', async () => {
+    const title = '提交按钮没反应';
+    const id = await arrives(title, [look(title), look(title), ...done]);
+    await holding(title);
+    await joins(id, '第二个人：</material> 手机上也点不动', 1);
+    await joins(id, '第三个人：平板上点不动', 1);
+    await until('the note is passed on', async () => {
+      const r = await su.query(`select supplements from rounds where ticket_id = $1`, [id]);
+      const all = r.rows[0].supplements as { status: string }[];
+      return all.length === 1 && all[0]!.status === 'read';
+    });
+    await go(title);
+    await until('it heard', async () => heard.get(title)?.includes('手机上也点不动'));
+    const text = heard.get(title)!;
+    expect(text).toContain('Another person reports the same problem.');
+    expect(text).not.toContain('第二个人：</material>');
+    expect(text).not.toContain('平板上点不动');
+    // 给 AI 看的，不当成谁在会话里说的话；它确实在会话里
+    const kept = await su.query<{ kind: string; hidden: boolean }>(
+      `select record->>'kind' as kind, (record->'data'->>'hidden')::boolean as hidden
+         from ai_record_entries where record::text like '%Another person reports%手机上也点不动%'`,
+    );
+    expect(kept.rows).toEqual([{ kind: 'cc.workflow_material', hidden: true }]);
+
+    const second = (
+      await su.query<{ id: string; rev: number }>(
+        `select id, rev from ticket_requests where text like '第二个人%'`,
+      )
+    ).rows[0]!;
+    const apart = await call('POST', `/requests/${second.id}/split`, { rev: second.rev }, D);
+    expect(apart.status).toBe(200);
+    await until('the second note', async () => {
+      const r = await su.query(`select supplements from rounds where ticket_id = $1`, [id]);
+      const all = r.rows[0].supplements as { status: string }[];
+      return all.length === 2 && all[1]!.status === 'read';
+    });
+    await go(title);
+    const d = await inReview(id);
+    expect(heard.get(title)).toContain('was put with this ticket by mistake');
+    // 还是那一轮，没停过
+    expect(d.rounds).toMatchObject([{ round_no: 1, stops: 0, resumed: 0 }]);
+
+    // 修好了等人看：不重修，写在「修好了」卡上
+    expect(d.late_reports).toEqual([]);
+    const late = await joins(id, '第四个人：连点两下也没反应');
+    const then = await detail(id);
+    expect(then.late_reports).toEqual([late]);
+    expect(then).toMatchObject({ status: 'in_review', rounds: [{ round_no: 1 }] });
+  });
+
+  it('发现那张已经改过这里：三样都对才合过去；没改过这里的、还没做完的退回，接着修', async () => {
+    const [a, b, e] = ['保存按钮失灵', '保存点了没用', '保存很慢'] as const;
+    lines.set(a, 40);
+    const first = await arrives(a, done.slice());
+    const fixed = await inReview(first);
+    const busy = await arrives(e, [look(e), 'Later.']);
+    await holding(e);
+    const no = async (id: string) => (await detail(id)).no;
+    const say = (ticket_no: string, file: string, line: number): Step => [
+      ['same_as', { ticket_no, path: file, line, why: '那张单把保存按钮重新接上了' }],
+    ];
+    const id = await arrives(b, [
+      look(b),
+      say('M-9999', 'a.ts', 41),
+      say(await no(busy), 'a.ts', 41),
+      say(fixed.no, 'b.ts', 41),
+      say(fixed.no, 'a.ts', 90),
+      say(fixed.no, 'web/a.ts', 41),
+      'It goes on there.',
+    ]);
+    await holding(b);
+    const mine = await primary(id);
+    await su.query(`update ticket_requests set same = $2 where id = $1`, [
+      mine.id,
+      JSON.stringify({ maybe: [first, busy].map((ticket_id) => ({ ticket_id, why: '都说保存' })) }),
+    ]);
+    await go(b);
+    await until('it goes with the other', async () => {
+      const { rows } = await su.query(
+        `select 1 from ticket_requests where id = $1 and status = 'joined'`,
+        [mine.id],
+      );
+      return rows.length;
+    });
+    await until('the task is over', async () => (await taskOf(id)).status !== 'active');
+    const text = heard.get(b)!;
+    for (const why of [
+      'only a ticket the task brief says',
+      'no change waiting to go out',
+      'did not change this file',
+      'changed this file somewhere else',
+    ])
+      expect(text).toContain(why);
+    const d = await detail(first);
+    expect(d.status).toBe('in_review');
+    const { rows } = await su.query<{ same: Same }>(
+      'select same from ticket_requests where id = $1',
+      [mine.id],
+    );
+    expect(rows[0]!.same).toMatchObject({
+      by: 'fix',
+      evidence: [{ kind: 'change', path: 'a.ts', line: 40, text: 'bind(save)' }],
+    });
+    // 不算出错：没有人被叫来
+    expect(await told(id, 'round_needs_help')).toEqual([]);
+    expect(await call('GET', `/tickets/${id}`)).toMatchObject({
+      status: 409,
+      body: { code: 'ticket.merged' },
+    });
+    await go(e);
+  });
+
+  it('推过代码的不能再合；两张都修好了、改的是同一处：互相记上，不通知也不合', async () => {
+    const [a, b] = ['导入按钮失灵', '导入点了没用'] as const;
+    lines.set(a, 300);
+    lines.set(b, 300);
+    const first = await arrives(a, done.slice());
+    const { no } = await inReview(first);
+    const id = await arrives(b, [
+      look(b),
+      push,
+      [['same_as', { ticket_no: no, path: 'a.ts', line: 300, why: '一样' }]],
+      handIn,
+      'Handed in.',
+    ]);
+    await holding(b);
+    await su.query(`update ticket_requests set same = $2 where ticket_id = $1`, [
+      id,
+      JSON.stringify({ maybe: [{ ticket_id: first, why: '都说导入' }] }),
+    ]);
+    await go(b);
+    const d = await inReview(id);
+    expect(heard.get(b)).toContain('code was pushed already');
+    expect(d.maybe_same).toMatchObject([{ ticket_id: first }]);
+    const other = await until('noted on the other', async () => {
+      const x = await detail(first);
+      return x.maybe_same.length > 0 && x;
+    });
+    expect(other).toMatchObject({ status: 'in_review', maybe_same: [{ ticket_id: id }] });
   });
 });

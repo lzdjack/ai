@@ -88,7 +88,12 @@ import { checkedConditions, lockConnector, markMissing } from './source-field-se
 import { keepValues, mergeValues, rulesTaking, uncovered, withTexts } from './source-fields.ts';
 import { onlyPlace } from './request-places.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
-import { applySourceStates, clearRecall, watchedTickets } from './source-recall-service.ts';
+import {
+  applySourceStates,
+  clearRecall,
+  watchedReports,
+  type WatchedReport,
+} from './source-recall-service.ts';
 import {
   cancelTicket,
   createCollectedTicket,
@@ -101,6 +106,8 @@ import {
   type TicketExtras,
 } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
+import { lockSame, masked } from './request-ticket.ts';
+import { compareFirst, type SameGate } from './same-judge.ts';
 
 export const INTAKE_COLLECT = 'intake_collect';
 const singletonOf = (connectorId: string) => `collect:${connectorId}`;
@@ -529,7 +536,12 @@ export function recentIntake(db: Db, userId: string, ws: string, limit = 50) {
       ? await tx
           .select({ id: ticketRequests.id, ticketId: tickets.id, projectId: tickets.projectId })
           .from(ticketRequests)
-          .innerJoin(tickets, eq(tickets.id, ticketRequests.ticketId))
+          .innerJoin(
+            tickets,
+            // put with another ticket: that one
+            sql`${tickets.id} = coalesce(${ticketRequests.ticketId},
+              (select f.ticket_id from ticket_requests f where f.id = ${ticketRequests.joinedTo}))`,
+          )
           .where(inArray(ticketRequests.id, waited))
       : [];
     const items: RecentIntake[] = r.rows.map((x) => {
@@ -596,24 +608,50 @@ export function ticketOfCollected(
   // its earlier tickets count wherever they are, also where this person does not see them
   return withAllProjects(tx, async () => {
     const item = r.item as WaitingItem;
-    const rules = await rulesOf(tx, r.connectorId!);
-    const rule =
-      rules.find((t) => t.projectId === projectId) ??
-      foundBy(item, rules).find((t) => !t.projectId);
+    const rule = await ruleOf(tx, r, projectId);
     return intakeOne(tx, ctx, r.connectorId!, item, projectId, rule, x);
   });
 }
 
+/** The rule whose mappings a report gets in this project: the one that found it, if it is one of those. */
+async function ruleOf(tx: Tx, r: Request, projectId: string) {
+  const rules = await rulesOf(tx, r.connectorId!);
+  const found = foundBy(r.item as WaitingItem, rules);
+  return (
+    found.find((t) => t.projectId === projectId) ??
+    rules.find((t) => t.projectId === projectId) ??
+    found.find((t) => !t.projectId)
+  );
+}
+
+/** How urgent the platform says it is, by that rule; nothing when it does not say (06 §16.22 第 17 条). */
+export const collectedPriority = (tx: Tx, r: Request, projectId: string) =>
+  withAllProjects(tx, async () => {
+    const raw = (r.item as WaitingItem).priority_raw;
+    if (!raw) return null;
+    const rule = await ruleOf(tx, r, projectId);
+    return (
+      mappingOf<PriorityMapping>(rule?.priorityMapping, DEFAULT_PRIORITY_MAPPING).values[raw] ??
+      null
+    );
+  });
+
 // ---------- cc-sys: collection ----------
 
-export async function runCollections(db: Db, s: SourceSettings, owner: string) {
+export async function runCollections(
+  db: Db,
+  s: SourceSettings,
+  owner: string,
+  sameGate?: () => Promise<SameGate>,
+) {
   const leases = await claimWork(db, {
     kinds: [INTAKE_COLLECT],
     limit: 5,
     owner,
     leaseSeconds: LEASE_SECONDS,
   });
-  for (const lease of leases) await collectOne(db, s, lease);
+  const gate = leases.length ? await sameGate?.() : undefined;
+  for (const lease of leases) await collectOne(db, s, lease, gate);
 }
 
 interface Plan {
@@ -628,7 +666,7 @@ interface Plan {
   since: string | null;
   retries: number;
   /** open tickets of this connector whose report may have been withdrawn or closed (M2k-1) */
-  watched: { id: string; externalId: string | null }[];
+  watched: WatchedReport[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -649,7 +687,7 @@ function enqueueNext(
   });
 }
 
-async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
+async function collectOne(db: Db, s: SourceSettings, lease: Lease, gate?: SameGate) {
   // 1. what to pull, and the run row (committed: a pull in progress shows)
   const plan = await withLeaseTx(db, lease, async (tx, ctx): Promise<Plan | null> => {
     const [w] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
@@ -715,20 +753,15 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       fields: askedFields(plugin, c.ticketFields),
       since: (lastOk?.at ?? earliest).toISOString(),
       retries: Math.max(...ts.map((t) => t.retryCount)),
-      watched: plugin.states
-        ? (await watchedTickets(tx, connectorId)).map((t) => ({
-            id: t.id,
-            externalId: t.externalId,
-          }))
-        : [],
+      watched: plugin.states ? await watchedReports(tx, connectorId) : [],
     };
   });
   let next: Plan | null = plan;
-  while (next) next = await pull(db, lease, next);
+  while (next) next = await pull(db, lease, next, gate);
 }
 
 /** One pull and what it brought; the plan to pull again with, when a rule was saved meanwhile. */
-async function pull(db: Db, lease: Lease, plan: Plan): Promise<Plan | null> {
+async function pull(db: Db, lease: Lease, plan: Plan, gate?: SameGate): Promise<Plan | null> {
   // 2. the pull, retried with backoff inside this run (06 §4.1 T-07); no transaction open
   let items: IntakeItem[] = [];
   let missing: string[] = [];
@@ -806,7 +839,14 @@ async function pull(db: Db, lease: Lease, plan: Plan): Promise<Plan | null> {
         rules: current,
         picked,
         skip: c!.fieldUnmatched === 'skip',
+        gate,
       };
+      // several tickets may be made here: every place first, in one order for everyone, then the numbers
+      if (items.length) {
+        const only = current.some((t) => !t.projectId) ? await onlyPlace(tx, null) : null;
+        for (const id of [...new Set([...named(current), ...(only ? [only] : [])])].sort())
+          await lockSame(tx, id);
+      }
       for (const item of items) {
         const r = await collectItem(tx, ctx, at, withFields(item, picked));
         if (r) results.push(r);
@@ -872,6 +912,7 @@ interface Deciding {
   picked: TicketField[];
   /** a report no rule's fields take is left out instead of waiting for a person */
   skip: boolean;
+  gate?: SameGate;
 }
 
 /**
@@ -890,6 +931,8 @@ async function collectItem(
     (t) => item.matched.includes(t.id) && entered >= t.collectSince.getTime() - 60_000,
   );
   if (!hit.length) return null;
+  const went = await joinedReport(tx, ctx, at.connectorId, item);
+  if (went) return went;
   const taking = rulesTaking(hit, item, at.picked);
   // a report already collected stays where it is, whatever its fields say now (06 §4.8 item 12)
   if (hit.some((t) => t.fieldConditions.length || !t.projectId)) {
@@ -913,12 +956,13 @@ async function collectItem(
   }
   if (!taking.length && at.skip) return resultOf(item, 'no_rule', null);
   const to = item.still_in_target ? await placeOf(tx, taking) : null;
-  if (to) return take(tx, ctx, at.connectorId, item, to);
+  const asFound: WaitingItem = { ...item, found_by: hit.map((t) => t.condition) };
+  if (to) return take(tx, ctx, at.connectorId, asFound, to, at.gate);
   return wait(
     tx,
     ctx,
     at.connectorId,
-    { ...item, found_by: hit.map((t) => t.condition) } satisfies WaitingItem,
+    asFound,
     !item.still_in_target ? 'skipped_transient' : taking.length ? 'not_found' : 'field_unmatched',
   );
 }
@@ -967,17 +1011,115 @@ const kept = (connectorId: string, item: WaitingItem) => ({
   text: maskSecrets(item.snapshot.body).text,
 });
 
+/**
+ * A report that was put with another ticket (06 §16.22 第 34 条): only what it says itself is renewed, as long
+ * as that ticket is worked on. Handed over again after that it is a report of its own, compared with nothing.
+ */
+async function joinedReport(
+  tx: Tx,
+  ctx: ActorCtx,
+  connectorId: string,
+  item: IntakeItem,
+): Promise<CollectRunItem | null> {
+  const [had] = await tx
+    .select()
+    .from(ticketRequests)
+    .where(
+      and(
+        eq(ticketRequests.connectorId, connectorId),
+        eq(ticketRequests.externalId, item.external_id),
+        eq(ticketRequests.status, 'joined'),
+        isNull(ticketRequests.deletedAt),
+      ),
+    )
+    .orderBy(desc(ticketRequests.createdAt), desc(ticketRequests.id))
+    .limit(1);
+  if (!had) return null;
+  const known = await requestOf(tx, connectorId, item);
+  if (known && known.id !== had.id) return null;
+  const again = had.deliveryKey !== item.delivery_key;
+  const [first] = await tx
+    .select({ ticketId: ticketRequests.ticketId })
+    .from(ticketRequests)
+    .where(eq(ticketRequests.id, had.joinedTo!));
+  const [t] = first?.ticketId
+    ? await tx.select().from(tickets).where(eq(tickets.id, first.ticketId))
+    : [];
+  if (t?.status === 'done' && again) return null;
+  const out = (result: CollectRunItem['result']): CollectRunItem => ({
+    external_id: item.external_id,
+    key: item.key,
+    title: item.title,
+    project_id: t?.projectId ?? null,
+    result,
+    ticket_id: t?.id ?? null,
+    request_id: t ? null : had.id,
+    missing_people: false,
+  });
+  const before = had.item as WaitingItem;
+  const { found_by } = before;
+  const now = JSON.parse(JSON.stringify({ ...item, ...(found_by ? { found_by } : {}) }));
+  const changed =
+    snapshotHash(before) !== snapshotHash(item) ||
+    !isDeepStrictEqual(before.fields ?? [], item.fields ?? []);
+  if (t?.status === 'done' || (!again && !changed)) return out('duplicate');
+  const { recalled_at, ...same } = had.same ?? {};
+  const row = await updateRow(tx, ctx, ticketRequests, had.id, {
+    ...kept(connectorId, now),
+    ...(again && recalled_at ? { same } : {}),
+  } as never);
+  await publishRequest(tx, ctx, row);
+  if (t) {
+    if (again && t.sourceRecalledAt) await publishTicket(tx, ctx, await clearRecall(tx, ctx, t));
+    await handleSourceCommentsReplyTx(tx, ctx, t, item.snapshot);
+  }
+  return out(again ? 'reentered' : 'updated');
+}
+
+/** Never collected before: someone may have said the same (第 35 条). */
+async function firstTime(tx: Tx, connectorId: string, externalId: string) {
+  const [t] = await tx
+    .select({ id: tickets.id })
+    .from(tickets)
+    .where(
+      and(
+        eq(tickets.connectorId, connectorId),
+        eq(tickets.externalId, externalId),
+        isNull(tickets.deletedAt),
+      ),
+    )
+    .limit(1);
+  return !t;
+}
+
 /** A report with a place: its ticket, and the hand-over no longer waits. */
 async function take(
   tx: Tx,
   ctx: ActorCtx,
   connectorId: string,
-  item: IntakeItem,
+  item: WaitingItem,
   to: Placed,
+  gate?: SameGate,
 ): Promise<CollectRunItem | null> {
-  const had = await requestOf(tx, connectorId, item);
+  let had = await requestOf(tx, connectorId, item);
   // moved away from where it was and looked for again: the ticket comes from there (第 37 条)
   if (dropped(had) || (had?.movedFromTicketId && !had.ticketId)) return null;
+  // being compared with what others said: its ticket comes from there, with what the report says now
+  if (had?.status === 'finding' && had.place?.project_id) {
+    if (!isDeepStrictEqual(had.item, JSON.parse(JSON.stringify(item))))
+      await publishRequest(
+        tx,
+        ctx,
+        await updateRow(tx, ctx, ticketRequests, had.id, kept(connectorId, item) as never),
+      );
+    return null;
+  }
+  if (gate?.info && !had?.ticketId && (await firstTime(tx, connectorId, item.external_id))) {
+    had = had
+      ? await updateRow(tx, ctx, ticketRequests, had.id, kept(connectorId, item) as never)
+      : await insertRow(tx, ctx, ticketRequests, { ...kept(connectorId, item), status: 'finding' });
+    if (await compareFirst(tx, ctx, had, to.place, gate)) return resultOf(item, 'waiting', had.id);
+  }
   const out = await intakeOne(tx, ctx, connectorId, item, to.place.project_id, to.rule);
   const made = out.result === 'created' || out.result === 'waiting_onboard';
   // a request already ticketed keeps what was said of its place (「不是这里」, how it was found)
@@ -1028,8 +1170,19 @@ async function applySourceFields(
   const said = new Map(states.map((s) => [s.external_id, s.fields]));
   const out: CollectRunItem[] = [];
   for (const w of watched) {
-    const fields = said.get(w.externalId!);
+    const fields = said.get(w.externalId);
     if (!fields?.length) continue;
+    // put with another ticket: kept with the report, the ticket has its own (06 §16.22 第 34 条)
+    if (w.joinedId) {
+      const [r] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, w.joinedId));
+      const item = r?.item as WaitingItem | undefined;
+      const now = keepValues(fields, picked);
+      if (item && r!.status === 'joined' && !isDeepStrictEqual(item.fields ?? [], now))
+        await updateRow(tx, ctx, ticketRequests, r!.id, {
+          item: { ...item, fields: now },
+        } as never);
+      continue;
+    }
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, w.id)).for('update');
     if (!t || t.status === 'done' || t.deletedAt) continue;
     const m = mergeValues(t.sourceFields, keepValues(fields, picked));
@@ -1159,6 +1312,19 @@ export interface CollectedExtras extends TicketExtras {
   was?: { priority: string; reopenSeq: number; triggerId: string | null };
 }
 
+/** How often this report was put with somebody else's ticket: those were its turns too. */
+const joinedBefore = (tx: Tx, connectorId: string, item: IntakeItem) =>
+  tx.$count(
+    ticketRequests,
+    and(
+      eq(ticketRequests.connectorId, connectorId),
+      eq(ticketRequests.externalId, item.external_id),
+      ne(ticketRequests.deliveryKey, item.delivery_key),
+      eq(ticketRequests.status, 'joined'),
+      isNull(ticketRequests.deletedAt),
+    ),
+  );
+
 /** One report for one project: dedup, then a ticket (06 §4.2–§4.4). */
 async function intakeOne(
   tx: Tx,
@@ -1261,7 +1427,7 @@ async function intakeOne(
     projectId,
     connectorId,
     triggerId: was ? was.triggerId : (trigger?.id ?? null),
-    reopenSeq: was?.reopenSeq ?? earlier.length,
+    reopenSeq: was?.reopenSeq ?? earlier.length + (await joinedBefore(tx, connectorId, item)),
     item,
     priority:
       was?.priority ??
@@ -1502,7 +1668,10 @@ export function resolveIdentityIssue(
     } else {
       await need(tx, userId, 'core:tickets:cancel');
       const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
-      if (t!.status !== 'done') await cancelTicket(tx, ctx, t!);
+      if (t!.status !== 'done')
+        await cancelTicket(tx, ctx, t!, {
+          said: { by: userId, reason: masked(req.reason?.trim() ?? '') || null },
+        });
       // every open issue of the ticket goes with it
       const all = await tx
         .select()

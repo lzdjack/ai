@@ -58,6 +58,8 @@ import type { RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
 import type { RoutineSettings } from './service/ai-routine-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
+import { sameGate } from './service/same-judge.ts';
+import type { SameSettings } from './service/same-settings.ts';
 
 export type { ApiError };
 
@@ -90,6 +92,8 @@ export function buildApp(o: {
   ops?: OpsSettings;
   /** the model proxy (main: over its control socket); without it 全局 AI shows it as not running */
   modelProxy?: ModelProxy;
+  /** putting the same problem together (main: CC_AI_SAME_*; 06 §16.22) */
+  same?: SameSettings;
   /** running plugins' tools (06 §12.2); without it a call answers capability.unavailable */
   plugins?: PluginSettings;
   /** where plugin interfaces are rendered (main: CC_APP_SANDBOX_*); default 127.0.0.1:4140 */
@@ -193,13 +197,13 @@ export function buildApp(o: {
       'phone host page not built; run pnpm --filter @cloudcraft/workbench-ui build',
     );
   const waker = aiWaker(o.db);
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy);
+  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy, o.same);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
-  requestRoutes(app, o.db, o.accounts, evidenceDir);
+  requestRoutes(app, o.db, o.accounts, evidenceDir, () => sameGate(o.same, o.modelProxy));
   searchRoutes(app, o.db, o.accounts);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources);

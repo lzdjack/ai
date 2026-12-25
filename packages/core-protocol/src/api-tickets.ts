@@ -133,6 +133,27 @@ export const CompleteTicketRequest = Type.Object({
 });
 export type CompleteTicketRequest = Static<typeof CompleteTicketRequest>;
 
+/** POST …/tickets/:id/merge (06 §16.22 第 18 条): this ticket stops, what it was made of is fixed with `into`. */
+export const MergeTicketRequest = Type.Object(
+  { into: Type.String({ format: 'uuid' }), rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type MergeTicketRequest = Static<typeof MergeTicketRequest>;
+
+/** POST …/tickets/:id/not-same: 「不是」, these two are never offered to be put together again. */
+export const NotSameRequest = Type.Object(
+  { ticket_id: Type.String({ format: 'uuid' }), rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type NotSameRequest = Static<typeof NotSameRequest>;
+
+/** POST …/tickets/:id/platform-confirm: which of its source reports was closed there. */
+export const PlatformConfirmRequest = Type.Object(
+  { external_id: Type.String({ minLength: 1, maxLength: 200 }) },
+  { additionalProperties: false },
+);
+export type PlatformConfirmRequest = Static<typeof PlatformConfirmRequest>;
+
 /**
  * POST …/tickets/:id/source-recall (M2k-1): what a fixer decides about a report withdrawn or closed
  * on its platform. keep: 仍然继续修 (the warning folds, releases may start); cancel: 取消这张单.
@@ -564,6 +585,10 @@ export const TicketSummary = Type.Object({
   waiting_reporter_me: Type.Optional(Type.Boolean()),
   /** being fixed where the AI thinks its code is, though somewhere else fits too: that place's name (第 35 条) */
   guessed_place: Nullable(Type.String()),
+  /** how many people said it (06 §16.22): 1 for most */
+  people: Type.Integer(),
+  /** the caller said it too, theirs is put with this ticket: it is one of 「我的」 */
+  said_by_me: Type.Boolean(),
   updated_at: Type.String(),
 });
 export type TicketSummary = Static<typeof TicketSummary>;
@@ -585,9 +610,20 @@ export type RoundTaskView = Static<typeof RoundTaskView>;
 
 /**
  * 待原平台确认 (06 §2.7, 05 step 13): made when a ticket collected from a platform that wants it
- * (manifest capabilities.requires_external_confirm) passes review; null for every other ticket.
+ * (manifest capabilities.requires_external_confirm) passes review, one for each report it was made of.
  */
 export const PlatformConfirmView = Type.Object({
+  connector_id: Type.String(),
+  external_id: Type.String(),
+  /** its number there */
+  key: Type.String(),
+  url: Nullable(Type.String()),
+  /** who has it on that platform */
+  handler_name: Nullable(Type.String()),
+  /** it was withdrawn there; the others still wait for the fix */
+  recalled: Type.Boolean(),
+  /** the caller may say it is closed there: a fixer, or whoever has this report on its platform */
+  can: Type.Boolean(),
   status: Type.Union([Type.Literal('pending'), Type.Literal('confirmed')]),
   confirmed_by_name: Nullable(Type.String()),
   confirmed_at: Nullable(Type.String()),
@@ -646,6 +682,8 @@ export const TicketRound = Type.Object({
       text: Type.String(),
       by_name: Type.String(),
       by_me: Type.Boolean(),
+      /** not a note: what somebody else said of the same problem, told to the Bot meanwhile (06 §16.22) */
+      request_id: Nullable(Type.String()),
       at: Type.String(),
       status: Type.Enum(SUPPLEMENT_STATUSES),
       /** what the Bot said about it */
@@ -733,6 +771,24 @@ export const AfterApprove = Type.Object({
 });
 export type AfterApprove = Static<typeof AfterApprove>;
 
+/** Another ticket that may be the same problem: it is fixed on its own until a person puts them together. */
+export const MaybeSame = Type.Object({
+  ticket_id: Type.String(),
+  no: Type.String(),
+  title: Type.String(),
+  why: Type.String(),
+});
+export type MaybeSame = Static<typeof MaybeSame>;
+export const TicketCancelled = Type.Object({
+  by_name: Nullable(Type.String()),
+  at: Type.String(),
+  reason: Nullable(Type.String()),
+});
+export const TicketCan = Type.Object({
+  /** 「合到一起 / 不是」 */
+  merge: Type.Boolean(),
+});
+
 export const TicketDetail = Type.Object({
   id: Type.String(),
   no: Type.String(),
@@ -790,8 +846,15 @@ export const TicketDetail = Type.Object({
   stages: Nullable(DeliveryStages),
   /** in review, for who reviews it: what their passing sets off (06 §16.20.1 U9); null otherwise */
   after_approve: Nullable(AfterApprove),
-  /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
-  platform_confirm: Nullable(PlatformConfirmView),
+  /** 回原平台确认, one for each source report (POST …/platform-confirm); empty: nothing to confirm */
+  platform_confirms: Type.Array(PlatformConfirmView),
+  /** those that may be the same problem (06 §16.22 第 10 条); only tickets the reader sees */
+  maybe_same: Type.Array(MaybeSame),
+  /** in review: the requests put with it after it was delivered, which that result does not answer */
+  late_reports: Type.Array(Type.String()),
+  /** closed as cancelled: who did it, when and why, when that is known */
+  cancelled: Nullable(TicketCancelled),
+  can: TicketCan,
   /**
    * The report was withdrawn or closed on its platform while this ticket was open (M2k-1, 06 §3.1):
    * releases not started yet wait until a fixer keeps it going (kept_*) or cancels the ticket.

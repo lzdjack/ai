@@ -25,6 +25,7 @@ import { ApiFailure } from '../service/errors.ts';
 import { uploadRequestFile } from '../service/evidence-service.ts';
 import { assertMayRequest } from '../service/request-places.ts';
 import * as rq from '../service/request-service.ts';
+import type { SameGate } from '../service/same-judge.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
@@ -39,6 +40,7 @@ export function requestRoutes(
   db: Db,
   a: AccountSettings,
   evidenceDir: string,
+  gate: () => Promise<SameGate>,
 ) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -60,7 +62,15 @@ export function requestRoutes(
     async (req, reply) =>
       reply
         .code(201)
-        .send(await rq.createRequest(db, user(req), p<WsP>(req).ws, req.body as CreateRequest)),
+        .send(
+          await rq.createRequest(
+            db,
+            user(req),
+            p<WsP>(req).ws,
+            req.body as CreateRequest,
+            await gate(),
+          ),
+        ),
   );
   app.get(
     '/v1/workspaces/:ws/requests/stats',
@@ -95,6 +105,7 @@ export function requestRoutes(
         p<ItemP>(req).ws,
         p<ItemP>(req).id,
         req.body as AnswerRequest,
+        await gate(),
       ),
   );
   app.post(
@@ -108,6 +119,19 @@ export function requestRoutes(
     { schema: { params: Item, body: RequestRev, response: View } },
     async (req) =>
       rq.restartRequest(
+        db,
+        user(req),
+        p<ItemP>(req).ws,
+        p<ItemP>(req).id,
+        (req.body as RequestRev).rev,
+      ),
+  );
+  // 不是同一个 / 分开 / 还没好 / 单独修我这个（06 §16.22 第 20 条）
+  app.post(
+    '/v1/workspaces/:ws/requests/:id/split',
+    { schema: { params: Item, body: RequestRev, response: View } },
+    async (req) =>
+      rq.splitRequest(
         db,
         user(req),
         p<ItemP>(req).ws,

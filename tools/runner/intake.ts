@@ -4,6 +4,7 @@
 //   3. 保存触发条件（DEMO 项目、状态「AI修复」、类型 Bug），在模拟 Jira 建两张单并转到「AI修复」：
 //      一张经办人林某（找得到人），一张经办人周某（没关联，进待处理）；点「立即采集」，两张都进工作台
 //   4. 再采一次：同一次交付跳过，不重复建单
+//      再建两张说同一个问题的单，合到一起：再采一次不另建（06 §16.22）
 //   5. Tita：同一项目再接模拟 Tita（租户 t-demo），条件「前端线上问题」流转到「AI干活」节点。一张工单两个
 //      负责人（林某关联了、周某没关联）：收进来记给团队所有者，周某进待处理；只在「人工处理」节点的不收；
 //      流出节点再流回来：新的节点实例，原单没结所以沿用原单（不重复建单）
@@ -89,7 +90,7 @@ await withSim(c, async (simBase) => {
         plugin_id: 'connector-jira',
         name: '模拟 Jira',
         config: { base_url: simBase },
-        credential: { password: JIRA_TOKEN },
+        credential: { token: JIRA_TOKEN },
       }));
     const src = conn.id as string;
     await call('POST', `${ws}/identities`, {
@@ -190,6 +191,45 @@ await withSim(c, async (simBase) => {
       fail('重复采集建了重复的单');
     console.log('· 再采一次：同一次交付跳过，没有重复建单');
     ok.push('重复采集不重复建单');
+
+    // 4b. two reports of the same problem: one ticket, each report still followed (06 §16.22)
+    const two: { key: string; id: string; no: number }[] = [];
+    for (const summary of ['按部门筛选以后列表是空的', '列表选了部门就没有数据']) {
+      const { key } = await simPost('/__sim/jira/issues', {
+        project: 'DEMO',
+        summary,
+        assignee: 'lin.mou',
+        status: 'AI修复',
+      });
+      two.push({ key, id: '', no: 0 });
+    }
+    await call('POST', `${ws}/connectors/${src}/collect`);
+    for (const x of two) {
+      const [t] = await waitFor(
+        `${x.key} 进工作台`,
+        async () => {
+          const r = await ticketOf(x.key, src);
+          return r.length ? r : null;
+        },
+        60_000,
+      );
+      Object.assign(x, { id: t!.id, no: t!.seq_no });
+    }
+    const [into, from] = two as [(typeof two)[0], (typeof two)[0]];
+    const { rev } = await call('GET', `${ws}/tickets/${from.id}`);
+    await call('POST', `${ws}/tickets/${from.id}/merge`, { into: into.id, rev });
+    const R = schema.ticketRequests;
+    const joined = await h.asOwner(async (tx) => {
+      const [first] = await tx.select({ id: R.id }).from(R).where(eq(R.ticketId, into.id));
+      return first ? tx.select({ id: R.id }).from(R).where(eq(R.joinedTo, first.id)) : [];
+    });
+    if (joined.length !== 1) fail('第二张原单没有合过去');
+    const beforeMerged = await runAt();
+    await call('POST', `${ws}/connectors/${src}/collect`);
+    await ran(beforeMerged);
+    if ((await ticketOf(from.key, src)).length) fail('合过去的原单再采一次又建了单');
+    console.log(`· 同一个问题：${from.key} 合到 ${into.key} 的 M-${into.no}，再采一次没有另建`);
+    ok.push('两张原单合成一张，再采不另建');
 
     // 5. Tita on the same project
     const tconn =

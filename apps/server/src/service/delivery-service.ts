@@ -133,6 +133,7 @@ import {
   type RestartAt,
 } from './workflow-compile.ts';
 import { graphOfVersion } from './workflow-service.ts';
+import { tellUsable } from './round-notice.ts';
 
 export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval' | 'plugin';
 
@@ -2455,6 +2456,7 @@ async function alreadyMerged(
   });
   await finish(tx, ctx, lease, p, 'done');
   await passMrReview(tx, ctx, flow, node);
+  await tellUsable(tx, ctx, m.ticketId);
 }
 
 /** Closes the review step of the MR this step opened: nobody has to look at it. */
@@ -2582,6 +2584,7 @@ async function notifyStep(
       ticket: t!,
       title: tr('notify.released.title', { no, version }),
     });
+    await tellUsable(tx, ctx, t!.id);
   }
   const b = await bundleOf(tx, flow.id, c.env_id);
   if (b) await updateRow(tx, ctx, bundles, b.id, { notifySentAt: sql`now()` } as never);

@@ -736,6 +736,68 @@ describe('intake (06 §4)', () => {
     expect(await detail()).toMatchObject({ kind: 'recalled' });
   });
 
+  it('两张原单合到一张上：再推送只更新自己那条，撤回一张照常修，都撤回了才提醒（§16.22 第 35～37 条）', async () => {
+    const fixers = [{ external_id: 'u-lin', display: 'Lin' }];
+    const [a, b] = [report({ tags: ['a'], fixers }), report({ tags: ['a'], fixers })];
+    platform.reports.push(a, b);
+    await collect();
+    const [first] = await ticketsOf(a.external_id);
+    const [second] = await ticketsOf(b.external_id);
+    const { rev } = (await call('GET', `${ws()}/tickets/${second!.id}`)).body;
+    const merged = await call('POST', `${ws()}/tickets/${second!.id}/merge`, {
+      into: first!.id,
+      rev,
+    });
+    expect(merged.status).toBe(200);
+    const reports = async () =>
+      (
+        await su.query(
+          `select external_id, status, item->'snapshot'->>'body' as body, same->>'recalled_at' as recalled
+             from ticket_requests where external_id = any($1) and deleted_at is null order by external_id`,
+          [[a.external_id, b.external_id]],
+        )
+      ).rows as { external_id: string; status: string; body: string; recalled: string | null }[];
+    const open = async () =>
+      (
+        await su.query(
+          `select id from tickets where deleted_at is null and external_id = any($1)`,
+          [[a.external_id, b.external_id]],
+        )
+      ).rows;
+    expect((await reports()).map((x) => x.status).sort()).toEqual(['joined', 'ticketed']);
+
+    // the same report again, its words changed since: no other ticket, and only its own request changes
+    b.snapshot = { ...b.snapshot, body: 'it also happens on a phone' };
+    await collect();
+    expect(await open()).toEqual([{ id: first!.id }]);
+    expect((await reports()).map((x) => x.body).sort()).toEqual(
+      [a.snapshot.body, 'it also happens on a phone'].sort(),
+    );
+
+    const recall = async () =>
+      (await call('GET', `${ws()}/tickets/${first!.id}`)).body.source_recall;
+    const told = async () =>
+      (
+        await su.query(
+          `select 1 from notifications where event_type = 'source_recalled' and ref_id = $1`,
+          [first!.id],
+        )
+      ).rowCount;
+    // the one whose words the ticket has is withdrawn; the other still waits for the fix
+    platform.states.set(a.external_id, 'recalled');
+    await collect();
+    expect((await reports()).filter((x) => x.recalled).map((x) => x.external_id)).toEqual([
+      a.external_id,
+    ]);
+    expect(await recall()).toBeNull();
+    expect(await told()).toBe(0);
+    platform.states.set(b.external_id, 'recalled');
+    await collect();
+    expect(await recall()).toMatchObject({ kind: 'recalled' });
+    expect(await told()).toBe(1);
+    platform.states.clear();
+  });
+
   it('keeps another workspace out', async () => {
     const B = await seedSpace(db, 'ik-b');
     const other = signAccessToken(settings, B.userId);

@@ -164,15 +164,18 @@ class _Link {
         ref.invalidate(deliveryProvider(id));
         // what was said about it goes on with it
         ref.invalidate(requestProvider);
+        ref.invalidate(reportsProvider);
       case 'ticket_request':
         ref.invalidate(openRequestsProvider);
         ref.invalidate(requestProvider);
+        ref.invalidate(reportsProvider);
       case 'notification':
         // the caller's own: a new one, or read on another device
         ref.invalidate(noticesProvider);
         // the author of a report hears of a ticket they do not see only by notice
         ref.invalidate(openRequestsProvider);
         ref.invalidate(requestProvider);
+        ref.invalidate(reportsProvider);
       case 'encryption':
         // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
         ref.invalidate(encryptionProvider);
@@ -199,6 +202,7 @@ class _Link {
     ref.invalidate(deliveryProvider);
     ref.invalidate(openRequestsProvider);
     ref.invalidate(requestProvider);
+    ref.invalidate(reportsProvider);
     ref.invalidate(pluginPagesProvider);
     ref.invalidate(noticesProvider);
   }

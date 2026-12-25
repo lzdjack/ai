@@ -68,6 +68,7 @@ class LearnServer implements HttpClientAdapter {
     'prompt': '',
     'browser_repro': false,
     'learn_from_feedback': learn,
+    'join_same': true,
     'limits': {'timeout_minutes': 60, 'max_requests': 200, 'auto_retry': 1},
     'stats': {'runners_online': 1, 'requests': 0, 'failed': 0, 'avg_ms': null},
     'changes': <Object?>[],

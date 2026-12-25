@@ -45,6 +45,7 @@ import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
 import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
 import { relayFrom } from './service/runner-relay.ts';
+import type { SameGate } from './service/same-judge.ts';
 
 /** how many repositories are fetched at once */
 const CODE_FETCHES = 4;
@@ -103,6 +104,8 @@ export function startSysLoop(
     triage?: TriageSettings;
     /** 自己找代码（06 §16.20.1 第 33 条）：认领 find_code / find_code_watch */
     find?: FindCodeSettings;
+    /** 收来的先看有没有人提过（06 §16.22 第 35 条）；没有就直接建单 */
+    sameGate?: () => Promise<SameGate>;
     /** how often cc-sys looks for triage work items */
     triageIntervalMs?: number;
     onError?: (e: unknown) => void;
@@ -130,8 +133,8 @@ export function startSysLoop(
   const deliver = o.sources
     ? setInterval(() => {
         delivering = delivering.then(async () => {
-          await deliverRounds(db, o.checker!, o.sources!, owner, o.second).catch((e: unknown) =>
-            o.onError?.(e),
+          await deliverRounds(db, o.checker!, o.sources!, owner, o.second, o.evidence?.dir).catch(
+            (e: unknown) => o.onError?.(e),
           );
           // delivery segment steps cc-sys runs: opening MRs, notifications (06 §3.3)
           await runDeliveryNodes(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e));
@@ -174,7 +177,7 @@ export function startSysLoop(
   const collect = o.sources
     ? setInterval(() => {
         collecting = collecting.then(() =>
-          runCollections(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e)),
+          runCollections(db, o.sources!, owner, o.sameGate).catch((e: unknown) => o.onError?.(e)),
         );
       }, o.collectIntervalMs ?? 5000)
     : null;
