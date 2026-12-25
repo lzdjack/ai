@@ -12331,6 +12331,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/requests/{id}/attach-repo": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdAttachRepo",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachRequestRepo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/requests/{id}/hand-over": {
       "post": {
         "operationId": "postWorkspacesRequestsByIdHandOver",
@@ -20234,6 +20294,22 @@
             }
           }
         }
+      },
+      "AttachRequestRepo": {
+        "type": "object",
+        "required": [
+          "accept",
+          "rev"
+        ],
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "BindIdentityRequest": {
         "type": "object",
@@ -29113,12 +29189,45 @@
           }
         }
       },
+      "RequestAttach": {
+        "type": "object",
+        "required": [
+          "repo",
+          "state",
+          "granted_by"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RequestAttachState"
+          },
+          "granted_by": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestHelper"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "RequestAttachState": {
+        "enum": [
+          "ask",
+          "added",
+          "no_build"
+        ],
+        "type": "string"
+      },
       "RequestCan": {
         "type": "object",
         "required": [
           "answer",
           "restart",
-          "move"
+          "move",
+          "attach"
         ],
         "properties": {
           "answer": {
@@ -29128,6 +29237,9 @@
             "type": "boolean"
           },
           "move": {
+            "type": "boolean"
+          },
+          "attach": {
             "type": "boolean"
           }
         }
@@ -29479,6 +29591,7 @@
           "helper",
           "handed_to",
           "progress",
+          "attach",
           "can",
           "candidate_project_ids",
           "uncovered",
@@ -29627,6 +29740,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/RequestProgress"
+              }
+            ],
+            "nullable": true
+          },
+          "attach": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestAttach"
               }
             ],
             "nullable": true

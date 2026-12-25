@@ -13,6 +13,7 @@ import {
   recentTitles,
   reportText,
   requestForSession,
+  type CodePlace,
   type RequestRow,
 } from '../repo/find-code-repo.ts';
 import {
@@ -41,6 +42,7 @@ import {
   type LineToRead,
   type RankedPlace,
 } from '../service/find-code-check.ts';
+import { foundRemote } from '../service/find-code-attach.ts';
 import {
   DEFAULT_FIND_SETTINGS,
   lockRequest,
@@ -51,6 +53,7 @@ import {
 import { tr } from '../service/i18n.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
+import type { RemoteList, RemotePlace } from '../service/remote-places.ts';
 import { filesOf } from '../service/request-ticket.ts';
 import {
   extractFoundSimilarTickets,
@@ -107,6 +110,27 @@ const inFind = <T>(
     const x = await requestForSession(tx, call.outlet.durableSessionId);
     return x ? fn(tx, x.row) : null;
   });
+
+/** 没接进来的、他能看的那些（第 39 条）；凭据宿主先判他能不能管项目，不能的是空的 */
+const remoteOf = async (d: FindCodeToolDeps, call: AiToolCall): Promise<RemoteList> => {
+  try {
+    const { ws, session } = askOf(call, '');
+    return await d.vault.remotePlaces({ ws, session });
+  } catch (e) {
+    if (e instanceof ApiFailure) return { items: [], complete: false };
+    throw e;
+  }
+};
+
+const asPlace = (r: RemotePlace): CodePlace => ({
+  place: r.place,
+  projectId: r.place,
+  projectName: r.name,
+  repoId: '',
+  repoPath: r.path,
+  packageDir: '.',
+  remote: { connectorId: r.connectorId, remoteId: r.remoteId },
+});
 
 const placesOf = (tx: Tx, r: RequestRow) =>
   codePlaces(tx, r.scopeUserId, { excluded: r.place?.excluded });
@@ -248,16 +272,16 @@ const listPlaces = (d: FindCodeToolDeps) =>
     ...common,
     name: LIST_PLACES_TOOL,
     description:
-      'List every place the code may be in: place (use it in the other tools), project_id, project, repository, folder when it is only a part of the repository, and the titles of its latest tickets.',
+      'List every place the code may be in: place (use it in the other tools), project_id, project, repository, folder when it is only a part of the repository, and the titles of its latest tickets. A place with connected: false is a repository the team has not connected yet: it has no project, only a name and a description, the likeliest by name first; searchable: false means it can only be read, file by file.',
     parameters: obj({}),
     effect: 'read',
     taints: 'ticket',
     describe: () => LIST_PLACES_TOOL,
     run: async (_a, call) => {
-      const places = await inFind(d, call, async (tx, r) => {
+      const known = await inFind(d, call, async (tx, r) => {
         const all = (await placesOf(tx, r)).slice(0, PLACES_MAX);
         const recent = await recentTitles(tx, [...new Set(all.map((p) => p.projectId))]);
-        return all.map((p) => ({
+        const places = all.map((p) => ({
           place: p.place,
           project_id: p.projectId,
           project: p.projectName,
@@ -265,10 +289,47 @@ const listPlaces = (d: FindCodeToolDeps) =>
           ...(p.packageDir === '.' ? {} : { folder: p.packageDir }),
           recent_tickets: recent.get(p.projectId) ?? [],
         }));
+        return { places, words: reportText(r).toLowerCase() };
       });
-      return places ? { text: fencedJson({ places }) } : GONE;
+      if (!known) return GONE;
+      const { places, words } = known;
+      const remote = await remoteOf(d, call);
+      const near = likeness(words);
+      const more = remote.items
+        .map((r) => ({ r, near: near(`${r.path} ${r.name} ${r.description ?? ''}`) }))
+        .sort((a, b) => b.near - a.near || (a.r.path < b.r.path ? -1 : 1))
+        .slice(0, PLACES_MAX - places.length)
+        .map(({ r }) => ({
+          place: r.place,
+          connected: false,
+          repository: r.path,
+          ...(r.description ? { description: r.description.slice(0, 200) } : {}),
+          ...(r.searchable ? {} : { searchable: false }),
+        }));
+      return {
+        text: fencedJson({
+          places: [...places, ...more],
+          ...(remote.complete ? {} : { [NOT_ALL_LISTED]: true }),
+        }),
+      };
     },
   });
+
+/** 有的代码平台这会儿列不出来：没列全，不是没有 */
+const NOT_ALL_LISTED = 'some_not_listed_yet';
+
+/** 名字和说明里有几个词在报告里也有（第 34 条「只比名字和说明」）：汉字两个一组，拉丁字母整个词 */
+function likeness(report: string) {
+  const parts = (s: string) => {
+    const t = s.toLowerCase();
+    const han = (t.match(/\p{Script=Han}+/gu) ?? []).flatMap((w) =>
+      Array.from({ length: Math.max(0, w.length - 1) }, (_, i) => w.slice(i, i + 2)),
+    );
+    return new Set([...han, ...(t.match(/[a-z0-9]{3,}/g) ?? [])]);
+  };
+  const said = parts(report);
+  return (text: string) => [...parts(text)].filter((w) => said.has(w)).length;
+}
 
 /** 这会儿够不着的（凭据宿主没起来）：还没看，不是没找到 */
 const orAway = async <T>(f: Promise<T>) => {
@@ -302,6 +363,10 @@ const searchPlace = (d: FindCodeToolDeps) => {
         return { text: `Already searched ${seen.size} places, no more may be opened.` };
       const r = await orAway(d.vault.searchPlace(askOf(call, a.place), a.query, HITS_MAX));
       if (!r) return NO_SUCH_PLACE;
+      if (r === 'names_only')
+        return {
+          text: 'This repository is not connected yet and cannot be searched. Go by its name and description, or read one of its files with read_code.',
+        };
       return {
         text: fencedJson({
           place: a.place,
@@ -436,7 +501,7 @@ const submitPlace = (d: FindCodeToolDeps) => {
       const tries = [...calls.values()].filter((c) => c.tool === SUBMIT_PLACE_TOOL).length;
       const evidence = a.evidence as Parameters<typeof linesToRead>[0];
       // 1. 核对要用的，都按会话主人看得到的取
-      const facts = await inFind(d, call, async (tx, r): Promise<EvidenceFacts> => {
+      const facts = await inFind(d, call, async (tx, r) => {
         const report = reportText(r);
         return {
           places: new Map((await placesOf(tx, r)).map((p) => [p.place, p])),
@@ -451,9 +516,13 @@ const submitPlace = (d: FindCodeToolDeps) => {
             ),
           ),
           similar: await approvedSimilar(tx, calls),
-        };
+        } satisfies EvidenceFacts;
       });
       if (!facts) return GONE;
+      const { places } = facts;
+      const named = [...evidence, ...a.others, ...facts.searches];
+      if (named.some((x) => !places.has(x.place)))
+        for (const r of (await remoteOf(d, call)).items) places.set(r.place, asPlace(r));
       // 2. 那个文件那一行真的有这段字（事务外）
       const read = new Map<LineToRead, { line: number; text: string } | null>();
       for (const l of linesToRead(evidence, facts))
@@ -480,49 +549,78 @@ const submitPlace = (d: FindCodeToolDeps) => {
         const r = x && (await lockRequest(tx, x.row.id));
         if (!x || !r || r.status !== 'finding' || r.scopeUserId !== x.session.ownerUserId)
           return GONE;
-        const places = [...facts.places.values()];
-        const recent = await byLastTicket(tx, [...new Set(places.map((p) => p.projectId))]);
-        const ranked = rankPlaces(checked, facts.searches, facts.places, recent);
+        // 已经交过、正在接仓库：第一次交的算数
+        if (r.place?.attach) return { text: `${ACCEPTED} Finish now.` };
+        const recent = await byLastTicket(tx, [
+          ...new Set([...places.values()].map((p) => p.projectId)),
+        ]);
+        const ranked = rankPlaces(checked, facts.searches, places, recent);
+        /** 没接进来的没有项目，不能给人选、也没法换过去 */
+        const remote = new Map(
+          [...places.values()].flatMap((p) => (p.remote ? [[p.projectId, p] as const] : [])),
+        );
         const verbatim = (s: string | undefined) => (s && facts.report.includes(s) ? s : undefined);
         const [best, ...rest] = ranked;
         if (best) {
-          await settleFound(
-            tx,
-            ctx,
-            r,
-            {
-              best,
-              others: rest
-                .slice(0, 2)
-                .map((p) => ({ project_id: p.projectId, why: whyOf(p, best) })),
-              phrase: verbatim(a.phrase),
-              fields: a.fields ?? {},
-              calls,
-              sessionId: call.sessionId,
-              turn: call.turn ?? null,
-            },
-            d.connectors,
-          );
+          const found = {
+            best,
+            others: rest
+              .filter((p) => !remote.has(p.projectId))
+              .slice(0, 2)
+              .map((p) => ({ project_id: p.projectId, why: whyOf(p, best) })),
+            phrase: verbatim(a.phrase),
+            fields: a.fields ?? {},
+            calls,
+            sessionId: call.sessionId,
+            turn: call.turn ?? null,
+          };
+          const at = remote.get(best.projectId);
+          if (at) {
+            await foundRemote(tx, ctx, r, found, at);
+            return {
+              text: `${ACCEPTED} The repository is not connected yet; the system sees to that. Finish with one short sentence.`,
+            };
+          }
+          await settleFound(tx, ctx, r, found, d.connectors);
           return { text: `${ACCEPTED} The ticket is made. Finish with one short sentence.` };
         }
         // 查过哪几处：同一处搜过几次的，有一次看成了就算看了
         const looked = new Map<string, boolean>();
         for (const s of facts.searches) {
-          const p = facts.places.get(s.place);
+          const p = places.get(s.place);
           if (p) looked.set(p.projectId, looked.get(p.projectId) || s.looked);
         }
-        await settleNothing(tx, ctx, r, {
-          looked: [...looked].map(([project_id, l]) => ({ project_id, looked: l })),
-          candidates: candidatesOf(a.others, facts, {
-            found: (words) => tr('request.why.found', { words }),
-            similar: (no) => tr('request.why.similar', { no }),
-          }),
-          named: verbatim(a.named?.trim()) ?? null,
-        });
+        const attached = new Map([...places].filter(([, p]) => !p.remote));
+        await settleNothing(
+          tx,
+          ctx,
+          r,
+          {
+            looked: [...looked]
+              .filter(([id]) => !remote.has(id))
+              .map(([project_id, l]) => ({ project_id, looked: l })),
+            candidates: candidatesOf(
+              a.others,
+              { ...facts, places: attached },
+              {
+                found: (words) => tr('request.why.found', { words }),
+                similar: (no) => tr('request.why.similar', { no }),
+              },
+            ),
+            named: verbatim(a.named?.trim()) ?? null,
+          },
+          [...looked].some(([id, l]) => !l && remote.has(id)) || !listedAll(calls),
+        );
         return { text: `${ACCEPTED} Nothing holds yet; a person is asked. Finish now.` };
       });
     },
   });
+};
+
+/** 最近一次列地方时，代码平台都列出来了 */
+const listedAll = (calls: UiCalls) => {
+  const last = [...calls.values()].filter((c) => c.ok && c.tool === LIST_PLACES_TOOL).at(-1);
+  return !last || parseToolJson(last.text)?.[NOT_ALL_LISTED] !== true;
 };
 
 /** 另一处为什么也像，接在「审批里」后面的一句（第 35 条「审批里也有这句话」） */

@@ -14,6 +14,7 @@ import {
   type DeleteResult,
   type ProbeNote,
   type ProjectBusyData,
+  type RemoteRepo,
   type RepoUsage,
   type CreateConnectorRequest,
   type UpdateConnectorRequest,
@@ -26,7 +27,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import type { ClientSource } from '../db/events.ts';
 import {
   connectors,
   flowInstances,
@@ -477,34 +479,64 @@ export function repoBranches(
   });
 }
 
-/** New repositories join read-only (06 §10.3: no accidental write access). */
-export function attachRepos(
+/** What the AI does in a person's name when it connects a repository (06 §16.20.1 第 40 条). */
+export interface ConnectVia {
+  clientSource?: ClientSource;
+  /** throws unless that is still allowed; asked in the transaction that writes, before it does */
+  still?: (tx: Tx, repo: { connectorId: string; path: string }) => Promise<void>;
+}
+
+const byWay = ({ clientSource }: ConnectVia) => (clientSource ? { clientSource } : {});
+
+/**
+ * New repositories join read-only (06 §10.3: no accidental write access). The platform is asked outside
+ * the writing transaction; two at a time for one repository leave one row.
+ */
+export async function attachRepos(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   req: { connector_id: string; remote_ids: string[] },
+  via: ConnectVia = {},
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const attached = (tx: Tx, id: string) =>
+    tx
+      .select()
+      .from(repos)
+      .where(
+        and(
+          eq(repos.connectorId, req.connector_id),
+          eq(repos.remoteRepoId, id),
+          isNull(repos.deletedAt),
+        ),
+      );
+  const { o, unknown } = await inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
     const o = await opened(tx, s, req.connector_id);
+    const unknown: string[] = [];
+    for (const id of req.remote_ids) if (!(await attached(tx, id)).length) unknown.push(id);
+    return { o, unknown };
+  });
+  const remote = new Map<string, RemoteRepo>();
+  for (const id of unknown) remote.set(id, await o.plugin.getRepo(o.config, o.credential, id));
+  const write = async (tx: Tx, ctx: ActorCtx) => {
+    await need(tx, userId, 'core:projects:manage');
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('cc:attach_repos'), hashtext(${req.connector_id}))`,
+    );
     const out: string[] = [];
     for (const id of req.remote_ids) {
-      const [existing] = await tx
-        .select()
-        .from(repos)
-        .where(
-          and(
-            eq(repos.connectorId, req.connector_id),
-            eq(repos.remoteRepoId, id),
-            isNull(repos.deletedAt),
-          ),
-        );
+      const [existing] = await attached(tx, id);
+      const r = remote.get(id);
+      const path = r?.path ?? existing?.path;
+      if (path) await via.still?.(tx, { connectorId: req.connector_id, path });
       if (existing) {
         out.push(existing.id);
         continue;
       }
-      const r = await o.plugin.getRepo(o.config, o.credential, id);
+      // removed from the workspace since it was looked up
+      if (!r) throw new ApiFailure(404, 'repo.not_found');
       // the same repository under a new remote id (recreated or moved on the platform): known by
       // its path, so it keeps its project and settings instead of becoming a second row
       const [samePath] = await tx
@@ -542,7 +574,8 @@ export function attachRepos(
       if (!local) await queueCodeFetch(tx, ctx, row.id);
     }
     return { items: await repoRows(tx, out) };
-  });
+  };
+  return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
 
 /** What the probe keeps next to its guess: how the repo depends on its siblings (04 §5). */
@@ -628,7 +661,14 @@ async function detect(
   packageDir: string,
 ): Promise<ProbeResult | null> {
   if (!repo.connectorId || !repo.remoteRepoId) return null;
-  const o = await opened(tx, s, repo.connectorId);
+  return detectWith(await opened(tx, s, repo.connectorId), repo, packageDir);
+}
+
+async function detectWith(
+  o: Awaited<ReturnType<typeof opened>>,
+  repo: typeof repos.$inferSelect,
+  packageDir: string,
+): Promise<ProbeResult> {
   try {
     const read = (p: string) =>
       o.plugin.readFile(
@@ -744,34 +784,57 @@ const slugify = (s: string) =>
  * Writable: joins a project (the given one, or a new one named after the repo) and gets probed; a
  * writable repo can move to another project later.
  * Settings change only what the person typed (manual_overrides); reset_overrides gives fields back
- * to the probe.
+ * to the probe. The repository is read outside the writing transaction; made writable twice at once, it
+ * still gets one project.
  */
-export function updateRepo(
+export async function updateRepo(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
   req: UpdateRepoRequest,
+  via: ConnectVia = {},
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const placed = (tx: Tx) =>
+    tx
+      .select()
+      .from(repoTargets)
+      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt)));
+  const first = await inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
     const [repo] = await tx
       .select()
       .from(repos)
       .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
     if (!repo) throw new ApiFailure(404, 'repo.not_found');
+    const joins =
+      (req.access_mode ?? repo.accessMode) === 'read_write' && !(await placed(tx)).length;
+    return joins && repo.connectorId && repo.remoteRepoId
+      ? { repo, o: await opened(tx, s, repo.connectorId) }
+      : null;
+  });
+  const probed = first && (await detectWith(first.o, first.repo, '.'));
+  const write = async (tx: Tx, ctx: ActorCtx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const [repo] = await tx
+      .select()
+      .from(repos)
+      .where(and(eq(repos.id, id), isNull(repos.deletedAt)))
+      .for('no key update');
+    if (!repo) throw new ApiFailure(404, 'repo.not_found');
+    if (repo.connectorId) await via.still?.(tx, { connectorId: repo.connectorId, path: repo.path });
     let current = repo;
     if (req.access_mode && req.access_mode !== repo.accessMode)
       current = await updateRow(tx, ctx, repos, id, { accessMode: req.access_mode } as never, {
         expectedRev: req.rev,
       });
-    let [target] = await tx
-      .select()
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt)));
-    if (current.accessMode === 'read_write' && !target) {
-      const probed = await detect(tx, s, current, '.');
+    let [target] = await placed(tx);
+    // which projects are seen was settled when this transaction began: the one somebody made for this
+    // repository since is not among them, and a second one must not be made
+    const taken =
+      !target && !req.project_id && (await withAllProjects(tx, () => placed(tx))).length > 0;
+    if (current.accessMode === 'read_write' && !target && !taken) {
       let projectId =
         req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
       if (!projectId) {
@@ -805,12 +868,7 @@ export function updateRepo(
         repoId: id,
         ...policyPatch((await releaseDefaults(tx)).defaults),
       });
-      await saveProbe(
-        tx,
-        ctx,
-        target,
-        target.packageDir === '.' ? probed : await detect(tx, s, current, target.packageDir),
-      );
+      await saveProbe(tx, ctx, target, probed);
     }
     // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
     if (target && req.project_id && req.project_id !== target.projectId)
@@ -827,7 +885,8 @@ export function updateRepo(
       await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);
     }
     return (await repoRows(tx, [id]))[0]!;
-  });
+  };
+  return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
 
 /**

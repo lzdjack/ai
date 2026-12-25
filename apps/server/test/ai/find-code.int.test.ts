@@ -5,7 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import type { CodeSourceConnector, IntakeItem, RequestView } from '@cloudcraft/core-protocol';
+import type {
+  AiAccess,
+  CodeSourceConnector,
+  IntakeItem,
+  RequestView,
+} from '@cloudcraft/core-protocol';
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -14,7 +19,7 @@ import {
 } from '@cloudcraft/durable-session/testing';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { findCodeTools } from '../../src/ai/find-code-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { NO_MODEL } from '../../src/ai/turn-end.ts';
@@ -39,11 +44,13 @@ import {
   workspaceMembers,
 } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
-import { findTokensToday } from '../../src/repo/find-code-repo.ts';
+import { reapExpiredLeases } from '../../src/orchestrator/effects.ts';
+import { findTokensToday, remoteKey } from '../../src/repo/find-code-repo.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import { setAiVision } from '../../src/service/ai-settings-service.ts';
 import { createTask } from '../../src/service/ai-task-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import { runAttaching } from '../../src/service/find-code-attach.ts';
 import { tellAuthorFixed } from '../../src/service/round-notice.ts';
 import {
   DEFAULT_FIND_SETTINGS,
@@ -114,6 +121,70 @@ const code: CodeSourceConnector = {
   closeMergeRequest: () => Promise.resolve(),
   deleteBranch: () => Promise.resolve(),
   isAncestor: () => Promise.resolve(false),
+};
+
+// ---------- 另一个代码平台：仓库按分组授权，都还没接进来 ----------
+
+type FarKey = 'web' | 'gate' | 'vault' | 'site';
+const FAR: Record<FarKey, { path: string; description: string | null; text: string }> = {
+  web: { path: 'time/attendance-web', description: '考勤网页', text: '补打卡没有反应' },
+  gate: { path: 'gate/gate-sdk', description: '闸机', text: '闸机连不上' },
+  // 没授权的分组
+  vault: { path: 'secret/vault-core', description: '保险柜', text: '保险柜打不开' },
+  site: { path: 'time/site', description: '官网', text: '官网首页白屏' },
+};
+const farText = (id: string) => `const tip = '${FAR[id as FarKey].text}';\n`;
+/** 这个平台收到的每一次请求 */
+const asked: string[] = [];
+/** 连接器里存的令牌：只有代码平台收得到 */
+const FAR_TOKEN = 'far-token-6f1c0d2e9b';
+const tokens = new Set<string>();
+/** 认不出构建命令的仓库 */
+const noBuild = new Set<string>();
+/** 到这一步就按它说的来：抛错、停住 */
+const onAsk = new Map<string, () => Promise<void>>();
+const ask = async (what: string) => {
+  asked.push(what);
+  await onAsk.get(what)?.();
+};
+const farRepo = (id: string) => {
+  const { path: at, description } = FAR[id as FarKey];
+  return {
+    remote_id: id,
+    path: at,
+    name: at.split('/').at(-1)!,
+    description,
+    default_branch: 'main',
+    clone_url: `http://git.test/${at}.git`,
+    web_url: null,
+  };
+};
+const groups: CodeSourceConnector = {
+  ...code,
+  manifest: { ...code.manifest, id: 'code-groups', name: 'Groups' },
+  listsRepos: true,
+  listRepos: async () => {
+    await ask('list');
+    return { items: Object.keys(FAR).map(farRepo), has_more: false };
+  },
+  getRepo: async (_c, _k, id) => {
+    await ask(`get ${id}`);
+    return farRepo(id);
+  },
+  readFile: async (_c, _k, id, file) => {
+    await ask(`read ${id} ${file}`);
+    if (file === 'src/tip.ts') return farText(id);
+    return file === 'package.json' && !noBuild.has(id)
+      ? JSON.stringify({ name: id, scripts: { build: 'vite build' } })
+      : null;
+  },
+  searchCode: async (_c, k, id, q) => {
+    tokens.add((k as { token: string }).token);
+    await ask(`search ${id}`);
+    return farText(id).includes(q.query)
+      ? [{ path: 'src/tip.ts', line: 1, text: farText(id).trim() }]
+      : [];
+  },
 };
 
 // ---------- 模型：一句话一份剧本 ----------
@@ -210,7 +281,12 @@ const { settings } = testAccounts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-find-'));
 const evidenceDir = path.join(dir, 'evidence');
 const sources = {
-  ...testSources(new Map([[code.manifest.id, code]])),
+  ...testSources(
+    new Map([
+      [code.manifest.id, code],
+      [groups.manifest.id, groups],
+    ]),
+  ),
   codeSearch: { dir: path.join(dir, 'code'), waitMs: 3000, refreshMs: 600_000 },
 };
 const projectIds = {} as Record<RepoKey, string>;
@@ -407,6 +483,9 @@ afterEach(() => {
   hang = false;
   broken.clear();
   touched.length = 0;
+  asked.length = 0;
+  onAsk.clear();
+  noBuild.clear();
   heard.length = 0;
   expect(errors.splice(0)).toEqual([]);
 });
@@ -1052,6 +1131,557 @@ describe('同时来很多条、同仓多项目', () => {
     files.att['packages/att/own.ts'] = "const x = '保存失败了哦';\n";
     await say('lin', '提示保存失败了哦', [search('att', '保存失败了哦'), nothing]);
     expect(heard.at(-1)).toContain('packages/att/own.ts');
+  });
+}, 60_000);
+
+describe('没接进来的仓库（第 15 项）', () => {
+  let far = '';
+  let rev = 0;
+  const key = (id: FarKey) => remoteKey(far, id);
+  const allow = async (...g: [string, 'look' | 'fix'][]) => {
+    const ai_access: AiAccess = g.length
+      ? { mode: 'groups', groups: g.map(([at, level]) => ({ path: at, level })) }
+      : { mode: 'attached', groups: [] };
+    const r = await call('wang', 'PUT', `/connectors/${far}/ai-access`, { ai_access, rev });
+    expect(r.status).toBe(200);
+    rev = r.body.rev;
+  };
+  const at = (id: FarKey) => ({
+    kind: 'code',
+    place: key(id),
+    path: 'src/tip.ts',
+    line: 1,
+    quote: FAR[id].text,
+    from: 'report',
+  });
+  /** 列出来、搜到、交上来 */
+  const finds = (id: FarKey): Step[] => [
+    list,
+    ['search_code', () => ({ place: key(id), query: FAR[id].text })],
+    submit(() => ({ evidence: [at(id)] })),
+  ];
+  /** 交不成的，再交一次空的 */
+  const misses = (id: FarKey): Step[] => [...finds(id), nothing];
+  interface Row {
+    status: string;
+    reason: string | null;
+    step: string | null;
+    again: boolean;
+  }
+  const rowOf = async (id: string) =>
+    (
+      await su.query<Row>(
+        `select status, reason, place -> 'attach' ->> 'step' as step,
+                coalesce((place ->> 'again')::boolean, false) as again
+           from ticket_requests where id = $1`,
+        [id],
+      )
+    ).rows[0]!;
+  /** 说一句，找到停下来为止：要接的停在「排着去接」 */
+  const tell = async (who: Who, text: string, steps: Step[]) => {
+    scripts.set(text, steps);
+    const r = await call(who, 'POST', '/requests', { text });
+    expect(r.body.status).toBe('finding');
+    await found(r.body.id);
+    return r.body.id as string;
+  };
+  const found = async (id: string) => {
+    for (const end = Date.now() + 15_000; Date.now() < end; await wait(40)) {
+      await tick();
+      const r = await rowOf(id);
+      if (r.step || r.status !== 'finding') return;
+      // 过一会儿自动再找的那一次，不等
+      await su.query(
+        `update work_items set run_after = now() where kind = 'find_code' and status = 'queued'`,
+      );
+    }
+    throw new Error('still finding');
+  };
+  /** cc-sys 接仓库的一圈；隔一会儿再试的不等 */
+  const attach = async () => {
+    await su.query(
+      `update work_items set run_after = now() where kind = 'find_code_attach' and status = 'queued'`,
+    );
+    const failed: string[] = [];
+    await runAttaching(db, sources, `attach-${crypto.randomUUID()}`, (e) =>
+      failed.push((e as Error).message),
+    );
+    return failed;
+  };
+  /** 这个仓库现在有几份：仓库、项目、工单 */
+  const counts = async (id: FarKey) =>
+    (
+      await su.query<{ repos: number; projects: number; tickets: number }>(
+        `select count(distinct r.id)::int as repos, count(distinct p.id)::int as projects,
+                count(distinct k.id)::int as tickets
+           from repos r
+           left join repo_targets rt on rt.repo_id = r.id and rt.deleted_at is null
+           left join projects p on p.id = rt.project_id
+           left join tickets k on k.project_id = p.id
+          where r.connector_id = $1 and r.remote_repo_id = $2 and r.deleted_at is null`,
+        [far, id],
+      )
+    ).rows[0]!;
+  const ONE = { repos: 1, projects: 1, tickets: 1 };
+  const NONE = { repos: 0, projects: 0, tickets: 0 };
+  /** 回到还没接进来的样子，后面的用例好再接一次 */
+  const detach = async (id: FarKey) => {
+    const of = `select id from repos where connector_id = '${far}' and remote_repo_id = '${id}'`;
+    await su.query(`update projects set deleted_at = now()
+                     where id in (select project_id from repo_targets where repo_id in (${of}))`);
+    await su.query(`update repo_targets set deleted_at = now() where repo_id in (${of})`);
+    await su.query(
+      `update repos set deleted_at = now() where connector_id = $1 and remote_repo_id = $2`,
+      [far, id],
+    );
+  };
+
+  beforeAll(async () => {
+    const c = await call('owner', 'POST', '/connectors', {
+      plugin_id: groups.manifest.id,
+      name: 'Groups',
+      config: {},
+      credential: { token: FAR_TOKEN },
+    });
+    far = c.body.id;
+    rev = c.body.rev;
+  });
+  // 每条从一样的样子开始：两档授权都给了，一个仓库都没接，没有还排着的
+  beforeEach(async () => {
+    for (const id of Object.keys(FAR) as FarKey[]) await detach(id);
+    await su.query(
+      `update work_items set status = 'cancelled'
+        where kind in ('find_code', 'find_code_attach') and status in ('queued', 'leased')`,
+    );
+    await allow(['time', 'fix'], ['gate', 'look']);
+    asked.length = 0;
+  });
+
+  it('默认不看：能管项目的人找也一次请求都没有', async () => {
+    await allow();
+    const id = await tell('wang', '默认时补打卡没有反应', misses('web'));
+    expect(await rowOf(id)).toMatchObject({ status: 'asking', step: null });
+    expect(asked).toEqual([]);
+    expect(heard.at(-1)).not.toContain('attendance-web');
+  });
+
+  it('普通成员找时当它不存在：一次请求都没有，状态和说法跟没有这个仓库时逐字相同', async () => {
+    const outcome = async () => {
+      heard.length = 0;
+      // 连编号都猜对了，去搜、去读、去交也一样
+      const id = await tell('lin', '员工说补打卡没有反应', [
+        list,
+        ['search_code', () => ({ place: key('web'), query: FAR.web.text })],
+        ['read_code', () => ({ place: key('web'), path: 'src/tip.ts', from: 1, to: 2 })],
+        submit(() => ({
+          evidence: [at('web')],
+          others: [{ place: key('web'), why: '打卡在这里' }],
+        })),
+        submit(() => ({ others: [{ place: key('web'), why: '打卡在这里' }] })),
+      ]);
+      expect(asked).toEqual([]);
+      for (const h of heard) {
+        expect(h).not.toContain('attendance-web');
+        expect(h).not.toContain('考勤网页');
+      }
+      const r = await get('lin', id);
+      return JSON.stringify([
+        { ...r, id: '', created_at: '' },
+        await noticesOf(id),
+        // 收下以后模型还听没听到这一句，看它停得快不快
+        heard
+          .at(-1)!
+          .replaceAll(id, '')
+          .replaceAll(/tool:\d+:\w+/g, 'tool')
+          .split('\nAccepted.')[0],
+      ]);
+    };
+    await allow();
+    const without = await outcome();
+    await allow(['time', 'fix'], ['gate', 'look']);
+    expect(await outcome()).toBe(without);
+  });
+
+  it('授权分组后能找到；「看和修」的不问，自动接进来开修，操作记录写明按谁的授权', async () => {
+    const id = await tell('owner', '早上补打卡没有反应', misses('web'));
+    // 已经在接了，AI 又交一次空的：第一次交的算数
+    for (const end = Date.now() + 5_000; Date.now() < end; await wait(20))
+      if (heard.at(-1)!.includes('Accepted. Finish now.')) break;
+    expect(heard.at(-1)).toContain('Accepted. Finish now.');
+    // 没授权的分组连名字都没给模型；一个仓库都没克隆
+    expect(heard.at(-1)).toContain('time/attendance-web');
+    expect(heard.at(-1)).toContain('gate/gate-sdk');
+    expect(heard.at(-1)).not.toContain('vault-core');
+    expect(asked.filter((x) => x.includes('vault'))).toEqual([]);
+    expect(await rowOf(id)).toMatchObject({ status: 'finding', step: 'repo' });
+    // 接的时候还是「在找代码」，不露出别的
+    expect(await get('owner', id)).toMatchObject({ status: 'finding', attach: null });
+
+    expect(await attach()).toEqual([]);
+    const r = await get('owner', id);
+    expect(r).toMatchObject({
+      status: 'ticketed',
+      place: { by: 'ai', sure: true },
+      evidence: [{ kind: 'code', repo: FAR.web.path, path: 'src/tip.ts', line: 1 }],
+      attach: {
+        repo: 'attendance-web',
+        state: 'added',
+        granted_by: { user_id: uid.wang, name: '王敏' },
+      },
+    });
+    expect(r.evidence[0]!.project_id).toBe(r.place!.project_id);
+    expect(await counts('web')).toEqual(ONE);
+    // 授权是王敏给的：接仓库、开可修改都记在王敏名下，标明是 AI 代做
+    const { rows } = await su.query(
+      `select e.entity_type, e.actor_user_id, e.client_source from events e
+        where e.entity_type in ('repos', 'projects', 'repo_targets') and e.action_kind = 'create'
+          and e.entity_id in (select r.id from repos r where r.connector_id = $1
+             union select rt.project_id from repo_targets rt join repos r on r.id = rt.repo_id
+                    where r.connector_id = $1
+             union select rt.id from repo_targets rt join repos r on r.id = rt.repo_id
+                    where r.connector_id = $1)
+        order by e.entity_type collate "C"`,
+      [far],
+    );
+    expect(rows).toEqual(
+      ['projects', 'repo_targets', 'repos'].map((entity_type) => ({
+        entity_type,
+        actor_user_id: uid.wang,
+        client_source: 'ai',
+      })),
+    );
+    // 操作记录页上也标着是 AI 代做的
+    const log = await call('wang', 'GET', '/operation-logs?entity_type=repos');
+    expect(log.body.items[0]).toMatchObject({ client_source: 'ai' });
+
+    // 接进来以后就是平常的一处，再说一句不用再接
+    asked.length = 0;
+    const next = await tell('owner', '又一次补打卡没有反应', [
+      list,
+      submit(() => ({ evidence: [] })),
+    ]);
+    expect(heard.at(-1)).not.toContain('"connected": false,\n      "repository": "time/attendance');
+    expect((await rowOf(next)).step).toBeNull();
+  });
+
+  it('没授权的分组：能管项目的人猜对编号也搜不了、读不了、交不了，令牌不出现在给模型和存下来的内容里', async () => {
+    const id = await tell('wang', '保险柜打不开了：保险柜打不开', [
+      list,
+      ['search_code', () => ({ place: key('vault'), query: FAR.vault.text })],
+      ['read_code', () => ({ place: key('vault'), path: 'src/tip.ts', from: 1, to: 2 })],
+      submit(() => ({ evidence: [at('vault')] })),
+      ['search_code', () => ({ place: key('web'), query: FAR.vault.text })],
+      nothing,
+    ]);
+    expect(await rowOf(id)).toMatchObject({ status: 'asking', step: null });
+    expect(asked.filter((x) => x.includes('vault'))).toEqual([]);
+    expect(asked).toContain('search web');
+    expect([...tokens]).toEqual([FAR_TOKEN]);
+    const { rows } = await su.query(
+      `select to_jsonb(r)::text as t from ticket_requests r
+       union all select to_jsonb(w)::text from work_items w
+       union all select to_jsonb(v)::text from ai_session_views v
+       union all select to_jsonb(e)::text from events e`,
+    );
+    for (const text of [...heard, ...rows.map((x) => x.t as string)])
+      expect(text.includes(FAR_TOKEN)).toBe(false);
+  });
+
+  it('「只看」的问能管的人：两个人同时点只算一次，加进来就开修', async () => {
+    const id = await tell('wang', '门口闸机连不上', finds('gate'));
+    expect(await attach()).toEqual([]);
+    const r = await get('wang', id);
+    expect(r).toMatchObject({
+      status: 'waiting',
+      reason: 'not_connected',
+      ticket: null,
+      attach: { repo: 'gate-sdk', state: 'ask', granted_by: null },
+      can: { attach: true },
+    });
+    expect(await noticesOf(id)).toEqual([
+      expect.objectContaining({ user_id: uid.wang, event_type: 'request_asking' }),
+    ]);
+    expect((await noticesOf(id))[0]!.title).toContain('gate-sdk');
+    expect(await counts('gate')).toEqual(NONE);
+    const yes = () =>
+      call('wang', 'POST', `/requests/${id}/attach-repo`, { accept: true, rev: r.rev });
+    expect(
+      (await call('lin', 'POST', `/requests/${id}/attach-repo`, { accept: true, rev: r.rev }))
+        .status,
+    ).toBe(404);
+    const both = await Promise.all([yes(), yes()]);
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(await attach()).toEqual([]);
+    expect(await get('wang', id)).toMatchObject({
+      status: 'ticketed',
+      attach: { repo: 'gate-sdk', state: 'added', granted_by: null },
+    });
+    expect(await counts('gate')).toEqual(ONE);
+  });
+
+  it('「不是这个」：不接，重新找，也不再找到它', async () => {
+    const text = '侧门闸机连不上';
+    const id = await tell('wang', text, finds('gate'));
+    await attach();
+    const r = await get('wang', id);
+    scripts.set(text, [list, nothing]);
+    heard.length = 0;
+    const no = await call('wang', 'POST', `/requests/${id}/attach-repo`, {
+      accept: false,
+      rev: r.rev,
+    });
+    expect(no.body).toMatchObject({ status: 'finding', attach: null });
+    await found(id);
+    expect(heard.at(-1)).not.toContain('gate/gate-sdk');
+    expect((await rowOf(id)).step).toBeNull();
+    expect(await counts('gate')).toEqual(NONE);
+  });
+
+  it('接之前授权收回了就不接；改成「只看」的当场改成问', async () => {
+    // 找到以后、动手之前收回
+    const gone = await tell('wang', '收回前补打卡没有反应', finds('web'));
+    scripts.set('收回前补打卡没有反应', [list, nothing]);
+    await allow(['gate', 'look']);
+    asked.length = 0;
+    await attach();
+    expect(asked).toEqual([]);
+    expect(await rowOf(gone)).toMatchObject({ status: 'finding', step: null });
+    await found(gone);
+    expect((await rowOf(gone)).step).toBeNull();
+    expect(await counts('web')).toEqual(NONE);
+
+    // 已经在问平台了才改：写之前再看一次
+    await allow(['time', 'fix'], ['gate', 'look']);
+    const mid = await tell('wang', '改到一半补打卡没有反应', finds('web'));
+    onAsk.set('get web', async () => {
+      onAsk.clear();
+      await allow(['time', 'look'], ['gate', 'look']);
+    });
+    expect(await attach()).toEqual([]);
+    expect(await rowOf(mid)).toMatchObject({ status: 'waiting', reason: 'not_connected' });
+    expect(await counts('web')).toEqual(NONE);
+
+    // 连接器设置改过会退回默认：点「加进来」也接不了
+    const r = await get('wang', mid);
+    scripts.set('改到一半补打卡没有反应', [list, nothing]);
+    await allow();
+    asked.length = 0;
+    await call('wang', 'POST', `/requests/${mid}/attach-repo`, { accept: true, rev: r.rev });
+    await attach();
+    expect(asked).toEqual([]);
+    expect(await counts('web')).toEqual(NONE);
+    await found(mid);
+  });
+
+  it('每一步断了重来，仓库、项目、工单都只有一份', async () => {
+    /** 停在问平台的那一下，租约过期，另一个进程接着做完，原来那个再醒过来 */
+    const diesAt = async (what: string, step: string) => {
+      const id = await tell('wang', `断在${step}时补打卡没有反应`, finds('web'));
+      let wake = () => {};
+      const asleep = new Promise<void>((ok) => {
+        onAsk.set(what, () => {
+          onAsk.clear();
+          ok();
+          return new Promise<void>((go) => (wake = go));
+        });
+      });
+      const first = attach();
+      await asleep;
+      expect(await rowOf(id)).toMatchObject({ status: 'finding', step });
+      await su.query(
+        `update work_items set lease_expires_at = now() - interval '1 second'
+          where kind = 'find_code_attach' and status = 'leased'`,
+      );
+      await reapExpiredLeases(db, { owner: 'test' });
+      expect(await attach()).toEqual([]);
+      wake();
+      await first;
+      expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });
+      expect(await counts('web')).toEqual(ONE);
+      await detach('web');
+    };
+    await diesAt('get web', 'repo');
+    await diesAt('read web package.json', 'write');
+
+    // 接好了、还没建单时断：下一次只建单，不再问平台
+    const id = await tell('wang', '断在建单时补打卡没有反应', finds('web'));
+    await su.query(`create function no_ticket() returns trigger language plpgsql as
+      $$ begin raise exception 'the machine went away'; end $$`);
+    await su.query(
+      `create trigger no_ticket before insert on tickets for each row execute function no_ticket()`,
+    );
+    try {
+      expect((await attach()).length).toBe(1);
+    } finally {
+      await su.query('drop trigger no_ticket on tickets');
+      await su.query('drop function no_ticket()');
+    }
+    expect(await rowOf(id)).toMatchObject({ status: 'finding', step: 'ticket' });
+    expect(await counts('web')).toEqual({ ...ONE, tickets: 0 });
+    asked.length = 0;
+    expect(await attach()).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });
+    expect(await counts('web')).toEqual(ONE);
+  });
+
+  it('平台一直连不上：试几次就停下，点「再试一次」从断的那一步接着做', async () => {
+    const id = await tell('wang', '连不上时补打卡没有反应', finds('web'));
+    onAsk.set('get web', () => Promise.reject(new Error('503')));
+    for (let i = 0; i < 4; i++) {
+      expect((await rowOf(id)).status).toBe('finding');
+      await attach();
+    }
+    expect(await rowOf(id)).toMatchObject({ status: 'waiting', reason: 'failed', step: 'repo' });
+    expect(await get('wang', id)).toMatchObject({ attach: null });
+    onAsk.clear();
+    asked.length = 0;
+    const { rev } = await get('wang', id);
+    const r = await call('wang', 'POST', `/requests/${id}/restart`, { rev });
+    expect(r.body.status).toBe('finding');
+    await attach();
+    expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });
+    // 没有重新找一遍
+    expect(asked).not.toContain('search web');
+    expect(await counts('web')).toEqual(ONE);
+  });
+
+  it('接进来了但认不出怎么构建：不反复试，填好以后点「再试一次」只补建单', async () => {
+    noBuild.add('web');
+    const id = await tell('wang', '不会构建时补打卡没有反应', finds('web'));
+    expect(await attach()).toEqual([]);
+    expect(await rowOf(id)).toMatchObject({ status: 'waiting', reason: 'failed', step: 'ticket' });
+    expect(await counts('web')).toEqual({ ...ONE, tickets: 0 });
+    // 说清差的是什么，不和「AI 出了点问题」混在一起
+    expect(await get('wang', id)).toMatchObject({
+      attach: { state: 'no_build', granted_by: null },
+      can: { attach: false, restart: true },
+    });
+    await su.query(
+      `update repo_targets set manual_overrides = '{"build_command": "make"}'
+        where repo_id in (select id from repos where connector_id = $1 and deleted_at is null)
+          and deleted_at is null`,
+      [far],
+    );
+    asked.length = 0;
+    const { rev: now } = await get('wang', id);
+    const again = await call('wang', 'POST', `/requests/${id}/restart`, { rev: now });
+    expect(again.body).toMatchObject({ status: 'finding', attach: null });
+    await attach();
+    expect(asked).toEqual([]);
+    expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });
+    expect(await counts('web')).toEqual(ONE);
+  });
+
+  it('收单来的没人写：也找得到，「只看」的问每个能管项目的人，谁先点算谁的', async () => {
+    const title = '收来的，闸机连不上';
+    const [row] = await inOwn((tx) =>
+      tx
+        .insert(ticketRequests)
+        .values({
+          workspaceId: S.workspaceId,
+          origin: 'collect',
+          connectorId,
+          externalId: 'X-15',
+          deliveryKey: 'X-15',
+          text: '',
+          item: {
+            external_id: 'X-15',
+            delivery_key: 'X-15',
+            key: 'X-15',
+            title,
+            url: null,
+            entered_at: null,
+            still_in_target: true,
+            priority_raw: null,
+            env_raw: null,
+            fixers: [],
+            testers: [],
+            matched: [],
+            snapshot: { body: '门口的', attachments: [], comments: [] },
+          } as unknown as IntakeItem,
+          status: 'waiting',
+          reason: 'failed',
+        } as never)
+        .returning(),
+    );
+    const id = row!.id;
+    scripts.set(title, finds('gate'));
+    await call('wang', 'POST', `/requests/${id}/restart`, { rev: row!.rev });
+    await found(id);
+    await attach();
+    const told = (await noticesOf(id)).map((n) => n.user_id).sort();
+    expect(told).toEqual([uid.owner, uid.wang].sort());
+    const seen = await get('owner', id);
+    expect(seen).toMatchObject({ can: { attach: true }, attach: { repo: 'gate-sdk' } });
+    await call('owner', 'POST', `/requests/${id}/attach-repo`, { accept: true, rev: seen.rev });
+    await attach();
+    expect(await get('wang', id)).toMatchObject({
+      status: 'ticketed',
+      can: { attach: false },
+      attach: { state: 'added', granted_by: null },
+    });
+    expect(await counts('gate')).toEqual(ONE);
+  });
+
+  it('同一个仓库两张单同时要接：只接一份，两张都建在里面', async () => {
+    const ids = [
+      await tell('wang', '甲说补打卡没有反应', finds('web')),
+      await tell('owner', '乙说补打卡没有反应', finds('web')),
+    ];
+    expect(await attach()).toEqual([]);
+    const [a, b] = await Promise.all([get('wang', ids[0]!), get('owner', ids[1]!)]);
+    expect([a.status, b.status]).toEqual(['ticketed', 'ticketed']);
+    expect(a.place!.project_id).toBe(b.place!.project_id);
+    expect(await counts('web')).toEqual({ ...ONE, tickets: 2 });
+  });
+
+  it('平台这会儿列不出来：不说成没找到，先自动再找一次', async () => {
+    // 授权一改，上次读到的清单就不用了
+    await allow(['time', 'fix']);
+    onAsk.set('list', () => Promise.reject(new Error('503')));
+    const text = '列不出来时补打卡没有反应';
+    scripts.set(text, [list, nothing]);
+    const { body } = await call('wang', 'POST', '/requests', { text });
+    await settled(body.id, {}, (r) => r.again);
+    expect(await rowOf(body.id)).toMatchObject({ status: 'finding', again: true });
+    onAsk.clear();
+    scripts.set(text, finds('web'));
+    await found(body.id);
+    expect(await rowOf(body.id)).toMatchObject({ status: 'finding', step: 'repo' });
+    await attach();
+    expect((await get('wang', body.id)).status).toBe('ticketed');
+  });
+
+  it('请王敏看以后：替他接好、开修，提单人只看得到进度', async () => {
+    const text = '帮我看看补打卡没有反应';
+    const id = await tell('lin', text, misses('web'));
+    expect(asked).toEqual([]);
+    const { rev } = await get('lin', id);
+    const over = await call('lin', 'POST', `/requests/${id}/hand-over`, { rev });
+    expect(over.body.progress).toBe('looking');
+    scripts.set(text, finds('web'));
+    await call('wang', 'POST', `/requests/${id}/restart`, { rev: over.body.rev });
+    await found(id);
+    const clean = async (progress: string) => {
+      const v = await get('lin', id);
+      expect(v).toMatchObject({ progress, ticket: null, place: null, attach: null, evidence: [] });
+      expect(v.can.attach).toBe(false);
+      expect(JSON.stringify(v)).not.toMatch(/attendance-web|not_connected|time\//);
+    };
+    await clean('looking');
+    // 停下来问王敏的时候，提单人看到的还是「在看」
+    await allow(['time', 'look']);
+    await attach();
+    const hers = await get('wang', id);
+    expect(hers).toMatchObject({ reason: 'not_connected', attach: { state: 'ask' } });
+    await clean('looking');
+    const told = (await noticesOf(id)).filter((n) => n.user_id === uid.lin);
+    expect(JSON.stringify(told)).not.toContain('attendance');
+    await call('wang', 'POST', `/requests/${id}/attach-repo`, { accept: true, rev: hers.rev });
+    await attach();
+    expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });
+    await clean('fixing');
   });
 }, 60_000);
 

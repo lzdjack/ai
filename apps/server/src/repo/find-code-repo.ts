@@ -1,11 +1,20 @@
 // 自己找代码的数据访问（docs/06 §16.20.1 第 33、35、38 条）：排一次找、这个人能建单的地方（先按本人权限筛，再去搜）、
 // 找代码的会话、相似单里哪些审核通过过、最近在哪处理过单、今天用了多少额度。
-import type { IntakeItem } from '@cloudcraft/core-protocol';
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
-import type { ActorCtx, Orm, Tx } from '../db/client.ts';
+import crypto from 'node:crypto';
+import {
+  grants,
+  inRepoGroup,
+  type AiAccess,
+  type AiAccessLevel,
+  type IntakeItem,
+} from '@cloudcraft/core-protocol';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
+import { events } from '../db/events.ts';
 import {
   aiDurableSessions,
   aiSessions,
+  connectors,
   projects,
   repos,
   repoTargets,
@@ -18,11 +27,13 @@ import {
   workItems,
 } from '../db/schema/index.ts';
 import { enqueueWork } from '../orchestrator/queue.ts';
+import { permissionsOf } from '../service/iam-service.ts';
 import { mayCreateIn } from '../service/request-places.ts';
 import { parseToolJson } from '../service/triage-check.ts';
 
 export const FIND_CODE_WORK = 'find_code';
 export const FIND_CODE_WATCH_WORK = 'find_code_watch';
+export const PERM_MANAGE = 'core:projects:manage';
 
 type AnyTx = Tx | Orm;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -63,6 +74,14 @@ export interface CodePlace {
   repoId: string;
   repoPath: string;
   packageDir: string;
+  /** 还没接进来的（第 39 条）：没有项目，`projectId` 和 `place` 都是 remoteKey 算出来的编号 */
+  remote?: { connectorId: string; remoteId: string };
+}
+
+/** 没接进来的仓库的编号：同一个仓库每次都一样，接进来以前用它排除、去重 */
+export function remoteKey(connectorId: string, remoteId: string): string {
+  const h = crypto.createHash('sha256').update(`${connectorId}\n${remoteId}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 /** 能把单子建过去的地方；userId 为空是收单来的，看整个空间。说过「不是这里」的不算 */
@@ -79,6 +98,8 @@ export async function codePlaces(
       repoId: repos.id,
       repoPath: repos.path,
       packageDir: repoTargets.packageDir,
+      connectorId: repos.connectorId,
+      remoteId: repos.remoteRepoId,
     })
     .from(repoTargets)
     .innerJoin(projects, eq(projects.id, repoTargets.projectId))
@@ -95,8 +116,10 @@ export async function codePlaces(
     .orderBy(asc(projects.createdAt), asc(repoTargets.createdAt));
   const may = new Map<string, boolean>();
   const out: CodePlace[] = [];
-  for (const r of rows) {
+  for (const { connectorId, remoteId, ...r } of rows) {
     if (o.excluded?.includes(r.projectId)) continue;
+    // 没接进来时就说过不是它，后来别人接了也不算
+    if (connectorId && remoteId && o.excluded?.includes(remoteKey(connectorId, remoteId))) continue;
     if (userId && !may.has(r.projectId))
       may.set(r.projectId, await mayCreateIn(tx as Tx, userId, r.projectId));
     if (!userId || may.get(r.projectId)) out.push(r);
@@ -132,6 +155,75 @@ export async function placeForSession(tx: AnyTx, durableSessionId: string, place
   if (!x) return null;
   const excluded = x.row.place?.excluded;
   return (await codePlaces(tx, x.row.scopeUserId, { place, excluded }))[0] ?? null;
+}
+
+// ---------- 没接进来的仓库（第 39、40 条） ----------
+
+/** 授权分组里这个仓库是哪一档；空是没授权 */
+export const levelOf = (a: AiAccess, path: string): AiAccessLevel | null =>
+  a.mode === 'groups' ? (a.groups.find((g) => inRepoGroup(path, g.path))?.level ?? null) : null;
+
+/**
+ * 授权了分组的连接器。只有能管项目的人（和收单来的，userId 空）才有；别人拿到的是空的，后面一次请求都不会发
+ */
+export async function grantedConnectors(tx: AnyTx, userId: string | null) {
+  if (userId && !grants(await permissionsOf(tx as Tx, userId), PERM_MANAGE)) return [];
+  return tx
+    .select({
+      id: connectors.id,
+      pluginId: connectors.pluginId,
+      aiAccess: connectors.aiAccess,
+      rev: connectors.rev,
+    })
+    .from(connectors)
+    .where(
+      and(
+        eq(connectors.scope, 'workspace'),
+        ne(connectors.status, 'disabled'),
+        isNull(connectors.deletedAt),
+        sql`${connectors.aiAccess} ->> 'mode' = 'groups'`,
+      ),
+    )
+    .orderBy(asc(connectors.createdAt));
+}
+
+/** 这个连接器里已经有项目的仓库，连他看不到的项目的也算：那些不是「没接进来」 */
+export async function placedRepos(tx: AnyTx, connectorId: string) {
+  const rows = await withAllProjects(tx as Tx, () =>
+    tx
+      .selectDistinct({ remoteId: repos.remoteRepoId, path: repos.path })
+      .from(repos)
+      .innerJoin(repoTargets, eq(repoTargets.repoId, repos.id))
+      .where(
+        and(
+          eq(repos.connectorId, connectorId),
+          isNull(repos.deletedAt),
+          isNull(repoTargets.deletedAt),
+        ),
+      ),
+  );
+  return {
+    ids: new Set(rows.map((r) => r.remoteId)),
+    paths: new Set(rows.map((r) => r.path)),
+  };
+}
+
+/** 现在这份授权是谁给的：最后改它的那个人 */
+export async function grantedBy(tx: AnyTx, connectorId: string): Promise<string | null> {
+  const [e] = await tx
+    .select({ by: events.actorUserId })
+    .from(events)
+    .where(
+      and(
+        eq(events.entityType, 'connectors'),
+        eq(events.entityId, connectorId),
+        sql`'ai_access' = any(${events.changedFields})`,
+        isNotNull(events.actorUserId),
+      ),
+    )
+    .orderBy(desc(events.seq))
+    .limit(1);
+  return e?.by ?? null;
 }
 
 /** 每个项目最近几张单的标题：说明这处代码是干什么的 */

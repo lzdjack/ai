@@ -180,6 +180,7 @@ export function rankPlaces(
         return p && s.items.some((i) => i.text.includes(quote)) ? [p.projectId] : [];
       }),
     ]);
+  const remote = new Set([...places.values()].flatMap((p) => (p.remote ? [p.projectId] : [])));
   const at = (id: string) => {
     const i = recent.indexOf(id);
     return i < 0 ? recent.length : i;
@@ -200,7 +201,13 @@ export function rankPlaces(
               : RANK.similar;
       return { projectId, rank, sure: rank >= SURE_FROM, evidence: own };
     })
-    .sort((a, b) => b.rank - a.rank || at(a.projectId) - at(b.projectId));
+    .sort(
+      (a, b) =>
+        b.rank - a.rank ||
+        // 一样像的，先去已经接进来的
+        Number(remote.has(a.projectId)) - Number(remote.has(b.projectId)) ||
+        at(a.projectId) - at(b.projectId),
+    );
 }
 
 /** 没有依据时拿来问人的：AI 说像的、搜到过东西的、有相似单的；最多 `max` 个 */

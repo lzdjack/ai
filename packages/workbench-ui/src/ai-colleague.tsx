@@ -1090,6 +1090,7 @@ function Decisions(p: {
     review: { c: 'is-blue', i: <ReviewIcon width={15} height={15} /> },
     asking: { c: 'is-orange', i: <HelpIcon width={15} height={15} /> },
     place: { c: 'is-orange', i: <SearchIcon width={15} height={15} /> },
+    attach: { c: 'is-orange', i: <BranchIcon width={13} height={13} /> },
   } as const;
   return (
     <div className="card aic-mini">
@@ -1109,9 +1110,11 @@ function Decisions(p: {
               type="button"
               className={`aic-go${x.kind === 'review' ? '' : ' is-sec'}`}
               onClick={() =>
-                (x.kind === 'card' ? p.onSession : x.kind === 'place' ? p.onReport : p.onTicket)(
-                  x.target,
-                )
+                (x.kind === 'card'
+                  ? p.onSession
+                  : x.kind === 'place' || x.kind === 'attach'
+                    ? p.onReport
+                    : p.onTicket)(x.target)
               }
             >
               {t(`aic.decide.go.${x.kind}`)}

@@ -54,6 +54,7 @@ describe('凭据宿主', () => {
           ? { looked: true, items: [{ path: 'a.ts', line: limit, text: query }] }
           : null,
       readPlace: async () => ({ looked: false, reason: 'timeout' }),
+      remotePlaces: async () => ({ items: [], complete: false }),
     };
     server = await serveVault(at, v);
     const client = vaultClient(at);
@@ -73,6 +74,7 @@ describe('凭据宿主', () => {
     expect(await client.taskGit('w', 'u', 't')).toMatchObject({ branch: 'ai/t' });
     expect(await client.taskGit('w', 'u', 'other')).toBeNull();
     const ask = { ws: 'w', session: { id: 's', token: 1 }, place: 'p' };
+    expect(await client.remotePlaces(ask)).toEqual({ items: [], complete: false });
     expect(await client.searchPlace(ask, 'x', 3)).toEqual({
       looked: true,
       items: [{ path: 'a.ts', line: 3, text: 'x' }],

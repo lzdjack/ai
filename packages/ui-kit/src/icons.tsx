@@ -126,9 +126,10 @@ export const BranchIcon = (p: P) => (
     aria-hidden="true"
     {...p}
   >
-    <circle cx="18" cy="18" r="3" />
-    <circle cx="6" cy="6" r="3" />
-    <path d="M6 21V9a9 9 0 009 9" />
+    <circle cx="6" cy="5" r="2.2" />
+    <circle cx="6" cy="19" r="2.2" />
+    <circle cx="18" cy="7" r="2.2" />
+    <path d="M6 7.2v9.6M18 9.2c0 5-6 4-12 7.6" />
   </svg>
 );
 
