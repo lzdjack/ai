@@ -476,6 +476,28 @@ export class GitlabSim {
       return reply.type('text/plain; charset=utf-8').send(buf);
     });
 
+    // 依据：Search API「Search a project」scope=blobs（基本搜索，免费版也有）
+    api('GET', '/projects/:id/search', (req, reply) => {
+      this.auth(req);
+      const p = this.project(req.params.id);
+      const { scope, search, ref = p.default_branch } = req.query;
+      if (scope !== 'blobs' || !search)
+        throw new HttpError(400, { error: 'scope or search is missing or not simulated' });
+      const repo = this.repo(p);
+      if (!repo.resolve(ref)) throw notFound('Repository');
+      const list = repo.search(ref, search).map((x) => ({
+        basename: x.path.replace(/\.[^./]+$/, ''),
+        data: x.data,
+        path: x.path,
+        filename: x.path,
+        id: null,
+        ref,
+        startline: x.startline,
+        project_id: p.id,
+      }));
+      return paginate(req, reply, list);
+    });
+
     // 依据：Merge requests API
     api('GET', '/projects/:id/merge_requests', (req, reply) => {
       this.auth(req);

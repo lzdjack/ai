@@ -162,6 +162,25 @@ export class Repo {
     const r = spawnSync(GIT, ['show', `${ref}:${file}`], { cwd: this.dir, env: gitEnv() });
     return r.status === 0 ? r.stdout : null;
   }
+
+  /** 按字面搜、不分大小写；每处带前后两行，挨着的并成一段（真 GitLab 也是一次 git grep） */
+  search(ref: string, term: string): { path: string; startline: number; data: string }[] {
+    const args = ['grep', '-i', '-I', '-F', '-n', '-C2', '--null', '--full-name', '-e', term, ref];
+    const out = this.git(args, { allowFail: true }) ?? '';
+    const chunks: { path: string; startline: number; data: string }[] = [];
+    let last = 0;
+    for (const row of out.split('\n')) {
+      const [name, no, text] = row.split('\0');
+      if (name === undefined || no === undefined || text === undefined) continue;
+      const file = name.slice(ref.length + 1);
+      const line = Number(no);
+      const c = chunks.at(-1);
+      if (c?.path === file && line === last + 1) c.data += `${text}\n`;
+      else chunks.push({ path: file, startline: line, data: `${text}\n` });
+      last = line;
+    }
+    return chunks;
+  }
 }
 
 /** 不读本机用户的 git 配置，保证行为可复现 */
