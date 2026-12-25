@@ -2194,7 +2194,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       [port2, 'open'],
     ]);
     expect((await approve(head2)).status).toBe(200);
-    await playMerge(flowId, () => {});
+    const testMerge = await playMerge(flowId, () => {});
     expect(merged.at(-1)?.expected).toBe(head2);
 
     // the superseded MR is closed on the platform, both port/ branches deleted; fix/ stays
@@ -2204,6 +2204,8 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       [`close:${first.external_iid}`, `delete:${port1}`, `delete:${port2}`].sort(),
     );
     expect(heads.get(`31:${branch}`)).toBe(head);
+    // out of the test environment: the next release to it waits for this one
+    await shipTest(flowId, testMerge);
   }, 60_000);
 
   it('合回主分支有冲突（main_conflict）：试合并发现就关掉这次发布、开第 2 轮在修复分支上合入主分支再修；合入时才冲突一样；已在主分支的不再开 MR', async () => {
