@@ -830,6 +830,10 @@ export function ticketVM(
       : undefined;
     if (delivery && waits) result = resultVM(d, r, delivery, reviewable, t);
     const working = running && r.executor === 'bot' && bar.length > 0;
+    // the Bot has not begun, or its steps are not known yet: nothing is done
+    const queued = r.executor === 'bot' && r.status === 'queued' && !delivered;
+    const starting = running && r.executor === 'bot' && !bar.length;
+    const stuck = r.executor === 'bot' && r.status === 'needs_help' && !delivered;
     flow.push({
       kind: 'bot',
       round: r.round_no,
@@ -848,6 +852,18 @@ export function ticketVM(
               const now = Math.max(0, s.milestones!.indexOf(s.milestone ?? ''));
               return at < now ? 'done' : at === now ? 'now' : 'todo';
             }),
+            note: elapsed(minutesBetween(r.started_at, new Date().toISOString()), t),
+          }
+        : {}),
+      ...(queued
+        ? {
+            stepStates: (bar.length ? bar : [0, 1, 2]).map(() => 'todo' as const),
+            note: t('wb.status.pending'),
+          }
+        : {}),
+      ...(starting
+        ? {
+            stepStates: ['now' as const, 'todo' as const, 'todo' as const],
             note: elapsed(minutesBetween(r.started_at, new Date().toISOString()), t),
           }
         : {}),
@@ -874,7 +890,7 @@ export function ticketVM(
           }
         : {}),
       ...(taskAsking && r === last ? { note: t('wb.flow.halted') } : {}),
-      ...(halted && r.steps.length
+      ...((halted || stuck) && r.steps.length
         ? {
             stepStates: per((s) =>
               s.status === 'done' || s.status.startsWith('skipped')
@@ -883,7 +899,7 @@ export function ticketVM(
                   ? ('warn' as const)
                   : ('todo' as const),
             ),
-            note: t('wb.flow.stopped_note'),
+            ...(halted ? { note: t('wb.flow.stopped_note') } : {}),
           }
         : {}),
       ...(delivery && !waits ? { delivery } : {}),
