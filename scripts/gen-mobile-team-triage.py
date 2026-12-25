@@ -186,6 +186,8 @@ def m_team():
   <div class="grp glass">
     <div class="ir"><span class="grow f14">第一次就找对代码</span><em style="color:var(--text)">92%</em></div>
     <div class="ir"><span class="grow f14">平均每张单问</span><em style="color:var(--text)">0.3 次</em></div>
+    <div class="ir"><span class="grow f14">合到一起，少修了</span><em style="color:var(--text)">14 遍</em></div>
+    <div class="ir"><span class="grow f14">同一个问题合到一起修</span>{T(True)}</div>
     <div class="ir"><span class="grow f14">从打回里自己学</span>{T(True)}</div>
   </div>
   <div class="gh" style="padding-top:6px">它能做什么</div>
