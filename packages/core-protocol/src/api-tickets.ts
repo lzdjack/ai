@@ -690,6 +690,19 @@ export const TicketRound = Type.Object({
 });
 export type TicketRound = Static<typeof TicketRound>;
 
+/**
+ * test: it goes to the test environment by itself; test_review: an MR into the test branch opens and
+ * waits for its reviewers first; main, main_review: the same into main; done: nothing comes after; click: someone clicks in 「发布」.
+ */
+export const AfterApprove = Type.Object({
+  goes: Type.Enum(['test', 'test_review', 'main', 'main_review', 'done', 'click']),
+  /** who retests it there; null: no retest, or nobody set yet */
+  tester_name: Nullable(Type.String()),
+  /** the reviewer is one of who release it to production later */
+  releases: Type.Boolean(),
+});
+export type AfterApprove = Static<typeof AfterApprove>;
+
 export const TicketDetail = Type.Object({
   id: Type.String(),
   no: Type.String(),
@@ -745,6 +758,8 @@ export const TicketDetail = Type.Object({
   ),
   /** in review: the stages its workflow has after the approval; null otherwise */
   stages: Nullable(DeliveryStages),
+  /** in review, for who reviews it: what their passing sets off (06 §16.20.1 U9); null otherwise */
+  after_approve: Nullable(AfterApprove),
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
   platform_confirm: Nullable(PlatformConfirmView),
   /**

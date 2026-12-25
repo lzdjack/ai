@@ -509,6 +509,34 @@ describe('一次看完结果（06 §16.20.1 U8）', () => {
     expect(trunk.rail.result!.next).toHaveLength(2);
   });
 
+  it('通过以后自动走（SE1b）：底部的话、按钮和右栏按服务端说的写', () => {
+    const go = (after_approve: object, stages = { test: true, production: true }) =>
+      of({ stages, after_approve: { tester_name: null, releases: true, ...after_approve } });
+    const test = go({ goes: 'test', tester_name: '周岚' });
+    expect(test.result).toMatchObject({ after: 'wb.result.auto_test', toMain: false });
+    expect(test.rail.result!.next.map((s) => s.sub)).toEqual([
+      'wb.result.step.you',
+      'wb.result.step.auto',
+      'wb.result.step.you',
+      'wb.result.step.once',
+    ]);
+    const looked = go({ goes: 'test_review', tester_name: '周岚' });
+    expect(looked.result).toMatchObject({ after: 'wb.result.auto_test_review', toMain: false });
+    expect(looked.rail.result!.next[1]!.sub).toBe('wb.result.step.main_review');
+    const trunk = go({ goes: 'main', releases: false }, { test: false, production: true });
+    expect(trunk.result).toMatchObject({ after: 'wb.result.auto_main', toMain: true });
+    expect(trunk.rail.result!.next.map((s) => s.sub)).toEqual([
+      'wb.result.step.you',
+      'wb.result.step.auto',
+      'wb.result.step.once_releaser',
+    ]);
+    const review = go({ goes: 'main_review' }, { test: false, production: false });
+    expect(review.result).toMatchObject({ after: 'wb.result.auto_main_review', toMain: false });
+    const click = go({ goes: 'click' });
+    expect(click.result!.after).toBe('wb.result.after_test');
+    expect(click.rail.result!.next[1]!.sub).toBe('wb.result.step.in_release');
+  });
+
   it('通过以后不再出结果卡，验收检查回到右栏只看', () => {
     const v = of({ status: 'approved' }, round({ status: 'approved' }));
     expect(v.result).toBeUndefined();

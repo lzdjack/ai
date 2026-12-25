@@ -350,15 +350,17 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
         const r = latest.get(k);
         return !!r && !!conflictOf(k, r.status, r.structuredOutput);
       });
-      // production starts to exist when the merge back can be asked for, or ran into main, or an
-      // approval before it waits; with no test stage it is the whole delivery, there from the start
+      // production starts to exist when the merge back or production itself can be asked for, or it
+      // ran into main, or an approval before it waits; with no test stage it is the whole delivery, there from the start
       if (
         !task &&
         (stage === 'test' ||
           (stages.test &&
             gateStage !== 'production' &&
             (f.status === 'running'
-              ? latest.get('main_request')?.status !== 'waiting_human'
+              ? !['main_request', 'prod_request'].some(
+                  (k) => latest.get(k)?.status === 'waiting_human',
+                )
               : !conflict)))
       )
         continue;

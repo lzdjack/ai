@@ -330,19 +330,16 @@ export async function startDrillAi(
 }
 
 /**
- * 审核通过前确认盲写的验收检查（AC6-6，06 §16.12 第 2 步），和人在结果卡右栏点「确认」一样走接口。
+ * 盲写的验收检查是第几版：「通过」时带上，和人在结果卡上点「通过」一样一起确认（06 §16.20.1 U8）。
  * 演练只认它交了：没交就是盲写任务没走通，演练失败。
  */
-export async function confirmAcceptance(
+export async function acceptanceVersion(
   read: (ticketId: string) => Promise<{ id: string; version: number } | undefined>,
-  call: (method: string, p: string, body?: unknown) => Promise<unknown>,
-  ws: string,
   ticketId: string,
-): Promise<void> {
+): Promise<number> {
   const a = await read(ticketId);
   if (!a) throw new Error('盲写任务没交验收检查');
-  await call('POST', `${ws}/ai/acceptance-checks/${a.id}/confirm`, { version: a.version });
-  console.log('  确认了盲写的验收检查');
+  return a.version;
 }
 
 /** the dev server's model proxy (pnpm llm-proxy) answers */

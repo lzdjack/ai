@@ -23,7 +23,7 @@ import { bugSaid, loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { apolloBaseline, ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
-import { confirmAcceptance, startDrillAi } from './drill-model.ts';
+import { acceptanceVersion, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const PLUGIN = 'module-rollback-apollo';
@@ -168,19 +168,14 @@ await withSim(c, async (simBase) => {
         20 * 60_000,
       );
       const r1 = (d.rounds as Json[])[0]!;
-      await confirmAcceptance(h.acceptanceOf, call, ws, t.id as string);
       await call('POST', `${ws}/tickets/${t.id}/review`, {
         decision: 'approve',
         round_no: 1,
         delivery_digest: (r1.delivery as Json).delivery_digest,
         review_rev: r1.review_rev,
+        acceptance_version: await acceptanceVersion(h.acceptanceOf, t.id as string),
       });
-      await call('POST', `${ws}/tickets/${t.id}/delivery/test`, { round_no: 1 });
-      const v = await waitNode(t.id, 'main_mr_review', 'waiting_human');
-      await call('POST', `${ws}/tickets/${t.id}/delivery/merge-review`, {
-        decision: 'approve',
-        expected_head_sha: v.merge_requests[0]!.head_sha,
-      });
+      // without a test stage passing it merges it into main; the production release waits for a click
       await waitNode(t.id, 'prod_request', 'waiting_human');
       await call('POST', `${ws}/tickets/${t.id}/delivery/production`);
       return t.id;

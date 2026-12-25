@@ -288,6 +288,10 @@ export function ApproveDialog(p: {
   files: number;
   passed: string[];
   failed: FailedCheckVM[];
+  /** what passing it leads to */
+  next: string;
+  /** passing it merges into the main branch at once */
+  toMain: boolean;
   onLog: () => void;
   onSendBack: () => void;
   onClose: () => void;
@@ -323,7 +327,7 @@ export function ApproveDialog(p: {
       onClose={p.onClose}
       footer={
         <>
-          <span className="f12 t3 grow">{t('wb.approve.next')}</span>
+          <span className="f12 t3 grow">{p.next}</span>
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
             {t('ob.cancel')}
           </button>
@@ -334,7 +338,7 @@ export function ApproveDialog(p: {
             onClick={submit}
           >
             <CheckBoldIcon width={15} height={15} />
-            {t('wb.review.approve', { sha: p.sha })}
+            {t(p.toMain ? 'wb.review.approve_main' : 'wb.review.approve', { sha: p.sha })}
           </button>
         </>
       }

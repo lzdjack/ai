@@ -54,6 +54,7 @@ import {
   retryTrial,
   stageTask,
   stepFailed,
+  reviewedSlice,
   unitBranch,
   unitHead,
 } from './delivery-service.ts';
@@ -267,11 +268,14 @@ export async function prepareDeliveryStep(
           : {}),
       };
     }
+    // the reviewed change itself, not the Bot's upgrade on top of it: compared with the MR's diff
+    const slice = await reviewedSlice(tx, flow.roundId!, c.repo_id);
     extra = {
       action: 'trial_merge',
       target_repo: name,
       fix_branch: branch,
       expect_head: head,
+      ...(slice?.headSha === head ? { reviewed_base: slice.startSha } : {}),
       target_branch: target,
       ...port,
     };

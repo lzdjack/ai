@@ -353,7 +353,13 @@ export function ResultBar({
         >
           {changed.length ? null : <CheckBoldIcon />}
           {t(
-            changed.length ? 'wb.result.redo' : noCode ? 'wb.diagnosis.close' : 'wb.result.approve',
+            changed.length
+              ? 'wb.result.redo'
+              : noCode
+                ? 'wb.diagnosis.close'
+                : r.toMain
+                  ? 'wb.result.approve_main'
+                  : 'wb.result.approve',
           )}
         </Button>
       </div>

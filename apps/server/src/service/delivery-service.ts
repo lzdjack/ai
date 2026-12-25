@@ -5,11 +5,13 @@
 // per piece of work so every piece has its own node run, its own executor and its own retry
 // (06 §3.3 table, §5.1a, compiled):
 //
-//   test release:  MR open (cc-sys) → MR review (person) → merge (release executor, reviewer's
+//   test release:  MR open (cc-sys) → MR review (person; passes by itself when the ticket's reviewer
+//                  is one and passed the very same diff, 06 §16.20.1 U9) → merge (release executor, reviewer's
 //                  account) → build (build sandbox) → publish → release → verify (release executor,
 //                  clicker's account) → notify (cc-sys) → retest, when the step asks for one
 //   merge to main: the assignee asks to merge back (only after a test release) → MR open → review
-//                  → merge; a production step with merge_main brings its own
+//                  → merge; one that leads straight to production after a test is part of that
+//                  one click instead
 //   approval:      a person in charge lets it go on or sends it back
 //   production:    a production releaser clicks (gates computed now) → build on main → publish →
 //                  release → verify → notify
@@ -30,7 +32,9 @@ import {
   isProdRelease,
   isTestRelease,
   runWhenMatches,
+  stepByStep,
   workflowChain,
+  type AfterApprove,
   type ApprovalRecordView,
   type ApprovalRequest,
   type BundleUnitRole,
@@ -103,7 +107,7 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
-import { inPlan, planStages, roundStages, stagesOf } from './delivery-stages.ts';
+import { inPlan, planStages, retestPlanned, roundStages, stagesOf } from './delivery-stages.ts';
 import { policiesOf } from './scoped-config-service.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
@@ -180,6 +184,8 @@ export interface DeliveryNodeConfig {
   unit?: BundleUnitRole;
   /** a bundle's MR to the test environment: the unit's test branch */
   target_branch?: string;
+  /** cr_merge open: the template takes every step by hand, so the MR waits for its reviewers (U9) */
+  by_hand?: true;
   /** dep_upgrade: the package units whose published versions the unit is upgraded to */
   bumps?: string[];
 }
@@ -238,8 +244,14 @@ export function compileDelivery(o: {
   const chain = workflowChain(o.graph) ?? [];
   const steps = chain.slice(chain.findIndex(isCodeReview) + 1);
   const nodes: PlanNode[] = [];
-  // the assignee asks for the merge back only once a test release has run (05 step 10)
+  // someone asks for the merge back only once a test release has run (05 step 10): without one the
+  // passed review did
   let tested = false;
+  const eachStep = stepByStep(chain);
+  // steps that run in this round, plugin steps aside: is production what the merge leads straight to
+  const running = steps.filter(
+    (s) => s.node_kind !== 'plugin_step' && runWhenMatches(s.run_when, o.conditions),
+  );
   for (const s of steps) {
     const skip: PlanSkip | undefined = runWhenMatches(s.run_when, o.conditions)
       ? undefined
@@ -339,7 +351,13 @@ export function compileDelivery(o: {
           };
           return [
             node(unitKey(`${prefix}_mr_trial`, u), 'auto', 'cr_merge', { ...c, step: 'trial' }, u),
-            node(unitKey(`${prefix}_mr_open`, u), 'auto', 'cr_merge', { ...c, step: 'open' }, u),
+            node(
+              unitKey(`${prefix}_mr_open`, u),
+              'auto',
+              'cr_merge',
+              { ...c, step: 'open', ...(eachStep ? { by_hand: true as const } : {}) },
+              u,
+            ),
             node(
               unitKey(`${prefix}_mr_review`, u),
               'human',
@@ -413,24 +431,37 @@ export function compileDelivery(o: {
         }),
       );
     } else {
-      if (isMainMerge(s) || (isProdRelease(s) && s.config.merge_main)) {
-        if (tested)
-          nodes.push(node('main_request', 'human', 'cr_merge', { stage: 'main', step: 'request' }));
-        nodes.push(...upgrade('main', 'main'), ...mr('main', 'main', 'to_main'));
+      const merges = isMainMerge(s) || (isProdRelease(s) && !!s.config.merge_main);
+      // 「发布到正式环境」 clicked once (06 §16.20.1 U9): it merges to main, builds and releases
+      const next = running[running.indexOf(s) + 1];
+      const once = tested && !eachStep && !skip && merges && (isProdRelease(s) || isProd(next));
+      const askProd = () =>
+        node('prod_request', 'human', 'release_deploy', { stage: 'production', step: 'request' });
+      if (once) nodes.push(askProd());
+      else if (tested && merges)
+        nodes.push(node('main_request', 'human', 'cr_merge', { stage: 'main', step: 'request' }));
+      if (merges) nodes.push(...upgrade('main', 'main'), ...mr('main', 'main', 'to_main'));
+      if (isProdRelease(s)) {
+        if (!nodes.some((n) => n.key === 'prod_request')) nodes.push(askProd());
+        nodes.push(...release('prod', 'production'));
       }
-      if (isProdRelease(s))
-        nodes.push(
-          node('prod_request', 'human', 'release_deploy', { stage: 'production', step: 'request' }),
-          ...release('prod', 'production'),
-        );
     }
   }
   return { plan_schema_version: PLAN_SCHEMA_VERSION, repos: o.repos, nodes };
 }
 
+const isProd = (n: WorkflowNode | undefined) => !!n && isProdRelease(n);
+
 /** The step that runs after this one (skipped steps passed over). */
 const afterNode = (plan: Plan, key: string) =>
   plan.nodes.slice(plan.nodes.findIndex((n) => n.key === key) + 1).find((n) => !n.skip);
+
+/** 「发布到正式环境」 is clicked before the merge back to main, and asks for it too (U9). */
+const mergesToo = (plan: Plan) => {
+  const at = (step: string) =>
+    plan.nodes.findIndex((n) => deliveryStepKey(n.key) === step && !n.skip);
+  return at('prod_request') >= 0 && at('prod_request') < at('main_mr_open');
+};
 
 /** The first node of this step (a bundle's first unit). */
 const firstOf = (plan: Plan, step: string) =>
@@ -924,11 +955,16 @@ export async function unitHead(tx: Tx, flow: typeof flowInstances.$inferSelect, 
   const n = unitNode(flow.plan as Plan, 'dep_upgrade', repoId);
   const out = n ? await doneOutput(tx, flow.id, n.key) : null;
   if (typeof out?.head_sha === 'string') return out.head_sha;
+  return (await reviewedSlice(tx, flow.roundId!, repoId))?.headSha ?? null;
+}
+
+/** What the round changed in this repo, as its reviewer read it: startSha..headSha. */
+export async function reviewedSlice(tx: Tx, roundId: string, repoId: string) {
   const [slice] = await tx
-    .select({ head: roundRepoSlices.headSha })
+    .select()
     .from(roundRepoSlices)
-    .where(and(eq(roundRepoSlices.roundId, flow.roundId!), eq(roundRepoSlices.repoId, repoId)));
-  return slice?.head ?? null;
+    .where(and(eq(roundRepoSlices.roundId, roundId), eq(roundRepoSlices.repoId, repoId)));
+  return slice ?? null;
 }
 
 /**
@@ -1070,130 +1106,242 @@ async function gapsNow(
   });
 }
 
-export function startTestRelease(
+export const startTestRelease = (
   db: Db,
   userId: string,
   ws: string,
   ticketId: string,
   req: StartTestReleaseRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const running = await latestFlow(tx, t.id);
-    // the same click from another device lands on the same task
-    if (running?.status === 'running') {
-      const [r] = await tx.select().from(rounds).where(eq(rounds.id, running.roundId!));
-      if (r?.roundNo === req.round_no) return { flow_id: running.id };
-      throw new ApiFailure(409, 'delivery.already_running');
-    }
-    if (t.status !== 'approved' || t.currentRound !== req.round_no)
-      throw new ApiFailure(409, 'delivery.not_approved');
-    // the report was withdrawn on its platform: a fixer decides first (M2k-1)
-    assertNotRecalled(t);
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, req.round_no)));
-    const [rv] = round ? await tx.select().from(reviews).where(eq(reviews.roundId, round.id)) : [];
-    if (!round || rv?.result !== 'approved') throw new ApiFailure(409, 'delivery.not_approved');
-    const graph = round.workflowTemplateVersionId
-      ? await graphOfVersion(tx, round.workflowTemplateVersionId)
-      : null;
-    if (!graph) throw new ApiFailure(409, 'delivery.no_steps');
-    // release settings are asked for only when this round's delivery releases (a step its condition
-    // skips does not count)
-    const stages = await stagesOf(tx, t, round);
-    const scope = await deliveryScope(
-      tx,
-      t.projectId,
-      await changedRepos(tx, round.id),
-      stages.test || stages.production,
-    );
-    const { units, specs: repoSpecs, main, missing } = scope;
-    if (!main) throw new ApiFailure(409, 'delivery.nothing_changed');
-    if (missing) throw new ApiFailure(409, 'delivery.no_release_config', { repo: missing });
-    const target = await targetOf(tx, t.projectId, main.repo_id);
-    const envs = await tx
-      .select()
-      .from(environments)
-      .where(and(eq(environments.projectId, t.projectId), isNull(environments.deletedAt)))
-      .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
-    const testEnv = req.environment_id
-      ? envs.find((e) => e.id === req.environment_id && e.envTier === 'test_gate')
-      : envs.find((e) => e.envTier === 'test_gate');
-    const prodEnv = envs.find((e) => e.envTier === 'production') ?? null;
-    const barred = workflowChain(graph)?.some(needsOtherTester) ? await ownPeople(tx, t) : null;
-    const testerId =
-      req.tester_id ??
-      (await defaultTester(tx, target.retestPolicy, t, barred)) ??
-      (barred ? null : userId);
-    const plan = compileDelivery({
-      graph,
-      conditions: roundConditions(repoSpecs, t, round.cause),
-      repos: repoSpecs,
-      main,
-      testEnvId: testEnv?.id ?? null,
-      prodEnvId: prodEnv?.id ?? null,
-      testerId,
-      // 04 §5 rule 4: the units the clicker may release go first, a held one (and what builds on it)
-      // after them, so one unit waiting for someone allowed does not hold up the others
-      ...(units ? { units: await clickerFirst(tx, userId, t, units) } : {}),
-      byCommand: await commandReleases(tx, [
-        main.release_config_id,
-        ...(units ?? []).map((u) => u.release_config_id),
-      ]),
-    });
-    // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
-    const test = inPlan(plan, 'test_build');
-    if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
-    if (barred && inPlan(plan, 'retest') && (!testerId || barred.includes(testerId)))
-      throw new ApiFailure(409, 'delivery.other_tester');
-    const [gap] = setupGaps({
-      stages: { test, production: inPlan(plan, 'prod_build') },
-      scope,
-      target,
-      testEnv: !!testEnv,
-      prodEnv: !!prodEnv,
-    });
-    if (gap) throw new ApiFailure(409, `delivery.${gap}`);
-    const providers = await providersOf(tx, plan);
-    // the release runs with the clicker's own account on the provider (06 §7.4 item 1); a bundle
-    // starts when the clicker may release one of its units: the others wait for someone who may
-    // (04 §5 rule 4, the `test_relay@` nodes)
-    if (units && test) {
-      const mine = await releasableUnits(tx, userId, t, plan, 'test');
-      if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
-      await needAccount(tx, userId, mine);
-    } else {
-      if (!(await allowed(tx, userId, starters(target, test), t, 'core:releases:run')))
-        throw new ApiFailure(403, 'delivery.not_allowed');
-      if (test) await needAccount(tx, userId, providers);
-    }
+) => inWorkspace(db, userId, ws, (tx, ctx) => startDelivery(tx, ctx, userId, ticketId, req));
 
-    const flowId = await pgOrchestrator.startFlow(tx, ctx, {
-      projectId: t.projectId,
-      kind: 'delivery',
-      plan,
-    });
-    // the delivery goes on with the version the approved round bound (06 §5.1a D1)
-    const flow = await updateRow(tx, ctx, flowInstances, flowId, {
-      ticketId: t.id,
-      roundId: round.id,
-      workflowTemplateVersionId: round.workflowTemplateVersionId,
-    } as never);
-    const tasks = test
-      ? await openStageTasks(tx, ctx, t, flow, userId, 'test')
-      : // straight to main (single trunk): the production task starts with the delivery
-        inPlan(plan, 'prod_build') && !inPlan(plan, 'main_request')
-        ? await openStageTasks(tx, ctx, t, flow, userId, 'production')
-        : [];
-    const task = tasks[0];
-    await touchTicket(tx, ctx, t);
-    return {
-      flow_id: flowId,
-      ...(task ? { release_task_id: task.id, release_no: releaseNo(task.seqNo) } : {}),
-    };
+/** The round `userId` passes goes on by itself, unless its workflow takes every step by hand (U9). */
+const goesOn = (graph: WorkflowGraph | null) => {
+  const chain = graph && workflowChain(graph);
+  return !!chain && !stepByStep(chain);
+};
+
+/**
+ * 通过以后自动走 (06 §16.20.1 U9): the delivery starts in the name of who passed the review, as if they
+ * had clicked it. Who may not, or has no account of their own, or a project not set up: it waits for
+ * the click as before, the review itself stands.
+ */
+export async function startApproved(tx: Tx, ctx: ActorCtx, userId: string, ticketId: string) {
+  const [x] = await tx
+    .select({ t: tickets, round: rounds })
+    .from(tickets)
+    .innerJoin(
+      rounds,
+      and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
+    )
+    .where(eq(tickets.id, ticketId));
+  if (x?.t.status !== 'approved' || !x.round.workflowTemplateVersionId) return;
+  if (!goesOn(await graphOfVersion(tx, x.round.workflowTemplateVersionId))) return;
+  try {
+    await tx.transaction((sp) =>
+      startDelivery(sp, ctx, userId, ticketId, { round_no: x.round.roundNo }),
+    );
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+  }
+}
+
+/** What passing the round in review sets off for this reviewer, told before they click (U9). */
+export async function afterApprove(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  round: typeof rounds.$inferSelect,
+): Promise<AfterApprove> {
+  const click: AfterApprove = { goes: 'click', tester_name: null, releases: false };
+  const graph = round.workflowTemplateVersionId
+    ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+    : null;
+  if (!graph || !goesOn(graph)) return click;
+  const steps = (workflowChain(graph) ?? []).filter((n) => n.node_kind !== 'plugin_step');
+  const after = steps[steps.findIndex(isCodeReview) + 1];
+  if (!after) return { ...click, goes: 'done' };
+  // a person in charge comes first
+  if (isApproval(after)) return click;
+  const stages = await stagesOf(tx, t, round);
+  let about: Awaited<ReturnType<typeof deliveryTarget>>;
+  try {
+    about = await deliveryTarget(tx, t, stages);
+  } catch (e) {
+    if (e instanceof ApiFailure) return click;
+    throw e;
+  }
+  if (
+    !about ||
+    (await gapsNow(tx, t, stages)).length ||
+    !(await allowed(tx, userId, starters(about.target, stages.test), t, 'core:releases:run'))
+  )
+    return click;
+  const releases =
+    stages.production &&
+    (await allowed(tx, userId, deployers(about.target, 'production'), t, 'core:releases:run'));
+  if (!stages.test) {
+    // without a test release passing is the click that merges
+    const goes = (await reviewsMrs(tx, userId, t, round.id, 'to_main')) ? 'main' : 'main_review';
+    return { goes, tester_name: null, releases };
+  }
+  if (about.rc && (await accountsMissing(tx, userId, [about.rc.providerConnectorId])).length)
+    return click;
+  const retested = await retestPlanned(tx, t, round);
+  const barred = await barredTesters(tx, t);
+  const testerId = retested
+    ? ((await defaultTester(tx, about.target.retestPolicy, t, barred)) ?? (barred ? null : userId))
+    : null;
+  // another tester has to be picked first
+  if (retested && !testerId) return click;
+  const [tester] = testerId
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, testerId))
+    : [];
+  const goes = (await reviewsMrs(tx, userId, t, round.id, 'to_env')) ? 'test' : 'test_review';
+  return { goes, tester_name: tester?.name ?? null, releases };
+}
+
+/** Would every MR of this round pass with who passed it: they review each, with their own account. */
+async function reviewsMrs(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  roundId: string,
+  direction: 'to_env' | 'to_main',
+) {
+  for (const id of await changedRepos(tx, roundId)) {
+    const [repo] = await tx.select().from(repos).where(eq(repos.id, id));
+    const policy = mrReviewers(await targetOf(tx, t.projectId, id), direction);
+    if (
+      !(await allowed(tx, userId, policy, t, 'core:tickets:review')) ||
+      (await accountsMissing(tx, userId, [repo?.connectorId ?? null])).length
+    )
+      return false;
+  }
+  return true;
+}
+
+async function startDelivery(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  req: StartTestReleaseRequest,
+): Promise<{ flow_id: string; release_task_id?: string; release_no?: string }> {
+  const t = await lockedTicket(tx, ticketId);
+  const running = await latestFlow(tx, t.id);
+  // the same click from another device lands on the same task
+  if (running?.status === 'running') {
+    const [r] = await tx.select().from(rounds).where(eq(rounds.id, running.roundId!));
+    if (r?.roundNo === req.round_no) return { flow_id: running.id };
+    throw new ApiFailure(409, 'delivery.already_running');
+  }
+  if (t.status !== 'approved' || t.currentRound !== req.round_no)
+    throw new ApiFailure(409, 'delivery.not_approved');
+  // the report was withdrawn on its platform: a fixer decides first (M2k-1)
+  assertNotRecalled(t);
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, req.round_no)));
+  const [rv] = round ? await tx.select().from(reviews).where(eq(reviews.roundId, round.id)) : [];
+  if (!round || rv?.result !== 'approved') throw new ApiFailure(409, 'delivery.not_approved');
+  const graph = round.workflowTemplateVersionId
+    ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+    : null;
+  if (!graph) throw new ApiFailure(409, 'delivery.no_steps');
+  // release settings are asked for only when this round's delivery releases (a step its condition
+  // skips does not count)
+  const stages = await stagesOf(tx, t, round);
+  const scope = await deliveryScope(
+    tx,
+    t.projectId,
+    await changedRepos(tx, round.id),
+    stages.test || stages.production,
+  );
+  const { units, specs: repoSpecs, main, missing } = scope;
+  if (!main) throw new ApiFailure(409, 'delivery.nothing_changed');
+  if (missing) throw new ApiFailure(409, 'delivery.no_release_config', { repo: missing });
+  const target = await targetOf(tx, t.projectId, main.repo_id);
+  const envs = await tx
+    .select()
+    .from(environments)
+    .where(and(eq(environments.projectId, t.projectId), isNull(environments.deletedAt)))
+    .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
+  const testEnv = req.environment_id
+    ? envs.find((e) => e.id === req.environment_id && e.envTier === 'test_gate')
+    : envs.find((e) => e.envTier === 'test_gate');
+  const prodEnv = envs.find((e) => e.envTier === 'production') ?? null;
+  const barred = workflowChain(graph)?.some(needsOtherTester) ? await ownPeople(tx, t) : null;
+  const testerId =
+    req.tester_id ??
+    (await defaultTester(tx, target.retestPolicy, t, barred)) ??
+    (barred ? null : userId);
+  const plan = compileDelivery({
+    graph,
+    conditions: roundConditions(repoSpecs, t, round.cause),
+    repos: repoSpecs,
+    main,
+    testEnvId: testEnv?.id ?? null,
+    prodEnvId: prodEnv?.id ?? null,
+    testerId,
+    // 04 §5 rule 4: the units the clicker may release go first, a held one (and what builds on it)
+    // after them, so one unit waiting for someone allowed does not hold up the others
+    ...(units ? { units: await clickerFirst(tx, userId, t, units) } : {}),
+    byCommand: await commandReleases(tx, [
+      main.release_config_id,
+      ...(units ?? []).map((u) => u.release_config_id),
+    ]),
   });
+  // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
+  const test = inPlan(plan, 'test_build');
+  if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
+  if (barred && inPlan(plan, 'retest') && (!testerId || barred.includes(testerId)))
+    throw new ApiFailure(409, 'delivery.other_tester');
+  const [gap] = setupGaps({
+    stages: { test, production: inPlan(plan, 'prod_build') },
+    scope,
+    target,
+    testEnv: !!testEnv,
+    prodEnv: !!prodEnv,
+  });
+  if (gap) throw new ApiFailure(409, `delivery.${gap}`);
+  const providers = await providersOf(tx, plan);
+  // the release runs with the clicker's own account on the provider (06 §7.4 item 1); a bundle
+  // starts when the clicker may release one of its units: the others wait for someone who may
+  // (04 §5 rule 4, the `test_relay@` nodes)
+  if (units && test) {
+    const mine = await releasableUnits(tx, userId, t, plan, 'test');
+    if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
+    await needAccount(tx, userId, mine);
+  } else {
+    if (!(await allowed(tx, userId, starters(target, test), t, 'core:releases:run')))
+      throw new ApiFailure(403, 'delivery.not_allowed');
+    if (test) await needAccount(tx, userId, providers);
+  }
+
+  const flowId = await pgOrchestrator.startFlow(tx, ctx, {
+    projectId: t.projectId,
+    kind: 'delivery',
+    plan,
+  });
+  // the delivery goes on with the version the approved round bound (06 §5.1a D1)
+  const flow = await updateRow(tx, ctx, flowInstances, flowId, {
+    ticketId: t.id,
+    roundId: round.id,
+    workflowTemplateVersionId: round.workflowTemplateVersionId,
+  } as never);
+  const tasks = test
+    ? await openStageTasks(tx, ctx, t, flow, userId, 'test')
+    : // straight to main (single trunk): the production task starts with the delivery
+      inPlan(plan, 'prod_build') && !inPlan(plan, 'main_request') && !mergesToo(plan)
+      ? await openStageTasks(tx, ctx, t, flow, userId, 'production')
+      : [];
+  const task = tasks[0];
+  await touchTicket(tx, ctx, t);
+  return {
+    flow_id: flowId,
+    ...(task ? { release_task_id: task.id, release_no: releaseNo(task.seqNo) } : {}),
+  };
 }
 
 /** Who may release this repo to an environment of this tier. */
@@ -1721,15 +1869,28 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
         nodeRunId: gate.id,
         outcome: 'done',
       });
-      await notifyAll(tx, ctx, await assigneesOf(tx, t.id), {
+      // what it waits on now: an approval, the one click to production, or the merge back
+      const next = afterNode(flow.plan as Plan, 'retest');
+      const prod = next?.key === 'prod_request';
+      const releasers = prod
+        ? deployers(await targetOf(tx, t.projectId, cfgOf(next).repo_id), 'production')
+        : null;
+      const who = [
+        ...(await assigneesOf(tx, t.id)),
+        ...(releasers?.type === 'users'
+          ? await notDenied(tx, releasers.users ?? [], 'core:releases:run', t.projectId)
+          : []),
+      ];
+      await notifyAll(tx, ctx, who, {
         event: 'retest_passed',
         key: `retest_passed:${rec.id}`,
         ticket: t,
-        // an approval right after the retest is what it waits on, not the merge back
         title: tr(
-          isApprovalKey(afterNode(flow.plan as Plan, 'retest')?.key ?? '')
+          isApprovalKey(next?.key ?? '')
             ? 'notify.retest_passed.title_approval'
-            : 'notify.retest_passed.title',
+            : prod
+              ? 'notify.retest_passed.title_prod'
+              : 'notify.retest_passed.title',
           {
             no: ticketNo(t.seqNo),
             version: rt.version ?? '',
@@ -1922,13 +2083,20 @@ async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
   };
 }
 
+/**
+ * May production be asked for: reviewed and retested, and the merge back done — unless the click is
+ * what asks for the merge (06 §16.20.1 U9).
+ */
+const mayRelease = (plan: Plan, g: Awaited<ReturnType<typeof prodGates>>) =>
+  g.code_review && g.retest && (g.main_merged || mergesToo(plan));
+
 export function releaseProd(db: Db, userId: string, ws: string, ticketId: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const t = await lockedTicket(tx, ticketId);
     const flow = await latestFlow(tx, t.id);
     if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
     const gates = await prodGates(tx, flow);
-    if (!gates.code_review || !gates.retest || !gates.main_merged)
+    if (!mayRelease(flow.plan as Plan, gates))
       throw new ApiFailure(409, 'delivery.prod_gates_open', gates);
     const gate = await waitingNode(tx, flow.id, (k) => k === 'prod_request');
     if (!gate) throw new ApiFailure(409, 'delivery.prod_not_ready');
@@ -1946,7 +2114,8 @@ export function releaseProd(db: Db, userId: string, ws: string, ticketId: string
       await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
     }
     const tasks = await stageTasks(tx, flow.id, c.env_id);
-    if (!tasks.length) throw new ApiFailure(409, 'delivery.prod_not_ready');
+    // this click asks for the merge back too: the production release starts to exist here
+    if (!tasks.length) await openStageTasks(tx, ctx, t, flow, userId, 'production');
     for (const task of tasks)
       await updateRow(tx, ctx, releaseTasks, task.id, { triggeredBy: userId } as never);
     await pgOrchestrator.signal(tx, ctx, flow.id, {
@@ -2212,19 +2381,27 @@ async function openMr(
       headSha: mr.head_sha,
       sourceBranch: source,
     };
-    if (existing) await updateRow(tx, ctx, mergeRequests, existing.id, values as never);
-    else
-      await insertRow(tx, ctx, mergeRequests, {
-        projectId: flow.projectId,
-        ticketId: info.t.id,
-        repoId: c.repo_id,
-        direction: c.direction!,
-        environmentId: c.direction === 'to_env' ? c.env_id : null,
-        targetBranch,
-        ...values,
-      });
+    const row = existing
+      ? await updateRow(tx, ctx, mergeRequests, existing.id, values as never)
+      : await insertRow(tx, ctx, mergeRequests, {
+          projectId: flow.projectId,
+          ticketId: info.t.id,
+          repoId: c.repo_id,
+          direction: c.direction!,
+          environmentId: c.direction === 'to_env' ? c.env_id : null,
+          targetBranch,
+          ...values,
+        });
     await finish(tx, ctx, lease, p, 'done');
     const policy = mrReviewers(await targetOf(tx, info.t.projectId, c.repo_id), c.direction);
+    const by =
+      head && !c.by_hand && !port && mr.head_sha === head && info.trial?.same_diff === true
+        ? await passedSame(tx, flow, info.t, info.repo, policy, head)
+        : null;
+    if (by) {
+      await updateRow(tx, ctx, mergeRequests, row.id, { reviewerId: by, mergedBy: by } as never);
+      return passMrReview(tx, ctx, flow, node);
+    }
     const who = await notDenied(
       tx,
       policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, info.t.id),
@@ -2270,7 +2447,17 @@ async function alreadyMerged(
     mergeSha: m.mergeSha,
   });
   await finish(tx, ctx, lease, p, 'done');
-  const reviewKey = node.key.replace('_mr_open', '_mr_review');
+  await passMrReview(tx, ctx, flow, node);
+}
+
+/** Closes the review step of the MR this step opened: nobody has to look at it. */
+async function passMrReview(
+  tx: Tx,
+  ctx: ActorCtx,
+  flow: typeof flowInstances.$inferSelect,
+  open: PlanNode,
+) {
+  const reviewKey = open.key.replace('_mr_open', '_mr_review');
   const gate = await waitingNode(tx, flow.id, (k) => k === reviewKey);
   if (gate)
     await pgOrchestrator.signal(tx, ctx, flow.id, {
@@ -2278,6 +2465,38 @@ async function alreadyMerged(
       nodeRunId: gate.id,
       outcome: 'done',
     });
+}
+
+/**
+ * Who passed this very change in the ticket's review and reviews this MR too (06 §16.20.1 U9): they
+ * are not asked again, and it merges with their own account. The caller has checked that the MR's diff
+ * is the one they passed. null: someone else reviews here, or they have no account of their own.
+ */
+async function passedSame(
+  tx: Tx,
+  flow: typeof flowInstances.$inferSelect,
+  t: typeof tickets.$inferSelect,
+  repo: typeof repos.$inferSelect,
+  policy: ActorPolicy,
+  head: string,
+): Promise<string | null> {
+  const slice = await reviewedSlice(tx, flow.roundId!, repo.id);
+  const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, flow.roundId!));
+  if (slice?.headSha !== head || rv?.result !== 'approved' || !rv.reviewerId) return null;
+  const [member] = await tx
+    .select({ id: workspaceMembers.id })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.userId, rv.reviewerId),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    );
+  if (!member || !(await allowed(tx, rv.reviewerId, policy, t, 'core:tickets:review'))) return null;
+  return (await accountsMissing(tx, rv.reviewerId, [repo.connectorId])).length
+    ? null
+    : rv.reviewerId;
 }
 
 /** 8 / 12: 通知 — the test version is ready to retest, or production runs the fix. */
@@ -2757,9 +2976,7 @@ export function deliveryView(
           (await allowed(tx, userId, { type: 'assignee' }, t, 'core:tickets:review')),
         release_prod:
           waiting((k) => k === 'prod_request') &&
-          gates.code_review &&
-          gates.retest &&
-          gates.main_merged &&
+          mayRelease(plan, gates) &&
           !!target &&
           (await allowed(tx, userId, target.prodDeployers, t, 'core:releases:run')),
         approve:

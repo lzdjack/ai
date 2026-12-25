@@ -16292,6 +16292,34 @@
           }
         }
       },
+      "AfterApprove": {
+        "type": "object",
+        "required": [
+          "goes",
+          "tester_name",
+          "releases"
+        ],
+        "properties": {
+          "goes": {
+            "enum": [
+              "test",
+              "test_review",
+              "main",
+              "main_review",
+              "done",
+              "click"
+            ],
+            "type": "string"
+          },
+          "tester_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "releases": {
+            "type": "boolean"
+          }
+        }
+      },
       "AiAccess": {
         "type": "object",
         "required": [
@@ -33195,6 +33223,7 @@
           "reopen",
           "completion",
           "stages",
+          "after_approve",
           "platform_confirm",
           "source_recall",
           "round_task",
@@ -33365,6 +33394,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DeliveryStages"
+              }
+            ],
+            "nullable": true
+          },
+          "after_approve": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AfterApprove"
               }
             ],
             "nullable": true

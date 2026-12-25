@@ -381,6 +381,18 @@ const overnight = (iso: string, now = new Date()) => {
 /** The acceptance check in the reviewer's words, in place of its two or three runs (01 §10.22). */
 const ACCEPTANCE_RUNS = ['acceptance_fails_before', 'acceptance_passes_after'];
 
+/** What passing the round leads to, said before the click (01 §10.22, 06 §16.20.1 U9). */
+export function afterApproveText(d: Pick<TicketDetail, 'after_approve' | 'stages'>, t: Translate) {
+  const a = d.after_approve;
+  if (!a || a.goes === 'click')
+    return t(d.stages?.test ? 'wb.result.after_test' : 'wb.result.after_main');
+  if (a.goes === 'test')
+    return a.tester_name
+      ? t('wb.result.auto_test', { who: a.tester_name })
+      : t('wb.result.auto_test_only');
+  return t(`wb.result.auto_${a.goes}`);
+}
+
 /** 一次看完结果 (01 §10.22): what the round that waits for its reviewer came to. */
 function resultVM(
   d: TicketDetail,
@@ -423,7 +435,8 @@ function resultVM(
     ],
     decisions: c.decisions,
     later: r.later,
-    after: c.diagnosis ? '' : t(d.stages?.test ? 'wb.result.after_test' : 'wb.result.after_main'),
+    after: c.diagnosis ? '' : afterApproveText(d, t),
+    toMain: !c.diagnosis && d.after_approve?.goes === 'main',
     canAct,
   };
 }
@@ -446,6 +459,10 @@ function resultRail(
     sub,
   });
   const min = minutesBetween(r.started_at, c.delivered_at);
+  const goes = d.after_approve?.goes ?? 'click';
+  const auto = goes !== 'click';
+  const later = t(auto ? 'wb.result.step.auto' : 'wb.result.step.in_release');
+  const tester = d.after_approve?.tester_name;
   return {
     title: t(
       !straight
@@ -483,12 +500,44 @@ function resultRail(
           step('blue', 'pass', t('wb.result.step.you', { who: o.owners })),
           ...(d.stages?.test
             ? [
-                step('gray', 'to_test', t('wb.result.step.in_release')),
-                step('gray', 'retest', t('wb.result.step.retest_sub')),
+                step(
+                  'gray',
+                  'to_test',
+                  goes === 'test_review' ? t('wb.result.step.main_review') : later,
+                ),
+                ...(auto && !tester
+                  ? []
+                  : [
+                      step(
+                        'gray',
+                        'retest',
+                        tester
+                          ? t('wb.result.step.you', { who: tester })
+                          : t('wb.result.step.retest_sub'),
+                      ),
+                    ]),
               ]
-            : [step('gray', 'merge_main', t('wb.result.step.in_release'))]),
+            : goes === 'done'
+              ? []
+              : [
+                  step(
+                    'gray',
+                    'merge_main',
+                    goes === 'main_review' ? t('wb.result.step.main_review') : later,
+                  ),
+                ]),
           ...(d.stages?.production
-            ? [step('gray', 'to_prod', t('wb.result.step.in_release'))]
+            ? [
+                step(
+                  'gray',
+                  'to_prod',
+                  !auto
+                    ? later
+                    : d.after_approve?.releases
+                      ? t('wb.result.step.once', { who: o.owners })
+                      : t('wb.result.step.once_releaser'),
+                ),
+              ]
             : []),
         ],
   };
