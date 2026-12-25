@@ -102,9 +102,9 @@ def p_states():
     s1 = (me(mine), spin("在看有没有人提过", "看完就开始修，一般十几秒"))
     s2 = (me(mine), strip("users", "blue", "李娜昨天已经提过这个问题，正在修", "你说的话和截图已经加进去，修好了告诉你", btn("不是同一个")))
     s3 = (one("check", "green", "找到了，在考勤，已经开始修", "14:03"), strip("users", "orange", "和「补卡页面点提交没反应」可能是同一个", "M-126 · 先各修各的，不点也没关系", btn("合到一起"), btn("不是")))
-    s4 = (one("check", "green", "已经合到 M-126，这张不再单独修", "林某 14:10 点的 · 说的话和截图都带过去了", lnk("分开")),
+    s4 = (one("check", "green", "你说的这个已经合到 M-126，在这里一起修", "林某 14:10 点的 · 说的话和截图都带过去了", lnk("分开")),
           f'<div class="card row g10" style="padding:12px 14px"><span style="display:flex;color:var(--ink-blue)">{I("link",15,2.2)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">M-131 已经合到 M-126</span><span class="f12 t3">打开的是旧链接，已经帮你换过来</span></div></div>')
-    s5 = (one("search", "blue", "修到一半，发现和 M-126 是同一处", "补卡接口的超时处理，那边已经改好了"), one("check", "green", "已经合过去，这张不再单独修", "15:20 · 本单 AI 合的", lnk("分开")))
+    s5 = (one("search", "blue", "修到一半，发现和 M-126 是同一处", "补卡接口的超时处理，那边已经改好了"), one("check", "green", "你说的这个合到这里一起修，不再单独修", "15:20 · 本单 AI 合的", lnk("分开")))
     s6 = (one("check", "green", "已经单独开了一张，开始修了", "M-131 · 你说的话和截图都在这张里"), '<div class="f12 t3" style="line-height:1.6;padding:0 4px">以后不会再把这两个合到一起。M-128 那边照常修。</div>')
     s7 = (bell("你说的「补卡提交后一直转圈」修好了，能用了", "今天 18:30 · 点开看改了什么"),
           f'<div class="row g8" style="padding:0 4px"><span class="f13 t2 grow">试过了还是不行？</span>{btn("还没好")}</div>',
