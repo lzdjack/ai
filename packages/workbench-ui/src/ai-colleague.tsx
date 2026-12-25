@@ -1616,6 +1616,8 @@ export function AiColleaguePage(p: {
                   items: offers.items,
                   onDone: (o) => {
                     offers.keep(o);
+                    // 整理成 Skill 开了一个新话题
+                    void reload();
                     p.onChanged();
                     void book.reload().catch(() => {});
                   },

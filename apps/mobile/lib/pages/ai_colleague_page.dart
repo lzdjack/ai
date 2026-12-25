@@ -112,8 +112,9 @@ class AiColleagueTab extends ConsumerWidget {
     final feedUnread = ref.watch(aiFeedProvider(Filter.all)).value?.unreadCount ?? 0;
     final v = main == null ? null : ref.watch(aiSessionProvider(main.id));
     // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet and no 定时, whose result cards land in the feed
-    // (ai-colleague.tsx `first`)
+    // (ai-colleague.tsx `first`), and nothing the AI asks (SE9b)
     final first =
+        ref.watch(mainOffersProvider).isEmpty &&
         lastNight(tickets, DateTime.now()) == null &&
         (ref.watch(aiRoutinesProvider).value?.isEmpty ?? false) &&
         v?.detail != null &&

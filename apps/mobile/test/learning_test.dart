@@ -28,6 +28,9 @@ class LearnServer implements HttpClientAdapter {
 
   /// 主对话里 AI 主动问的
   final offers = <Json>[];
+
+  /// 没有定时、没说过话：主对话是「第一次打开」那一页，AI 要问的照样看得见
+  bool firstOpen = false;
   var shared = <Json>[];
   final rows = <Json>[
     _row('l1', '新代码用 /v2/flow', pending: true, decide: true, by: '李娜'),
@@ -119,6 +122,8 @@ class LearnServer implements HttpClientAdapter {
           'to_decide': rows.where((r) => (r['can']! as Map)['decide'] == true).length,
           'taught': 23,
         });
+      case 'GET $b/ai/routines' when firstOpen:
+        return _list(const []);
       case 'GET $b/ai/offers':
         return _list(offers);
       case 'POST $b/ai/offers/answer':
@@ -537,6 +542,7 @@ void main() {
 
   testWidgets('告诉全队：默认都勾，能改字、能去掉，答完说几件能用、等谁点头、哪件没成', (t) async {
     final srv = LearnServer()
+      ..firstOpen = true
       ..offers.add(
         _offer('share', {
           'items': [
@@ -579,6 +585,7 @@ void main() {
 
   testWidgets('整理成 Skill、两个仓库放在一起：说一句、点一下，「不用」就不在了', (t) async {
     final srv = LearnServer()
+      ..firstOpen = true
       ..offers.addAll([
         _offer('skill', {
           'project': {'id': 'p1', 'name': '审批'},

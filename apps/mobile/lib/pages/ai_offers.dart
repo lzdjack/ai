@@ -18,15 +18,6 @@ import 'ai_colleague_parts.dart' show AicLine;
 import 'ai_teach.dart';
 import 'skills_page.dart' show SkillEditPage;
 
-({String id, DateTime at}) offerOf(AiOffer o) => switch (o) {
-  AiOfferAiOfferShare(:final id, :final at) => (id: id, at: at),
-  AiOfferAiOfferSkill(:final id, :final at) => (id: id, at: at),
-  AiOfferAiOfferTogether(:final id, :final at) => (id: id, at: at),
-};
-
-/// 同一件事过一阵再问，是新的一次
-bool sameOffer(AiOffer a, AiOffer b) => offerOf(a) == offerOf(b);
-
 class AicOffer extends StatelessWidget {
   const AicOffer(this.offer, {super.key, required this.onDone});
   final AiOffer offer;
@@ -105,6 +96,8 @@ class _AskLineState extends ConsumerState<_AskLine> with _Answers {
       _skill = r.skillId;
     });
     widget.onDone();
+    // 整理成 Skill 开了一个新话题
+    if (r.sessionId != null) ref.invalidate(aiSessionsProvider);
   });
 
   @override
@@ -241,10 +234,10 @@ class _ShareCardState extends ConsumerState<_ShareCard> with _Answers {
                   height: 24,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(7),
-                    gradient: LinearGradient(
-                      colors: [c.blue, c.purple],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFC58BFF), Color(0xFF6A3DF0)],
+                      begin: Alignment(-.35, -1),
+                      end: Alignment(.35, 1),
                     ),
                   ),
                   child: const Icon(CupertinoIcons.book, size: 14, color: Color(0xFFFFFFFF)),

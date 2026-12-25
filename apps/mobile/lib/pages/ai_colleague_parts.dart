@@ -819,9 +819,6 @@ class AicFeed extends ConsumerStatefulWidget {
 class _AicFeedState extends ConsumerState<AicFeed> {
   String? _error;
 
-  /// 答了「好」的几句，留在原地说结果
-  final _answered = <AiOffer>[];
-
   AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
 
   Future<void> _run(Future<void> Function() fn) async {
@@ -884,8 +881,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
     // in this conversation, so the tool runs as the one who pressed it
     final night = widget.hello ? lastNight(ref.watch(ticketsProvider).value ?? const [], now) : null;
-    final asked = widget.hello ? ref.watch(aiOffersProvider).value ?? const <AiOffer>[] : const <AiOffer>[];
-    final offers = [..._answered, ...asked.where((o) => !_answered.any((x) => sameOffer(x, o)))];
+    final offers = widget.hello ? ref.watch(mainOffersProvider) : const <AiOffer>[];
     final later = <(DateTime, Widget)>[
       if (night != null)
         (night.at, AicNightBlock(night, key: const ValueKey('night'), onUnbuilt: widget.onUnbuilt ?? () {})),
@@ -903,7 +899,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             ),
           ),
       for (final o in offers)
-        (offerOf(o).at, AicOffer(o, key: ValueKey('o${offerOf(o)}'), onDone: () => setState(() => _answered.add(o)))),
+        (
+          offerOf(o).at,
+          AicOffer(o, key: ValueKey('o${offerOf(o)}'), onDone: () => ref.read(answeredOffersProvider.notifier).add(o)),
+        ),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     List<Widget> settledUntil(String? at, {bool all = false}) {
       if (at == null && !all) return const [];
