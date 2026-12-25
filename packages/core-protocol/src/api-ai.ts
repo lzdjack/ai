@@ -39,6 +39,7 @@ import {
   AiTaskStepT,
   AiTaskSummary,
 } from './api-ai-task.ts';
+import { AiTaught } from './api-remembered.ts';
 import { ReviewLocation } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
@@ -228,6 +229,8 @@ export const AiItem = Type.Object({
   task_session_id: Type.Optional(uuid),
   /** tool：主对话里说一句报的问题（§16.20.1 第 43 条），卡跟着它走到哪一步变 */
   request_id: Type.Optional(uuid),
+  /** tool：教一次的结果（§16.20.1 第 21 条），每次读按本人此刻的权限补 */
+  taught: Type.Optional(AiTaught),
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({

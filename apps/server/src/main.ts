@@ -16,6 +16,7 @@ import { computerLink } from './ai/computer-tools.ts';
 import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
 import { memoryTools } from './ai/memory-tools.ts';
+import { teachTools } from './ai/teach-tools.ts';
 import { recallTools } from './ai/recall-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
 import { findCodeTools } from './ai/find-code-tools.ts';
@@ -214,6 +215,7 @@ if (role === 'ai-worker' || role === 'all') {
     ...taskTools(workDeps),
     ...routineTools(workDeps, () => aiTools.filter((t) => !t.triageOnly).map((t) => t.name)),
     ...memoryTools(workDeps),
+    ...teachTools(workDeps),
     ...recallTools(workDeps, c.CC_AI_TASK_RECALL_MAX),
     ...computer.tools,
     ...findCodeTools({

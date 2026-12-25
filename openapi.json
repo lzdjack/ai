@@ -6442,6 +6442,14 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "undo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -15036,6 +15044,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/tickets/{id}/project": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdProject",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeTicketProjectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedTicketProject"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/tickets/{id}/reopen": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdReopen",
@@ -18262,6 +18330,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "taught": {
+            "$ref": "#/components/schemas/AiTaught"
+          },
           "end": {
             "type": "object",
             "required": [
@@ -19997,6 +20068,161 @@
           }
         }
       },
+      "AiTaught": {
+        "type": "object",
+        "required": [
+          "ticket",
+          "lesson"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "object",
+            "required": [
+              "no",
+              "ticket_id",
+              "state",
+              "to",
+              "from",
+              "refused",
+              "can_undo"
+            ],
+            "properties": {
+              "no": {
+                "type": "string"
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "nullable": true
+              },
+              "state": {
+                "enum": [
+                  "moved",
+                  "undone",
+                  "elsewhere",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PolicyProject"
+                  }
+                ],
+                "nullable": true
+              },
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PolicyProject"
+                  }
+                ],
+                "nullable": true
+              },
+              "refused": {
+                "type": "string",
+                "nullable": true
+              },
+              "can_undo": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "lesson": {
+            "type": "object",
+            "required": [
+              "id",
+              "state",
+              "text",
+              "match",
+              "refused",
+              "outside",
+              "known",
+              "replaced",
+              "deciders",
+              "can_edit",
+              "can_undo",
+              "rev"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "nullable": true
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "pending",
+                  "unsaid",
+                  "replaced",
+                  "removed",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "match": {
+                "type": "string",
+                "nullable": true
+              },
+              "refused": {
+                "type": "string",
+                "nullable": true
+              },
+              "outside": {
+                "type": "boolean"
+              },
+              "known": {
+                "type": "boolean"
+              },
+              "replaced": {
+                "type": "object",
+                "required": [
+                  "text",
+                  "by",
+                  "at"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "by": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "nullable": true
+              },
+              "deciders": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "can_edit": {
+                "type": "boolean"
+              },
+              "can_undo": {
+                "type": "boolean"
+              },
+              "rev": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
       "AiTurnEndReason": {
         "enum": [
           "stopped",
@@ -20716,6 +20942,19 @@
           }
         }
       },
+      "ChangeTicketProjectRequest": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "ChangeTriageFieldRequest": {
         "type": "object",
         "required": [
@@ -20742,6 +20981,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChangedTicketProject": {
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "project_id"
+        ],
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "CheckRunnerConnectRequest": {
         "type": "object",
@@ -27119,6 +27375,22 @@
           }
         }
       },
+      "PolicyProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PreviewTriggerRequest": {
         "type": "object",
         "required": [
@@ -28407,7 +28679,8 @@
           "next_cursor",
           "has_more",
           "total",
-          "to_decide"
+          "to_decide",
+          "taught"
         ],
         "properties": {
           "items": {
@@ -28428,6 +28701,10 @@
             "minimum": 0
           },
           "to_decide": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "taught": {
             "type": "integer",
             "minimum": 0
           }
@@ -36126,13 +36403,17 @@
       "UpdateLessonRequest": {
         "type": "object",
         "required": [
-          "text",
           "rev"
         ],
         "properties": {
           "text": {
             "type": "string",
             "maxLength": 2000
+          },
+          "match": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
           },
           "rev": {
             "type": "integer",

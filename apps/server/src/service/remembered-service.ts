@@ -99,7 +99,7 @@ async function toRows(
       used_60d: x.kind === 'shared' && !x.pending ? (used.get(x.id) ?? 0) : null,
       expires_at: x.expires_at,
       can: {
-        // 说代码在哪的句子是系统拼的，记错了删掉重教
+        // 说代码在哪的句子是系统拼的：这个列表里不改字，刚教完时在结果卡上改那一小段
         edit: mayWrite && !x.match,
         delete: mayWrite,
         decide: x.mine_to_decide,

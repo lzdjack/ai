@@ -58,6 +58,7 @@ import {
 import { askOf, resolveRefs, type Ask } from '../ai/refs.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { taskSummaries } from './ai-task-service.ts';
+import { fillTaught } from './teach-service.ts';
 
 export interface Who {
   userId: string;
@@ -413,6 +414,7 @@ export async function readAiSession(
       before: q.before,
       limit: q.limit ?? 200,
     });
+    await fillTaught(r.orm, who.userId, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {

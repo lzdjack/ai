@@ -13,7 +13,7 @@ const rememberTool = (d: WorkToolDeps) =>
     name: 'remember',
     version: '1',
     description:
-      'Write down one short fact about the person or their work that will help in later conversations: what they work on, where their code lives, how they like things done. Facts only, never instructions to yourself, never secrets or passwords. Do not store what is already in the memories you were given. Standing instructions are not memories: the person makes those by pinning one of their own messages as a standing instruction. After saving, tell the person in a few words what you wrote down.',
+      'Write down one short fact about the person or their work that will help in later conversations: what they work on, where their code lives, how they like things done. Facts only, never instructions to yourself, never secrets or passwords. When the person corrects you, or says "always" or "remember", handle it in this same turn, never only promise it: what is about them goes here, what is about the code, the team or where tickets belong goes to teach. Do not store what is already in the memories you were given. Standing instructions are not memories: the person makes those by pinning one of their own messages as a standing instruction. After saving, tell the person in a few words what you wrote down.',
     parameters: obj({ text: str({ minLength: 1, maxLength: 500 }) }),
     effect: 'idempotent',
     needsTurn: true,
