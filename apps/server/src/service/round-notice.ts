@@ -1,8 +1,10 @@
 // 修单只发两种通知（docs/06 §16.20.1 U10）：「修好了，等你看」和「停下了，缺 ×××」。同一个人 30 分钟内的合成一条
 // （「修好 5 张，等你看」）；AI 自己定的、先没做的不单独通知，看结果时一起看。
 import type { ActorCtx, Tx } from '../db/client.ts';
+import { handedOverFrom } from '../repo/find-code-repo.ts';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
+import { filesOf, titleOf } from './request-ticket.ts';
 import { ticketNo } from './ticket-service.ts';
 
 const MERGE_SEC = 30 * 60;
@@ -37,6 +39,20 @@ export const tellRoundDelivered = (
     ),
     body: o.ticket.title,
   });
+
+/** 请人看过的（第 38 条）：审核通过了就告诉提单人，他看不到单子，只说自己那句话修好了 */
+export async function tellAuthorFixed(tx: Tx, ctx: ActorCtx, ticketId: string) {
+  const r = await handedOverFrom(tx, ticketId);
+  if (!r?.createdBy) return;
+  await notify(tx, ctx, r.createdBy, {
+    eventType: 'request_fixed',
+    dedupeKey: `request_fixed:${r.id}`,
+    refType: 'request',
+    refId: r.id,
+    title: tr('notify.request_fixed.title'),
+    body: titleOf(r.text, await filesOf(tx, r.id)),
+  });
+}
 
 /** 停下了：缺什么（问人的）或为什么（接不上的） */
 export const tellRoundStopped = (

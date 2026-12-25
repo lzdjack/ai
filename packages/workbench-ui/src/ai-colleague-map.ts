@@ -1,6 +1,11 @@
 // AI 同事页用到的整理（01 §4，定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2）：会话列表的副标题、记录里每条怎么显示、
 // 等你决定的事、第一次打开的例句。
-import type { AiItem, AiSessionSummary, TicketSummary } from '@cloudcraft/core-protocol';
+import type {
+  AiItem,
+  AiSessionSummary,
+  RequestView,
+  TicketSummary,
+} from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import { shortTime } from './ticket-map.ts';
 
@@ -55,7 +60,7 @@ export function answerEnds(items: AiItem[]): Map<number, AnswerEnd> {
 /** 等你决定的一件事 */
 export interface DecisionVM {
   key: string;
-  kind: 'card' | 'review' | 'asking';
+  kind: 'card' | 'review' | 'asking' | 'place';
   title: string;
   sub: string;
   /** 卡：在哪个会话；其余：哪张单 */
@@ -66,6 +71,8 @@ export function decisionsOf(
   sessions: AiSessionSummary[],
   tickets: TicketSummary[],
   t: Translate,
+  /** 我说的、还没找到代码的 */
+  reports: RequestView[] = [],
 ): DecisionVM[] {
   const cards = sessions
     .filter((s) => s.pending_cards > 0)
@@ -94,7 +101,14 @@ export function decisionsOf(
       sub: x.title,
       target: x.id,
     }));
-  return [...cards, ...reviews, ...asking];
+  const places = reports.map<DecisionVM>((x) => ({
+    key: `place:${x.id}`,
+    kind: 'place',
+    title: t('aic.decide.place'),
+    sub: x.title,
+    target: x.id,
+  }));
+  return [...cards, ...reviews, ...asking, ...places];
 }
 
 /** 一句现成的话：`ask` 直接发出去，`fill` 放进输入框等补完 */

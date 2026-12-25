@@ -661,7 +661,7 @@ describe('AC9f 收口：intake_status 分诊计数 + 早报 Skill + 注入与隔
     // 1. 工具隔离：即使 worker 同时注册了 workTools，团队同事也只拿到 5 个分诊工具，绝无发消息或个人工具
     expect([...lastToolsSeen].sort()).toEqual([
       'find_similar_tickets',
-      'list_projects_brief',
+      'list_code_places',
       'read_ticket',
       'submit_triage',
       'suggest_assignees',

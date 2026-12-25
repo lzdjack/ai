@@ -1,7 +1,7 @@
 // 团队同事分诊回合的五个工具（docs/06 §16.18.5、§16.18.13、§16.18.15）：
 // 1. read_ticket：读当前单（或同空间单）的完整正文、评论与附件清单（图片只给文件名和尺寸）；
 // 2. find_similar_tickets：近 180 天同空间相似单（pg_bigm >= 0.3，重开单必含旧单）；
-// 3. list_projects_brief：本空间所有活跃项目、仓库和收单条件；
+// 3. list_code_places：本空间所有活跃项目、仓库、收单条件和最近的单；
 // 4. suggest_assignees：系统算出最多 5 名负责人候选（原单身份 → 相似单修复人 → 项目负责人）；
 // 5. submit_triage：按 triage-check 校验分诊结果，不合格告知错因允许重交 CC_TRIAGE_MAX_RESUBMIT 次。
 // 没有执行器、电脑、对外写或发消息工具；全部走团队同事会话事务（app_enter_ai_session，无个人身份）。
@@ -25,6 +25,8 @@ import {
   loadTeamAgentSettings,
   suggestAssigneesRepo,
 } from '../repo/triage-repo.ts';
+import { recentTitles } from '../repo/find-code-repo.ts';
+import { LIST_PLACES_TOOL } from '../service/find-code-check.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import { fence, triageFiles } from '../service/ticket-material.ts';
 import { ticketNo } from '../service/ticket-service.ts';
@@ -52,7 +54,7 @@ export const TRIAGE_LABEL_CATALOG_MAX = 200;
 export const TRIAGE_TOOL_NAMES = new Set<string>([
   'read_ticket',
   FIND_SIMILAR_TOOL,
-  'list_projects_brief',
+  LIST_PLACES_TOOL,
   SUGGEST_ASSIGNEES_TOOL,
   SUBMIT_TRIAGE_TOOL,
 ]);
@@ -69,8 +71,8 @@ const READ_BODY_MAX = 24_000;
 const READ_COMMENTS_MAX = 50;
 const READ_COMMENT_CHARS = 1_000;
 
-function inTriageTx<T>(
-  d: TriageToolDeps,
+export function inTriageTx<T>(
+  d: Pick<TriageToolDeps, 'db' | 'leaseSettings'>,
   call: AiToolCall,
   fn: (tx: Tx, ctx: ActorCtx) => Promise<T>,
 ): Promise<T> {
@@ -115,7 +117,8 @@ async function sessionTicket(tx: Tx, sessionId: string) {
   return ticket ?? null;
 }
 
-const fencedJson = (body: unknown) => `<material>\n${fence(JSON.stringify(body))}\n</material>`;
+export const fencedJson = (body: unknown) =>
+  `<material>\n${fence(JSON.stringify(body))}\n</material>`;
 
 const readTicketTool = (d: TriageToolDeps) =>
   defineAiTool({
@@ -241,21 +244,30 @@ const findSimilarTicketsTool = (d: TriageToolDeps) =>
       }),
   });
 
-const listProjectsBriefTool = (d: TriageToolDeps) =>
+const listPlacesTool = (d: TriageToolDeps) =>
   defineAiTool({
-    name: 'list_projects_brief',
+    name: LIST_PLACES_TOOL,
     version: '1',
     description:
-      'List all active projects in this workspace with their project_id, name, slug, repositories, and intake conditions.',
+      'List all active projects in this workspace with their project_id, name, slug, repositories, intake conditions, and the titles of their latest tickets.',
     parameters: obj({}),
     effect: 'read',
     triageOnly: true,
     classify: () => ({ tier: 'read' }),
-    describe: () => 'list_projects_brief',
+    taints: 'ticket',
+    describe: () => LIST_PLACES_TOOL,
     run: (_a, call) =>
       inTriageTx(d, call, async (tx) => {
         const items = await listProjectsBriefRepo(tx);
-        return { text: JSON.stringify({ projects: items }) };
+        const recent = await recentTitles(
+          tx,
+          items.map((p) => p.project_id),
+        );
+        return {
+          text: fencedJson({
+            projects: items.map((p) => ({ ...p, recent_tickets: recent.get(p.project_id) ?? [] })),
+          }),
+        };
       }),
   });
 
@@ -397,7 +409,7 @@ const submitTriageTool = (d: TriageToolDeps) => {
 export const triageTools = (d: TriageToolDeps): AiTool[] => [
   readTicketTool(d),
   findSimilarTicketsTool(d),
-  listProjectsBriefTool(d),
+  listPlacesTool(d),
   suggestAssigneesTool(d),
   submitTriageTool(d),
 ];

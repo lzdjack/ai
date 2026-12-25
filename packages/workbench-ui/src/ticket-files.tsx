@@ -89,6 +89,10 @@ export function useRequestFiles(upload: UploadFile) {
       setRefused(null);
       setFiles((all) => all.filter((x) => x.id !== id));
     },
+    clear: () => {
+      setRefused(null);
+      setFiles([]);
+    },
     retry: (id: string) => {
       const x = files.find((f) => f.id === id);
       if (x) void send(id, x.file);

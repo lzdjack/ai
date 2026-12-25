@@ -21,7 +21,14 @@ import type {
   TicketTriageView,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
-import { SEND_TO_PC, aiSessionLink, isRecording, ticketLink } from '@cloudcraft/core-protocol';
+import {
+  SEND_TO_PC,
+  aiSessionLink,
+  grants,
+  isRecording,
+  requestLink,
+  ticketLink,
+} from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -44,7 +51,6 @@ import {
   IntakeMembers,
   IntakeSources,
   NewRequestDialog,
-  shortTime,
   NotifyBell,
   NotifySettings,
   noticeSource,
@@ -53,6 +59,9 @@ import {
   afterApproveText,
   RejectDialog,
   RequestPane,
+  FoundBlock,
+  useRequest,
+  type RequestWorld,
   ReopenDialog,
   checksOf,
   SettingsAccounts,
@@ -341,7 +350,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const requests = useMemo(() => requestCalls(ws), [ws]);
   const [reports, setReports] = useState<RequestView[]>([]);
   const [requestId, setRequestId] = useState<string | null>(null);
-  const request = reports.find((x) => x.id === requestId);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
   const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
@@ -490,6 +498,16 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       }),
     [ws],
   );
+  // something said that the AI asks about, or that was handed over to the caller
+  useEffect(
+    () =>
+      onLink('request', (to) => {
+        if (to.workspace_id !== ws) return;
+        setDock('chat');
+        setRequestId(to.request_id);
+      }),
+    [ws],
+  );
   // the caller's new notices become system notifications; a ticket's one opens the ticket
   useEffect(() => {
     const notices = host.notifications_deepLink;
@@ -504,7 +522,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           ? ticketLink(ws, n.ref_id, n.event_type === SEND_TO_PC ? 'code' : undefined)
           : n.ref_type === 'ai_session' && n.ref_id
             ? aiSessionLink(ws, n.ref_id)
-            : n.link;
+            : n.ref_type === 'request' && n.ref_id
+              ? requestLink(ws, n.ref_id)
+              : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
     });
@@ -540,7 +560,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   );
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
   useEffect(() => live.follow(loadList, aboutTickets), [live, loadList]);
-  const loadWaiting = useCallback(() => requests.waiting().then(setReports), [requests]);
+  const loadWaiting = useCallback(() => requests.open().then(setReports), [requests]);
   useEffect(() => live.follow(loadWaiting, aboutRequests), [live, loadWaiting]);
   // a ticket opened from anywhere takes the place of the report on screen
   useEffect(() => setRequestId(null), [selected]);
@@ -550,6 +570,34 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setRequestId(r.ticket ? null : r.id);
     if (r.ticket) setSelected(r.ticket.id);
   };
+  const nameOf = useCallback(
+    (id: string) =>
+      id === me.id ? me.display_name : (allMembers.find((x) => x.id === id)?.name ?? ''),
+    [me, allMembers],
+  );
+  const [setsModel, setSetsModel] = useState(false);
+  useEffect(() => {
+    void org.workspace().then(
+      (d) => setSetsModel(grants(new Set(d.permissions), 'core:workspace:manage')),
+      () => {},
+    );
+  }, [org]);
+  const world: RequestWorld = {
+    calls: requests,
+    live,
+    places: projects.filter((x) => x.ready),
+    placeName: (id) => projects.find((x) => x.id === id)?.name ?? '',
+    image: calls.image,
+    me: me.id,
+    nameOf,
+    onChanged: () => {
+      void loadList();
+      void loadWaiting();
+    },
+    onOpenTicket: (id) => openTicket(id, 'chat'),
+    ...(setsModel ? { onModelSettings: () => toSettings('ai') } : {}),
+  };
+  const [origin, setOrigin] = useRequest(world, detail ? { ticketId: detail.id } : null);
   // the Dock's release list, read all along: its badge counts what waits on the caller
   const loadReleases = useCallback(() => delivery.releases().then(setReleases), [delivery]);
   useEffect(() => live.follow(loadReleases, aboutTickets), [live, loadReleases]);
@@ -678,10 +726,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         // the filters are about tickets
         items: filter.kind || filter.label || filter.fields.length ? [] : reports,
         me: me.id,
-        nameOf: (id) =>
-          id === me.id ? me.display_name : (allMembers.find((x) => x.id === id)?.name ?? ''),
+        nameOf,
       }),
-    [items, scope, t, sourceNames, reports, filter, me, allMembers],
+    [items, scope, t, sourceNames, reports, filter, me.id, nameOf],
   );
   // the open 缺修复人 issue of the ticket on screen
   const missingFixer = detail?.missing_fixer ? detail.id : null;
@@ -991,6 +1038,12 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   });
   const onRelease = tab === 'release' && !!release.panel;
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
+  const openReport = (id: string) => {
+    slots.closePage();
+    layoutHost.open(null);
+    setDock('chat');
+    setRequestId(id);
+  };
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
   // where a broken connector is fixed
   const openNotice = (n: NotificationItem) => {
@@ -1001,6 +1054,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         n.ref_id,
         noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
       );
+    } else if (n.ref_type === 'request' && n.ref_id) {
+      openReport(n.ref_id);
     } else if (n.ref_type === 'ai_feed') {
       slots.closePage();
       setAiOpen(FEED);
@@ -1280,6 +1335,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           onTickets={() => setDock('chat')}
           onReleases={() => setDock('release')}
           onOpenSettings={(section) => toSettings(section)}
+          requests={world}
+          onUpload={requests.upload}
+          reports={reports.filter(
+            (x) =>
+              x.can.answer &&
+              (x.handed_to ? x.handed_to.user_id === me.id : x.created_by === me.id),
+          )}
+          onOpenReport={openReport}
         />
       </Shell>
     );
@@ -1358,7 +1421,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         total={total}
         scope={scope}
         onScope={setScope}
-        selected={page ? '' : (request?.id ?? selected ?? '')}
+        selected={page ? '' : (requestId ?? selected ?? '')}
         board={
           <BoardRow
             host={layoutHost}
@@ -1386,22 +1449,15 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       />
       {page?.page === 'board' ? (
         <LayoutBoard host={layoutHost} state={board} />
-      ) : request ? (
+      ) : requestId ? (
         <RequestPane
-          key={request.id}
-          request={request}
-          by={
-            request.created_by
-              ? request.created_by === me.id
-                ? me.display_name
-                : (allMembers.find((x) => x.id === request.created_by)?.name ?? '')
-              : (sourceNames[request.source?.connector_id ?? '']?.name ?? '')
-          }
-          at={shortTime(request.created_at, t)}
-          places={projects.filter((x) => x.ready)}
-          onAnswer={async (place) => openRequest(await requests.answer(request, place))}
-          onDrop={async () => {
-            await requests.drop(request);
+          key={requestId}
+          id={requestId}
+          world={world}
+          sourceName={(id) => sourceNames[id]?.name ?? ''}
+          onTicket={(r) => void openRequest(r)}
+          onDrop={async (r) => {
+            await requests.drop(r);
             setRequestId(null);
             await loadWaiting();
           }}
@@ -1448,6 +1504,19 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             badges={slots.ticket?.badges}
             moreTabs={slots.ticket?.moreTabs}
             tools={slots.ticket?.tools}
+            found={
+              detail && origin?.ticket?.id === detail.id ? (
+                <FoundBlock
+                  r={origin}
+                  world={world}
+                  onNext={(r) => {
+                    setOrigin(r);
+                    if (r.ticket?.id !== detail.id) void openRequest(r);
+                    else void loadDetail(detail.id);
+                  }}
+                />
+              ) : undefined
+            }
             triage={
               detail && triageView ? (
                 <TicketTriageSection

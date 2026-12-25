@@ -140,13 +140,13 @@ const BUILTINS: {
     defaultOn: false,
     version: 1,
   },
-  // 收单分诊（AC9b，06 §16.18.5；DP11c 改写第 5 步从 read_ticket.labels_catalog 选标签，版本加一）
+  // 收单分诊（AC9b，06 §16.18.5；SE3b 加「找代码」一节，06 §16.20.1 第 33 条）
   {
     key: 'intake-triage',
     text: 'intake_triage',
     loadMode: 'on_demand',
     defaultOn: false,
-    version: 2,
+    version: 3,
   },
 ];
 

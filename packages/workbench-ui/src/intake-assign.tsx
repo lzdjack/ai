@@ -3,7 +3,7 @@ import type { RequestView, UncoveredValue } from '@cloudcraft/core-protocol';
 import { Pick, useT } from '@cloudcraft/ui-kit';
 import { useState } from 'react';
 import { errText } from './onboarding-parts.tsx';
-import { placesFor } from './request-dialog.tsx';
+import { placesFor } from './request-view.tsx';
 import { FieldModal, FieldNote } from './source-fields.tsx';
 
 type Translate = ReturnType<typeof useT>;

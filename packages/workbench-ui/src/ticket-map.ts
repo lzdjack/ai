@@ -74,12 +74,25 @@ export function shortTime(iso: string, t: Translate, now = new Date()) {
 /** Connector names for the source pills, and whether a connector's pill is drawn outlined. */
 export type SourceNames = Record<string, { name: string; outline: boolean }>;
 
-/** Reports that wait to be told where their code is: rows beside the tickets (01 §10.21). */
+/** Reports that have no ticket yet, or whose author sees none: rows beside the tickets (01 §10.21). */
 export interface WaitingReports {
   items: RequestView[];
   /** the caller */
   me: string;
   nameOf: (userId: string) => string;
+}
+
+/** its fix is on its way: 「先按考勤修了」 is worth saying */
+const GUESSED: ReadonlySet<TicketStatus> = new Set(['pending', 'fixing']);
+
+function reportNote(x: RequestView, w: WaitingReports, t: Translate) {
+  if (x.progress) return t(`request.pg.${x.progress}`, { name: x.handed_to?.name ?? '' });
+  if (x.status === 'finding') return t('request.row.finding');
+  if (x.reason === 'handed_over' && x.created_by)
+    return t('request.row.asked', { name: w.nameOf(x.created_by) });
+  return t(
+    x.reason === 'quota' || x.reason === 'no_model' ? 'request.row.pick' : 'request.row.waiting',
+  );
 }
 
 export function groupTickets(
@@ -126,6 +139,7 @@ export function groupTickets(
     // a collected ticket goes by the platform's key and reporter (定稿图), its own number elsewhere
     const no = x.source?.external_key ?? x.no;
     const reporter = x.reporter_name ?? src?.name ?? no;
+    const guessed = x.guessed_place && GUESSED.has(x.status) && !halted ? x.guessed_place : null;
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
@@ -136,7 +150,9 @@ export function groupTickets(
           ? 'orange'
           : human
             ? 'blue'
-            : (TONE[x.status] ?? 'gray'),
+            : guessed
+              ? 'teal'
+              : (TONE[x.status] ?? 'gray'),
       ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
       note: waitingReporterMe
         ? `${no} · ${t('wb.list.waiting_reporter_me')}`
@@ -160,9 +176,11 @@ export function groupTickets(
                           : `${no} · ${t('wb.list.task_asking')}`
                         : x.status === 'needs_help' && x.help_reason
                           ? `${no} · ${helpReasonText(x.help_reason, t)}`
-                          : x.prod_rolled_back
-                            ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
-                            : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+                          : guessed && !human
+                            ? `${no} · ${t('request.row.guessed', { place: guessed })}`
+                            : x.prod_rolled_back
+                              ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
+                              : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(halted || waitingReporterMe || waitingReporter
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -174,26 +192,35 @@ export function groupTickets(
   }
   // one that was collected has nobody else to wait on, like a ticket with no fixer
   const asked = waiting.items.filter(
-    (x) => scope === 'all' || !x.created_by || x.created_by === waiting.me,
+    (x) =>
+      scope === 'all' ||
+      !x.created_by ||
+      x.created_by === waiting.me ||
+      x.handed_to?.user_id === waiting.me,
   );
-  if (asked.length)
-    by.set('waiting_you', [
-      ...asked.map((x): TicketRowVM => {
+  // nothing for the caller to do: it is looked for, or someone else looks into it
+  const going = (x: RequestView) => x.status === 'finding' || !!x.progress;
+  for (const key of ['waiting_you', 'bot_fixing'] as const) {
+    const rows = asked.filter((x) => going(x) === (key === 'bot_fixing'));
+    if (!rows.length) continue;
+    by.set(key, [
+      ...rows.map((x): TicketRowVM => {
         const src = x.source ? sources[x.source.connector_id] : undefined;
         const by = (x.created_by ? waiting.nameOf(x.created_by) : src?.name) || x.title;
         return {
           id: x.id,
           title: x.title,
           reporter: { name: by, label: by.slice(0, 2) },
-          status: 'orange',
+          status: going(x) ? 'teal' : 'orange',
           ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
-          note: t('request.row.waiting'),
-          noteTone: 'orange',
+          note: reportNote(x, waiting, t),
+          ...(going(x) ? {} : { noteTone: 'orange' as const }),
           time: shortTime(x.created_at, t),
         };
       }),
-      ...(by.get('waiting_you') ?? []),
+      ...(by.get(key) ?? []),
     ]);
+  }
   return {
     groups: ORDER.filter((k) => by.has(k)).map((k) => ({ key: k, items: by.get(k)! })),
     total: shown.length + asked.length,

@@ -99,8 +99,11 @@ export interface AiTool {
   needsCalls?: boolean;
   /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
   routineOnly?: boolean;
-  /** 只在团队同事分诊回合里用（06 §16.18.5）：别的会话里拦下 */
-  triageOnly?: boolean;
+  /**
+   * 只在团队同事的回合里用，别的会话里拦下：true 是给单子分诊（06 §16.18.5），'request' 是给还没有单子的
+   * 一句话找代码（§16.20.1 第 33 条）
+   */
+  triageOnly?: true | 'request';
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
@@ -140,6 +143,10 @@ export interface AiToolSession {
   aboutId: string | null;
 }
 
+/** 团队同事的这个会话能用它：给单子分诊的和找代码的各有各的一组 */
+export const forTriage = (t: Pick<AiTool, 'triageOnly'>, s: Pick<AiToolSession, 'aboutKind'>) =>
+  t.triageOnly === (s.aboutKind === 'request' ? 'request' : true);
+
 /** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
 export const MOBILE_ARGS_MAX = 16_000;
 /** 卡上记的规则版本：五层规则（AC4） */
@@ -171,8 +178,7 @@ const OUT_OF_ROUTINE =
   'Not executed: this routine may use only the tools the person allowed when it was set up. Do the job with those, or say what is missing.';
 const ROUTINE_ONLY =
   'Not executed: this tool is for scheduled runs only. Answer here in plain text.';
-const TRIAGE_OUT_OF_SCOPE =
-  'Not executed: triage sessions may only use the five intake-triage tools.';
+const TRIAGE_OUT_OF_SCOPE = 'Not executed: this session may only use the tools it was given.';
 const TRIAGE_ONLY = 'Not executed: this tool is for team intake triage only.';
 const REFUSED = {
   already_claimed: MAYBE_RUN,
@@ -451,9 +457,9 @@ async function rule(
     workspaceId: d.lease.workspaceId,
   };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
-  // 团队同事分诊回合只用五个分诊工具，无个人主人、不走确认卡（06 §16.18.5、§16.18.13）
+  // 团队同事的回合只用给它的那几个工具，都只读或只交结果，不走确认卡（06 §16.18.5、§16.18.13、§16.20.1 第 33 条）
   if (session.kind === 'triage') {
-    if (!tool.triageOnly) return { block: TRIAGE_OUT_OF_SCOPE };
+    if (!forTriage(tool, session)) return { block: TRIAGE_OUT_OF_SCOPE };
     return null;
   }
   if (tool.triageOnly) return { block: TRIAGE_ONLY };

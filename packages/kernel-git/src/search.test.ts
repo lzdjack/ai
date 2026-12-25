@@ -36,6 +36,9 @@ beforeAll(() => {
     `x\n-----BEGIN PRIVATE KEY-----\nMIIneedle${'A'.repeat(55)}\n-----END PRIVATE KEY-----\nneedle\n`,
   );
   put('.env.local', 'needle=1\n');
+  put('packages/a/many.ts', 'same words\n'.repeat(150));
+  put('packages/b/own.ts', 'same words\n');
+  put('packages/b-old/x.ts', 'same words\n');
   put('deploy/prod.pem', 'needle\n');
   put('logo.bin', Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from('needle\n')]));
   put('bundle.js', `needle\n${'x'.repeat(1024 * 1024)}\n`);
@@ -85,6 +88,15 @@ describe('搜', () => {
     const [h] = await search('far away');
     expect(h!.text).toContain('far away');
     expect(h!.text.length).toBeLessThan(410);
+  });
+
+  it('给了目录就只搜它里面的：别处命中再多也不占名额，名字像的目录、特殊写法都不算', async () => {
+    const inside = (folder: string, limit = 5) =>
+      searchCommit(dir, sha, 'same words', limit, never, folder);
+    expect((await inside('packages/b')).map((h) => h.path)).toEqual(['packages/b/own.ts']);
+    expect(await inside('packages/*')).toEqual([]);
+    expect(await inside('packages/none')).toEqual([]);
+    expect((await inside('.')).every((h) => h.path === 'packages/a/many.ts')).toBe(true);
   });
 
   it('时间到了就停下并报出来，不当成没找到', async () => {

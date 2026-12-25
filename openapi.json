@@ -12013,6 +12013,15 @@
             }
           },
           {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "required": false,
@@ -12088,6 +12097,57 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/stats": {
+      "get": {
+        "operationId": "getWorkspacesRequestsStats",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestStats"
                 }
               }
             }
@@ -12243,6 +12303,186 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}/hand-over": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdHandOver",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestRev"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}/not-here": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdNotHere",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}/restart": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdRestart",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestRev"
               }
             }
           }
@@ -16996,7 +17236,7 @@
           "refs": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 5,
+            "maxItems": 10,
             "items": {
               "$ref": "#/components/schemas/AiRef"
             }
@@ -17088,7 +17328,7 @@
           "refs": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 5,
+            "maxItems": 10,
             "items": {
               "$ref": "#/components/schemas/AiRef"
             }
@@ -18018,6 +18258,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "end": {
             "type": "object",
             "required": [
@@ -18387,7 +18631,8 @@
               "log",
               "skill",
               "setup",
-              "card_action"
+              "card_action",
+              "file"
             ],
             "type": "string"
           },
@@ -18418,6 +18663,10 @@
           "rev": {
             "type": "integer",
             "minimum": 0
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
           },
           "setup_step": {
             "enum": [
@@ -19148,7 +19397,8 @@
               "kind": {
                 "enum": [
                   "skill",
-                  "setup"
+                  "setup",
+                  "request"
                 ],
                 "type": "string"
               },
@@ -19300,6 +19550,7 @@
           "repos",
           "paths",
           "ai_notes",
+          "leads",
           "parent_task_id",
           "at"
         ],
@@ -19391,6 +19642,12 @@
           "ai_notes": {
             "type": "string",
             "nullable": true
+          },
+          "leads": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "parent_task_id": {
             "type": "string",
@@ -19802,13 +20059,16 @@
       "AnswerRequest": {
         "type": "object",
         "required": [
-          "place",
           "rev"
         ],
         "properties": {
           "place": {
             "type": "string",
             "format": "uuid"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
           },
           "rev": {
             "type": "integer"
@@ -28853,6 +29113,97 @@
           }
         }
       },
+      "RequestCan": {
+        "type": "object",
+        "required": [
+          "answer",
+          "restart",
+          "move"
+        ],
+        "properties": {
+          "answer": {
+            "type": "boolean"
+          },
+          "restart": {
+            "type": "boolean"
+          },
+          "move": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RequestCandidate": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "why"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestEvidence": {
+        "type": "object",
+        "required": [
+          "kind",
+          "project_id"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/RequestEvidenceKind"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/RequestEvidenceFrom"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestEvidenceFrom": {
+        "enum": [
+          "report",
+          "picture"
+        ],
+        "type": "string"
+      },
+      "RequestEvidenceKind": {
+        "enum": [
+          "code",
+          "lesson",
+          "similar"
+        ],
+        "type": "string"
+      },
       "RequestFields": {
         "type": "object",
         "properties": {
@@ -28894,6 +29245,41 @@
         },
         "additionalProperties": false
       },
+      "RequestHandedTo": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RequestHelper": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "RequestList": {
         "type": "object",
         "required": [
@@ -28917,23 +29303,158 @@
           }
         }
       },
+      "RequestLooked": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "looked"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "looked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RequestLooking": {
+        "type": "object",
+        "required": [
+          "similar",
+          "query"
+        ],
+        "properties": {
+          "similar": {
+            "type": "integer"
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RequestMoved": {
+        "type": "object",
+        "required": [
+          "by",
+          "at"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/RequestMovedBy"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestMovedBy": {
+        "enum": [
+          "person",
+          "ai"
+        ],
+        "type": "string"
+      },
       "RequestPlace": {
         "type": "object",
         "required": [
           "project_id",
-          "by"
+          "by",
+          "sure"
         ],
         "properties": {
           "project_id": {
             "type": "string"
           },
           "by": {
-            "enum": [
-              "person",
-              "rule",
-              "only"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/RequestPlaceBy"
+          },
+          "sure": {
+            "type": "boolean"
+          },
+          "took_sec": {
+            "type": "integer"
+          }
+        }
+      },
+      "RequestPlaceBy": {
+        "enum": [
+          "person",
+          "rule",
+          "only",
+          "ai"
+        ],
+        "type": "string"
+      },
+      "RequestProgress": {
+        "enum": [
+          "looking",
+          "fixing",
+          "review",
+          "done",
+          "dropped"
+        ],
+        "type": "string"
+      },
+      "RequestQuestion": {
+        "type": "object",
+        "required": [
+          "looked",
+          "candidates",
+          "named"
+        ],
+        "properties": {
+          "looked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestLooked"
+            }
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestCandidate"
+            }
+          },
+          "named": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "RequestRev": {
+        "type": "object",
+        "required": [
+          "rev"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RequestStats": {
+        "type": "object",
+        "required": [
+          "total",
+          "first_right",
+          "asked",
+          "stops_per_ticket"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "first_right": {
+            "type": "integer"
+          },
+          "asked": {
+            "type": "integer"
+          },
+          "stops_per_ticket": {
+            "type": "number"
           }
         }
       },
@@ -28950,6 +29471,15 @@
           "files",
           "source",
           "place",
+          "evidence",
+          "others",
+          "looking",
+          "question",
+          "moved",
+          "helper",
+          "handed_to",
+          "progress",
+          "can",
           "candidate_project_ids",
           "uncovered",
           "ticket",
@@ -29040,6 +29570,69 @@
               }
             ],
             "nullable": true
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestEvidence"
+            }
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestCandidate"
+            }
+          },
+          "looking": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestLooking"
+              }
+            ],
+            "nullable": true
+          },
+          "question": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestQuestion"
+              }
+            ],
+            "nullable": true
+          },
+          "moved": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestMoved"
+              }
+            ],
+            "nullable": true
+          },
+          "helper": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestHelper"
+              }
+            ],
+            "nullable": true
+          },
+          "handed_to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestHandedTo"
+              }
+            ],
+            "nullable": true
+          },
+          "progress": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestProgress"
+              }
+            ],
+            "nullable": true
+          },
+          "can": {
+            "$ref": "#/components/schemas/RequestCan"
           },
           "candidate_project_ids": {
             "type": "array",
@@ -34252,6 +34845,7 @@
           "missing_fixer",
           "platform_pending",
           "prod_rolled_back",
+          "guessed_place",
           "updated_at"
         ],
         "properties": {
@@ -34379,6 +34973,10 @@
           },
           "waiting_reporter_me": {
             "type": "boolean"
+          },
+          "guessed_place": {
+            "type": "string",
+            "nullable": true
           },
           "updated_at": {
             "type": "string"

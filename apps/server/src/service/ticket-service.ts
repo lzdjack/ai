@@ -11,6 +11,7 @@
 //           review and starts the next round on the same fix/ branch, the comment handed to the bot
 import crypto from 'node:crypto';
 import {
+  ROUND_ACTIVE,
   type CompleteTicketRequest,
   type RetryRoundRequest,
   AI_TASK_AI_STEPS,
@@ -92,6 +93,7 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { botAccounts } from './env-account-service.ts';
 import { retireMergeRequests } from './merge-cleanup.ts';
+import { guessedPlaces } from '../repo/find-code-repo.ts';
 import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { roundTasks } from './ai-task-service.ts';
 import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
@@ -138,7 +140,12 @@ import {
 } from './ai-result.ts';
 import { findOwner } from './auto-owner.ts';
 import { askReporterTx } from './info-request-service.ts';
-import { tellRoundDelivered, tellRoundStopped, type NoticeTicket } from './round-notice.ts';
+import {
+  tellAuthorFixed,
+  tellRoundDelivered,
+  tellRoundStopped,
+  type NoticeTicket,
+} from './round-notice.ts';
 import { activeFallbackOwner, canSeeProject } from './ticket-owner.ts';
 import {
   enqueueTriageTx,
@@ -537,8 +544,17 @@ export function listProjectFixers(
   );
 }
 
+/** What a ticket made while its code was looked for brings along (06 §16.20.1 第 33、37、42 条). */
+export interface TicketExtras {
+  labels?: string[];
+  /** it was sorted while its code was looked for: the caller hands in the result, which lets round 1 go */
+  sorted?: boolean;
+  /** 「不是这里」: the number of the ticket it replaces (already taken off that one), and that ticket's id */
+  replaces?: { ticketId: string; seqNo: number | null };
+}
+
 /** What a person asked for, once its place is known (06 §16.20.1 第 32、42 条). */
-export interface NewTicket {
+export interface NewTicket extends TicketExtras {
   projectId: string;
   createdBy: string;
   title: string;
@@ -547,6 +563,8 @@ export interface NewTicket {
   priority?: string;
   /** left out: the one who asked when they may fix it, else whom the project suggests, else nobody yet */
   assigneeId?: string;
+  /** whom the AI thinks likely: asked before the project's own suggestion */
+  likelyAssigneeId?: string;
   reproSteps?: string[];
   /** the environment to reproduce it in; null: none, by tests only; left out: the first test one */
   reproEnvCode?: string | null;
@@ -574,7 +592,9 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
   }
   assigneeId ??= (await canFixInProject(tx, createdBy, projectId))
     ? createdBy
-    : await suggestedFixer(tx, ctx.workspaceId, id, projectId);
+    : n.likelyAssigneeId && (await canFixInProject(tx, n.likelyAssigneeId, projectId))
+      ? n.likelyAssigneeId
+      : await suggestedFixer(tx, ctx.workspaceId, id, projectId);
   let envCode = n.reproEnvCode;
   if (envCode) {
     const [env] = await tx
@@ -592,16 +612,17 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       envCode = undefined;
     }
   }
-  const files = n.files ?? [];
+  // the ticket it replaces keeps its own evidences: the same files are written again under new ids
+  const files = (n.files ?? []).map((f) => (n.replaces ? { ...f, id: crypto.randomUUID() } : f));
   const { settings: team } = await loadTeamAgentSettings(tx, ctx.workspaceId);
-  const waitTriage = team.enabled && team.wait_before_fix_min > 0;
+  const waitTriage = team.enabled && (n.sorted || team.wait_before_fix_min > 0);
   const hasOwner = !!assigneeId || (await activeFallbackOwner(tx, project)) !== null;
   const queueReason: RoundQueueReason | null = waitTriage
     ? 'waiting_triage'
     : hasOwner
       ? null
       : 'waiting_owner';
-  const seq = await nextTicketNo(tx, ctx.workspaceId);
+  const seq = n.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
   const ticket = await insertRow(tx, ctx, tickets, {
     id,
     projectId,
@@ -610,6 +631,7 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
     body: n.body,
     priority: n.priority ?? 'P2',
     kind: n.kind ?? 'bug',
+    labels: n.labels ?? [],
     reproSteps: n.reproSteps ?? [],
     reproEnvCode: envCode ?? null,
     reproWithoutEnv: envCode === null,
@@ -639,7 +661,7 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       status: 'queued',
       queueReason,
     });
-    if (waitTriage)
+    if (waitTriage && !n.sorted)
       await queueTriageWaitTimeoutTx(
         tx,
         ctx,
@@ -667,7 +689,7 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
         sizeBytes: f.sizeBytes,
       });
   }
-  if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
+  if (team.enabled && !n.sorted) await enqueueTriageTx(tx, ctx, ticket, 'created');
   // picked for them, not by a person: they have not heard of it yet
   if (assigneeId && assigneeId !== createdBy && !n.assigneeId)
     await notifyNewTicket(tx, ctx, ticket, assigneeId);
@@ -696,13 +718,14 @@ async function suggestedFixer(tx: Tx, ws: string, ticketId: string, projectId: s
 }
 
 /** What the intake decided for a collected report (06 §4.3, §4.4); the ticket is made from it. */
-export interface CollectedTicket {
+export interface CollectedTicket extends TicketExtras {
   projectId: string;
   connectorId: string;
   triggerId: string | null;
   /** earlier tickets of the same report (all closed) */
   reopenSeq: number;
   item: IntakeItem;
+  kind?: TicketKind;
   priority: string;
   envCode: string | null;
   /** fixers found through identities (06 §4.4) */
@@ -725,7 +748,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
   const repoSpecs = await projectRepoSpecs(tx, project.id);
   const waiting = repoSpecs.length === 0;
   const { settings: team } = await loadTeamAgentSettings(tx, ctx.workspaceId);
-  const waitTriage = team.enabled && team.wait_before_fix_min > 0;
+  const waitTriage = team.enabled && (c.sorted || team.wait_before_fix_min > 0);
   const hasOwner = c.assignees.length > 0 || (await activeFallbackOwner(tx, project)) !== null;
   const queueReason: RoundQueueReason | null = waiting
     ? 'waiting_onboard'
@@ -734,7 +757,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
       : !hasOwner
         ? 'waiting_owner'
         : null;
-  const seq = await nextTicketNo(tx, ctx.workspaceId);
+  const seq = c.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
     sourceType: 'connector',
@@ -754,6 +777,8 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
     title: c.item.title.slice(0, 120),
     body: c.item.snapshot.body,
     priority: c.priority,
+    kind: c.kind ?? 'bug',
+    labels: c.labels ?? [],
     status: queueReason ? 'pending' : 'fixing',
     currentRound: 1,
     createdBy: c.reporterId,
@@ -775,7 +800,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
       status: 'queued',
       queueReason,
     });
-    if (queueReason === 'waiting_triage') {
+    if (queueReason === 'waiting_triage' && !c.sorted) {
       await queueTriageWaitTimeoutTx(
         tx,
         ctx,
@@ -786,7 +811,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
   } else {
     flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
   }
-  if (team.enabled) await enqueueTriageTx(tx, ctx, ticket, 'created');
+  if (team.enabled && !c.sorted) await enqueueTriageTx(tx, ctx, ticket, 'created');
   for (const userId of c.assignees) await notifyNewTicket(tx, ctx, ticket, userId);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -1114,16 +1139,22 @@ export async function startWaitingOwnerRoundsForProject(
 
 /**
  * Gives a ticket back (06 §4.4 way out ③, core:tickets:cancel): its running round stops, the
- * ticket closes as cancelled.
+ * ticket closes as cancelled. `delivered`: a round waiting to be reviewed stops too — its code is in the
+ * wrong place (§16.20.1 第 37 条).
  */
-export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect) {
+export async function cancelTicket(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  o: { delivered?: boolean } = {},
+) {
   const active = await tx
     .select()
     .from(rounds)
     .where(
       and(
         eq(rounds.ticketId, t.id),
-        sql`${rounds.status} in ('queued', 'fixing', 'needs_help')`,
+        inArray(rounds.status, [...ROUND_ACTIVE, ...(o.delivered ? ['delivered'] : [])]),
         isNull(rounds.deletedAt),
       ),
     );
@@ -1473,6 +1504,10 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
       );
       // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
       const ids = rows.map((r) => r.t.id);
+      const guessed = await guessedPlaces(
+        tx,
+        rows.flatMap((r) => (r.t.status === 'pending' || r.t.status === 'fixing' ? r.t.id : [])),
+      );
       const waitingReporter = new Set<string>();
       const waitingReporterMe = new Set<string>();
       const suggestedAssignee = new Map<string, string>();
@@ -1606,6 +1641,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           triage_suggested_assignee: suggestedAssignee.get(r.t.id) ?? null,
           waiting_reporter: waitingReporter.has(r.t.id),
           waiting_reporter_me: waitingReporterMe.has(r.t.id),
+          guessed_place: guessed.get(r.t.id) ?? null,
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -2107,6 +2143,7 @@ export async function reviewIn(
     });
     return;
   }
+  await tellAuthorFixed(tx, ctx, t.id);
   if (round.deliveryMode === 'no_code_fix') {
     await closeTicket(tx, ctx, t, 'no_code_fix');
     await freezeApprovedRound(tx, ctx, round.id);

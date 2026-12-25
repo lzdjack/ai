@@ -188,11 +188,14 @@ export interface AiSessionView {
 
 /** 带着引用说的话（§16.1）：data 里是原话和引用；没带引用的就是普通的用户消息 */
 export const AI_ASK_ENTRY = 'cc.ask';
-/** 话题关于什么（§16.1）：工作项另有 work_item_id；skill 是一份 Skill，setup 是这个空间的开工向导 */
-export const AI_ABOUT_KINDS = ['skill', 'setup'] as const;
+/**
+ * 话题关于什么（§16.1）：工作项另有 work_item_id；skill 是一份 Skill，setup 是这个空间的开工向导，request 是
+ * 替还没建成单的一句话找代码（§16.20.1 第 33 条，不进话题列表）
+ */
+export const AI_ABOUT_KINDS = ['skill', 'setup', 'request'] as const;
 export type AiAboutKind = (typeof AI_ABOUT_KINDS)[number];
-/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮 */
-export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup', 'card_action'] as const;
+/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮、贴的截图或录屏 */
+export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup', 'card_action', 'file'] as const;
 /** 开工向导的步骤 */
 export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;
 

@@ -1,26 +1,33 @@
 // 说一句就行 (docs/06 §16.20.1 第 50 条第 12 项, 第 18 项的开任务): words, a picture, or both; the only
 // place, the place named, no place known yet; the same request sent twice; what comes along to the ticket;
-// a place one may not use reads as one that is not there, also when a task names its repository.
+// a place one may not use reads as one that is not there, also when a task names its repository; 「不是这里」
+// of a ticket made by hand (第 26 项, a collected one: intake.int.test.ts) and the two numbers (第 19 项).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { RequestView, TicketDetail } from '@cloudcraft/core-protocol';
+import type { RequestStats, RequestView, TicketDetail } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  aiRecordEntries,
+  aiSessions,
   projects,
   repos,
   repoTargets,
   roleBindings,
   roles,
+  rounds,
+  tickets,
   users,
   workspaceMembers,
 } from '../src/db/schema/index.ts';
-import { insertRow } from '../src/db/write.ts';
+import { insertRow, updateRow } from '../src/db/write.ts';
 import { createTask } from '../src/service/ai-task-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { DEFAULT_FIND_SETTINGS, moveByAi, runFindCode } from '../src/service/find-code-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -53,6 +60,17 @@ async function call(who: Who, method: string, url: string, payload?: unknown): P
   return { status: res.statusCode, body: res.body ? res.json() : null };
 }
 const say = (who: Who, body: object) => call(who, 'POST', '/requests', body);
+/** no AI here: with nothing left to spend today, what is looked for waits for a person at once */
+const settle = () => runFindCode(db, { ...DEFAULT_FIND_SETTINGS, dailyTokens: 0 }, 'test-sys');
+/** said without a place, and nobody found one */
+async function unplaced(who: Who, body: object): Promise<RequestView> {
+  const made = (await say(who, body)).body as RequestView;
+  expect(made).toMatchObject({ status: 'finding', reason: null, place: null, ticket: null });
+  await settle();
+  const r = (await call(who, 'GET', `/requests/${made.id}`)).body as RequestView;
+  expect(r).toMatchObject({ status: 'waiting', reason: 'quota' });
+  return r;
+}
 const answer = (who: Who, r: RequestView, place: string) =>
   call(who, 'POST', `/requests/${r.id}/answer`, { place, rev: r.rev });
 const waiting = async (who: Who) =>
@@ -169,6 +187,15 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
     });
 
     const file = await upload('ab', '导出.png');
+    // before it is sent it is its uploader's alone, also for who runs the place
+    const seen = async (who: Who) =>
+      (
+        await server.inject({
+          url: `/v1/workspaces/${A.workspaceId}/evidence/${file}`,
+          headers: headers(who),
+        })
+      ).statusCode;
+    expect([await seen('ab'), await seen('owner')]).toEqual([200, 404]);
     const shot = await say('ab', { file_ids: [file] });
     const d = await ticketOf(shot.body);
     expect(d.title).toContain('导出.png');
@@ -217,20 +244,16 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
     await repoOf(projectB, 'b');
     await repoOf(projectC, 'c');
     const named = await say('ab', { text: '订单页白屏', fields: { project_id: projectB } });
-    expect(named.body.place).toEqual({ project_id: projectB, by: 'person' });
+    expect(named.body.place).toEqual({ project_id: projectB, by: 'person', sure: true });
     expect(await projectOf(named.body)).toBe(projectB);
 
     const file = await upload('ab', '白屏.png');
-    const r = (
-      await say('ab', {
-        text: '首页打不开',
-        file_ids: [file],
-        fields: { title: '首页白屏', priority: 'P1', repro_env_code: null },
-      })
-    ).body as RequestView;
+    const r = await unplaced('ab', {
+      text: '首页打不开',
+      file_ids: [file],
+      fields: { title: '首页白屏', priority: 'P1', repro_env_code: null },
+    });
     expect(r).toMatchObject({
-      status: 'waiting',
-      reason: 'not_found',
       title: '首页白屏',
       ticket: null,
       place: null,
@@ -258,7 +281,7 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
     expect(d.attachments).toMatchObject([{ id: file }]);
     expect(await waiting('ab')).toEqual([]);
 
-    const drop = (await say('ab', { text: '算了' })).body as RequestView;
+    const drop = await unplaced('ab', { text: '算了' });
     const gone = await call('ab', 'DELETE', `/requests/${drop.id}?rev=${drop.rev}`);
     expect(gone.status).toBe(200);
     expect(await waiting('ab')).toEqual([]);
@@ -273,9 +296,7 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
   });
 
   it('只看得到一个地方、空间里还有别处：不直接建到那里，先等着，也不透露别处；说了在哪才建', async () => {
-    const res = await say('solo', { text: '工资条金额不对' });
-    const r = res.body as RequestView;
-    expect(r).toMatchObject({ status: 'waiting', reason: 'not_found', place: null, ticket: null });
+    const r = await unplaced('solo', { text: '工资条金额不对' });
     for (const hidden of [projectB, projectC, 'B 项目', '机密项目'])
       expect(JSON.stringify(r)).not.toContain(hidden);
     const done = (await answer('solo', r, A.projectId)).body as RequestView;
@@ -290,7 +311,7 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
           `select (select count(*)::int from ticket_requests) as r, (select count(*)::int from tickets) as t`,
         )
       ).rows[0];
-    const r = (await say('ab', { text: '哪里来着' })).body as RequestView;
+    const r = await unplaced('ab', { text: '哪里来着' });
     const before = await count();
     const nowhere = crypto.randomUUID();
     const [hidden, none] = [projectC, nowhere].map((project_id) =>
@@ -347,5 +368,196 @@ describe('点名仓库开任务（第 38 条）', () => {
     await open('ab', 'demo/b');
     await open('owner', 'demo/c');
     expect((await su.query('select id from ai_tasks')).rows).toHaveLength(2);
+  });
+});
+
+/** 「不是这里」 of a ticket whose fix has begun, or was handed in */
+describe('「不是这里」（第 37 条、第 50 条第 26 项）', () => {
+  /** a ticket in project B the AI is at: its task, its conversation, its branch */
+  async function begun(text: string, delivered: boolean) {
+    const r = (await say('ab', { text, fields: { project_id: projectB } })).body as RequestView;
+    const ticketId = r.ticket!.id;
+    const branch = `fix/${crypto.randomUUID()}`;
+    const task = await asOwner(async (tx) => {
+      const [ticket] = await tx.select().from(tickets).where(eq(tickets.id, ticketId));
+      const made = await createTask(tx, A, {
+        title: '修它',
+        goal: '修它',
+        ticket: ticket!,
+        acceptance: [],
+        constraints: [],
+        repoPaths: [],
+        paths: [],
+        aiNotes: null,
+        parentTaskId: null,
+      });
+      return made;
+    });
+    const status = delivered ? 'delivered' : 'fixing';
+    await su.query(`update rounds set status = $2 where ticket_id = $1`, [ticketId, status]);
+    await su.query(`update tickets set status = $2 where id = $1`, [
+      ticketId,
+      delivered ? 'in_review' : 'fixing',
+    ]);
+    await su.query(`update ai_tasks set branch = $2 where id = $1`, [task.taskId, branch]);
+    return { r, ticketId, old: [ticketId, task.taskId, task.sessionId, branch] };
+  }
+  const notHere = (who: Who, r: RequestView, more: object = {}) =>
+    call(who, 'POST', `/requests/${r.id}/not-here`, { rev: r.rev, ...more });
+  const fresh = async (who: Who, id: string) =>
+    (await call(who, 'GET', `/requests/${id}`)).body as RequestView;
+  /** everything a reader of the new ticket gets, and every row that hangs on it */
+  async function traces(ticketId: string) {
+    const rows = await su.query(
+      `select (select coalesce(json_agg(r), '[]') from rounds r where r.ticket_id = $1)::text
+           || (select coalesce(json_agg(t), '[]') from ai_tasks t where t.work_item_id = $1)::text
+           || (select coalesce(json_agg(s), '[]') from ai_sessions s where s.work_item_id = $1)::text as all`,
+      [ticketId],
+    );
+    const page = await call('owner', 'GET', `/tickets/${ticketId}`);
+    expect(page.status).toBe(200);
+    return JSON.stringify(page.body) + (rows.rows[0].all as string);
+  }
+
+  it.each([
+    ['已开修', false],
+    ['已交付', true],
+  ])(
+    '手动建的，%s：换到对的地方是一张新单，编号不变，旧任务、旧分支、旧对话都不带过来',
+    async (name, delivered) => {
+      const { r, ticketId, old } = await begun(`手动建的 ${name}`, delivered);
+      const no = r.ticket!.no;
+      expect((await fresh('ab', r.id)).can.move).toBe(true);
+      // a place one does not see is refused like one that is not there, and nothing stops
+      expect(await notHere('ab', r, { place: projectC })).toMatchObject({
+        status: 404,
+        body: { code: 'request.place_unavailable' },
+      });
+      const moved = (await notHere('ab', r, { place: A.projectId })).body as RequestView;
+      expect(moved).toMatchObject({
+        id: r.id,
+        status: 'ticketed',
+        place: { project_id: A.projectId, by: 'person', sure: true },
+        moved: { by: 'person' },
+        ticket: { no },
+      });
+      expect(moved.ticket!.id).not.toBe(ticketId);
+      const all = await traces(moved.ticket!.id);
+      for (const trace of old) expect(all).not.toContain(trace);
+      const was = await su.query(
+        `select t.deleted_at is not null as gone, t.seq_no,
+              (select array_agg(distinct r.status) from rounds r where r.ticket_id = t.id) as rounds
+         from tickets t where t.id = $1`,
+        [ticketId],
+      );
+      expect(was.rows).toEqual([{ gone: true, seq_no: null, rounds: ['stopped'] }]);
+      expect((await call('owner', 'GET', `/tickets/${ticketId}`)).status).toBe(404);
+      // said again from a page that was open: the row has changed
+      expect((await notHere('ab', r, { place: projectB })).status).toBe(409);
+    },
+  );
+
+  it('审核通过以后不能再换；人指定的地方 AI 不能自己换', async () => {
+    const { r, ticketId } = await begun('已经通过的', true);
+    expect(
+      await asOwner((tx, ctx) => moveByAi(tx, ctx, ticketId, '不在这', DEFAULT_FIND_SETTINGS)),
+    ).toBe(false);
+    await su.query(`update tickets set status = 'approved' where id = $1`, [ticketId]);
+    const now = await fresh('ab', r.id);
+    expect(now.can.move).toBe(false);
+    expect(await notHere('ab', now)).toMatchObject({
+      status: 409,
+      body: { code: 'request.locked' },
+    });
+  });
+
+  it('不说在哪就再找一次、不再找这里；AI 自己换最多 1 次，再不对就问人', async () => {
+    const { r } = await begun('AI 找错两次的', false);
+    const no = r.ticket!.no;
+    await su.query(
+      `update ticket_requests set place = place || '{"by":"ai","searched":true}' where id = $1`,
+      [r.id],
+    );
+    const move = async (ticketId: string) =>
+      asOwner((tx, ctx) => moveByAi(tx, ctx, ticketId, '这里没有这句话', DEFAULT_FIND_SETTINGS));
+    expect(await move(r.ticket!.id)).toBe('finding');
+    const place = async () =>
+      (await su.query(`select place from ticket_requests where id = $1`, [r.id])).rows[0].place;
+    expect(await place()).toMatchObject({ project_id: null, excluded: [projectB], ai_moves: 1 });
+    await settle();
+    const again = (await answer('ab', await fresh('ab', r.id), A.projectId)).body as RequestView;
+    expect(again.ticket!.no).toBe(no);
+    await su.query(`update ticket_requests set place = place || '{"by":"ai"}' where id = $1`, [
+      r.id,
+    ]);
+    expect(await move(again.ticket!.id)).toBe('asking');
+    const asking = await fresh('ab', r.id);
+    expect(asking).toMatchObject({ status: 'asking', ticket: null, moved: { by: 'ai' } });
+    expect((await place()).excluded.sort()).toEqual([projectB, A.projectId].sort());
+    // the person's word counts, also for a place the AI ruled out
+    const said = (await answer('ab', asking, projectB)).body as RequestView;
+    expect(said).toMatchObject({ status: 'ticketed', ticket: { no } });
+  });
+});
+
+describe('第一次就找对、平均停几次（第 44 条、第 50 条第 19 项）', () => {
+  it('找对、改过、人指定、问过各一张：只数 AI 找过的，停下来等人的都算上', async () => {
+    const stats = async (who: Who = 'owner') =>
+      (await call(who, 'GET', '/requests/stats')).body as RequestStats;
+    await su.query(`update ticket_requests set created_at = now() - interval '60 days'`);
+    expect(await stats()).toEqual({ total: 0, first_right: 0, asked: 0, stops_per_ticket: 0 });
+
+    const at = { project_id: projectB };
+    const made = [];
+    for (const text of ['找对的', '改过的', '人指定的', '问过的'])
+      made.push((await say('ab', { text, fields: at })).body as RequestView);
+    const [right, moved, , asked] = made;
+    const set = (r: RequestView, place: object, times = 0) =>
+      su.query(
+        `update ticket_requests set place = place || $2::jsonb, asked_count = $3 where id = $1`,
+        [r.id, JSON.stringify({ searched: true, ...place }), times],
+      );
+    await set(right!, { by: 'ai' });
+    await set(moved!, { by: 'person', moved: { by: 'person', at: new Date().toISOString() } });
+    await set(asked!, { by: 'person' }, 1);
+    expect(await stats()).toEqual({ total: 3, first_right: 1, asked: 1, stops_per_ticket: 0 });
+
+    // one ticket stopped for help once, in another a question of the AI kept it waiting
+    await asOwner(async (tx, ctx) => {
+      const [round] = await tx.select().from(rounds).where(eq(rounds.ticketId, right!.ticket!.id));
+      await updateRow(tx, ctx, rounds, round!.id, { status: 'needs_help' } as never);
+      const [ticket] = await tx.select().from(tickets).where(eq(tickets.id, moved!.ticket!.id));
+      const { sessionId } = await createTask(tx, A, {
+        title: '修它',
+        goal: '修它',
+        ticket: ticket!,
+        acceptance: [],
+        constraints: [],
+        repoPaths: [],
+        paths: [],
+        aiNotes: null,
+        parentTaskId: null,
+      });
+      const [s] = await tx.select().from(aiSessions).where(eq(aiSessions.id, sessionId));
+      for (const [id, question] of [
+        [1, { text: '哪个对？', blocked: 'only_person' }],
+        [2, { text: '顺口一问' }],
+      ] as const)
+        await tx.insert(aiRecordEntries).values({
+          workspaceId: A.workspaceId,
+          durableSessionId: s!.durableSessionId,
+          id,
+          conversationId: 1,
+          commitSeq: id,
+          record: {
+            kind: 'pi.tool-result',
+            model: [{ toolName: 'ask_person', details: { question } }],
+          },
+        } as never);
+    });
+    const want = { total: 3, first_right: 1, asked: 1, stops_per_ticket: 2 / 3 };
+    expect(await stats()).toEqual(want);
+    // whoever sees fewer tickets reads the same two numbers
+    expect(await stats('solo')).toEqual(want);
   });
 });

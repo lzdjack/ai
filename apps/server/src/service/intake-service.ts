@@ -42,6 +42,7 @@ import {
   type TriggerRow,
   type RequestPlace,
   type RequestReason,
+  type TicketKind,
   type UncoveredValue,
   type DeleteConfigQuery,
   type DeleteResult,
@@ -74,6 +75,7 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork, renewLease } from '../orchestrator/queue.ts';
+import { queueFind } from '../repo/find-code-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -96,6 +98,7 @@ import {
   startWaitingRounds,
   ticketNo,
   ticketSummary,
+  type TicketExtras,
 } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
 
@@ -568,7 +571,13 @@ export async function hintsOf(tx: Tx, rows: Request[]) {
 const named = (rules: Rule[]) => [...new Set(rules.flatMap((t) => t.projectId ?? []))];
 
 /** A waiting report whose place a person chose: the ticket collection would have made there (06 §4.5). */
-export function ticketOfCollected(tx: Tx, ctx: ActorCtx, r: Request, projectId: string) {
+export function ticketOfCollected(
+  tx: Tx,
+  ctx: ActorCtx,
+  r: Request,
+  projectId: string,
+  x?: CollectedExtras,
+) {
   // its earlier tickets count wherever they are, also where this person does not see them
   return withAllProjects(tx, async () => {
     const item = r.item as WaitingItem;
@@ -576,7 +585,7 @@ export function ticketOfCollected(tx: Tx, ctx: ActorCtx, r: Request, projectId: 
     const rule =
       rules.find((t) => t.projectId === projectId) ??
       foundBy(item, rules).find((t) => !t.projectId);
-    return intakeOne(tx, ctx, r.connectorId!, item, projectId, rule);
+    return intakeOne(tx, ctx, r.connectorId!, item, projectId, rule, x);
   });
 }
 
@@ -883,7 +892,7 @@ async function collectItem(
       .limit(1);
     if (known)
       return take(tx, ctx, at.connectorId, item, {
-        place: { project_id: known.projectId, by: 'rule' },
+        place: { project_id: known.projectId, by: 'rule', sure: true },
         rule: undefined,
       });
   }
@@ -910,11 +919,11 @@ async function placeOf(tx: Tx, taking: Rule[]): Promise<Placed | null> {
   if (ids.length > 1 || !taking.length) return null;
   if (ids.length)
     return {
-      place: { project_id: ids[0]!, by: 'rule' },
+      place: { project_id: ids[0]!, by: 'rule', sure: true },
       rule: taking.find((t) => t.projectId === ids[0]),
     };
   const only = await onlyPlace(tx, null);
-  return only ? { place: { project_id: only, by: 'only' }, rule: taking[0] } : null;
+  return only ? { place: { project_id: only, by: 'only', sure: true }, rule: taking[0] } : null;
 }
 
 /** The row of this hand-over; also one a person took off the list. The connector is locked by now. */
@@ -952,13 +961,16 @@ async function take(
   to: Placed,
 ): Promise<CollectRunItem | null> {
   const had = await requestOf(tx, connectorId, item);
-  if (dropped(had)) return null;
+  // moved away from where it was and looked for again: the ticket comes from there (第 37 条)
+  if (dropped(had) || (had?.movedFromTicketId && !had.ticketId)) return null;
   const out = await intakeOne(tx, ctx, connectorId, item, to.place.project_id, to.rule);
   const made = out.result === 'created' || out.result === 'waiting_onboard';
+  // a request already ticketed keeps what was said of its place (「不是这里」, how it was found)
+  const place = had?.place?.project_id === out.project_id ? had.place : null;
   const done = {
     status: 'ticketed',
     reason: null,
-    place: { ...to.place, project_id: out.project_id! },
+    place: place ?? { ...to.place, project_id: out.project_id! },
     ticketId: out.ticket_id,
   };
   if (had && (made || had.status !== 'ticketed'))
@@ -1048,28 +1060,40 @@ async function wait(
     );
   if (ticket) return null;
   const had = await requestOf(tx, connectorId, item);
+  // a report the rules take but name no place for: the AI looks for the code (第 32、33 条)
+  const state =
+    reason === 'not_found' ? { status: 'finding', reason: null } : { status: 'waiting', reason };
   if (!had) {
-    const row = await insertRow(tx, ctx, ticketRequests, {
-      ...kept(connectorId, item),
-      status: 'waiting',
-      reason,
-    });
+    const row = await insertRow(tx, ctx, ticketRequests, { ...kept(connectorId, item), ...state });
+    if (state.status === 'finding') await queueFind(tx, ctx, row.id);
     await publishRequest(tx, ctx, row);
     return resultOf(item, 'waiting', row.id);
   }
+  if (dropped(had)) return null;
+  // looked for already, or being looked for, or a person was asked: only what the report says is renewed
+  if (had.status !== 'waiting' || !WAITS_FOR_RULE.has(had.reason ?? '')) {
+    if (had.status !== 'ticketed' && !isDeepStrictEqual(had.item, JSON.parse(JSON.stringify(item))))
+      await publishRequest(
+        tx,
+        ctx,
+        await updateRow(tx, ctx, ticketRequests, had.id, kept(connectorId, item) as never),
+      );
+    return null;
+  }
   const same =
     had.reason === reason && isDeepStrictEqual(had.item, JSON.parse(JSON.stringify(item)));
-  if (had.status === 'waiting' && !dropped(had) && !same)
-    await publishRequest(
-      tx,
-      ctx,
-      await updateRow(tx, ctx, ticketRequests, had.id, {
-        ...kept(connectorId, item),
-        reason,
-      } as never),
-    );
+  if (same) return null;
+  const row = await updateRow(tx, ctx, ticketRequests, had.id, {
+    ...kept(connectorId, item),
+    ...state,
+  } as never);
+  if (state.status === 'finding') await queueFind(tx, ctx, row.id);
+  await publishRequest(tx, ctx, row);
   return null;
 }
+
+/** why a report waits for its rules (or for itself), not for a place */
+const WAITS_FOR_RULE = new Set<string>(['field_unmatched', 'skipped_transient']);
 
 /** Everybody hears that a request changed; what it says is read by those who may (request-service.ts). */
 export function publishRequest(tx: Tx, ctx: ActorCtx, r: Request) {
@@ -1083,7 +1107,7 @@ export function publishRequest(tx: Tx, ctx: ActorCtx, r: Request) {
 }
 
 /** Active members bound to these external people, and who is missing (06 §4.4). */
-async function peopleOf(tx: Tx, connectorId: string, persons: ExternalPerson[]) {
+export async function peopleOf(tx: Tx, connectorId: string, persons: ExternalPerson[]) {
   if (!persons.length) return { found: [] as string[], missing: [] as ExternalPerson[] };
   const rows = await tx
     .select({ userId: identities.userId, externalId: identities.externalId })
@@ -1110,6 +1134,16 @@ async function peopleOf(tx: Tx, connectorId: string, persons: ExternalPerson[]) 
   };
 }
 
+/** What was found out while its code was looked for, or was so on the ticket it replaces (第 33、37 条). */
+export interface CollectedExtras extends TicketExtras {
+  kind?: TicketKind;
+  /** where the report itself says nothing the rules can map */
+  priority?: string;
+  envCode?: string;
+  /** the replaced ticket's own, whatever the rules say */
+  was?: { priority: string; reopenSeq: number; triggerId: string | null };
+}
+
 /** One report for one project: dedup, then a ticket (06 §4.2–§4.4). */
 async function intakeOne(
   tx: Tx,
@@ -1118,6 +1152,7 @@ async function intakeOne(
   item: IntakeItem,
   projectId: string,
   trigger: typeof triggers.$inferSelect | undefined,
+  x: CollectedExtras = {},
 ): Promise<CollectRunItem> {
   const base = {
     external_id: item.external_id,
@@ -1205,14 +1240,18 @@ async function intakeOne(
   const em = mappingOf<EnvFieldMapping>(trigger?.envFieldMapping, DEFAULT_ENV_MAPPING);
   const fixers = await peopleOf(tx, connectorId, item.fixers);
   const testers = await peopleOf(tx, connectorId, item.testers);
+  const { was, priority, envCode, ...extras } = x;
   const { ticket, waiting } = await createCollectedTicket(tx, ctx, {
+    ...extras,
     projectId,
     connectorId,
-    triggerId: trigger?.id ?? null,
-    reopenSeq: earlier.length,
+    triggerId: was ? was.triggerId : (trigger?.id ?? null),
+    reopenSeq: was?.reopenSeq ?? earlier.length,
     item,
-    priority: (item.priority_raw && pm.values[item.priority_raw]) || pm.default,
-    envCode: (item.env_raw && em.values[item.env_raw]) || em.default,
+    priority:
+      was?.priority ??
+      ((item.priority_raw && pm.values[item.priority_raw]) || priority || pm.default),
+    envCode: (item.env_raw && em.values[item.env_raw]) || envCode || em.default,
     assignees: fixers.found,
     reporterId: testers.found[0] ?? null,
   });

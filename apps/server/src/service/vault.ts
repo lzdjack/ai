@@ -2,7 +2,17 @@
 // （解开它的配置）、调插件的服务、读仓库里的说明文件。回合进程（ai-worker）不拿主密钥，经本机 socket 找它
 // （vault-socket.ts），只拿回结果；插件答回来的东西里出现这次发出去的密钥值，一律抹掉再交给模型。
 import type { McpToolResult } from '@cloudcraft/core-protocol';
-import type { Db } from '../db/client.ts';
+import { inFolder, insidePath } from '@cloudcraft/kernel-git/search';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { withAiSessionTx } from '../ai/sessions.ts';
+import { placeForSession, type CodePlace } from '../repo/find-code-repo.ts';
+import {
+  readCode,
+  searchCode,
+  type As,
+  type CodeRead,
+  type CodeSearch,
+} from './code-search-service.ts';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { aiTasks, flowInstances, nodeRuns, repos, users } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
@@ -70,7 +80,23 @@ export interface TaskGit {
   author: { name: string; email: string };
 }
 
+/**
+ * A search or a read while a request's code is looked for (06 §16.20.1 第 33、38 条): the session asking, by
+ * the lease it holds, and the place by the number it was given.
+ */
+export interface VaultCodeAsk {
+  ws: string;
+  session: { id: string; token: number };
+  place: string;
+}
+
 export interface Vault {
+  /**
+   * Whose session it is and what that person may look at is worked out here again, each time; null: no such
+   * place, whether it does not exist or they do not see it — then nothing is searched.
+   */
+  searchPlace(a: VaultCodeAsk, query: string, limit: number): Promise<CodeSearch | null>;
+  readPlace(a: VaultCodeAsk, path: string, from: number, to: number): Promise<CodeRead | null>;
   pluginCall(c: VaultPluginCall): Promise<VaultPluginOutcome>;
   /** the guides kept in the repositories of the projects this person manages */
   repoGuides(ws: string, userId: string): Promise<RepoFile[]>;
@@ -103,7 +129,36 @@ export function localVault(
   sources: SourceSettings,
   plugins: PluginSettings | undefined,
 ): Vault {
+  const codeAt = async <T>(
+    a: VaultCodeAsk,
+    look: (as: As, p: CodePlace) => Promise<T>,
+  ): Promise<T | null> => {
+    const lease = { workspaceId: a.ws, durableSessionId: a.session.id, token: a.session.token };
+    const as: As = {
+      workspaceId: a.ws,
+      inTx: (fn) =>
+        withAiSessionTx(db, lease, (orm) =>
+          fn(orm as unknown as Tx, {
+            workspaceId: a.ws,
+            actorUserId: null,
+            clientSource: 'ai',
+          } satisfies ActorCtx),
+        ),
+    };
+    const p = await as.inTx((tx) => placeForSession(tx, a.session.id, a.place));
+    return p && look(as, p);
+  };
   return {
+    // one repository of several projects: only this project's own folder is searched and read
+    searchPlace: (a, query, limit) =>
+      codeAt(a, (as, p) => searchCode({ db, sources }, as, p.repoId, query, limit, p.packageDir)),
+    readPlace: (a, path, from, to) =>
+      codeAt(a, async (as, p) => {
+        const file = insidePath(path);
+        if (!file || !inFolder(file, p.packageDir))
+          return { looked: true, found: false, why: 'missing' } as const;
+        return readCode({ db, sources }, as, p.repoId, file, from, to);
+      }),
     async pluginCall(c) {
       const o = needPlugins(plugins);
       const job = await inWorkspace(

@@ -4,8 +4,12 @@ import {
   CreateRequest,
   DeleteRequestQuery,
   DeleteResult,
+  NotHere,
   RequestList,
   RequestListQuery,
+  RequestRev,
+  RequestStats,
+  RequestStatsQuery,
   RequestView,
   TICKET_FILE_TYPES,
   TicketAttachment,
@@ -58,6 +62,12 @@ export function requestRoutes(
         .send(await rq.createRequest(db, user(req), p<WsP>(req).ws, req.body as CreateRequest)),
   );
   app.get(
+    '/v1/workspaces/:ws/requests/stats',
+    { schema: { params: Ws, querystring: RequestStatsQuery, response: { 200: RequestStats } } },
+    async (req) =>
+      rq.requestStats(db, user(req), p<WsP>(req).ws, (req.query as RequestStatsQuery).days),
+  );
+  app.get(
     '/v1/workspaces/:ws/requests/:id',
     { schema: { params: Item, response: View } },
     async (req) => rq.getRequest(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
@@ -84,6 +94,36 @@ export function requestRoutes(
         p<ItemP>(req).ws,
         p<ItemP>(req).id,
         req.body as AnswerRequest,
+      ),
+  );
+  app.post(
+    '/v1/workspaces/:ws/requests/:id/not-here',
+    { schema: { params: Item, body: NotHere, response: View } },
+    async (req) =>
+      rq.notHere(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as NotHere),
+  );
+  app.post(
+    '/v1/workspaces/:ws/requests/:id/restart',
+    { schema: { params: Item, body: RequestRev, response: View } },
+    async (req) =>
+      rq.restartRequest(
+        db,
+        user(req),
+        p<ItemP>(req).ws,
+        p<ItemP>(req).id,
+        (req.body as RequestRev).rev,
+      ),
+  );
+  app.post(
+    '/v1/workspaces/:ws/requests/:id/hand-over',
+    { schema: { params: Item, body: RequestRev, response: View } },
+    async (req) =>
+      rq.handOverRequest(
+        db,
+        user(req),
+        p<ItemP>(req).ws,
+        p<ItemP>(req).id,
+        (req.body as RequestRev).rev,
       ),
   );
   // the body is the file, read as it comes onto the disk, never whole in memory

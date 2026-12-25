@@ -11,6 +11,7 @@ import type {
 import {
   CodeIcon,
   FileIcon,
+  ImageIcon,
   LayersIcon,
   SparkleOutlineIcon,
   TerminalIcon,
@@ -18,7 +19,9 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useMemo, useState } from 'react';
+import { useFiles } from './review-parts.tsx';
 import { lineDiff } from './skill-text.ts';
+import { FileViewer } from './ticket-files.tsx';
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path;
 const SETUP_NO = { connect: 1, repos: 2, envs: 3, check: 4 } as const;
@@ -35,7 +38,7 @@ export function refPlace(r: AiRef, t: Translate): string {
   }
   if (r.kind === 'log')
     return t('ai.ref.log', { step: r.step_title ?? r.step_key ?? '', n: r.attempt_no ?? 1 });
-  if (r.kind === 'skill' || r.kind === 'card_action') return r.title ?? '';
+  if (r.kind === 'skill' || r.kind === 'card_action' || r.kind === 'file') return r.title ?? '';
   const no = r.setup_step ? SETUP_NO[r.setup_step] : 1;
   return t('ai.ref.setup', { n: no, step: t(`ob.s${no}.name`) });
 }
@@ -56,15 +59,54 @@ export const RefIcon = ({ r, size = 13 }: { r: AiRef; size?: number }) =>
     <CodeIcon width={size} height={size} />
   ) : r.kind === 'log' ? (
     <TerminalIcon width={size} height={size} />
+  ) : r.kind === 'file' ? (
+    <ImageIcon width={size} height={size} />
   ) : r.kind === 'skill' ? (
     <FileIcon width={size} height={size} />
   ) : (
     <LayersIcon width={size} height={size} />
   );
 
+/** 随话贴的截图：小图挂在话上面，点开看大图 */
+function SentPicture(p: { id: string; name: string; image: (id: string) => Promise<string> }) {
+  const [open, setOpen] = useState(false);
+  const url = useFiles([p.id], p.image)[p.id];
+  return (
+    <>
+      <button
+        type="button"
+        className="shot wb-shot wb-me-shot is-link rv-plain"
+        aria-label={p.name}
+        title={p.name}
+        onClick={() => setOpen(true)}
+      >
+        {url && url !== 'loading' && url !== 'failed' ? <img src={url} alt="" /> : null}
+      </button>
+      {open ? (
+        <FileViewer
+          file={{ id: p.id, name: p.name, video: false }}
+          image={p.image}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /** 挂在用户的话上面的引用卡；代码带着问的时候那几行 */
-export function RefQuote({ r }: { r: AiRef }) {
+export function RefQuote({ r, image }: { r: AiRef; image?: (id: string) => Promise<string> }) {
   const t = useT();
+  if (r.kind === 'file' && r.file_id && image && /\.(png|jpe?g|webp|gif)$/i.test(r.title ?? ''))
+    return <SentPicture id={r.file_id} name={r.title ?? ''} image={image} />;
+  if (r.kind === 'file')
+    return (
+      <div className="wb-file">
+        <span className="wb-file-ic">
+          <RefIcon r={r} size={15} />
+        </span>
+        <span className="f13 w6 ell">{r.title}</span>
+      </div>
+    );
   const text = r.kind === 'code' ? (r.location?.text ?? '') : '';
   const lines = text ? text.split('\n') : [];
   // 几行一起问时每行前面是 +/-/空格；有删掉的行就不标行号

@@ -827,6 +827,13 @@
       "when": 1798176152421,
       "tag": "0117_glossy_kat_farrell",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1798177722074,
+      "tag": "0118_same_silver_fox",
+      "breakpoints": true
     }
   ]
 }

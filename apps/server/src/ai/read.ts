@@ -249,6 +249,7 @@ export interface ToolCards {
   missing?: string;
   step?: AiTaskStep;
   task_session_id?: string;
+  request_id?: string;
 }
 
 /** 一页会话记录整理成显示用的条目；最早的在前 */
@@ -438,6 +439,7 @@ export async function transcript(
           'layout_draft',
           'step',
           'task_session_id',
+          'request_id',
         ]),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {

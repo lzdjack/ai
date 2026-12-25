@@ -115,7 +115,7 @@ export function IntakeSources(p: {
     r.result === 'waiting'
       ? !!waitingOf(r)
       : r.missing_people && !!r.ticket_id && openIssue.has(r.ticket_id);
-  const todo = recent.filter(needsAction);
+  const todo = recent.filter((r) => needsAction(r) && waitingOf(r)?.status !== 'finding');
 
   const collect = async (id: string) => {
     setQueued((q) => ({ ...q, [id]: true }));
@@ -345,6 +345,8 @@ export function IntakeSources(p: {
           {t('ik.recent.go_bind')}
         </button>
       );
+    if (waitingOf(r)?.status === 'finding')
+      return <span className="f12 t3">{t('request.row.finding')}</span>;
     return (
       <button type="button" className="ob-lnk w6" onClick={() => setAnswering(r.request_id)}>
         {t('ik.recent.answer')}

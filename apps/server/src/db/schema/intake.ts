@@ -20,14 +20,48 @@ import {
   REQUEST_STATUSES,
   TRIGGER_DEFAULTS,
   type FieldCondition,
+  type RequestCandidate,
+  type RequestEvidence,
   type RequestFields,
   type RequestPlace,
+  type RequestQuestion,
 } from '@cloudcraft/core-protocol';
 import { connectors, secretItems } from './sources.ts';
 import { deletion, enumCheck, projects, projectTable, users, workspaceTable } from './tenant.ts';
 import { tickets } from './tickets.ts';
 
 const ts = () => timestamp({ withTimezone: true });
+
+/** Where a request's code is, and how it came to be there (§16.20.1 第 33～37 条). */
+export interface StoredPlace {
+  /** null: the last one was wrong and the right one is not known yet */
+  project_id: string | null;
+  by: RequestPlace['by'] | null;
+  sure: boolean;
+  /** 「不是这里」 was said of these: neither searched nor offered again */
+  excluded?: string[];
+  /** the AI looked for it: counted in 「第一次就找对」 (第 44 条) */
+  searched?: true;
+  /** how long the search took that found it */
+  took_sec?: number;
+  /** how often the AI that fixes it found it to be somewhere else */
+  ai_moves?: number;
+  moved?: { by: 'person' | 'ai'; at: string };
+  /** looked for once more by itself, because some code could not be read the first time (第 34 条) */
+  again?: true;
+  /** handed over (第 38 条): how much of the words is its author's own */
+  said?: number;
+}
+
+/** What it was found by, and other places that fit (第 35 条). */
+export interface StoredLeads {
+  evidence: RequestEvidence[];
+  others: RequestCandidate[];
+  /** a few words of the report that name the place */
+  phrase?: string;
+  /** what the AI that fixed it saw before it said it is somewhere else (第 35 条「发现找错了自己换」) */
+  clues?: string[];
+}
 
 /**
  * A trigger on one ticket-source connector (06 §4.1): one per project, and at most one that names no
@@ -127,14 +161,14 @@ export const ticketRequests = workspaceTable(
     fields: jsonb().$type<RequestFields>().notNull().default({}),
     status: text().notNull(),
     reason: text(),
-    place: jsonb().$type<RequestPlace>(),
-    /** what was asked and the places offered (SE3b) */
-    question: jsonb(),
+    place: jsonb().$type<StoredPlace>(),
+    /** what was asked and the places offered (第 36 条) */
+    question: jsonb().$type<RequestQuestion>(),
     askedUserId: uuid().references(() => users.id),
     /** whose permissions the search runs with (第 38 条); null: collected, the whole workspace */
     scopeUserId: uuid().references(() => users.id),
-    /** files, lines and quotes found, handed to the AI that fixes it (SE3b) */
-    leads: jsonb(),
+    /** files, lines and quotes found, handed to the AI that fixes it (第 35 条) */
+    leads: jsonb().$type<StoredLeads>(),
     /** 「不是这里」: the ticket this one replaces (第 37 条) */
     movedFromTicketId: uuid(),
     askedCount: integer().notNull().default(0),

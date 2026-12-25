@@ -224,12 +224,13 @@ drop trigger if exists cc_append_only on ai_session_views;
 drop trigger if exists cc_visible_to_creator on ai_session_views;
 drop trigger if exists cc_audit_probe on ai_session_views;
 
--- ai_sessions (workspace)
+-- ai_sessions (workspace, definer)
 alter table ai_sessions enable row level security;
 alter table ai_sessions force row level security;
 drop policy if exists cc_tenant on ai_sessions;
 create policy cc_tenant on ai_sessions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on ai_sessions;
+create policy cc_definer on ai_sessions to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_sessions;
 drop trigger if exists cc_visible_to_creator on ai_sessions;
 drop trigger if exists cc_audit_probe on ai_sessions;

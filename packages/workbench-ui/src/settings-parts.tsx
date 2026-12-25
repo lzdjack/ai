@@ -40,6 +40,7 @@ import type {
   SetSkillStageRequest,
   SkillDetail,
   SkillListItem,
+  RequestStats,
   SkillStageView,
   TeamAgentStats,
   TeamAgentView,
@@ -110,6 +111,8 @@ export interface PlatformCalls {
   skills(): Promise<SkillListItem[]>;
   skill(id: string): Promise<SkillDetail>;
   teamAgentStats(days?: number): Promise<TeamAgentStats>;
+  /** how well the code is found (06 §16.20.1 第 44 条) */
+  requestStats(days: number): Promise<RequestStats>;
 }
 
 /** 403: the page says who may see it instead of showing an error. */

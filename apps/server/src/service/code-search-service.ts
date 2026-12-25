@@ -19,6 +19,7 @@ import { errText } from '@cloudcraft/kernel-git';
 import {
   codeCache,
   hitOut,
+  inFolder,
   insidePath,
   isSecretFile,
   linesOf,
@@ -34,7 +35,7 @@ import {
 } from '@cloudcraft/kernel-git/search';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { withLeaseTx, type Db, type Lease, type Tx } from '../db/client.ts';
+import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { connectors, repos, runners, workItems } from '../db/schema/index.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { CODE_FETCH, queueCodeFetch } from './code-fetch-queue.ts';
@@ -55,8 +56,15 @@ const LEASE_SECONDS = 12 * 60;
 
 type Obj = Record<string, unknown>;
 type Deps = { db: Db; sources: SourceSettings };
-/** as whom the repository is read (row security); see above for what is not checked */
-type As = { workspaceId: string; userId: string };
+/**
+ * as whom the repository is read (row security); see above for what is not checked. `inTx`: the caller's own
+ * way in, for one nobody owns (a report collected for the whole workspace)
+ */
+export type As = { workspaceId: string } & ({ userId: string } | { inTx: InTx });
+type InTx = <T>(fn: (tx: Tx, ctx: ActorCtx) => Promise<T>) => Promise<T>;
+
+const enter = <T>(d: Deps, as: As, fn: (tx: Tx, ctx: ActorCtx) => Promise<T>): Promise<T> =>
+  'inTx' in as ? as.inTx(fn) : inWorkspace(d.db, as.userId, as.workspaceId, fn);
 
 // ---------- which way a repository is looked at ----------
 
@@ -184,9 +192,7 @@ async function ask<T extends CodeSearch | CodeRead>(
   const signal = AbortSignal.timeout(waitMs);
   try {
     return await within(signal, async () => {
-      const o = await inWorkspace(d.db, as.userId, as.workspaceId, (tx) =>
-        openRepo(tx, d.sources, as.workspaceId, repoId),
-      );
+      const o = await enter(d, as, (tx) => openRepo(tx, d.sources, as.workspaceId, repoId));
       if (!o) throw new ApiFailure(404, 'repo.not_found');
       // what an executor may take: it answers a little before the wait is over
       return f(o, signal, () => Math.max(500, ends - Date.now() - 1000));
@@ -213,9 +219,7 @@ async function copyOf(d: Deps, as: As, repoId: string, place: CodePlace, signal:
     if (c) return c;
     if (!asked) {
       asked = true;
-      await inWorkspace(d.db, as.userId, as.workspaceId, (tx, ctx) =>
-        queueCodeFetch(tx, ctx, repoId, { changed: false }),
-      );
+      await enter(d, as, (tx, ctx) => queueCodeFetch(tx, ctx, repoId, { changed: false }));
     }
     if ((cache.failedAt(place) ?? 0) >= since) return 'failed' as const;
     await sleep(POLL_MS);
@@ -248,6 +252,8 @@ const copySpec = (cfg: CodeSearchSettings, p: CodePlace) => ({
  * 200 characters), at most `limit` (100). Secrets are masked; binary files, files over 1 MB and .env-like
  * files are not searched. Takes at most the configured wait (10 seconds). `looked: false` means it could
  * not be looked at, not that nothing is there; a repository that is not attached is `repo.not_found`.
+ * `folder`: only what is inside it, for a repository of several projects. A platform searches the whole
+ * repository; when it gave all it may and none of it is in the folder, that is not "nothing found".
  *
  * 调用前必须先按本人权限筛过：这里不判断这个人能不能看这个仓库（06 §16.20.1 第 34 条）。
  */
@@ -257,6 +263,7 @@ export async function searchCode(
   repoId: string,
   query: string,
   limit: number,
+  folder = '.',
 ): Promise<CodeSearch> {
   const text = searchText(query);
   const max = Math.max(1, Math.min(Math.floor(limit) || 1, SEARCH_MAX_ITEMS));
@@ -264,12 +271,16 @@ export async function searchCode(
     if (!text) return { looked: true, items: [] };
     const { place, remoteId, way } = o;
     const q = { ref: place.branch, query: text, limit: max };
-    const there = { ...q, within_ms: leftMs(), ...copySpec(settingsOf(d.sources), place) };
+    const spec = copySpec(settingsOf(d.sources), place);
+    const there = { ...q, folder, within_ms: leftMs(), ...spec };
     switch (way.kind) {
       case 'platform': {
+        const most = folder === '.' ? max : SEARCH_MAX_ITEMS;
+        const found = await way.search({ ...q, limit: most });
+        const here = found.filter((h) => inFolder(h.path, folder));
+        if (!here.length && found.length >= most) return notLooked('failed');
         // the platform's lines as they are: what is not given out is taken out here
-        const items = (await way.search(q)).flatMap((h) => hitOut(h, text) ?? []).slice(0, max);
-        return { looked: true, items };
+        return { looked: true, items: here.flatMap((h) => hitOut(h, text) ?? []).slice(0, max) };
       }
       case 'folder':
         if (!way.online) return notLooked('offline');
@@ -284,7 +295,7 @@ export async function searchCode(
       case 'copy':
         return onCopy(d, as, repoId, place, signal, leftMs, async (dir, sha) => ({
           looked: true as const,
-          items: await searchCommit(dir, sha, text, max, signal),
+          items: await searchCommit(dir, sha, text, max, signal, folder),
         }));
     }
   });

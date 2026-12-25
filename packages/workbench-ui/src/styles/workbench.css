@@ -1177,6 +1177,11 @@
 .wb-req-more .is-auto .cc-sel-val {
   font-weight: 400;
 }
+.wb-req-unread {
+  margin: auto;
+  gap: 12px;
+  font-size: var(--fs-md);
+}
 .wb-req-pane {
   padding: 18px 26px;
 }
@@ -1384,4 +1389,75 @@
 }
 .wb-halt-h {
   color: var(--ink-orange);
+}
+
+/* 找代码（01 §10.21；定稿图 PC-新建工单-说一句-各种状态 3～10） */
+.rq-row {
+  align-items: flex-start;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  line-height: 1.45;
+}
+.rq-row.is-spin {
+  align-items: center;
+  padding: 10px 13px;
+}
+.rq-row > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.rq-row > .is-ok {
+  color: var(--ink-green);
+}
+.rq-row > .is-on {
+  color: var(--ink-blue);
+}
+.rq-row .f12 {
+  line-height: 1.5;
+}
+.rq-code {
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--fill);
+}
+.rq-other {
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  background: var(--glass-2);
+}
+.rq-warn {
+  align-items: flex-start;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+  color: var(--ink-orange);
+  line-height: 1.5;
+}
+.rq-warn > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.rq-warn .wb-link {
+  margin-left: 4px;
+}
+.rq-block .cc-input,
+.rq-ask .cc-input {
+  height: 36px;
+}
+.rq-ask {
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.rq-card {
+  padding: 14px 16px;
+}
+.rq-why {
+  line-height: 1.6;
+}
+.rq-foot {
+  padding-top: 11px;
+  border-top: 1px solid var(--hair);
 }

@@ -300,19 +300,20 @@ $$;
 -- What a ticket asked people for is done: those notices are read for everyone who was asked. People
 -- read only their own notices (RLS), and who did it is often someone else, so the crossing is here,
 -- within the caller's workspace. p_about: the part of the dedupe key after the event.
-create or replace function app_settle_ticket_notices(p_ticket uuid, p_events text[], p_about text)
+drop function if exists app_settle_ticket_notices(uuid, text[], text);
+create or replace function app_settle_notices(p_ref_type text, p_ref uuid, p_events text[], p_about text)
 returns setof notifications
 language sql volatile security definer set search_path = public, pg_temp as $$
   update notifications
      set read_at = now(), rev = rev + 1, updated_at = now()
    where workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
-     and ref_type = 'ticket' and ref_id = p_ticket and event_type = any(p_events)
+     and ref_type = p_ref_type and ref_id = p_ref and event_type = any(p_events)
      and (p_about is null or starts_with(dedupe_key, event_type || ':' || p_about))
      and read_at is null and deleted_at is null
   returning *
 $$;
-revoke all on function app_settle_ticket_notices(uuid, text[], text) from public;
-grant execute on function app_settle_ticket_notices(uuid, text[], text) to cc_app;
+revoke all on function app_settle_notices(text, uuid, text[], text) from public;
+grant execute on function app_settle_notices(text, uuid, text[], text) to cc_app;
 
 -- ---------- 同域同事自动加入 (M3o, 06 §10.1) ----------
 
@@ -1404,6 +1405,46 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function app_ai_guard_counts(timestamptz) from public;
 grant execute on function app_ai_guard_counts(timestamptz) to cc_app;
+
+-- 自己找代码用掉的 token（06 §16.20.1 第 44 条）：找代码的会话各有主人、别人读不到，这里只给这个空间的合计
+create or replace function app_find_code_tokens(p_since timestamptz) returns bigint
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(u.input + u.cache_write + u.output, 0)
+  from app_ai_usage(array(
+    select s.id from ai_sessions s join ai_durable_sessions d on d.id = s.durable_session_id
+    where s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and s.kind = 'triage' and s.about_kind = 'request' and d.updated_at >= p_since
+  ), p_since) u
+$$;
+revoke all on function app_find_code_tokens(timestamptz) from public;
+grant execute on function app_find_code_tokens(timestamptz) to cc_app;
+
+-- 「第一次就找对」和「平均每张单停几次」（06 §16.20.1 第 44 条）：只数 AI 找过、已经建单的；人一开始就指定的、
+-- 只有一处的不算。停几次 = 修单时停下来问的问题卡 + 转「需要协助」的次数。各人看得到的单不同，这里只给合计
+create or replace function app_request_stats(p_since timestamptz)
+returns table (total bigint, first_right bigint, asked bigint, stops bigint)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with r as (
+    select q.ticket_id, q.place, q.asked_count from ticket_requests q
+    where q.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and q.status = 'ticketed' and q.deleted_at is null and q.created_at >= p_since
+      and q.place->>'searched' = 'true')
+  select count(*),
+    count(*) filter (where place->>'by' = 'ai' and place->'moved' is null),
+    count(*) filter (where asked_count > 0),
+    (select count(*) from r join ai_tasks t on t.work_item_id = r.ticket_id
+       join ai_sessions s on s.id = t.session_id
+       join ai_record_entries e on e.durable_session_id = s.durable_session_id
+      where e.record->>'kind' = 'pi.tool-result'
+        and e.record->'model'->0->>'toolName' = 'ask_person'
+        and e.record->'model'->0->'details'->'question'->>'blocked' is not null)
+    + (select count(*) from r join rounds o on o.ticket_id = r.ticket_id
+         join events v on v.entity_type = 'rounds' and v.entity_id = o.id
+        where v.after_snapshot->>'status' = 'needs_help' and 'status' = any(v.changed_fields))
+  from r
+$$;
+revoke all on function app_request_stats(timestamptz) from public;
+grant execute on function app_request_stats(timestamptz) to cc_app;
 
 -- ---------- 电脑（06 §16.8，AC5-1） ----------
 

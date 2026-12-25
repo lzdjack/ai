@@ -6,6 +6,7 @@ import { inWorkspace } from '../service/iam-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { AttentionSettings } from '../service/attention.ts';
+import type { FindCodeSettings } from '../service/find-code-service.ts';
 import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
@@ -19,6 +20,8 @@ export interface WorkToolDeps {
   proxy?: ModelProxy;
   /** 一张单一轮里最多停下来问人几次（CC_AI_TASK_ASK_MAX）；不传用推荐默认值 */
   askMax?: number;
+  /** 找代码的上限，修单的 AI 自己最多换几次地方（CC_AI_FIND_*）；不传用推荐默认值 */
+  find?: FindCodeSettings;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
   /**

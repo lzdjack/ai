@@ -27,8 +27,16 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AiOrb } from './ai-colleague.tsx';
 import { sizeLabel } from './evidence-retention.tsx';
-import { FieldNote } from './source-fields.tsx';
+import {
+  AskBlock,
+  Finding,
+  useRequest,
+  useRun,
+  type RequestWorld,
+  type Unread,
+} from './request-view.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
+import { shortTime } from './ticket-map.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
@@ -340,12 +348,6 @@ export function NewRequestDialog(p: {
   );
 }
 
-/** the places a report may go to, those its rules name first */
-export const placesFor = <T extends { id: string }>(r: RequestView, places: T[]): T[] => {
-  const named = (x: T) => (r.candidate_project_ids.includes(x.id) ? 0 : 1);
-  return [...places].sort((a, b) => named(a) - named(b));
-};
-
 const FileRow = ({ file }: { file: TicketFile }) => (
   <div className="wb-file">
     <span className="wb-file-ic">
@@ -362,41 +364,58 @@ const FileRow = ({ file }: { file: TicketFile }) => (
   </div>
 );
 
-/** A report nobody knows the place of yet: what was said, and where to send it. */
+/** Instead of a report that cannot be shown; whether it was deleted or is not theirs to see is one sentence. */
+export function RequestUnread(p: { unread: Unread; onRetry: () => void }) {
+  const t = useT();
+  const { unread } = p;
+  return (
+    <div className="cc-empty wb-req-unread" role="status">
+      <span>{unread.gone ? t('request.gone') : unread.why}</span>
+      {unread.gone ? null : (
+        <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onRetry}>
+          {t('request.retry')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A report before its ticket is made (or, for whoever asked another to look, instead of it). */
 export function RequestPane(p: {
-  request: RequestView;
-  /** who said it, or the source it was collected from */
-  by: string;
-  at: string;
-  places: { id: string; name: string }[];
-  onAnswer: (projectId: string) => Promise<void>;
-  onDrop: () => Promise<void>;
+  id: string;
+  world: RequestWorld;
+  /** the source it was collected from */
+  sourceName: (connectorId: string) => string;
+  /** it became a ticket */
+  onTicket: (r: RequestView) => void;
+  onDrop: (r: RequestView) => Promise<void>;
 }) {
   const t = useT();
-  const { request: r } = p;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const places = placesFor(r, p.places);
-  // as many as fit a row; the rest open from 「其他…」
-  const row = places.length > 4 ? places.slice(0, 3) : places;
-  const rest = places.slice(row.length);
-  const run = async (what: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await what();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { world: w, onTicket } = p;
+  const [r, setR, { unread, read }] = useRequest(w, { id: p.id });
+  const { busy, error, run } = useRun();
+  const made = r?.ticket ? r : null;
+  const tell = useRef(onTicket);
+  tell.current = onTicket;
+  useEffect(() => {
+    if (made) tell.current(made);
+  }, [made]);
+  if (!r)
+    return (
+      <main className="glass panel col grow wb-main">
+        {unread ? <RequestUnread unread={unread} onRetry={read} /> : null}
+      </main>
+    );
+  const by = r.created_by ? w.nameOf(r.created_by) : p.sourceName(r.source?.connector_id ?? '');
+  const state = r.progress
+    ? null
+    : t(r.status === 'finding' ? 'request.finding' : 'request.wait.sub');
   return (
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
         <h1 className="ell">{r.title}</h1>
         <div className="f12 t3" style={{ marginTop: 2 }}>
-          {[r.source?.key, t('request.wait.sub')].filter(Boolean).join(' · ')}
+          {[r.source?.key, state].filter(Boolean).join(' · ')}
         </div>
       </header>
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
@@ -411,53 +430,23 @@ export function RequestPane(p: {
               </div>
             ) : null}
             <span className="f12 t3">
-              {p.by} · {p.at}
+              {by} · {shortTime(r.created_at, t)}
             </span>
           </div>
           {r.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
-          <div className="cc-card col g10 wb-req-ask">
-            <FieldNote>
-              {t(
-                r.reason === 'skipped_transient'
-                  ? 'request.wait.skipped_transient'
-                  : 'request.wait.not_found',
-              )}
-            </FieldNote>
-            <div className="f13 t2">{t(places.length ? 'request.pick' : 'request.no_place')}</div>
-            <div className="row g8 wrap">
-              {row.map((x) => (
-                <button
-                  key={x.id}
-                  type="button"
-                  className="cc-btn cc-btn-sm cc-btn-sec"
-                  disabled={busy}
-                  onClick={() => void run(() => p.onAnswer(x.id))}
-                >
-                  {x.name}
-                </button>
-              ))}
-              {rest.length ? (
-                <Pick
-                  value=""
-                  face={<span className="cc-sel-val">{t('request.other')}</span>}
-                  label={t('request.other')}
-                  options={rest.map((x) => [x.id, x.name] as const)}
-                  disabled={busy}
-                  onChange={(id) => void run(() => p.onAnswer(id))}
-                />
-              ) : null}
-              <span className="grow" />
-              <button
-                type="button"
-                className="f12 t3 rv-plain"
-                disabled={busy}
-                onClick={() => void run(p.onDrop)}
-              >
-                {t('request.drop')}
-              </button>
-            </div>
-            {error ? <div className="wb-err">{error}</div> : null}
-          </div>
+          {r.status === 'finding' ? <Finding r={r} /> : <AskBlock r={r} world={w} onNext={setR} />}
+          {r.can.answer ? (
+            <button
+              type="button"
+              className="f12 t3 rv-plain"
+              style={{ alignSelf: 'flex-end' }}
+              disabled={busy}
+              onClick={() => void run(() => p.onDrop(r))}
+            >
+              {t('request.drop')}
+            </button>
+          ) : null}
+          {error ? <div className="wb-err">{error}</div> : null}
         </div>
       </ScrollArea>
     </main>

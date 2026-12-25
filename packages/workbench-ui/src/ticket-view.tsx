@@ -686,6 +686,8 @@ export function TicketView(
     timeline?: ReactNode;
     /** 团队同事分诊卡与补充信息请求（AC9d，排在收单分隔线下面） */
     triage?: ReactNode;
+    /** where the AI found its code (06 §16.20.1 第 37 条), under what was said */
+    found?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -863,10 +865,20 @@ export function TicketView(
                       send,
                     }}
                   />
-                  {i === triageAfter ? p.triage : null}
+                  {i === triageAfter ? (
+                    <>
+                      {p.found}
+                      {p.triage}
+                    </>
+                  ) : null}
                 </Fragment>
               ))}
-              {triageAfter < 0 ? p.triage : null}
+              {triageAfter < 0 ? (
+                <>
+                  {p.found}
+                  {p.triage}
+                </>
+              ) : null}
               {p.timeline}
               <div ref={end} />
             </div>

@@ -199,6 +199,15 @@ describe('模拟 GitLab', { timeout: 30_000 }, () => {
       },
     );
     expect(await raw.text()).toBe('line1 fixed\nline2\n');
+    // 搜代码：不分大小写，带前后两行和起始行号
+    const hits = await api(
+      'GET',
+      `/api/v4/projects/${pid}/search?scope=blobs&search=LINE2&ref=main`,
+      bot,
+    );
+    expect(hits.body).toMatchObject([
+      { path: 'app.txt', startline: 1, data: 'line1 fixed\nline2\n', ref: 'main' },
+    ]);
     // merge_base：a 是 b 的祖先时返回 a；仓里没有的提交照 GitLab 回 400「Could not find ref」
     const mb = (a: string, b: string) =>
       api('GET', `/api/v4/projects/${pid}/repository/merge_base?refs[]=${a}&refs[]=${b}`, bot);
