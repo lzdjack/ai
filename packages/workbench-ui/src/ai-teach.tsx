@@ -114,7 +114,7 @@ function lessonText(x: TaughtLesson, t: Translate): { mark: Mark; title: string;
         title: x.deciders.length
           ? t('teach.lesson.pending', { who })
           : t('teach.lesson.pending_me'),
-        sub: t('teach.lesson.pending_sub', { text: x.text }),
+        sub: t('teach.lesson.pending_sub', { text: x.text.replace(/[。.]$/, '') }),
       };
     case 'unsaid':
       return {
@@ -289,11 +289,7 @@ export function TaughtCard(p: {
       ) : null}
       {unsaid ? (
         <div className="row g8 rq-foot">
-          <span className="f12 t3 grow">
-            {lesson.deciders.length
-              ? t('remembered.wait', { who: namesOf(lesson.deciders, t) })
-              : t('teach.lesson.unsaid_where')}
-          </span>
+          <span className="f12 t3 grow">{t('teach.lesson.unsaid_where')}</span>
           {lesson.can_undo ? (
             <button
               type="button"

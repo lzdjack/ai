@@ -7588,7 +7588,7 @@
   "teach.lesson.known": "Already remembered",
   "teach.lesson.pending": "Noted. Applies to the team once {who} approves",
   "teach.lesson.pending_me": "Noted. Applies to the team once you approve",
-  "teach.lesson.pending_sub": "{text} · Your AI already uses it",
+  "teach.lesson.pending_sub": "{text}. Your AI already uses it",
   "teach.lesson.unsaid": "Not kept yet: {text}",
   "teach.lesson.unsaid_outside": "This came from text written by someone outside, not from you",
   "teach.lesson.unsaid_unclear": "It’s not clear you said this, so it needs an OK first",

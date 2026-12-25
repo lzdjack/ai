@@ -7588,7 +7588,7 @@
   "teach.lesson.known": "这句以前就记着了",
   "teach.lesson.pending": "记下了，等{who}点头后全队生效",
   "teach.lesson.pending_me": "记下了，等你点头后全队生效",
-  "teach.lesson.pending_sub": "{text} · 你的 AI 现在就会用",
+  "teach.lesson.pending_sub": "{text}。你的 AI 现在就会用",
   "teach.lesson.unsaid": "先没记：{text}",
   "teach.lesson.unsaid_outside": "这句是从外面写进来的单里看到的，不是你说的",
   "teach.lesson.unsaid_unclear": "没听出这句是你说的，点过头才会用",
