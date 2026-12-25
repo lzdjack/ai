@@ -11,7 +11,9 @@ import type {
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { evalCases, flowInstances, projects, rounds } from '../db/schema/index.ts';
+import { fixLessonsOf } from '../repo/lessons-repo.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { currentWorkflow } from './workflow-service.ts';
 
@@ -105,8 +107,10 @@ export interface CaseReplay {
   /** the Skills the round's AI steps got, by node key */
   skills: Record<string, NodeSkills>;
   /** what the team had written down that the round started with; what it looked up later is left out */
-  lessons: string[];
+  lessons: ReplayLesson[];
 }
+
+export type ReplayLesson = Pick<RoundLesson, 'id' | 'text' | 'scope'>;
 
 /** The Skills the project's AI steps would get now (an eval run with skills 'current'). */
 export async function currentSkillsOf(tx: Tx, ctx: ActorCtx, projectId: string) {
@@ -161,6 +165,40 @@ export function replayOf(c: FrozenCase): CaseReplay {
         .find(Boolean) ?? []
     )
       .filter((l) => l.via === 'start')
-      .map((l) => l.text),
+      .map(({ id, text, scope }) => ({ id, text, scope })),
+  };
+}
+
+/**
+ * What a replay with the lessons on has (06 §16.20.1 第 16b 条): those its round starts with, and the rest of
+ * the project's and the team's, which it finds only by looking. 'frozen': as the round started, and what was
+ * in force when the case was frozen; 'current': as a round would start now. What was learnt from the case's own
+ * ticket stays out: it would give the answer away.
+ */
+export async function replayLessons(
+  tx: Tx,
+  c: FrozenCase,
+  use: 'frozen' | 'current',
+): Promise<{ start: ReplayLesson[]; more: ReplayLesson[] }> {
+  const now = await fixLessonsOf(tx, c.project_id);
+  const own = new Set(
+    now
+      .filter((l) => l.sourceTicketId === c.ticket_id || l.ticketIds.includes(c.ticket_id))
+      .map((l) => l.id),
+  );
+  const all = now.filter(
+    (l) =>
+      !own.has(l.id) &&
+      (use === 'current' || (l.decidedAt ?? l.createdAt) <= new Date(c.frozen_at)),
+  );
+  const { ticket, lessons } = replayOf(c);
+  const start = (use === 'frozen' ? lessons : await roundLessons(tx, c.project_id, ticket)).filter(
+    (l) => !own.has(l.id),
+  );
+  return {
+    start,
+    more: all
+      .filter((l) => !start.some((x) => x.id === l.id))
+      .map((l) => ({ id: l.id, text: l.text, scope: l.projectId ? 'project' : 'team' })),
   };
 }

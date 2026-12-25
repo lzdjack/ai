@@ -8293,6 +8293,7 @@
   "request.found.moved": "已经换到{place}，重新开始修",
   "request.found.moved_ai": "自己换到了{place}，重新开始修",
   "request.found.still": "{at} · 还是 {no} 这张单",
+  "request.found.learnt": "记住了，下次直接去{place}",
   "request.found.where": "代码在{place}：{why}",
   "request.by.picture": "截图上的「{q}」就写在这里",
   "request.by.report": "「{q}」就写在这里",

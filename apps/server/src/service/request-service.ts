@@ -41,9 +41,11 @@ import {
   lookingAt,
   PERM_MANAGE,
   queueFind,
+  reportText,
   taughtBy,
   type RequestRow as Row,
 } from '../repo/find-code-repo.ts';
+import { placesLearnedFrom } from '../repo/lessons-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { filesForRequest } from './evidence-service.ts';
 import { goOnAttaching, notThatOne } from './find-code-attach.ts';
@@ -51,6 +53,7 @@ import { findAgain, lockRequest } from './find-code-service.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest } from './intake-service.ts';
+import { canDecide, learnPlace } from './lesson-service.ts';
 import { notify, settleRequestNotices } from './notify-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
@@ -309,11 +312,28 @@ export function answerRequest(
       ticketId: made.ticketId,
       decidedBy: userId,
     } as never);
+    if (made.projectId === req.place) await learned(tx, ctx, userId, r, req.place, made.ticketId);
     await settleRequestNotices(tx, ctx, r.id);
     await publishRequest(tx, ctx, row);
     return (await views(tx, userId, [row]))[0]!;
   });
 }
+
+/** 人指了地方：报告里那段话记下来，下次直接去（第 37 条「当场记」） */
+const learned = (
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  r: Row,
+  projectId: string,
+  ticketId: string,
+) =>
+  learnPlace(tx, ctx, userId, {
+    phrase: r.leads?.phrase,
+    report: reportText(r),
+    projectId,
+    ticketId,
+  });
 
 /**
  * 「不是这里」 (第 37 条): with the right place, the ticket goes there — as it is while its fix has not begun,
@@ -326,7 +346,14 @@ export function notHere(
   id: string,
   req: NotHere,
 ): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => notHereTx(tx, ctx, userId, id, req));
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const was = await lockRequest(tx, id);
+    const now = await notHereTx(tx, ctx, userId, id, req);
+    // 没指明去哪、本来就在那儿的不记。对话里教的和它的撤销只走 notHereTx，记不记由那边定
+    if (!req.place || now.place?.project_id !== req.place || now.rev === was!.rev) return now;
+    await learned(tx, ctx, userId, was!, req.place, now.ticket!.id);
+    return (await views(tx, userId, [await requestRow(tx, userId, id)]))[0]!;
+  });
 }
 
 export async function notHereTx(
@@ -359,7 +386,16 @@ export async function notHereTx(
   if (req.place === t.projectId) return done(r);
   const from = t.projectId;
   const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
-  const leads = clues.length ? { evidence: [], others: [], clues } : null;
+  const phrase = r.leads?.phrase;
+  const leads =
+    clues.length || phrase
+      ? {
+          evidence: [],
+          others: [],
+          ...(clues.length ? { clues } : {}),
+          ...(phrase ? { phrase } : {}),
+        }
+      : null;
   if (req.place && (await canChangeProjectTx(tx, t.id))) {
     await moveTicketProjectTx(tx, ctx, t, req.place, {
       actor: userId,
@@ -646,6 +682,13 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
   const mayMove = new Set<string>();
   for (const id of new Set(seenTickets.map((x) => x.projectId)))
     if (await mayCreateIn(tx, userId, id)) mayMove.add(id);
+  const learnt = await placesLearnedFrom(
+    tx,
+    seenTickets.map((x) => x.id),
+  );
+  const mayForget = new Set<string>();
+  for (const id of new Set(learnt.flatMap((l) => l.projectId ?? [])))
+    if (await canDecide(tx, userId, id)) mayForget.add(id);
   const helper = rows.some((r) => mayHandOver(r, userId)) ? await helperFor(tx, userId) : null;
   const sees = (x: { project_id: string }) => seenProjects.has(x.project_id);
   return rows.map((r) => {
@@ -657,6 +700,9 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
     const ticket = hidden ? undefined : seenTickets.find((t) => t.id === r.ticketId);
     const title = ticket?.title ?? requestTitle({ ...r, text }, own);
     const hint = hints.get(r.id);
+    const taughtHere =
+      ticket &&
+      learnt.find((l) => l.sourceTicketId === ticket.id && l.projectId === ticket.projectId);
     const { project_id, by, sure, moved, took_sec } = r.place ?? {};
     const open = r.status === 'waiting' || r.status === 'asking';
     return {
@@ -712,6 +758,14 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
             }
           : null,
       moved: hidden ? null : (moved ?? null),
+      remembered: taughtHere
+        ? {
+            id: taughtHere.id,
+            match: taughtHere.match!,
+            can_undo: mayForget.has(taughtHere.projectId!),
+            rev: taughtHere.rev,
+          }
+        : null,
       helper: mayHandOver(r, userId) ? helper : null,
       handed_to: helpedBy(r, names),
       attach: manages && !hidden ? attachOf(r, names) : null,

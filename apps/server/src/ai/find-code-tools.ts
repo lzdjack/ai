@@ -6,6 +6,8 @@ import { isRecording, TICKET_KINDS, type IntakeItem } from '@cloudcraft/core-pro
 import { arr, fitImage, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import type { UiCalls } from '@cloudcraft/ui-spec';
 import type { Db, Tx } from '../db/client.ts';
+import { ticketRequests } from '../db/schema/index.ts';
+import { updateRow } from '../db/write.ts';
 import {
   approvedAmong,
   byLastTicket,
@@ -560,6 +562,7 @@ const submitPlace = (d: FindCodeToolDeps) => {
           [...places.values()].flatMap((p) => (p.remote ? [[p.projectId, p] as const] : [])),
         );
         const verbatim = (s: string | undefined) => (s && facts.report.includes(s) ? s : undefined);
+        const phrase = verbatim(a.phrase);
         const [best, ...rest] = ranked;
         if (best) {
           const found = {
@@ -568,7 +571,7 @@ const submitPlace = (d: FindCodeToolDeps) => {
               .filter((p) => !remote.has(p.projectId))
               .slice(0, 2)
               .map((p) => ({ project_id: p.projectId, why: whyOf(p, best) })),
-            phrase: verbatim(a.phrase),
+            phrase,
             fields: a.fields ?? {},
             calls,
             sessionId: call.sessionId,
@@ -590,6 +593,11 @@ const submitPlace = (d: FindCodeToolDeps) => {
           const p = places.get(s.place);
           if (p) looked.set(p.projectId, looked.get(p.projectId) || s.looked);
         }
+        // 问了人、人指了地方以后，靠这段话记住（第 37 条「当场记」）
+        if (phrase)
+          await updateRow(tx, ctx, ticketRequests, r.id, {
+            leads: { evidence: [], others: [], ...r.leads, phrase },
+          } as never);
         const attached = new Map([...places].filter(([, p]) => !p.remote));
         await settleNothing(
           tx,

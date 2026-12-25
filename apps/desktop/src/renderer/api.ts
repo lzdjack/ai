@@ -642,6 +642,11 @@ export function requestCalls(ws: string) {
       call<RequestView>('POST', `${w}/requests/${r.id}/restart`, { rev: r.rev }),
     handOver: (r: RequestView) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/hand-over`, { rev: r.rev }),
+    forget: async (r: RequestView) => {
+      const l = r.remembered!;
+      await call<unknown>('DELETE', `${w}/lessons/${l.id}?rev=${l.rev}`);
+      return call<RequestView>('GET', `${w}/requests/${r.id}`);
+    },
     drop: (r: RequestView) => call<unknown>('DELETE', `${w}/requests/${r.id}?rev=${r.rev}`),
   };
 }

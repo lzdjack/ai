@@ -5,12 +5,14 @@
 //
 //   pnpm eval:cases --space <空间> --list                     只列用例
 //   pnpm eval:cases --space <空间> [id 前缀…] [--project 名] [--label approved|rejected] [--limit N]
-//                   [--drill | --model 模型] [--skills frozen|current] [--name 配置名] [--yes] [--as 邮箱]
+//                   [--drill | --model 模型] [--skills frozen|current] [--lessons on|off] [--name 配置名]
+//                   [--yes] [--as 邮箱]
 //
 // 每例一个临时项目：相关仓的基线提交推到模拟 GitLab 本例专用的命名空间（eval-c<用例>/<仓名>，仓名照旧，
 // 依赖按目录名找得到），主分支停在基线，仓库设置照当时那一轮；当时的测试环境连得上就配上。工作流、门禁和模型
 // 用评测空间自己的，模型用 .env 里的或 --model 换的；Skill 用当时那一轮的（--skills frozen）或项目现在的（current），正文从源空间读出来，在临时
-// 项目里建成项目自己的规则。不碰原单、轮次、用例；收尾删掉本次建的仓，演练库下次重建。
+// 项目里建成项目自己的规则。全队记住的照样带（--lessons on）：开轮带上当时那几条，其余的开轮以后抄进来，要查才有；
+// off 时一条都不带、也查不了，用来比一比带和不带（06 §16.20.1 第 16b 条）。不碰原单、轮次、用例；收尾删掉本次建的仓，演练库下次重建。
 // 读用例走空间自己的事务（RLS 生效），只为找到空间和身份才用迁移账号查一次编号，和其他演练一样。
 // 真实模型要花钱：不带 --yes 只打印将跑几例和估算用量后退出；跑之前先问用户。--drill 接演练假模型（不调模型）：
 // 照人工最终改动打补丁，有冻结的复现测试就拿它交盲写的验收检查，用来走通整条回放。
@@ -33,12 +35,13 @@ import {
   finishEvalRun,
   readEvalCases,
   recordEvalResult,
+  replayLessons,
   replayOf,
-  roundLessons,
   signAccessToken,
   startEvalRun,
   withWorkspaceTx,
   type FrozenCase,
+  type ReplayLesson,
 } from '@cloudcraft/server';
 import { git, saidOf, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
@@ -49,7 +52,9 @@ import {
   PLATFORM_PASSED,
   SKIPPED,
   STAGE_TEXT,
+  carried,
   estimate,
+  lessonSettings,
   overlap,
   parseCaseArgs,
   runName,
@@ -155,6 +160,7 @@ const config = {
   api: a.drill ? null : api,
   thinking: null,
   skills: a.skills,
+  lessons: a.lessons,
 };
 const runId = await inSpace((tx, ctx) =>
   startEvalRun(tx, ctx, {
@@ -178,6 +184,8 @@ interface CaseResult {
   reason: string | null;
   ms: number;
   usage: Usage | null;
+  /** 检查没过几次、查了几次；没开过轮的是 null */
+  looked: { rejections: number; recalls: number } | null;
   bot_files: string[];
   human_files: string[];
   notes: string[];
@@ -229,11 +237,10 @@ await withSim(c, async (simBase) => {
       // case before still holds its repositories (they cannot leave the workspace), and a repository
       // joins the project of a same-named one it links with
       await h?.close();
-      h = await startHarness(c, {
-        leaseSeconds: 30,
-        integrations: true,
-        tasks: { llmProxySocket: ai.llmProxySocket },
-      });
+      h = await startHarness(
+        { ...c, ...lessonSettings(a.lessons) },
+        { leaseSeconds: 30, integrations: true, tasks: { llmProxySocket: ai.llmProxySocket } },
+      );
       token = signAccessToken(accountSettings(c), h.team.user);
       ws = `/v1/workspaces/${h.team.ws}`;
       const conn = await simGitlab(call, ws, simBase, gitToken);
@@ -250,6 +257,8 @@ await withSim(c, async (simBase) => {
           ms: r.ms,
           usage: r.usage,
           cost_usd: r.usage ? costOf(r.usage, price) : null,
+          rejections: r.looked?.rejections ?? null,
+          recalls: r.looked?.recalls ?? null,
           bot_files: r.bot_files,
           notes: r.notes,
         }),
@@ -298,6 +307,7 @@ await withSim(c, async (simBase) => {
       reason: null,
       ms: 0,
       usage: null,
+      looked: null,
       bot_files: [],
       human_files: x.repos.flatMap((r) => r.files.map((f) => `${r.repo}/${f}`)),
       notes: [],
@@ -376,11 +386,9 @@ await withSim(c, async (simBase) => {
       else if (rp.env_url) res.notes.push(`测试环境 ${rp.env_url} 连不上，没配`);
       const skills = a.skills === 'current' ? (skillsNow.get(x.project_id) ?? {}) : rp.skills;
       res.notes.push(...(await copySkills(project, skills)));
-      const lessons =
-        a.skills === 'current'
-          ? (await inSpace((tx) => roundLessons(tx, x.project_id, rp.ticket))).map((l) => l.text)
-          : rp.lessons;
-      res.notes.push(...(await copyLessons(project, lessons)));
+      const lessons = carried(a.lessons, await inSpace((tx) => replayLessons(tx, x, a.skills)));
+      const which = a.skills === 'current' ? '项目现在的' : '当时那一轮的';
+      res.notes.push(...(await copyLessons(project, lessons.start, `开轮带上记住的（${which}）`)));
 
       if (a.drill) {
         subjects.length = 0;
@@ -404,6 +412,16 @@ await withSim(c, async (simBase) => {
       res.no = ticket.no as string;
       let detail: Json | null = null;
       try {
+        if (lessons.more.length) {
+          // 开轮时已经挑好了，这时抄进来的只有查才找得到
+          await waitFor(
+            '开第 1 轮',
+            async () =>
+              ((await call('GET', `${ws}/tickets/${ticket.id}`)).rounds as Json[]).length > 0,
+            60_000,
+          );
+          res.notes.push(...(await copyLessons(project, lessons.more, '要查才有的')));
+        }
         detail = await waitFor(
           '进入待我审核或需要协助',
           async () => {
@@ -420,6 +438,7 @@ await withSim(c, async (simBase) => {
       const aiRuns = runs.filter((r) => (r.structuredOutput as Json | null)?.usage);
       if (aiRuns.length)
         res.usage = addUsage(aiRuns.map((r) => (r.structuredOutput as { usage: Usage }).usage));
+      res.looked = await h!.roundLookupsOf(ticket.id as string);
       if (!detail) {
         // stop it: its task and computer give way to the next case
         await call('POST', `${ws}/tickets/${ticket.id}/stop`).catch(() => {});
@@ -529,16 +548,20 @@ await withSim(c, async (simBase) => {
   }
 
   /** What the team had written down goes to the replay's own project, the same way the Skills do. */
-  async function copyLessons(project: string, texts: string[]) {
+  async function copyLessons(project: string, lessons: ReplayLesson[], what: string) {
     const notes: string[] = [];
     let n = 0;
-    for (const text of texts)
-      await call('POST', `${ws}/lessons`, { text, project_id: project, replaces_id: null })
+    for (const { text, scope } of lessons)
+      await call('POST', `${ws}/lessons`, {
+        text,
+        project_id: scope === 'team' ? null : project,
+        replaces_id: null,
+      })
         .then(() => n++)
         .catch((e: unknown) =>
           notes.push(`记住的「${text.slice(0, 20)}」没写上：${(e as Error).message.slice(0, 120)}`),
         );
-    if (n) notes.push(`记住的（${a.skills === 'current' ? '项目现在的' : '当时那一轮的'}）${n} 条`);
+    if (n) notes.push(`${what} ${n} 条`);
     return notes;
   }
 
@@ -706,6 +729,9 @@ function line(r: CaseResult) {
           `    改动文件与人工最终改动重合 ${ov.common} 个（Bot 多 ${ov.bot_only}，人工多 ${ov.human_only}）`,
         ]
       : []),
+    ...(r.looked
+      ? [`    检查没过 ${r.looked.rejections} 次，查了记住的 ${r.looked.recalls} 次`]
+      : []),
     ...r.notes.map((n) => `    · ${n}`),
   ].join('\n');
 }
@@ -772,6 +798,8 @@ function report(started: Date, rs: CaseResult[]) {
       ms: r.ms,
       usage: r.usage,
       cost_usd: costOf(r.usage, price),
+      rejections: r.looked?.rejections ?? null,
+      recalls: r.looked?.recalls ?? null,
       frozen_model: r.c.model,
       this_model: model ?? 'drill',
       bot_files: r.bot_files,

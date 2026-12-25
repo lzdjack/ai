@@ -20,6 +20,7 @@ import {
 } from '@cloudcraft/durable-session/testing';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { findCodeTools } from '../src/ai/find-code-tools.ts';
 import { recallTools } from '../src/ai/recall-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../src/ai/settings.ts';
 import { aiWaker } from '../src/ai/wake.ts';
@@ -36,7 +37,9 @@ import {
   listAiSessions,
   readAiSession,
 } from '../src/service/ai-colleague-service.ts';
+import { DEFAULT_FIND_SETTINGS, runFindCode } from '../src/service/find-code-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { configureRoundLessons, moreLessons } from '../src/service/lesson-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { localVault } from '../src/service/vault.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
@@ -65,11 +68,11 @@ const code: CodeSourceConnector = {
   listRepos: async () => ({ items: [], has_more: false }),
   getRepo: async (_c, _k, id) => ({
     remote_id: id,
-    path: 'demo/demo-web',
+    path: id === '21' ? 'demo/demo-web' : `demo/web-${id}`,
     name: 'demo-web',
     description: null,
     default_branch: 'main',
-    clone_url: 'http://git.test/demo/demo-web.git',
+    clone_url: `http://git.test/demo/${id}.git`,
     web_url: null,
   }),
   readFile: async (_c, _k, _id, p) =>
@@ -540,6 +543,28 @@ describe('修单带上它', () => {
     expect(await (await opened(lead, '报表导出没有反应')).snapshot()).toEqual(one);
   });
 
+  it('不带的时候（第 28 项）：开轮预算是 0，快照为空；能查的次数是 0，没有这个工具；回放空间里没抄进来的，卡住也没有可附的', async () => {
+    configureRoundLessons(0);
+    try {
+      const tk = await opened(lead, '不带记住的那一轮');
+      expect(await tk.snapshot()).toEqual([]);
+    } finally {
+      configureRoundLessons(800);
+    }
+    expect(recallTools({} as never, 0).map((x) => x.name)).not.toContain('recall_lessons');
+    expect(recallTools({} as never, 3).map((x) => x.name)).toContain('recall_lessons');
+    const attached = await withWorkspaceTx(db, B, (tx) =>
+      moreLessons(
+        tx,
+        { id: crypto.randomUUID(), projectId: B.projectId, lessonsSnapshot: [] },
+        '点导出以后没有反应',
+        3,
+        'stuck',
+      ),
+    );
+    expect(attached).toEqual([]);
+  });
+
   it('检查第 2 次没过时自动附上几条（第 27 项）：没带过的、最像的；第 1 次和第 3 次都不附', async () => {
     const tk = await opened(lead, '打印预览是空的');
     await toFix(tk.flow_id);
@@ -613,7 +638,7 @@ describe('AI 同事用它', () => {
       settings: { ...AI_WORKER_DEFAULTS, pollMs: 60, modelRetryMs: 50, failureBackoffMs: 100 },
       name: 'lessons-worker',
       notifications: notes,
-      tools: [...workTools(deps), ...recallTools(deps, 3)],
+      tools: [...workTools(deps), ...recallTools(deps, 3), ...findCodeTools(deps)],
       reviewer: null,
       streams: () => faux.provider,
       onError: (e) => errors.push(e),
@@ -683,6 +708,61 @@ describe('AI 同事用它', () => {
     for (const own of ['我只看导出相关的单', '导出的文件我习惯放桌面'])
       expect(seenByOld.join('\n')).toContain(own);
     expect(seenByNew.join('\n')).not.toMatch(/我只看|放桌面/);
+  });
+
+  it('找代码也一样（第 4 项）：新员工和老员工说同一句，带上的逐条相同；个人的、看不到的项目的都不在', async () => {
+    // 有两处代码才要找
+    const conn = (await su.query<{ id: string }>('select id from connectors limit 1')).rows;
+    const att = await call('POST', `${at(A)}/repos/batch-attach`, A.userId, {
+      connector_id: conn[0]!.id,
+      remote_ids: ['22'],
+    });
+    await call('PATCH', `${at(A)}/repos/${(att.body.items as { id: string }[])[0]!.id}`, A.userId, {
+      access_mode: 'read_write',
+      project_id: secretId,
+    });
+    // 那段话要出自一张看得到的单
+    const triage = async (userId: string, match: string, projectId: string) =>
+      taught(userId, {
+        used_for: 'triage',
+        match,
+        project_id: projectId,
+        source_ticket_id: (await opened(A.userId, `${match}，点了没反应`, projectId)).id,
+        replaces_id: null,
+      });
+    const shown = [
+      await triage(lead, '月报', A.projectId),
+      await triage(lead, '导出月报', A.projectId),
+    ];
+    const secret = await triage(A.userId, '月报空白', secretId);
+    await call('POST', `${at(A)}/ai/memories`, veteran, { text: '月报的单我先看' });
+    const newcomer = await join('又来一位', 'member', [A.projectId]);
+
+    const find = async (userId: string) => {
+      const r = await call('POST', `${at(A)}/requests`, userId, { text: '导出月报空白' });
+      expect([r.status, r.body.status]).toEqual([201, 'finding']);
+      const prompt = async () => {
+        await runFindCode(db, DEFAULT_FIND_SETTINGS, 'test-sys', aiWaker(db));
+        const { rows } = await su.query<{ text: string }>(
+          `select payload ->> 'text' as text from ai_inbox where client_msg_id like $1`,
+          [`find:${r.body.id as string}:%`],
+        );
+        return rows[0]?.text ?? '';
+      };
+      await expect.poll(prompt, { timeout: 15_000, interval: 50 }).not.toBe('');
+      return prompt();
+    };
+    const linesOf = (prompt: string) =>
+      [...prompt.matchAll(/- \[[0-9a-f-]{36}\] .*/g)].map((m) => m[0]);
+    const byOld = await find(veteran);
+    const byNew = await find(newcomer);
+    expect(linesOf(byOld)).toHaveLength(shown.length);
+    for (const l of shown) expect(linesOf(byOld).join()).toContain(l.id);
+    expect(linesOf(byNew)).toEqual(linesOf(byOld));
+    for (const p of [byOld, byNew]) {
+      expect(p).not.toContain(secret.id);
+      expect(p).not.toContain('我先看');
+    }
   });
 
   it('recall：全队的和本人的一起找；看不到的项目、别人的都查不到，背景里也没有（第 5 项）', async () => {

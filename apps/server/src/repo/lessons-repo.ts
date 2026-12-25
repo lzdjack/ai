@@ -102,6 +102,24 @@ export async function placeLessonsOf(tx: AnyTx, match: string) {
     );
 }
 
+/** 这几张单上人指过地方、当场记下的，还生效着，新的在前 */
+export async function placesLearnedFrom(tx: AnyTx, ticketIds: string[]) {
+  if (!ticketIds.length) return [];
+  return tx
+    .select()
+    .from(sharedLessons)
+    .where(
+      and(
+        live,
+        eq(sharedLessons.status, 'active'),
+        eq(sharedLessons.usedFor, 'triage'),
+        eq(sharedLessons.source, 'place'),
+        inArray(sharedLessons.sourceTicketId, ticketIds),
+      ),
+    )
+    .orderBy(desc(sharedLessons.createdAt), desc(sharedLessons.id));
+}
+
 /** 按编号取那句话（删掉的取不到） */
 export async function lessonTexts(tx: AnyTx, ids: string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();

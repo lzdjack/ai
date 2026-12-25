@@ -37,14 +37,14 @@ import { requestCheck, sessionStep } from '../src/service/ai-node-service.ts';
 import { createTask } from '../src/service/ai-task-service.ts';
 import { workTools } from '../src/ai/work-tools.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { projects, tickets } from '../src/db/schema/index.ts';
+import { projects, sharedLessons, tickets } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
 import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
-import { readEvalCases, replayOf } from '../src/service/eval-replay-service.ts';
+import { readEvalCases, replayLessons, replayOf } from '../src/service/eval-replay-service.ts';
 import {
   evalCasesOfRuns,
   findEvalRuns,
@@ -1390,6 +1390,33 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     expect(replay.repos.every((r) => r.clone_url && r.ref)).toBe(true);
     expect(JSON.stringify(replay)).not.toContain('credential_ref');
     expect(JSON.stringify(replay)).not.toContain('管理员账号点了还是没反应');
+    // SE5b (06 §16.20.1 第 16b 条): with the lessons on, what was in force then can be looked up in the replay;
+    // what was learnt from this very ticket, and what came later, cannot
+    const teach = (text: string, o: { from?: string; at?: Date }) =>
+      withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx, ctx) =>
+        insertRow(tx, ctx, sharedLessons, {
+          usedFor: 'fix',
+          source: 'manual',
+          sourceTrust: 'trusted',
+          text,
+          projectId: A.projectId,
+          status: 'active',
+          proposedBy: A.userId,
+          sourceTicketId: o.from ?? null,
+          decidedAt: o.at ?? new Date(0),
+        }),
+      );
+    await teach('导出走后台任务', {});
+    await teach('这张单的答案', { from: id });
+    await teach('后来才教的', { at: new Date(Date.now() + 86_400_000) });
+    const lessonsOf = (use: 'frozen' | 'current') =>
+      withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx) => {
+        const { start, more } = await replayLessons(tx, frozen, use);
+        return [start, more].map((x) => x.map((l) => l.text).sort());
+      });
+    expect(await lessonsOf('frozen')).toEqual([[], ['导出走后台任务']]);
+    expect(await lessonsOf('current')).toEqual([['后来才教的', '导出走后台任务'].sort(), []]);
+    await su.query(`delete from shared_lessons where workspace_id = $1`, [A.workspaceId]);
     // M2f-1: each batch keeps its scores under its configuration; batches compare in SQL
     const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
       withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
@@ -1403,6 +1430,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
             api: 'openai-responses',
             thinking: 'medium',
             skills: 'frozen',
+            lessons: 'on',
           },
           selection: { cases: [frozen.id] },
         }),
@@ -1415,6 +1443,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
           ms: 61_000,
           usage: { requests: 12, input: 130_000, output: 2_500, cacheRead: 60_000 },
           cost_usd: cost,
+          rejections: 1,
+          recalls: 2,
           bot_files: ['demo-web/src/export.ts'],
           notes: [],
         }),
@@ -1445,6 +1475,9 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
         rejected: { passed: 1, of: 1, by_cause: { code_rejected: { passed: 1, of: 1 } } },
         avg_ms: 61_000,
         input_tokens: 130_000,
+        cache_read_tokens: 60_000,
+        rejections: 1,
+        recalls: 2,
         cost_usd: 0.21,
       }),
       expect.objectContaining({
@@ -1477,6 +1510,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
           ms: 1,
           usage: null,
           cost_usd: null,
+          rejections: null,
+          recalls: null,
           bot_files: [],
           notes: [],
         }),
@@ -3995,7 +4030,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
   const RT = () => `${ws()}/engine-routes`;
   const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
     withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
-  const scoreRun = async (model: string) => {
+  const scoreRun = async (model: string, lessons: 'on' | 'off' = 'on') => {
     const c = (await inA((tx) => readEvalCases(tx))).find((x) => x.project_id === A.projectId);
     const run = await inA((tx, ctx) =>
       startEvalRun(tx, ctx, {
@@ -4006,6 +4041,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
           api: 'openai-responses',
           thinking: 'high',
           skills: 'current',
+          lessons,
         },
         selection: { cases: [c!.id] },
       }),
@@ -4018,6 +4054,8 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
         ms: 50_000,
         usage: { requests: 8, input: 90_000, output: 2_000, cacheRead: 40_000 },
         cost_usd: 0.4,
+        rejections: 0,
+        recalls: 0,
         bot_files: [],
         notes: [],
       }),
@@ -4063,7 +4101,8 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
         ...body,
       });
 
-    // nothing scored this model here
+    // nothing scored this model here; a batch without the lessons does not tell how good it is
+    await scoreRun('route-new', 'off');
     const none = await save({});
     expect(none.status).toBe(409);
     expect(none.body).toMatchObject({ code: 'engine_route.no_score', data: { days: 30 } });
