@@ -23,6 +23,8 @@ export type AiMemoryShare = (typeof AI_MEMORY_SHARES)[number];
 
 export const LESSON_TEXT_MAX = 300;
 export const LESSON_MATCH_MAX = 60;
+/** one character alone would take in tickets that have nothing to do with it */
+export const LESSON_MATCH_MIN = 2;
 /** 生效的上限：每个项目、全团队（修单用的），分单用的全空间合计 */
 export const LESSON_ACTIVE_MAX = { project: 50, team: 30, triage: 100 } as const;
 export const LESSON_PENDING_PER_USER_MAX = 10;

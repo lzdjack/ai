@@ -9,6 +9,7 @@ import {
   maskSecrets,
   type ApproveLessonRequest,
   type CreatedLesson,
+  LESSON_MATCH_MIN,
   type CreateLessonRequest,
   type LessonRow,
   type LessonSource,
@@ -240,7 +241,8 @@ export async function learnPlace(
   o: { phrase: string | undefined; report: string; projectId: string; ticketId: string },
 ): Promise<void> {
   const match = o.phrase;
-  if (!match || !o.report.includes(match) || !(await canDecide(tx, userId, o.projectId))) return;
+  if (!match || match.trim().length < LESSON_MATCH_MIN || !o.report.includes(match)) return;
+  if (!(await canDecide(tx, userId, o.projectId))) return;
   const [p] = await tx
     .select({ name: projects.name })
     .from(projects)

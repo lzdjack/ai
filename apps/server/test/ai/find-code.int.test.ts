@@ -1005,6 +1005,14 @@ describe('当场记（第 37 条）', () => {
     expect(promptOf('班次复核第三回出错')).not.toContain('matched this report');
   });
 
+  it('摘的那段话只有一个字：换是换了，不记，免得什么单都往那里去', async () => {
+    const r = await foundInAtt('wang', '卡也提示补卡失败', '卡');
+    await su.query(`update rounds set status = 'queued' where ticket_id = $1`, [r.ticket!.id]);
+    const moved = await move('wang', r, 'app');
+    expect(moved).toMatchObject({ place: { project_id: projectIds.app }, remembered: null });
+    expect(await lessonsOf('卡')).toEqual([]);
+  });
+
   it('普通成员换：只算这一张，不等人点头；同类两张审核通过以后才直接去', async () => {
     const texts = ['夜班调休时提示补卡失败', '夜班调休又提示补卡失败'];
     const made: RequestView[] = [];
