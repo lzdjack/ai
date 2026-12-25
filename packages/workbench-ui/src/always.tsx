@@ -41,7 +41,7 @@ type Said = { tone: 'ok' | 'wait' | 'bad'; text: string };
 /** 提示停多久 */
 const SHOWN_MS = 6_000;
 
-/** 记一条，并在页面下边说记成了没有 */
+/** 记一条，并在页面上边说记成了没有（下边是对话的输入框） */
 export function useAlways(teach: (body: CreateLessonRequest) => Promise<CreatedLesson>): {
   remember: (x: { text: string; projectId: string; ticketId: string }) => void;
   toast: ReactNode;
