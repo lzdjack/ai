@@ -796,23 +796,32 @@
 }
 .ai-sug {
   border-radius: 14px;
+  border: 1px solid var(--hair);
   background: var(--fill);
   overflow: hidden;
 }
 .ai-sug-h {
-  padding: 9px 12px;
+  padding: 8px 12px;
   align-items: center;
   border-bottom: 1px solid var(--hair);
 }
 .ai-sug-lines {
   max-height: 260px;
   overflow: auto;
-  line-height: 1.7;
+  line-height: 20px;
 }
 .ai-sug-l {
   padding: 2px 12px;
+  align-items: flex-start;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* the line before a change only says where it is: one line of it is enough */
+.ai-sug-lines.is-short .is-same > .grow {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ai-sug-l.is-add {
   background: color-mix(in srgb, var(--green) 16%, transparent);

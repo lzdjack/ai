@@ -264,9 +264,9 @@ export function SuggestionCard(p: {
   const diff = useMemo(() => lineDiff(p.body, p.card.body), [p.body, p.card.body]);
   const same = p.body === p.card.body;
   const stale = !same && p.rev !== null && p.rev !== p.card.rev;
-  // 只看改动：改了的行和前后各一行
+  // 只看改动：改了的行和它前面一行（说明改在哪）
   const near = (i: number) =>
-    [-1, 0, 1].some((k) => {
+    [0, 1].some((k) => {
       const x = diff[i + k];
       return x && x.kind !== 'same';
     });
@@ -275,7 +275,7 @@ export function SuggestionCard(p: {
     <div className="col g8">
       <div className="ai-sug">
         <div className="row g8 ai-sug-h">
-          <span className="f13 w7 grow">
+          <span className="f12 w7 grow">
             {t('ai.sug.title', { note: suggestionNote(p.body, p.card.body, t) })}
           </span>
           {!same ? (
@@ -285,7 +285,7 @@ export function SuggestionCard(p: {
           ) : null}
         </div>
         {!same ? (
-          <div className="mono f12 ai-sug-lines">
+          <div className={`mono f12 ai-sug-lines${all ? '' : ' is-short'}`}>
             {rows.map((l, i) => (
               <div key={i} className={`row g10 ai-sug-l is-${l.kind}`}>
                 <span className="t3 ai-quote-no">{l.kind === 'del' ? '' : l.no}</span>
