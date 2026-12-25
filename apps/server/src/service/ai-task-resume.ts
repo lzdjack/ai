@@ -2,7 +2,7 @@
 // 到点的步骤（和 AI 节点同一条队列，cc-sys 领），到点以负责人的身份给同一个任务发一条「接着做」；接不上的把这一步
 // 交给人。人点的停止、正等人回答的不接。
 import type { AiSessionView, AiTurnEndReason, DeliveryDecision } from '@cloudcraft/core-protocol';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Lease, Orm, Tx } from '../db/client.ts';
 import {
   aiEnvironments,
@@ -16,11 +16,13 @@ import {
 } from '../db/schema/index.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWorkerSettings } from '../ai/settings.ts';
+import { outOfCredit } from '../ai/turn-end.ts';
 import { AI_TASK_STEP } from '../orchestrator/flow.ts';
 import { completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { roundAsks, turnTail, workedSince } from '../repo/ai-task-repo.ts';
 import { runnerCanHostComputers, teamComputerRunner } from '../repo/computer-repo.ts';
 import { publish } from './changes.ts';
+import { settleNoCredit, tellNoCredit } from './credit-notice.ts';
 
 /** 这一步为什么停下交给人；节点的原因写成 `stopped: <这里>`（round-reason.ts 换成人话），missing 后面跟缺的是什么 */
 export type StepLimit =
@@ -53,8 +55,8 @@ export interface Resume {
   order: number;
   /** 发出去的那条的编号（`resume:<停下时最后一条记录>:<第几次>`、`nudge:…`），下次停下时从它往后数 */
   msg: string;
-  /** 不算次数的等：电脑上线、额度恢复、子任务做完 */
-  wait: 'computer' | 'quota' | 'children' | null;
+  /** 不算次数的等：电脑上线、频率恢复、充值、子任务做完 */
+  wait: 'computer' | 'quota' | 'credit' | 'children' | null;
   since: number;
   every: number;
 }
@@ -64,10 +66,31 @@ const resumeKey = (taskId: string) => `ai_task_resume:${taskId}:`;
 export const resumePending = sql<boolean>`exists (select 1 from work_items w
   where w.singleton_key like 'ai_task_resume:' || ${aiTasks.id}::text || ':%'
     and w.status in ('queued', 'leased'))`;
+/** 等着的是充值 */
+export const creditPending = sql<boolean>`exists (select 1 from work_items w
+  where w.singleton_key like 'ai_task_resume:' || ${aiTasks.id}::text || ':%'
+    and w.status in ('queued', 'leased') and w.payload->'resume'->>'wait' = 'credit')`;
 
-/** 供应商说额度、频率到顶时的几种说法；只认说清楚的，权限不够、没开通这些等多久都不会好 */
-const QUOTA =
-  /\b(402|429)\b|quota|(rate|usage).?limit|insufficient.?(balance|credit|fund)|credit balance|额度|余额不足|欠费|限流/i;
+/** 这些流程里，正在做的那一步停在「等充值」的；看得到单子的人都看得到，不像任务只有负责人看得到 */
+export async function flowsOutOfCredit(tx: Tx | Orm, flowIds: string[]): Promise<Set<string>> {
+  if (!flowIds.length) return new Set();
+  const flow = sql<string>`${workItems.payload}->>'flow_instance_id'`;
+  const rows = await tx
+    .select({ flow })
+    .from(workItems)
+    .where(
+      and(
+        eq(workItems.kind, AI_TASK_STEP),
+        inArray(workItems.status, ['queued', 'leased']),
+        sql`${workItems.payload}->'resume'->>'wait' = 'credit'`,
+        inArray(flow, flowIds),
+      ),
+    );
+  return new Set(rows.map((r) => r.flow));
+}
+
+/** 供应商说频率到顶、过一会儿自己好的几种说法；没钱了的先由 outOfCredit 认走，权限不够这些等多久都不会好 */
+const QUOTA = /\b429\b|quota|(rate|usage).?limit|额度|限流/i;
 
 const SENT = /^(resume|nudge):(\d+):(\d+)$/;
 
@@ -85,14 +108,27 @@ export async function afterTaskTurn(
     .from(aiTasks)
     .leftJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiTasks.sessionId))
     .leftJoin(nodeRuns, eq(nodeRuns.id, aiTasks.nodeRunId))
-    .where(and(eq(aiTasks.sessionId, o.sessionId), eq(aiTasks.status, 'active')));
-  if (!row || (row.task.nodeRunId && row.node !== 'running')) return;
+    .where(eq(aiTasks.sessionId, o.sessionId));
+  if (!row) return;
   const { task } = row;
+  const end = (row.view as AiSessionView | null)?.last_end?.reason ?? null;
+  const ctx = {
+    workspaceId: o.workspaceId,
+    actorUserId: null,
+    clientSource: 'system_sync' as const,
+  };
+  // 上一次停下是因为没钱、到现在还没做成过事，就还是同一回：不再通知一遍。没断或者做成了事，就是充上了，任务交出去了也要
+  // 把通知收掉
+  const last = await lastResume(tx, task.id);
+  const wasOut = last?.wait === 'credit';
+  const worked =
+    wasOut && (await workedSince(tx, o.durableSessionId, Number(SENT.exec(last.msg)?.[2] ?? 0)));
+  if (wasOut && (!end || worked)) await settleNoCredit(tx, ctx);
+  if (task.status !== 'active' || (task.nodeRunId && row.node !== 'running')) return;
   const node =
     task.nodeRunId && task.workflowInstanceId
       ? { flow_instance_id: task.workflowInstanceId, node_run_id: task.nodeRunId }
       : null;
-  const end = (row.view as AiSessionView | null)?.last_end?.reason ?? null;
   if (end === 'stopped') return;
   const [sent] = await tx
     .select({ order: aiInbox.orderNo, msg: aiInbox.clientMsgId })
@@ -104,11 +140,6 @@ export async function afterTaskTurn(
   const tail = await turnTail(tx, o.durableSessionId);
   if (!end && tail.asked) return;
 
-  const ctx = {
-    workspaceId: o.workspaceId,
-    actorUserId: null,
-    clientSource: 'system_sync' as const,
-  };
   const [, , from, times] = SENT.exec(sent.msg) ?? [];
   const again = async (
     kind: 'resume' | 'nudge',
@@ -124,7 +155,7 @@ export async function afterTaskTurn(
       msg: `${kind}:${tail.last}:${n}`,
       wait,
       since: Date.now(),
-      every: wait === 'quota' ? s.taskQuotaMs : s.taskWaitMs,
+      every: wait === 'quota' || wait === 'credit' ? s.taskQuotaMs : s.taskWaitMs,
     };
     await enqueueWork(tx, ctx, {
       kind: AI_TASK_STEP,
@@ -148,6 +179,15 @@ export async function afterTaskTurn(
   if (tail.computer && (!end || end === 'same_call_failed'))
     return again('resume', n, s.taskWaitMs, 'computer');
   if (end === 'model_error' || end === 'interrupted') {
+    if (outOfCredit(o.detail)) {
+      await again('resume', n, s.taskQuotaMs, 'credit');
+      if (!wasOut || worked)
+        await tellNoCredit(tx, ctx, {
+          since: await outSince(tx, o.workspaceId),
+          everyMs: s.taskQuotaMs,
+        });
+      return;
+    }
     if (QUOTA.test(o.detail ?? '')) return again('resume', n, s.taskQuotaMs, 'quota');
     // 接上以后真干了活又断的，重新数
     const next = from && !(await workedSince(tx, o.durableSessionId, Number(from))) ? n + 1 : 1;
@@ -161,6 +201,28 @@ export async function afterTaskTurn(
   if (await childrenBusy(tx, task.id)) return again('nudge', n, s.taskWaitMs, 'children');
   if (n >= s.taskResumeMax) return giveUp('no_delivery');
   await again('nudge', n + 1, 0, null);
+}
+
+/** 这个任务最近排过的一次「接着做」 */
+async function lastResume(tx: Orm, taskId: string): Promise<Resume | null> {
+  const [x] = await tx
+    .select({ resume: sql<Resume>`${workItems.payload}->'resume'` })
+    .from(workItems)
+    .where(
+      sql`${workItems.payload}->'resume' is not null and ${workItems.payload}->'resume'->>'task_id' = ${taskId}`,
+    )
+    .orderBy(desc(workItems.createdAt))
+    .limit(1);
+  return x?.resume ?? null;
+}
+
+/** 空间里最早从什么时候开始等充值：几个任务前后脚停下，算同一回 */
+async function outSince(tx: Orm, workspaceId: string): Promise<number> {
+  const r = await tx.execute<{ since: string | null }>(sql`
+    select min((payload->'resume'->>'since')::bigint) as since from work_items
+     where workspace_id = ${workspaceId} and kind = ${AI_TASK_STEP}
+       and status in ('queued', 'leased') and payload->'resume'->>'wait' = 'credit'`);
+  return Number(r.rows[0]?.since ?? Date.now());
 }
 
 /** 任务会话停下了：开着这张单的页面重读一遍（停下在等人、点头的那件做完了没有，都不改工单这一行） */
@@ -271,12 +333,12 @@ export async function giveBackTime(tx: Tx, nodeRunId: string, waitedMs: number) 
     );
 }
 
-/** 到了最长时间，但任务正等着电脑或额度：先不停，过一会儿再看 */
+/** 到了最长时间，但任务正等着电脑、额度或充值：先不停，过一会儿再看 */
 export async function waitingToResume(tx: Tx, taskId: string): Promise<boolean> {
   const r = await tx.execute<{ ok: boolean }>(sql`
     select exists (select 1 from work_items
       where singleton_key like ${`${resumeKey(taskId)}%`} and status in ('queued', 'leased')
-        and payload->'resume'->>'wait' in ('computer', 'quota')) as ok`);
+        and payload->'resume'->>'wait' in ('computer', 'quota', 'credit')) as ok`);
   return r.rows[0]?.ok === true;
 }
 

@@ -49,6 +49,7 @@ String aiTaskStateLabel(AiTaskStateT s, L l) => switch (s) {
   AiTaskStateT.done => l.aicTaskStateDone,
   AiTaskStateT.review => l.aicTaskStateReview,
   AiTaskStateT.asking => l.aicTaskStateAsking,
+  AiTaskStateT.noCredit => l.aicTaskStateNoCredit,
   AiTaskStateT.queued => l.aicTaskStateQueued,
   AiTaskStateT.stuck => l.aicTaskStateStuck,
   _ => l.aicTaskStateRunning,
@@ -58,7 +59,11 @@ CcTagTone _tagTone(AiTaskStateT s) => switch (s) {
   AiTaskStateT.stopped || AiTaskStateT.failed => CcTagTone.red,
   AiTaskStateT.cancelled => CcTagTone.neutral,
   AiTaskStateT.done => CcTagTone.green,
-  AiTaskStateT.review || AiTaskStateT.asking || AiTaskStateT.queued || AiTaskStateT.stuck => CcTagTone.orange,
+  AiTaskStateT.review ||
+  AiTaskStateT.asking ||
+  AiTaskStateT.noCredit ||
+  AiTaskStateT.queued ||
+  AiTaskStateT.stuck => CcTagTone.orange,
   _ => CcTagTone.teal,
 };
 
@@ -67,7 +72,7 @@ Color aiTaskDot(AiTaskStateT s, CcColors c) => switch (s) {
   AiTaskStateT.stopped || AiTaskStateT.failed => c.red,
   AiTaskStateT.cancelled || AiTaskStateT.done => c.text3,
   AiTaskStateT.review => c.blue,
-  AiTaskStateT.asking || AiTaskStateT.queued || AiTaskStateT.stuck => c.orange,
+  AiTaskStateT.asking || AiTaskStateT.noCredit || AiTaskStateT.queued || AiTaskStateT.stuck => c.orange,
   _ => c.teal,
 };
 
@@ -315,7 +320,7 @@ class _Steps extends StatelessWidget {
           ? _St.todo
           : task.state == AiTaskStateT.asking || task.state == AiTaskStateT.review
           ? _St.ask
-          : aiTaskStopped(task)
+          : aiTaskStopped(task) || task.state == AiTaskStateT.noCredit
           ? _St.stop
           : _St.run;
       final (Color? fill, Color ink) = switch (st) {

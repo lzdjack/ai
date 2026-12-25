@@ -49,7 +49,6 @@ import {
   type RoundExecutor,
   type RoundQueueReason,
   type TicketDetail,
-  type RoundTaskView,
   workflowChain,
   type WorkflowGraph,
   type UsedSkill,
@@ -98,6 +97,7 @@ import { retireMergeRequests } from './merge-cleanup.ts';
 import { guessedPlaces } from '../repo/find-code-repo.ts';
 import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { lessonTeachers } from '../repo/lessons-repo.ts';
+import { flowsOutOfCredit } from './ai-task-resume.ts';
 import { roundTasks } from './ai-task-service.ts';
 import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
@@ -1505,10 +1505,9 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
         rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
       );
       // the task doing the round's AI step asks its owner (06 §16.2 D6)
-      const tasks = await roundTasks(
-        tx,
-        rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : [])),
-      );
+      const fixing = rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : []));
+      const tasks = await roundTasks(tx, fixing);
+      const unpaid = await flowsOutOfCredit(tx, fixing);
       // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
       const ids = rows.map((r) => r.t.id);
       const guessed = await guessedPlaces(
@@ -1629,6 +1628,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
+          no_credit: !!r.flowId && unpaid.has(r.flowId),
           missing:
             r.t.status === 'needs_help'
               ? missingOf(r.reason ?? '')
@@ -1665,10 +1665,15 @@ async function roundTaskOf(
   tx: Tx,
   t: typeof tickets.$inferSelect,
   rs: (typeof rounds.$inferSelect)[],
-): Promise<RoundTaskView | null> {
+): Promise<Pick<TicketDetail, 'round_task' | 'no_credit'>> {
   const r = rs.find((x) => x.roundNo === t.currentRound);
-  if (t.status !== 'fixing' || r?.status !== 'fixing' || !r.flowInstanceId) return null;
-  return (await roundTasks(tx, [r.flowInstanceId])).get(r.flowInstanceId) ?? null;
+  const flow = r?.flowInstanceId;
+  if (t.status !== 'fixing' || r?.status !== 'fixing' || !flow)
+    return { round_task: null, no_credit: false };
+  return {
+    round_task: (await roundTasks(tx, [flow])).get(flow) ?? null,
+    no_credit: (await flowsOutOfCredit(tx, [flow])).has(flow),
+  };
 }
 
 export function ticketDetail(
@@ -1743,7 +1748,7 @@ export function ticketDetail(
       const teachers = await lessonTeachers(tx, [
         ...new Set(rs.flatMap((r) => r.lessonsSnapshot.map((x) => x.id))),
       ]);
-      const roundTask = await roundTaskOf(tx, t, rs);
+      const working = await roundTaskOf(tx, t, rs);
       const acceptances = await roundAcceptances(tx, id, t.projectId, flowIds);
       const handedOver = (flowId: string | null) =>
         (flows.find((f) => f.id === flowId)?.plan as Plan | undefined)?.nodes.some(
@@ -1759,7 +1764,7 @@ export function ticketDetail(
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
             // an AI step is done by a task (06 §16.2 D6): its progress is the task's steps
-            const at = last?.status === 'running' ? roundTask?.step : undefined;
+            const at = last?.status === 'running' ? working.round_task?.step : undefined;
             return {
               key: n.key,
               title: n.title ?? null,
@@ -1865,7 +1870,7 @@ export function ticketDetail(
             : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
-        round_task: roundTask,
+        ...working,
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
         owner_likely: assignees.length === 1 && assignees[0]!.source === 'likely',

@@ -33,7 +33,7 @@ import { openAsks, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts'
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
-import { resumePending } from './ai-task-resume.ts';
+import { creditPending, resumePending } from './ai-task-resume.ts';
 import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
@@ -257,6 +257,8 @@ interface TaskFacts {
   inboxQueued: boolean;
   /** 断了，正等着自己接上（§16.20.1 U11） */
   resuming: boolean;
+  /** 等的是充值 */
+  outOfCredit: boolean;
   leaseOwner: string | null;
   leaseExpiresAt: Date | null;
   envState: string | null;
@@ -267,7 +269,7 @@ interface TaskFacts {
 
 /**
  * 自上而下取第一个符合的：已停止 / 出错 → 待审核 → 在问你 → 排队中 → 可能卡住 → 进行中。
- * 断了等着自己接上的（§16.20.1 U11）算排队中。一轮做完了、没在等活：AI 交回给人了，算「在问你」；有活还没人接（worker 没起来、电脑在排队）算排队中。
+ * 断了等着自己接上的（§16.20.1 U11）算排队中，等的是充值算没额度。一轮做完了、没在等活：AI 交回给人了，算「在问你」；有活还没人接（worker 没起来、电脑在排队）算排队中。
  */
 export function taskState(f: TaskFacts, stuckMinutes: number, now: Date): AiTaskState {
   const st = f.task.status;
@@ -276,7 +278,7 @@ export function taskState(f: TaskFacts, stuckMinutes: number, now: Date): AiTask
   const idle = !f.view?.turn;
   const settled = idle && !f.inboxQueued && !f.view?.queued.length;
   const end = f.view?.last_end;
-  if (settled && f.resuming) return 'queued';
+  if (settled && f.resuming) return f.outOfCredit ? 'no_credit' : 'queued';
   if (settled && end) return end.reason === 'stopped' ? 'stopped' : 'failed';
   if (f.passed) return 'review';
   if (settled || f.view?.turn?.state === 'waiting') return 'asking';
@@ -318,6 +320,7 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
       step,
       inboxQueued,
       resuming: resumePending,
+      outOfCredit: creditPending,
       leaseOwner: aiDurableSessions.leaseOwner,
       leaseExpiresAt: aiDurableSessions.leaseExpiresAt,
       envState: aiEnvironments.state,

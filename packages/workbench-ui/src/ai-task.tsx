@@ -50,6 +50,7 @@ const TAG: Record<AiTaskState, string> = {
   done: 'g',
   review: 'o',
   asking: 'o',
+  no_credit: 'o',
   queued: 'o',
   stuck: 'o',
   running: 't',
@@ -61,6 +62,7 @@ const DOT: Record<AiTaskState, string> = {
   done: ' is-off',
   review: '',
   asking: ' is-ask',
+  no_credit: ' is-ask',
   queued: ' is-ask',
   stuck: ' is-ask',
   running: ' is-run',
@@ -196,7 +198,7 @@ function TaskSteps({ task }: { task: AiTaskSummary }) {
           ? 'todo'
           : task.state === 'asking' || task.state === 'review'
             ? 'ask'
-            : task.state === 'stopped' || task.state === 'failed'
+            : task.state === 'stopped' || task.state === 'failed' || task.state === 'no_credit'
               ? 'stop'
               : 'run';
     if (i) cells.push(<span key={`b${i}`} className={`aic-step-bar${i <= at ? ' is-ok' : ''}`} />);

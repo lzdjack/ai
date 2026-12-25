@@ -315,6 +315,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         reporter_name: '王某',
         help_reason: null,
         question_open: false,
+        no_credit: false,
         missing: null,
         finished: null,
         is_assignee: false,
@@ -343,6 +344,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         reporter_name: '林某',
         help_reason: null,
         question_open: false,
+        no_credit: false,
         missing: null,
         finished: null,
         is_assignee: false,
@@ -525,6 +527,46 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
   ]);
   expect(dvm.flow.some((f) => JSON.stringify(f).includes('Material for round 1'))).toBe(false);
   expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
+});
+
+it('模型账户没额度：列表归到「停下了」并说要充值，详情的状态、步骤下面和右栏都说同一件事', () => {
+  const list = groupTickets(
+    [
+      {
+        id: 't1',
+        no: 'M-10',
+        title: '导出的表是空的',
+        status: 'fixing',
+        current_round: 1,
+        executor: 'bot',
+        question_open: false,
+        no_credit: true,
+        missing: null,
+        is_assignee: true,
+        waiting_on_me: null,
+        source: null,
+        updated_at: '2026-12-18T10:00:00Z',
+      } as TicketSummary,
+    ],
+    'mine',
+    t,
+  );
+  expect(list.groups.map((g) => g.key)).toEqual(['bot_asking']);
+  expect(list.groups[0]!.items[0]).toMatchObject({ status: 'orange', noteTone: 'orange' });
+  expect(list.groups[0]!.items[0]!.note).toContain('wb.list.no_credit');
+
+  const vm = ticketVM(
+    detail({
+      status: 'fixing',
+      no_credit: true,
+      rounds: [{ ...detail({}).rounds[0]!, status: 'fixing', delivery: null, review: null }],
+    }),
+    { projectName: '报销系统', env: null, images: {}, t },
+  );
+  expect(vm.state).toMatchObject({ tone: 'orange' });
+  expect(vm.state.text).toContain('wb.status.no_credit');
+  expect(JSON.stringify(vm.flow)).toContain('wb.flow.no_credit');
+  expect(JSON.stringify(vm.rail)).toContain('wb.rail.now.no_credit');
 });
 
 describe('一次看完结果（06 §16.20.1 U8）', () => {

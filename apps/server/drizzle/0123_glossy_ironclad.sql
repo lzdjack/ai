@@ -1,0 +1,3 @@
+ALTER TABLE "triage_results" DROP CONSTRAINT "triage_results_error_check";--> statement-breakpoint
+CREATE INDEX "work_items_task_resume_idx" ON "work_items" USING btree ((payload->'resume'->>'task_id'),"created_at") WHERE payload->'resume' is not null;--> statement-breakpoint
+ALTER TABLE "triage_results" ADD CONSTRAINT "triage_results_error_check" CHECK (error_code in ('model_unavailable', 'no_credit', 'timeout', 'invalid_output', 'over_limit', 'internal'));
