@@ -4,7 +4,7 @@ import { LESSON_SIMILAR_MIN } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
-import { rounds, sharedLessons, users } from '../db/schema/index.ts';
+import { rounds, sharedLessons, users, workspaceMembers } from '../db/schema/index.ts';
 
 type AnyTx = Tx | Orm;
 export type Lesson = typeof sharedLessons.$inferSelect;
@@ -128,6 +128,36 @@ export async function lessonTexts(tx: AnyTx, ids: string[]): Promise<Map<string,
     .from(sharedLessons)
     .where(and(inArray(sharedLessons.id, ids), live));
   return new Map(rows.map((r) => [r.id, r.text]));
+}
+
+/** 按编号取是谁教的，和他是不是已经离开（删掉的、AI 自己学到的取不到） */
+export async function lessonTeachers(
+  tx: AnyTx,
+  ids: string[],
+): Promise<Map<string, { user_id: string; name: string; left: boolean }>> {
+  if (!ids.length) return new Map();
+  const rows = await tx
+    .select({
+      id: sharedLessons.id,
+      user_id: users.id,
+      name: users.displayName,
+      member: workspaceMembers.id,
+    })
+    .from(sharedLessons)
+    .innerJoin(users, eq(users.id, sharedLessons.proposedBy))
+    .leftJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, sharedLessons.workspaceId),
+        eq(workspaceMembers.userId, users.id),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    )
+    .where(and(inArray(sharedLessons.id, ids), live));
+  return new Map(
+    rows.map((r) => [r.id, { user_id: r.user_id, name: r.name, left: r.member === null }]),
+  );
 }
 
 /** 生效的几条：修单用的按范围数，分单用的全空间一起数（withAllProjects 里调） */

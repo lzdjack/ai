@@ -1749,7 +1749,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -1791,7 +1798,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -18080,6 +18094,42 @@
           }
         }
       },
+      "AiGatewayView": {
+        "type": "object",
+        "required": [
+          "source",
+          "api",
+          "model",
+          "base_url",
+          "key_hint"
+        ],
+        "properties": {
+          "source": {
+            "enum": [
+              "own",
+              "server",
+              "none"
+            ],
+            "type": "string"
+          },
+          "api": {
+            "type": "string",
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "base_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "key_hint": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "AiGuard": {
         "type": "object",
         "required": [
@@ -19563,6 +19613,121 @@
           }
         }
       },
+      "AiSettingsView": {
+        "type": "object",
+        "required": [
+          "rev",
+          "can_edit",
+          "proxy_online",
+          "gateway",
+          "server_default",
+          "last_try",
+          "vision_models",
+          "prompt",
+          "browser_repro",
+          "learn_from_feedback",
+          "limits",
+          "stats",
+          "changes"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "proxy_online": {
+            "type": "boolean"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/AiGatewayView"
+          },
+          "server_default": {
+            "type": "boolean"
+          },
+          "last_try": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTryResult"
+              }
+            ],
+            "nullable": true
+          },
+          "vision_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "browser_repro": {
+            "type": "boolean"
+          },
+          "learn_from_feedback": {
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/AiLimits"
+          },
+          "stats": {
+            "type": "object",
+            "required": [
+              "runners_online",
+              "requests",
+              "failed",
+              "avg_ms"
+            ],
+            "properties": {
+              "runners_online": {
+                "type": "integer"
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "avg_ms": {
+                "type": "integer",
+                "nullable": true
+              }
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "actor",
+                "at",
+                "fields"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "actor": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "at": {
+                  "type": "string"
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "AiSettledCard": {
         "type": "object",
         "required": [
@@ -20150,6 +20315,30 @@
               }
             ],
             "nullable": true
+          }
+        }
+      },
+      "AiTryResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "ms",
+          "error",
+          "at"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "ms": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
           }
         }
       },
@@ -34946,6 +35135,7 @@
           "supplements",
           "repro_env",
           "skills",
+          "lessons",
           "flow_id",
           "steps",
           "auto_retries",
@@ -35075,6 +35265,41 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "lessons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "text",
+                "by"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "me",
+                    "left"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "me": {
+                      "type": "boolean"
+                    },
+                    "left": {
+                      "type": "boolean"
+                    }
+                  },
+                  "nullable": true
+                }
+              }
             }
           },
           "flow_id": {

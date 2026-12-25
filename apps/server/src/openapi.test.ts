@@ -105,6 +105,9 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/modules/{id}/views/{view}/render',
   'POST /v1/workspaces/{ws}/modules/{id}/tools/{tool}/call',
   'POST /v1/workspaces/{ws}/confirmations/{id}/decide',
+  // 从打回里自己学（SE8）
+  'GET /v1/workspaces/{ws}/ai-settings',
+  'PATCH /v1/workspaces/{ws}/ai-settings',
   // AI 同事出网（只看）
   'GET /v1/workspaces/{ws}/ai-egress',
   'GET /v1/workspaces/{ws}/ai-egress/events',

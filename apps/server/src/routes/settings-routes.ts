@@ -9,6 +9,7 @@ import {
   AiEgressEventList,
   AiEgressEventQuery,
   AiEgressView,
+  AiSettingsView,
   AiGuardView,
   SetMyAiCapabilitiesRequest,
   SetMyCodeHostWriteRequest,
@@ -207,11 +208,15 @@ export function settingsRoutes(
 
   // ---------- 全局 AI ----------
   const AI = '/v1/workspaces/:ws/ai-settings';
-  app.get(AI, { schema: { params: Ws } }, async (req) =>
+  const Ai = { 200: AiSettingsView };
+  app.get(AI, { schema: { params: Ws, response: Ai } }, async (req) =>
     ai.getAiSettings(db, proxy, user(req), p(req).ws),
   );
-  app.patch(AI, { schema: { params: Ws, body: UpdateAiSettingsRequest } }, async (req) =>
-    ai.updateAiSettings(db, proxy, user(req), p(req).ws, req.body as UpdateAiSettingsRequest),
+  app.patch(
+    AI,
+    { schema: { params: Ws, body: UpdateAiSettingsRequest, response: Ai } },
+    async (req) =>
+      ai.updateAiSettings(db, proxy, user(req), p(req).ws, req.body as UpdateAiSettingsRequest),
   );
   app.put(`${AI}/gateway`, { schema: { params: Ws, body: SetAiGatewayRequest } }, async (req) =>
     ai.setAiGateway(db, proxy, user(req), p(req).ws, req.body as SetAiGatewayRequest),
