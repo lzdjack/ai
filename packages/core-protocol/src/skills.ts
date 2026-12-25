@@ -4,8 +4,6 @@
 // immutable versions; a round freezes the versions it uses, so edits reach the next round only.
 import { Type, type Static } from 'typebox';
 
-/** card：AI 交给人看的卡怎么做（定时结果、早报；06 §16.19）；layout：搭界面；triage：团队同事收单分诊（06 §16.18.5）；都不进修单轮次 */
-export const SKILL_KINDS = ['coding', 'verify', 'card', 'layout', 'triage'] as const;
 export const SKILL_LOAD_MODES = ['always_on', 'on_demand'] as const;
 export const SKILL_PROVENANCES = ['official', 'manual', 'ai_draft', 'imported'] as const;
 /** T0 official, T1 reviewed by a person, T2 imported and not reviewed: loaded on demand only */
@@ -20,7 +18,6 @@ export const SKILL_MOUNT_MODES = ['merge', 'override'] as const;
  */
 export const SKILL_ORIGINS = ['online', 'file', 'link', 'paste', 'copy', 'ai'] as const;
 
-export type SkillKind = (typeof SKILL_KINDS)[number];
 export type SkillLoadMode = (typeof SKILL_LOAD_MODES)[number];
 export type SkillTrustTier = (typeof SKILL_TRUST_TIERS)[number];
 export type SkillLayer = (typeof SKILL_LAYERS)[number];
@@ -137,11 +134,22 @@ export const SkillVersionView = Type.Object({
 });
 export type SkillVersionView = Static<typeof SkillVersionView>;
 
+/** 正在用在哪（06 §16.20.1 第 8 条）：现算，把本人看不到的项目、别人的定时也数进去，只给个数 */
+export const SkillUsedIn = Type.Object({
+  /** 几个项目修单时用 */
+  projects: Type.Integer(),
+  /** 哪几个固定环节现在照它 */
+  stages: Type.Array(Type.String()),
+  schedules: Type.Integer(),
+  /** 几个项目的流程节点挂着它 */
+  workflows: Type.Integer(),
+});
+export type SkillUsedIn = Static<typeof SkillUsedIn>;
+
 export const SkillView = Type.Object({
   id: Type.String(),
   skill_key: Type.String(),
   name: Type.String(),
-  kind: Type.Enum(SKILL_KINDS),
   description: Type.String(),
   /** null: the workspace's; set: one project's own rule */
   project_id: Type.Union([Type.String(), Type.Null()]),
@@ -154,6 +162,7 @@ export const SkillView = Type.Object({
   latest: SkillVersionView,
   /** official Skills are copied, never edited */
   editable: Type.Boolean(),
+  used_in: SkillUsedIn,
 });
 export type SkillView = Static<typeof SkillView>;
 
@@ -190,7 +199,6 @@ export type SkillOriginView = Static<typeof SkillOriginView>;
 /** Edits not yet published as a version (01 §13「保存草稿」): one per Skill, reaches no round. */
 export const SkillDraftView = Type.Object({
   name: Type.String(),
-  kind: Type.Enum(SKILL_KINDS),
   description: Type.String(),
   body: Type.String(),
   saved_at: Type.String(),
@@ -215,6 +223,10 @@ export const SkillListItem = Type.Object({
   usage: Type.Array(SkillUse),
   /** a workspace default every project loads unless it turns it off (P1) */
   everywhere: Type.Boolean(),
+  /** `stale_days` 天以内最近一次被加载或读过；这段时间没用过为空 */
+  last_used_at: Type.Union([Type.String(), Type.Null()]),
+  /** 发布以后超过 stale_days 天没被加载或读过；内置的和草稿不算 */
+  stale: Type.Boolean(),
 });
 export type SkillListItem = Static<typeof SkillListItem>;
 
@@ -226,8 +238,53 @@ export const SkillList = Type.Object({
   people: Type.Record(Type.String(), Type.String()),
   /** platforms connected here whose file links the caller may import */
   link_sources: Type.Array(Type.String()),
+  stale_days: Type.Integer(),
+  /** 修单每一步最多给 AI 列几份按需读的；`over` 是超过的项目和它们用的份数 */
+  catalog: Type.Object({
+    max: Type.Integer(),
+    over: Type.Array(
+      Type.Object({
+        project_id: Type.String(),
+        project_name: Type.String(),
+        count: Type.Integer(),
+      }),
+    ),
+  }),
 });
 export type SkillList = Static<typeof SkillList>;
+
+/** 一个固定环节现在照哪份 Skill（06 §16.20.1 第 2、3、8 条） */
+export const SkillStageView = Type.Object({
+  stage: Type.String(),
+  skill_id: Type.String(),
+  skill_name: Type.String(),
+  version_no: Type.Integer(),
+  /** 照的是平台内置的那份 */
+  builtin: Type.Boolean(),
+  /** 有新版自动跟着用；false：固定在选定的那一版 */
+  follows_latest: Type.Boolean(),
+  /** 原来选的那份用不了了（归档、删除或没有这一版），退回了平台内置的 */
+  fallback: Type.Boolean(),
+  can_edit: Type.Boolean(),
+});
+export type SkillStageView = Static<typeof SkillStageView>;
+
+export const SkillStageList = Type.Object({
+  items: Type.Array(SkillStageView),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type SkillStageList = Static<typeof SkillStageList>;
+
+/** 给环节换一份：skill_id 为空跟平台内置的，version_no 为空跟选中那份的最新版 */
+export const SetSkillStageRequest = Type.Object(
+  {
+    skill_id: Type.Union([Type.String({ format: 'uuid' }), Type.Null()]),
+    version_no: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+export type SetSkillStageRequest = Static<typeof SetSkillStageRequest>;
 
 /** One project as the Skill's page sees it (01 §13「启用到项目」「在哪些项目用」). */
 export const SkillProjectUse = Type.Object({
@@ -280,7 +337,6 @@ const Summary = Type.String({ maxLength: 120 });
 export const CreateSkillRequest = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 40 }),
-    kind: Type.Enum(SKILL_KINDS),
     description: Type.Optional(Type.String({ maxLength: 200 })),
     /** the same-name slot `override` matches on; defaults to the name */
     skill_key: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
@@ -352,7 +408,6 @@ export type SetProjectSkillRequest = Static<typeof SetProjectSkillRequest>;
 export const SaveSkillDraftRequest = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 40 }),
-    kind: Type.Enum(SKILL_KINDS),
     description: Type.String({ maxLength: 200 }),
     body: Body,
     rev: Type.Integer(),
@@ -364,6 +419,8 @@ export type SaveSkillDraftRequest = Static<typeof SaveSkillDraftRequest>;
 /**
  * 启用到项目 (01 §13): publish the draft as the next version (or take `version_id`, default the
  * latest) and turn it on or off in each listed project. Rounds running now keep their versions.
+ * No project listed: it is only published, for a stage, a routine or a workflow step to pick; an
+ * older `version_id` then goes out as a new version.
  */
 export const SkillRolloutRequest = Type.Object(
   {

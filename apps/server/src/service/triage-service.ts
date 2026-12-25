@@ -92,7 +92,7 @@ import {
 } from './info-request-service.ts';
 import { notify } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
-import { resolveTriageSkill } from './skill-service.ts';
+import { resolveStageSkill } from './skill-stages.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
@@ -929,7 +929,7 @@ async function startTriageRun(
   }
 
   const session = await ensureTriageSessionRepo(tx, ctx.workspaceId, profile.id, ticket.id);
-  const skill = await resolveTriageSkill(tx, ctx, settings.skill);
+  const skill = await resolveStageSkill(tx, ctx, 'triage');
   const snap = await ticketFieldSnapshot(tx, ticket);
   const lockedKeys = await selectLockedFieldKeys(tx, ticket.id);
   const rules = await triageLessonsOf(tx, ticket);

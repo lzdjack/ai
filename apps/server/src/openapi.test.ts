@@ -150,6 +150,8 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/skills',
   'POST /v1/workspaces/{ws}/skills/read-link',
   'GET /v1/workspaces/{ws}/skills/{sid}',
+  'GET /v1/workspaces/{ws}/skill-stages',
+  'PUT /v1/workspaces/{ws}/skill-stages/{stage}',
   'GET /v1/workspaces/{ws}/projects/{id}/skills',
   // AI 同事（AC3d）：主对话、话题、确认卡；工单页的本单 AI 是这张单的工作项话题
   'GET /v1/workspaces/{ws}/ai/sessions',

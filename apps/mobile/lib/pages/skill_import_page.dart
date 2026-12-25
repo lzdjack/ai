@@ -37,7 +37,6 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
   final _paste = TextEditingController();
   final _name = TextEditingController();
   final _desc = TextEditingController();
-  var _kind = CreateSkillRequestKind.coding;
 
   /// the Skill this becomes the next version of; null: a Skill of its own
   String? _versionOf;
@@ -162,7 +161,6 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
           ? await to.asVersionOf(sid, description: _desc.text, body: _masked.text)
           : await to.create(
               name: _name.text,
-              kind: _kind,
               description: _desc.text,
               body: _masked.text,
               origin: switch (_via) {
@@ -272,16 +270,6 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
                                 placeholder: l.skFNamePh,
                                 maxLength: skillNameChars,
                                 error: taken,
-                              ),
-                              CcSection(l.skFKind),
-                              CcSegmented<CreateSkillRequestKind>(
-                                items: [
-                                  (CreateSkillRequestKind.coding, Text(l.skKindCoding)),
-                                  (CreateSkillRequestKind.verify, Text(l.skKindVerify)),
-                                  (CreateSkillRequestKind.card, Text(l.skKindCard)),
-                                ],
-                                value: _kind,
-                                onChanged: (k) => setState(() => _kind = k),
                               ),
                             ],
                             CcSection(l.mSkDesc, note: l.mSkImpDescFrom),

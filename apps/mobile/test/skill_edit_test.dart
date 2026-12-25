@@ -1,5 +1,5 @@
-// The button under a Skill's text, by kind (skills-page.tsx EditorRail): 出卡, 搭界面 and 分诊 are published and never
-// offer projects, which the server refuses for them; 编码 and 验证 are enabled in projects.
+// Skills have no type (06 §16.20.1): any of them is enabled in projects or only published, from the same sheet, and
+// the list says where each one is used.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -17,17 +17,28 @@ import 'package:flutter_test/flutter_test.dart';
 
 final _l = lookupL(const Locale('zh'));
 const _now = '2026-12-23T08:00:00.000Z';
-const _names = {'coding': '改表单', 'verify': '回归表单', 'card': '周报卡', 'layout': '搭列表页', 'triage': '分诊前端单'};
+const _names = {'fix': '改表单', 'hidden': '回归表单', 'triage': '分诊前端单', 'brief': '周报卡', 'old': '旧弹窗规范'};
+const _noUse = {'projects': 0, 'stages': <String>[], 'schedules': 0, 'workflows': 0};
+const _used = <String, Map<String, Object?>>{
+  'fix': {'projects': 1, 'stages': <String>[], 'schedules': 0, 'workflows': 0},
+  'hidden': {'projects': 2, 'stages': <String>[], 'schedules': 0, 'workflows': 1},
+  'triage': {
+    'projects': 0,
+    'stages': ['triage'],
+    'schedules': 0,
+    'workflows': 0,
+  },
+  'brief': {'projects': 0, 'stages': <String>[], 'schedules': 2, 'workflows': 0},
+};
 
 class _Server implements HttpClientAdapter {
   _Server({String status = 'draft'})
     : skills = [
-        for (final MapEntry(key: kind, value: name) in _names.entries)
+        for (final MapEntry(key: id, value: name) in _names.entries)
           {
-            'id': kind,
-            'skill_key': kind,
+            'id': id,
+            'skill_key': id,
             'name': name,
-            'kind': kind,
             'description': '',
             'project_id': null,
             'load_mode': 'on_demand',
@@ -36,7 +47,7 @@ class _Server implements HttpClientAdapter {
             'status': status,
             'default_on': false,
             'latest': {
-              'id': '$kind-v',
+              'id': '$id-v',
               'version_no': 2,
               'summary': '',
               'body': '# $name',
@@ -48,8 +59,13 @@ class _Server implements HttpClientAdapter {
             'editable': true,
             'draft': null,
             'origin': null,
-            'usage': <Object>[],
+            'usage': [
+              if (id == 'fix') {'project_id': 'p1', 'project_name': '审批', 'version_no': 2},
+            ],
             'everywhere': false,
+            'used_in': _used[id] ?? _noUse,
+            'last_used_at': null,
+            'stale': id == 'old',
           },
       ];
   final List<Map<String, Object?>> skills;
@@ -60,7 +76,17 @@ class _Server implements HttpClientAdapter {
     ...s,
     'rev': 7,
     'versions': [s['latest']],
-    'projects': <Object>[],
+    'projects': [
+      {
+        'project_id': 'p1',
+        'name': '审批',
+        'can_manage': true,
+        'applies': s['id'] == 'fix',
+        'version_id': s['id'] == 'fix' ? 'fix-v' : null,
+        'version_no': s['id'] == 'fix' ? 2 : null,
+        'replaces': null,
+      },
+    ],
     'rounds': <Object>[],
     'people': <String, String>{},
   };
@@ -90,6 +116,8 @@ class _Server implements HttpClientAdapter {
           'has_more': false,
           'people': <String, String>{},
           'link_sources': <String>[],
+          'stale_days': 60,
+          'catalog': {'max': 30, 'over': <Object>[]},
         });
     }
     for (final s in skills) {
@@ -100,7 +128,7 @@ class _Server implements HttpClientAdapter {
         case final r when r == 'PUT $at/draft':
           drafts['${s['id']}'] = body;
           s['draft'] = {
-            for (final k in ['name', 'kind', 'description', 'body']) k: body[k],
+            for (final k in ['name', 'description', 'body']) k: body[k],
             'saved_at': _now,
             'saved_by': 'u1',
           };
@@ -109,7 +137,11 @@ class _Server implements HttpClientAdapter {
           rollouts['${s['id']}'] = body;
           s['status'] = 'active';
           if (body['publish_draft'] == true) {
-            s['latest'] = {...s['latest']! as Map<String, Object?>, 'version_no': 3};
+            s['latest'] = {
+              ...s['latest']! as Map<String, Object?>,
+              'version_no': 3,
+              'body': drafts['${s['id']}']!['body'],
+            };
             s['draft'] = null;
           }
           return _json(200, _detail(s));
@@ -172,43 +204,58 @@ Future<void> _pump(WidgetTester tester, _Server server, Widget page) async {
 Finder _button(String label) => find.widgetWithText(CcPrimaryButton, label);
 
 void main() {
-  for (final kind in ['card', 'layout', 'triage']) {
-    testWidgets('$kind: published without projects, an edit goes out as the next version of its kind', (tester) async {
-      final server = _Server();
-      await _pump(tester, server, SkillEditPage(id: kind));
-      expect(find.text(_l.mSkEnable), findsNothing);
-      final how = {'card': _l.skRailCardHow(_names[kind]!), 'layout': _l.skRailLayoutHow, 'triage': _l.skRailTriageHow};
-      expect(find.text(how[kind]!), findsOneWidget);
+  testWidgets('with no project changed the sheet only publishes; an edit goes out as the next version', (tester) async {
+    final server = _Server();
+    await _pump(tester, server, const SkillEditPage(id: 'triage'));
 
-      // not published yet: it goes out as the version it has
-      await tester.tap(_button(_l.skRailPublish(2)));
-      await _settle(tester);
-      expect(server.rollouts[kind], containsPair('projects', isEmpty));
-      expect(server.rollouts[kind], isNot(contains('publish_draft')));
-      expect(tester.widget<CcPrimaryButton>(_button(_l.skRailPublished(2))).onPressed, isNull);
+    // not published yet: it goes out as the version it has
+    await tester.tap(_button(_l.mSkEnable));
+    await _settle(tester);
+    await tester.tap(_button(_l.skRailPublish(2)));
+    await _settle(tester);
+    expect(server.rollouts['triage'], containsPair('projects', isEmpty));
+    expect(server.rollouts['triage'], isNot(contains('publish_draft')));
 
-      await tester.enterText(find.byType(EditableText).last, '# 改过的正文');
-      await tester.pump();
-      await tester.tap(_button(_l.skRailPublish(3)));
-      await _settle(tester);
-      expect(server.drafts[kind], containsPair('kind', kind));
-      expect(server.rollouts[kind], containsPair('publish_draft', true));
-      expect(server.rollouts[kind], containsPair('projects', isEmpty));
-      expect(_button(_l.skRailPublished(3)), findsOneWidget);
-    });
-  }
+    await tester.enterText(find.byType(EditableText).last, '# 改过的正文');
+    await tester.pump();
+    await tester.tap(_button(_l.mSkEnable));
+    await _settle(tester);
+    expect(server.drafts['triage'], isNot(contains('kind')));
+    await tester.tap(_button(_l.skRailPublish(3)));
+    await _settle(tester);
+    expect(server.rollouts['triage'], containsPair('publish_draft', true));
+    expect(server.rollouts['triage'], containsPair('projects', isEmpty));
 
-  for (final kind in ['coding', 'verify']) {
-    testWidgets('$kind: enabled in projects', (tester) async {
-      await _pump(tester, _Server(), SkillEditPage(id: kind));
-      expect(_button(_l.mSkEnable), findsOneWidget);
-      expect(find.text(_l.skRailPublish(2)), findsNothing);
-    });
-  }
+    // everything is out: nothing to publish again
+    await tester.tap(_button(_l.mSkEnable));
+    await _settle(tester);
+    expect(tester.widget<CcPrimaryButton>(_button(_l.skRailConfirmNone(3))).onPressed, isNull);
+  });
 
-  testWidgets('the list says which version can be used, not 未启用, for the kinds without projects', (tester) async {
+  testWidgets('a project on the older version takes the draft once ticked', (tester) async {
+    final server = _Server(status: 'active');
+    await _pump(tester, server, const SkillEditPage(id: 'fix'));
+    await tester.enterText(find.byType(EditableText).last, '# 改过的正文');
+    await tester.pump();
+    await tester.tap(_button(_l.mSkEnable));
+    await _settle(tester);
+    await tester.tap(find.text('审批'));
+    await _settle(tester);
+    await tester.tap(_button(_l.skRailConfirm(3, '「审批」')));
+    await _settle(tester);
+    expect(server.rollouts['fix'], containsPair('publish_draft', true));
+    expect(server.rollouts['fix']!['projects'], [
+      {'project_id': 'p1', 'enabled': true},
+    ]);
+  });
+
+  testWidgets('the list says where each one is used, and which nobody used for 60 days', (tester) async {
     await _pump(tester, _Server(status: 'active'), const SkillsPage());
-    expect(find.text(_l.skUseCard(2)), findsNWidgets(3));
-    expect(find.text(_l.skUseNone), findsNWidgets(2));
+    expect(find.text(_l.skUseProjects('审批')), findsOneWidget);
+    expect(find.text('${_l.skUseProjectsN(2)} · ${_l.skUseWorkflows(1)}'), findsOneWidget);
+    expect(find.text(_l.skUseStageTriage), findsOneWidget);
+    expect(find.text(_l.skUseSchedules(2)), findsOneWidget);
+    expect(find.text(_l.skUseNone), findsOneWidget);
+    expect(find.text(_l.skStale(60)), findsOneWidget);
   });
 }

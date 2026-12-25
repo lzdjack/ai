@@ -5,6 +5,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../l10n/app_localizations.dart';
 import 'session.dart';
 
 final skillsProvider = AsyncNotifierProvider.autoDispose<SkillsNotifier, SkillList>(SkillsNotifier.new);
@@ -23,6 +24,30 @@ class SkillsNotifier extends AsyncNotifier<SkillList> {
 
 /// A built-in rule: copied, never changed.
 bool isBuiltin(SkillListItem s) => s.provenance == SkillListItemProvenance.official;
+
+/// 正在用在哪 (skills-page.tsx placesOf): projects the caller sees by name, the others counted.
+String skillPlaces(SkillListItem s, L l) {
+  final u = s.usedIn;
+  final names = s.usage.map((x) => x.projectName).join(l.obListSep);
+  final hidden = u.projects - s.usage.length;
+  final places = [
+    if (s.everywhere)
+      l.skUseEverywhere
+    else if (names.isNotEmpty)
+      hidden > 0 ? l.skUseProjectsMore(hidden, names) : l.skUseProjects(names)
+    else if (hidden > 0)
+      l.skUseProjectsN(hidden),
+    for (final x in u.stages)
+      switch (x) {
+        'triage' => l.skUseStageTriage,
+        'layout' => l.skUseStageLayout,
+        _ => x,
+      },
+    if (u.workflows > 0) l.skUseWorkflows(u.workflows),
+    if (u.schedules > 0) l.skUseSchedules(u.schedules),
+  ];
+  return places.isEmpty ? l.skUseNone : places.join(' · ');
+}
 
 /// One Skill as its editor holds it; null while it is a new one not saved yet.
 final skillProvider = AsyncNotifierProvider.autoDispose.family<SkillNotifier, SkillDetail?, String?>(SkillNotifier.new);
@@ -55,12 +80,7 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
   }
 
   /// 保存: the draft of this Skill, or a new draft Skill.
-  Future<SkillDetail> save({
-    required String name,
-    required SaveSkillDraftRequestKind kind,
-    required String description,
-    required String body,
-  }) {
+  Future<SkillDetail> save({required String name, required String description, required String body}) {
     final d = state.value;
     final desc = description.trim();
     if (d == null) {
@@ -69,9 +89,6 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
           ws: _ws,
           body: CreateSkillRequest(
             name: name.trim(),
-            kind: kind == SaveSkillDraftRequestKind.verify
-                ? CreateSkillRequestKind.verify
-                : CreateSkillRequestKind.coding,
             description: desc,
             summary: desc.isEmpty ? null : (desc.length > 120 ? desc.substring(0, 120) : desc),
             body: body,
@@ -86,7 +103,7 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
       (api) => api.skills.putWorkspacesSkillsBySidDraft(
         ws: _ws,
         sid: d.id,
-        body: SaveSkillDraftRequest(name: name.trim(), kind: kind, description: desc, body: body, rev: d.rev),
+        body: SaveSkillDraftRequest(name: name.trim(), description: desc, body: body, rev: d.rev),
       ),
     );
   }
@@ -94,8 +111,8 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
   /// 复制一份来改: the caller's own copy of a built-in rule.
   Future<SkillDetail> copy(String sid) => _put((api) => api.skills.postWorkspacesSkillsBySidCopy(ws: _ws, sid: sid));
 
-  /// 启用到项目: publishes the draft as the next version where something is turned on, and turns the
-  /// Skill on in [on] and off in [off]; rounds running now keep their versions.
+  /// 启用到项目: turns the Skill on in [on] and off in [off]; rounds running now keep their versions. The draft goes
+  /// out as the next version when something is turned on, or when nothing changes: then it is only published.
   Future<SkillDetail> rollout({required List<String> on, required List<String> off}) {
     final d = state.value!;
     return _put(
@@ -104,26 +121,12 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
         sid: d.id,
         body: SkillRolloutRequest(
           rev: d.rev,
-          publishDraft: d.draft != null && on.isNotEmpty ? true : null,
+          publishDraft: d.draft != null && (on.isNotEmpty || off.isEmpty) ? true : null,
           projects: [
             for (final p in on) Projects(projectId: p, enabled: true),
             for (final p in off) Projects(projectId: p, enabled: false),
           ],
         ),
-      ),
-    );
-  }
-
-  /// A card Skill is not turned on per project (06 §16.19): publishing the draft makes it the version
-  /// routines set up from now on use.
-  Future<SkillDetail> publish() {
-    final d = state.value!;
-    return _put(
-      (api) => api.skills.postWorkspacesSkillsBySidRollout(
-        ws: _ws,
-        sid: d.id,
-        // a copy not yet published has no draft: it goes out as the version it has
-        body: SkillRolloutRequest(rev: d.rev, publishDraft: d.draft != null ? true : null, projects: const []),
       ),
     );
   }

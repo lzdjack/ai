@@ -37,6 +37,7 @@ import {
   seenRoutine,
   setRoutineStatus,
 } from '../../src/service/ai-routine-service.ts';
+import { setSkillStage } from '../../src/service/skill-stages.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
@@ -610,8 +611,8 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
 
   const team = (
     await su.query(
-      `insert into skills(workspace_id,skill_key,name,kind,description,load_mode,provenance,trust_tier,status)
-    select workspace_id,'team-layout','团队版',kind,description,load_mode,'manual','T1','active' from skills where workspace_id=$1 and kind='layout' returning id`,
+      `insert into skills(workspace_id,skill_key,name,description,load_mode,provenance,trust_tier,status)
+    select workspace_id,'team-layout','团队版',description,load_mode,'manual','T1','active' from skills where workspace_id=$1 and skill_key='layout' returning id`,
       [s.workspaceId],
     )
   ).rows[0].id;
@@ -620,6 +621,7 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
     values ($1,$2,2,'先列团队本周的待办','团队版',10)`,
     [s.workspaceId, team],
   );
+  await setSkillStage(db, s.userId, s.workspaceId, 'layout', { skill_id: team, version_no: null });
   const beforeTeam = asked.length;
   await send(JSON.stringify({ calls: [draft(spec)], say: 'Another' }));
   const newer = await until('new draft', async () => {

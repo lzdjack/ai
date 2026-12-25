@@ -11,6 +11,7 @@ import type {
   IntakeItem,
   ProjectNoOwnerPolicyView,
   TeamAgentStats,
+  SkillStageList,
   TeamAgentView,
   TicketDetail,
   TicketSourceConnector,
@@ -466,18 +467,17 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(ev.rows).toContainEqual({ action_kind: 'update', actor_user_id: adminId });
   });
 
-  it('照哪份 Skill：选一份发布过的分诊 Skill 和版本生效；草稿、没有的版本、别的类型退回内置；切回默认；没权限 403', async () => {
-    const url = `${wsA()}/team-agent`;
-    const read = async () => (await call('GET', url, memberId)).body as unknown as TeamAgentView;
-    const pick = async (skill: { id: string; version: number } | null) => {
-      const r = await call('PATCH', url, adminId, { rev: (await read()).rev, skill });
-      expect(r.status).toBe(200);
-      return r.body as unknown as TeamAgentView;
-    };
-    const create = async (name: string, kind: string, draft: boolean) => {
+  it('照哪份 Skill：选一份发布过的和版本生效；草稿、没有的版本选不了；切回默认；没权限 403', async () => {
+    const url = `${wsA()}/skill-stages`;
+    const read = async () =>
+      ((await call('GET', url, memberId)).body as unknown as SkillStageList).items.find(
+        (x) => x.stage === 'triage',
+      )!;
+    const put = (skill_id: string | null, version_no: number | null, who = adminId) =>
+      call('PUT', `${url}/triage`, who, { skill_id, version_no });
+    const create = async (name: string, draft: boolean) => {
       const r = await call('POST', `${wsA()}/skills`, adminId, {
         name,
-        kind,
         description: '先看是不是支付渠道的问题',
         body: '先看是不是支付渠道的问题，再定优先级。',
         load_mode: 'on_demand',
@@ -486,33 +486,40 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       return (r.body as unknown as { id: string }).id;
     };
-    const builtin = (await pick(null)).resolved_skill!;
+    const builtin = await read();
+    expect(builtin).toMatchObject({ builtin: true, follows_latest: true, fallback: false });
 
-    const own = await create('收银组分诊', 'triage', false);
+    const own = await create('收银组分诊', false);
     const v2 = await call('POST', `${wsA()}/skills/${own}/versions`, adminId, {
       body: '先看支付渠道，再看金额。',
     });
     expect(v2.status).toBe(201);
-    // 选定的是哪一版就照哪一版，不跟着最新的走
-    const picked = await pick({ id: own, version: 1 });
-    expect(picked.settings.skill).toEqual({ id: own, version: 1 });
-    expect(picked.resolved_skill).toEqual({ id: own, name: '收银组分诊', version: 1 });
-    // 没有管理权限的人看得到选了哪份，但改不了
-    expect((await read()).resolved_skill?.id).toBe(own);
-    expect((await call('PATCH', url, memberId, { skill: null })).status).toBe(403);
+    // 选定的是哪一版就照哪一版，不跟着最新的走；没有管理权限的人看得到选了哪份，但改不了
+    expect((await put(own, 1)).status).toBe(200);
+    const mine = { skill_id: own, skill_name: '收银组分诊', builtin: false };
+    expect(await read()).toMatchObject({
+      ...mine,
+      version_no: 1,
+      follows_latest: false,
+      can_edit: false,
+    });
+    expect((await put(null, null, memberId)).status).toBe(403);
+    // 不选版本就跟着它的最新版
+    expect((await put(own, null)).body).toMatchObject({
+      ...mine,
+      version_no: 2,
+      follows_latest: true,
+    });
 
-    const draft = await create('还没发布的分诊', 'triage', true);
-    const coding = await create('编码规则', 'coding', false);
-    for (const ref of [
-      { id: own, version: 99 },
-      { id: draft, version: 1 },
-      { id: coding, version: 1 },
-    ])
-      expect((await pick(ref)).resolved_skill).toEqual(builtin);
+    const draft = await create('还没发布的分诊', true);
+    for (const r of [await put(own, 99), await put(draft, null)]) {
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('skill.stage_unavailable');
+    }
+    expect(await read()).toMatchObject(mine);
 
-    const back = await pick(null);
-    expect(back.settings.skill).toBeNull();
-    expect(back.resolved_skill).toEqual(builtin);
+    await put(null, null);
+    expect(await read()).toEqual(builtin);
   });
 
   it('统计接口：分诊结果、决策与追问的计数，最近分诊按项目可见性过滤', async () => {

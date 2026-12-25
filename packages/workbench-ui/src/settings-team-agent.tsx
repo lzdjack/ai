@@ -8,7 +8,7 @@ import {
   containsLink,
   type InfoRequestKey,
   type SkillListItem,
-  type TeamAgentSkillRef,
+  type SkillStageView,
   type TeamAgentStats,
   type TeamAgentView,
   type TriageApplyMode,
@@ -26,7 +26,7 @@ import {
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { hm } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
@@ -43,17 +43,21 @@ const WAIT_OPTIONS = [0, 1, 2, 3, 5, 10] as const;
 export function useTeamAgent(platform: PlatformCalls) {
   const [view, setView] = useState<TeamAgentView | null>(null);
   const [stats, setStats] = useState<TeamAgentStats | null>(null);
+  /** 分诊现在照哪份 Skill */
+  const [skill, setSkill] = useState<SkillStageView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [v, s] = await Promise.all([
+      const [v, s, stages] = await Promise.all([
         platform.teamAgent(),
         platform.teamAgentStats(7).catch(() => null),
+        platform.skillStages(),
       ]);
       setView(v);
       setStats(s);
+      setSkill(stages.find((x) => x.stage === 'triage') ?? null);
       setError(null);
     } catch (e) {
       setError(errText(e));
@@ -81,15 +85,39 @@ export function useTeamAgent(platform: PlatformCalls) {
     }
   };
 
+  const saveSkill = async (pick: PickedSkill | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setSkill(
+        await platform.setSkillStage('triage', {
+          skill_id: pick?.id ?? null,
+          version_no: pick?.version ?? null,
+        }),
+      );
+      return true;
+    } catch (e) {
+      setError(errText(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return {
     view,
     stats,
+    skill,
     busy,
     error,
     reload: load,
     save,
+    saveSkill,
   };
 }
+
+/** 选定的一份加一个固定版本 */
+type PickedSkill = { id: string; version: number };
 
 export type TeamAgentState = ReturnType<typeof useTeamAgent>;
 
@@ -108,13 +136,19 @@ export function TeamAgentCards(p: {
   const [editSkill, setEditSkill] = useState(false);
   const [editWording, setEditWording] = useState<InfoRequestKey | null>(null);
 
+  // 照平台内置的、或选的用不了退回内置时，弹窗里停在内置那一项
+  const stage = ta.skill;
+  const currentSkill = useMemo(
+    () =>
+      !stage || stage.fallback || (stage.builtin && stage.follows_latest)
+        ? null
+        : { id: stage.skill_id, version: stage.version_no },
+    [stage],
+  );
+
   if (!v) return null;
   const s = v.settings;
   const canEdit = v.can_manage && !ta.busy;
-  // 选的那份换了类型、被删或没有这一版时，服务端退回内置的；这里要说出来
-  const skillLost =
-    !!s.skill &&
-    (v.resolved_skill?.id !== s.skill.id || v.resolved_skill.version !== s.skill.version);
   const displayName = s.name || t('team_agent.default_name');
 
   return (
@@ -282,14 +316,14 @@ export function TeamAgentCards(p: {
           <span className="t2">{t('ta.quota.skill')}</span>
           <span className="row g8">
             <span className="f13">
-              {v.resolved_skill
+              {ta.skill
                 ? t('ta.quota.skill_val', {
-                    name: v.resolved_skill.name,
-                    version: v.resolved_skill.version,
+                    name: ta.skill.skill_name,
+                    version: ta.skill.version_no,
                   })
                 : t('ta.quota.skill_default')}
             </span>
-            {v.can_manage ? (
+            {ta.skill?.can_edit ? (
               <button type="button" className="ob-lnk f12" onClick={() => setEditSkill(true)}>
                 {t('set.edit')}
               </button>
@@ -302,9 +336,9 @@ export function TeamAgentCards(p: {
             ) : null}
           </span>
         </div>
-        {skillLost ? (
+        {ta.skill?.fallback ? (
           <div className="f12" style={{ color: 'var(--ink-orange)', paddingTop: 4 }}>
-            {t(v.can_manage ? 'ta.skill.lost_manage' : 'ta.skill.lost')}
+            {t(ta.skill.can_edit ? 'ta.skill.lost_manage' : 'ta.skill.lost')}
           </div>
         ) : null}
       </Card>
@@ -426,12 +460,12 @@ export function TeamAgentCards(p: {
       {editSkill ? (
         <SkillDialog
           platform={p.platform}
-          current={s.skill}
+          current={currentSkill}
           busy={ta.busy}
           error={ta.error}
           onClose={() => setEditSkill(false)}
           onSave={async (skill) => {
-            const ok = await ta.save({ skill });
+            const ok = await ta.saveSkill(skill);
             if (ok) setEditSkill(false);
             return ok;
           }}
@@ -725,16 +759,16 @@ const SKILLS_BEFORE_SCROLL = 6;
 /** 照哪份 Skill：内置的一直跟最新版（存 null），或团队发布过的一份加一个固定版本 */
 function SkillDialog(p: {
   platform: PlatformCalls;
-  current: TeamAgentSkillRef | null;
+  current: PickedSkill | null;
   busy: boolean;
   error: string | null;
   onClose: () => void;
-  onSave: (skill: TeamAgentSkillRef | null) => Promise<boolean>;
+  onSave: (skill: PickedSkill | null) => Promise<boolean>;
 }) {
   const t = useT();
   const { platform, current } = p;
   const [items, setItems] = useState<SkillListItem[] | null>(null);
-  const [picked, setPicked] = useState<TeamAgentSkillRef | null>(current);
+  const [picked, setPicked] = useState<PickedSkill | null>(current);
   /** 每份的版本号，新的在前；选中时才读 */
   const [versions, setVersions] = useState<Record<string, number[]>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -747,7 +781,6 @@ function SkillDialog(p: {
         if (!live) return;
         const usable = all.filter(
           (x) =>
-            x.kind === 'triage' &&
             x.status === 'active' &&
             !x.project_id &&
             (x.provenance !== 'official' || x.id === current?.id),
