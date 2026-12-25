@@ -1457,6 +1457,9 @@
 .rq-attach {
   border-color: color-mix(in srgb, var(--purple) 38%, var(--stroke));
 }
+.rq-attach .wb-icbox {
+  background: linear-gradient(160deg, #c58bff, #6a3df0);
+}
 .rq-repo {
   font-size: 0.94em;
 }

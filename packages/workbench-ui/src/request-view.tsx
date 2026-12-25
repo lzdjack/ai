@@ -405,7 +405,7 @@ function AttachCard(p: { repo: string; busy: boolean; onAnswer: (accept: boolean
   return (
     <div className="card col g10 rq-card rq-attach">
       <div className="row g8">
-        <span className="wb-icbox is-purple" style={{ width: 26, height: 26, borderRadius: 8 }}>
+        <span className="wb-icbox" style={{ width: 26, height: 26, borderRadius: 8 }}>
           <BranchIcon width={13} height={13} />
         </span>
         <span className="f14 w7 grow">
