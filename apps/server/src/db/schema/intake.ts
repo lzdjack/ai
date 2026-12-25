@@ -51,6 +51,39 @@ export interface StoredPlace {
   again?: true;
   /** handed over (第 38 条): how much of the words is its author's own */
   said?: number;
+  /** its code is in a repository that is not connected yet, and how far connecting it is (第 40 条) */
+  attach?: StoredAttach;
+}
+
+/**
+ * Connecting the repository a request's code was found in. Each step may be done again: `repo` (it is in
+ * the list), `write` (it has a project), `ticket`, `done`.
+ */
+export interface StoredAttach {
+  step: 'repo' | 'write' | 'ticket' | 'done';
+  connector_id: string;
+  remote_id: string;
+  /** as the platform had it last */
+  path: string;
+  repo_id?: string;
+  project_id?: string;
+  /** who said yes on the card; without one it goes by the grant */
+  accepted_by?: string;
+  /** whose grant it is connected under */
+  granted_by?: string;
+  /** failures in a row */
+  tries?: number;
+  /** what the search found, for the ticket to be made of */
+  found: {
+    sure: boolean;
+    fields: Record<string, unknown>;
+    session_id: string;
+    turn: number | null;
+    /** the calls the ticket's suggestions go back to */
+    calls: [id: string, tool: string][];
+    began_at: string;
+    took_sec: number;
+  };
 }
 
 /** What it was found by, and other places that fit (第 35 条). */

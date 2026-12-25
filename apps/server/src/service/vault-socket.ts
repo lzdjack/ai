@@ -12,6 +12,8 @@ const CALL_MS = 15 * 60_000;
 const GUIDES_MS = 60_000;
 /** one repository is waited for 10 seconds at most (code-search-service.ts) */
 const CODE_MS = 30_000;
+/** a platform's whole list of repositories, as long as it is waited for (ai-access-service.ts), and a little */
+const PLACES_MS = 60_000;
 
 type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
 
@@ -57,7 +59,9 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                 ? () => v.searchPlace(body.ask!, body.query ?? '', body.limit ?? 20)
                 : req.method === 'POST' && req.url === '/read-place' && body.ask && body.path
                   ? () => v.readPlace(body.ask!, body.path!, body.from ?? 1, body.to ?? 1)
-                  : null;
+                  : req.method === 'POST' && req.url === '/remote-places' && body.ask
+                    ? () => v.remotePlaces(body.ask!)
+                    : null;
       if (!run) return send(404);
       run().then(
         (ok) => send(200, { ok }),
@@ -104,6 +108,7 @@ export function vaultClient(socketPath: string): Vault {
     pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
+    remotePlaces: (ask) => call('/remote-places', { ask }, PLACES_MS),
     searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
     readPlace: (ask, path, from, to) => call('/read-place', { ask, path, from, to }, CODE_MS),
   };

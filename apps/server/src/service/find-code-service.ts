@@ -36,6 +36,8 @@ import {
   FIND_CODE_WORK,
   findsRunning,
   findTokensToday,
+  grantedConnectors,
+  PERM_MANAGE,
   queueFind,
   reportText,
   type RequestRow,
@@ -109,7 +111,6 @@ const AGAIN_MS = 60_000;
 const BODY_MAX = 6_000;
 const COMMENTS_MAX = 20;
 const COMMENT_CHARS = 500;
-export const PERM_MANAGE = 'core:projects:manage';
 
 const NO_PLACE: StoredPlace = { project_id: null, by: null, sure: false };
 
@@ -133,7 +134,7 @@ export async function lockRequest(tx: Tx, id: string): Promise<RequestRow | null
   return row ?? null;
 }
 
-async function save(
+export async function saveRequest(
   tx: Tx,
   ctx: ActorCtx,
   id: string,
@@ -145,8 +146,8 @@ async function save(
 }
 
 /** 停下来等人直接选；原因照实写（第 36、44 条） */
-const waitFor = (tx: Tx, ctx: ActorCtx, r: RequestRow, reason: RequestReason) =>
-  save(tx, ctx, r.id, {
+export const waitFor = (tx: Tx, ctx: ActorCtx, r: RequestRow, reason: RequestReason) =>
+  saveRequest(tx, ctx, r.id, {
     status: 'waiting',
     reason,
     place: { ...(r.place ?? NO_PLACE), searched: true },
@@ -161,7 +162,8 @@ export async function findAgain(
 ): Promise<RequestRow> {
   const place: StoredPlace = { ...(r.place ?? NO_PLACE), ...patch.place };
   delete place.again;
-  const row = await save(tx, ctx, r.id, {
+  delete place.attach;
+  const row = await saveRequest(tx, ctx, r.id, {
     ...patch,
     status: 'finding',
     reason: null,
@@ -197,9 +199,9 @@ export async function askWhere(
 ): Promise<RequestRow> {
   const place = { ...(r.place ?? NO_PLACE), searched: true as const };
   if (r.askedCount > 0)
-    return save(tx, ctx, r.id, { status: 'waiting', reason: 'not_found', question, place });
+    return saveRequest(tx, ctx, r.id, { status: 'waiting', reason: 'not_found', question, place });
   const who = await whoToAsk(tx, r);
-  const row = await save(tx, ctx, r.id, {
+  const row = await saveRequest(tx, ctx, r.id, {
     status: 'asking',
     reason: null,
     question,
@@ -241,6 +243,8 @@ export interface FoundPlace {
   calls: UiCalls;
   sessionId: string;
   turn: number | null;
+  /** 先接仓库再建单的：当时什么时候开始找、用了多久 */
+  took?: { began: Date; sec: number };
 }
 
 /** 有一处像的就建单开修（第 35 条）；团队同事开着时这一回合填的就是分诊结果，不再分诊第二次（第 33 条） */
@@ -284,8 +288,8 @@ export async function settleFound(
         registry,
       },
     );
-  const began = await turnStarted(tx, f.sessionId);
-  const row = await save(tx, ctx, r.id, {
+  const took = f.took ?? (await tookSince(tx, f.sessionId));
+  const row = await saveRequest(tx, ctx, r.id, {
     status: 'ticketed',
     reason: null,
     question: null,
@@ -298,7 +302,7 @@ export async function settleFound(
       by: 'ai',
       sure: f.best.sure,
       searched: true,
-      took_sec: Math.max(1, Math.round((Date.now() - began.getTime()) / 1000)),
+      took_sec: took.sec,
     },
     leads: {
       ...(r.leads?.clues ? { clues: r.leads.clues } : {}),
@@ -378,7 +382,7 @@ async function sortedAs(
     sessionId: f.sessionId,
     skillId: skill.id,
     skillVersion: skill.version,
-    startedAt: await turnStarted(tx, f.sessionId),
+    startedAt: f.took?.began ?? (await turnStarted(tx, f.sessionId)),
   });
   const card = buildTriageCard(
     { summary: tr('request.sorted.summary'), suggestions, similar: [], missingKeys: [] },
@@ -408,15 +412,23 @@ const turnStarted = async (tx: Tx, sessionId: string) => {
   return m?.at ? new Date(m.at) : new Date();
 };
 
-/** 一处像的都没有。有代码还没看成的，先等一会儿自动再搜一次，不说成「没找到」（第 34 条） */
+export async function tookSince(tx: Tx, sessionId: string) {
+  const began = await turnStarted(tx, sessionId);
+  return { began, sec: Math.max(1, Math.round((Date.now() - began.getTime()) / 1000)) };
+}
+
+/** 一处像的都没有。有代码还没看成的（`unread`：没接进来的里面有没看成的），先等一会儿自动再搜一次，不说成「没找到」（第 34 条） */
 export async function settleNothing(
   tx: Tx,
   ctx: ActorCtx,
   r: RequestRow,
   question: RequestQuestion,
+  unread = false,
 ): Promise<RequestRow> {
-  if (!question.looked.every((l) => l.looked) && !r.place?.again) {
-    const row = await save(tx, ctx, r.id, { place: { ...(r.place ?? NO_PLACE), again: true } });
+  if ((unread || !question.looked.every((l) => l.looked)) && !r.place?.again) {
+    const row = await saveRequest(tx, ctx, r.id, {
+      place: { ...(r.place ?? NO_PLACE), again: true },
+    });
     await queueFind(tx, ctx, r.id, new Date(Date.now() + AGAIN_MS));
     return row;
   }
@@ -523,12 +535,14 @@ async function startFind(
   }
   // 能搜的先按本人权限筛好；一处都没有就没什么可找的（第 38 条）
   const places = await codePlaces(tx, r.scopeUserId, { excluded: r.place?.excluded });
-  if (!places.length) {
+  if (!places.length && !(await grantedConnectors(tx, r.scopeUserId)).length) {
     await askWhere(tx, ctx, r, { looked: [], candidates: [], named: null });
     return null;
   }
   const row =
-    r.status === 'finding' ? r : await save(tx, ctx, r.id, { status: 'finding', reason: null });
+    r.status === 'finding'
+      ? r
+      : await saveRequest(tx, ctx, r.id, { status: 'finding', reason: null });
   const { profile, settings } = await loadTeamAgentSettings(tx, ctx.workspaceId);
   const skill = await resolveStageSkill(tx, ctx, 'triage');
   const text = await prompt(tx, row, places, settings, skill, cfg);
@@ -570,7 +584,8 @@ const watchLater = (tx: Tx, ctx: ActorCtx, p: FindPayload) =>
 /** 回合结束了、这一行还在找：交上来的都没算数，或者没交。照原因停下（第 44 条） */
 async function watchFind(tx: Tx, ctx: ActorCtx, p: FindPayload, cfg: FindCodeSettings) {
   const r = await lockRequest(tx, p.request_id);
-  if (!r || r.status !== 'finding') return;
+  // 正在接仓库的由 find-code-attach.ts 管
+  if (!r || r.status !== 'finding' || r.place?.attach) return;
   const end = await asOwner(tx, r.scopeUserId, async () => {
     // 已经换人、又开了一次的：这一次不管了
     const [newer] = await tx
@@ -612,8 +627,8 @@ async function watchFind(tx: Tx, ctx: ActorCtx, p: FindPayload, cfg: FindCodeSet
     await watchLater(tx, ctx, p);
     return;
   }
-  // 排着一会儿以后自动再搜的那一次，这一回合到这里就是正常结束
-  if (r.place?.again && !end.reason && (await findQueued(tx, r.id))) return;
+  // 又排上了一次（过一会儿自动再搜，或者要接的仓库接不了、重新找），这一回合到这里就是正常结束
+  if (!end.reason && (await findQueued(tx, r.id))) return;
   // 还没开始的那条撤掉：人这边已经停下了，AI 不该过后又去找
   await asOwner(tx, r.scopeUserId, () => settleInbox(tx, p.inbox_id!, 'withdrawn'));
   await waitFor(tx, ctx, r, end.reason === 'no_model' ? 'no_model' : 'failed');

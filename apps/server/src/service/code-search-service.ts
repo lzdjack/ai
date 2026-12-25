@@ -14,7 +14,12 @@
 //
 // The processes that call this need the master key and the copies' folder: an AI worker has neither and
 // goes through cc-vault.
-import { isKernelConnector, KERNEL_LOCAL, type CodeHit } from '@cloudcraft/core-protocol';
+import {
+  isKernelConnector,
+  KERNEL_LOCAL,
+  type CodeHit,
+  type CodeSourceConnector,
+} from '@cloudcraft/core-protocol';
 import { errText } from '@cloudcraft/kernel-git';
 import {
   codeCache,
@@ -181,22 +186,29 @@ function settingsOf(s: SourceSettings): CodeSearchSettings {
 }
 
 /** Opens the repository and asks `f`, all of it within the time one repository may take. */
-async function ask<T extends CodeSearch | CodeRead>(
+const ask = <T extends CodeSearch | CodeRead>(
   d: Deps,
   as: As,
   repoId: string,
   f: (o: Opened, signal: AbortSignal, leftMs: () => number) => Promise<T | CodeNotLooked>,
+): Promise<T | CodeNotLooked> =>
+  inTime(d.sources, async (signal, leftMs) => {
+    const o = await enter(d, as, (tx) => openRepo(tx, d.sources, as.workspaceId, repoId));
+    if (!o) throw new ApiFailure(404, 'repo.not_found');
+    return f(o, signal, leftMs);
+  });
+
+/** `f`'s answer within the time one repository may take, or why it was not looked at. */
+async function inTime<T extends CodeSearch | CodeRead>(
+  s: SourceSettings,
+  f: (signal: AbortSignal, leftMs: () => number) => Promise<T | CodeNotLooked>,
 ): Promise<T | CodeNotLooked> {
-  const { waitMs } = settingsOf(d.sources);
+  const { waitMs } = settingsOf(s);
   const ends = Date.now() + waitMs;
   const signal = AbortSignal.timeout(waitMs);
   try {
-    return await within(signal, async () => {
-      const o = await enter(d, as, (tx) => openRepo(tx, d.sources, as.workspaceId, repoId));
-      if (!o) throw new ApiFailure(404, 'repo.not_found');
-      // what an executor may take: it answers a little before the wait is over
-      return f(o, signal, () => Math.max(500, ends - Date.now() - 1000));
-    });
+    // what an executor may take: it answers a little before the wait is over
+    return await within(signal, () => f(signal, () => Math.max(500, ends - Date.now() - 1000)));
   } catch (e) {
     if (signal.aborted) return notLooked('timeout');
     if (e instanceof ApiFailure) {
@@ -344,6 +356,55 @@ export async function readCode(
       case 'copy':
         return onCopy(d, as, repoId, place, signal, leftMs, read);
     }
+  });
+}
+
+// ---------- a repository not attached (第 39 条) ----------
+
+/** One of a connector's repositories, its connector open: only its platform is asked, it is never copied. */
+export interface RemoteAt {
+  plugin: CodeSourceConnector;
+  config: Obj;
+  credential: Obj;
+  remoteId: string;
+  branch: string;
+}
+
+/** As `searchCode`; null: its platform has no search, so there is only its name to go by. */
+export async function searchRemote(
+  s: SourceSettings,
+  r: RemoteAt,
+  query: string,
+  limit: number,
+): Promise<CodeSearch | null> {
+  const { plugin, config, credential, remoteId, branch } = r;
+  if (!plugin.searchCode) return null;
+  const text = searchText(query);
+  if (!text) return { looked: true, items: [] };
+  const max = Math.max(1, Math.min(Math.floor(limit) || 1, SEARCH_MAX_ITEMS));
+  return inTime<CodeSearch>(s, async () => {
+    const q = { ref: branch, query: text, limit: max };
+    const found = await plugin.searchCode!(config, credential, remoteId, q);
+    return { looked: true, items: found.flatMap((h) => hitOut(h, text) ?? []).slice(0, max) };
+  });
+}
+
+/** As `readCode`. */
+export async function readRemote(
+  s: SourceSettings,
+  r: RemoteAt,
+  path: string,
+  from: number,
+  to: number,
+): Promise<CodeRead> {
+  const file = insidePath(path);
+  if (!file) return { looked: true, found: false, why: 'missing' };
+  if (isSecretFile(file)) return { looked: true, found: false, why: 'secret_file' };
+  return inTime<CodeRead>(s, async () => {
+    const text = await r.plugin.readFile(r.config, r.credential, r.remoteId, file, r.branch);
+    return text === null
+      ? { looked: true, found: false, why: 'missing' }
+      : linesOf(file, text, from, to);
   });
 }
 
