@@ -43,6 +43,8 @@ export interface RequestWorld {
   places: Place[];
   /** every place the caller sees, also one that cannot be fixed in yet */
   placeName: (id: string) => string;
+  /** a place with no name here: connected after the page read them, read them again */
+  onNewPlace: () => Promise<unknown>;
   /** a picture the caller sent along, as an object URL */
   image: (id: string) => Promise<string>;
   /** the caller */
@@ -111,6 +113,18 @@ export function useRequest(
     return () => clearInterval(timer);
   }, [looking, read]);
   return [r, setR, { unread, read: () => void read().catch(() => {}) }];
+}
+
+/** The name of the place it was found in; the AI may have connected that place a moment ago. */
+function useFoundPlace(w: Pick<RequestWorld, 'placeName' | 'onNewPlace'>, r: RequestView | null) {
+  const id = r?.place?.project_id;
+  const name = id ? w.placeName(id) : '';
+  const { onNewPlace } = w;
+  const unnamed = id && !name ? id : null;
+  useEffect(() => {
+    if (unnamed) void onNewPlace().catch(() => {});
+  }, [unnamed, onNewPlace]);
+  return name;
 }
 
 /** One change at a time, and what went wrong with it. */
@@ -435,8 +449,8 @@ export function FoundBlock(p: {
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r.id, r.rev]);
+  const place = useFoundPlace(w, r);
   if (!r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved)) return null;
-  const place = w.placeName(r.place.project_id);
   const code = r.evidence.find((e) => e.kind === 'code');
   const guess = r.place.by === 'ai' && !r.place.sure;
   const others = guess ? r.others.filter((o) => w.placeName(o.project_id)) : [];
@@ -702,10 +716,10 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r?.rev]);
+  const place = useFoundPlace(w, r);
   if (!r) return null;
   const state = requestState(t, r);
   const found = !!r.ticket && !!r.place;
-  const place = r.place ? w.placeName(r.place.project_id) : '';
   const code = r.evidence.find((e) => e.kind === 'code');
   const why = whyHere(t, r.evidence);
   const other = r.place && !r.place.sure ? r.others.find((o) => w.placeName(o.project_id)) : null;
@@ -795,10 +809,10 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
   const t = useT();
   const { world: w } = p;
   const [r] = useRequest(w, { id: p.id });
+  const place = useFoundPlace(w, r);
   if (!r || r.progress) return null;
   const s = r.ticket?.status;
   const over = s === 'in_review' || s === 'approved' || s === 'done';
-  const place = r.place ? w.placeName(r.place.project_id) : '';
   type Dot = 'done' | 'now' | 'ask' | 'next';
   const steps: { dot: Dot; title: string; sub: string }[] = [
     { dot: 'done', title: t('request.rail.heard'), sub: r.ticket?.title ?? r.title },
