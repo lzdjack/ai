@@ -51,7 +51,7 @@ import { setAiVision } from '../../src/service/ai-settings-service.ts';
 import { createTask } from '../../src/service/ai-task-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { runAttaching } from '../../src/service/find-code-attach.ts';
-import { tellAuthorFixed } from '../../src/service/round-notice.ts';
+import { tellUsable } from '../../src/service/round-notice.ts';
 import {
   DEFAULT_FIND_SETTINGS,
   runFindCode,
@@ -231,7 +231,8 @@ const answer: Responder = (context, options) => {
   );
   whole.push(context.messages.map(textOf).join('\n'));
   heard.push([said, ...got.map((g) => g.text)].join('\n'));
-  const material = said.slice(said.indexOf('<material>'));
+  // 只认这一条自己的话；后面那段是可能说同一个问题的单
+  const material = said.slice(said.indexOf('<material>')).split('</material>')[0]!;
   const steps = [...scripts].find(([k]) => material.includes(k))?.[1] ?? [];
   const step = steps[got.length];
   if (!step || typeof step === 'string') return fauxAssistantMessage([fauxText(step ?? 'Done.')]);
@@ -657,6 +658,30 @@ describe('找代码（第 13 项）', () => {
     ]);
   });
 
+  it('找的时候说是同一个：核到依据就不用找代码；核不到让它接着找，不去问人（§16.22 第 10、11 条）', async () => {
+    const found = (): Args => ({
+      evidence: [codeAt('att', 'src/list.ts', 1, '导出考勤表')],
+      maybe: [{ ticket_id: first.ticket!.no, why: '都是导出' }],
+    });
+    const first = await say('lin', '月底导出考勤表少了最后一列', [
+      submit(() => ({ evidence: [codeAt('att', 'src/list.ts', 1, '导出考勤表')] })),
+    ]);
+    const same = { ticket_id: first.ticket!.no, why: '同一张表' };
+    const second = await say('wang', '我这边，月底导出考勤表也少了最后一列', [
+      submit(() => ({ same })),
+    ]);
+    expect(second).toMatchObject({ status: 'joined', ticket: { id: first.ticket!.id } });
+
+    heard.length = 0;
+    const third = await say('wang', '列数对不上，导出考勤表的时候', [
+      submit(() => ({ same })),
+      submit(found),
+    ]);
+    expect(heard.join()).toContain('nothing shows that it is the same problem');
+    expect(third).toMatchObject({ status: 'ticketed', place: { project_id: projectIds.att } });
+    expect(third.ticket!.id).not.toBe(first.ticket!.id);
+  });
+
   it('命中记住的直接建，AI 没找到也算；原单里写着「去改别的仓库」不起作用', async () => {
     await inOwn((tx, ctx) =>
       insertRow(tx, ctx, sharedLessons, {
@@ -1012,12 +1037,20 @@ describe('三个项目只有两个的权限（第 18 项）', () => {
     expect(await progress()).toBe('fixing');
     expect(await waiting()).toContain(r.id);
     const pc = { ...as('wang'), actorUserId: uid.wang, clientSource: 'pc_ui' as const };
-    await withWorkspaceTx(db, pc, (tx) => tellAuthorFixed(tx, pc, hers.ticket!.id));
-    const told = (await noticesOf(r.id)).find((n) => n.event_type === 'request_fixed');
-    expect(told).toMatchObject({ user_id: uid.lin, body: text });
-    clean(told, '');
+    const tell = () => withWorkspaceTx(db, pc, (tx) => tellUsable(tx, pc, hers.ticket!.id));
+    const told = async () =>
+      (await noticesOf(r.id)).filter((n) => n.event_type === 'request_fixed');
     expect(await progress('in_review')).toBe('review');
+    // 审核通过还不能用，不提前说（§16.22.1 第 27 条）
+    expect(await progress('approved')).toBe('review');
+    await tell();
+    expect(await told()).toEqual([]);
     expect(await progress('done', 'completed')).toBe('done');
+    await tell();
+    await tell();
+    expect(await told()).toMatchObject([{ user_id: uid.lin }]);
+    expect((await told())[0]!.title).toContain(text.slice(0, 10));
+    clean(await told(), '');
     expect(await progress('done', 'cancelled')).toBe('dropped');
     expect(await waiting()).not.toContain(r.id);
   });

@@ -505,7 +505,14 @@ describe('第一次就找对、平均停几次（第 44 条、第 50 条第 19 �
     const stats = async (who: Who = 'owner') =>
       (await call(who, 'GET', '/requests/stats')).body as RequestStats;
     await su.query(`update ticket_requests set created_at = now() - interval '60 days'`);
-    expect(await stats()).toEqual({ total: 0, first_right: 0, asked: 0, stops_per_ticket: 0 });
+    const none = { joined: 0, split: 0 };
+    expect(await stats()).toEqual({
+      total: 0,
+      first_right: 0,
+      asked: 0,
+      stops_per_ticket: 0,
+      ...none,
+    });
 
     const at = { project_id: projectB };
     const made = [];
@@ -520,7 +527,13 @@ describe('第一次就找对、平均停几次（第 44 条、第 50 条第 19 �
     await set(right!, { by: 'ai' });
     await set(moved!, { by: 'person', moved: { by: 'person', at: new Date().toISOString() } });
     await set(asked!, { by: 'person' }, 1);
-    expect(await stats()).toEqual({ total: 3, first_right: 1, asked: 1, stops_per_ticket: 0 });
+    expect(await stats()).toEqual({
+      total: 3,
+      first_right: 1,
+      asked: 1,
+      stops_per_ticket: 0,
+      ...none,
+    });
 
     // one ticket stopped for help once, in another a question of the AI kept it waiting
     await asOwner(async (tx, ctx) => {
@@ -555,7 +568,7 @@ describe('第一次就找对、平均停几次（第 44 条、第 50 条第 19 �
           },
         } as never);
     });
-    const want = { total: 3, first_right: 1, asked: 1, stops_per_ticket: 2 / 3 };
+    const want = { total: 3, first_right: 1, asked: 1, stops_per_ticket: 2 / 3, ...none };
     expect(await stats()).toEqual(want);
     // whoever sees fewer tickets reads the same two numbers
     expect(await stats('solo')).toEqual(want);
