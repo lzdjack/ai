@@ -353,6 +353,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const [reports, setReports] = useState<RequestView[]>([]);
   const [requestId, setRequestId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  /** the open ticket, when it could not be read */
+  const [lost, setLost] = useState<string | null>(null);
   const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
   const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
   const [allMembers, setAllMembers] = useState<{ id: string; name: string }[]>([]);
@@ -550,10 +552,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       Promise.all([calls.detail(id), triageApi.get(id).catch(() => null)])
         .then(([d, tv]) => {
           if (d.id !== openId.current) return;
+          setLost(null);
           setDetail(d);
           setTriageView(tv);
         })
         .catch((e: unknown) => {
+          if (id === openId.current) setLost(id);
           // gone, or no longer theirs to see: the list decides again what is open
           if (e instanceof ApiError && e.status === 404) setSearched(null);
           throw e;
@@ -1466,6 +1470,21 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             await loadWaiting();
           }}
         />
+      ) : selected && lost === selected && detail?.id !== selected ? (
+        // never the ticket opened before it under its name
+        <main className="glass panel col grow wb-main wb-empty">
+          <div className="f15 w7">{t('wb.lost.title')}</div>
+          <div className="f13 t3" style={{ margin: '6px 0 14px' }}>
+            {t('wb.lost.sub')}
+          </div>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-sec"
+            onClick={() => void loadDetail(selected).catch(() => {})}
+          >
+            {t('wb.lost.retry')}
+          </button>
+        </main>
       ) : vm ? (
         <>
           <TicketView
