@@ -92,14 +92,14 @@ function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) 
         ) : null}
       </div>
       <span className="f11 t3">
-        {t(p.after ? 'wb.delivery.after_caption' : 'wb.delivery.before_caption')} ·{' '}
-        {p.shot.seen ? (
-          t('wb.delivery.seen')
-        ) : (
+        {t(p.after ? 'wb.delivery.after_caption' : 'wb.delivery.before_caption')}
+        {p.shot.seen === undefined ? null : ' · '}
+        {p.shot.seen ? t('wb.delivery.seen') : null}
+        {p.shot.seen === false ? (
           <button type="button" className="wb-link rv-plain" onClick={p.onOpen}>
             {t('wb.delivery.unseen')}
           </button>
-        )}
+        ) : null}
       </span>
     </div>
   );
