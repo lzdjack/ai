@@ -38,16 +38,19 @@ export function TicketRail({
   onReopen,
   onRelease,
   cards,
+  same,
 }: {
   rail: TicketDetailVM['rail'];
   /** plugins' cards (ticket.sidebar.cards), under the ticket's own */
   cards?: ReactNode;
+  /** 几个人都遇到了, on top of the others (06 §16.22) */
+  same?: ReactNode;
   /** the other tickets that wait for the caller: how many, and the next one */
   waiting?: { count: number; title: string; onNext: () => void } | undefined;
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
-  onPlatformConfirm?: (() => Promise<void>) | undefined;
+  onPlatformConfirm?: ((externalId: string) => Promise<void>) | undefined;
   /** 我来接手 (asks first) */
   onTakeover?: (() => void) | undefined;
   /** 停止本轮 (asks once more on the same button), 重新开始 after it (06 §3.1) */
@@ -61,9 +64,10 @@ export function TicketRail({
   const t = useT();
   const [confirming, setConfirming] = useState(false);
   const confirm = () => {
-    if (!onPlatformConfirm || confirming) return;
+    const one = rail.progress.confirm;
+    if (!onPlatformConfirm || !one || confirming) return;
     setConfirming(true);
-    onPlatformConfirm()
+    onPlatformConfirm(one.id)
       .catch(() => {})
       .finally(() => setConfirming(false));
   };
@@ -71,6 +75,7 @@ export function TicketRail({
     <aside className="glass panel col g12 wb-rail">
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <div className="col g12">
+          {same}
           {rail.result ? (
             <>
               <StepsCard title={rail.result.title} steps={rail.result.steps} />

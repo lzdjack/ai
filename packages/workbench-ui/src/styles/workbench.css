@@ -1493,3 +1493,82 @@
   padding-top: 11px;
   border-top: 1px solid var(--hair);
 }
+
+/* 同一个问题只修一遍（01 §10.24；定稿图 PC-工单-几个人说的是同一个问题） */
+.sm-top {
+  margin: 12px 22px 0;
+}
+.sm-line {
+  --sm: var(--blue);
+  --sm-ink: var(--ink-blue);
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--sm) 9%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--sm) 24%, var(--stroke));
+  line-height: 1.5;
+}
+.sm-line.is-orange {
+  --sm: var(--orange);
+  --sm-ink: var(--ink-orange);
+}
+.sm-line.is-gray {
+  background: var(--glass-2);
+  border-color: var(--stroke);
+}
+.sm-line > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--sm-ink);
+}
+.sm-acts {
+  flex: none;
+  align-self: center;
+}
+.sm-late {
+  padding: 4px 0 10px;
+}
+.sm-said {
+  align-items: flex-start;
+  padding: 9px 0;
+}
+.sm-said + .sm-said {
+  border-top: 1px solid var(--hair);
+}
+.sm-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.sm-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 76px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--stroke);
+  background: var(--fill);
+}
+.sm-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sm-orig {
+  min-height: 42px;
+}
+.sm-orig + .sm-orig {
+  border-top: 1px solid var(--hair);
+}
+.sm-orig .is-open {
+  color: var(--ink-orange);
+}
+.sm-orig .is-done {
+  color: var(--ink-green);
+}

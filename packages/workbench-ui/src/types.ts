@@ -205,9 +205,25 @@ export type FlowItemVM =
       canGiveBack: boolean;
     }
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
-  | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean }
+  | { kind: 'platform'; platform: string; items: PlatformItemVM[] }
   /** 停下了，缺 ××× (01 §10.22): the one thing only a person has */
   | ({ kind: 'halted' } & HaltedVM);
+
+/** one source report to be marked solved where it came from */
+export interface PlatformItemVM {
+  id: string;
+  key: string;
+  platform: string;
+  url: string | null;
+  /** who handles it there */
+  handler: string | null;
+  /** withdrawn meanwhile; others still wait for the fix */
+  recalled: boolean;
+  /** 我已在原单确认: the caller fixes it or handles that report */
+  can: boolean;
+  /** 已点: by whom, when */
+  done: string | null;
+}
 
 export interface HaltedVM {
   /** what is missing, as the AI named it */
@@ -244,6 +260,10 @@ export interface ResultVM {
   toMain: boolean;
   /** the caller reviews it */
   canAct: boolean;
+  /** how many people said it, when several did */
+  people?: number;
+  /** 做完以后又有人提: what this result does not answer */
+  late: { name: string; text: string }[];
 }
 
 /** one line of the result's side: 昨晚自己走完的, 接下来 */
@@ -262,6 +282,8 @@ export interface SourceRecallVM {
   url: string | null;
   /** a fixer may keep fixing or cancel the ticket */
   canDecide: boolean;
+  /** 李娜、王芳: the others who said it, told when it is cancelled */
+  waiting: string;
 }
 
 export interface TicketDetailVM {
@@ -334,7 +356,7 @@ export interface TicketDetailVM {
       /** waiting for 我已在原单确认: purple, with the buttons when the caller is a fixer */
       platformPending?: boolean;
       /** the fixer may confirm here: the source link to open */
-      confirm?: { url: string | null };
+      confirm?: { id: string; url: string | null };
     };
     /** 本轮采用: what the round works with */
     used?: {

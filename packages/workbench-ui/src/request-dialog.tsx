@@ -392,7 +392,7 @@ export function RequestPane(p: {
 }) {
   const t = useT();
   const { world: w, onTicket } = p;
-  const [r, setR, { unread, read }] = useRequest(w, { id: p.id });
+  const [r, setR, { unread, read }] = useRequest(w, p.id);
   const { busy, error, run } = useRun();
   const made = r?.ticket ? r : null;
   const tell = useRef(onTicket);
@@ -409,7 +409,13 @@ export function RequestPane(p: {
   const by = r.created_by ? w.nameOf(r.created_by) : p.sourceName(r.source?.connector_id ?? '');
   const state = r.progress
     ? null
-    : t(r.status === 'finding' ? 'request.finding' : 'request.wait.sub');
+    : t(
+        r.status !== 'finding'
+          ? 'request.wait.sub'
+          : r.looking?.for === 'same'
+            ? 'same.finding'
+            : 'request.finding',
+      );
   return (
     <main className="glass panel col grow wb-main">
       <header className="wb-head">

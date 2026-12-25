@@ -631,10 +631,12 @@ export function requestCalls(ws: string) {
       return [...new Map(all.map((x) => [x.id, x])).values()];
     },
     get: (id: string) => call<RequestView>('GET', `${w}/requests/${id}`),
-    ofTicket: (ticketId: string) =>
-      call<RequestList>('GET', `${w}/requests?ticket_id=${ticketId}&limit=1`).then(
-        (x) => x.items[0] ?? null,
+    reportsOf: (ticketId: string) =>
+      call<RequestList>('GET', `${w}/requests?ticket_id=${ticketId}&limit=100`).then((x) =>
+        x.items.toReversed(),
       ),
+    split: (r: RequestView) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/split`, { rev: r.rev }),
     answer: (r: RequestView, to: { place?: string; text?: string }) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { ...to, rev: r.rev }),
     notHere: (r: RequestView, to: { place?: string; text?: string }) =>
@@ -1017,8 +1019,13 @@ export function ticketCalls(ws: string) {
     complete: (id: string, body: { confirm_unfinished?: boolean }) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/complete`, body),
     /** 我已在原单确认: a fixer confirms the source platform was closed by hand (05 step 13) */
-    platformConfirm: (id: string) =>
-      call<TicketDetail>('POST', `${w}/tickets/${id}/platform-confirm`),
+    platformConfirm: (id: string, external_id: string) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/platform-confirm`, { external_id }),
+    /** 合到一起 / 不是同一个 (06 §16.22) */
+    merge: (id: string, into: string, rev: number) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/merge`, { into, rev }),
+    notSame: (id: string, ticket_id: string, rev: number) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/not-same`, { ticket_id, rev }),
     /** 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1) */
     sourceRecall: (id: string, body: SourceRecallRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/source-recall`, body),

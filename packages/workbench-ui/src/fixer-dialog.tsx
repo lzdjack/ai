@@ -27,6 +27,8 @@ export function FixerDialog(p: {
   /** the caller, for greying the ways it may not take */
   me?: Person;
   initial?: FixerWay;
+  /** 李娜、王芳: the others who said it, told when the ticket is cancelled */
+  waiting?: string;
   onClose: () => void;
   onResolve: (body: ResolveIdentityIssueRequest) => Promise<void>;
 }) {
@@ -39,6 +41,7 @@ export function FixerDialog(p: {
   const [way, setWay] = useState<FixerWay>(first);
   const [pick, setPick] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,6 +145,21 @@ export function FixerDialog(p: {
           <span className="f12 t3 grow ell">{desc}</span>
         </button>
         {on && w !== 'cancel' ? picker : null}
+        {on && w === 'cancel' ? (
+          <div className="col g8" style={{ paddingLeft: 26 }}>
+            <input
+              className="cc-input"
+              value={reason}
+              maxLength={200}
+              aria-label={t('same.cancel.reason')}
+              placeholder={t('same.cancel.reason')}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            {p.waiting ? (
+              <span className="f12 t2">{t('same.cancel.waiting', { names: p.waiting })}</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -153,7 +171,7 @@ export function FixerDialog(p: {
     try {
       await p.onResolve(
         way === 'cancel'
-          ? { action: 'cancel' }
+          ? { action: 'cancel', ...(reason.trim() ? { reason: reason.trim() } : {}) }
           : { action: way === 'bind' ? 'bind' : 'temp_override', user_id: pick! },
       );
     } catch (e) {
