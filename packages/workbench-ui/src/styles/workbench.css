@@ -1177,6 +1177,11 @@
 .wb-req-more .is-auto .cc-sel-val {
   font-weight: 400;
 }
+.wb-req-unread {
+  margin: auto;
+  gap: 12px;
+  font-size: var(--fs-md);
+}
 .wb-req-pane {
   padding: 18px 26px;
 }

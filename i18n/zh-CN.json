@@ -8266,6 +8266,8 @@
   "request.wait.to_settings": "去设置 ›",
   "request.wait.failed": "这次没找成，AI 出了点问题",
   "request.wait.handed": "{name} 请你看看。点「找一找」，按你能看的代码再找一遍",
+  "request.gone": "这条已经删掉了，或者你看不到它",
+  "request.retry": "再试一次",
   "request.restart": "找一找",
   "request.restart.again": "再找一次",
   "request.say": "说一句，或者搜代码的名字",

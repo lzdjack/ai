@@ -8266,6 +8266,8 @@
   "request.wait.to_settings": "b6ce1de74e0b",
   "request.wait.failed": "4d3864623d9d",
   "request.wait.handed": "013271dac632",
+  "request.gone": "95deded2bdef",
+  "request.retry": "4cc167a8c40b",
   "request.restart": "fb492b38f66e",
   "request.restart.again": "71776d6d9548",
   "request.say": "761e274c9b81",

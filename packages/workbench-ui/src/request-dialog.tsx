@@ -27,7 +27,14 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AiOrb } from './ai-colleague.tsx';
 import { sizeLabel } from './evidence-retention.tsx';
-import { AskBlock, Finding, useRequest, useRun, type RequestWorld } from './request-view.tsx';
+import {
+  AskBlock,
+  Finding,
+  useRequest,
+  useRun,
+  type RequestWorld,
+  type Unread,
+} from './request-view.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -357,6 +364,22 @@ const FileRow = ({ file }: { file: TicketFile }) => (
   </div>
 );
 
+/** Instead of a report that cannot be shown; whether it was deleted or is not theirs to see is one sentence. */
+export function RequestUnread(p: { unread: Unread; onRetry: () => void }) {
+  const t = useT();
+  const { unread } = p;
+  return (
+    <div className="cc-empty wb-req-unread" role="status">
+      <span>{unread.gone ? t('request.gone') : unread.why}</span>
+      {unread.gone ? null : (
+        <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onRetry}>
+          {t('request.retry')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** A report before its ticket is made (or, for whoever asked another to look, instead of it). */
 export function RequestPane(p: {
   id: string;
@@ -369,7 +392,7 @@ export function RequestPane(p: {
 }) {
   const t = useT();
   const { world: w, onTicket } = p;
-  const [r, setR] = useRequest(w, { id: p.id });
+  const [r, setR, { unread, read }] = useRequest(w, { id: p.id });
   const { busy, error, run } = useRun();
   const made = r?.ticket ? r : null;
   const tell = useRef(onTicket);
@@ -377,7 +400,12 @@ export function RequestPane(p: {
   useEffect(() => {
     if (made) tell.current(made);
   }, [made]);
-  if (!r) return <main className="glass panel col grow wb-main" />;
+  if (!r)
+    return (
+      <main className="glass panel col grow wb-main">
+        {unread ? <RequestUnread unread={unread} onRetry={read} /> : null}
+      </main>
+    );
   const by = r.created_by ? w.nameOf(r.created_by) : p.sourceName(r.source?.connector_id ?? '');
   const state = r.progress
     ? null

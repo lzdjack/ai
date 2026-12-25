@@ -8266,6 +8266,8 @@
   "request.wait.to_settings": "Set it up ›",
   "request.wait.failed": "AI ran into a problem while looking",
   "request.wait.handed": "{name} asks you to look. “Look for it” searches the code you can see",
+  "request.gone": "This was deleted, or you cannot see it",
+  "request.retry": "Try again",
   "request.restart": "Look for it",
   "request.restart.again": "Look again",
   "request.say": "Say a few words, or type a name",

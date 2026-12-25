@@ -54,24 +54,43 @@ export interface RequestWorld {
 
 const LOOKING_POLL_MS = 2_500;
 
+const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
+
+/** Why a request is not there to show: gone or never this person's to see, or just not read this time. */
+export type Unread = { gone: true } | { gone: false; why: string };
+export const unreadOf = (e: unknown): Unread =>
+  (e as { status?: number }).status === 404 ? { gone: true } : { gone: false, why: errText(e) };
+
 /** A request, read again as it moves; while its code is looked for, what it is at has no change of its own. */
 export function useRequest(
   w: Pick<RequestWorld, 'calls' | 'live'>,
   of: { id: string } | { ticketId: string } | null,
-): [RequestView | null, (r: RequestView) => void] {
+): [RequestView | null, (r: RequestView) => void, { unread: Unread | null; read: () => void }] {
   const [r, setR] = useState<RequestView | null>(null);
+  const [unread, setUnread] = useState<Unread | null>(null);
   const id = of && 'id' in of ? of.id : null;
   const ticketId = of && 'ticketId' in of ? of.ticketId : null;
   const { calls, live } = w;
   const now = useRef(r);
   now.current = r;
   const read = useCallback(async () => {
-    const next = id ? await calls.get(id) : ticketId ? await calls.ofTicket(ticketId) : null;
+    let next: RequestView | null;
+    try {
+      next = id ? await calls.get(id) : ticketId ? await calls.ofTicket(ticketId) : null;
+    } catch (e) {
+      const why = unreadOf(e);
+      setUnread(why);
+      // what was read before stays on screen, unless it is not there any more
+      if (why.gone) setR(null);
+      throw e;
+    }
+    setUnread(null);
     // an answer that crossed a newer one is dropped
     setR((had) => (had && next && had.id === next.id && had.rev > next.rev ? had : next));
   }, [calls, id, ticketId]);
   useEffect(() => {
     setR(null);
+    setUnread(null);
     if (!id && !ticketId) return;
     return live.follow(
       read,
@@ -88,10 +107,8 @@ export function useRequest(
     const timer = setInterval(() => void read().catch(() => {}), LOOKING_POLL_MS);
     return () => clearInterval(timer);
   }, [looking, read]);
-  return [r, setR];
+  return [r, setR, { unread, read: () => void read().catch(() => {}) }];
 }
-
-const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
 /** One change at a time, and what went wrong with it. */
 export function useRun() {
