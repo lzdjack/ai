@@ -20076,154 +20076,19 @@
         ],
         "properties": {
           "ticket": {
-            "type": "object",
-            "required": [
-              "no",
-              "ticket_id",
-              "state",
-              "to",
-              "from",
-              "refused",
-              "can_undo"
-            ],
-            "properties": {
-              "no": {
-                "type": "string"
-              },
-              "ticket_id": {
-                "type": "string",
-                "format": "uuid",
-                "nullable": true
-              },
-              "state": {
-                "enum": [
-                  "moved",
-                  "undone",
-                  "elsewhere",
-                  "refused"
-                ],
-                "type": "string"
-              },
-              "to": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/PolicyProject"
-                  }
-                ],
-                "nullable": true
-              },
-              "from": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/PolicyProject"
-                  }
-                ],
-                "nullable": true
-              },
-              "refused": {
-                "type": "string",
-                "nullable": true
-              },
-              "can_undo": {
-                "type": "boolean"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaughtTicket"
               }
-            },
+            ],
             "nullable": true
           },
           "lesson": {
-            "type": "object",
-            "required": [
-              "id",
-              "state",
-              "text",
-              "match",
-              "place",
-              "refused",
-              "outside",
-              "known",
-              "replaced",
-              "deciders",
-              "can_edit",
-              "can_undo",
-              "rev"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "format": "uuid",
-                "nullable": true
-              },
-              "state": {
-                "enum": [
-                  "active",
-                  "pending",
-                  "unsaid",
-                  "replaced",
-                  "removed",
-                  "refused"
-                ],
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              },
-              "match": {
-                "type": "string",
-                "nullable": true
-              },
-              "place": {
-                "type": "string",
-                "nullable": true
-              },
-              "refused": {
-                "type": "string",
-                "nullable": true
-              },
-              "outside": {
-                "type": "boolean"
-              },
-              "known": {
-                "type": "boolean"
-              },
-              "replaced": {
-                "type": "object",
-                "required": [
-                  "text",
-                  "by",
-                  "at"
-                ],
-                "properties": {
-                  "text": {
-                    "type": "string"
-                  },
-                  "by": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "at": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                },
-                "nullable": true
-              },
-              "deciders": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "can_edit": {
-                "type": "boolean"
-              },
-              "can_undo": {
-                "type": "boolean"
-              },
-              "rev": {
-                "type": "integer",
-                "minimum": 0
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaughtLesson"
               }
-            },
+            ],
             "nullable": true
           }
         }
@@ -33849,6 +33714,155 @@
           },
           "omitted": {
             "type": "integer"
+          }
+        }
+      },
+      "TaughtLesson": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "text",
+          "match",
+          "place",
+          "refused",
+          "outside",
+          "known",
+          "replaced",
+          "deciders",
+          "can_edit",
+          "can_undo",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "state": {
+            "enum": [
+              "active",
+              "pending",
+              "unsaid",
+              "replaced",
+              "removed",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "match": {
+            "type": "string",
+            "nullable": true
+          },
+          "place": {
+            "type": "string",
+            "nullable": true
+          },
+          "refused": {
+            "type": "string",
+            "nullable": true
+          },
+          "outside": {
+            "type": "boolean"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "replaced": {
+            "type": "object",
+            "required": [
+              "text",
+              "by",
+              "at"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string",
+                "nullable": true
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "nullable": true
+          },
+          "deciders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_undo": {
+            "type": "boolean"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TaughtTicket": {
+        "type": "object",
+        "required": [
+          "no",
+          "ticket_id",
+          "state",
+          "to",
+          "from",
+          "refused",
+          "can_undo"
+        ],
+        "properties": {
+          "no": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "state": {
+            "enum": [
+              "moved",
+              "undone",
+              "elsewhere",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PolicyProject"
+              }
+            ],
+            "nullable": true
+          },
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PolicyProject"
+              }
+            ],
+            "nullable": true
+          },
+          "refused": {
+            "type": "string",
+            "nullable": true
+          },
+          "can_undo": {
+            "type": "boolean"
           }
         }
       },

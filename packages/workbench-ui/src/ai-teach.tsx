@@ -5,6 +5,8 @@ import {
   LESSON_TEXT_MAX,
   type AiItem,
   type AiTaught,
+  type TaughtLesson,
+  type TaughtTicket,
   type RememberedList,
 } from '@cloudcraft/core-protocol';
 import {
@@ -23,9 +25,6 @@ import { tOr } from './ai-cards.tsx';
 import type { AiCalls } from './ai-data.ts';
 import { EditText, failureOf, namesOf, type Failure } from './ai-memory.tsx';
 import { hm } from './intake-parts.tsx';
-
-type TaughtTicket = NonNullable<AiTaught['ticket']>;
-type TaughtLesson = NonNullable<AiTaught['lesson']>;
 
 export interface TeachWorld {
   calls: AiCalls;
@@ -148,7 +147,9 @@ function lessonText(x: TaughtLesson, t: Translate): { mark: Mark; title: string;
 const taughtBy = (x: NonNullable<TaughtLesson['replaced']>, t: Translate) =>
   t(x.by ? 'teach.old.by' : 'teach.old.when', {
     name: x.by ?? '',
-    m: new Date(x.at).getMonth() + 1,
+    month: new Intl.DateTimeFormat(document.documentElement.lang || undefined, { month: 'short' })
+      .format(new Date(x.at))
+      .replace(/^\d+/, '$& '),
   });
 
 export function TaughtCard(p: {

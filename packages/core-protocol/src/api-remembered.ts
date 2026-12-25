@@ -188,48 +188,52 @@ export type ChangedTicketProject = Static<typeof ChangedTicketProject>;
 
 const Place = Type.Object({ id: Uuid, name: Type.String() });
 
+/** 结果卡上「改到哪」那一项 */
+export const TaughtTicket = Type.Object({
+  no: Type.String(),
+  /** 本人还看得到时才有 */
+  ticket_id: Nullable(Uuid),
+  /** moved：现在就在那儿；undone：换回去了；elsewhere：后来又去了别处；refused：没换成 */
+  state: Type.Enum(['moved', 'undone', 'elsewhere', 'refused']),
+  to: Nullable(Place),
+  from: Nullable(Place),
+  /** refused 时为什么（错误编号） */
+  refused: Nullable(Type.String()),
+  can_undo: Type.Boolean(),
+});
+export type TaughtTicket = Static<typeof TaughtTicket>;
+
+/** 结果卡上「记住了」那一项 */
+export const TaughtLesson = Type.Object({
+  /** 没记成时为空 */
+  id: Nullable(Uuid),
+  /**
+   * active：全队马上能用；pending：等人点头；unsaid：认不定是本人说的，点头之前谁都不用；replaced：后来
+   * 被别的换掉；removed：撤销、删掉、没同意或看不到了；refused：没记成
+   */
+  state: Type.Enum(['active', 'pending', 'unsaid', 'replaced', 'removed', 'refused']),
+  text: Type.String(),
+  /** 说的是代码在哪：原话里的那一小段，「改」改的是它 */
+  match: Nullable(Type.String()),
+  /** 说的是代码在哪：在哪个地方 */
+  place: Nullable(Type.String()),
+  refused: Nullable(Type.String()),
+  /** unsaid 时：这一轮读过外面来的内容 */
+  outside: Type.Boolean(),
+  /** 以前就有一模一样的，没有另记 */
+  known: Type.Boolean(),
+  /** 换掉了哪一条、谁教的、什么时候 */
+  replaced: Nullable(Type.Object({ text: Type.String(), by: Nullable(Type.String()), at: At })),
+  deciders: Type.Array(Type.String()),
+  can_edit: Type.Boolean(),
+  can_undo: Type.Boolean(),
+  rev: Rev,
+});
+export type TaughtLesson = Static<typeof TaughtLesson>;
+
 /** 对话里「教一次」的结果卡：会话里只存编号，每次读按本人此刻的权限补 */
 export const AiTaught = Type.Object({
-  ticket: Nullable(
-    Type.Object({
-      no: Type.String(),
-      /** 本人还看得到时才有 */
-      ticket_id: Nullable(Uuid),
-      /** moved：现在就在那儿；undone：换回去了；elsewhere：后来又去了别处；refused：没换成 */
-      state: Type.Enum(['moved', 'undone', 'elsewhere', 'refused']),
-      to: Nullable(Place),
-      from: Nullable(Place),
-      /** refused 时为什么（错误编号） */
-      refused: Nullable(Type.String()),
-      can_undo: Type.Boolean(),
-    }),
-  ),
-  lesson: Nullable(
-    Type.Object({
-      /** 没记成时为空 */
-      id: Nullable(Uuid),
-      /**
-       * active：全队马上能用；pending：等人点头；unsaid：认不定是本人说的，点头之前谁都不用；replaced：后来
-       * 被别的换掉；removed：撤销、删掉、没同意或看不到了；refused：没记成
-       */
-      state: Type.Enum(['active', 'pending', 'unsaid', 'replaced', 'removed', 'refused']),
-      text: Type.String(),
-      /** 说的是代码在哪：原话里的那一小段，「改」改的是它 */
-      match: Nullable(Type.String()),
-      /** 说的是代码在哪：在哪个地方 */
-      place: Nullable(Type.String()),
-      refused: Nullable(Type.String()),
-      /** unsaid 时：这一轮读过外面来的内容 */
-      outside: Type.Boolean(),
-      /** 以前就有一模一样的，没有另记 */
-      known: Type.Boolean(),
-      /** 换掉了哪一条、谁教的、什么时候 */
-      replaced: Nullable(Type.Object({ text: Type.String(), by: Nullable(Type.String()), at: At })),
-      deciders: Type.Array(Type.String()),
-      can_edit: Type.Boolean(),
-      can_undo: Type.Boolean(),
-      rev: Rev,
-    }),
-  ),
+  ticket: Nullable(TaughtTicket),
+  lesson: Nullable(TaughtLesson),
 });
 export type AiTaught = Static<typeof AiTaught>;
