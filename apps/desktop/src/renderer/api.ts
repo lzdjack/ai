@@ -162,6 +162,7 @@ import type {
   UpdateAiProactiveConfigRequest,
   CreateRequest,
   RequestList,
+  RequestStats,
   RequestView,
   TicketAttachment,
 } from '@cloudcraft/core-protocol';
@@ -603,21 +604,34 @@ export function requestCalls(ws: string) {
         file,
         onProgress,
       ),
-    /** every report that waits to be told where its code is */
-    waiting: async () => {
+    /** every report with no ticket yet, or whose author sees none: being looked for, or asked about */
+    open: async () => {
       const all: RequestView[] = [];
-      for (let cursor: string | null = ''; cursor !== null;) {
-        const page: RequestList = await call<RequestList>(
-          'GET',
-          `${w}/requests?status=waiting&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
-        );
-        all.push(...page.items);
-        cursor = page.has_more ? page.next_cursor : null;
-      }
-      return all;
+      for (const status of ['asking', 'waiting', 'finding'] as const)
+        for (let cursor: string | null = ''; cursor !== null;) {
+          const page: RequestList = await call<RequestList>(
+            'GET',
+            `${w}/requests?status=${status}&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
+          );
+          all.push(...page.items);
+          cursor = page.has_more ? page.next_cursor : null;
+        }
+      // one that moved on between two of the lists is in both
+      return [...new Map(all.map((x) => [x.id, x])).values()];
     },
-    answer: (r: RequestView, projectId: string) =>
-      call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { place: projectId, rev: r.rev }),
+    get: (id: string) => call<RequestView>('GET', `${w}/requests/${id}`),
+    ofTicket: (ticketId: string) =>
+      call<RequestList>('GET', `${w}/requests?ticket_id=${ticketId}&limit=1`).then(
+        (x) => x.items[0] ?? null,
+      ),
+    answer: (r: RequestView, to: { place?: string; text?: string }) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { ...to, rev: r.rev }),
+    notHere: (r: RequestView, to: { place?: string; text?: string }) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/not-here`, { ...to, rev: r.rev }),
+    restart: (r: RequestView) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/restart`, { rev: r.rev }),
+    handOver: (r: RequestView) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/hand-over`, { rev: r.rev }),
     drop: (r: RequestView) => call<unknown>('DELETE', `${w}/requests/${r.id}?rev=${r.rev}`),
   };
 }
@@ -630,8 +644,8 @@ export function intakeCalls(ws: string): IntakeCalls {
     sources: () =>
       call<{ items: CollectStatus[] }>('GET', `${w}/intake/sources`).then((r) => r.items),
     recent: () => call<Page<RecentIntake>>('GET', `${w}/intake/recent`).then((r) => r.items),
-    waiting: requests.waiting,
-    answer: requests.answer,
+    waiting: requests.open,
+    answer: (r, place) => requests.answer(r, { place }),
     drop: requests.drop,
     collect: (id) => call<unknown>('POST', `${w}/connectors/${id}/collect`),
     identities: () => call<Page<IdentityRow>>('GET', `${w}/identities`).then((r) => r.items),
@@ -777,6 +791,7 @@ export function platformCalls(ws: string): PlatformCalls {
     saveTeamAgent: (body) => call<TeamAgentView>('PATCH', `${w}/team-agent`, body),
     skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
+    requestStats: (days) => call<RequestStats>('GET', `${w}/requests/stats?days=${days}`),
     teamAgentStats: (days = 7) => call<TeamAgentStats>('GET', `${w}/team-agent/stats?days=${days}`),
   };
 }

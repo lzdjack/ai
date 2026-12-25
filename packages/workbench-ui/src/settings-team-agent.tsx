@@ -7,6 +7,7 @@ import {
   TRIAGE_LABELS_MAX,
   containsLink,
   type InfoRequestKey,
+  type RequestStats,
   type SkillListItem,
   type TeamAgentSkillRef,
   type TeamAgentStats,
@@ -38,22 +39,27 @@ const APPLY_ORDER: readonly TriageFieldKey[] = [
   'project',
   'assignee',
 ];
+/** 「找代码找得准不准」看多少天 */
+const FIND_DAYS = 30;
 const WAIT_OPTIONS = [0, 1, 2, 3, 5, 10] as const;
 
 export function useTeamAgent(platform: PlatformCalls) {
   const [view, setView] = useState<TeamAgentView | null>(null);
   const [stats, setStats] = useState<TeamAgentStats | null>(null);
+  const [finds, setFinds] = useState<RequestStats | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [v, s] = await Promise.all([
+      const [v, s, f] = await Promise.all([
         platform.teamAgent(),
         platform.teamAgentStats(7).catch(() => null),
+        platform.requestStats(FIND_DAYS).catch(() => null),
       ]);
       setView(v);
       setStats(s);
+      setFinds(f);
       setError(null);
     } catch (e) {
       setError(errText(e));
@@ -84,6 +90,7 @@ export function useTeamAgent(platform: PlatformCalls) {
   return {
     view,
     stats,
+    finds,
     busy,
     error,
     reload: load,
@@ -463,6 +470,7 @@ export function TeamAgentRail(p: {
 }) {
   const t = useT();
   const s = p.ta.stats;
+  const finds = p.ta.finds;
   if (!s) return null;
   const dotTone = (st: string) =>
     st === 'done'
@@ -502,6 +510,33 @@ export function TeamAgentRail(p: {
           <span className={`f13 ${s.failed ? 'cn-bad' : 'st-yes'}`}>{s.failed}</span>
         </div>
       </Card>
+
+      {finds?.total ? (
+        <Card style={{ padding: '12px 14px' }}>
+          <div className="wb-mini">{t('ta.rail.finds', { n: FIND_DAYS })}</div>
+          <div className="row g8" style={{ marginTop: 8 }}>
+            {(
+              [
+                [
+                  `${Math.round((finds.first_right / finds.total) * 100)}%`,
+                  t('ta.rail.first_right'),
+                ],
+                [
+                  t('ta.rail.stops_val', { n: Math.round(finds.stops_per_ticket * 10) / 10 }),
+                  t('ta.rail.stops'),
+                ],
+              ] as const
+            ).map(([v, label]) => (
+              <div key={label} className="col grow" style={{ gap: 2 }}>
+                <span className="w7" style={{ fontSize: 24, lineHeight: 1.2 }}>
+                  {v}
+                </span>
+                <span className="f12 t3">{label}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       <Card style={{ padding: '12px 14px 6px' }}>
         <div className="wb-mini">{t('ta.rail.recent')}</div>

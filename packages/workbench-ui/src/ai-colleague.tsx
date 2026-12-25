@@ -1,5 +1,5 @@
 import { DraftCard } from './ai-cards.tsx';
-import { UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
+import { TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
@@ -16,6 +16,7 @@ import type {
   AiTaskResult,
   AiTaskSummary,
   TicketSummary,
+  RequestView,
 } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
@@ -32,6 +33,7 @@ import {
   HistoryIcon,
   LoaderIcon,
   MessageIcon,
+  PaperclipIcon,
   PlusIcon,
   RefreshIcon,
   ReviewIcon,
@@ -44,6 +46,8 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
+import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
 import {
   AiRefused,
   changeFate,
@@ -454,7 +458,13 @@ export interface AiConversationProps {
   result?: ReactNode;
   /** 任务：最近一次判定，改动写「还没提交」还是「已提交」看它 */
   taskResult?: AiTaskResult | null;
+  /** 说一句就建的单（06 §16.20.1 第 43 条）：结果卡跟着单子变 */
+  requests?: RequestWorld;
+  /** 只在主对话：可以贴截图、录屏 */
+  onUpload?: UploadFile;
 }
+
+const noUpload: UploadFile = () => Promise.reject(new Error());
 
 export function AiConversation(p: AiConversationProps) {
   const t = useT();
@@ -475,12 +485,21 @@ export function AiConversation(p: AiConversationProps) {
   useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [tail]);
   useEffect(() => setError(null), [d?.session.id]);
 
+  // 贴的截图、录屏先传上去，跟着下一句话交出去
+  const files = useRequestFiles(p.onUpload ?? noUpload);
+  const pick = useRef<HTMLInputElement>(null);
+  const refs = files.files.length
+    ? files.files.map((x): AiRef => ({ kind: 'file', file_id: x.id }))
+    : undefined;
+  const said = text.trim() || (refs ? t('aic.file_only') : '');
+  const ready = !!said && !busy && !files.busy && !files.failed;
   const run = async (fn: () => Promise<unknown>, keep?: string) => {
     setBusy(true);
     setError(null);
     try {
       await fn();
       if (keep !== undefined) setText('');
+      return true;
     } catch (e) {
       setError(errorOf(e, t));
     } finally {
@@ -488,9 +507,8 @@ export function AiConversation(p: AiConversationProps) {
     }
   };
   const submit = () => {
-    const q = text.trim();
-    if (!q || busy) return;
-    void run(() => m.send(q), q);
+    if (!ready) return;
+    void run(() => m.send(said, refs), said).then((ok) => ok && files.clear());
   };
 
   const flow: ReactNode[] = [];
@@ -601,12 +619,14 @@ export function AiConversation(p: AiConversationProps) {
       flow.push(
         <div key={x.id} className="col aic-me-wrap">
           {x.refs?.map((r) => (
-            <RefQuote key={refKey(r)} r={r} />
+            <RefQuote key={refKey(r)} r={r} image={p.requests?.image} />
           ))}
           <div className="aic-me">{x.text}</div>
           <Remember onRemember={() => p.onRemember(x.id)} />
         </div>,
       );
+    else if (x.kind === 'tool' && x.request_id && p.requests)
+      flow.push(<RequestCard key={x.id} id={x.request_id} world={p.requests} />);
     else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} />);
     else if (x.kind === 'turn_end') flow.push(<TurnEnd key={x.id} item={x} />);
     else if (x.kind === 'assistant') {
@@ -850,6 +870,21 @@ export function AiConversation(p: AiConversationProps) {
             ))}
           </div>
         ) : null}
+        {files.files.length ? (
+          <div className="col g8">
+            {files.files.map((x) => (
+              <RequestFileRow
+                key={x.id}
+                file={x}
+                seen
+                busy={busy}
+                onRetry={() => files.retry(x.id)}
+                onRemove={() => files.remove(x.id)}
+              />
+            ))}
+          </div>
+        ) : null}
+        {files.refused ? <div className="f12 aic-err">{files.refused}</div> : null}
         <div className="row g10 aic-box">
           <input
             className="f14 grow aic-input"
@@ -866,22 +901,51 @@ export function AiConversation(p: AiConversationProps) {
                     : 'aic.ph',
             )}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              if (!p.onUpload || !e.clipboardData.files.length) return;
+              e.preventDefault();
+              files.add(e.clipboardData.files);
+            }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
               e.preventDefault();
               submit();
             }}
           />
+          {p.onUpload ? (
+            <>
+              <input
+                ref={pick}
+                type="file"
+                hidden
+                multiple
+                accept={TICKET_FILE_TYPES.join(',')}
+                onChange={(e) => {
+                  files.add(e.target.files ?? []);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="wb-req-clip"
+                title={t('request.files.add')}
+                aria-label={t('request.files.add')}
+                disabled={busy}
+                onClick={() => pick.current?.click()}
+              >
+                <PaperclipIcon width={17} height={17} />
+              </button>
+            </>
+          ) : null}
           {running ? (
             <>
               <button
                 type="button"
                 className="cc-btn cc-btn-sm cc-btn-sec"
-                disabled={busy || !text.trim()}
-                onClick={() => {
-                  const q = text.trim();
-                  void run(() => m.stopAndSend(q), q);
-                }}
+                disabled={!ready}
+                onClick={() =>
+                  void run(() => m.stopAndSend(said, refs), said).then((ok) => ok && files.clear())
+                }
               >
                 {t('aic.stop_send')}
               </button>
@@ -900,7 +964,7 @@ export function AiConversation(p: AiConversationProps) {
               type="button"
               className="aic-send"
               aria-label={t('aic.send')}
-              disabled={busy || !text.trim() || !d}
+              disabled={!ready || !d}
               onClick={submit}
             >
               <ArrowUpIcon width={17} height={17} strokeWidth={2.4} />
@@ -1014,15 +1078,18 @@ export function AiRules(p: { rules: AiConstraint[]; calls: AiCalls; onChanged: (
 function Decisions(p: {
   sessions: AiSessionSummary[];
   tickets: TicketSummary[];
+  reports: RequestView[];
+  onReport: (id: string) => void;
   onSession: (id: string) => void;
   onTicket: (id: string) => void;
 }) {
   const t = useT();
-  const list = decisionsOf(p.sessions, p.tickets, t);
+  const list = decisionsOf(p.sessions, p.tickets, t, p.reports);
   const ICON = {
     card: { c: 'is-blue', i: <ShieldCheckIcon width={15} height={15} /> },
     review: { c: 'is-blue', i: <ReviewIcon width={15} height={15} /> },
     asking: { c: 'is-orange', i: <HelpIcon width={15} height={15} /> },
+    place: { c: 'is-orange', i: <SearchIcon width={15} height={15} /> },
   } as const;
   return (
     <div className="card aic-mini">
@@ -1041,7 +1108,11 @@ function Decisions(p: {
             <button
               type="button"
               className={`aic-go${x.kind === 'review' ? '' : ' is-sec'}`}
-              onClick={() => (x.kind === 'card' ? p.onSession(x.target) : p.onTicket(x.target))}
+              onClick={() =>
+                (x.kind === 'card' ? p.onSession : x.kind === 'place' ? p.onReport : p.onTicket)(
+                  x.target,
+                )
+              }
             >
               {t(`aic.decide.go.${x.kind}`)}
             </button>
@@ -1151,6 +1222,11 @@ export function AiColleaguePage(p: {
   onOpenSettings?: (section: 'notify' | 'executors' | 'sources') => void;
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
+  requests: RequestWorld;
+  onUpload: UploadFile;
+  /** 我说的、等我说一句代码在哪的 */
+  reports: RequestView[];
+  onOpenReport: (id: string) => void;
 }) {
   const t = useT();
   const list = useAiSessions(p.calls);
@@ -1184,6 +1260,8 @@ export function AiColleaguePage(p: {
   const model = useAiSession(p.calls, p.live, id, reload);
   const routine =
     onRemembered || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
+  /** 主对话里最近说的那件事 */
+  const lastRequest = model.detail?.items.findLast((x) => x.request_id)?.request_id;
   /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
   const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onDraft: (slot, id) => {
@@ -1308,7 +1386,7 @@ export function AiColleaguePage(p: {
             kind: 'topic',
             title: summary.title ?? t('aic.topic.untitled'),
             workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
-            about: summary.about?.kind ?? null,
+            about: summary.about?.kind === 'request' ? null : (summary.about?.kind ?? null),
           };
   const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
   const here = useThisComputer(p.thisComputer);
@@ -1432,55 +1510,66 @@ export function AiColleaguePage(p: {
             ) : undefined
           }
           taskResult={task?.result ?? null}
+          requests={p.requests}
+          onUpload={head.kind === 'main' ? p.onUpload : undefined}
         />
       )}
       {routine || onRemembered || onFeed ? null : (
-        <aside className="glass panel col g12 wb-rail aic-rail">
-          {head.kind === 'main' ? p.team : null}
-          {head.kind === 'task' ? (
-            task ? (
-              <TaskRail
-                detail={task}
-                ticket={workTicket}
-                onOpenTicket={p.onOpenTicket}
-                onOpenSession={setPicked}
-              />
-            ) : null
-          ) : head.kind === 'main' ? (
-            <Decisions
-              sessions={list.items ?? []}
-              tickets={p.tickets}
-              onSession={setPicked}
-              onTicket={p.onOpenTicket}
-            />
-          ) : d?.approvals.length ? (
-            <TopicDecisions cards={d.approvals} />
-          ) : null}
-          {head.kind === 'task' ? null : head.kind === 'topic' && workTicket ? (
-            <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
-          ) : null}
-          {head.kind === 'task' ? null : (
-            <>
-              {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
-              {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
-              <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
-              {used.length ? <RefsUsed refs={used} /> : null}
-              <MyComputerCard
-                pc={pc}
-                aiUsing={running}
-                onView={setViewing}
-                here={
-                  p.thisComputer && here
-                    ? {
-                        platform: p.thisComputer.platform,
-                        status: here,
-                        onOpen: () => setRegistering(true),
-                      }
-                    : undefined
-                }
-              />
-            </>
-          )}
+        <aside className="glass panel col wb-rail aic-rail" style={{ padding: 0 }}>
+          <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+            <div className="col g12" style={{ padding: '16px 14px' }}>
+              {head.kind === 'main' ? p.team : null}
+              {head.kind === 'task' ? (
+                task ? (
+                  <TaskRail
+                    detail={task}
+                    ticket={workTicket}
+                    onOpenTicket={p.onOpenTicket}
+                    onOpenSession={setPicked}
+                  />
+                ) : null
+              ) : head.kind === 'main' ? (
+                <>
+                  {lastRequest ? <RequestRail id={lastRequest} world={p.requests} /> : null}
+                  <Decisions
+                    sessions={list.items ?? []}
+                    tickets={p.tickets}
+                    reports={p.reports}
+                    onReport={p.onOpenReport}
+                    onSession={setPicked}
+                    onTicket={p.onOpenTicket}
+                  />
+                </>
+              ) : d?.approvals.length ? (
+                <TopicDecisions cards={d.approvals} />
+              ) : null}
+              {head.kind === 'task' ? null : head.kind === 'topic' && workTicket ? (
+                <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
+              ) : null}
+              {head.kind === 'task' ? null : (
+                <>
+                  {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
+                  {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
+                  <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
+                  {used.length ? <RefsUsed refs={used} /> : null}
+                  <MyComputerCard
+                    pc={pc}
+                    aiUsing={running}
+                    onView={setViewing}
+                    here={
+                      p.thisComputer && here
+                        ? {
+                            platform: p.thisComputer.platform,
+                            status: here,
+                            onOpen: () => setRegistering(true),
+                          }
+                        : undefined
+                    }
+                  />
+                </>
+              )}
+            </div>
+          </ScrollArea>
         </aside>
       )}
       {shown && viewing !== null ? (
