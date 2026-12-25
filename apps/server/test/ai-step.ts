@@ -2,7 +2,7 @@
 // in scenario tests in place of a model: the task pushes through the Git proxy (a git_pushes row) and
 // asks for the checks (requestCheck).
 import crypto from 'node:crypto';
-import type { AiClaim, DiagnosisCategory } from '@cloudcraft/core-protocol';
+import type { AiClaim, DiagnosisCategory, TaskPageRepro } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../src/db/client.ts';
 import type { Plan } from '../src/orchestrator/advance.ts';
@@ -33,6 +33,9 @@ export interface TaskPlay {
     repro_tests?: string[];
     next_step?: string;
   };
+  /** steps that show the bug on a page (06 §16.21); by default it says why it gave none */
+  browser_repro?: TaskPageRepro;
+  no_browser_repro?: string;
 }
 
 const sha = () => crypto.randomBytes(20).toString('hex');
@@ -86,7 +89,7 @@ export async function aiStepRunning(su: pg.Client, flowId: string) {
 }
 
 /** A push of the task's branch through the Git proxy. */
-async function pushed(
+export async function pushed(
   su: pg.Client,
   task: Awaited<ReturnType<typeof nodeTask>>,
   repoId: string,
@@ -153,6 +156,9 @@ export async function playTask(su: pg.Client, db: Db, flowId: string, fix: TaskP
         claims: fix.claims ?? [
           { text: String(w.root_cause ?? 'fixed'), cites: ['before', 'after'] },
         ],
+        ...(fix.browser_repro
+          ? { browser_repro: fix.browser_repro }
+          : { no_browser_repro: fix.no_browser_repro ?? 'played without a page' }),
         ...(d
           ? {
               diagnosis: {

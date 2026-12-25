@@ -31,6 +31,8 @@ import {
   helpReasonText,
   missingOf,
   isCodeReview,
+  type NoPage,
+  type PageUnproven,
   type ProjectFixerList,
   type ReproEnv,
   type RestartChoices,
@@ -2743,6 +2745,9 @@ interface SubmittedDiagnosis {
   next_step?: string;
 }
 
+/** what the verdict says when the page showed the bug before the change and not after it */
+const PAGE_CHECKS = ['browser_fails_before', 'browser_passes_after', 'replacement_invariants'];
+
 interface Pending {
   round: typeof rounds.$inferSelect;
   card: Omit<DeliveryCard, 'delivered_at' | 'risk_level' | 'risk_reasons' | 'delivery_digest'>;
@@ -2890,7 +2895,17 @@ async function deliverOne(
       screenshots?: { name: string; sha256: string }[];
       recording?: { duration_ms: number };
     };
-    const browser = vo.browser as { repo?: string; base?: Side; head?: Side } | undefined;
+    const browser = vo.browser as
+      { repo?: string; unproven?: PageUnproven; base?: Side; head?: Side } | undefined;
+    // why the page shows nothing about the change, when it could have (06 §16.21 第 19 条)
+    const noPage: NoPage | null =
+      human || diag
+        ? null
+        : browser?.unproven
+          ? { code: browser.unproven, note: null }
+          : task?.no_browser_repro
+            ? { code: 'ai_skipped', note: task.no_browser_repro }
+            : null;
     // a recording counts once its video arrived
     const video = (side: 'base' | 'head') => {
       const rec = browser?.[side]?.recording;
@@ -2955,7 +2970,11 @@ async function deliverOne(
         repos: repoFacts,
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
         ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),
-        repro: { tests: (d.repro_tests as string[]) ?? [], browser: !!d.browser_repro },
+        repro: {
+          tests: (d.repro_tests as string[]) ?? [],
+          browser: PAGE_CHECKS.every((k) => verdict[k] === true),
+          no_page: noPage,
+        },
         claims: human ? [] : (task?.claims ?? []),
         screenshots: [
           ...(browser?.base?.screenshots ?? []).map(shot('base')),

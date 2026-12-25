@@ -1763,6 +1763,8 @@
   "error.review.not_in_review": "This ticket isn't awaiting review.",
   "error.review.second_none": "No independent review this round.",
   "error.review.finding_not_found": "Finding not found. The page may be out of date.",
+  "error.task.page_repro_needed": "This change can be checked on a page: hand in the steps that show it, or say why it is not checked there",
+  "error.task.page_repro_bad": "The page steps are not right; fix what is listed and hand them in again",
   "error.ticket.source_recalled": "The source issue was withdrawn or closed. Select “Continue fixing anyway” on the ticket to unlock release.",
   "error.ticket.source_recall_none": "This ticket's source issue wasn't withdrawn.",
   "error.ticket.cancel_releasing": "A release is in progress. Wait for it to finish before canceling.",

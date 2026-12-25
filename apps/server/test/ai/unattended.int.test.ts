@@ -567,6 +567,7 @@ const handIn: Step = [
       verification: 'clicked it',
       repro_tests: [],
       claims: [{ text: 'the button works', cites: ['before', 'after'] }],
+      no_browser_repro: 'played without a page',
     },
   ],
 ];

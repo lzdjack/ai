@@ -41,7 +41,7 @@ const detail = (over: Record<string, unknown>) =>
           summary: 's',
           verification: '',
           repos: [],
-          repro: { tests: [], browser: false },
+          repro: { tests: [], browser: false, no_page: null },
           checks: [],
           screenshots: [],
           videos: [],
@@ -119,7 +119,9 @@ it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现�
     const x = vm(detail({ rounds: [{ ...round1, delivery: { ...code, ...over } }] }));
     return x.result!;
   };
-  const tests = card({ repro: { tests: ['demo-lib/src/a.test.ts'], browser: false } });
+  const tests = card({
+    repro: { tests: ['demo-lib/src/a.test.ts'], browser: false, no_page: null },
+  });
   expect(tests).toMatchObject({ round: 1 });
   expect(tests.delivery).toMatchObject({
     rootCause: 'r',
@@ -130,7 +132,7 @@ it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现�
   expect(tests.delivery?.after).toBeUndefined();
 
   const browser = card({
-    repro: { tests: [], browser: true },
+    repro: { tests: [], browser: true, no_page: null },
     screenshots: [{ name: 'head-after', sha256: 'x', evidence_id: null }],
     videos: [{ side: 'after', duration_ms: 41_200 }],
   });

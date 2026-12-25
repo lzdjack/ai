@@ -2716,7 +2716,7 @@ describe('我来接手（M1b）', () => {
       skills: [],
       risk_level: 'L2',
       repos: [{ branch, head_sha: head }],
-      repro: { tests: [], browser: false },
+      repro: { tests: [], browser: false, no_page: null },
     });
     expect(r.delivery!.by).toBeTruthy();
     expect(r.steps.map((s) => [s.key, s.status])).toEqual([

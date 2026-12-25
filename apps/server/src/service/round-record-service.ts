@@ -6,12 +6,12 @@ import {
   evidenceName,
   RECORDING_NAMES,
   STEP_LOG_NAME,
-  type BrowserRepro,
   type DeliveryCard,
   type RoundImage,
   type RoundRecord,
   type RoundVideo,
   type SetReviewMark,
+  type TaskDelivery,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
@@ -47,7 +47,12 @@ interface BrowserSide {
   }[];
   screenshots?: { name: string; sha256: string }[];
   /** M2i-1: the run was recorded */
-  recording?: { duration_ms: number; video: boolean; trace: boolean };
+  recording?: {
+    duration_ms: number;
+    video: boolean;
+    trace: boolean;
+    no_video?: NonNullable<RoundVideo['no_video']>;
+  };
 }
 
 async function roundOf(tx: Tx, ticketId: string, no: number) {
@@ -147,7 +152,8 @@ export function roundRecord(
         .find((r) => kindOf(r.nodeKey) === 'deterministic_verify' && r.status === 'done');
       const out = (verify?.structuredOutput ?? {}) as {
         results?: Record<string, number>;
-        browser?: { repo: string; env_url: string; base: BrowserSide; head: BrowserSide };
+        // no sides when it could not be opened at all (06 §16.21 第 9 条)
+        browser?: { repo: string; env_url: string; base?: BrowserSide; head?: BrowserSide };
       };
       const ai = [...runs]
         .reverse()
@@ -156,8 +162,7 @@ export function roundRecord(
             kindOf(r.nodeKey) === 'ai_agent' &&
             (r.status === 'done' || r.status === 'skipped_inherited'),
         );
-      const delivery = (ai?.structuredOutput as { delivery?: { browser_repro?: BrowserRepro } })
-        ?.delivery;
+      const task = (ai?.structuredOutput as { task_delivery?: TaskDelivery } | null)?.task_delivery;
 
       const [prev] = await tx
         .select({ id: rounds.id, no: rounds.roundNo })
@@ -202,8 +207,8 @@ export function roundRecord(
                 purged: false,
               };
         });
-      const stepOf = (s: BrowserSide, i: number) => {
-        const r = s.steps?.find((x) => x.step === i);
+      const stepOf = (s: BrowserSide | undefined, i: number) => {
+        const r = s?.steps?.find((x) => x.step === i);
         return r
           ? {
               ok: r.ok,
@@ -229,6 +234,7 @@ export function roundRecord(
             replay_id: file('replay', RECORDING_NAMES.replay)?.id ?? null,
             trace_id: tr?.id ?? null,
             duration_ms: rec.duration_ms,
+            no_video: rec.no_video ?? null,
             purged: !!v && v.storageState !== 'active',
             trace_purged: !!tr && tr.storageState !== 'active',
           },
@@ -289,13 +295,14 @@ export function roundRecord(
           ? {
               repo: out.browser.repo,
               env_url: out.browser.env_url,
-              steps: (delivery?.browser_repro?.steps ?? []).map((plan, i) => ({
+              steps: (task?.browser_repro?.steps ?? []).map((plan, i) => ({
                 plan,
                 before: stepOf(out.browser!.base, i),
                 after: stepOf(out.browser!.head, i),
               })),
             }
           : null,
+        no_page: card?.repro.no_page ?? null,
         browser_repos: browserRepos.map((r) => r.name),
         retest: last
           ? {

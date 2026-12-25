@@ -4,10 +4,14 @@
 // 发测试前试合并和测试分支有冲突（§6.5）也交给这个任务：它切到 port/ 分支合入测试分支、解冲突、推上去再请求检查，
 // 试合并节点一直「进行中」，拿到它推的提交后再交给执行器核对、构建。
 import {
+  browserReproErrors,
   DELIVERY_DECISIONS_MAX,
+  normalizeBrowserRepro,
   type AiClaim,
+  type BotEnvAccount,
   type DiagnosisCategory,
   type TaskDelivery,
+  type TaskPageRepro,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import {
@@ -178,6 +182,30 @@ function guideOf(c: Record<string, unknown>) {
   };
 }
 
+/**
+ * 这一步改的东西能不能在页面上验（§16.21 第 1 条）：哪些仓库、要不要登录；不能就是 null，不向 AI 要。
+ * 材料和交活时的校验用同一个判断。
+ */
+function pageReproOf(
+  config: Record<string, unknown>,
+  plan: Plan,
+): { repos: string[]; needs_account: boolean } | null {
+  if (config.read_only || config.require_repro === false) return null;
+  if (config.browser_repro === false || config.browser_replay === false) return null;
+  const env = config.browser as { env_url?: string; read_only?: boolean } | undefined;
+  if (!env?.env_url) return null;
+  // 生产环境只用只能查看的账号进（botAccounts 只给这种），没有就不验
+  const needs_account = env.read_only === true;
+  if (needs_account && !(config.env_accounts as unknown[] | undefined)?.length) return null;
+  const repos = (plan.repos ?? [])
+    .filter(
+      (r) =>
+        r.verify_strategy === 'browser_dist_replace' && r.dist_dir && r.asset_url_patterns?.length,
+    )
+    .map((r) => r.name);
+  return repos.length ? { repos, needs_account } : null;
+}
+
 async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   const config = plan.nodes.find((n) => n.key === nodeKey)?.config ?? {};
   const notes = await retryNotesFor(tx, flowId, nodeKey);
@@ -185,8 +213,10 @@ async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   const stuck = check ? await stuckLessons(tx, flowId, check) : [];
   const supplements = await supplementsFor(tx, flowId);
   const evidence = await evidenceFor(tx, flowId);
+  const page = pageReproOf(config, plan);
   return {
     ...guideOf(config),
+    ...(page ? { browser_repro: page } : {}),
     ...(notes.length ? { retry_notes: notes } : {}),
     ...(check ? { check } : {}),
     ...(stuck.length
@@ -940,6 +970,60 @@ export interface CheckRequest {
   /** 说明，一句一个结论，带它引用的检查项（§16.12 第 8 步） */
   claims: AiClaim[];
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
+  /** 在页面上看得见 Bug 的步骤，和为什么不在页面上验：最多给一个（§16.21 第 2 条） */
+  browser_repro?: TaskPageRepro;
+  no_browser_repro?: string;
+}
+
+/**
+ * 交上来的页面复现（§16.21 第 3 条）：能在页面上验、又改到了那个仓库，就要给步骤或者写一句为什么不验；步骤写得
+ * 不对的退回，逐条说哪里不对。不在页面上验的单两样都不收，也不退回。
+ */
+function pageHandedIn(
+  config: Record<string, unknown>,
+  plan: Plan,
+  heads: Record<string, string>,
+  a: CheckRequest,
+): Pick<TaskDelivery, 'browser_repro' | 'no_browser_repro'> {
+  const page = a.diagnosis ? null : pageReproOf(config, plan);
+  if (!page) return {};
+  const changed = page.repos.filter((r) => heads[r]);
+  const reason = a.no_browser_repro?.trim();
+  const bad = (problems: string[]) => new ApiFailure(422, 'task.page_repro_bad', { problems });
+  if (a.browser_repro && reason)
+    throw bad(['give either browser_repro or no_browser_repro, not both']);
+  if (reason) return { no_browser_repro: reason };
+  if (!a.browser_repro) {
+    if (!changed.length) return {};
+    throw new ApiFailure(422, 'task.page_repro_needed', {
+      problems: [
+        `you changed ${changed.join(', ')}, which can be checked on a page: give browser_repro, or say in no_browser_repro why not`,
+      ],
+    });
+  }
+  const r = normalizeBrowserRepro(a.browser_repro);
+  const roles = ((config.env_accounts ?? []) as BotEnvAccount[]).map((x) => x.role);
+  const problems = [
+    ...browserReproErrors(r),
+    ...(!page.repos.includes(r.repo)
+      ? [`repo: "${r.repo}" cannot be checked on a page; it can be ${page.repos.join(', ')}`]
+      : !changed.includes(r.repo)
+        ? [`repo: you pushed no change to ${r.repo}`]
+        : []),
+    ...('goto' in r.steps[0]! ? [] : ['step 1: the first step must be goto']),
+    ...(r.steps.some((s) => 'expect_text' in s)
+      ? []
+      : ['steps: at least one expect_text is needed, the one the code before the change stops on']),
+    ...(r.account && !roles.includes(r.account)
+      ? [
+          `account: the environment has no account "${r.account}"${roles.length ? `; it has ${roles.join(', ')}` : ''}`,
+        ]
+      : !r.account && page.needs_account
+        ? [`account: this environment needs one of ${roles.join(', ')}`]
+        : []),
+  ];
+  if (problems.length) throw bad(problems);
+  return { browser_repro: r };
 }
 
 /** 这一轮按规则选出的模型（按单选模型，M2f-2）：计划里 AI 节点的 config.model；没有规则命中时 null */
@@ -1141,10 +1225,12 @@ export async function requestCheck(
     return portHandedIn(tx, ctx, t, run, flow.plan as Plan, a);
   if (run?.status !== 'running' || flow?.kind !== 'round')
     throw new ApiFailure(409, 'task.node_not_running');
-  const heads = await pushedHeads(tx, taskId, t.branch, flow.plan as Plan);
+  const plan = flow.plan as Plan;
+  const heads = await pushedHeads(tx, taskId, t.branch, plan);
   // 不用改代码时可以什么都不推（它没写测试）；推了测试就要在原代码上跑通
   if (!Object.keys(heads).length && !(a.diagnosis && !a.repro_tests.length))
     throw new ApiFailure(409, 'task.nothing_pushed');
+  const config = plan.nodes.find((n) => n.key === run.nodeKey)?.config ?? {};
   const delivery: TaskDelivery = {
     root_cause: a.root_cause,
     summary: a.summary,
@@ -1154,8 +1240,9 @@ export async function requestCheck(
     decisions: (await decisionsOf(tx, taskId)).slice(-DELIVERY_DECISIONS_MAX),
     heads,
     task_id: taskId,
-    model: routeModel(flow.plan as Plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
+    model: routeModel(plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
     ...(a.diagnosis ? { diagnosis: a.diagnosis } : {}),
+    ...pageHandedIn(config, plan, heads, a),
   };
   await tx
     .update(aiTasks)

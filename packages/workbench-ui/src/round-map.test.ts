@@ -29,6 +29,7 @@ const record = (over: Partial<RoundRecord>): RoundRecord => ({
   images: [],
   videos: [],
   browser: null,
+  no_page: null,
   browser_repos: [],
   retest: null,
   retest_planned: false,
@@ -53,6 +54,7 @@ describe('证据与日志的内容', () => {
       replay_id: null,
       trace_id: null,
       duration_ms: side === 'before' ? 8_458 : 2_317,
+      no_video: null,
       purged,
       trace_purged: false,
     });

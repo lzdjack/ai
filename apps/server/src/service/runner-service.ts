@@ -527,6 +527,10 @@ async function assignment(
   ) {
     const task = await taskDeliveryOf(tx, flow.id, plan);
     if (task) config = { ...config, task_delivery: task };
+    // no more rounds for the AI: a page that still shows the bug does not stop a change that a test
+    // shows to work, the reviewer sees it (06 §16.21 第 11 条)
+    if (!node.on_fail || run.autoReturnNo >= node.on_fail.max_returns)
+      config = { ...config, page_soft: true };
     // the acceptance check written blind for the ticket (06 §16.12 第 2 步) runs with it
     const acceptance = task && flow.ticketId ? await acceptanceOf(tx, flow.ticketId) : null;
     if (acceptance) config = { ...config, acceptance };
