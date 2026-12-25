@@ -3,6 +3,7 @@
 // The report's own page, the top of its ticket and the card in the conversation are made of these.
 import type { ChangeData, RequestEvidence, RequestView } from '@cloudcraft/core-protocol';
 import {
+  BranchIcon,
   CheckBoldIcon,
   ClockIcon,
   Pick,
@@ -28,6 +29,8 @@ export interface RequestCalls {
   ofTicket(ticketId: string): Promise<RequestView | null>;
   answer(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
   notHere(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
+  /** connect the repository its code is in, or 「不是这个」 */
+  attachRepo(r: RequestView, accept: boolean): Promise<RequestView>;
   restart(r: RequestView): Promise<RequestView>;
   handOver(r: RequestView): Promise<RequestView>;
 }
@@ -40,6 +43,8 @@ export interface RequestWorld {
   places: Place[];
   /** every place the caller sees, also one that cannot be fixed in yet */
   placeName: (id: string) => string;
+  /** a place with no name here: connected after the page read them, read them again */
+  onNewPlace: () => Promise<unknown>;
   /** a picture the caller sent along, as an object URL */
   image: (id: string) => Promise<string>;
   /** the caller */
@@ -108,6 +113,18 @@ export function useRequest(
     return () => clearInterval(timer);
   }, [looking, read]);
   return [r, setR, { unread, read: () => void read().catch(() => {}) }];
+}
+
+/** The name of the place it was found in; the AI may have connected that place a moment ago. */
+function useFoundPlace(w: Pick<RequestWorld, 'placeName' | 'onNewPlace'>, r: RequestView | null) {
+  const id = r?.place?.project_id;
+  const name = id ? w.placeName(id) : '';
+  const { onNewPlace } = w;
+  const unnamed = id && !name ? id : null;
+  useEffect(() => {
+    if (unnamed) void onNewPlace().catch(() => {});
+  }, [unnamed, onNewPlace]);
+  return name;
 }
 
 /** One change at a time, and what went wrong with it. */
@@ -350,6 +367,75 @@ export const placesFor = <T extends { id: string }>(r: RequestView, places: T[])
   return [...places].sort((a, b) => named(a) - named(b));
 };
 
+// ---------- 代码还没接进来（第 40 条） ----------
+
+/** a sentence with the repository's name in it, set as code */
+function WithRepo({ say, repo }: { say: string; repo: string }) {
+  const t = useT();
+  const [before, after] = t(say, { repo: '\n' }).split('\n');
+  return (
+    <>
+      {before}
+      <span className="mono rq-repo">{repo}</span>
+      {after}
+    </>
+  );
+}
+
+/** 授权过的不问，接好了说一声 */
+function Added({ r, me }: { r: RequestView; me: string }) {
+  const t = useT();
+  if (r.attach?.state !== 'added') return null;
+  const by = r.attach.granted_by;
+  return (
+    <Done
+      title={<WithRepo say="request.attach.added" repo={r.attach.repo} />}
+      sub={
+        by
+          ? t(by.user_id === me ? 'request.attach.by_me' : 'request.attach.by', { name: by.name })
+          : undefined
+      }
+    />
+  );
+}
+
+/** 只授权了看的，问能管项目的人 */
+function AttachCard(p: { repo: string; busy: boolean; onAnswer: (accept: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="card col g10 rq-card rq-attach">
+      <div className="row g8">
+        <span className="wb-icbox" style={{ width: 26, height: 26, borderRadius: 8 }}>
+          <BranchIcon width={13} height={13} />
+        </span>
+        <span className="f14 w7 grow">
+          <WithRepo say="request.attach.ask" repo={p.repo} />
+        </span>
+      </div>
+      <div className="f12 t2 rq-why">{t('request.attach.ask.sub')}</div>
+      <div className="row g8 rq-foot">
+        <span className="grow" />
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          disabled={p.busy}
+          onClick={() => p.onAnswer(false)}
+        >
+          {t('request.attach.no')}
+        </button>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={p.busy}
+          onClick={() => p.onAnswer(true)}
+        >
+          {t('request.attach.yes')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- 找到了、拿不准、换了地方 ----------
 
 /** 单子开头：AI 在哪找到的，不对就说一声；人指定的、只有一处的没有这一段 */
@@ -363,8 +449,8 @@ export function FoundBlock(p: {
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r.id, r.rev]);
+  const place = useFoundPlace(w, r);
   if (!r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved)) return null;
-  const place = w.placeName(r.place.project_id);
   const code = r.evidence.find((e) => e.kind === 'code');
   const guess = r.place.by === 'ai' && !r.place.sure;
   const others = guess ? r.others.filter((o) => w.placeName(o.project_id)) : [];
@@ -376,6 +462,7 @@ export function FoundBlock(p: {
     });
   return (
     <div className="col g10 rq-block">
+      <Added r={r} me={w.me} />
       {r.moved ? (
         <Done
           title={t(r.moved.by === 'ai' ? 'request.found.moved_ai' : 'request.found.moved', {
@@ -484,6 +571,17 @@ export function AskBlock(p: {
     });
   const answer = (to: { place?: string; text?: string }) => next(() => w.calls.answer(r, to));
   if (r.progress) return <Progress r={r} />;
+  if (r.can.attach && r.attach)
+    return (
+      <div className="col g10 rq-block">
+        <AttachCard
+          repo={r.attach.repo}
+          busy={busy}
+          onAnswer={(accept) => next(() => w.calls.attachRepo(r, accept))}
+        />
+        {error ? <div className="wb-err">{error}</div> : null}
+      </div>
+    );
   const places = placesFor(r, w.places);
   const offered = (r.question?.candidates ?? []).filter((c) => w.placeName(c.project_id));
   // asked for the first time: what fits a little, each with its reason; then anything else
@@ -505,6 +603,10 @@ export function AskBlock(p: {
           {t('request.wait.to_settings')}
         </button>
       ) : null}
+    </Warn>
+  ) : r.attach?.state === 'no_build' ? (
+    <Warn icon={WarnIcon}>
+      <WithRepo say="request.attach.no_build" repo={r.attach.repo} />
     </Warn>
   ) : r.reason === 'failed' || r.reason === 'skipped_transient' ? (
     <Warn icon={WarnIcon}>{t(`request.wait.${r.reason}`)}</Warn>
@@ -618,10 +720,10 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r?.rev]);
+  const place = useFoundPlace(w, r);
   if (!r) return null;
   const state = requestState(t, r);
   const found = !!r.ticket && !!r.place;
-  const place = r.place ? w.placeName(r.place.project_id) : '';
   const code = r.evidence.find((e) => e.kind === 'code');
   const why = whyHere(t, r.evidence);
   const other = r.place && !r.place.sure ? r.others.find((o) => w.placeName(o.project_id)) : null;
@@ -642,6 +744,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
         <Finding r={r} />
       ) : found ? (
         <>
+          <Added r={r} me={w.me} />
           {r.moved ? (
             <Done
               title={t(r.moved.by === 'ai' ? 'request.found.moved_ai' : 'request.found.moved', {
@@ -710,10 +813,10 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
   const t = useT();
   const { world: w } = p;
   const [r] = useRequest(w, { id: p.id });
+  const place = useFoundPlace(w, r);
   if (!r || r.progress) return null;
   const s = r.ticket?.status;
   const over = s === 'in_review' || s === 'approved' || s === 'done';
-  const place = r.place ? w.placeName(r.place.project_id) : '';
   type Dot = 'done' | 'now' | 'ask' | 'next';
   const steps: { dot: Dot; title: string; sub: string }[] = [
     { dot: 'done', title: t('request.rail.heard'), sub: r.ticket?.title ?? r.title },
@@ -725,7 +828,17 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
         }
       : r.status === 'finding'
         ? { dot: 'now', title: t('request.rail.finding'), sub: t('request.finding.start') }
-        : { dot: 'ask', title: t('request.rail.find'), sub: t('request.rail.not_found') },
+        : {
+            dot: 'ask',
+            title: t('request.rail.find'),
+            sub: t(
+              r.can.attach
+                ? 'request.rail.attach'
+                : r.attach?.state === 'no_build'
+                  ? 'request.rail.no_build'
+                  : 'request.rail.not_found',
+            ),
+          },
     {
       dot: over ? 'done' : s === 'needs_help' ? 'ask' : r.ticket ? 'now' : 'next',
       title: t(over ? 'request.rail.fixed' : 'request.rail.fix'),

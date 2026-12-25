@@ -320,6 +320,8 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
 
 export interface AppProps {
   me: Me;
+  /** the account changed */
+  onMe: (me: Me) => void;
   /** the workspace on screen (switched in the avatar menu) */
   workspaceId: string;
   entry?: AppEntry;
@@ -335,7 +337,7 @@ export function App(p: AppProps) {
   return <LiveApp {...p} />;
 }
 
-function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
+function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const triageApi = useMemo(() => triageCalls(ws), [ws]);
@@ -582,11 +584,39 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       () => {},
     );
   }, [org]);
+  // projects (for the new-ticket dialog and the meta line) and their environments
+  const loadProjects = useCallback(async () => {
+    const [ps, rs] = await Promise.all([setup.projects(), setup.repos()]);
+    const all: Record<string, EnvironmentRow[]> = {};
+    const e: Record<string, EnvironmentRow | null> = {};
+    for (const x of ps) {
+      all[x.id] = await setup.environments(x.id);
+      e[x.id] = all[x.id]!.find((v) => v.env_tier === 'test_gate') ?? null;
+    }
+    setEnvs(e);
+    setAllProjects(ps);
+    setProjects(
+      ps.map((x) => ({
+        id: x.id,
+        name: x.name,
+        ready: rs.some((r) => r.project_id === x.id && r.access_mode === 'read_write'),
+        envs: all[x.id]!.map((v) => ({
+          code: v.env_code,
+          name: v.name,
+          url: v.entry_url,
+          tier: v.env_tier,
+        })),
+        seesPictures: () => setup.projectReadiness(x.id).then((r) => r.sees_pictures),
+      })),
+    );
+  }, [setup]);
+  useEffect(() => void loadProjects(), [loadProjects]);
   const world: RequestWorld = {
     calls: requests,
     live,
     places: projects.filter((x) => x.ready),
     placeName: (id) => projects.find((x) => x.id === id)?.name ?? '',
+    onNewPlace: loadProjects,
     image: calls.image,
     me: me.id,
     nameOf,
@@ -759,33 +789,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     if (selected && selected === searched?.ticketId) return;
     if (!selected || !items.some((x) => x.id === selected)) setSelected(first?.id ?? null);
   }, [groups, items, selected, wanted, searched]);
-  // projects (for the new-ticket dialog and the meta line) and their environments
-  useEffect(() => {
-    void Promise.all([setup.projects(), setup.repos()]).then(async ([ps, rs]) => {
-      const all: Record<string, EnvironmentRow[]> = {};
-      const e: Record<string, EnvironmentRow | null> = {};
-      for (const x of ps) {
-        all[x.id] = await setup.environments(x.id);
-        e[x.id] = all[x.id]!.find((v) => v.env_tier === 'test_gate') ?? null;
-      }
-      setEnvs(e);
-      setAllProjects(ps);
-      setProjects(
-        ps.map((x) => ({
-          id: x.id,
-          name: x.name,
-          ready: rs.some((r) => r.project_id === x.id && r.access_mode === 'read_write'),
-          envs: all[x.id]!.map((v) => ({
-            code: v.env_code,
-            name: v.name,
-            url: v.entry_url,
-            tier: v.env_tier,
-          })),
-          seesPictures: () => setup.projectReadiness(x.id).then((r) => r.sees_pictures),
-        })),
-      );
-    });
-  }, [setup]);
   // on the release dock: the first ready project whose release parameters are not all filled
   useEffect(() => {
     if (dock !== 'release') return;
@@ -1266,6 +1269,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             theme={theme}
             look={look}
             onChanged={changed}
+            onInstructions={(text) => api.setPreferences({ ai_instructions: text }).then(onMe)}
           />
         ) : settingsSection === 'notify' ? (
           <NotifySettings calls={notices} nav={nav} device={thisDevice(t)} follow={followModules} />

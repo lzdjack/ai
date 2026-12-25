@@ -5,7 +5,7 @@ import type { McpToolResult } from '@cloudcraft/core-protocol';
 import { inFolder, insidePath } from '@cloudcraft/kernel-git/search';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { withAiSessionTx } from '../ai/sessions.ts';
-import { placeForSession, type CodePlace } from '../repo/find-code-repo.ts';
+import { placeForSession, requestForSession } from '../repo/find-code-repo.ts';
 import {
   readCode,
   searchCode,
@@ -19,6 +19,7 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { ApiFailure } from './errors.ts';
 import { taskGitAccess } from './git-proxy.ts';
 import { inWorkspace } from './iam-service.ts';
+import { remotePlaces, type RemoteList } from './remote-places.ts';
 import { preparedBranch } from './runner-service.ts';
 import {
   assistantCatalog,
@@ -84,18 +85,30 @@ export interface TaskGit {
  * A search or a read while a request's code is looked for (06 §16.20.1 第 33、38 条): the session asking, by
  * the lease it holds, and the place by the number it was given.
  */
-export interface VaultCodeAsk {
+export interface VaultCodeAsk extends VaultSession {
+  place: string;
+}
+export interface VaultSession {
   ws: string;
   session: { id: string; token: number };
-  place: string;
 }
 
 export interface Vault {
   /**
-   * Whose session it is and what that person may look at is worked out here again, each time; null: no such
-   * place, whether it does not exist or they do not see it — then nothing is searched.
+   * The repositories not attached yet that this session's person may look in (第 39 条). Someone who does not
+   * manage projects has none, and no platform is asked anything for them.
    */
-  searchPlace(a: VaultCodeAsk, query: string, limit: number): Promise<CodeSearch | null>;
+  remotePlaces(a: VaultSession): Promise<RemoteList>;
+  /**
+   * Whose session it is and what that person may look at is worked out here again, each time; null: no such
+   * place, whether it does not exist or they do not see it — then nothing is searched. `names_only`: not
+   * attached, on a platform that cannot search.
+   */
+  searchPlace(
+    a: VaultCodeAsk,
+    query: string,
+    limit: number,
+  ): Promise<CodeSearch | 'names_only' | null>;
   readPlace(a: VaultCodeAsk, path: string, from: number, to: number): Promise<CodeRead | null>;
   pluginCall(c: VaultPluginCall): Promise<VaultPluginOutcome>;
   /** the guides kept in the repositories of the projects this person manages */
@@ -123,18 +136,18 @@ export function scrub<T>(x: T, secrets: string[]): T {
   return out === text ? x : (JSON.parse(out) as T);
 }
 
+type AsSession = Extract<As, { inTx: unknown }>;
+
 /** The vault at work in this process: the one with the master key. */
 export function localVault(
   db: Db,
   sources: SourceSettings,
   plugins: PluginSettings | undefined,
 ): Vault {
-  const codeAt = async <T>(
-    a: VaultCodeAsk,
-    look: (as: As, p: CodePlace) => Promise<T>,
-  ): Promise<T | null> => {
+  const remote = remotePlaces(sources);
+  const asSession = (a: VaultSession): AsSession => {
     const lease = { workspaceId: a.ws, durableSessionId: a.session.id, token: a.session.token };
-    const as: As = {
+    return {
       workspaceId: a.ws,
       inTx: (fn) =>
         withAiSessionTx(db, lease, (orm) =>
@@ -145,20 +158,37 @@ export function localVault(
           } satisfies ActorCtx),
         ),
     };
-    const p = await as.inTx((tx) => placeForSession(tx, a.session.id, a.place));
-    return p && look(as, p);
   };
+  const furtherFor = async (tx: Tx, a: VaultSession) => {
+    const x = await requestForSession(tx, a.session.id);
+    return x ? remote.scopes(tx, x.row) : [];
+  };
+  /** the attached place it is, or where to look for it among those not attached */
+  const placeOf = (as: AsSession, a: VaultCodeAsk) =>
+    as.inTx(async (tx) => {
+      const p = await placeForSession(tx, a.session.id, a.place);
+      return p ? { p } : { further: await furtherFor(tx, a) };
+    });
   return {
-    // one repository of several projects: only this project's own folder is searched and read
-    searchPlace: (a, query, limit) =>
-      codeAt(a, (as, p) => searchCode({ db, sources }, as, p.repoId, query, limit, p.packageDir)),
-    readPlace: (a, path, from, to) =>
-      codeAt(a, async (as, p) => {
-        const file = insidePath(path);
-        if (!file || !inFolder(file, p.packageDir))
-          return { looked: true, found: false, why: 'missing' } as const;
-        return readCode({ db, sources }, as, p.repoId, file, from, to);
-      }),
+    async remotePlaces(a) {
+      return remote.list(await asSession(a).inTx((tx) => furtherFor(tx, a)));
+    },
+    async searchPlace(a, query, limit) {
+      const as = asSession(a);
+      const { p, further } = await placeOf(as, a);
+      if (!p) return remote.search(further, a.place, query, limit);
+      // one repository of several projects: only this project's own folder is searched and read
+      return searchCode({ db, sources }, as, p.repoId, query, limit, p.packageDir);
+    },
+    async readPlace(a, path, from, to) {
+      const as = asSession(a);
+      const { p, further } = await placeOf(as, a);
+      if (!p) return remote.read(further, a.place, path, from, to);
+      const file = insidePath(path);
+      if (!file || !inFolder(file, p.packageDir))
+        return { looked: true, found: false, why: 'missing' };
+      return readCode({ db, sources }, as, p.repoId, file, from, to);
+    },
     async pluginCall(c) {
       const o = needPlugins(plugins);
       const job = await inWorkspace(

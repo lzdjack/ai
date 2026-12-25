@@ -814,6 +814,7 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
         hasMore: next.hasMore,
         total: next.total,
         toDecide: next.toDecide,
+        taught: next.taught,
       ),
     );
   }

@@ -60,7 +60,7 @@ export function answerEnds(items: AiItem[]): Map<number, AnswerEnd> {
 /** 等你决定的一件事 */
 export interface DecisionVM {
   key: string;
-  kind: 'card' | 'review' | 'asking' | 'place';
+  kind: 'card' | 'review' | 'asking' | 'place' | 'attach';
   title: string;
   sub: string;
   /** 卡：在哪个会话；其余：哪张单 */
@@ -103,8 +103,14 @@ export function decisionsOf(
     }));
   const places = reports.map<DecisionVM>((x) => ({
     key: `place:${x.id}`,
-    kind: 'place',
-    title: t('aic.decide.place'),
+    kind: x.attach ? 'attach' : 'place',
+    title: t(
+      x.can.attach
+        ? 'aic.decide.attach'
+        : x.attach?.state === 'no_build'
+          ? 'aic.decide.no_build'
+          : 'aic.decide.place',
+    ),
     sub: x.title,
     target: x.id,
   }));

@@ -66,7 +66,8 @@ Map<String, Object?> _request([Map<String, Object?> change = const {}]) => {
   'helper': null,
   'handed_to': null,
   'progress': null,
-  'can': {'answer': true, 'restart': false, 'move': false},
+  'attach': null,
+  'can': {'answer': true, 'restart': false, 'move': false, 'attach': false},
   'candidate_project_ids': <Object>[],
   'uncovered': <Object>[],
   'ticket': null,
@@ -395,7 +396,7 @@ void main() {
       'status': 'ticketed',
       'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
       'evidence': [_code],
-      'can': {'answer': false, 'restart': false, 'move': true},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
       'ticket': _ticket,
     });
     await tester.pump(const Duration(seconds: 3));
@@ -491,7 +492,7 @@ void main() {
       'reason': 'handed_over',
       'progress': 'looking',
       'handed_to': {'user_id': 'u2', 'name': '王敏', 'at': _ago},
-      'can': {'answer': false, 'restart': false, 'move': false},
+      'can': {'answer': false, 'restart': false, 'move': false, 'attach': false},
     });
     await tester.tap(find.text(_l.requestHandOver('王敏')));
     await _settle(tester);
@@ -539,7 +540,7 @@ void main() {
     await now({
       'status': 'waiting',
       'reason': 'failed',
-      'can': {'answer': true, 'restart': true, 'move': false},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
     });
     await tester.tap(find.text(_l.requestRestartAgain));
     await _settle(tester);
@@ -550,7 +551,7 @@ void main() {
       'reason': 'handed_over',
       'created_by': 'u2',
       'handed_to': {'user_id': 'u1', 'name': '林某', 'at': _ago},
-      'can': {'answer': true, 'restart': true, 'move': false},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
     });
     expect(find.text(_l.requestRestart), findsOneWidget);
     expect(find.byType(CupertinoTextField), findsOneWidget);
@@ -601,7 +602,7 @@ void main() {
       'rev': 2,
       'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
       'evidence': [_code],
-      'can': {'answer': false, 'restart': false, 'move': true},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
       'ticket': _ticket,
     });
     Future<void> found() async {
@@ -660,7 +661,7 @@ void main() {
         {'project_id': 'p2', 'why': '也有这句话'},
         {'project_id': 'hidden', 'why': '也有这句话'},
       ],
-      'can': {'answer': false, 'restart': false, 'move': true},
+      'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
       'ticket': _ticket,
     });
     await start(tester);

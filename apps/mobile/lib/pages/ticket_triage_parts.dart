@@ -531,7 +531,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         onProposeRule: showPropose
             ? () {
                 final disp = _formatDecisionValue(l, s.key, dec?.value, view);
-                _askAlways(l.triageAlwaysPrefill(_fieldLabel(l, s.key), disp));
+                _askAlways(l.triageAlwaysPrefill(l.triageAlwaysOne(_fieldLabel(l, s.key), disp)));
               }
             : null,
       );
@@ -849,7 +849,8 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
       _selectedId = userId;
       _selectedName = name;
       if (_always && _alwaysCtrl.text.trim().isEmpty) {
-        _alwaysCtrl.text = L.of(context).triageAlwaysPrefill(L.of(context).triageFieldAssignee, name);
+        final l = L.of(context);
+        _alwaysCtrl.text = l.triageAlwaysPrefill(l.triageAlwaysOne(l.triageFieldAssignee, name));
       }
     });
   }
@@ -1019,7 +1020,7 @@ class _AssigneePickerSheetState extends ConsumerState<AssigneePickerSheet> {
             setState(() {
               _always = !_always;
               if (_always && _alwaysCtrl.text.trim().isEmpty && _selectedName.isNotEmpty) {
-                _alwaysCtrl.text = l.triageAlwaysPrefill(l.triageFieldAssignee, _selectedName);
+                _alwaysCtrl.text = l.triageAlwaysPrefill(l.triageAlwaysOne(l.triageFieldAssignee, _selectedName));
               }
             });
           },

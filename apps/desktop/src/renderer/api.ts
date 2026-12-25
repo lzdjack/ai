@@ -151,6 +151,7 @@ import type {
   AiRoutineDetail,
   AiRoutineResultList,
   AiMemory,
+  ChangedTicketProject,
   CreatedLesson,
   LessonRow,
   RememberedList,
@@ -635,6 +636,8 @@ export function requestCalls(ws: string) {
       call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { ...to, rev: r.rev }),
     notHere: (r: RequestView, to: { place?: string; text?: string }) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/not-here`, { ...to, rev: r.rev }),
+    attachRepo: (r: RequestView, accept: boolean) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/attach-repo`, { accept, rev: r.rev }),
     restart: (r: RequestView) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/restart`, { rev: r.rev }),
     handOver: (r: RequestView) =>
@@ -1114,8 +1117,13 @@ export function aiCalls(ws: string): AiCalls {
       call<LessonRow>('POST', `/v1/workspaces/${ws}/lessons/${id}/approve`, body),
     rejectLesson: (id, body) =>
       call<LessonRow>('POST', `/v1/workspaces/${ws}/lessons/${id}/reject`, body),
-    deleteLesson: (id, rev) =>
-      call<unknown>('DELETE', `/v1/workspaces/${ws}/lessons/${id}?rev=${rev}`),
+    deleteLesson: (id, rev, undo) =>
+      call<unknown>(
+        'DELETE',
+        `/v1/workspaces/${ws}/lessons/${id}?rev=${rev}${undo ? '&undo=true' : ''}`,
+      ),
+    moveTicket: (id, body) =>
+      call<ChangedTicketProject>('POST', `/v1/workspaces/${ws}/tickets/${id}/project`, body),
     editMemory: (id, body) => call<AiMemory>('PATCH', `${a}/memories/${id}`, body),
     confirmMemory: (id) => call<AiMemory>('POST', `${a}/memories/${id}/confirm`),
     deleteMemory: (id) => call<unknown>('DELETE', `${a}/memories/${id}`),

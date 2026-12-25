@@ -18,6 +18,7 @@ import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { ensureDomainRechecks, runDomainRechecks } from './service/domain-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
+import { runAttaching } from './service/find-code-attach.ts';
 import { runFindCode, type FindCodeSettings } from './service/find-code-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { runInfoRequests } from './service/info-request-service.ts';
@@ -282,6 +283,15 @@ export function startSysLoop(
         await runInfoRequests(db, o.sources, owner).catch((e: unknown) => o.onError?.(e));
     });
   }, o.triageIntervalMs ?? 2_000);
+  // 找到的代码还没接进来的（06 §16.20.1 第 40 条）：要等代码平台，自己一条线，不耽误上面的
+  let connecting: Promise<unknown> = Promise.resolve();
+  const connect = o.sources
+    ? setInterval(() => {
+        connecting = connecting.then(() =>
+          runAttaching(db, o.sources!, owner, o.onError).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, o.triageIntervalMs ?? 2_000)
+    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -367,6 +377,7 @@ export function startSysLoop(
       if (copy) clearInterval(copy);
       if (routine) clearInterval(routine);
       clearInterval(triage);
+      if (connect) clearInterval(connect);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -377,6 +388,7 @@ export function startSysLoop(
       await rechecking;
       await routining;
       await triaging;
+      await connecting;
       await handing;
       await Promise.all(handling);
       await running;

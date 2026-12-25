@@ -10,6 +10,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CloseIcon,
+  FlagIcon,
   LoaderIcon,
   UsersIcon,
   useT,
@@ -49,8 +50,8 @@ export interface UiFieldContext {
   onAdopt?: (key: UiFieldKey) => void;
   onChange?: (key: UiFieldKey) => void;
   onUndo?: (key: UiFieldKey) => void;
-  /** 仅在 decision.action === 'changed' 时展示「这类单以后都这样分？以后都这样 ›」 */
-  onProposeRule?: (key: UiFieldKey) => void;
+  /** 有改成别的的：字段下面问一句以后是不是都这样 */
+  onProposeRule?: () => void;
 }
 
 export interface UiMissingContext {
@@ -152,16 +153,34 @@ export function UiCard(p: UiCardProps) {
       </div>
       {groups.map((g, gi) =>
         g.kind === 'fields' ? (
-          <div key={`fields-${gi}`} className="cc-uis-fields">
-            {g.items.map(({ id, el }) => (
-              <FieldRow key={id} el={el} p={p} />
-            ))}
-          </div>
+          <Fragment key={`fields-${gi}`}>
+            <div className="cc-uis-fields">
+              {g.items.map(({ id, el }) => (
+                <FieldRow key={id} el={el} p={p} />
+              ))}
+            </div>
+            {p.fields?.onProposeRule ? <Always onOpen={p.fields.onProposeRule} /> : null}
+          </Fragment>
         ) : (
           <UiPart key={g.item.id} id={g.item.id} el={g.item.el} p={p} />
         ),
       )}
       {p.footer ? <div className="cc-uis-foot">{p.footer}</div> : null}
+    </div>
+  );
+}
+
+/** 有改成别的的：问一句这类单以后是不是都这样分 */
+function Always(p: { onOpen: () => void }) {
+  const t = useT();
+  return (
+    <div className="cc-uis-always">
+      <FlagIcon width={13} height={13} />
+      <span className="grow">{t('triage.field.propose_prompt')}</span>
+      <button type="button" className="cc-uis-link row g4" onClick={p.onOpen}>
+        {t('triage.field.propose_link')}
+        <ChevronRightIcon width={12} height={12} />
+      </button>
     </div>
   );
 }
@@ -290,19 +309,6 @@ function FieldRow({ el, p }: { el: UiElement; p: UiCardProps }) {
         </span>
         <span className="cc-uis-fa">{actionNode}</span>
       </div>
-      {dec?.action === 'changed' && p.fields?.onProposeRule ? (
-        <div className="row g6 f12 t3" style={{ padding: '0 0 8px 64px' }}>
-          <span>{t('triage.field.propose_prompt')}</span>
-          <button
-            type="button"
-            className="cc-uis-link row g4"
-            onClick={() => p.fields!.onProposeRule!(x.key)}
-          >
-            {t('triage.field.propose_link')}
-            <ChevronRightIcon width={12} height={12} />
-          </button>
-        </div>
-      ) : null}
     </Fragment>
   );
 }

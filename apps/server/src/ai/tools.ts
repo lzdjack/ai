@@ -74,6 +74,10 @@ export interface AiToolCall extends AiToolWho {
   signal: AbortSignal;
   /** 这一回合在它之前的工具调用（`needsCalls` 的工具才有）：交卡时按它核对来源 */
   calls?: ReadonlyMap<string, TurnCall>;
+  /** 这一回合人说的话（`needsSaid` 的工具才有） */
+  said?: string;
+  /** 这次调用过了审查、规则或人的确认；直接做的和没认定的（`asked: 'submit'`）没有 */
+  approved?: boolean;
 }
 
 /** 本回合的一次工具调用：模型看到的调用编号 → 哪个工具、成没成、返回给模型的文字 */
@@ -97,6 +101,8 @@ export interface AiTool {
   needsTurn?: boolean;
   /** 要读这一回合在它之前的工具调用（`AiToolCall.calls`） */
   needsCalls?: boolean;
+  /** 要核对这一回合人的原话（`AiToolCall.said`） */
+  needsSaid?: boolean;
   /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
   routineOnly?: boolean;
   /**
@@ -254,19 +260,20 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
         const live =
-          t.taints || t.needsTurn || t.needsCalls
+          t.taints || t.needsTurn || t.needsCalls || t.needsSaid
             ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run
             : undefined;
         const turn = t.taints || t.needsTurn ? live?.inputs[0] : undefined;
-        const calls = t.needsCalls
-          ? await withAiSessionTx(
-              d.db,
-              d.lease,
-              (tx) =>
-                turnCalls(tx, d.lease.durableSessionId, Number(api.conversationId), live?.first),
-              d.settings,
-            )
-          : undefined;
+        const sofar =
+          t.needsCalls || t.needsSaid
+            ? await withAiSessionTx(
+                d.db,
+                d.lease,
+                (tx) =>
+                  turnSoFar(tx, d.lease.durableSessionId, Number(api.conversationId), live?.first),
+                d.settings,
+              )
+            : undefined;
         const work = throughOutlet(
           d.db,
           {
@@ -295,7 +302,9 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               envId,
               turn,
               signal,
-              calls,
+              ...(t.needsCalls ? { calls: sofar?.calls } : {}),
+              ...(t.needsSaid ? { said: sofar?.said } : {}),
+              ...(approvalId === undefined ? {} : { approved: true }),
             });
             return { value: r, resultRef: r.resultRef };
           },
@@ -541,6 +550,8 @@ async function rule(
     : null;
   // 人说过就直接做的那几样，审查说没提过时改成问人，不拦死（§16.20.1 U4）
   const asks = !verdict || (!verdict.allow && !!cls.asked);
+  // 教一次：认不定是人说的也不出卡，由工具只算提交
+  if (asks && cls.asked === 'submit') return null;
   const block =
     asks && setAside(g)
       ? LATER
@@ -598,15 +609,16 @@ async function turnSaid(
 const WORDS_CHARS = 8_000;
 const RATIONALE_CHARS = 500;
 
-/** 这一回合（从 `first` 起）的工具调用和结果，按会话记录读 */
-async function turnCalls(
+/** 这一回合（从 `first` 起）人说的话、工具调用和结果，按会话记录读 */
+async function turnSoFar(
   tx: Orm,
   durableSessionId: string,
   conversationId: number,
   first: number | undefined,
-): Promise<Map<string, TurnCall>> {
-  const out = new Map<string, TurnCall>();
-  if (first === undefined) return out;
+): Promise<{ calls: Map<string, TurnCall>; said: string }> {
+  const calls = new Map<string, TurnCall>();
+  const said: string[] = [];
+  if (first === undefined) return { calls, said: '' };
   const rows = await tx
     .select({ record: aiRecordEntries.record })
     .from(aiRecordEntries)
@@ -620,8 +632,9 @@ async function turnCalls(
     .orderBy(aiRecordEntries.id);
   for (const { record } of rows) {
     const m = (record as EntryRecord).model?.[0];
+    if (m?.role === 'user') said.push(textOf(m.content));
     if (m?.role === 'toolResult')
-      out.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
+      calls.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
   }
-  return out;
+  return { calls, said: said.join('\n\n') };
 }

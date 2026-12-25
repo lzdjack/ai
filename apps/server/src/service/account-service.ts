@@ -3,6 +3,7 @@
 // otherwise creates the personal workspace.
 import crypto from 'node:crypto';
 import {
+  AI_INSTRUCTIONS_MAX,
   isStrongPassword,
   type ChangePasswordRequest,
   type InitialPasswordRequest,
@@ -18,6 +19,7 @@ import {
   type ResetLinkRequest,
   type ResetPasswordRequest,
   type TokenPair,
+  maskSecrets,
 } from '@cloudcraft/core-protocol';
 import { and, countDistinct, eq, getTableColumns, gt, isNull, or, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
@@ -28,7 +30,7 @@ import {
   users,
   wsTickets,
 } from '../db/schema/index.ts';
-import { createWorkspace, recordEvent } from '../db/write.ts';
+import { createWorkspace, recordEvent, redact } from '../db/write.ts';
 import {
   announceSignOut,
   clearLoginFailures,
@@ -775,16 +777,54 @@ export async function logout(db: Db, token: string) {
   });
 }
 
-/** 「我的账号」 language and skin (06 §9.1, §12.2 themes); a skin no longer installed falls back on the client */
+/** 「个性化」 as it is kept: trimmed, null when empty; anything like a password is turned away (06 §16.20.1 第 18、48 条) */
+function instructionsOf(raw: string | null): string | null {
+  const text = (raw ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!text) return null;
+  if ([...text].length > AI_INSTRUCTIONS_MAX)
+    throw new ApiFailure(400, 'account.ai_instructions_too_long', { max: AI_INSTRUCTIONS_MAX });
+  if (maskSecrets(text).lines.length || redact(text) !== text)
+    throw new ApiFailure(400, 'account.ai_instructions_secret');
+  return text;
+}
+
+/** That it changed, never what it says; kept in the person's own space, where no one else looks. */
+async function noteInstructions(db: Db, userId: string) {
+  const spaces = await myWorkspaces(db.orm, userId);
+  const own = spaces.find((w) => w.kind === 'personal') ?? spaces[0];
+  if (!own) return;
+  await withWorkspaceTx(
+    db,
+    { userId, workspaceId: own.id, clientSource: 'pc_ui' },
+    async (tx, ctx) => {
+      await recordEvent(tx, ctx, {
+        action: 'update',
+        entityType: 'users',
+        entityId: userId,
+      });
+    },
+  );
+}
+
+/** 「我的账号」 language, skin (06 §9.1, §12.2 themes) and 「个性化」; a skin no longer installed falls back on the client */
 export async function setPreferences(db: Db, userId: string, b: UpdatePreferencesRequest) {
+  const instructions =
+    b.ai_instructions === undefined ? undefined : instructionsOf(b.ai_instructions);
+  const [before] = await db.orm
+    .select({ instructions: users.aiInstructions })
+    .from(users)
+    .where(eq(users.id, userId));
   await db.orm
     .update(users)
     .set({
       ...(b.locale ? { locale: b.locale } : {}),
       ...(b.theme_id !== undefined ? { themeId: b.theme_id } : {}),
+      ...(instructions !== undefined ? { aiInstructions: instructions } : {}),
       updatedAt: sql`now()`,
     })
     .where(eq(users.id, userId));
+  if (instructions !== undefined && instructions !== (before?.instructions ?? null))
+    await noteInstructions(db, userId);
   return me(db, userId);
 }
 
@@ -798,6 +838,7 @@ export async function me(db: Db, userId: string): Promise<Me> {
     display_name: u.displayName,
     locale: u.locale,
     theme_id: u.themeId,
+    ai_instructions: u.aiInstructions,
     workspaces: ws.map((w) => ({
       id: w.id,
       kind: w.kind as 'personal' | 'organization',

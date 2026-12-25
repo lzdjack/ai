@@ -309,6 +309,7 @@ class _TriageServer implements HttpClientAdapter {
       'can_assign': canAssign,
       'can_triage': true,
       'can_change_project': true,
+      'always_deciders': const [],
       'team_agent': {
         'name': '团队同事',
         'avatar': null,

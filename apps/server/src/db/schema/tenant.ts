@@ -5,7 +5,7 @@
 //   FK workspace_id → workspaces, composite FK (workspace_id, project_id) → projects,
 // and register the table in TENANT_TABLES, from which the RLS policies, FORCE RLS, grants and
 // audit probes are generated (security.ts). Tables not made here must be listed in GLOBAL_TABLES.
-import { PROJECT_NO_OWNER_POLICIES } from '@cloudcraft/core-protocol';
+import { AI_INSTRUCTIONS_MAX, PROJECT_NO_OWNER_POLICIES } from '@cloudcraft/core-protocol';
 import { sql, type BuildExtraConfigColumns } from 'drizzle-orm';
 import {
   boolean,
@@ -152,6 +152,8 @@ export const users = pgTable(
     locale: varchar({ length: 16 }).notNull().default('zh-CN'),
     /** a plugin skin `<module_id>/<theme id>` chosen in 「我的账号」; null: the default look */
     themeId: text(),
+    /** 「个性化」 (06 §16.20.1 第 18 条): how the AI colleague is to talk to them; only they read it */
+    aiInstructions: text(),
     timezone: text().notNull().default('Asia/Shanghai'),
     isInstanceAdmin: boolean().notNull().default(false),
     /** Argon2id (06 §10.1); null for accounts that have not set one (seeded demo users) */
@@ -165,6 +167,10 @@ export const users = pgTable(
     uniqueIndex('users_email_lower_key').on(sql`lower(${t.email})`),
     enumCheck('users_status_check', 'status', ['active', 'disabled']),
     enumCheck('users_locale_check', 'locale', ['system', 'zh-CN', 'en-US']),
+    check(
+      'users_ai_instructions_check',
+      sql.raw(`char_length(ai_instructions) between 1 and ${AI_INSTRUCTIONS_MAX}`),
+    ),
     enumCheck('users_bootstrap_state_check', 'system_bootstrap_state', [
       'password_change_required',
     ]),

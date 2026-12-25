@@ -335,6 +335,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         labels_catalog: [],
         can_assign: true,
         can_triage: true,
+        always_deciders: [],
         can_change_project: true,
         team_agent: {
           name: '团队同事',
