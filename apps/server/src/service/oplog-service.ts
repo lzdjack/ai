@@ -5,10 +5,12 @@
 import crypto from 'node:crypto';
 import {
   and,
+  arrayOverlaps,
   desc,
   eq,
   getTableColumns,
   gt,
+  gte,
   inArray,
   isNotNull,
   lt,
@@ -31,6 +33,7 @@ import {
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import {
+  GRANTED_UNDER,
   MANAGER_FIELDS,
   PROCESS_TYPES,
   RESTORE_FIELDS,
@@ -186,6 +189,25 @@ function fieldsOf(ev: Ev): string[] {
   return (allowed ?? []).filter((f) => ev.changedFields?.includes(f));
 }
 
+/** Whether what one of `fields` was granted under changed with this change or since (GRANTED_UNDER). */
+async function grantGone(tx: Tx, ev: Ev, fields: string[]) {
+  const under = fields.flatMap((f) => GRANTED_UNDER[ev.entityType]?.[f] ?? []);
+  if (!under.length) return false;
+  const [r] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.entityType, ev.entityType),
+        eq(events.entityId, ev.entityId),
+        gte(events.seq, ev.seq!),
+        arrayOverlaps(events.changedFields, under),
+      ),
+    )
+    .limit(1);
+  return !!r;
+}
+
 interface Assessment {
   block: RestoreBlock | null;
   current: Row | null;
@@ -220,7 +242,9 @@ async function assess(tx: Tx, ev: Ev, s: OplogSettings): Promise<Assessment> {
   const same = fields.every(
     (f) => JSON.stringify(asJson(current[props.get(f)!])) === JSON.stringify(asJson(before[f])),
   );
-  return same ? none('no_change', current) : { block: null, current };
+  if (same) return none('no_change', current);
+  if (await grantGone(tx, ev, fields)) return none('settings_changed', current);
+  return { block: null, current };
 }
 
 async function versionExists(tx: Tx, type: string, id: string) {

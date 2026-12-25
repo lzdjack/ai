@@ -75,6 +75,15 @@ export const MANAGER_FIELDS: Readonly<Record<string, readonly string[]>> = {
   connectors: ['ai_access'],
 };
 
+/**
+ * Restorable fields that hold only under another field's value (06 §16.20.1 第 39 条): the groups the AI
+ * may look in were granted on the platform `config` pointed at. Once that field changed, in the same
+ * change or later, the old value is only looked at.
+ */
+export const GRANTED_UNDER: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  connectors: { ai_access: 'config' },
+};
+
 /** Track B: versioned things go back by pointing at an earlier, unchangeable version. */
 export const VERSION_FIELDS: Readonly<Record<string, readonly string[]>> = {
   workflow_templates: ['current_version_id'],
