@@ -106,7 +106,7 @@ class _AskLineState extends ConsumerState<_AskLine> with _Answers {
     final c = context.cc;
     final t = switch (widget.offer) {
       AiOfferAiOfferSkill(:final project, :final count) => (
-        say: l.offerSkillSay(project.name, count),
+        say: l.offerSkillSay(count, project.name),
         sub: null,
         yes: l.offerSkillYes,
         no: l.offerLater,

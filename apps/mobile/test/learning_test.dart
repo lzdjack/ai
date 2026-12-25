@@ -578,7 +578,7 @@ void main() {
       'declined': ['m2'],
     });
     expect(find.text(l.offerShareDone(1)), findsOneWidget);
-    expect(find.text(l.offerShareWaiting(1, '王敏')), findsOneWidget);
+    expect(find.text('1 件等王敏点头后全队生效'), findsOneWidget);
     expect(find.text(l.offerShareRefused('收银的单先看支付渠道')), findsOneWidget);
     expect(find.text('已经记满了'), findsOneWidget);
   });
@@ -599,8 +599,8 @@ void main() {
         }),
       ]);
     final l = await _start(t, srv);
-    expect(find.text(l.offerSkillSay('审批', 30)), findsOneWidget);
-    expect(find.text(l.offerTogetherSay('审批前端', '审批组件')), findsOneWidget);
+    expect(find.text('审批记了 30 件事，要不要我整理成一份 Skill？'), findsOneWidget);
+    expect(find.text('审批前端 和 审批组件 总是一起改，要放在一起吗？'), findsOneWidget);
     expect(find.text(l.offerTogetherSub(3)), findsOneWidget);
 
     await _tap(t, find.text(l.offerTogetherNo));
