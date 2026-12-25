@@ -24,6 +24,7 @@ import {
   type DiagnosisFacts,
   type FailedCheck,
   type DeliveryRepoFacts,
+  type ExternalPerson,
   type IntakeItem,
   type IntakeSnapshot,
   deliveryRejected,
@@ -64,6 +65,7 @@ import {
   type Db,
   type Lease,
   type Tx,
+  withAllProjects,
 } from '../db/client.ts';
 import {
   acceptanceChecks,
@@ -100,6 +102,15 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { lessonTeachers } from '../repo/lessons-repo.ts';
 import { roundTasks } from './ai-task-service.ts';
 import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import {
+  mergedInto,
+  peopleIn,
+  reportsOf,
+  reportsOfTickets,
+  ticketsJoinedBy,
+  type RequestRow,
+} from '../repo/request-repo.ts';
+import { peopleOf } from './intake-service.ts';
 import { publish } from './changes.ts';
 import { ticketWork } from './later-actions.ts';
 import { onTicket } from './module-records.ts';
@@ -118,7 +129,8 @@ import { noteCorrection } from './learning-service.ts';
 import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
-import { filesText, ticketFiles } from './ticket-material.ts';
+import { alsoSaid, filesText, ticketFiles } from './ticket-material.ts';
+import { noteSamePlace } from './same-change.ts';
 import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { compileRound, restartChoices, roundConditions } from './workflow-compile.ts';
@@ -146,7 +158,8 @@ import {
 import { findOwner } from './auto-owner.ts';
 import { askReporterTx, closeInfoRequestsTx } from './info-request-service.ts';
 import {
-  tellAuthorFixed,
+  tellDropped,
+  tellUsable,
   tellRoundDelivered,
   tellRoundStopped,
   type NoticeTicket,
@@ -384,7 +397,7 @@ export async function startRound(
     fresh: o.fresh ?? o.cause === 'new',
     material: {
       title: o.ticket.title,
-      body: reportOf(o.ticket),
+      body: [reportOf(o.ticket), await alsoSaid(tx, o.ticket)].filter(Boolean).join('\n\n'),
       ...(o.review ? { review: o.review } : {}),
       ...(o.merge ? { merge: o.merge } : {}),
     },
@@ -1151,7 +1164,11 @@ export async function cancelTicket(
   tx: Tx,
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
-  o: { delivered?: boolean } = {},
+  o: {
+    delivered?: boolean;
+    /** a person gave the ticket up: everyone who said the problem hears of it (§16.22 第 28 条) */
+    said?: { by: string; reason: string | null };
+  } = {},
 ) {
   const active = await tx
     .select()
@@ -1172,6 +1189,7 @@ export async function cancelTicket(
     status: 'done',
     closeReason: 'cancelled',
     closedAt: new Date(),
+    ...(o.said ? { contextMeta: { ...(t.contextMeta as object), cancelled: o.said } } : {}),
   } as never);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -1183,13 +1201,30 @@ export async function cancelTicket(
   });
   await settleTicketNotices(tx, ctx, closed.id);
   await closeInfoRequestsTx(tx, ctx, closed.id);
+  if (o.said) await tellDropped(tx, ctx, closed, o.said);
   return closed;
 }
 
-/** The ticket's 待原平台确认 with the source connector's name and who confirmed it (06 §2.7). */
-async function platformConfirmOf(tx: Tx, ticketId: string) {
-  const [r] = await tx
+/** Who gave the ticket up and why, on its page. */
+async function cancelledOf(tx: Tx, t: typeof tickets.$inferSelect) {
+  if (t.closeReason !== 'cancelled') return null;
+  const said = (t.contextMeta as { cancelled?: { by: string; reason: string | null } }).cancelled;
+  const [who] = said
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, said.by))
+    : [];
+  return {
+    by_name: who?.name ?? null,
+    at: (t.closedAt ?? t.updatedAt).toISOString(),
+    reason: said?.reason ?? null,
+  };
+}
+
+/** The ticket's 待原平台确认, one for each report it was made of, with who confirmed it (06 §2.7). */
+const platformConfirmsOf = (tx: Tx, ticketId: string) =>
+  tx
     .select({
+      connectorId: platformConfirms.connectorId,
+      externalId: platformConfirms.externalId,
       status: platformConfirms.status,
       confirmedAt: platformConfirms.confirmedAt,
       by: users.displayName,
@@ -1198,59 +1233,135 @@ async function platformConfirmOf(tx: Tx, ticketId: string) {
     .from(platformConfirms)
     .innerJoin(connectors, eq(connectors.id, platformConfirms.connectorId))
     .leftJoin(users, eq(users.id, platformConfirms.confirmedBy))
-    .where(and(eq(platformConfirms.ticketId, ticketId), isNull(platformConfirms.deletedAt)));
-  return r ?? null;
+    .where(and(eq(platformConfirms.ticketId, ticketId), isNull(platformConfirms.deletedAt)))
+    .orderBy(asc(platformConfirms.createdAt), asc(platformConfirms.externalId));
+
+/** Everything confirmed; null: nothing to confirm. */
+const allConfirmed = (rows: { status: string }[]) =>
+  rows.length ? rows.every((r) => r.status === 'confirmed') : null;
+
+/** The platform's report behind each of a ticket's requests, and who has it there. */
+export function sourceReports(t: typeof tickets.$inferSelect, reports: RequestRow[]) {
+  const out = new Map<
+    string,
+    {
+      connectorId: string;
+      externalId: string;
+      key: string;
+      url: string | null;
+      fixers: ExternalPerson[];
+      recalled: boolean;
+    }
+  >();
+  if (t.sourceType === 'connector' && t.connectorId && t.externalId)
+    out.set(`${t.connectorId}:${t.externalId}`, {
+      connectorId: t.connectorId,
+      externalId: t.externalId,
+      key: t.externalKey ?? t.externalId,
+      url: t.sourceUrl,
+      fixers: [],
+      recalled: !!t.sourceRecalledAt,
+    });
+  for (const r of reports) {
+    const item = r.item as IntakeItem | null;
+    if (!item || !r.connectorId || !r.externalId) continue;
+    out.set(`${r.connectorId}:${r.externalId}`, {
+      connectorId: r.connectorId,
+      externalId: r.externalId,
+      key: item.key,
+      url: item.url,
+      fixers: item.fixers,
+      recalled: !!r.same?.recalled_at,
+    });
+  }
+  return out;
 }
 
-const platformConfirmView = (r: Awaited<ReturnType<typeof platformConfirmOf>>) =>
-  r && {
-    status: r.status as 'pending' | 'confirmed',
-    confirmed_by_name: r.by ?? null,
-    confirmed_at: r.confirmedAt?.toISOString() ?? null,
-    platform: r.platform,
-  };
+async function platformConfirmViews(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  reports: RequestRow[],
+  isFixer: boolean,
+): Promise<TicketDetail['platform_confirms']> {
+  const rows = await platformConfirmsOf(tx, t.id);
+  if (!rows.length) return [];
+  const sources = sourceReports(t, reports);
+  return Promise.all(
+    rows.map(async (r) => {
+      const at = sources.get(`${r.connectorId}:${r.externalId}`);
+      return {
+        connector_id: r.connectorId,
+        external_id: r.externalId,
+        key: at?.key ?? r.externalId,
+        url: at?.url ?? null,
+        handler_name: at?.fixers[0]?.display ?? null,
+        recalled: at?.recalled ?? false,
+        can:
+          r.status === 'pending' &&
+          (isFixer || (!!at && (await handles(tx, userId, r.connectorId, at.fixers)))),
+        status: r.status as 'pending' | 'confirmed',
+        confirmed_by_name: r.by ?? null,
+        confirmed_at: r.confirmedAt?.toISOString() ?? null,
+        platform: r.platform,
+      };
+    }),
+  );
+}
+
+/** Whoever has the report on its platform is this member. */
+const handles = async (tx: Tx, userId: string, connectorId: string, fixers: ExternalPerson[]) =>
+  (await peopleOf(tx, connectorId, fixers)).found.includes(userId);
 
 /**
- * Approving a collected ticket leaves a 待原平台确认 when its source connector's plugin declares
- * capabilities.requires_external_confirm (06 §2.7, §3.4): manual and derived tickets, and platforms
- * that close their own tickets, get none. One per ticket — approved again after a send-back, the
- * first one stands. Not a delivery step: it runs alongside the release and blocks nothing.
+ * Approving a ticket leaves a 待原平台确认 for each of its reports whose connector's plugin declares
+ * capabilities.requires_external_confirm (06 §2.7, §3.4, §16.22 第 38 条): manual and derived ones, and
+ * platforms that close their own, get none. Approved again after a send-back, the first ones stand. Not a
+ * delivery step: it runs alongside the release and blocks nothing.
  */
-async function openPlatformConfirm(
+async function openPlatformConfirms(
   tx: Tx,
   ctx: ActorCtx,
   reg: ConnectorSources,
   t: typeof tickets.$inferSelect,
 ) {
-  if (t.sourceType !== 'connector' || !t.connectorId) return;
-  const [c] = await tx
-    .select({ pluginId: connectors.pluginId })
-    .from(connectors)
-    .where(eq(connectors.id, t.connectorId));
-  const here = c ? await connectorsIn(tx, reg) : null;
-  if (!c || !here?.has(c.pluginId)) return;
-  if (!connectorOf(here, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
-  const [had] = await tx
-    .select({ id: platformConfirms.id })
-    .from(platformConfirms)
-    .where(eq(platformConfirms.ticketId, t.id));
-  if (had) return;
-  await insertRow(tx, ctx, platformConfirms, {
-    projectId: t.projectId,
-    ticketId: t.id,
-    connectorId: t.connectorId,
-  });
+  const sources = [...sourceReports(t, await reportsOf(tx, t.id)).values()];
+  if (!sources.length) return;
+  const here = await connectorsIn(tx, reg);
+  const plugins = new Map(
+    (
+      await tx
+        .select({ id: connectors.id, pluginId: connectors.pluginId })
+        .from(connectors)
+        .where(inArray(connectors.id, [...new Set(sources.map((x) => x.connectorId))]))
+    ).map((c) => [c.id, c.pluginId]),
+  );
+  const had = new Set(
+    (await platformConfirmsOf(tx, t.id)).map((c) => `${c.connectorId}:${c.externalId}`),
+  );
+  for (const x of sources) {
+    const plugin = plugins.get(x.connectorId);
+    if (!plugin || !here.has(plugin) || had.has(`${x.connectorId}:${x.externalId}`)) continue;
+    if (!connectorOf(here, plugin).manifest.capabilities?.requires_external_confirm) continue;
+    await insertRow(tx, ctx, platformConfirms, {
+      projectId: t.projectId,
+      ticketId: t.id,
+      connectorId: x.connectorId,
+      externalId: x.externalId,
+    });
+  }
 }
 
 /**
- * 我已在原单确认 (05 step 13): only an assignee, only the click — opening the source link never
- * counts. Who and when are kept; confirming again returns the ticket as it is.
+ * 我已在原单确认 (05 step 13): a fixer, or whoever has that report on its platform; only the click —
+ * opening the source link never counts. Who and when are kept; confirming again returns the ticket as it is.
  */
 export function confirmPlatform(
   db: Db,
   userId: string,
   ws: string,
   ticketId: string,
+  externalId: string,
 ): Promise<TicketDetail> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
@@ -1259,22 +1370,43 @@ export function confirmPlatform(
       .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
       .for('update');
     if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const rows = await tx
+      .select()
+      .from(platformConfirms)
+      .where(
+        and(
+          eq(platformConfirms.ticketId, t.id),
+          eq(platformConfirms.externalId, externalId),
+          isNull(platformConfirms.deletedAt),
+        ),
+      );
     const [mine] = await tx
       .select({ id: ticketAssignees.id })
       .from(ticketAssignees)
       .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'review.not_assignee');
-    const [pc] = await tx
-      .select()
-      .from(platformConfirms)
-      .where(and(eq(platformConfirms.ticketId, t.id), isNull(platformConfirms.deletedAt)));
-    if (!pc) throw new ApiFailure(409, 'ticket.platform_confirm_none');
-    if (pc.status === 'confirmed') return;
-    await updateRow(tx, ctx, platformConfirms, pc.id, {
-      status: 'confirmed',
-      confirmedBy: userId,
-      confirmedAt: new Date(),
-    } as never);
+    if (!mine) {
+      const sources = sourceReports(t, await reportsOf(tx, t.id));
+      const his = await Promise.all(
+        rows.map((r) =>
+          handles(
+            tx,
+            userId,
+            r.connectorId,
+            sources.get(`${r.connectorId}:${r.externalId}`)?.fixers ?? [],
+          ),
+        ),
+      );
+      if (!his.some(Boolean)) throw new ApiFailure(403, 'review.not_assignee');
+    }
+    if (!rows.length) throw new ApiFailure(409, 'ticket.platform_confirm_none');
+    const open = rows.filter((r) => r.status !== 'confirmed');
+    if (!open.length) return;
+    for (const pc of open)
+      await updateRow(tx, ctx, platformConfirms, pc.id, {
+        status: 'confirmed',
+        confirmedBy: userId,
+        confirmedAt: new Date(),
+      } as never);
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: t.id,
@@ -1392,8 +1524,7 @@ export function completeTicket(
     if (t.status !== 'approved') throw new ApiFailure(409, 'ticket.complete_not_approved');
     const facts = await releaseFacts(tx, t.id);
     if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
-    const pc = await platformConfirmOf(tx, t.id);
-    const confirmed = pc ? pc.status === 'confirmed' : null;
+    const confirmed = allConfirmed(await platformConfirmsOf(tx, t.id));
     if ((!facts.delivered || confirmed === false) && !req.confirm_unfinished)
       throw new ApiFailure(409, 'ticket.complete_unfinished', {
         prod_live: facts.prod_live,
@@ -1498,6 +1629,12 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
             .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
         ).map((x) => x.id),
       );
+      // said by them too and put with this ticket (06 §16.22 第 16 条)
+      const said = new Set(await ticketsJoinedBy(tx, userId));
+      const reports = await reportsOfTickets(
+        tx,
+        rows.map((r) => r.t.id),
+      );
       const waiting = await releaseAsksOf(tx, userId);
       const missing = await missingFixers(tx);
       const rolledBack = await ticketsRolledBack(
@@ -1536,7 +1673,10 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           );
         for (const req of sentReqs) {
           waitingReporter.add(req.ticketId);
-          if (req.channel === 'in_app' && req.createdBy === userId) {
+          if (
+            req.channel === 'in_app' &&
+            answerers(req.createdBy, reports.get(req.ticketId) ?? []).includes(userId)
+          ) {
             waitingReporterMe.add(req.ticketId);
           }
         }
@@ -1641,6 +1781,8 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
             decided: r.card.decisions.length,
           },
           is_assignee: mine.has(r.t.id),
+          said_by_me: said.has(r.t.id),
+          people: peopleIn(reports.get(r.t.id) ?? []),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
           missing_fixer: missing.has(r.t.id),
@@ -1659,6 +1801,70 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
     SNAPSHOT_READ,
   );
 }
+
+/** 404; or, put with another ticket the reader sees, where it is now (§16.22 第 19 条). */
+export async function goneTicket(tx: Tx, id: string) {
+  const [was, into] = await withAllProjects(tx, async () => {
+    const [t] = await tx.select({ no: tickets.seqNo }).from(tickets).where(eq(tickets.id, id));
+    return [t, await mergedInto(tx, id)] as const;
+  });
+  const [seen] = into
+    ? await tx.select({ id: tickets.id }).from(tickets).where(eq(tickets.id, into.id))
+    : [];
+  return seen
+    ? new ApiFailure(409, 'ticket.merged', {
+        ticket_id: into!.id,
+        no: ticketNo(into!.seqNo),
+        was: ticketNo(was?.no ?? null),
+      })
+    : new ApiFailure(404, 'ticket.not_found');
+}
+
+/** 「和『…』可能是同一个」: those the reader sees that are still being worked on. */
+async function maybeSameOf(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  first: RequestRow | undefined,
+): Promise<TicketDetail['maybe_same']> {
+  const maybe = first?.same?.maybe ?? [];
+  if (!maybe.length || t.status === 'approved' || t.status === 'done') return [];
+  const rows = await tx
+    .select()
+    .from(tickets)
+    .where(
+      and(
+        inArray(
+          tickets.id,
+          maybe.map((m) => m.ticket_id),
+        ),
+        ne(tickets.status, 'done'),
+        isNull(tickets.deletedAt),
+      ),
+    );
+  return maybe.flatMap((m) => {
+    const o = rows.find((x) => x.id === m.ticket_id);
+    return o ? [{ ticket_id: o.id, no: ticketNo(o.seqNo), title: o.title, why: m.why }] : [];
+  });
+}
+
+/** Said after what waits to be reviewed was handed in. */
+function lateReports(round: typeof rounds.$inferSelect | undefined, reports: RequestRow[]) {
+  const done = (round?.deliveryPayload as DeliveryCard | null)?.delivered_at;
+  return done
+    ? reports.flatMap((r) => (r.joinedTo && r.same?.at && r.same.at > done ? [r.id] : []))
+    : [];
+}
+
+/**
+ * Who may answer what is asked about a ticket: everyone who said the problem and sees it (§16.22 第 29
+ * 条). The first who is still a member is the one told (info-request-service.ts).
+ */
+export const answerers = (createdBy: string | null, reports: RequestRow[]): string[] => [
+  ...new Set([
+    ...(createdBy ? [createdBy] : []),
+    ...reports.flatMap((r) => (r.origin !== 'collect' && r.createdBy ? [r.createdBy] : [])),
+  ]),
+];
 
 /** The task doing the current round's AI step, while the round is being fixed (06 §16.2 D6). */
 async function roundTaskOf(
@@ -1686,7 +1892,8 @@ export function ticketDetail(
         .select()
         .from(tickets)
         .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)));
-      if (!t) throw new ApiFailure(404, 'ticket.not_found');
+      if (!t) throw await goneTicket(tx, id);
+      const reports = await reportsOf(tx, id);
       const rs = await tx
         .select()
         .from(rounds)
@@ -1722,7 +1929,7 @@ export function ticketDetail(
             .from(users)
             .where(inArray(users.id, takerIds))
         : [];
-      const writerIds = [...new Set(rs.flatMap((r) => r.supplements.map((s) => s.by)))];
+      const writerIds = [...new Set(rs.flatMap((r) => r.supplements.flatMap((s) => s.by ?? [])))];
       const writers = writerIds.length
         ? await tx
             .select({ id: users.id, name: users.displayName })
@@ -1730,7 +1937,6 @@ export function ticketDetail(
             .where(inArray(users.id, writerIds))
         : [];
       const missing = await missingFixers(tx, id);
-      const pc = await platformConfirmOf(tx, id);
       const work = await ticketWork(tx, userId, id, rs.at(-1)?.flowInstanceId ?? null);
       const plugins = await onTicket(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
@@ -1818,6 +2024,8 @@ export function ticketDetail(
         : [];
       // in review: the steps the reviewer may send the ticket back to (06 §5.1a)
       const latest = rs[rs.length - 1];
+      const isFixer = assignees.some((a) => a.user_id === userId);
+      const confirms = await platformConfirmViews(tx, userId, t, reports, isFixer);
       const restart =
         t.status === 'in_review' && latest?.workflowTemplateVersionId
           ? restartChoices(
@@ -1854,7 +2062,7 @@ export function ticketDetail(
           t.status === 'approved'
             ? {
                 ...(await releaseFacts(tx, id)),
-                platform_confirmed: pc ? pc.status === 'confirmed' : null,
+                platform_confirmed: allConfirmed(confirms),
                 can: grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'),
               }
             : null,
@@ -1863,7 +2071,16 @@ export function ticketDetail(
           latest && t.status === 'in_review' && assignees.some((a) => a.user_id === userId)
             ? await afterApprove(tx, userId, t, latest)
             : null,
-        platform_confirm: platformConfirmView(pc),
+        platform_confirms: confirms,
+        maybe_same: await maybeSameOf(tx, t, reports[0]),
+        late_reports: t.status === 'in_review' ? lateReports(latest, reports) : [],
+        cancelled: await cancelledOf(tx, t),
+        can: {
+          merge:
+            !!reports.length &&
+            !['approved', 'done'].includes(t.status) &&
+            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel'),
+        },
         source_recall: await sourceRecallOf(tx, t),
         round_task: roundTask,
         plugin_cards: plugins.cards,
@@ -1890,15 +2107,19 @@ export function ticketDetail(
                   checking: r.status === 'fixing' && handedOver(r.flowInstanceId),
                 }
               : null,
-            supplements: r.supplements.map((s) => ({
-              id: s.id,
-              text: s.text,
-              by_name: writers.find((u) => u.id === s.by)?.name ?? '',
-              by_me: s.by === userId,
-              at: s.at,
-              status: s.status,
-              note: s.note,
-            })),
+            supplements: r.supplements
+              // taking a report off again is told to the Bot only
+              .filter((s) => !s.split)
+              .map((s) => ({
+                id: s.id,
+                text: s.text,
+                by_name: s.name ?? writers.find((u) => u.id === s.by)?.name ?? '',
+                by_me: s.by === userId,
+                request_id: s.split ? null : (s.report ?? null),
+                at: s.at,
+                status: s.status,
+                note: s.note,
+              })),
             repro_env: r.reproEnv ?? upcoming!,
             skills: skillNames(r.skillsSnapshot as SkillsSnapshot | null),
             lessons: r.lessonsSnapshot.map((x) => {
@@ -2116,7 +2337,6 @@ export async function reviewIn(
     await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
     return;
   }
-  await tellAuthorFixed(tx, ctx, t.id);
   if (round.deliveryMode === 'no_code_fix') {
     await closeTicket(tx, ctx, t, 'no_code_fix');
     await freezeApprovedRound(tx, ctx, round.id);
@@ -2131,7 +2351,8 @@ export async function reviewIn(
   await settleTicketNotices(tx, ctx, t.id, { events: ['round_delivered'] });
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   if (!reg) throw new Error('approving a review needs the connectors');
-  await openPlatformConfirm(tx, ctx, reg, t);
+  await openPlatformConfirms(tx, ctx, reg, t);
+  if (empty) await tellUsable(tx, ctx, t.id);
   await emitEvent(tx, ctx, 'ticket.code_approved', {
     ...eventSubject(t),
     round_no: round.roundNo,
@@ -2285,6 +2506,7 @@ async function closeTicket(
   } as never);
   await settleTicketNotices(tx, ctx, closed.id);
   await closeInfoRequestsTx(tx, ctx, closed.id);
+  await tellUsable(tx, ctx, closed.id);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: closed.id,
@@ -2681,6 +2903,8 @@ export async function deliverRounds(
   sources: SourceSettings,
   owner: string,
   second?: SecondReviewSettings,
+  /** where evidence files are kept: read to see whether two tickets changed the same place */
+  evidenceDir = second?.evidenceDir,
 ) {
   const leases = await claimWork(db, {
     kinds: [ROUND_DELIVER],
@@ -2689,7 +2913,7 @@ export async function deliverRounds(
     leaseSeconds: 120,
   });
   for (const lease of leases)
-    await deliverOne(db, checker, sources, lease, second).catch((e: unknown) => {
+    await deliverOne(db, checker, sources, lease, second, evidenceDir).catch((e: unknown) => {
       // a person took the round over in the meantime: their work takes its place
       if (!(e instanceof LeaseLostError)) throw e;
     });
@@ -2736,6 +2960,7 @@ async function deliverOne(
   sources: SourceSettings,
   lease: Lease,
   second?: SecondReviewSettings,
+  evidenceDir?: string,
 ) {
   // 1. read what the executor reported, in the lease's workspace
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
@@ -3000,7 +3225,10 @@ async function deliverOne(
         else if (pending.card.touched_tests.length && pending.card.executor !== 'human') {
           await raiseToHighRisk(tx, ctx, fresh.id);
           await needsHelp(tx, ctx, fresh, 'gate.touched_existing_tests');
-        } else await recordDelivery(tx, ctx, fresh, pending, second);
+        } else {
+          const t = await recordDelivery(tx, ctx, fresh, pending, second);
+          if (evidenceDir) await noteSamePlace(tx, ctx, evidenceDir, t, pending.card);
+        }
       }
     }
     await completeWork(tx, {
@@ -3126,4 +3354,5 @@ async function recordDelivery(
   // could not reproduce it: now the reporter is asked for what the report leaves out (§16.20.1 U6)
   if (p.card.diagnosis?.category === 'not_reproduced') await askReporterTx(tx, ctx, t.id);
   else await closeInfoRequestsTx(tx, ctx, t.id);
+  return t;
 }

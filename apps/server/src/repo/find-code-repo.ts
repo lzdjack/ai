@@ -30,6 +30,7 @@ import { enqueueWork } from '../orchestrator/queue.ts';
 import { permissionsOf } from '../service/iam-service.ts';
 import { mayCreateIn } from '../service/request-places.ts';
 import { parseToolJson } from '../service/triage-check.ts';
+import type { RequestRow } from './request-repo.ts';
 
 export const FIND_CODE_WORK = 'find_code';
 export const FIND_CODE_WATCH_WORK = 'find_code_watch';
@@ -37,7 +38,7 @@ export const PERM_MANAGE = 'core:projects:manage';
 
 type AnyTx = Tx | Orm;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export type RequestRow = typeof ticketRequests.$inferSelect;
+export type { RequestRow };
 
 /** 排上找一次；同一行同时只有一次在排：已经排着的改成这次的时间 */
 export async function queueFind(tx: AnyTx, ctx: ActorCtx, requestId: string, runAfter?: Date) {
@@ -399,20 +400,4 @@ export async function guessedPlaces(tx: AnyTx, ticketIds: string[]) {
       ),
     );
   return new Map(rows.map((r) => [r.id, r.place]));
-}
-
-/** The request a ticket came from, when its author asked someone else to look: they do not see the ticket. */
-export async function handedOverFrom(tx: AnyTx, ticketId: string): Promise<RequestRow | undefined> {
-  const [r] = await tx
-    .select()
-    .from(ticketRequests)
-    .where(
-      and(
-        eq(ticketRequests.ticketId, ticketId),
-        isNull(ticketRequests.deletedAt),
-        ne(ticketRequests.origin, 'collect'),
-        ne(ticketRequests.scopeUserId, ticketRequests.createdBy),
-      ),
-    );
-  return r;
 }

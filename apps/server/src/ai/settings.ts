@@ -11,10 +11,13 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   taskTurnMs: number;
   triageTurnMs: number;
   findTurnMs: number;
+  sameTurnMs: number;
   /** 单回合最多几步（一步 = 模型要求调用一批工具）；团队同事分诊、找代码的回合各另有一个 */
   maxTurns: number;
   triageMaxModelCalls: number;
   findMaxModelCalls: number;
+  /** 只看有没有人提过的回合（§16.22 第 11 条） */
+  sameMaxModelCalls: number;
   /** 同一个调用（工具和参数都一样）连续失败几次就停 */
   sameCallFailures: number;
   modelCallMs: number;
@@ -62,9 +65,11 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   taskTurnMs: 360 * MINUTE,
   triageTurnMs: 2 * MINUTE,
   findTurnMs: 2 * MINUTE,
+  sameTurnMs: MINUTE,
   maxTurns: 200,
   triageMaxModelCalls: 12,
   findMaxModelCalls: 24,
+  sameMaxModelCalls: 6,
   sameCallFailures: 3,
   modelCallMs: 5 * MINUTE,
   toolCallMs: 10 * MINUTE,

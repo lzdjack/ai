@@ -210,10 +210,17 @@ export const ticketAssignees = projectTable(
 export interface StoredSupplement {
   id: string;
   text: string;
-  by: string;
+  /** null: a report of nobody here */
+  by: string | null;
   at: string;
   status: SupplementStatus;
   note: string | null;
+  /** what somebody else said of the same problem, their request put with the ticket meanwhile (06 §16.22) */
+  report?: string;
+  /** … and by whom, as it was told */
+  name?: string;
+  /** that request was taken off the ticket again */
+  split?: boolean;
 }
 
 export const rounds = projectTable(
@@ -572,14 +579,16 @@ export const evalResults = projectTable(
 /**
  * A collected ticket that must also be closed on the platform it came from (06 §2.7, §3.4): made in
  * the transaction that approves it, only when the source connector's plugin declares
- * capabilities.requires_external_confirm. One per ticket; only the fixer's 「我已在原单确认」 confirms
- * it — opening the link does not. Runs alongside the release and never blocks it.
+ * capabilities.requires_external_confirm. One for each report the ticket was made of; the fixer's or that
+ * report's own handler's 「我已在原单确认」 confirms it — opening the link does not. Runs alongside the release and never blocks it.
  */
 export const platformConfirms = projectTable(
   'platform_confirms',
   {
     ticketId: uuid().notNull(),
     connectorId: uuid().notNull(),
+    /** which report: the ticket's own, or that of another request put with it */
+    externalId: text().notNull(),
     status: text().notNull().default('pending'),
     confirmedBy: uuid().references(() => users.id),
     confirmedAt: timestamp({ withTimezone: true }),
@@ -595,7 +604,7 @@ export const platformConfirms = projectTable(
       columns: [t.workspaceId, t.connectorId],
       foreignColumns: [connectors.workspaceId, connectors.id],
     }),
-    unique('platform_confirms_ticket_key').on(t.ticketId),
+    unique('platform_confirms_ticket_key').on(t.ticketId, t.connectorId, t.externalId),
     enumCheck('platform_confirms_status_check', 'status', ['pending', 'confirmed']),
   ],
 );

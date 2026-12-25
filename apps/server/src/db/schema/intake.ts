@@ -25,6 +25,7 @@ import {
   type RequestFields,
   type RequestPlace,
   type RequestQuestion,
+  type SameEvidence,
 } from '@cloudcraft/core-protocol';
 import { connectors, secretItems } from './sources.ts';
 import { deletion, enumCheck, projects, projectTable, users, workspaceTable } from './tenant.ts';
@@ -96,6 +97,33 @@ export interface StoredLeads {
   phrase?: string;
   /** what the AI that fixed it saw before it said it is somewhere else (第 35 条「发现找错了自己换」) */
   clues?: string[];
+}
+
+/** Fixed with someone else's report, and what is known about being the same problem (06 §16.22 第 12 条). */
+export interface StoredSame {
+  /** who put it with the other one, and when; without `joined_to` as it was before it was taken apart */
+  by?: 'ai' | 'person' | 'fix';
+  at?: string;
+  user_id?: string;
+  evidence?: SameEvidence[];
+  /** tickets that may be the same, at most two */
+  maybe?: { ticket_id: string; why: string }[];
+  /** the first request of tickets it is not the same as, said by a person */
+  not_same?: string[];
+  split_at?: string;
+  /** the ticket it was taken apart from: a lead for the new one */
+  split_from?: string;
+  /** 「还没好」 of whoever said it first: the request made of the same words */
+  again_id?: string;
+  /** withdrawn on its platform */
+  recalled_at?: string;
+  /** when comparing it with what others said began, and the tickets that were there then */
+  looked_at?: string;
+  seen?: string[];
+  /** those made meanwhile were looked at too; there is no third time */
+  looked_again?: true;
+  /** its author was told how it ended */
+  told?: 'usable' | 'dropped';
 }
 
 /**
@@ -208,6 +236,9 @@ export const ticketRequests = workspaceTable(
     movedFromTicketId: uuid(),
     askedCount: integer().notNull().default(0),
     ticketId: uuid(),
+    /** the request it is fixed with: one of a ticket, never one that is itself joined (06 §16.22 第 13 条) */
+    joinedTo: uuid(),
+    same: jsonb().$type<StoredSame>(),
     decidedBy: uuid().references(() => users.id),
   },
   (t) => [
@@ -226,6 +257,17 @@ export const ticketRequests = workspaceTable(
       columns: [t.workspaceId, t.movedFromTicketId],
       foreignColumns: [tickets.workspaceId, tickets.id],
     }),
+    foreignKey({
+      name: 'ticket_requests_joined_to_fk',
+      columns: [t.workspaceId, t.joinedTo],
+      foreignColumns: [t.workspaceId, t.id],
+    }),
+    index('ticket_requests_joined_to_idx')
+      .on(t.workspaceId, t.joinedTo)
+      .where(sql`joined_to is not null`),
+    index('ticket_requests_ticket_idx')
+      .on(t.workspaceId, t.ticketId)
+      .where(sql`ticket_id is not null`),
     uniqueIndex('ticket_requests_delivery_key').on(
       t.workspaceId,
       t.connectorId,
@@ -241,6 +283,7 @@ export const ticketRequests = workspaceTable(
       sql`(origin = 'collect') = (connector_id is not null and external_id is not null and delivery_key is not null and item is not null)`,
     ),
     check('ticket_requests_ticketed_check', sql`(status = 'ticketed') = (ticket_id is not null)`),
+    check('ticket_requests_joined_check', sql`(status = 'joined') = (joined_to is not null)`),
     check('ticket_requests_waiting_check', sql`status <> 'waiting' or reason is not null`),
   ],
 );

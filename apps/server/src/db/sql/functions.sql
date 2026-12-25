@@ -1442,8 +1442,10 @@ grant execute on function app_find_code_tokens(timestamptz) to cc_app;
 
 -- 「第一次就找对」和「平均每张单停几次」（06 §16.20.1 第 44 条）：只数 AI 找过、已经建单的；人一开始就指定的、
 -- 只有一处的不算。停几次 = 修单时停下来问的问题卡 + 转「需要协助」的次数。各人看得到的单不同，这里只给合计
+-- 「合到一起，少修了几遍」（§16.22 第 41 条）：现在挂在别人单上的、分开过的
+drop function if exists app_request_stats(timestamptz);
 create or replace function app_request_stats(p_since timestamptz)
-returns table (total bigint, first_right bigint, asked bigint, stops bigint)
+returns table (total bigint, first_right bigint, asked bigint, stops bigint, joined bigint, split bigint)
 language sql stable security definer set search_path = public, pg_temp as $$
   with r as (
     select q.ticket_id, q.place, q.asked_count from ticket_requests q
@@ -1461,7 +1463,14 @@ language sql stable security definer set search_path = public, pg_temp as $$
         and e.record->'model'->0->'details'->'question'->>'blocked' is not null)
     + (select count(*) from r join rounds o on o.ticket_id = r.ticket_id
          join events v on v.entity_type = 'rounds' and v.entity_id = o.id
-        where v.after_snapshot->>'status' = 'needs_help' and 'status' = any(v.changed_fields))
+        where v.after_snapshot->>'status' = 'needs_help' and 'status' = any(v.changed_fields)),
+    (select count(*) from ticket_requests q
+      where q.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+        and q.status = 'joined' and q.deleted_at is null
+        and (q.same->>'at')::timestamptz >= p_since),
+    (select count(*) from ticket_requests q
+      where q.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+        and q.deleted_at is null and (q.same->>'split_at')::timestamptz >= p_since)
   from r
 $$;
 revoke all on function app_request_stats(timestamptz) from public;

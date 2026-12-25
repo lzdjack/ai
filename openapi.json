@@ -12172,6 +12172,7 @@
                 "asking",
                 "waiting",
                 "ticketed",
+                "joined",
                 "archived"
               ],
               "type": "string"
@@ -12679,6 +12680,66 @@
     "/v1/workspaces/{ws}/requests/{id}/restart": {
       "post": {
         "operationId": "postWorkspacesRequestsByIdRestart",
+        "tags": [
+          "requests"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestRev"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/requests/{id}/split": {
+      "post": {
+        "operationId": "postWorkspacesRequestsByIdSplit",
         "tags": [
           "requests"
         ],
@@ -15211,6 +15272,126 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/tickets/{id}/merge": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdMerge",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/not-same": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdNotSame",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotSameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/tickets/{id}/platform-confirm": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdPlatformConfirm",
@@ -15237,6 +15418,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformConfirmRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -19920,6 +20111,7 @@
           "prompt",
           "browser_repro",
           "learn_from_feedback",
+          "join_same",
           "limits",
           "stats",
           "changes"
@@ -19961,6 +20153,9 @@
             "type": "boolean"
           },
           "learn_from_feedback": {
+            "type": "boolean"
+          },
+          "join_same": {
             "type": "boolean"
           },
           "limits": {
@@ -25133,6 +25328,29 @@
           }
         }
       },
+      "MaybeSame": {
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "no",
+          "title",
+          "why"
+        ],
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
       "McpAppChoice": {
         "type": "object",
         "required": [
@@ -25823,6 +26041,23 @@
             "pattern": "^[a-z][a-z0-9_]{0,39}$"
           }
         }
+      },
+      "MergeTicketRequest": {
+        "type": "object",
+        "required": [
+          "into",
+          "rev"
+        ],
+        "properties": {
+          "into": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "ModuleAiTool": {
         "type": "object",
@@ -26558,6 +26793,23 @@
           }
         }
       },
+      "NotSameRequest": {
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "rev"
+        ],
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
       "NotificationItem": {
         "type": "object",
         "required": [
@@ -27050,15 +27302,59 @@
           }
         }
       },
+      "PlatformConfirmRequest": {
+        "type": "object",
+        "required": [
+          "external_id"
+        ],
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
       "PlatformConfirmView": {
         "type": "object",
         "required": [
+          "connector_id",
+          "external_id",
+          "key",
+          "url",
+          "handler_name",
+          "recalled",
+          "can",
           "status",
           "confirmed_by_name",
           "confirmed_at",
           "platform"
         ],
         "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "nullable": true
+          },
+          "handler_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "recalled": {
+            "type": "boolean"
+          },
+          "can": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -29997,7 +30293,8 @@
           "answer",
           "restart",
           "move",
-          "attach"
+          "attach",
+          "split"
         ],
         "properties": {
           "answer": {
@@ -30010,6 +30307,9 @@
             "type": "boolean"
           },
           "attach": {
+            "type": "boolean"
+          },
+          "split": {
             "type": "boolean"
           }
         }
@@ -30127,6 +30427,26 @@
         },
         "additionalProperties": false
       },
+      "RequestFirst": {
+        "type": "object",
+        "required": [
+          "name",
+          "at",
+          "me"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          },
+          "me": {
+            "type": "boolean"
+          }
+        }
+      },
       "RequestHandedTo": {
         "type": "object",
         "required": [
@@ -30159,6 +30479,37 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "RequestJoined": {
+        "type": "object",
+        "required": [
+          "by",
+          "by_name",
+          "at",
+          "first",
+          "evidence"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/SameBy"
+          },
+          "by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          },
+          "first": {
+            "$ref": "#/components/schemas/RequestFirst"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SameEvidence"
+            }
           }
         }
       },
@@ -30203,10 +30554,14 @@
       "RequestLooking": {
         "type": "object",
         "required": [
+          "for",
           "similar",
           "query"
         ],
         "properties": {
+          "for": {
+            "$ref": "#/components/schemas/RequestLookingFor"
+          },
           "similar": {
             "type": "integer"
           },
@@ -30215,6 +30570,13 @@
             "nullable": true
           }
         }
+      },
+      "RequestLookingFor": {
+        "enum": [
+          "place",
+          "same"
+        ],
+        "type": "string"
       },
       "RequestMoved": {
         "type": "object",
@@ -30346,7 +30708,9 @@
           "total",
           "first_right",
           "asked",
-          "stops_per_ticket"
+          "stops_per_ticket",
+          "joined",
+          "split"
         ],
         "properties": {
           "total": {
@@ -30360,6 +30724,12 @@
           },
           "stops_per_ticket": {
             "type": "number"
+          },
+          "joined": {
+            "type": "integer"
+          },
+          "split": {
+            "type": "integer"
           }
         }
       },
@@ -30386,11 +30756,13 @@
           "handed_to",
           "progress",
           "attach",
+          "joined",
           "can",
           "candidate_project_ids",
           "uncovered",
           "ticket",
           "created_by",
+          "said_by",
           "created_at",
           "rev"
         ],
@@ -30412,6 +30784,7 @@
               "asking",
               "waiting",
               "ticketed",
+              "joined",
               "archived"
             ],
             "type": "string"
@@ -30554,6 +30927,14 @@
             ],
             "nullable": true
           },
+          "joined": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestJoined"
+              }
+            ],
+            "nullable": true
+          },
           "can": {
             "$ref": "#/components/schemas/RequestCan"
           },
@@ -30607,6 +30988,10 @@
             "nullable": true
           },
           "created_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "said_by": {
             "type": "string",
             "nullable": true
           },
@@ -30728,6 +31113,10 @@
             "enum": [
               "cancel"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
           }
         }
       },
@@ -32219,6 +32608,44 @@
             "type": "integer"
           }
         }
+      },
+      "SameBy": {
+        "enum": [
+          "ai",
+          "person",
+          "fix"
+        ],
+        "type": "string"
+      },
+      "SameEvidence": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SameEvidenceKind"
+          },
+          "text": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          }
+        }
+      },
+      "SameEvidenceKind": {
+        "enum": [
+          "named",
+          "picture",
+          "words",
+          "code",
+          "change"
+        ],
+        "type": "string"
       },
       "SaveAiAccessRequest": {
         "type": "object",
@@ -35193,6 +35620,38 @@
           }
         }
       },
+      "TicketCan": {
+        "type": "object",
+        "required": [
+          "merge"
+        ],
+        "properties": {
+          "merge": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TicketCancelled": {
+        "type": "object",
+        "required": [
+          "by_name",
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "TicketDetail": {
         "type": "object",
         "required": [
@@ -35222,7 +35681,11 @@
           "completion",
           "stages",
           "after_approve",
-          "platform_confirm",
+          "platform_confirms",
+          "maybe_same",
+          "late_reports",
+          "cancelled",
+          "can",
           "source_recall",
           "round_task",
           "plugin_cards",
@@ -35404,13 +35867,34 @@
             ],
             "nullable": true
           },
-          "platform_confirm": {
+          "platform_confirms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformConfirmView"
+            }
+          },
+          "maybe_same": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaybeSame"
+            }
+          },
+          "late_reports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cancelled": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/PlatformConfirmView"
+                "$ref": "#/components/schemas/TicketCancelled"
               }
             ],
             "nullable": true
+          },
+          "can": {
+            "$ref": "#/components/schemas/TicketCan"
           },
           "source_recall": {
             "allOf": [
@@ -35812,6 +36296,7 @@
                 "text",
                 "by_name",
                 "by_me",
+                "request_id",
                 "at",
                 "status",
                 "note"
@@ -35828,6 +36313,10 @@
                 },
                 "by_me": {
                   "type": "boolean"
+                },
+                "request_id": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "at": {
                   "type": "string"
@@ -36121,6 +36610,8 @@
           "platform_pending",
           "prod_rolled_back",
           "guessed_place",
+          "people",
+          "said_by_me",
           "updated_at"
         ],
         "properties": {
@@ -36261,6 +36752,12 @@
           "guessed_place": {
             "type": "string",
             "nullable": true
+          },
+          "people": {
+            "type": "integer"
+          },
+          "said_by_me": {
+            "type": "boolean"
           },
           "updated_at": {
             "type": "string"
@@ -37337,6 +37834,9 @@
             "type": "boolean"
           },
           "learn_from_feedback": {
+            "type": "boolean"
+          },
+          "join_same": {
             "type": "boolean"
           },
           "limits": {

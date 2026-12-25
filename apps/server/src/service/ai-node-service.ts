@@ -52,8 +52,9 @@ import { moreLessons } from './lesson-service.ts';
 import { lastRejection, preparedBranch, rejectionsOf } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { accountText, tellAccount } from './account-added.ts';
+import { noteText } from './same-tell.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
-import { filesText } from './ticket-material.ts';
+import { alsoSaid, filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { ownerOf } from './ticket-owner.ts';
 import {
@@ -421,7 +422,7 @@ async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: goalOf(j.ticket),
+      goal: await goalOf(tx, j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -436,9 +437,9 @@ async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
   return true;
 }
 
-/** 任务单上的目标：描述（没写就是标题）和附件名；复现步骤任务单另有一栏 */
-const goalOf = (t: typeof tickets.$inferSelect) =>
-  [t.body || t.title, filesText(t.attachments)].filter(Boolean).join('\n\n');
+/** 任务单上的目标：描述（没写就是标题）、附件名、后来别人说的同一个问题；复现步骤任务单另有一栏 */
+const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
+  [t.body || t.title, filesText(t.attachments), await alsoSaid(tx, t)].filter(Boolean).join('\n\n');
 
 /**
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
@@ -493,7 +494,7 @@ async function openTask(tx: Tx, j: Job) {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: goalOf(j.ticket),
+      goal: await goalOf(tx, j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -576,7 +577,7 @@ async function openPort(tx: Tx, j: PortJob) {
     { userId: j.owner, workspaceId: j.ws },
     {
       title: j.ticket.title,
-      goal: goalOf(j.ticket),
+      goal: await goalOf(tx, j.ticket),
       ticket: j.ticket,
       acceptance: [],
       constraints: [],
@@ -608,21 +609,23 @@ async function stopTask(tx: Tx, runId: string) {
     .from(aiTasks)
     .where(and(eq(aiTasks.nodeRunId, runId), eq(aiTasks.status, 'active')));
   if (!t) return;
-  await tx.update(aiTasks).set({ status: 'cancelled' }).where(eq(aiTasks.id, t.id));
-  if (!t.sessionId) return;
-  const [v] = await tx
-    .select({ view: aiSessionViews.view })
-    .from(aiSessionViews)
-    .innerJoin(aiSessions, eq(aiSessions.id, aiSessionViews.sessionId))
-    .where(eq(aiSessions.id, t.sessionId));
+  const [v] = t.sessionId
+    ? await tx
+        .select({ view: aiSessionViews.view })
+        .from(aiSessionViews)
+        .innerJoin(aiSessions, eq(aiSessions.id, aiSessionViews.sessionId))
+        .where(eq(aiSessions.id, t.sessionId))
+    : [];
   const turn = (v?.view as AiSessionView | undefined)?.turn;
+  // 先锁会话、再改任务，和 AI 工作进程的顺序一样，不然两边会互相等着
   if (turn)
     await postAiInbox(tx, {
-      sessionId: t.sessionId,
+      sessionId: t.sessionId!,
       kind: 'stop',
       clientMsgId: `node_stop:${runId}`,
       expectedTurnId: turn.id,
     });
+  await tx.update(aiTasks).set({ status: 'cancelled' }).where(eq(aiTasks.id, t.id));
 }
 
 type Step =
@@ -648,6 +651,7 @@ type Step =
       owner: string;
       sessionId: string;
       roundId: string;
+      roundNo: number;
       note: { id: string; text: string };
     }
   | null;
@@ -679,18 +683,23 @@ async function noteOf(tx: Tx, lease: Lease, p: Payload): Promise<Step> {
     owner: task.owner_user_id,
     sessionId: task.session_id,
     roundId: round.id,
-    note: { id: note.id, text: note.text },
+    roundNo: round.roundNo,
+    note: {
+      id: note.id,
+      text: note.report
+        ? noteText(note)
+        : `A person working on the ticket added this while you work on it:\n${note.text}`,
+    },
   };
 }
 
+/** 插进正在做的这一回合：等它做完才读到，改动就已经交上去了。单子上已经写着这句，会话里不再显示 */
 const postNote = (tx: Tx, step: Extract<Step, { kind: 'note' }>) =>
   postAiInbox(tx, {
     sessionId: step.sessionId,
-    kind: 'message',
+    kind: 'steer',
     clientMsgId: `supplement:${step.note.id}`,
-    payload: {
-      text: `A person working on the ticket added this while you work on it:\n${step.note.text}`,
-    },
+    payload: { text: step.note.text, round_no: step.roundNo, hidden: true },
   });
 
 /** 转过去了：单子上这句显示「已读」 */

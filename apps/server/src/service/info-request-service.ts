@@ -53,8 +53,10 @@ import { moduleRows } from './module-keys.ts';
 import { notify, settleTicketNotices } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
-import { reworkInReview, ticketNo, ticketSummary } from './ticket-service.ts';
+import { reworkInReview, ticketNo, ticketSummary, answerers } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
+import { reportsOf } from '../repo/request-repo.ts';
+import { canSeeProject } from './ticket-owner.ts';
 
 export const INFO_REQUEST_SEND_TOPIC = 'info_request_send';
 export const INFO_REQUEST_SEND_WORK = 'info_request_send';
@@ -235,6 +237,17 @@ export async function connectorSupportsCommentTx(
   return registry ? 'no' : 'unknown';
 }
 
+/** Everyone who said the problem may answer, whoever does first counts (06 §16.22 第 29 条). */
+const mayAnswer = async (tx: Tx, t: typeof tickets.$inferSelect, userId: string) =>
+  answerers(t.createdBy, await reportsOf(tx, t.id)).includes(userId);
+
+/** Who is asked: whoever said it first and is still here. */
+async function askedOf(tx: Tx, t: typeof tickets.$inferSelect): Promise<string | null> {
+  for (const id of answerers(t.createdBy, await reportsOf(tx, t.id)))
+    if (await canSeeProject(tx, id, t.projectId)) return id;
+  return null;
+}
+
 async function notifyInfoRequestedTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -242,8 +255,9 @@ async function notifyInfoRequestedTx(
   requestId: string,
   keys: readonly InfoRequestKey[],
 ) {
-  if (!ticket.createdBy) return;
-  await notify(tx, ctx, ticket.createdBy, {
+  const who = await askedOf(tx, ticket);
+  if (!who) return;
+  await notify(tx, ctx, who, {
     eventType: 'info_requested',
     dedupeKey: `info_requested:${requestId}`,
     refType: 'ticket',
@@ -373,8 +387,8 @@ export async function maybeCreateInfoRequestTx(
     return row;
   }
 
-  // 手动单走站内通知 + form 卡；没有 created_by 则无通知对象
-  if (!o.ticket.createdBy) return null;
+  // 手动单走站内通知 + form 卡；说过这个问题的人都不在了则无通知对象
+  if (!(await askedOf(tx, o.ticket))) return null;
   const body = composeInfoRequestBody(keys, o.settings);
   if (o.settings.ask.mode === 'confirm') {
     const row = await insertRow(tx, ctx, infoRequests, {
@@ -929,12 +943,13 @@ export async function loadTicketInfoRequestViewsTx(
 
   const snap = ticket.sourceSnapshot as IntakeSnapshot | null;
   const comments = snap?.comments ?? [];
+  const mine = await mayAnswer(tx, ticket, userId);
 
   return rows.map(({ r, confirmedByName }) => {
     const keys = r.keys as InfoRequestKey[];
     const channel = r.channel as InfoRequestChannel;
     const status = r.status as InfoRequestStatus;
-    const canAnswer = channel === 'in_app' && status === 'sent' && ticket.createdBy === userId;
+    const canAnswer = channel === 'in_app' && status === 'sent' && mine;
     const form =
       channel === 'in_app' && status === 'sent'
         ? buildInfoRequestFormSpec(keys, settings, projectAccounts)
@@ -1070,7 +1085,7 @@ export async function resendInfoRequestTx(
   });
 }
 
-/** 提单人提交站内补充信息表单（仅 tickets.created_by 本人；写工单补充说明并触发再分诊） */
+/** 提单人提交站内补充信息表单（说过这个问题的人都能答，先答的算；写工单补充说明并触发再分诊） */
 export async function answerInfoRequestTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -1079,7 +1094,7 @@ export async function answerInfoRequestTx(
   reqId: string,
   input: AnswerInfoRequestRequest,
 ): Promise<void> {
-  if (ticket.createdBy !== userId) {
+  if (!(await mayAnswer(tx, ticket, userId))) {
     throw new ApiFailure(403, 'triage.info_request_creator_only');
   }
   const req = await lockInfoRequestTx(tx, ticket.id, reqId);
@@ -1163,7 +1178,7 @@ export async function answerInfoRequestTx(
   await goOnFixing(tx, ctx, updatedTicket.id, supplementBlock);
 }
 
-/** 提单人跳过站内补充信息表单（仅 tickets.created_by 本人） */
+/** 提单人跳过站内补充信息表单（说过这个问题的人） */
 export async function skipInfoRequestTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -1171,7 +1186,7 @@ export async function skipInfoRequestTx(
   ticket: typeof tickets.$inferSelect,
   reqId: string,
 ): Promise<void> {
-  if (ticket.createdBy !== userId) {
+  if (!(await mayAnswer(tx, ticket, userId))) {
     throw new ApiFailure(403, 'triage.info_request_creator_only');
   }
   const req = await lockInfoRequestTx(tx, ticket.id, reqId);

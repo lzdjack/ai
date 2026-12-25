@@ -89,6 +89,9 @@ export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
 export const learnsFromFeedback = async (tx: Tx): Promise<boolean> =>
   (await rowOf(tx))?.s.learnFromFeedback ?? true;
 
+/** 同一个问题合到一起修（06 §16.22 第 34 条）；关了只是不再自动合，已经合的不动，人仍然能手动合 */
+export const joinsSame = async (tx: Tx): Promise<boolean> => (await rowOf(tx))?.s.joinSame ?? true;
+
 /** Where the models in use are: protocol and address; null: no model at all. */
 function placeOf(r: Awaited<ReturnType<typeof rowOf>>, info: ModelProxyInfo | null) {
   if (own(r)) return { api: r!.s.api ?? '', address: r!.s.baseUrl ?? '' };
@@ -173,6 +176,7 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
     prompt: r?.s.prompt ?? '',
     browser_repro: r?.s.browserRepro ?? true,
     learn_from_feedback: r?.s.learnFromFeedback ?? true,
+    join_same: r?.s.joinSame ?? true,
     limits: { ...AI_LIMIT_DEFAULTS, ...r?.s.limits },
     stats: {
       runners_online: online.length,
@@ -221,6 +225,7 @@ export async function updateAiSettings(
       {
         ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
         ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
+        ...(req.join_same !== undefined ? { joinSame: req.join_same } : {}),
         ...(req.learn_from_feedback !== undefined
           ? { learnFromFeedback: req.learn_from_feedback }
           : {}),

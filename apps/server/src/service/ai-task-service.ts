@@ -2,6 +2,7 @@
 // 任务有自己的会话和电脑，负责人是开它的人，AI 是代办；状态由系统按记录推算（自上而下取第一个符合的），模型报不了。
 import crypto from 'node:crypto';
 import type {
+  DeliveryCard,
   AiSessionView,
   AiTaskBrief,
   AiTaskDetail,
@@ -12,7 +13,7 @@ import type {
   RoundTaskView,
 } from '@cloudcraft/core-protocol';
 import { AI_LIMIT_DEFAULTS } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { Db, Orm, Tx } from '../db/client.ts';
 import {
   aiDurableSessions,
@@ -24,11 +25,12 @@ import {
   projects,
   repos,
   repoTargets,
-  ticketRequests,
   tickets,
   users,
+  rounds,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { primaryOf, type RequestRow } from '../repo/request-repo.ts';
 import { openAsks, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
 import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
@@ -40,6 +42,7 @@ import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
+import { joinsSame } from './ai-settings-service.ts';
 
 type AnyTx = Tx | Orm;
 type Ticket = typeof tickets.$inferSelect;
@@ -456,17 +459,64 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
   });
 }
 
+/** 以前和别的单合在一起，后来分开的：那边改了什么（§16.22 第 22 条）；只写同一个项目里的，读这张单的人都看得到 */
+async function splitLead(tx: Tx, r: RequestRow, ticketId: string): Promise<string[]> {
+  if (!r.same?.split_from) return [];
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, ticketId));
+  const [from] = await tx.select().from(tickets).where(eq(tickets.id, r.same.split_from));
+  if (!t || from?.projectId !== t.projectId) return [];
+  const [round] = await tx
+    .select({ card: rounds.deliveryPayload })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, from.id), isNotNull(rounds.deliveryPayload)))
+    .orderBy(desc(rounds.roundNo))
+    .limit(1);
+  const card = round?.card as DeliveryCard | null | undefined;
+  return [
+    tr(card ? 'same.split_lead_changed' : 'same.split_lead', {
+      no: ticketName(from),
+      change: card?.summary ?? '',
+      files: (card?.repos ?? [])
+        .flatMap((x) => x.files)
+        .slice(0, 10)
+        .join(', '),
+    }),
+  ];
+}
+
+/** 可能是同一个的那几张（§16.22 第 24 条）：看看它们改了什么 */
+async function maybeLeads(tx: Tx, r: RequestRow): Promise<string[]> {
+  const maybe = r.same?.maybe ?? [];
+  if (!maybe.length || !(await joinsSame(tx))) return [];
+  const rows = await tx
+    .select()
+    .from(tickets)
+    .where(
+      and(
+        inArray(
+          tickets.id,
+          maybe.map((m) => m.ticket_id),
+        ),
+        ne(tickets.status, 'done'),
+        isNull(tickets.deletedAt),
+      ),
+    );
+  return maybe.flatMap((m) => {
+    const o = rows.find((x) => x.id === m.ticket_id);
+    return o ? [tr('same.maybe_lead', { no: ticketName(o), title: o.title, why: m.why })] : [];
+  });
+}
+
 /** 找代码时看到的（docs/06 §16.20.1 第 35 条），写进这张单的任务单；修的时候可以推翻 */
 async function leadsOf(tx: Tx, ticketId: string): Promise<string[]> {
-  const [r] = await tx
-    .select({ leads: ticketRequests.leads })
-    .from(ticketRequests)
-    .where(and(eq(ticketRequests.ticketId, ticketId), isNull(ticketRequests.deletedAt)));
+  const r = await primaryOf(tx, ticketId);
   return [
     ...(r?.leads?.evidence ?? []).flatMap((e) =>
       e.kind === 'code' ? [`${e.repo} ${e.path}:${e.line}: ${e.text}`] : [],
     ),
     ...(r?.leads?.clues ?? []),
+    ...(r ? await splitLead(tx, r, ticketId) : []),
+    ...(r ? await maybeLeads(tx, r) : []),
   ];
 }
 

@@ -175,6 +175,8 @@ export const UpdateAiSettingsRequest = Type.Object(
     browser_repro: Type.Optional(Type.Boolean()),
     /** 从打回里自己学（06 §16.20.1 第 26 条） */
     learn_from_feedback: Type.Optional(Type.Boolean()),
+    /** 同一个问题合到一起修（06 §16.22 第 34 条） */
+    join_same: Type.Optional(Type.Boolean()),
     limits: Type.Optional(AiLimits),
   },
   closed,
@@ -251,6 +253,7 @@ export const AiSettingsView = Type.Object({
   prompt: Type.String(),
   browser_repro: Type.Boolean(),
   learn_from_feedback: Type.Boolean(),
+  join_same: Type.Boolean(),
   limits: AiLimits,
   stats: Type.Object({
     runners_online: Type.Integer(),

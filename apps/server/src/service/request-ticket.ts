@@ -7,7 +7,7 @@ import {
   type IntakeSnapshot,
   type TicketKind,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Tx } from '../db/client.ts';
 import { environments, requestFiles, ticketRequests, tickets } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -73,6 +73,13 @@ export interface MadeTicket {
   made: boolean;
 }
 
+/**
+ * One at a time makes tickets in a project, so of two people who say the same at once the second finds the
+ * ticket of the first (docs/06 §16.22 第 4 条). Nothing is waited for while it is held.
+ */
+export const lockSame = (tx: Tx, projectId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('same:' || ${projectId}, 0))`);
+
 /** Its ticket in that place. A ticket it had elsewhere hands over its number and what it was collected as. */
 export async function ticketFor(
   tx: Tx,
@@ -88,6 +95,7 @@ export async function ticketFor(
     by?: string;
   } = {},
 ): Promise<MadeTicket> {
+  await lockSame(tx, projectId);
   const f = o.filled ?? {};
   const old =
     r.movedFromTicketId && !r.ticketId ? await takeIdentity(tx, ctx, r.movedFromTicketId) : null;

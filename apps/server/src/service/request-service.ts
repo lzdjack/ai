@@ -53,6 +53,7 @@ import {
   type RequestRow as Row,
 } from '../repo/find-code-repo.ts';
 import { placesLearnedFrom } from '../repo/lessons-repo.ts';
+import { inTicket, reporterNames } from '../repo/request-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { filesForRequest } from './evidence-service.ts';
 import { goOnAttaching, notThatOne } from './find-code-attach.ts';
@@ -72,8 +73,11 @@ import {
   stopMoved,
   ticketFor,
 } from './request-ticket.ts';
+import { isUsable } from './round-notice.ts';
+import { handOnTo, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
+import { compareFirst, type SameGate } from './same-judge.ts';
 
 const PAGE = 50;
 const STATS_DAYS = 30;
@@ -109,8 +113,11 @@ export function createRequest(
   userId: string,
   ws: string,
   req: CreateRequest,
+  gate?: SameGate,
 ): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => createRequestTx(tx, ctx, userId, req, 'manual'));
+  return inWorkspace(db, userId, ws, (tx, ctx) =>
+    createRequestTx(tx, ctx, userId, req, 'manual', gate),
+  );
 }
 
 /** The same within a transaction of this person's: for the AI colleague's new_ticket too (第 43 条). */
@@ -120,6 +127,7 @@ export async function createRequestTx(
   userId: string,
   req: CreateRequest,
   origin: 'manual' | 'chat',
+  gate?: SameGate,
 ): Promise<RequestView> {
   const text = masked((req.text ?? '').trim());
   if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
@@ -138,7 +146,7 @@ export async function createRequestTx(
     ...rest,
     ...(rest.title ? { title: masked(rest.title) } : {}),
   };
-  let place: StoredPlace | null = null;
+  let place: (StoredPlace & { project_id: string }) | null = null;
   if (asked) {
     if (!(await placeable(tx, userId, asked)))
       throw new ApiFailure(404, 'request.place_unavailable');
@@ -165,7 +173,10 @@ export async function createRequestTx(
     await publishRequest(tx, ctx, row);
     return (await views(tx, userId, [row]))[0]!;
   }
-  const { ticketId } = await ticketFor(tx, ctx, row, files, place.project_id!, {
+  // someone may have said the same already: made a little later then (第 1、3 条)
+  const waits = await compareFirst(tx, ctx, row, place, gate);
+  if (waits) return (await views(tx, userId, [waits]))[0]!;
+  const { ticketId } = await ticketFor(tx, ctx, row, files, place.project_id, {
     named: !!asked,
     by: userId,
   });
@@ -202,7 +213,7 @@ export function listRequests(
         and(
           // on a ticket's own page: whoever reads the ticket
           q.ticket_id
-            ? and(isNull(ticketRequests.deletedAt), inTicket(q.ticket_id))
+            ? and(isNull(ticketRequests.deletedAt), ofTicket(q.ticket_id))
             : await readable(tx, userId),
           q.status ? await inStatus(tx, userId, q.status) : undefined,
           q.cursor
@@ -232,34 +243,35 @@ async function inStatus(tx: Tx, userId: string, status: RequestStatus) {
   )!;
   const own = and(eq(ticketRequests.status, status), sql`${away} is not true`);
   if (status !== 'waiting') return own;
-  const over = await withAllProjects(tx, () =>
-    tx
-      .select({ id: ticketRequests.id })
-      .from(ticketRequests)
-      .innerJoin(tickets, eq(tickets.id, ticketRequests.ticketId))
-      .where(
-        and(away, or(inArray(tickets.status, ['approved', 'done']), isNotNull(tickets.deletedAt))),
-      ),
-  );
-  return or(
-    own,
-    and(
-      away,
-      over.length
-        ? notInArray(
-            ticketRequests.id,
-            over.map((r) => r.id),
-          )
-        : undefined,
-    ),
-  );
+  const rows = await tx.select().from(ticketRequests).where(away);
+  const far = await progressOf(tx, rows, await ticketsOf(tx, rows));
+  const over = rows.filter((r) => ['done', 'dropped'].includes(far.get(r.id)!)).map((r) => r.id);
+  return or(own, and(away, over.length ? notInArray(ticketRequests.id, over) : undefined));
 }
 
-/** the request a ticket came from, of a ticket the reader sees */
-const inTicket = (ticketId: string) =>
+/** The ticket each of these is fixed with: its own, or that of whoever said it first (06 §16.22). */
+async function ticketsOf(tx: Tx, rows: Row[]) {
+  const ids = [...new Set(rows.flatMap((r) => r.joinedTo ?? []))];
+  const firsts = new Map(
+    ids.length
+      ? (await tx.select().from(ticketRequests).where(inArray(ticketRequests.id, ids))).map((r) => [
+          r.id,
+          r,
+        ])
+      : [],
+  );
+  return {
+    first: (r: Row) => (r.joinedTo ? firsts.get(r.joinedTo) : undefined),
+    id: (r: Row) => r.ticketId ?? (r.joinedTo ? firsts.get(r.joinedTo)?.ticketId : null) ?? null,
+  };
+}
+type TicketsOf = Awaited<ReturnType<typeof ticketsOf>>;
+
+/** the requests of a ticket the reader sees */
+const ofTicket = (ticketId: string) =>
   and(
-    eq(ticketRequests.ticketId, ticketId),
-    sql`exists (select 1 from ${tickets} where ${tickets.id} = ${ticketRequests.ticketId}
+    inTicket(ticketId),
+    sql`exists (select 1 from ${tickets} where ${tickets.id} = ${ticketId}::uuid
       and ${tickets.deletedAt} is null)`,
   );
 
@@ -288,6 +300,7 @@ export function answerRequest(
   ws: string,
   id: string,
   req: AnswerRequest,
+  gate?: SameGate,
 ): Promise<RequestView> {
   const text = masked((req.text ?? '').trim());
   if (!req.place && !text) throw new ApiFailure(422, 'request.empty');
@@ -297,17 +310,23 @@ export function answerRequest(
     if (r.status !== 'waiting' && r.status !== 'asking')
       throw new ApiFailure(
         409,
-        r.status === 'ticketed' && !r.askedCount
+        r.status === 'joined' || (r.status === 'ticketed' && !r.askedCount)
           ? 'request.already_ticketed'
           : 'request.not_asking',
       );
     sameRev(r, req.rev);
     if (!req.place)
       return (
-        await views(tx, userId, [await findAgain(tx, ctx, r, { text: joined(r, text) })])
+        await views(tx, userId, [await findAgain(tx, ctx, r, { text: withWords(r, text) })])
       )[0]!;
     if (!(await placeable(tx, userId, req.place)))
       throw new ApiFailure(404, 'request.place_unavailable');
+    const place = { ...r.place, project_id: req.place, by: 'person' as const, sure: true };
+    const waits = await compareFirst(tx, ctx, r, place, gate, { decidedBy: userId });
+    if (waits) {
+      await learned(tx, ctx, userId, r, req.place, null);
+      return (await views(tx, userId, [waits]))[0]!;
+    }
     const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), req.place, { by: userId });
     const row = await updateRow(tx, ctx, ticketRequests, r.id, {
       status: 'ticketed',
@@ -315,7 +334,7 @@ export function answerRequest(
       question: null,
       askedUserId: null,
       // a report handed over again while an earlier ticket of it was open went on there
-      place: { ...r.place, project_id: made.projectId, by: 'person', sure: true },
+      place: { ...place, project_id: made.projectId },
       ticketId: made.ticketId,
       decidedBy: userId,
     } as never);
@@ -333,7 +352,8 @@ const learned = (
   userId: string,
   r: Row,
   projectId: string,
-  ticketId: string,
+  /** none yet: whether someone said it already is looked at first */
+  ticketId: string | null,
 ) =>
   learnPlace(tx, ctx, userId, {
     phrase: r.leads?.phrase,
@@ -428,7 +448,7 @@ export async function notHereTx(
         ...stopped,
         place,
         leads,
-        ...(text ? { text: joined(r, text) } : {}),
+        ...(text ? { text: withWords(r, text) } : {}),
       }),
     );
   const made = await ticketFor(
@@ -466,6 +486,29 @@ export function restartRequest(
     // its repository could not be connected: on from the step that failed, not all over
     const again = r.reason === 'failed' && r.place?.attach ? goOnAttaching : findAgain;
     return (await views(tx, userId, [await again(tx, ctx, r)]))[0]!;
+  });
+}
+
+/** 「不是同一个 / 分开 / 还没好 / 单独修我这个」 (06 §16.22 第 20 条): of its author, or whoever may make one there. */
+export function splitRequest(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  rev: number,
+): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const r = await lockRequest(tx, id);
+    if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+    if (r.createdBy !== userId || r.origin === 'collect') {
+      const ticketId = (await ticketsOf(tx, [r])).id(r);
+      const [t] = ticketId ? await tx.select().from(tickets).where(eq(tickets.id, ticketId)) : [];
+      if (!t || !(await mayCreateIn(tx, userId, t.projectId)))
+        throw new ApiFailure(404, 'request.not_found');
+    }
+    // 「还没好」 clicked twice makes one
+    if (!r.same?.again_id) sameRev(r, rev);
+    return (await views(tx, userId, [await splitTx(tx, ctx, userId, r)]))[0]!;
   });
 }
 
@@ -547,7 +590,7 @@ export function requestStats(
 ): Promise<RequestStats> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const { rows } = await withAllProjects(tx, () =>
-      tx.execute<Record<'total' | 'first_right' | 'asked' | 'stops', string>>(
+      tx.execute<Record<'total' | 'first_right' | 'asked' | 'stops' | 'joined' | 'split', string>>(
         sql`select * from app_request_stats(now() - make_interval(days => ${days}))`,
       ),
     );
@@ -558,11 +601,13 @@ export function requestStats(
       first_right: Number(n.first_right),
       asked: Number(n.asked),
       stops_per_ticket: total ? Number(n.stops) / total : 0,
+      joined: Number(n.joined),
+      split: Number(n.split),
     };
   });
 }
 
-const joined = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
+const withWords = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
 
 function sameRev(r: Row, rev: number) {
   if (r.rev !== rev) throw new RevConflictError(r.rev);
@@ -614,7 +659,11 @@ export function deleteRequest(
 ): Promise<DeleteResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const r = await held(tx, userId, id);
-    if (r.status === 'ticketed') throw new ApiFailure(409, 'request.already_ticketed');
+    if (r.status === 'ticketed' || r.status === 'joined')
+      throw new ApiFailure(409, 'request.already_ticketed');
+    if (r.rev !== rev) throw new RevConflictError(r.rev);
+    // others said the same: theirs goes on
+    await handOnTo(tx, ctx, r);
     const row = await softDelete(tx, ctx, ticketRequests, r.id, {
       expectedRev: rev,
       patch: { status: 'archived' },
@@ -649,7 +698,8 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       ),
     )
     .orderBy(asc(requestFiles.createdAt));
-  const ticketIds = rows.flatMap((r) => r.ticketId ?? []);
+  const at = await ticketsOf(tx, rows);
+  const ticketIds = rows.flatMap((r) => at.id(r) ?? []);
   const seenTickets = ticketIds.length
     ? await tx
         .select()
@@ -676,20 +726,31 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
   );
   const hints = await hintsOf(
     tx,
-    rows.filter((r) => r.connectorId && r.status !== 'ticketed' && !handedOver(r, userId)),
+    rows.filter(
+      (r) => r.connectorId && !['ticketed', 'joined'].includes(r.status) && !handedOver(r, userId),
+    ),
   );
   const seenProjects = new Set(
     (await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))).map(
       (p) => p.id,
     ),
   );
-  const away = rows.filter((r) => handedOver(r, userId));
-  const progress = await progressOf(tx, away);
+  const away = rows.filter(
+    (r) =>
+      handedOver(r, userId) ||
+      // put with a ticket this reader does not see any more: only how far it is (06 §16.22 第 32 条)
+      (!!r.joinedTo && !!at.id(r) && !seenTickets.some((t) => t.id === at.id(r))),
+  );
+  const progress = await progressOf(tx, away, at);
+  const said = await reporterNames(tx, [...rows, ...rows.flatMap((r) => at.first(r) ?? [])]);
+  const over = new Set<string>();
+  for (const t of seenTickets) if (t.status === 'done' || (await isUsable(tx, t))) over.add(t.id);
   const names = await namesOf(
     tx,
     rows.flatMap((r) => [
       ...(r.scopeUserId && r.createdBy !== r.scopeUserId ? [r.scopeUserId] : []),
       ...(r.place?.attach?.granted_by ? [r.place.attach.granted_by] : []),
+      ...(r.same?.user_id ? [r.same.user_id] : []),
     ]),
   );
   const manages = rows.some((r) => r.place?.attach) && (await managesProjects(tx, userId));
@@ -722,10 +783,12 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
     const hidden = away.includes(r);
     // what whoever looks into it added is theirs
     const text = hidden ? r.text.slice(0, r.place?.said) : r.text;
-    const ticket = hidden ? undefined : seenTickets.find((t) => t.id === r.ticketId);
-    const title = ticket?.title ?? requestTitle({ ...r, text }, own);
+    const ticket = hidden ? undefined : seenTickets.find((t) => t.id === at.id(r));
+    const first = hidden ? undefined : at.first(r);
+    const title = (r.ticketId && ticket?.title) || requestTitle({ ...r, text }, own);
     const hint = hints.get(r.id);
     const taughtHere =
+      r.ticketId &&
       ticket &&
       learnt.find((l) => l.sourceTicketId === ticket.id && l.projectId === ticket.projectId);
     const { project_id, by, sure, moved, took_sec } = r.place ?? {};
@@ -777,7 +840,16 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
               return name ? { ...e, by: name } : e;
             }),
       others: hidden ? [] : (r.leads?.others ?? []).filter(sees),
-      looking: looking.get(r.id) ?? null,
+      looking:
+        r.status === 'finding' && !hidden
+          ? {
+              similar: 0,
+              query: null,
+              ...looking.get(r.id),
+              // where it goes is known: only whether someone said it before is looked at
+              for: r.place?.project_id ? ('same' as const) : ('place' as const),
+            }
+          : null,
       question:
         r.question && !hidden
           ? {
@@ -808,11 +880,30 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
           (r.createdBy === userId || mayMove.has(ticket.projectId)) &&
           !['approved', 'done'].includes(ticket.status),
         attach: r.reason === 'not_connected' && manages && !hidden,
+        split:
+          !hidden &&
+          (r.createdBy === userId || (!!ticket && mayMove.has(ticket.projectId))) &&
+          // whoever said it first: once theirs is over, and once only
+          (r.status === 'joined' || (!!r.ticketId && over.has(r.ticketId) && !r.same?.again_id)),
       },
+      joined: first
+        ? {
+            by: r.same!.by!,
+            by_name: names.get(r.same!.user_id ?? '')?.name ?? null,
+            at: r.same!.at!,
+            first: {
+              name: said.get(first.id) ?? null,
+              at: first.createdAt.toISOString(),
+              me: first.origin !== 'collect' && first.createdBy === userId,
+            },
+            evidence: r.same!.evidence ?? [],
+          }
+        : null,
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],
       uncovered: hint?.uncovered ?? [],
       ticket: ticket ? { ...ticketView(ticket), mine: mine.has(ticket.id) } : null,
       created_by: r.createdBy,
+      said_by: said.get(r.id) ?? null,
       created_at: r.createdAt.toISOString(),
       rev: r.rev,
     };
@@ -834,36 +925,33 @@ function attachOf(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestVi
 
 function helpedBy(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestView['handed_to'] {
   const who = r.origin === 'collect' ? undefined : names.get(r.scopeUserId ?? '');
-  return who ? { ...who, at: r.status === 'ticketed' ? r.updatedAt.toISOString() : null } : null;
+  const seen = r.status === 'ticketed' || r.status === 'joined';
+  return who ? { ...who, at: seen ? r.updatedAt.toISOString() : null } : null;
 }
 
 /** How far those are that someone else looks into: five words, whatever was found (第 38 条). */
-async function progressOf(tx: Tx, rows: Row[]) {
-  const ids = rows.flatMap((r) => r.ticketId ?? []);
-  const status = new Map(
-    ids.length
-      ? (
-          await withAllProjects(tx, () =>
-            tx
-              .select({
-                id: tickets.id,
-                status: tickets.status,
-                closed: tickets.closeReason,
-                gone: tickets.deletedAt,
-              })
-              .from(tickets)
-              .where(inArray(tickets.id, ids)),
-          )
-        ).map((t) => [t.id, t.gone || t.closed === 'cancelled' ? 'dropped' : t.status])
-      : [],
-  );
+async function progressOf(tx: Tx, rows: Row[], at: TicketsOf) {
+  const ids = [...new Set(rows.flatMap((r) => at.id(r) ?? []))];
+  const far = new Map<string, RequestProgress>();
+  if (ids.length)
+    await withAllProjects(tx, async () => {
+      for (const t of await tx.select().from(tickets).where(inArray(tickets.id, ids)))
+        far.set(
+          t.id,
+          t.deletedAt || t.closeReason === 'cancelled'
+            ? 'dropped'
+            : (await isUsable(tx, t))
+              ? 'done'
+              : // approved is not live yet (06 §16.22 第 27 条)
+                ['in_review', 'approved'].includes(t.status)
+                ? 'review'
+                : 'fixing',
+        );
+    });
   return new Map(
     rows.map((r): [string, RequestProgress] => {
-      const s = r.ticketId ? status.get(r.ticketId) : undefined;
-      if (r.deletedAt || s === 'dropped') return [r.id, 'dropped'];
-      if (!s) return [r.id, 'looking'];
-      if (s === 'approved' || s === 'done') return [r.id, 'done'];
-      return [r.id, s === 'in_review' ? 'review' : 'fixing'];
+      const s = far.get(at.id(r) ?? '');
+      return [r.id, r.deletedAt || s === 'dropped' ? 'dropped' : (s ?? 'looking')];
     }),
   );
 }

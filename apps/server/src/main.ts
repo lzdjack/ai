@@ -49,6 +49,7 @@ import {
   secondReviewSettings,
   sourceSettings,
   findCodeSettings,
+  sameSettings,
   triageSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
@@ -62,6 +63,7 @@ import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
 import { configureOffers } from './service/offer-service.ts';
 import { runnerProvider } from './service/runner-provider.ts';
+import { sameGate } from './service/same-judge.ts';
 
 const role = process.argv[2] ?? 'all';
 const c = loadConfig();
@@ -112,6 +114,7 @@ if (role === 'app' || role === 'all') {
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(llmProxySocket(c)),
+    same: sameSettings(c),
     plugins: pluginSettings(c),
     apps: appSandboxSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
@@ -165,6 +168,7 @@ if (role === 'sys' || role === 'all')
     routines: routineSettings(c),
     triage: triageSettings(c),
     find: findCodeSettings(c),
+    sameGate: () => sameGate(sameSettings(c), modelProxy(llmProxySocket(c))),
     onError: (e) => console.error('cc-sys', e),
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)

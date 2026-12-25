@@ -39,6 +39,7 @@ import {
   backgroundHook,
   INSTRUCTIONS,
   FIND_CODE_INSTRUCTIONS,
+  SAME_INSTRUCTIONS,
   TRIAGE_INSTRUCTIONS,
 } from './context.ts';
 import {
@@ -197,7 +198,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
               !triage
                 ? INSTRUCTIONS
                 : triage.aboutKind === 'request'
-                  ? FIND_CODE_INSTRUCTIONS
+                  ? triage.comparing
+                    ? SAME_INSTRUCTIONS
+                    : FIND_CODE_INSTRUCTIONS
                   : TRIAGE_INSTRUCTIONS,
             { tag: false },
           ),
@@ -275,7 +278,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           session.kind !== 'triage'
             ? s.maxTurns
             : session.aboutKind === 'request'
-              ? s.findMaxModelCalls
+              ? session.comparing
+                ? s.sameMaxModelCalls
+                : s.findMaxModelCalls
               : s.triageMaxModelCalls;
         const agent = await conversation.agent(ctx);
         if (agent.maxTurns !== maxTurns) await conversation.configure({ maxTurns }, ctx);
@@ -499,21 +504,10 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       const known = await submissionOf(conversation, m.id, ctx);
       if (!known) {
         if (!run) await d.noteEnd(x);
-        const text = payload.text ?? '';
-        const roundNo =
-          typeof payload.round_no === 'number' && payload.round_no >= 1 ? payload.round_no : 1;
         await conversation.submit(
           {
             type: 'input',
-            content: text,
-            entry: {
-              kind: AI_WORKFLOW_MATERIAL_ENTRY,
-              data: {
-                text,
-                round_no: roundNo,
-                ...(payload.hidden ? { hidden: true } : {}),
-              } as never,
-            },
+            ...materialInput(payload),
             requestId: m.id,
             whenBusy: 'followUp',
             onAbort: 'keep',
@@ -555,7 +549,9 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
             type: 'input',
             ...(payload.brief
               ? briefInput(payload.brief)
-              : askInput({ text: payload.text ?? '', refs: payload.refs })),
+              : payload.hidden
+                ? materialInput(payload)
+                : askInput({ text: payload.text ?? '', refs: payload.refs })),
             requestId: m.id,
             whenBusy: m.kind === 'steer' ? 'steer' : 'followUp',
             // 停止只停正在做的；排队的留着，等下一条消息一起处理，或者由用户撤回
@@ -589,6 +585,19 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
     default:
       throw new Error(`unknown inbox kind ${m.kind}`);
   }
+}
+
+/** 系统交给 AI 的材料，不是谁发的话；`hidden` 的界面不显示 */
+function materialInput(p: { text?: string; round_no?: number; hidden?: boolean }) {
+  const text = p.text ?? '';
+  const round_no = typeof p.round_no === 'number' && p.round_no >= 1 ? p.round_no : 1;
+  return {
+    content: text,
+    entry: {
+      kind: AI_WORKFLOW_MATERIAL_ENTRY,
+      data: { text, round_no, ...(p.hidden ? { hidden: true } : {}) } as never,
+    },
+  };
 }
 
 async function withdraw(

@@ -116,6 +116,7 @@ import {
   type CheckedTriageSuggestion,
   type TriageCheckContext,
 } from './triage-check.ts';
+import { primaryOf } from '../repo/request-repo.ts';
 
 const PERM_ASSIGN = 'core:tickets:assign';
 const PERM_TRIAGE = 'core:tickets:triage';
@@ -388,11 +389,7 @@ export async function moveTicketProjectTx(
     for (const e of eRows) await updateRow(tx, ctx, evidences, e.id, { projectId } as never);
   }
   const by = o.actor ? 'person' : 'ai';
-  const [request] = await tx
-    .select()
-    .from(ticketRequests)
-    .where(and(eq(ticketRequests.ticketId, ticket.id), isNull(ticketRequests.deletedAt)))
-    .limit(1);
+  const request = await primaryOf(tx, ticket.id);
   if (request?.place)
     await updateRow(tx, ctx, ticketRequests, request.id, {
       place: {

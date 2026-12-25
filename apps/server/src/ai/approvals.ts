@@ -307,6 +307,9 @@ export const conversationsOf = (tx: Orm, durableSessionId: string) =>
       workItemId: aiSessions.workItemId,
       aboutKind: aiSessions.aboutKind,
       aboutId: aiSessions.aboutId,
+      comparing: sql<boolean>`${aiSessions.aboutKind} is not distinct from 'request' and exists (
+        select 1 from ticket_requests r
+         where r.id = ${aiSessions.aboutId} and r.place->>'project_id' is not null)`,
     })
     .from(aiSessions)
     .where(eq(aiSessions.durableSessionId, durableSessionId));

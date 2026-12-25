@@ -40,6 +40,7 @@ import {
 import { referenceTools } from './reference-tools.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
+import { sameGate } from '../service/same-judge.ts';
 
 const lookupTool = (l: Lookup, d: WorkToolDeps) =>
   defineAiTool({
@@ -163,6 +164,7 @@ const newTicket = (d: WorkToolDeps) =>
         if ((await sessionOf(d, call))?.kind === 'task') return Refused('task.not_here');
         const { userId } = ownerOf(call);
         const id = approvalIdOf(call.outlet.durableSessionId, call.outlet.callKey);
+        const gate = await sameGate(d.find?.same, d.proxy);
         const r = await acting(d, call, (tx, ctx) =>
           createRequestTx(
             tx,
@@ -170,6 +172,7 @@ const newTicket = (d: WorkToolDeps) =>
             userId,
             { id, text: a.text, ...(a.file_ids?.length ? { file_ids: a.file_ids } : {}) },
             'chat',
+            gate,
           ),
         );
         return {

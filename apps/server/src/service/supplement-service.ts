@@ -25,6 +25,7 @@ import { enqueueWork } from '../orchestrator/queue.ts';
 import { leaseOwner } from '../repo/runner-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
+import { noteText } from './same-tell.ts';
 import { ticketSummary } from './ticket-service.ts';
 
 /** notes of one round at most: they are for steering it, not a conversation */
@@ -80,7 +81,8 @@ export async function addSupplement(
     round.executorType === 'human'
   )
     throw new ApiFailure(409, 'bot_instruct.not_running');
-  if (round.supplements.length >= ROUND_NOTES) throw new ApiFailure(409, 'bot_instruct.too_many');
+  if (round.supplements.filter((s) => !s.report).length >= ROUND_NOTES)
+    throw new ApiFailure(409, 'bot_instruct.too_many');
   const note: StoredSupplement = {
     id: crypto.randomUUID(),
     text,
@@ -110,7 +112,7 @@ export async function supplementsFor(tx: Tx, flowId: string) {
     .where(eq(rounds.flowInstanceId, flowId));
   return (round?.supplements ?? [])
     .filter((s) => s.status !== 'declined')
-    .map((s) => ({ id: s.id, text: s.text }));
+    .map((s) => ({ id: s.id, text: noteText(s) }));
 }
 
 /** Notes the runner's AI steps have not read yet, for its heartbeat. */
@@ -137,7 +139,7 @@ export async function unreadSupplements(
       );
       return r.supplements
         .filter((s) => s.status === 'sent')
-        .map((s) => ({ work_item_id: item!.id, id: s.id, text: s.text }));
+        .map((s) => ({ work_item_id: item!.id, id: s.id, text: noteText(s) }));
     })
     .slice(0, HEARTBEAT_NOTES);
 }

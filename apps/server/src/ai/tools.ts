@@ -110,6 +110,8 @@ export interface AiTool {
    * 一句话找代码（§16.20.1 第 33 条）
    */
   triageOnly?: true | 'request';
+  /** 地方已经知道、只看有没有人提过的回合里（§16.22 第 11 条）：也能用，或者只在那里用 */
+  comparing?: true | 'only';
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 确认卡上的「要做什么」，按参数生成 */
@@ -147,11 +149,18 @@ export interface AiToolSession {
   /** 关于一份 Skill 或开工向导的话题 */
   aboutKind: string | null;
   aboutId: string | null;
+  /** 找代码的会话，但地方已经知道，只看有没有人提过 */
+  comparing: boolean;
 }
 
 /** 团队同事的这个会话能用它：给单子分诊的和找代码的各有各的一组 */
-export const forTriage = (t: Pick<AiTool, 'triageOnly'>, s: Pick<AiToolSession, 'aboutKind'>) =>
-  t.triageOnly === (s.aboutKind === 'request' ? 'request' : true);
+export const forTriage = (
+  t: Pick<AiTool, 'triageOnly' | 'comparing'>,
+  s: Pick<AiToolSession, 'aboutKind' | 'comparing'>,
+) =>
+  s.aboutKind !== 'request'
+    ? t.triageOnly === true
+    : t.triageOnly === 'request' && (s.comparing ? !!t.comparing : t.comparing !== 'only');
 
 /** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
 export const MOBILE_ARGS_MAX = 16_000;

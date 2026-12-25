@@ -28,6 +28,12 @@ import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
 import { sourceFieldsText } from './source-fields.ts';
+import { reportsOf } from '../repo/request-repo.ts';
+import { filesOf } from './request-ticket.ts';
+import { wordsOf } from './round-notice.ts';
+
+/** one report as the model reads it */
+export const REPORT_CHARS = 1_000;
 
 const PATCH_CHARS = 8_000;
 const LOG_CHARS = 4_000;
@@ -61,7 +67,7 @@ export const logText = (log: StepLog) =>
     .join('\n');
 
 /** One name each, in order: a second 截图.png is 截图.png (2), so a name says which one is meant. */
-function named<T extends { name: string }>(files: T[]): T[] {
+export function named<T extends { name: string }>(files: T[]): T[] {
   const used = new Map<string, number>();
   return files.map((f) => {
     const n = (used.get(f.name) ?? 0) + 1;
@@ -91,13 +97,14 @@ export const triageFiles = (t: typeof tickets.$inferSelect) => [
 ];
 
 /**
- * Every file people gave with a ticket: those it was made with, then the pictures of its send-backs. The
+ * Every file people gave with a ticket: those it was made with, the pictures of its send-backs, then those
+ * of whoever said the same later (with `request_id`: kept with what they said, not with the ticket). The
  * names are the ones the model was told (`filesText`, a round's review), so it can ask for one by name.
  */
 export async function ticketFiles(
   tx: Tx,
   t: typeof tickets.$inferSelect,
-): Promise<{ id: string; name: string; sent_back: number | null }[]> {
+): Promise<{ id: string; name: string; sent_back: number | null; request_id?: string }[]> {
   const back = await tx
     .select({ files: reviews.attachments, no: rounds.roundNo })
     .from(reviews)
@@ -109,7 +116,41 @@ export async function ticketFiles(
     ...back.flatMap((r) =>
       (r.files as TicketAttachment[]).map(({ id, name }) => ({ id, name, sent_back: r.no })),
     ),
+    ...(await othersOf(tx, t.id)).flatMap((r) =>
+      r.files.map(({ id, name }) => ({ id, name, sent_back: null, request_id: r.id })),
+    ),
   ]);
+}
+
+const REPORTS_MAX = 10;
+
+/** The latest of those who said the same later (docs/06 §16.22 第 23 条), and which one in the row they are. */
+async function othersOf(tx: Tx, ticketId: string) {
+  const all = await reportsOf(tx, ticketId);
+  const later = all
+    .map((r, i) => ({ r, no: i + 1 }))
+    .filter(({ r }) => r.joinedTo)
+    .slice(-REPORTS_MAX);
+  return Promise.all(
+    later.map(async ({ r, no }) => ({ id: r.id, no, r, files: await filesOf(tx, r.id) })),
+  );
+}
+
+/** What the others said of the same problem, for whoever fixes it; '' when there is only one. */
+export async function alsoSaid(tx: Tx, t: typeof tickets.$inferSelect): Promise<string> {
+  const others = await othersOf(tx, t.id);
+  if (!others.length) return '';
+  const files = others.some((o) => o.files.length) ? await ticketFiles(tx, t) : [];
+  return others
+    .map((o) => {
+      const names = files.filter((f) => f.request_id === o.id).map((f) => f.name);
+      return [
+        tr('same.also_said', { n: o.no }),
+        cut(redact(wordsOf(o.r)) as string, REPORT_CHARS),
+        ...(names.length ? [`${tr('ticket.files')} ${names.join(', ')}`] : []),
+      ].join('\n');
+    })
+    .join('\n\n');
 }
 
 /** A ticket as the model reads it: its report, deliveries, reviews, changes and logs. */
@@ -141,6 +182,8 @@ export async function ticketMaterial(
   // what its source's custom fields say (06 §4.8 item 15): the platform's words, fenced like its report
   const fields = await sourceFieldsText(tx, t);
   if (fields) add('ticket_fields', `${tr('ticket.source_fields')}\n${fields}`);
+  const others = await alsoSaid(tx, t);
+  if (others) add('reports', others);
   const given = await ticketFiles(tx, t);
 
   const rs = await tx

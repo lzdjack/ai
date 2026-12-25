@@ -424,6 +424,10 @@ export type IdentityIssueList = Static<typeof IdentityIssueList>;
 export const ResolveIdentityIssueRequest = Type.Union([
   Type.Object({ action: Type.Literal('bind'), user_id: Type.String({ format: 'uuid' }) }),
   Type.Object({ action: Type.Literal('temp_override'), user_id: Type.String({ format: 'uuid' }) }),
-  Type.Object({ action: Type.Literal('cancel') }),
+  Type.Object({
+    action: Type.Literal('cancel'),
+    /** told to everyone who said it */
+    reason: Type.Optional(Type.String({ maxLength: 200 })),
+  }),
 ]);
 export type ResolveIdentityIssueRequest = Static<typeof ResolveIdentityIssueRequest>;

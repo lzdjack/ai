@@ -285,6 +285,12 @@ export const ConfigSchema = Type.Object({
   CC_AI_FIND_DAILY_TOKENS: Type.Integer({ minimum: 0, default: 500000 }),
   CC_AI_FIND_MAX_MOVES: Type.Integer({ minimum: 0, maximum: 5, default: 1 }),
   CC_AI_FIND_MAX_RUNNING: Type.Integer({ minimum: 1, maximum: 50, default: 3 }),
+  // 同一个问题只修一遍（06 §16.22 第 45 条）：和多少天内有动静的单比、最多比几张；判断最多等多久，超过照常开修；
+  // 一轮里最多跟正在修的 AI 说几次「又有人提了」（0 = 不说，下一轮随材料给）。用的 token 和找代码算在一起
+  CC_AI_SAME_DAYS: Type.Integer({ minimum: 1, maximum: 180, default: 30 }),
+  CC_AI_SAME_MAX: Type.Integer({ minimum: 1, maximum: 50, default: 20 }),
+  CC_AI_SAME_TIMEOUT_MS: Type.Integer({ minimum: 10000, maximum: 300000, default: 60000 }),
+  CC_AI_SAME_TELL_MAX: Type.Integer({ minimum: 0, maximum: 20, default: 5 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist

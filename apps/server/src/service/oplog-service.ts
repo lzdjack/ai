@@ -60,9 +60,10 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { canDecide, restoredLesson } from './lesson-service.ts';
-import { ticketNo } from './ticket-service.ts';
+import { goneTicket, ticketNo } from './ticket-service.ts';
 import { assertLockedKept, lockedPolicies } from './scoped-config-service.ts';
 import { assertNotInUse, lockConnector } from './source-field-service.ts';
+import { mergedInto } from '../repo/request-repo.ts';
 
 export interface OplogSettings {
   /** a delete can be restored for this many days */
@@ -561,7 +562,7 @@ async function undeletePatch(tx: Tx, type: string, secret: string | null, row: R
   if (type === 'repo_targets') return await lockedPolicies(tx);
   // taken off the list by hand: it waits for a person again
   if (type === 'ticket_requests')
-    return { status: 'waiting', reason: sql`coalesce(reason, 'not_found')` };
+    return { status: 'waiting', reason: sql`coalesce(reason, 'not_found')`, joinedTo: null };
   return {};
 }
 
@@ -747,6 +748,9 @@ export function restoreOperation(
     }
     const p = await planOf(tx, s, eventId);
     const { ev, a } = p;
+    // put with another ticket: taken apart again there, not brought back beside it (06 §16.22 第 19 条)
+    if (ev.entityType === 'tickets' && (await mergedInto(tx, ev.entityId)))
+      throw await goneTicket(tx, ev.entityId);
     if (ev.entityType === 'shared_lessons') {
       // whoever may approve it: its project's managers, or the workspace's for one the whole team uses
       if (!a.current || !(await canDecide(tx, userId, (a.current as Lesson).projectId)))

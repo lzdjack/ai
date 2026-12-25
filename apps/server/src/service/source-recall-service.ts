@@ -9,17 +9,20 @@
 // Tickets already live in production are not watched: closing the report then is the normal end.
 import type { SourceRecallRequest, SourceRecallView, SourceState } from '@cloudcraft/core-protocol';
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
   environments,
   releaseTasks,
   ticketAssignees,
+  ticketRequests,
   tickets,
   triageResults,
   users,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
+import { reportsOf } from '../repo/request-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -36,57 +39,97 @@ import {
 
 type Ticket = typeof tickets.$inferSelect;
 
-/** Open tickets of this connector whose report still matters: not done, not live in production. */
-export function watchedTickets(tx: Tx, connectorId: string) {
-  return tx
-    .select()
-    .from(tickets)
-    .where(
-      and(
-        eq(tickets.connectorId, connectorId),
-        isNotNull(tickets.externalId),
-        ne(tickets.status, 'done'),
-        isNull(tickets.deletedAt),
-        sql`not exists (
-          select 1 from ${releaseTasks}
-          join ${environments} on ${environments.id} = ${releaseTasks.environmentId}
-          where ${releaseTasks.ticketId} = ${tickets.id}
-            and ${releaseTasks.deletedAt} is null
-            and ${environments.envTier} = 'production'
-            and ${releaseTasks.status} = 'effective')`,
-      ),
-    );
+/** Not live in production yet: closing the report then is the normal end. */
+const notLive = sql`not exists (
+  select 1 from ${releaseTasks}
+  join ${environments} on ${environments.id} = ${releaseTasks.environmentId}
+  where ${releaseTasks.ticketId} = ${tickets.id}
+    and ${releaseTasks.deletedAt} is null
+    and ${environments.envTier} = 'production'
+    and ${releaseTasks.status} = 'effective')`;
+const stillOpen = and(ne(tickets.status, 'done'), isNull(tickets.deletedAt), notLive);
+
+export interface WatchedReport {
+  /** the ticket */
+  id: string;
+  externalId: string;
+  /** a report put with a ticket somebody else said first (06 §16.22 第 37 条) */
+  joinedId?: string;
 }
 
-/** What the plugin said, written onto the tickets it was asked about. */
+/** Reports of this connector whose open ticket still depends on them. */
+export async function watchedReports(tx: Tx, connectorId: string): Promise<WatchedReport[]> {
+  const own = await tx
+    .select({ id: tickets.id, externalId: tickets.externalId })
+    .from(tickets)
+    .where(and(eq(tickets.connectorId, connectorId), isNotNull(tickets.externalId), stillOpen));
+  const first = alias(ticketRequests, 'first');
+  const joined = await tx
+    .select({ id: tickets.id, externalId: ticketRequests.externalId, joinedId: ticketRequests.id })
+    .from(ticketRequests)
+    .innerJoin(first, eq(first.id, ticketRequests.joinedTo))
+    .innerJoin(tickets, eq(tickets.id, first.ticketId))
+    .where(
+      and(
+        eq(ticketRequests.connectorId, connectorId),
+        eq(ticketRequests.status, 'joined'),
+        isNull(ticketRequests.deletedAt),
+        stillOpen,
+      ),
+    );
+  return [...own, ...joined] as WatchedReport[];
+}
+
+/**
+ * What the plugin said, written onto the reports it was asked about. A ticket is withdrawn when everything
+ * it is about was: with a person who said it, or another report still open, it goes on (第 37 条).
+ */
 export async function applySourceStates(
   tx: Tx,
   ctx: ActorCtx,
-  watched: Pick<Ticket, 'id' | 'externalId'>[],
+  watched: WatchedReport[],
   states: SourceState[],
 ) {
   const said = new Map(states.map((s) => [s.external_id, s.state]));
-  for (const w of watched) {
-    const state = said.get(w.externalId!) ?? 'open';
-    const [t] = await tx.select().from(tickets).where(eq(tickets.id, w.id)).for('update');
+  const now = new Date();
+  for (const id of new Set(watched.map((w) => w.id))) {
+    const asked = new Map(
+      watched
+        .filter((w) => w.id === id)
+        .map((w) => [w.externalId, said.get(w.externalId) ?? 'open'] as const),
+    );
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, id)).for('update');
     // done or gone between the pull and now
     if (!t || t.status === 'done' || t.deletedAt) continue;
-    if (state === 'open') {
-      if (!t.sourceRecalledAt) continue;
+    const reports = await reportsOf(tx, id);
+    let gone = !reports.length || reports.every((r) => !!r.connectorId);
+    for (const r of reports) {
+      const mine = watched.some((w) => w.joinedId === r.id) || r.connectorId === t.connectorId;
+      const state = mine && r.externalId ? asked.get(r.externalId) : undefined;
+      const { recalled_at: had, ...same } = r.same ?? {};
+      const at =
+        state === undefined ? had : state === 'open' ? undefined : (had ?? now.toISOString());
+      if (at !== had)
+        await updateRow(tx, ctx, ticketRequests, r.id, {
+          same: at ? { ...same, recalled_at: at } : same,
+        } as never);
+      gone &&= !!at;
+    }
+    const state = [...asked.values()].find((s) => s !== 'open') ?? t.sourceRecallKind;
+    if (!gone || !state || (!reports.length && ![...asked.values()].some((s) => s !== 'open'))) {
       // back on the platform: nothing to decide any more
-      await publishTicket(tx, ctx, await clear(tx, ctx, t));
+      if (t.sourceRecalledAt) await publishTicket(tx, ctx, await clear(tx, ctx, t));
       continue;
     }
     if (t.sourceRecalledAt && t.sourceRecallKind === state) continue;
     const first = !t.sourceRecalledAt;
-    const at = new Date();
     const next = await updateRow(tx, ctx, tickets, t.id, {
-      sourceRecalledAt: first ? at : t.sourceRecalledAt,
+      sourceRecalledAt: first ? now : t.sourceRecalledAt,
       sourceRecallKind: state,
       ...(first ? { sourceRecallKeptAt: null, sourceRecallKeptBy: null } : {}),
     } as never);
     await publishTicket(tx, ctx, next);
-    if (first) await tellFixers(tx, ctx, next, state, at);
+    if (first) await tellFixers(tx, ctx, next, state as 'recalled' | 'closed', now);
   }
 }
 
@@ -224,6 +267,11 @@ export function decideSourceRecall(
     if ((await releaseFacts(tx, t.id)).releasing)
       throw new ApiFailure(409, 'ticket.cancel_releasing');
     await dropWaitingDelivery(tx, ctx, t.id);
-    await cancelTicket(tx, ctx, t);
+    await cancelTicket(tx, ctx, t, {
+      said: {
+        by: userId,
+        reason: tr(`notify.request_dropped.recall_${t.sourceRecallKind ?? 'closed'}`),
+      },
+    });
   });
 }

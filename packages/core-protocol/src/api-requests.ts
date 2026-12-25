@@ -14,9 +14,17 @@ export type RequestOrigin = (typeof REQUEST_ORIGINS)[number];
 
 /**
  * finding: the AI looks for the code; asking: nothing found, one question is open; waiting: stopped until a
- * person says where; ticketed: the ticket is made; archived: not going to be fixed.
+ * person says where; ticketed: the ticket is made; joined: someone said the same before, it is fixed with
+ * theirs (06 §16.22); archived: not going to be fixed.
  */
-export const REQUEST_STATUSES = ['finding', 'asking', 'waiting', 'ticketed', 'archived'] as const;
+export const REQUEST_STATUSES = [
+  'finding',
+  'asking',
+  'waiting',
+  'ticketed',
+  'joined',
+  'archived',
+] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
 /** why it waits. 看不到的和不存在的都是 not_found (第 38 条) */
@@ -141,7 +149,7 @@ export type AnswerRequest = Static<typeof AnswerRequest>;
 export const NotHere = AnswerRequest;
 export type NotHere = AnswerRequest;
 
-/** POST …/requests/:id/hand-over and …/restart. */
+/** POST …/requests/:id/hand-over, …/restart and …/split. */
 export const RequestRev = Type.Object({ rev: Type.Integer() }, { additionalProperties: false });
 export type RequestRev = Static<typeof RequestRev>;
 
@@ -166,6 +174,10 @@ export const RequestStats = Type.Object({
   asked: Type.Integer(),
   /** how often a ticket stopped for a person, on average */
   stops_per_ticket: Type.Number(),
+  /** put with a ticket that was there already, so not fixed a second time (06 §16.22) */
+  joined: Type.Integer(),
+  /** taken apart again */
+  split: Type.Integer(),
 });
 export type RequestStats = Static<typeof RequestStats>;
 
@@ -182,7 +194,7 @@ export type DeleteRequestQuery = Static<typeof DeleteRequestQuery>;
 export const RequestListQuery = Type.Object({
   /** as its reader is told: one that someone else looks into waits, until it is fixed or dropped */
   status: Type.Optional(Type.Enum([...REQUEST_STATUSES])),
-  /** the one a ticket came from; whoever reads the ticket reads it */
+  /** those a ticket came from, whoever said it first and the others; whoever reads the ticket reads them */
   ticket_id: Type.Optional(Uuid),
   /** the last row of the page before */
   cursor: Type.Optional(Uuid),
@@ -190,7 +202,10 @@ export const RequestListQuery = Type.Object({
 });
 export type RequestListQuery = Static<typeof RequestListQuery>;
 
+export const RequestLookingFor = Type.Enum(['place', 'same']);
 export const RequestLooking = Type.Object({
+  /** whose code it is, or, its place known, only whether someone said the same before (06 §16.22) */
+  for: RequestLookingFor,
   similar: Type.Integer(),
   query: Nullable(Type.String()),
 });
@@ -222,7 +237,44 @@ export const RequestCan = Type.Object({
   move: Type.Boolean(),
   /** 「加进来，开始修 / 不是这个」 waits for the reader; the repository's name is in `attach` */
   attach: Type.Boolean(),
+  /** 「不是同一个 / 分开 / 还没好 / 单独修我这个」 */
+  split: Type.Boolean(),
 });
+
+/**
+ * Why two reports are the same problem, checked by the system (06 §16.22 第 8 条): the ticket is named in
+ * the words, the same file, the same words, the same line of code, or the same change.
+ */
+export const SAME_EVIDENCE_KINDS = ['named', 'picture', 'words', 'code', 'change'] as const;
+export const SameEvidenceKind = Type.Enum([...SAME_EVIDENCE_KINDS]);
+export const SameEvidence = Type.Object({
+  kind: SameEvidenceKind,
+  text: Type.Optional(Type.String()),
+  path: Type.Optional(Type.String()),
+  line: Type.Optional(Type.Integer()),
+});
+export type SameEvidence = Static<typeof SameEvidence>;
+
+/** ai: judged before the ticket was made; person: 「合到一起」; fix: found out while fixing it */
+export const SAME_BY = ['ai', 'person', 'fix'] as const;
+export const SameBy = Type.Enum([...SAME_BY]);
+export const RequestFirst = Type.Object({
+  /** null: nobody known by name */
+  name: Nullable(Type.String()),
+  at: Type.String(),
+  /** the reader said it themselves, earlier */
+  me: Type.Boolean(),
+});
+export const RequestJoined = Type.Object({
+  by: SameBy,
+  /** by person: who */
+  by_name: Nullable(Type.String()),
+  at: Type.String(),
+  /** whoever said it first */
+  first: RequestFirst,
+  evidence: Type.Array(SameEvidence),
+});
+export type RequestJoined = Static<typeof RequestJoined>;
 
 /** What was remembered of the place a person named: the entry, and the words of the report it goes by. */
 export const RequestRemembered = Type.Object({
@@ -273,6 +325,8 @@ export const RequestView = Type.Object({
   /** its author, once someone else looks into it: the only thing told */
   progress: Nullable(RequestProgress),
   attach: Nullable(RequestAttach),
+  /** someone said the same before: `ticket` is the one made of what they said (06 §16.22) */
+  joined: Nullable(RequestJoined),
   /** the reader may answer, look again, or say 「不是这里」 now */
   can: RequestCan,
   /** the collection rules that found it name these; only those the reader sees */
@@ -291,6 +345,8 @@ export const RequestView = Type.Object({
     }),
   ),
   created_by: Nullable(Type.String()),
+  /** who said it, by name: its author, or whoever reported it on its platform */
+  said_by: Nullable(Type.String()),
   created_at: Type.String(),
   rev: Type.Integer(),
 });
