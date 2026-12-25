@@ -386,6 +386,8 @@ function SkillEditor(p: {
   const d = p.detail;
   const saved = d ? formOf(d) : { name: '', description: '', body: '' };
   const [form, setForm] = useState<Form>(saved);
+  /** AI 写进这一版的那几条，跟着草稿存；启用以后它们不再单独带上 */
+  const [lessons, setLessons] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<'save' | 'copy' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editable = d ? d.editable : true;
@@ -398,7 +400,11 @@ function SkillEditor(p: {
     setBusy('save');
     setError(null);
     try {
-      const next = await p.calls.saveDraft(d.id, { ...form, rev: rev! });
+      const next = await p.calls.saveDraft(d.id, {
+        ...form,
+        rev: rev!,
+        ...(lessons ? { lesson_ids: lessons } : {}),
+      });
       p.onSaved(next);
       return next;
     } catch (e) {
@@ -407,7 +413,7 @@ function SkillEditor(p: {
     } finally {
       setBusy(null);
     }
-  }, [d, form, ready, rev, p]);
+  }, [d, form, lessons, ready, rev, p]);
 
   // autosave a while after the last keystroke
   const saveRef = useRef(save);
@@ -421,13 +427,16 @@ function SkillEditor(p: {
         {
           save: () => saveRef.current(),
           form: () => formRef.current,
-          apply: (a) =>
+          apply: (a) => {
+            // 只改措辞的一版不带，还是原来那几条
+            if (a.lesson_ids.length) setLessons(a.lesson_ids);
             setForm((f) => ({
               ...f,
               name: f.name.trim() ? f.name : (a.name ?? f.name),
               description: f.description.trim() ? f.description : (a.description ?? f.description),
               body: a.body,
-            })),
+            }));
+          },
           create: () => createRef.current(true),
         },
         dirty,
@@ -1567,12 +1576,17 @@ const Choice = (p: { on: boolean; onPick: () => void; children: ReactNode }) => 
 
 // ---------- the page ----------
 
-export function SkillsPage(p: { calls: SkillCalls; ai: SkillAi }) {
+export function SkillsPage(p: {
+  calls: SkillCalls;
+  ai: SkillAi;
+  /** 从别处点进来的那一份 */
+  open?: string | null;
+}) {
   const t = useT();
   const { calls } = p;
   const [list, setList] = useState<SkillList | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(p.open ?? null);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [mode, setMode] = useState<'edit' | 'history'>('edit');
   const [importing, setImporting] = useState(false);

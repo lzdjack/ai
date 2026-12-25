@@ -309,6 +309,9 @@ export function SuggestionCard(p: {
               {t('sk.ai.drop')}
             </button>
           </div>
+          {p.card.lesson_ids.length ? (
+            <span className="f12 t3">{t('sk.ai.lessons', { n: p.card.lesson_ids.length })}</span>
+          ) : null}
           <span className="f12 t3">{t('ai.sug.note')}</span>
         </>
       ) : null}

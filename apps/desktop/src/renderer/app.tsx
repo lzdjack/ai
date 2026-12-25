@@ -445,6 +445,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const topic = useAboutTopic(aiApi, live, selected ? { work_item_id: selected } : null);
   // 「Skills」里「在 AI 同事里看」打开的话题
   const [aiOpen, setAiOpen] = useState<string | null>(null);
+  const [skillOpen, setSkillOpen] = useState<string | null>(null);
   // 设置 → 成员与身份 reads again on a member, role or department change
   const followOrg = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutOrg),
@@ -1349,6 +1350,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           }}
           onBlocked={() => toSettings('ai', true)}
           onTickets={() => setDock('chat')}
+          onOpenSkill={(id) => {
+            setSkillOpen(id);
+            setDock('skills');
+          }}
           onReleases={() => setDock('release')}
           onOpenSettings={(section) => toSettings(section)}
           requests={world}
@@ -1369,6 +1374,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         <SkillsPage
           key={ws}
           calls={skills}
+          open={skillOpen}
           ai={{
             calls: aiApi,
             live,
