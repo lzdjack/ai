@@ -2,7 +2,7 @@
 // the diff snapshots and step logs the executor uploads as evidence files, and the page's view of
 // them. The snapshots make the change readable without the code platform.
 import { Type, type Static } from 'typebox';
-import { BrowserStep } from './browser-repro.ts';
+import { BrowserStep, NoPage } from './browser-repro.ts';
 import { Nullable } from './schema-kit.ts';
 
 const Side = Type.Union([Type.Literal('before'), Type.Literal('after')]);
@@ -181,6 +181,8 @@ export const RoundVideo = Type.Object({
   replay_id: Nullable(Type.String()),
   trace_id: Nullable(Type.String()),
   duration_ms: Type.Number(),
+  /** why there is no video: the executor has no encoder, or it failed (06 §16.21 第 16 条) */
+  no_video: Nullable(Type.Enum(['no_encoder', 'encode_failed'])),
   purged: Type.Boolean(),
   trace_purged: Type.Boolean(),
 });
@@ -249,6 +251,8 @@ export const RoundRecord = Type.Object({
       steps: Type.Array(RoundBrowserStep),
     }),
   ),
+  /** why the page shows nothing about the fix, as on the delivery card (06 §16.21) */
+  no_page: Nullable(NoPage),
   /**
    * the round's repos whose fix can be checked on a page (verify_strategy browser_dist_replace, frozen
    * when the round started); empty when the project turned the browser repro off

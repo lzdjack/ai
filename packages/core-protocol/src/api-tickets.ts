@@ -3,6 +3,7 @@ import { Type, type Static } from 'typebox';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { TicketSourceFields } from './intake.ts';
+import { NoPage } from './browser-repro.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
@@ -400,7 +401,13 @@ export const DeliveryCard = Type.Object({
   checks: Type.Array(Check),
   /** the template lets a delivery through that a check turned down; absent: every check held */
   failed_checks: Type.Optional(Type.Array(FailedCheck)),
-  repro: Type.Object({ tests: Type.Array(Type.String()), browser: Type.Boolean() }),
+  repro: Type.Object({
+    tests: Type.Array(Type.String()),
+    /** the page showed the bug before the fix and not after it */
+    browser: Type.Boolean(),
+    /** why not, when it could have been checked on a page; null when it could not (06 §16.21) */
+    no_page: Nullable(NoPage),
+  }),
   /** evidence_id: the file uploaded by the executor (GET …/evidence/:id), null when it is missing */
   screenshots: Type.Array(
     Type.Object({

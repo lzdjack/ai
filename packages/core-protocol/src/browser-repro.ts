@@ -3,6 +3,7 @@
 // It must fail on the base build and pass on the fix. Only the assert steps decide the verdict; a
 // script that breaks on a click or a missing element proves nothing.
 import { Type, type Static } from 'typebox';
+import { Nullable } from './schema-kit.ts';
 
 const Text = Type.String({ minLength: 1, maxLength: 300 });
 
@@ -119,6 +120,20 @@ export const BrowserRepro = Type.Object(
 export type BrowserRepro = Static<typeof BrowserRepro>;
 
 /**
+ * What a round's task may hand in (06 §16.21 第 2 条): the page a reviewer looks at shows real answers,
+ * so no canned ones.
+ */
+export const TaskPageRepro = Type.Object(
+  {
+    repo: BrowserRepro.properties.repo,
+    account: BrowserRepro.properties.account,
+    steps: BrowserRepro.properties.steps,
+  },
+  { additionalProperties: false },
+);
+export type TaskPageRepro = Static<typeof TaskPageRepro>;
+
+/**
  * Models that fill every optional field send "" for the selector kinds they do not use; those mean
  * "not given". Returns a copy without them.
  */
@@ -138,13 +153,13 @@ export function normalizeBrowserRepro(r: BrowserRepro): BrowserRepro {
   };
 }
 
-/** Locator problems of a whole script, as `step N: …`. */
+/** Locator problems of a whole script, as `step N: …`, counted from 1 as the step log does. */
 export function browserReproErrors(r: BrowserRepro): string[] {
   return r.steps.flatMap((s, i) => {
     const x = s as Record<string, unknown>;
     const loc = (x.click ?? x.fill ?? x.select ?? x.in) as BrowserLocator | undefined;
     const e = loc ? locatorError(loc) : null;
-    return e ? [`step ${i}: ${e}`] : [];
+    return e ? [`step ${i + 1}: ${e}`] : [];
   });
 }
 
@@ -177,6 +192,16 @@ export const PAGE_UNPROVEN = [
   'after_broke',
 ] as const;
 export type PageUnproven = (typeof PAGE_UNPROVEN)[number];
+
+/**
+ * Why a delivery that could have been shown on a page was not (06 §16.21 第 19 条): the runs said
+ * nothing, or the AI handed in no steps and said why (`ai_skipped`, `note` in its words).
+ */
+export const NoPage = Type.Object({
+  code: Type.Enum([...PAGE_UNPROVEN, 'ai_skipped'] as const),
+  note: Nullable(Type.String()),
+});
+export type NoPage = Static<typeof NoPage>;
 
 /** What browserOutcome looks at in one run of the script (browser-sandbox BrowserRunResult). */
 export interface BrowserRunFacts {

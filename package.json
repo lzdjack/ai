@@ -62,6 +62,7 @@
     "accounts:try": "tsx tools/accounts/try.ts",
     "repos:try": "tsx tools/runner/repos.ts",
     "tickets:try": "tsx tools/runner/tickets.ts",
+    "browser:try": "tsx tools/runner/browser.ts",
     "ratchet:try": "tsx tools/runner/ratchet.ts",
     "intake:try": "tsx tools/runner/intake.ts",
     "triage:try": "tsx tools/runner/triage.ts",

@@ -11,8 +11,9 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { llmProxySocket, type Config } from '@cloudcraft/config';
+import type { TaskPageRepro } from '@cloudcraft/core-protocol';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import { BUGS_DIR, drillTexts, type Bug } from '../fixtures/lib.ts';
+import { browserReproOf, BUGS_DIR, drillTexts, type Bug } from '../fixtures/lib.ts';
 
 type Msg = {
   role: string;
@@ -62,10 +63,16 @@ export interface DrillSubject {
   patches: [repo: string, diff: string][];
   texts: { root_cause: string; summary: string; verification: string };
   repro_tests: string[];
+  /** what request_check says about the page (06 §16.21); not on a page: ignored by the server */
+  page: { browser_repro: TaskPageRepro } | { no_browser_repro: string };
 }
+
+/** 题目没有页面复现步骤时交的那句 */
+export const NO_PAGE = '演练：这道题没有页面上的步骤，只用测试验证';
 
 export function bugSubject(bug: Bug): DrillSubject {
   const test = fs.readFileSync(path.join(BUGS_DIR, bug.verify.unit), 'utf8');
+  const browser_repro = browserReproOf(bug);
   return {
     id: bug.id,
     title: bug.title,
@@ -78,6 +85,7 @@ export function bugSubject(bug: Bug): DrillSubject {
     patches: [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]),
     texts: drillTexts(bug),
     repro_tests: [],
+    page: browser_repro ? { browser_repro } : { no_browser_repro: NO_PAGE },
   };
 }
 
@@ -129,6 +137,7 @@ function fixSteps(x: DrillSubject, again: boolean, play: DrillPlay): Step[] {
         { text: texts.root_cause, cites: ['before', 'after', 'reversed'] },
         { text: '演练：原有测试照样通过', cites: ['tests'] },
       ],
+      ...x.page,
     },
   };
   // 打回、退回再做：改动已经在分支上，补一个提交说明照意见看过了（剧本里的改动每轮都打）

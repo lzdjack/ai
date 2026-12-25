@@ -1763,6 +1763,8 @@
   "error.review.not_in_review": "这张单现在不在待审核状态",
   "error.review.second_none": "这一轮没有独立复核",
   "error.review.finding_not_found": "找不到这条疑点，页面可能不是最新的",
+  "error.task.page_repro_needed": "这次改动能在页面上验，要交页面复现步骤，或写一句为什么不验",
+  "error.task.page_repro_bad": "页面复现的步骤写得不对，要按提示改好再交",
   "error.ticket.source_recalled": "原单已被撤回或关闭，发布先锁住；在工单上选「仍然继续修」后才能发布",
   "error.ticket.source_recall_none": "这张单的原单没有被撤回",
   "error.ticket.cancel_releasing": "这张单正在发布，等发布结束再取消",

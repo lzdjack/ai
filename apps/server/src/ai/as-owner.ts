@@ -87,14 +87,17 @@ export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string)
   return found[0];
 }
 
-export const Refused = (code: string) => ({ text: `Not done: ${code}.` });
+export const Refused = (code: string, problems: string[] = []) => ({
+  text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}`,
+});
 
 /** 业务上的拒绝告诉模型为什么，不算工具出错 */
 export const refusing = async (fn: () => ReturnType<AiTool['run']>) => {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof ApiFailure) return Refused(e.code);
+    if (e instanceof ApiFailure)
+      return Refused(e.code, (e.data as { problems?: string[] } | undefined)?.problems);
     throw e;
   }
 };

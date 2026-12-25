@@ -22720,7 +22720,8 @@
             "type": "object",
             "required": [
               "tests",
-              "browser"
+              "browser",
+              "no_page"
             ],
             "properties": {
               "tests": {
@@ -22731,6 +22732,14 @@
               },
               "browser": {
                 "type": "boolean"
+              },
+              "no_page": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/NoPage"
+                  }
+                ],
+                "nullable": true
               }
             }
           },
@@ -26517,6 +26526,35 @@
             "items": {
               "$ref": "#/components/schemas/MyGroup"
             }
+          }
+        }
+      },
+      "NoPage": {
+        "type": "object",
+        "required": [
+          "code",
+          "note"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "no_browser",
+              "account",
+              "base_build",
+              "sign_in",
+              "env",
+              "lost",
+              "assets",
+              "not_before",
+              "before_broke",
+              "after_broke",
+              "ai_skipped"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -31300,6 +31338,7 @@
           "images",
           "videos",
           "browser",
+          "no_page",
           "browser_repos",
           "retest",
           "retest_planned",
@@ -31359,6 +31398,14 @@
                 }
               }
             },
+            "nullable": true
+          },
+          "no_page": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NoPage"
+              }
+            ],
             "nullable": true
           },
           "browser_repos": {
@@ -31602,6 +31649,7 @@
           "replay_id",
           "trace_id",
           "duration_ms",
+          "no_video",
           "purged",
           "trace_purged"
         ],
@@ -31627,6 +31675,14 @@
           },
           "duration_ms": {
             "type": "number"
+          },
+          "no_video": {
+            "enum": [
+              "no_encoder",
+              "encode_failed"
+            ],
+            "type": "string",
+            "nullable": true
           },
           "purged": {
             "type": "boolean"

@@ -5,8 +5,9 @@ import {
   AI_CLAIM_CITES,
   AI_TASK_AI_STEPS,
   DIAGNOSIS_CATEGORIES,
+  TaskPageRepro,
 } from '@cloudcraft/core-protocol';
-import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
+import { arr, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks } from '../repo/ai-task-repo.ts';
@@ -296,9 +297,9 @@ async function handedIn(d: WorkToolDeps, call: AiToolCall, taskId: string) {
 const requestCheckTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: REQUEST_CHECK_TOOL,
-    version: '1',
+    version: '2',
     description:
-      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). In claims, write your explanation for the reviewer one finding per sentence, each with the system checks that will show it: before (the check fails on the code before the change), after (it passes on your change), reversed (it fails again with your change taken back out), tests (the existing tests), build, typecheck. The system matches each sentence to the results of those checks on your commit; a sentence with no check, or whose check does not hold, is shown as not verified. When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change.",
+      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). In claims, write your explanation for the reviewer one finding per sentence, each with the system checks that will show it: before (the check fails on the code before the change), after (it passes on your change), reversed (it fails again with your change taken back out), tests (the existing tests), build, typecheck. The system matches each sentence to the results of those checks on your commit; a sentence with no check, or whose check does not hold, is shown as not verified. When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change. When this step's material has browser_repro and your change is in one of its repos, also give exactly one of browser_repro (steps that show the bug on the page) and no_browser_repro (why it is not checked on a page).",
     parameters: obj({
       root_cause: str({ minLength: 1, maxLength: 4000 }),
       summary: str({ minLength: 1, maxLength: 4000 }),
@@ -330,6 +331,21 @@ const requestCheckTool = (d: WorkToolDeps) =>
           ),
         }),
       ),
+      browser_repro: opt(
+        unsafe<TaskPageRepro>({
+          ...TaskPageRepro,
+          description:
+            'The system runs the same steps on the build before your change and on the build with it: before, they must stop on an expect_text; after, all must pass. Start with goto (a path of the environment, e.g. /#/list) and put a screenshot before and after what there is to see. The environment is shared and not reset between the two runs, so do not assert totals, page counts or which row is first: search or filter down to one certain row, then assert on it. A locator is exactly one of role (with name), text, label, css.',
+        }),
+      ),
+      no_browser_repro: opt(
+        str({
+          minLength: 1,
+          maxLength: 300,
+          description:
+            "Why the change is not checked on a page. The reviewer reads it: one plain sentence in the ticket's language.",
+        }),
+      ),
     }),
     effect: 'idempotent',
     classify: () => ON_COMPUTER,
@@ -350,11 +366,17 @@ const requestCheckTool = (d: WorkToolDeps) =>
             repro_tests: a.repro_tests,
             claims: a.claims,
             ...(a.no_code ? { diagnosis: a.no_code } : {}),
+            ...(a.browser_repro ? { browser_repro: a.browser_repro } : {}),
+            ...(a.no_browser_repro ? { no_browser_repro: a.no_browser_repro } : {}),
           }),
         );
+        const unused =
+          (a.browser_repro || a.no_browser_repro) && !out.browser_repro && !out.no_browser_repro
+            ? ' This ticket is not checked on a page; what you gave for that was left out.'
+            : '';
         const heads = Object.entries(out.heads).map(([r, h]) => `${r} ${h.slice(0, 12)}`);
         return {
-          text: `Handed to the checks: ${heads.join(', ') || 'no code to change'}. End your turn; do not say it passed.`,
+          text: `Handed to the checks: ${heads.join(', ') || 'no code to change'}.${unused} End your turn; do not say it passed.`,
         };
       }),
   });

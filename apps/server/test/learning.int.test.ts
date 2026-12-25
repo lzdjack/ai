@@ -182,7 +182,7 @@ const CARD: DeliveryCard = {
   verification: 'v',
   repos: [],
   checks: [],
-  repro: { tests: [], browser: false },
+  repro: { tests: [], browser: false, no_page: null },
   screenshots: [],
   videos: [],
   touched_tests: [],

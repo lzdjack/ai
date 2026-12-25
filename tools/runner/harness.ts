@@ -1,4 +1,4 @@
-// Shared by the executor drills (pnpm runner:try / fix / browser): cc-app and cc-sys in this
+// Shared by the executor drills (pnpm tickets:try, browser:try and the like): cc-app and cc-sys in this
 // process with short leases, the demo team dev:up seeded, and real executor processes that talk to
 // cc-app only.
 import { spawn, type ChildProcess } from 'node:child_process';

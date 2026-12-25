@@ -188,10 +188,11 @@ export async function withSim<T>(c: Config, fn: (base: string) => Promise<T>): P
     .catch(() => false);
   if (alive) return fn(running);
   const app = await buildSim({ dataDir: c.CC_DATA_DIR });
-  // on its own port, so connectors and repos the drills keep in the demo team stay reachable next time
+  // on their own ports, so the connectors, repos and environments the drills keep in the demo team stay
+  // reachable the next time one is started
   await app.listen({ host: '127.0.0.1', port: c.CC_SIM_PORT });
-  await app.envSites.listen('test', 0);
-  await app.envSites.listen('prod', 0);
+  await app.envSites.listen('test', c.CC_SIM_ENV_PORT);
+  await app.envSites.listen('prod', c.CC_SIM_PROD_PORT);
   const addr = app.server.address();
   try {
     return await fn(`http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`);
