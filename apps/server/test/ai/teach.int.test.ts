@@ -1,6 +1,7 @@
 // 教一次就照做（docs/06 §16.20.1 第 21～25 条、第 50 条第 8 项）：说了「以后都这样」直接生效，没说的只改这一张；改字、
 // 撤销；没权限的等点头；已开修的换一张新单；一项没成另一项照做；外面写进来的话不当成人说的。工作进程是正式代码，模型和
 // 审查是假的。
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import type {
   AiCommand,
@@ -41,6 +42,7 @@ import {
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { createRequestTx } from '../../src/service/request-service.ts';
+import { teachTx } from '../../src/service/teach-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources } from '../fixtures.ts';
@@ -559,6 +561,34 @@ describe('教一次', () => {
     expect(r.told).toContain('with ticket alone');
     expect(await projectOf(b.id)).toBe(approval);
     expect(await lessons()).toHaveLength(1);
+  });
+
+  it('同一次调用断了重来：用的还是已经记下的那条，不多记，也不当成以前教过的', async () => {
+    const said = '导出的表头要冻结，补签失败的都去考勤，以后都这样';
+    const again = (lessonId: string, lesson: { to: 'team' | 'triage'; text: string }) =>
+      withWorkspaceTx(db, boss, (tx, ctx) =>
+        teachTx(tx, ctx, boss.userId, {
+          lesson,
+          aboutTicketId: null,
+          lessonId,
+          said,
+          trusted: true,
+          outside: false,
+        }),
+      );
+    for (const lesson of [
+      { to: 'team' as const, text: '导出的表头要冻结' },
+      { ...alwaysAttendance('补签失败'), to: 'triage' as const },
+    ]) {
+      const id = randomUUID();
+      const count = (await lessons()).length;
+      for (let i = 0; i < 2; i++) {
+        const done = await again(id, lesson);
+        expect(done).toMatchObject({ record: { lesson: { id } }, failures: [] });
+        expect(done.record.lesson).not.toHaveProperty('known');
+      }
+      expect(await lessons()).toHaveLength(count + 1);
+    }
   });
 
   it('对话原文和会话号不进共用的表、通知和操作记录', async () => {

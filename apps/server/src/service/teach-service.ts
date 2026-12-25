@@ -224,6 +224,12 @@ async function learn(
   ticketId: string | null,
 ) {
   const outside = !req.trusted && req.outside ? { outside: true } : {};
+  // 上一次已经写进去、只是没来得及报完成
+  const [before] = await tx
+    .select({ id: sharedLessons.id })
+    .from(sharedLessons)
+    .where(eq(sharedLessons.id, req.lessonId));
+  if (before) return { id: before.id, ...outside };
   const [t] = ticketId
     ? await tx
         .select()
