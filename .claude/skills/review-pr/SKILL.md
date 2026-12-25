@@ -176,7 +176,7 @@ ls -lT -t <截图目录> | head   # 图的生成时间
 3. **证明测试**：运行时才能证实的「必须改」都写一个能证明问题存在（或已修好）的场景测试，放在验证工作区里跑，**不推送到 PR 分支**。跑出问题就把测试代码贴进审核意见，让开发的 AI 加进 PR。新查询、新列表要造大数据量量一次耗时。
 4. **看对照图**：按 4.1 核对过的图每张都看，PC 和手机、亮和暗都看，看布局和顺序、间距、字号、颜色、图标、文案、按钮数量和样式、对齐和截断。差异写进报告「界面」一节（定稿 / 现在 / 改成），数据不同造成的先剔掉。同一处差异定稿本身过时的，写进「方案问题」。
 5. **要走查时的环境**：
-   - 新建一个库 `cc_review_<号>`，建库和授权照 `infra/postgres/init/01-roles.sh`，再带 `CC_PG_DATABASE=cc_review_<号>` 跑 `pnpm dev:up`。**只换 `CC_PG_DATABASE`，不换 `CC_DATA_DIR`**（换了会重建数据库容器）。
+   - 新建一个库 `cc_review_<号>`，建库和授权照 `infra/postgres/init/01-roles.sh`，迁移和种子可参考 `tools/runner/drill-db.ts`，起服务时带 `CC_PG_DATABASE=cc_review_<号>`。**有别的会话在用时不跑 `pnpm dev:up`**：换库名或 `CC_DATA_DIR` 都可能重建公用的数据库容器。
    - 另起一组端口，避开 PR 描述里它用的端口（`CC_APP_PORT`、`CC_APP_SANDBOX_PORT`、`CC_WEB_PORT`、`CC_ADMIN_WEB_PORT`，写法见 `07` §4.2）。注册验证码走 mailpit，账号用 `@example.test` 邮箱。
    - 电脑端用内置浏览器，先读文字再动手点，看控制台报错和失败的请求；手机端用 iOS 模拟器。补拍的图存 `~/.cloudcraft-dev/qa/review-<号>/`，图名写页面、状态、亮暗和提交号。
    - 真实模型、`pnpm eval` 不跑；要跑先问用户。
