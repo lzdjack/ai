@@ -46,7 +46,7 @@ import {
 import { git, saidOf, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
 import { simGitlab } from '../runner/demo-project.ts';
-import { startDrillAi, type DrillSubject } from '../runner/drill-model.ts';
+import { NO_PAGE, startDrillAi, type DrillSubject } from '../runner/drill-model.ts';
 import { drillSandbox, fail, sec, startHarness, waitFor } from '../runner/harness.ts';
 import {
   PLATFORM_PASSED,
@@ -403,6 +403,7 @@ await withSim(c, async (simBase) => {
             verification: '演练：由平台回放判定',
           },
           repro_tests: x.repro.tests,
+          page: { no_browser_repro: NO_PAGE },
         });
       }
 
