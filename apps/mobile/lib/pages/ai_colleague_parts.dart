@@ -20,6 +20,7 @@ import '../ui/widgets.dart' show CcGlass;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
+import 'ai_teach.dart';
 import 'night_parts.dart';
 import 'request_parts.dart';
 import 'ticket_page.dart';
@@ -906,6 +907,34 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       return out;
     }
 
+    // a correction's card says who speaks when nothing in this turn did before; the words after it need not again
+    final leadsTaught = <int>{};
+    final underTaught = <int>{};
+    AiItem? taught;
+    var spoke = false;
+    for (final x in items) {
+      if (x.kind == AiItemKind.user) {
+        taught = null;
+        spoke = false;
+      } else if (x.kind == AiItemKind.assistant) {
+        if (taught != null) underTaught.add(x.id);
+        spoke = true;
+      } else if (x.taught != null) {
+        if (!spoke) leadsTaught.add(x.id);
+        taught = x;
+        spoke = true;
+      }
+    }
+    // it asked in passing why, after changing one ticket only: 「就这一张」 answers that (ai-colleague.tsx askedWhy)
+    final last = items.lastOrNull;
+    final askedWhy =
+        !running &&
+            last?.kind == AiItemKind.assistant &&
+            RegExp('[?？]').hasMatch(last!.text) &&
+            onlyThisOne(taught?.taught)
+        ? last
+        : null;
+
     Widget one(AiItem x) => switch (x.kind) {
       AiItemKind.material => const SizedBox.shrink(),
       AiItemKind.segment => divider(x.text),
@@ -928,6 +957,26 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
           ),
         ),
+      ),
+      // corrected once (第 21 条): what was done about it, each line to be undone
+      AiItemKind.tool when x.taught != null && widget.task == null => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (leadsTaught.contains(x.id)) ...[
+            AicLine([l.aicWho, if (x.at != null) shortTime(x.at!, l, now)].join(' · ')),
+            const SizedBox(height: 10),
+          ],
+          AicTaught(
+            key: ValueKey('t${x.id}'),
+            item: x,
+            taught: x.taught!,
+            sessionId: widget.sessionId,
+            // nobody has said anything since
+            onAlways: running || items.any((y) => y.id > x.id && y.kind == AiItemKind.user)
+                ? null
+                : () => unawaited(_run(() => _n.send(l.teachAlways))),
+          ),
+        ],
       ),
       AiItemKind.tool => Row(
         children: [
@@ -972,14 +1021,17 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AicLine(
-                [
-                  l.aicWho,
-                  if (x.at != null) shortTime(x.at!, l, now),
-                  if (ver != null) l.aicVersion(ver.at),
-                ].join(' · '),
-              ),
-              const SizedBox(height: 8),
+              // under what it did about a correction, who speaks is said above that already
+              if (!(underTaught.contains(x.id) && ver == null)) ...[
+                AicLine(
+                  [
+                    l.aicWho,
+                    if (x.at != null) shortTime(x.at!, l, now),
+                    if (ver != null) l.aicVersion(ver.at),
+                  ].join(' · '),
+                ),
+                const SizedBox(height: 8),
+              ],
               Text.rich(
                 TextSpan(
                   text: x.text,
@@ -993,6 +1045,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                 ),
                 style: say,
               ),
+              if (identical(x, askedWhy))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: AicSayChip(l.teachJustThis, onTap: () => unawaited(_run(() => _n.send(l.teachJustThis)))),
+                ),
               if (e != null)
                 Wrap(
                   spacing: 12,
@@ -1169,26 +1226,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             child: Text(l.aicOlder, style: TextStyle(fontSize: 12, color: c.inkBlue)),
           ),
         ),
-      if (widget.hello && d != null && items.isEmpty && night == null)
-        Padding(
-          padding: const EdgeInsets.only(top: 40),
-          child: Column(
-            children: [
-              const AicMark(size: 52),
-              const SizedBox(height: 12),
-              Text(
-                l.aicHello,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                l.aicHelloSub,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: c.text3),
-              ),
-            ],
-          ),
-        ),
+      if (widget.hello && d != null && items.isEmpty && night == null) ...[
+        AicLine([l.aicWho, shortTime(d.session.createdAt, l, now)].join(' · ')),
+        Text(l.mAicHello, style: say),
+        const TeamTaughtRow(),
+      ],
       ...body,
       ...settledUntil(null, all: true),
       ?widget.tail,
@@ -1375,87 +1417,156 @@ class _AicComposerState extends ConsumerState<AicComposer> {
             padding: const EdgeInsets.only(left: 6, bottom: 6),
             child: Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
           ),
-        CustomPaint(
-          foregroundPainter: widget.plain ? null : _AiEdge(),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: CcSize.mInputH),
-            padding: EdgeInsets.fromLTRB(widget.plain ? 14 : 16, 4, 4, 4),
-            decoration: BoxDecoration(
-              color: widget.plain ? c.well : c.glass2,
-              borderRadius: BorderRadius.circular(widget.plain ? 16 : 18),
-              border: widget.plain ? Border.all(color: c.hair) : null,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: CupertinoTextField(
-                    controller: _text,
-                    focusNode: _focus,
-                    placeholder: running ? l.aicPhSteer : widget.placeholder,
-                    placeholderStyle: TextStyle(fontSize: 14.5, color: c.text3, overflow: TextOverflow.ellipsis),
-                    style: TextStyle(fontSize: 14.5, color: c.text),
-                    decoration: null,
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    minLines: 1,
-                    maxLines: _text.text.isEmpty ? 1 : 4,
-                    maxLength: 100000,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => send(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Semantics(
-                  button: true,
-                  label: running && words.isEmpty ? l.aicStop : l.aicSend,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    // while answering, words written are said in between; with none the button stops it
-                    onTap: running
-                        ? (_busy
-                              ? null
-                              : words.isEmpty
-                              ? () => unawaited(_run(n.stop))
-                              : () => unawaited(_run(() => n.send(words), clear: true)))
-                        : (canSend ? send : null),
-                    child: Container(
-                      width: widget.plain ? 34 : 38,
-                      height: widget.plain ? 34 : 38,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(13),
-                        color: running && words.isEmpty
-                            ? c.btnDangerBg
-                            : widget.plain
-                            ? (canSend ? c.btnPriBg : tint(c.btnPriBg, .45))
-                            : null,
-                        gradient: running && words.isEmpty || widget.plain
-                            ? null
-                            : LinearGradient(
-                                colors: [for (final x in ccAiTones) canSend || running ? x : tint(x, .45)],
-                                stops: const [0, .55, 1],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                      ),
-                      child: running && words.isEmpty
-                          ? Center(
-                              child: Container(
-                                width: 11,
-                                height: 11,
-                                decoration: BoxDecoration(color: _white, borderRadius: BorderRadius.circular(3)),
-                              ),
-                            )
-                          : _busy
-                          ? const CupertinoActivityIndicator(color: _white, radius: 8)
-                          : const Icon(CupertinoIcons.arrow_up, size: 17, color: _white),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        AicInputBar(
+          controller: _text,
+          focusNode: _focus,
+          placeholder: running ? l.aicPhSteer : widget.placeholder,
+          maxLength: 100000,
+          plain: widget.plain,
+          onSubmitted: send,
+          button: AicSendButton(
+            label: running && words.isEmpty ? l.aicStop : l.aicSend,
+            plain: widget.plain,
+            stop: running && words.isEmpty,
+            busy: _busy,
+            lit: canSend || (running && !widget.plain),
+            // while answering, words written are said in between; with none the button stops it
+            onTap: running
+                ? (_busy
+                      ? null
+                      : words.isEmpty
+                      ? () => unawaited(_run(n.stop))
+                      : () => unawaited(_run(() => n.send(words), clear: true)))
+                : (canSend ? send : null),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The input of `.aicmp` and `.cmp` (教它一句 in 「AI 记住的」 has it too): the words, then the [button].
+class AicInputBar extends StatelessWidget {
+  const AicInputBar({
+    super.key,
+    required this.controller,
+    required this.placeholder,
+    required this.maxLength,
+    required this.onSubmitted,
+    required this.button,
+    this.focusNode,
+    this.plain = false,
+  });
+  final TextEditingController controller;
+  final FocusNode? focusNode;
+  final String placeholder;
+  final int maxLength;
+  final VoidCallback onSubmitted;
+  final Widget button;
+  final bool plain;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return CustomPaint(
+      foregroundPainter: plain ? null : _AiEdge(),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: CcSize.mInputH),
+        padding: EdgeInsets.fromLTRB(plain ? 14 : 16, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: plain ? c.well : c.glass2,
+          borderRadius: BorderRadius.circular(plain ? 16 : 18),
+          border: plain ? Border.all(color: c.hair) : null,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: CupertinoTextField(
+                controller: controller,
+                focusNode: focusNode,
+                placeholder: placeholder,
+                placeholderStyle: TextStyle(fontSize: 14.5, color: c.text3, overflow: TextOverflow.ellipsis),
+                style: TextStyle(fontSize: 14.5, color: c.text),
+                decoration: null,
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                minLines: 1,
+                maxLines: controller.text.isEmpty ? 1 : 4,
+                maxLength: maxLength,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => onSubmitted(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            button,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.snd`: the arrow at the end of [AicInputBar]; red with a square while it stops an answer.
+class AicSendButton extends StatelessWidget {
+  const AicSendButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    required this.lit,
+    this.busy = false,
+    this.stop = false,
+    this.plain = false,
+  });
+  final String label;
+  final VoidCallback? onTap;
+
+  /// full color: there is something to send
+  final bool lit;
+  final bool busy;
+  final bool stop;
+  final bool plain;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: plain ? 34 : 38,
+          height: plain ? 34 : 38,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            color: stop
+                ? c.btnDangerBg
+                : plain
+                ? (lit ? c.btnPriBg : tint(c.btnPriBg, .45))
+                : null,
+            gradient: stop || plain
+                ? null
+                : LinearGradient(
+                    colors: [for (final x in ccAiTones) lit ? x : tint(x, .45)],
+                    stops: const [0, .55, 1],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+          ),
+          child: stop
+              ? Center(
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(color: _white, borderRadius: BorderRadius.circular(3)),
+                  ),
+                )
+              : busy
+              ? const CupertinoActivityIndicator(color: _white, radius: 8)
+              : const Icon(CupertinoIcons.arrow_up, size: 17, color: _white),
+        ),
+      ),
     );
   }
 }

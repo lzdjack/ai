@@ -63,6 +63,8 @@ export const aiSettings = workspaceTable(
     /** goes into every AI step of every project */
     prompt: text().notNull().default(''),
     browserRepro: boolean().notNull().default(true),
+    /** 从打回里自己学（06 §16.20.1 第 26 条） */
+    learnFromFeedback: boolean().notNull().default(true),
     /** null: the defaults (AI_LIMIT_DEFAULTS) */
     limits: jsonb().$type<AiLimits>(),
     lastTry: jsonb().$type<AiTryResult>(),

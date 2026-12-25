@@ -20,6 +20,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'always.dart';
 import 'attachment_parts.dart';
 import 'outbox_parts.dart';
 
@@ -850,6 +851,9 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
   late final _text = TextEditingController(text: widget.words);
   late final _pics = (id: widget.id, use: 'reject');
   ReviewRequestRejectCategory? _cat;
+
+  /// 「以后修…都这样」
+  var _always = false;
   var _busy = false;
   String? _error;
 
@@ -886,7 +890,9 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
           );
       ref.read(attachedProvider(widget.id).notifier).set(null);
       ref.read(attachmentsProvider(_pics).notifier).clear();
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (_always) rememberAlways(ref, L.of(context), ticketId: widget.id, text: _text.text);
+      Navigator.of(context).pop();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
     } finally {
@@ -959,6 +965,7 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
         ),
         const SizedBox(height: 8),
         AttachmentStrip(of: _pics),
+        AlwaysRow(ticketId: widget.id, on: _always, text: _text.text, onChanged: (v) => setState(() => _always = v)),
         const SizedBox(height: 18),
         GestureDetector(
           onTap: ready ? _send : null,

@@ -41,6 +41,47 @@
   cursor: pointer;
   flex: none;
 }
+.rv-check.is-disabled {
+  cursor: not-allowed;
+}
+.rv-check.is-disabled > span:last-child {
+  color: var(--text-3);
+}
+/* 打回时顺手记 (PC-AI同事-教它一次-各种状态) */
+.rv-always {
+  margin-top: 12px;
+}
+.rv-always .rv-check {
+  gap: 8px;
+}
+.rv-always .rv-check > span:last-child {
+  font-size: 13px;
+  font-weight: 600;
+}
+.rv-always .rv-check:not(.is-disabled) > span:last-child {
+  color: var(--text);
+}
+.wb-said {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 72px;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+  z-index: var(--z-toast);
+}
+.wb-said svg {
+  flex: none;
+  color: var(--ink-green);
+}
+.wb-said .is-wait svg {
+  color: var(--ink-orange);
+}
+.wb-said .is-bad svg {
+  color: var(--ink-red);
+}
 .rv-round {
   flex: none;
 }

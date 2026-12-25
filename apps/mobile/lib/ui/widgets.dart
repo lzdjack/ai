@@ -365,7 +365,7 @@ class CcPrimaryButton extends StatelessWidget {
   });
   final String label;
 
-  /// red, for what cannot be taken back (停用并交接)
+  /// red, for what cannot be taken back (停用并交接); red words on grey when [secondary] (删掉)
   final bool danger;
 
   /// the quieter one under a primary button: grey fill, dark words (用单点登录, 重新打开)
@@ -385,6 +385,11 @@ class CcPrimaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
+    final ink = !secondary
+        ? const Color(0xFFFFFFFF)
+        : danger
+        ? c.inkRed
+        : c.text;
     final enabled = onPressed != null && !busy;
     return GestureDetector(
       onTap: enabled ? onPressed : null,
@@ -413,11 +418,11 @@ class CcPrimaryButton extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (icon != null) ...[
-                      Icon(icon, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                      Icon(icon, size: 17, color: ink),
                       const SizedBox(width: 7),
                     ] else if (leading != null) ...[
                       IconTheme(
-                        data: IconThemeData(size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                        data: IconThemeData(size: 17, color: ink),
                         child: leading!,
                       ),
                       const SizedBox(width: 7),
@@ -428,17 +433,10 @@ class CcPrimaryButton extends StatelessWidget {
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: secondary ? c.text : const Color(0xFFFFFFFF),
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                     ),
-                    if (trailing != null) ...[
-                      const SizedBox(width: 7),
-                      Icon(trailing, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
-                    ],
+                    if (trailing != null) ...[const SizedBox(width: 7), Icon(trailing, size: 17, color: ink)],
                   ],
                 ),
         ),
@@ -451,7 +449,9 @@ class CcPrimaryButton extends StatelessWidget {
 class CcCheckbox extends StatelessWidget {
   const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label, this.strong = false});
   final bool value;
-  final ValueChanged<bool> onChanged;
+
+  /// null: greyed, not to be ticked now
+  final ValueChanged<bool>? onChanged;
   final String label;
 
   /// a confirmation that unlocks the button under it
@@ -462,24 +462,27 @@ class CcCheckbox extends StatelessWidget {
     final c = context.cc;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => onChanged(!value),
-      // a long label wraps under itself; the row keeps at least the touch height
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: CcSize.mTouch),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CcCheckMark(on: value),
-            const SizedBox(width: 9),
-            Flexible(
-              child: Text(
-                label,
-                style: strong
-                    ? TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)
-                    : TextStyle(fontSize: 15, color: c.text2),
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      child: Opacity(
+        opacity: onChanged == null ? .5 : 1,
+        // a long label wraps under itself; the row keeps at least the touch height
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CcCheckMark(on: value),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(
+                  label,
+                  style: strong
+                      ? TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)
+                      : TextStyle(fontSize: 15, color: c.text2),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

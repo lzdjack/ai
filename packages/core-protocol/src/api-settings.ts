@@ -3,6 +3,7 @@
 // workspace's AI settings. The model credential is sealed to the model proxy's key before it is
 // stored, so neither the API process nor an executor can read it back.
 import { Type, type Static } from 'typebox';
+import { Nullable } from './schema-kit.ts';
 import { RunnerSummary } from './api-ops.ts';
 import { RunnerComputerSlots } from './runner-transport.ts';
 
@@ -172,6 +173,8 @@ export const UpdateAiSettingsRequest = Type.Object(
     rev: Type.Integer({ minimum: 0 }),
     prompt: Type.Optional(Type.String({ maxLength: 4000 })),
     browser_repro: Type.Optional(Type.Boolean()),
+    /** 从打回里自己学（06 §16.20.1 第 26 条） */
+    learn_from_feedback: Type.Optional(Type.Boolean()),
     limits: Type.Optional(AiLimits),
   },
   closed,
@@ -215,45 +218,56 @@ export interface AiVisionResult {
 }
 
 /** One short request to the model, sent by the model proxy. */
-export interface AiTryResult {
-  ok: boolean;
-  ms: number;
-  error: string | null;
-  at: string;
-}
+export const AiTryResult = Type.Object({
+  ok: Type.Boolean(),
+  ms: Type.Number(),
+  error: Nullable(Type.String()),
+  at: Type.String(),
+});
+export type AiTryResult = Static<typeof AiTryResult>;
 
-export interface AiGatewayView {
+export const AiGatewayView = Type.Object({
   /** own: the workspace's; server: what this server was set up with; none: no model at all */
-  source: 'own' | 'server' | 'none';
-  api: string | null;
-  model: string | null;
+  source: Type.Enum(['own', 'server', 'none']),
+  api: Nullable(Type.String()),
+  model: Nullable(Type.String()),
   /** only of the workspace's own gateway */
-  base_url: string | null;
-  key_hint: string | null;
-}
+  base_url: Nullable(Type.String()),
+  key_hint: Nullable(Type.String()),
+});
+export type AiGatewayView = Static<typeof AiGatewayView>;
 
-export interface AiSettingsView {
-  rev: number;
-  can_edit: boolean;
+export const AiSettingsView = Type.Object({
+  rev: Type.Integer(),
+  can_edit: Type.Boolean(),
   /** the model proxy answers */
-  proxy_online: boolean;
-  gateway: AiGatewayView;
+  proxy_online: Type.Boolean(),
+  gateway: AiGatewayView,
   /** a server default exists, so the own gateway can be dropped */
-  server_default: boolean;
-  last_try: AiTryResult | null;
+  server_default: Type.Boolean(),
+  last_try: Nullable(AiTryResult),
   /** models of the gateway in use that may see screenshots */
-  vision_models: string[];
-  prompt: string;
-  browser_repro: boolean;
-  limits: AiLimits;
-  stats: {
-    runners_online: number;
-    requests: number;
-    failed: number;
-    avg_ms: number | null;
-  };
-  changes: { id: string; actor: string | null; at: string; fields: string[] }[];
-}
+  vision_models: Type.Array(Type.String()),
+  prompt: Type.String(),
+  browser_repro: Type.Boolean(),
+  learn_from_feedback: Type.Boolean(),
+  limits: AiLimits,
+  stats: Type.Object({
+    runners_online: Type.Integer(),
+    requests: Type.Integer(),
+    failed: Type.Integer(),
+    avg_ms: Nullable(Type.Integer()),
+  }),
+  changes: Type.Array(
+    Type.Object({
+      id: Type.String(),
+      actor: Nullable(Type.String()),
+      at: Type.String(),
+      fields: Type.Array(Type.String()),
+    }),
+  ),
+});
+export type AiSettingsView = Static<typeof AiSettingsView>;
 
 // ---------- 截图和录像保留 (06 §2.10) ----------
 

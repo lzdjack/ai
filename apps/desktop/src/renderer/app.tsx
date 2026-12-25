@@ -45,6 +45,7 @@ import {
   AiColleaguePage,
   FEED,
   REMEMBERED,
+  useAlways,
   useAboutTopic,
   type CodeLocation,
   FixerDialog,
@@ -1020,6 +1021,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     setSettingsProject(projectId);
     setDock('settings');
   };
+  const always = useAlways(aiApi.teach);
   const place = searched && searched.ticketId === detail?.id ? searched.release : undefined;
   const release = useReleaseTab({
     ws,
@@ -1035,6 +1037,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     onComplete: complete,
     onOpenExecutors: openExecutors,
     onOpenProject: openProject,
+    place: world.placeName(detail?.project_id ?? ''),
+    onAlways: always.remember,
     onReopen: () => setDialog('reopen'),
     onChanged: () => {
       leaveRound();
@@ -1230,6 +1234,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             blocked={aiBlocked}
             onBlockedClosed={() => setAiBlocked(false)}
             onOpenSkills={() => setDock('skills')}
+            onRemembered={() => {
+              setAiOpen(REMEMBERED);
+              setDock('ai');
+            }}
             onOpenTicket={(id) => openTicket(id, 'chat')}
           />
         ) : settingsSection === 'executors' ? (
@@ -1399,6 +1407,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           connectors={connectors}
           onOpenExecutors={openExecutors}
           onOpenProject={openProject}
+          placeName={world.placeName}
+          onAlways={always.remember}
           onRollback={slots.openRollback}
           onConfigure={
             releaseTodo
@@ -1419,6 +1429,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             setDock('chat');
           }}
         />
+        {always.toast}
       </Shell>
     );
 
@@ -1666,6 +1677,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
               : (current.delivery.repos[0]?.head_sha.slice(0, 7) ?? '')
           }
           restart={detail.restart}
+          place={world.placeName(detail.project_id)}
           draft={draft}
           location={reviewTabs.attached}
           onLocationRemove={() => reviewTabs.setAttached(null)}
@@ -1696,6 +1708,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                   }
                 : {}),
             });
+            if (v.always)
+              always.remember({
+                text: v.comment,
+                projectId: detail.project_id,
+                ticketId: detail.id,
+              });
             reviewTabs.setAttached(null);
             setDraft(null);
             setDialog(null);
@@ -1731,6 +1749,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       ) : null}
       {release.dialogs}
       {reviewTabs.dialog}
+      {always.toast}
       {slots.drawer}
       {fixer && fixerIssue ? (
         <FixerDialog

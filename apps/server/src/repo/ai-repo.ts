@@ -1,6 +1,6 @@
 // AI 会话和用量的库读写：会话列表变了时写用户级变更（docs/06 §16.3）；AI 步骤用了多少（docs/06 §2.4，
 // 设置 → 全局 AI「运行情况」），按模型代理给每一步计的数算，只有 AI 步骤有。
-import type { UserChangeKind } from '@cloudcraft/core-protocol';
+import type { HostUsageSource, UserChangeKind } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { aiSessions, userChanges } from '../db/schema/index.ts';
@@ -69,16 +69,17 @@ export async function aiRunsSince(tx: Tx, since: string) {
   return r.rows.map((x) => ({ ...x, at: new Date(x.at).toISOString() }));
 }
 
-/** The AI colleague's answers of the transaction's workspace since a time, summed by day and model. */
+/** What the transaction's workspace used outside tickets since a time, summed by day, source and model. */
 export async function assistantUsageSince(tx: Tx, since: string, timezone: string) {
   const r = await tx.execute<{
     day: string;
+    source: HostUsageSource;
     model: string;
     input: number;
     output: number;
     cache_read: number;
   }>(sql`
-    select day::text as day, model, input::float8 as input, output::float8 as output,
+    select day::text as day, source, model, input::float8 as input, output::float8 as output,
            cache_read::float8 as cache_read
       from app_assistant_usage(${since}::timestamptz, ${timezone})
      order by day`);

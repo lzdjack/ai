@@ -84,6 +84,7 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import { noteCorrection } from './learning-service.ts';
 import { canDecide, decidersOf } from './lesson-service.ts';
 import {
   answerInfoRequestTx,
@@ -450,6 +451,7 @@ export async function moveTicketProjectTx(
         previous: from as never,
         byUser: o.actor,
       });
+    if (sorted && o.actor) await noteCorrection(tx, ctx, 'triage', projectId, 'project');
     const [now] = await tx.select().from(tickets).where(eq(tickets.id, ticket.id));
     await publish(tx, ctx, {
       entity: 'ticket',
@@ -697,6 +699,8 @@ async function applyTriageFieldTx(
     previous: previous as never,
     byUser: opts.actorUserId,
   });
+  if (opts.actorUserId && (opts.mode === 'change' || opts.mode === 'undo'))
+    await noteCorrection(tx, ctx, 'triage', updatedTicket.projectId, key);
 
   await publish(tx, ctx, {
     entity: 'ticket',

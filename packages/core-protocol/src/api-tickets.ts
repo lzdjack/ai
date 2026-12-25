@@ -634,6 +634,13 @@ export const TicketRound = Type.Object({
   repro_env: ReproEnv,
   /** names of the rules its AI steps loaded */
   skills: Type.Array(Type.String()),
+  /** 这一轮带上的「记住的事」（06 §16.20.1 第 13、16a 条）；by 为空：AI 自己从打回里学到的，或者后来删掉了 */
+  lessons: Type.Array(
+    Type.Object({
+      text: Type.String(),
+      by: Nullable(Type.Object({ name: Type.String(), me: Type.Boolean(), left: Type.Boolean() })),
+    }),
+  ),
   flow_id: Nullable(Type.String()),
   /** the round's automatic steps as its workflow version names them, with the latest attempt */
   steps: Type.Array(

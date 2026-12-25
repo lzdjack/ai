@@ -9,6 +9,7 @@ import {
   maskSecrets,
   type ApproveLessonRequest,
   type CreatedLesson,
+  LESSON_MATCH_MAX,
   LESSON_MATCH_MIN,
   type CreateLessonRequest,
   type DeleteLessonQuery,
@@ -26,6 +27,7 @@ import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.t
 import { projects, sharedLessons, tickets, users } from '../db/schema/index.ts';
 import { insertRow, redact, softDelete, updateRow } from '../db/write.ts';
 import {
+  alreadySaid,
   appendRoundLessons,
   countActive,
   countPendingBy,
@@ -78,10 +80,9 @@ export async function decidersOf(tx: Tx, projectId: string | null) {
 const HOUR_MS = 3_600_000;
 
 async function askDeciders(tx: Tx, ctx: ActorCtx, l: Lesson): Promise<string[]> {
-  const [by] = await tx
-    .select({ name: users.displayName })
-    .from(users)
-    .where(eq(users.id, l.proposedBy));
+  const [by] = l.proposedBy
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, l.proposedBy))
+    : [];
   const hour = Math.floor(Date.now() / HOUR_MS);
   const deciders = await decidersOf(tx, l.projectId);
   for (const u of deciders) {
@@ -92,7 +93,9 @@ async function askDeciders(tx: Tx, ctx: ActorCtx, l: Lesson): Promise<string[]> 
       dedupeKey: `lesson_pending:${l.projectId ?? 'team'}:${hour}`,
       refType: 'shared_lesson',
       refId: l.id,
-      title: tr('notify.lesson_pending.title', { name: by?.name ?? '' }),
+      title: by
+        ? tr('notify.lesson_pending.title', { name: by.name })
+        : tr('notify.lesson_pending.title_learned'),
       body: l.text,
     });
   }
@@ -254,7 +257,7 @@ export async function createLessonTx(
     text,
     use,
     projectId,
-    source: match !== undefined ? 'place' : by ? 'chat' : 'manual',
+    source: match !== undefined ? 'place' : by ? 'chat' : (req.source ?? 'manual'),
     match: match ?? null,
     sourceTicketId: req.source_ticket_id ?? null,
     replacesId: req.replaces_id,
@@ -358,6 +361,53 @@ async function propose(
   // 认不定是他说的不去惊动别人，只放在「AI 记住的」最前面
   const deciders = now || !trusted ? [] : await askDeciders(tx, ctx, row);
   return { ...(await rowOf(tx, row)), similar, deciders };
+}
+
+/**
+ * 从打回里学到的（第 26 条）：没有人亲口教过，一律等能点头的人点头；像有密码的、太长的、已经记着的不提。
+ * 说代码在哪的只给那段话，句子由系统拼。
+ */
+export async function proposeLearned(
+  tx: Tx,
+  ctx: ActorCtx,
+  o: {
+    text?: string;
+    match?: string;
+    use: LessonUse;
+    projectId: string | null;
+    topic: string;
+    ticketIds: string[];
+  },
+): Promise<void> {
+  const match = o.match ?? null;
+  if (match && (match.length < LESSON_MATCH_MIN || match.length > LESSON_MATCH_MAX)) return;
+  let text;
+  try {
+    text = match
+      ? await placeText(tx, { match, project_id: o.projectId }, match)
+      : lessonText(o.text ?? '');
+  } catch (e) {
+    if (e instanceof ApiFailure && e.code === 'lesson.text_invalid') return;
+    throw e;
+  }
+  await lockLessons(tx, ctx.workspaceId);
+  if (await alreadySaid(tx, { text, use: o.use, projectId: o.projectId })) return;
+  const [old] = match
+    ? await placeLessonsOf(tx, match)
+    : await similarLessons(tx, { text, use: o.use, projectId: o.projectId });
+  const row = await insertRow(tx, ctx, sharedLessons, {
+    text,
+    usedFor: o.use,
+    projectId: o.projectId,
+    status: 'pending',
+    source: 'feedback',
+    match,
+    topic: o.topic,
+    ticketIds: o.ticketIds,
+    sourceTrust: 'untrusted',
+    replacesId: old?.id ?? null,
+  });
+  await askDeciders(tx, ctx, row);
 }
 
 /** 两个人同时改：说出是谁刚改的，页面先给看那个人写的 */

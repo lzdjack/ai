@@ -12,6 +12,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { AlwaysRow, canAlways } from './always.tsx';
 import {
   Checkbox,
   FailedChecks,
@@ -71,6 +72,7 @@ export interface RejectDraft {
   comment: string;
   category?: (typeof REJECT_CHIPS)[number] | undefined;
   restart_from?: string;
+  always?: boolean;
 }
 
 /** What is still wrong, in the reviewer's words, and the quick reasons under it. */
@@ -122,6 +124,8 @@ export function RejectDialog(p: {
   sha: string | null;
   /** the "all nodes" dropdown: where the ticket starts again; absent → the template's default */
   restart?: RestartChoices | null;
+  /** 以后修哪儿都这样：审核和复测打回时才有这一行 */
+  place?: string | undefined;
   /** what was written before, e.g. while another line was being picked */
   draft?: RejectDraft | null;
   /** the code position that goes along, picked in the code tab */
@@ -134,6 +138,8 @@ export function RejectDialog(p: {
     comment: string;
     category?: (typeof REJECT_CHIPS)[number];
     restart_from?: string;
+    /** 勾了「以后都这样」：打回成功以后把意见记下来 */
+    always: boolean;
   }) => Promise<void>;
 }) {
   const t = useT();
@@ -146,6 +152,13 @@ export function RejectDialog(p: {
   const [category, setCategory] = useState<(typeof REJECT_CHIPS)[number] | undefined>(
     p.draft?.category,
   );
+  const [ticked, setTicked] = useState(p.draft?.always ?? false);
+  const mayAlways =
+    !!p.place &&
+    canAlways(
+      comment,
+      REJECT_CHIPS.map((c) => t(`wb.reject.cat.${c}`)),
+    );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
@@ -153,6 +166,7 @@ export function RejectDialog(p: {
     setError(null);
     try {
       await p.onSubmit({
+        always: ticked && mayAlways,
         comment: comment.trim(),
         ...(category ? { category } : {}),
         ...(from ? { restart_from: from } : {}),
@@ -225,6 +239,14 @@ export function RejectDialog(p: {
         onComment={setComment}
         onCategory={setCategory}
       />
+      {p.place ? (
+        <AlwaysRow
+          place={p.place}
+          on={ticked && mayAlways}
+          disabled={!mayAlways}
+          onChange={setTicked}
+        />
+      ) : null}
       {p.location ? (
         <>
           <div className="wb-flabel" style={{ marginTop: 12 }}>
@@ -246,6 +268,7 @@ export function RejectDialog(p: {
                     comment,
                     ...(category ? { category } : {}),
                     ...(from ? { restart_from: from } : {}),
+                    always: ticked,
                   })
                 }
               >

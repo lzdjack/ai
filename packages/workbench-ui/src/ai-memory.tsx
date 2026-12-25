@@ -204,7 +204,8 @@ function metaOf(r: RememberedRow, me: string, t: Translate): string {
     return parts.join(' · ');
   }
   const refs = r.from.ticket_refs;
-  if (r.from.kind === 'review' && refs.length)
+  // 打回时勾了「以后都这样」的有教的人；AI 自己学到的没有
+  if (r.from.kind === 'feedback' && refs.length)
     parts.push(t('remembered.learned', { n: refs.length }));
   else if (r.by) {
     const by =
@@ -319,6 +320,7 @@ function Row(p: {
   onChanged: () => Promise<RememberedList | undefined>;
   onDelete: (r: RememberedRow) => void;
   onUnused: () => void;
+  onOpenTicket: (id: string) => void;
 }) {
   const t = useT();
   const { r, calls } = p;
@@ -433,11 +435,22 @@ function Row(p: {
               ? `${r.scope_text} · ${t('remembered.changed_by', { who: clash.who })}`
               : metaOf(r, p.me, t)}
           </span>
-          {r.status === 'pending' && r.from.kind === 'review' && r.from.ticket_refs.length ? (
-            <span className="f12 t2 mono">
-              {r.from.ticket_refs.join(t('remembered.names_sep'))}
+          {r.from.said.map((x) => (
+            <span key={`${x.ticket_id}|${x.at}`} className="f12 t2 rm-said" title={x.text}>
+              <button
+                type="button"
+                className="rv-plain mono wb-link"
+                onClick={() => p.onOpenTicket(x.ticket_id)}
+              >
+                {x.ticket_ref}
+              </button>
+              {t('remembered.said', {
+                text: x.text,
+                who: x.by.user_id === p.me ? t('remembered.you') : x.by.name,
+                at: dateOf(x.at, t),
+              })}
             </span>
-          ) : null}
+          ))}
           {waits ? <span className="f12 t3">{t('remembered.wait_note', { who })}</span> : null}
         </div>
         {waits ? <span className="f12 rm-wait">{t('remembered.wait', { who })}</span> : null}
@@ -611,6 +624,7 @@ export function RememberedMain(p: {
   calls: AiCalls;
   /** 我是谁：「你教的」 */
   me: string;
+  onOpenTicket: (id: string) => void;
 }) {
   const t = useT();
   const { book, calls } = p;
@@ -686,6 +700,7 @@ export function RememberedMain(p: {
         onChanged={reload}
         onDelete={remove}
         onUnused={seeUnused}
+        onOpenTicket={p.onOpenTicket}
       />
     );
   return (

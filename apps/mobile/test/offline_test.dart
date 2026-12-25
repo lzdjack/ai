@@ -83,6 +83,7 @@ Map<String, Object?> _detail(String id, String title) => {
     {
       'round_no': 1,
       'started_at': _now,
+      'lessons': <Object?>[],
       'cause': 'initial',
       'repro_env': {'name': '测试环境', 'url': null, 'tier': 'test_gate', 'missing': null},
       'status': 'fixing',

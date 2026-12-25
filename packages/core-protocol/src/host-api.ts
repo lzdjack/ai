@@ -218,9 +218,12 @@ export interface HostUsageRun {
   cache_read: number;
   at: string;
 }
-/** The assistant's answers of the workspace on one day with one model, summed. */
+/** assistant：AI 同事的回答；learning：从打回里学（06 §16.20.1 第 26 条） */
+export type HostUsageSource = 'assistant' | 'learning';
+/** What the workspace's AI used outside tickets on one day with one model for one thing, summed. */
 export interface HostUsageDay {
   day: string;
+  source: HostUsageSource;
   model: string;
   input: number;
   output: number;

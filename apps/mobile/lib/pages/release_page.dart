@@ -20,6 +20,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'account_sheet.dart';
+import 'always.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart' show StepDot;
 import 'round_reopen.dart';
@@ -1491,8 +1492,11 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           _note([l.mRelRetestOn(r.sha, r.version)].join(), l.mRelYouTest),
           _pair(
             reject: l.mTkReject,
-            onReject: () =>
-                _comment(l.relRecRejectTitle(r.version), (text) => _n.retest(r.taskId, pass: false, comment: text)),
+            onReject: () => _comment(
+              l.relRecRejectTitle(r.version),
+              (text) => _n.retest(r.taskId, pass: false, comment: text),
+              always: true,
+            ),
             approve: _GreenButton(
               label: l.relPillRetestPassed,
               busy: _busy,
@@ -1663,10 +1667,12 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
   }
 
   /// 打回 with what is wrong: the words go to the fixer and the Bot.
-  Future<void> _comment(String title, Future<void> Function(String text) send) => showCupertinoModalPopup<void>(
-    context: context,
-    builder: (_) => _CommentSheet(title: title, send: send),
-  );
+  /// [always]: 复测打回能勾「以后修…都这样」
+  Future<void> _comment(String title, Future<void> Function(String text) send, {bool always = false}) =>
+      showCupertinoModalPopup<void>(
+        context: context,
+        builder: (_) => _CommentSheet(title: title, send: send, alwaysOf: always ? widget.id : null),
+      );
 }
 
 /// `.btn-ok`: 复测通过 in green.
@@ -1703,17 +1709,21 @@ class _GreenButton extends StatelessWidget {
   }
 }
 
-class _CommentSheet extends StatefulWidget {
-  const _CommentSheet({required this.title, required this.send});
+class _CommentSheet extends ConsumerStatefulWidget {
+  const _CommentSheet({required this.title, required this.send, this.alwaysOf});
   final String title;
   final Future<void> Function(String text) send;
 
+  /// 哪张单：意见能顺手记成以后都这样；空：不出这一行
+  final String? alwaysOf;
+
   @override
-  State<_CommentSheet> createState() => _CommentSheetState();
+  ConsumerState<_CommentSheet> createState() => _CommentSheetState();
 }
 
-class _CommentSheetState extends State<_CommentSheet> {
+class _CommentSheetState extends ConsumerState<_CommentSheet> {
   final _text = TextEditingController();
+  var _always = false;
   var _busy = false;
   String? _error;
 
@@ -1736,7 +1746,11 @@ class _CommentSheetState extends State<_CommentSheet> {
     });
     try {
       await widget.send(_text.text.trim());
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (widget.alwaysOf case final id? when _always) {
+        rememberAlways(ref, L.of(context), ticketId: id, text: _text.text);
+      }
+      Navigator.of(context).pop();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
     } finally {
@@ -1782,6 +1796,8 @@ class _CommentSheetState extends State<_CommentSheet> {
             border: Border.all(color: c.focusRing, width: 1.5),
           ),
         ),
+        if (widget.alwaysOf case final id?)
+          AlwaysRow(ticketId: id, on: _always, text: _text.text, onChanged: (v) => setState(() => _always = v)),
         const SizedBox(height: 16),
         GestureDetector(
           onTap: ready ? _go : null,

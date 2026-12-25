@@ -12,6 +12,7 @@ import {
 } from '../repo/lessons-repo.ts';
 import { tr, type Locale } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
+import { learnedFrom } from './learning-service.ts';
 import { canDecide, decidersOf } from './lesson-service.ts';
 
 const PAGE = 50;
@@ -86,6 +87,14 @@ async function toRows(
         x.project_id,
         (await decidersOf(tx, x.project_id)).map((d) => d.name),
       );
+    const learned =
+      x.pending && x.topic
+        ? await learnedFrom(tx, {
+            topic: x.topic,
+            ticketIds: x.ticket_ids,
+            at: new Date(x.created_at),
+          })
+        : [];
     out.push({
       ref: { kind: x.kind, id: x.id },
       text: x.text,
@@ -94,6 +103,13 @@ async function toRows(
       from: {
         kind: x.source,
         ticket_refs: x.ticket_ids.flatMap((id) => refs.get(id) ?? []),
+        said: learned.map((c) => ({
+          ticket_id: c.ticketId,
+          ticket_ref: c.ticketNo,
+          text: c.said,
+          by: { user_id: c.by.id, name: c.by.name },
+          at: c.at.toISOString(),
+        })),
       },
       status: x.pending ? 'pending' : 'active',
       used_60d: x.kind === 'shared' && !x.pending ? (used.get(x.id) ?? 0) : null,

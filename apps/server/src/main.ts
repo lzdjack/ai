@@ -43,6 +43,8 @@ import {
   opsSettings,
   pluginSettings,
   pushSettings,
+  learningLimits,
+  learningSettings,
   secondReviewSettings,
   sourceSettings,
   findCodeSettings,
@@ -51,6 +53,7 @@ import {
 import { startSysLoop } from './sys.ts';
 import { dockerProvider } from '@cloudcraft/docker-sandbox';
 import { k8sProvider } from './service/k8s-provider.ts';
+import { configureLearning } from './service/learning-service.ts';
 import { configureRoundLessons } from './service/lesson-service.ts';
 import { configureSkills } from './service/skill-service.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
@@ -73,6 +76,7 @@ configureOutbound({
 configureGitAddresses(addressAllowed);
 // how much of what the team wrote down a round carries, wherever the round is started (06 §16.20)
 configureRoundLessons(c.CC_AI_ROUND_LESSON_TOKENS);
+configureLearning(learningLimits(c));
 configureSkills({ catalogMax: c.CC_AI_SKILL_CATALOG_MAX, staleDays: c.CC_LEARNING_STALE_DAYS });
 // the master key is read only where keys are used: never in an AI worker (06 §16.2 D9)
 const sources = role === 'ai-worker' ? null : await sourceSettings(c);
@@ -142,6 +146,7 @@ if (role === 'sys' || role === 'all')
     // the check runner judges deliveries as its own database account (06 §16.12)
     checker: createDb(databaseUrls(c).checker, { max: 2 }),
     second: secondReviewSettings(c),
+    learning: learningSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
     push: pushSettings(c),

@@ -207,6 +207,12 @@ export const ConfigSchema = Type.Object({
   // Skill（06 §16.20）：修单每一步的目录最多列几份给 AI；多少天没被加载或读过就在 Skills 页提醒
   CC_AI_SKILL_CATALOG_MAX: Type.Integer({ minimum: 5, maximum: 100, default: 30 }),
   CC_LEARNING_STALE_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 60 }),
+  // 从打回里自己学（06 §16.20.1 第 26 条）：多少天内满几次同类的纠正就起草一句、不同意以后多少天不再提、
+  // 每个空间每天最多用多少 token（0 = 不起草）
+  CC_LEARNING_WINDOW_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 60 }),
+  CC_LEARNING_MIN_SAME: Type.Integer({ minimum: 2, maximum: 20, default: 2 }),
+  CC_LEARNING_QUIET_DAYS: Type.Integer({ minimum: 0, maximum: 365, default: 30 }),
+  CC_LEARNING_DAILY_TOKENS: Type.Integer({ minimum: 0, default: 100_000 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址
   CC_AUTH_SECRET: Secret,

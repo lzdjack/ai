@@ -4,7 +4,7 @@ import { LESSON_SIMILAR_MIN } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
-import { rounds, sharedLessons, users } from '../db/schema/index.ts';
+import { rounds, sharedLessons, users, workspaceMembers } from '../db/schema/index.ts';
 
 type AnyTx = Tx | Orm;
 export type Lesson = typeof sharedLessons.$inferSelect;
@@ -130,6 +130,36 @@ export async function lessonTexts(tx: AnyTx, ids: string[]): Promise<Map<string,
   return new Map(rows.map((r) => [r.id, r.text]));
 }
 
+/** 按编号取是谁教的，和他是不是已经离开（删掉的、AI 自己学到的取不到） */
+export async function lessonTeachers(
+  tx: AnyTx,
+  ids: string[],
+): Promise<Map<string, { user_id: string; name: string; left: boolean }>> {
+  if (!ids.length) return new Map();
+  const rows = await tx
+    .select({
+      id: sharedLessons.id,
+      user_id: users.id,
+      name: users.displayName,
+      member: workspaceMembers.id,
+    })
+    .from(sharedLessons)
+    .innerJoin(users, eq(users.id, sharedLessons.proposedBy))
+    .leftJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, sharedLessons.workspaceId),
+        eq(workspaceMembers.userId, users.id),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    )
+    .where(and(inArray(sharedLessons.id, ids), live));
+  return new Map(
+    rows.map((r) => [r.id, { user_id: r.user_id, name: r.name, left: r.member === null }]),
+  );
+}
+
 /** 生效的几条：修单用的按范围数，分单用的全空间一起数（withAllProjects 里调） */
 export async function countActive(
   tx: Tx,
@@ -190,6 +220,24 @@ export async function similarLessons(
     .limit(5);
 }
 
+/** 一字不差的已经记着了，或者正等人点头 */
+export async function alreadySaid(
+  tx: Tx,
+  o: { text: string; use: LessonUse; projectId: string | null },
+): Promise<boolean> {
+  const n = await tx.$count(
+    sharedLessons,
+    and(
+      live,
+      inArray(sharedLessons.status, ['active', 'pending']),
+      eq(sharedLessons.usedFor, o.use),
+      inProject(o.projectId),
+      eq(sharedLessons.text, o.text),
+    ),
+  );
+  return n > 0;
+}
+
 /** 这一轮后来查到的追加进快照（第 16a 条） */
 export async function appendRoundLessons(tx: Tx | Orm, roundId: string, add: RoundLesson[]) {
   if (!add.length) return;
@@ -243,6 +291,9 @@ export interface RememberedRaw extends Record<string, unknown> {
   source: LessonSource;
   match: string | null;
   ticket_ids: string[];
+  /** AI 自己学来的：哪一类纠正、什么时候写的 */
+  topic: string | null;
+  created_at: string;
   pending: boolean;
   /** 等我点头 */
   mine_to_decide: boolean;
@@ -282,16 +333,21 @@ const uuids = (ids: string[]) =>
       )}]`
     : sql`'{}'::uuid[]`;
 
-/** 三处拼成一样的行：全队共用的（看得到的项目）、本人的记忆、本人记住的要求 */
+/**
+ * 三处拼成一样的行：全队共用的（看得到的项目）、本人的记忆、本人记住的要求。AI 从某个项目的纠正里学来、全队都用的，
+ * 点头之前只给能点头的人看：别人可能看不到那个项目
+ */
 const remembered = (r: Reader): SQL => sql`
   select 'shared' as kind, l.id, l.text, l.used_for, l.project_id, p.name as project_name,
          null::text as session_title, false as in_session,
          u.id as by_id, u.display_name as by_name,
-         not exists (select 1 from workspace_members m where m.user_id = l.proposed_by
-                       and m.status = 'active' and m.deleted_at is null) as by_left,
+         l.proposed_by is not null
+           and not exists (select 1 from workspace_members m where m.user_id = l.proposed_by
+                             and m.status = 'active' and m.deleted_at is null) as by_left,
          l.source, l.match,
          l.ticket_ids || case when l.source_ticket_id is null or l.source_ticket_id = any(l.ticket_ids)
                               then '{}'::uuid[] else array[l.source_ticket_id] end as ticket_ids,
+         l.topic, l.created_at,
          l.status = 'pending' as pending,
          l.status = 'pending' and case when l.project_id is null then ${r.team}::boolean
                                        else l.project_id = any(${uuids(r.managed)}) end as mine_to_decide,
@@ -301,15 +357,16 @@ const remembered = (r: Reader): SQL => sql`
     left join users u on u.id = l.proposed_by
    where l.deleted_at is null and l.status in ('pending', 'active')
      and (l.project_id is null or l.project_id = any(app_visible_to(${r.userId}::uuid)))
+     and (l.source <> 'feedback' or l.project_id is not null or l.status <> 'pending' or ${r.team}::boolean)
   union all
   select 'mine', m.id, m.text, null, null, null, null, false, null, null, false, 'chat', null, '{}'::uuid[],
-         m.status = 'pending_confirm', m.status = 'pending_confirm', null, m.rev, m.updated_at
+         null, m.created_at, m.status = 'pending_confirm', m.status = 'pending_confirm', null, m.rev, m.updated_at
     from memory_items m
    where m.owner_user_id = ${r.userId}::uuid and m.deleted_at is null
      and m.status in ('active', 'pending_confirm')
   union all
   select 'rule', c.id, c.text, null, null, null, s.title, c.scope = 'session', null, null, false, 'chat', null,
-         '{}'::uuid[], false, false, c.expires_at, c.rev, c.updated_at
+         '{}'::uuid[], null, c.created_at, false, false, c.expires_at, c.rev, c.updated_at
     from constraints c
     left join ai_sessions s on s.id = c.session_id
    where c.owner_user_id = ${r.userId}::uuid and c.deleted_at is null

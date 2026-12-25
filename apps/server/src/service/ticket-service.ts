@@ -95,6 +95,7 @@ import { botAccounts } from './env-account-service.ts';
 import { retireMergeRequests } from './merge-cleanup.ts';
 import { guessedPlaces } from '../repo/find-code-repo.ts';
 import { pushedThroughProxy } from '../repo/git-push-repo.ts';
+import { lessonTeachers } from '../repo/lessons-repo.ts';
 import { roundTasks } from './ai-task-service.ts';
 import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
@@ -111,6 +112,7 @@ import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
+import { noteCorrection } from './learning-service.ts';
 import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
@@ -1778,6 +1780,9 @@ export function ticketDetail(
       const runs = flowIds.length
         ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
         : [];
+      const teachers = await lessonTeachers(tx, [
+        ...new Set(rs.flatMap((r) => r.lessonsSnapshot.map((x) => x.id))),
+      ]);
       const roundTask = await roundTaskOf(tx, t, rs);
       const acceptances = await roundAcceptances(tx, id, t.projectId, flowIds);
       const handedOver = (flowId: string | null) =>
@@ -1936,6 +1941,13 @@ export function ticketDetail(
             })),
             repro_env: r.reproEnv ?? upcoming!,
             skills: skillNames(r.skillsSnapshot as SkillsSnapshot | null),
+            lessons: r.lessonsSnapshot.map((x) => {
+              const by = teachers.get(x.id);
+              return {
+                text: x.text,
+                by: by ? { name: by.name, me: by.user_id === userId, left: by.left } : null,
+              };
+            }),
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),
             auto_retries: autoRetriesOf(r.flowInstanceId),
@@ -2141,6 +2153,7 @@ export async function reviewIn(
       category: req.reject_category ?? null,
       location: req.location ?? null,
     });
+    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
     return;
   }
   await tellAuthorFixed(tx, ctx, t.id);
@@ -2242,6 +2255,7 @@ export async function reopenRound(
       restartFrom,
       category: req.reject_category ?? null,
     });
+    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
   });
   return ticketDetail(db, userId, ws, id);
 }

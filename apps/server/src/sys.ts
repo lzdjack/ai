@@ -20,6 +20,7 @@ import { ensureDomainRechecks, runDomainRechecks } from './service/domain-servic
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runAttaching } from './service/find-code-attach.ts';
 import { runFindCode, type FindCodeSettings } from './service/find-code-service.ts';
+import { runLearning, type LearningSettings } from './service/learning-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { runInfoRequests } from './service/info-request-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
@@ -70,6 +71,8 @@ export function startSysLoop(
     checker?: Db;
     /** another model's look at deliveries (06 §5.7 item 6); without it none is asked for */
     second?: SecondReviewSettings;
+    /** 从打回里学着写一句（06 §16.20.1 第 26 条）；没有就不学 */
+    learning?: LearningSettings;
     /** health numbers and their alerts (06 §13.5); without it nothing is watched */
     ops?: OpsSettings;
     /** how often cc-sys looks for due ops watch items (each workspace has its own period) */
@@ -154,6 +157,15 @@ export function startSysLoop(
     ? setInterval(() => {
         looking = looking.then(() =>
           runSecondReviews(db, o.second!, owner).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, stepIntervalMs)
+    : null;
+  // 从打回里学（06 §16.20.1 第 26 条）：要等模型，自己一条线
+  let studying: Promise<unknown> = Promise.resolve();
+  const study = o.learning
+    ? setInterval(() => {
+        studying = studying.then(() =>
+          runLearning(db, o.learning!, owner).catch((e: unknown) => o.onError?.(e)),
         );
       }, stepIntervalMs)
     : null;
@@ -366,6 +378,7 @@ export function startSysLoop(
       if (deliver) clearInterval(deliver);
       clearInterval(node);
       if (look) clearInterval(look);
+      if (study) clearInterval(study);
       if (collect) clearInterval(collect);
       if (watch) clearInterval(watch);
       clearInterval(digest);
@@ -400,6 +413,7 @@ export function startSysLoop(
       await delivering;
       await noding;
       await looking;
+      await studying;
       await o.checker?.close();
     },
   };

@@ -29,16 +29,15 @@ export const sharedLessons = workspaceTable(
     usedFor: text().notNull().default('fix'),
     text: text().notNull(),
     status: text().notNull().default('pending'),
-    proposedBy: uuid()
-      .notNull()
-      .references(() => users.id),
+    /** 谁教的；AI 从打回里学来的没有人 */
+    proposedBy: uuid().references(() => users.id),
     decidedBy: uuid().references(() => users.id),
     decidedAt: timestamp({ withTimezone: true }),
     rejectReason: text(),
     source: text().notNull(),
     /** 代码在哪：原单里逐字的一小段，由系统拿去匹配，不进系统提示 */
     match: text(),
-    /** 从打回里学用（第 26 条） */
+    /** 从打回里学来的（第 26 条）：`来源/项目/主题`，同一主题不重复起草 */
     topic: text(),
     sourceTicketId: uuid(),
     sourceTrust: text().notNull(),
@@ -75,6 +74,14 @@ export const sharedLessons = workspaceTable(
     enumCheck('shared_lessons_used_for_check', 'used_for', LESSON_USES),
     enumCheck('shared_lessons_status_check', 'status', LESSON_STATUSES),
     enumCheck('shared_lessons_source_check', 'source', LESSON_SOURCES),
+    // 只有 AI 从打回里学来的没有教的人，也都说得出是哪一类纠正
+    check(
+      'shared_lessons_learned_check',
+      sql`(${t.source} = 'feedback') = (${t.proposedBy} is null) and (${t.source} = 'feedback') = (${t.topic} is not null)`,
+    ),
+    index('shared_lessons_topic_idx')
+      .on(t.workspaceId, t.topic)
+      .where(sql`topic is not null`),
     enumCheck('shared_lessons_source_trust_check', 'source_trust', AI_TRUST),
     check(
       'shared_lessons_text_check',

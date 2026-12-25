@@ -10,6 +10,7 @@ import {
   ReleaseEmpty,
   ReleaseList,
   groupReleases,
+  type useAlways,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ticketCalls } from './api.ts';
@@ -37,6 +38,9 @@ export function ReleasePage(p: {
   onOpenExecutors?: () => void;
   /** 去设置 ›: the ticket's project in Settings */
   onOpenProject?: (projectId: string) => void;
+  placeName: (projectId: string) => string;
+  /** 复测打回时勾了「以后都这样」 */
+  onAlways: ReturnType<typeof useAlways>['remember'];
 }) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(p.ws), [p.ws]);
@@ -81,6 +85,8 @@ export function ReleasePage(p: {
     onOpenChange: ticketId ? () => p.onOpenTicket(ticketId, 'code') : null,
     onOpenExecutors: p.onOpenExecutors ?? null,
     onOpenProject: p.onOpenProject ?? null,
+    place: p.placeName(detail?.project_id ?? ''),
+    onAlways: p.onAlways,
     onComplete: ticketId
       ? async (confirmed) => {
           const d = await calls.complete(ticketId, confirmed ? { confirm_unfinished: true } : {});

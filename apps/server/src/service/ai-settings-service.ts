@@ -85,6 +85,10 @@ export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   };
 }
 
+/** 从打回里自己学开着没有（06 §16.20.1 第 26 条）；没改过设置的空间是开着的 */
+export const learnsFromFeedback = async (tx: Tx): Promise<boolean> =>
+  (await rowOf(tx))?.s.learnFromFeedback ?? true;
+
 /** Where the models in use are: protocol and address; null: no model at all. */
 function placeOf(r: Awaited<ReturnType<typeof rowOf>>, info: ModelProxyInfo | null) {
   if (own(r)) return { api: r!.s.api ?? '', address: r!.s.baseUrl ?? '' };
@@ -168,6 +172,7 @@ async function view(tx: Tx, userId: string, info: ModelProxyInfo | null): Promis
     vision_models: await visionModels(tx, info),
     prompt: r?.s.prompt ?? '',
     browser_repro: r?.s.browserRepro ?? true,
+    learn_from_feedback: r?.s.learnFromFeedback ?? true,
     limits: { ...AI_LIMIT_DEFAULTS, ...r?.s.limits },
     stats: {
       runners_online: online.length,
@@ -216,6 +221,9 @@ export async function updateAiSettings(
       {
         ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
         ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
+        ...(req.learn_from_feedback !== undefined
+          ? { learnFromFeedback: req.learn_from_feedback }
+          : {}),
         ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
       },
       { expectedRev: req.rev },

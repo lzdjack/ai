@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/lessons.dart';
 import '../core/theme.dart';
 import '../core/triage.dart';
 import '../l10n/app_localizations.dart';
@@ -44,6 +45,7 @@ class _TeamAgentPageState extends ConsumerState<TeamAgentPage> {
     final c = context.cc;
     final async = ref.watch(teamAgentProvider);
     final view = async.value;
+    final learn = ref.watch(aiSettingsProvider).value;
 
     return CcPushedPage(
       child: Column(
@@ -102,6 +104,33 @@ class _TeamAgentPageState extends ConsumerState<TeamAgentPage> {
                         ),
                       ),
                       if (_error != null) CcErrorText(_error!),
+                      // 从打回里自己学（SE8）：没读到就不出这一行
+                      if (learn != null) ...[
+                        const SizedBox(height: 12),
+                        CcCard(
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 52),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(l.taLearnOn, style: TextStyle(fontSize: 15, color: c.text)),
+                                    ),
+                                    CcSwitch(
+                                      value: learn.learnFromFeedback,
+                                      onChanged: learn.canEdit && !_busy
+                                          ? (v) => _save(() => ref.read(aiSettingsProvider.notifier).setLearn(v))
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       // 它能做什么
                       CcSection(l.taCapsTitle),
                       CcCard(

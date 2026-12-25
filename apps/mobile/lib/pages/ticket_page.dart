@@ -27,6 +27,7 @@ import '../ui/widgets.dart';
 import 'acceptance_card.dart';
 import 'ai_colleague_parts.dart';
 import 'ai_parts.dart';
+import 'ai_teach.dart' show RoundLessons;
 import 'attachment_parts.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart';
@@ -344,6 +345,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                 TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
                               ],
                               for (final (i, x) in flow.indexed) ...[
+                                if (x is FlowBot)
+                                  for (final r in d.rounds.where((r) => r.roundNo == x.round)) RoundLessons(r.lessons),
                                 switch (x) {
                                   FlowDivider() when fresh => const SizedBox.shrink(),
                                   FlowUser() when fresh && x.opening => SaidBlock(text: x.text, files: x.files),
