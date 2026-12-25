@@ -101,6 +101,16 @@ class ForgottenNotifier extends Notifier<RememberedRow?> {
     if (!identical(state, _sent)) state = null;
   }
 
+  /// 离开「AI 记住的」：刚删的真的删；在那里改过、删过的，主对话里要不要告诉全队的那张卡也跟着变
+  Future<void> leave() async {
+    try {
+      await settle();
+    } on Object {
+      // 没删成：它还在列表里
+    }
+    if (ref.mounted) ref.invalidate(aiOffersProvider);
+  }
+
   Future<void> settle() async {
     final r = state;
     if (r == null || identical(r, _sent)) return;

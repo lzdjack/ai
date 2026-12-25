@@ -799,6 +799,19 @@ final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResult
   }
 });
 
+/// 主对话里 AI 主动问的一句（SE9b，ai-offers.tsx useAiOffers）：告诉全队、整理成 Skill、两个仓库放在一起；会话列表重读时
+/// 跟着重读
+final aiOffersProvider = FutureProvider.autoDispose<List<AiOffer>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiSessionsProvider);
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiOffers(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
 /// AI 记住的（SE5a，ai-memory.tsx useRemembered）：一个列表，等我点头的在前；「话题和任务」最下面那一行的数字也用它。
 final rememberedProvider = AsyncNotifierProvider.autoDispose<RememberedNotifier, RememberedList>(
   RememberedNotifier.new,

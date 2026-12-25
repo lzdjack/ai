@@ -131,6 +131,7 @@ class _Server implements HttpClientAdapter {
             for (final k in ['name', 'description', 'body']) k: body[k],
             'saved_at': _now,
             'saved_by': 'u1',
+            'lesson_ids': <String>[],
           };
           return _json(200, _detail(s));
         case final r when r == 'POST $at/rollout':

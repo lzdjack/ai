@@ -199,7 +199,7 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
     unawaited(
       Future.microtask(() {
         _query.set('');
-        return _forgotten.settle().catchError((Object _) {});
+        return _forgotten.leave();
       }),
     );
     super.dispose();

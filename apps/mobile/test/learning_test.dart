@@ -25,6 +25,10 @@ class LearnServer implements HttpClientAdapter {
   final calls = <(String, Map<Object?, Object?>)>[];
   final searched = <Object?>[];
   final items = <Json>[];
+
+  /// 主对话里 AI 主动问的
+  final offers = <Json>[];
+  var shared = <Json>[];
   final rows = <Json>[
     _row('l1', '新代码用 /v2/flow', pending: true, decide: true, by: '李娜'),
     _row('l2', '撤回后要清掉草稿缓存', by: '周宁', used: 7, refs: ['TK-20846']),
@@ -115,6 +119,14 @@ class LearnServer implements HttpClientAdapter {
           'to_decide': rows.where((r) => (r['can']! as Map)['decide'] == true).length,
           'taught': 23,
         });
+      case 'GET $b/ai/offers':
+        return _list(offers);
+      case 'POST $b/ai/offers/answer':
+        offers.removeWhere((x) => x['id'] == body['id']);
+        return _json(200, {'skill_id': body['yes'] == true ? 'k9' : null, 'session_id': null});
+      case 'POST $b/lessons/from-memories':
+        offers.clear();
+        return _json(200, {'items': shared});
       case 'POST $b/lessons/l1/approve':
         rows[0] = _row('l1', '新代码用 /v2/flow', by: '李娜');
         return _json(200, _lesson('l1', '新代码用 /v2/flow'));
@@ -288,6 +300,15 @@ Json _ticket({required bool only}) => {
   'from': {'id': 'p1', 'name': '审批'},
   'refused': null,
   'can_undo': true,
+};
+
+Json _offer(String kind, Json more) => {'kind': kind, 'id': kind, 'at': _now, ...more};
+
+Json _shared(String id, String state, {List<String> deciders = const [], Json? refused}) => {
+  'memory_id': id,
+  'state': state,
+  'deciders': deciders,
+  'refused': refused,
 };
 
 ResponseBody _list(List<Object?> items) => _json(200, {'items': items, 'next_cursor': null, 'has_more': false});
@@ -512,5 +533,77 @@ void main() {
     );
     expect(srv.bodies('PATCH /v1/workspaces/ws1/ai-settings').single, {'rev': 1, 'learn_from_feedback': false});
     expect(srv.learn, isFalse);
+  });
+
+  testWidgets('告诉全队：默认都勾，能改字、能去掉，答完说几件能用、等谁点头、哪件没成', (t) async {
+    final srv = LearnServer()
+      ..offers.add(
+        _offer('share', {
+          'items': [
+            for (final (i, x) in ['补卡失败先查班次缓存', '撤回后要清掉草稿缓存', '老弹窗的层级要手动加 10', '收银的单先看支付渠道'].indexed)
+              {'memory_id': 'm$i', 'rev': 1, 'text': x, 'place': i == 0 ? '考勤' : null},
+          ],
+        }),
+      )
+      ..shared = [
+        _shared('m0', 'active'),
+        _shared('m1', 'pending', deciders: ['王敏']),
+        _shared('m3', 'refused', refused: {'code': 'lesson.active_limit', 'message': '已经记满了'}),
+      ];
+    final l = await _start(t, srv);
+    expect(find.text(l.offerShareTitle(4)), findsOneWidget);
+    expect(find.text(l.offerShareGo(4)), findsOneWidget);
+
+    await _tap(t, find.text('老弹窗的层级要手动加 10'));
+    expect(find.text(l.offerShareGo(3)), findsOneWidget);
+    await _tap(t, find.bySemanticsLabel(l.rememberedEdit).at(1));
+    await t.enterText(find.byType(CupertinoTextField).last, '撤回后先清草稿');
+    await t.pump();
+    await _tap(t, find.text(l.rememberedSave));
+    expect(find.text('撤回后先清草稿'), findsOneWidget);
+
+    await _tap(t, find.text(l.offerShareGo(3)));
+    expect(srv.bodies('POST /v1/workspaces/ws1/lessons/from-memories').single, {
+      'items': [
+        {'memory_id': 'm0', 'rev': 1},
+        {'memory_id': 'm1', 'rev': 1, 'text': '撤回后先清草稿'},
+        {'memory_id': 'm3', 'rev': 1},
+      ],
+      'declined': ['m2'],
+    });
+    expect(find.text(l.offerShareDone(1)), findsOneWidget);
+    expect(find.text(l.offerShareWaiting(1, '王敏')), findsOneWidget);
+    expect(find.text(l.offerShareRefused('收银的单先看支付渠道')), findsOneWidget);
+    expect(find.text('已经记满了'), findsOneWidget);
+  });
+
+  testWidgets('整理成 Skill、两个仓库放在一起：说一句、点一下，「不用」就不在了', (t) async {
+    final srv = LearnServer()
+      ..offers.addAll([
+        _offer('skill', {
+          'project': {'id': 'p1', 'name': '审批'},
+          'count': 30,
+        }),
+        _offer('together', {
+          'repo': {'id': 'r2', 'name': '审批组件'},
+          'other': {'id': 'r1', 'name': '审批前端'},
+          'project': {'id': 'p1', 'name': '审批'},
+          'tickets': 3,
+        }),
+      ]);
+    final l = await _start(t, srv);
+    expect(find.text(l.offerSkillSay('审批', 30)), findsOneWidget);
+    expect(find.text(l.offerTogetherSay('审批前端', '审批组件')), findsOneWidget);
+    expect(find.text(l.offerTogetherSub(3)), findsOneWidget);
+
+    await _tap(t, find.text(l.offerTogetherNo));
+    expect(find.text(l.offerTogetherSay('审批前端', '审批组件')), findsNothing);
+    await _tap(t, find.text(l.offerSkillYes));
+    expect(srv.bodies('POST /v1/workspaces/ws1/ai/offers/answer'), [
+      {'id': 'together', 'yes': false},
+      {'id': 'skill', 'yes': true},
+    ]);
+    expect(find.text(l.offerSkillDone), findsOneWidget);
+    expect(find.text(l.offerSkillOpen), findsOneWidget);
   });
 }

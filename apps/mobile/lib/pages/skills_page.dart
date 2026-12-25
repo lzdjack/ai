@@ -384,6 +384,9 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
   bool _filled = false;
   bool _busy = false;
 
+  /// AI 写进这一版的那几条，跟着草稿存（skills-page.tsx lessons）
+  List<String>? _lessons;
+
   /// suggestions put aside while the page is open (skills-page.tsx dropped)
   final _dropped = <int>{};
   String? _error;
@@ -419,6 +422,8 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     if (_name.text.trim().isEmpty && a.name != null) _name.text = a.name!;
     if (_desc.text.trim().isEmpty && a.description != null) _desc.text = a.description!;
     _body.text = a.body;
+    // 只改措辞的一版不带，还是原来那几条
+    if (a.lessonIds.isNotEmpty) _lessons = a.lessonIds;
   });
 
   bool _dirty(SkillDetail? d) {
@@ -438,7 +443,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     try {
       final d = await ref
           .read(skillProvider(_id).notifier)
-          .save(name: _name.text, description: _desc.text, body: _body.text);
+          .save(name: _name.text, description: _desc.text, body: _body.text, lessons: _lessons);
       if (_id == null) {
         // the new Skill's own page from now on
         ref.invalidate(skillProvider(d.id));
@@ -783,6 +788,10 @@ class _SuggestionCard extends StatelessWidget {
               ),
           ],
           const SizedBox(height: 10),
+          if (card.lessonIds.isNotEmpty) ...[
+            Text(l.skAiLessons(card.lessonIds.length), style: TextStyle(fontSize: 12.5, color: c.text3, height: 1.5)),
+            const SizedBox(height: 10),
+          ],
           if (same)
             Text(l.aiSugTaken, style: TextStyle(fontSize: 12.5, color: c.text3))
           else if (stale)
