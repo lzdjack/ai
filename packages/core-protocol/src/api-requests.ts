@@ -200,6 +200,16 @@ export const RequestCan = Type.Object({
   move: Type.Boolean(),
 });
 
+/** What was remembered of the place a person named: the entry, and the words of the report it goes by. */
+export const RequestRemembered = Type.Object({
+  id: Type.String(),
+  match: Type.String(),
+  /** the reader may take it back */
+  can_undo: Type.Boolean(),
+  rev: Type.Integer(),
+});
+export type RequestRemembered = Static<typeof RequestRemembered>;
+
 export const RequestView = Type.Object({
   id: Type.String(),
   origin: Type.Enum([...REQUEST_ORIGINS]),
@@ -230,6 +240,8 @@ export const RequestView = Type.Object({
   question: Nullable(RequestQuestion),
   /** it was somewhere else before (「不是这里」): who moved it, and when */
   moved: Nullable(RequestMoved),
+  /** a person said where it is, and reports with the same words go there from now on (第 37 条) */
+  remembered: Nullable(RequestRemembered),
   /** who may be asked to look (第 38 条); named whether or not there is anything to be found */
   helper: Nullable(RequestHelper),
   /** who was asked to look; `at`: when they had seen to it that it is being fixed */

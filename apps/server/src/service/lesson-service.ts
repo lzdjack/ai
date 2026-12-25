@@ -32,6 +32,7 @@ import {
   lessonById,
   lessonTexts,
   lockLessons,
+  placeLessonsOf,
   similarLessons,
   type Lesson,
 } from '../repo/lessons-repo.ts';
@@ -226,6 +227,51 @@ export function createLesson(
       replacesId: req.replaces_id,
     });
   });
+}
+
+/**
+ * 人换过地方的当场记（第 37 条）：指的人能管那个项目才记，马上生效；别人指的只算这一张，不产生等人点头的。
+ * 那段话在报告里逐字找不到、像有密码、位置满了的不记，换地方照常。以前说这段话在别处的，他能管的一起停用。
+ */
+export async function learnPlace(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  o: { phrase: string | undefined; report: string; projectId: string; ticketId: string },
+): Promise<void> {
+  const match = o.phrase;
+  if (!match || !o.report.includes(match) || !(await canDecide(tx, userId, o.projectId))) return;
+  const [p] = await tx
+    .select({ name: projects.name })
+    .from(projects)
+    .where(eq(projects.id, o.projectId));
+  try {
+    const text = lessonText(tr('remembered.place_text', { match, place: p!.name }));
+    await lockLessons(tx, ctx.workspaceId);
+    let known = false;
+    for (const l of await placeLessonsOf(tx, match))
+      if (l.projectId === o.projectId) known = true;
+      else if (await canDecide(tx, userId, l.projectId))
+        await updateRow(tx, ctx, sharedLessons, l.id, { status: 'disabled' });
+    if (known) return;
+    await propose(tx, ctx, userId, {
+      text,
+      use: 'triage',
+      projectId: o.projectId,
+      source: 'place',
+      match,
+      sourceTicketId: o.ticketId,
+      // 系统拼的句子除了那段话都一样，不能按「很像」换掉别的
+      replacesId: null,
+    });
+  } catch (e) {
+    if (
+      e instanceof ApiFailure &&
+      (e.code === 'lesson.text_invalid' || e.code === 'lesson.active_limit')
+    )
+      return;
+    throw e;
+  }
 }
 
 async function propose(

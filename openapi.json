@@ -29423,6 +29423,29 @@
           }
         }
       },
+      "RequestRemembered": {
+        "type": "object",
+        "required": [
+          "id",
+          "match",
+          "can_undo",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "match": {
+            "type": "string"
+          },
+          "can_undo": {
+            "type": "boolean"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
       "RequestRev": {
         "type": "object",
         "required": [
@@ -29476,6 +29499,7 @@
           "looking",
           "question",
           "moved",
+          "remembered",
           "helper",
           "handed_to",
           "progress",
@@ -29603,6 +29627,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/RequestMoved"
+              }
+            ],
+            "nullable": true
+          },
+          "remembered": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RequestRemembered"
               }
             ],
             "nullable": true

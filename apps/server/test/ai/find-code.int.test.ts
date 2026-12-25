@@ -937,6 +937,182 @@ describe('三个项目只有两个的权限（第 18 项）', () => {
   });
 });
 
+describe('当场记（第 37 条）', () => {
+  const lessonsOf = async (match: string) =>
+    (
+      await su.query<{ project_id: string; status: string; source: string; id: string }>(
+        `select id, project_id, status, source from shared_lessons
+          where match = $1 and deleted_at is null order by created_at`,
+        [match],
+      )
+    ).rows;
+  /** AI 找到考勤；`phrase` 是它摘的那段话 */
+  const foundInAtt = (who: Who, text: string, phrase?: string) =>
+    say(who, text, [
+      search('att', '补卡失败'),
+      submit(() => ({
+        evidence: [codeAt('att', 'src/patch.ts', 3, '补卡失败')],
+        ...(phrase ? { phrase } : {}),
+      })),
+    ]);
+  const move = async (who: Who, r: RequestView, to: RepoKey) => {
+    const x = await call(who, 'POST', `/requests/${r.id}/not-here`, {
+      rev: r.rev,
+      place: projectIds[to],
+    });
+    expect([x.status, x.body.code]).toEqual([200, undefined]);
+    return x.body as RequestView;
+  };
+  const undo = (who: Who, l: { id: string; rev: number }) =>
+    call(who, 'DELETE', `/lessons/${l.id}?rev=${l.rev}`);
+  /** 找这一条时给模型看的；上一条的收尾可能还在路上，不能只看最近的 */
+  const promptOf = (text: string) => {
+    const said = heard.filter((h) => h.slice(h.indexOf('<material>')).includes(text));
+    expect(said).not.toEqual([]);
+    return said.join('\n');
+  };
+
+  it('能管那里的人换：马上记住，下一张直接去；撤销以后不再带', async () => {
+    const r = await foundInAtt('wang', '班次复核时提示补卡失败', '班次复核');
+    expect(r).toMatchObject({ place: { project_id: projectIds.att, by: 'ai' }, remembered: null });
+    // 还没开修：原单直接换过去
+    await su.query(`update rounds set status = 'queued' where ticket_id = $1`, [r.ticket!.id]);
+    const moved = await move('wang', r, 'app');
+    expect(moved).toMatchObject({
+      ticket: { id: r.ticket!.id },
+      place: { project_id: projectIds.app, by: 'person' },
+      remembered: { match: '班次复核', can_undo: true },
+    });
+    expect(await lessonsOf('班次复核')).toMatchObject([
+      { project_id: projectIds.app, status: 'active', source: 'place' },
+    ]);
+
+    // 别人说同一件事，AI 没找到也直接去；他看得到记住了什么，撤销不了
+    const next = await say('lin', '又一次班次复核出错', [nothing]);
+    expect(promptOf('又一次班次复核出错')).toContain('matched this report');
+    expect(next).toMatchObject({
+      status: 'ticketed',
+      place: { project_id: projectIds.app, by: 'ai', sure: true },
+      evidence: [{ kind: 'lesson', label: '提到「班次复核」的单，代码在审批' }],
+      remembered: null,
+    });
+    expect((await undo('lin', moved.remembered!)).status).toBe(403);
+
+    expect((await undo('wang', moved.remembered!)).status).toBe(204);
+    expect((await get('wang', r.id)).remembered).toBeNull();
+    const after = await say('lin', '班次复核第三回出错', [nothing]);
+    expect(after.status).toBe('asking');
+    expect(promptOf('班次复核第三回出错')).not.toContain('matched this report');
+  });
+
+  it('普通成员换：只算这一张，不等人点头；同类两张审核通过以后才直接去', async () => {
+    const texts = ['夜班调休时提示补卡失败', '夜班调休又提示补卡失败'];
+    const made: RequestView[] = [];
+    for (const text of texts) {
+      const moved = await move('lin', await foundInAtt('lin', text, '夜班调休'), 'app');
+      expect(moved.remembered).toBeNull();
+      made.push(moved);
+    }
+    expect(await lessonsOf('夜班调休')).toEqual([]);
+    const asked = await su.query(
+      `select id from notifications where event_type = 'lesson_pending'`,
+    );
+    expect(asked.rows).toEqual([]);
+
+    const approve = (ticketId: string) =>
+      inOwn(async (tx, ctx) => {
+        const { rows } = await su.query<{ id: string }>(
+          `insert into rounds (workspace_id, project_id, ticket_id, round_no, status)
+           values ($1, $2, $3, 9, 'delivered') returning id`,
+          [S.workspaceId, projectIds.app, ticketId],
+        );
+        await insertRow(tx, ctx, reviews, {
+          projectId: projectIds.app,
+          roundId: rows[0]!.id,
+          reviewerId: uid.owner,
+          result: 'approved',
+          deliveryDigest: 'x',
+          reviewRev: 1,
+        } as never);
+        await updateRow(tx, ctx, tickets, ticketId, { status: 'approved' });
+      });
+    const third = (text: string) =>
+      say('lin', text, [
+        ['find_similar_tickets', { query: '夜班调休提示补卡失败' }],
+        submit(() => ({
+          evidence: made.map((m) => ({ kind: 'similar', place: placeIds.app, ref: m.ticket!.id })),
+        })),
+      ]);
+    await approve(made[0]!.ticket!.id);
+    expect(await third('夜班调休提示补卡失败，第三个人')).toMatchObject({
+      place: { project_id: projectIds.app, sure: false },
+    });
+    await approve(made[1]!.ticket!.id);
+    expect(await third('夜班调休提示补卡失败，第四个人')).toMatchObject({
+      place: { project_id: projectIds.app, by: 'ai', sure: true },
+    });
+  });
+
+  it('那段话在原文里逐字找不到就不记，换地方照常', async () => {
+    const r = await foundInAtt('wang', '外勤签到时提示补卡失败', '外勤打卡');
+    const moved = await move('wang', r, 'app');
+    expect(moved).toMatchObject({ place: { project_id: projectIds.app }, remembered: null });
+    expect(await lessonsOf('外勤打卡')).toEqual([]);
+  });
+
+  it('答了那一次提问也记；看不到那个项目的人哪里都查不到', async () => {
+    const asked = await say('wang', '年终奖核对页打不开', [
+      submit(() => ({ phrase: '年终奖核对' })),
+    ]);
+    expect(asked.status).toBe('asking');
+    const x = await call('wang', 'POST', `/requests/${asked.id}/answer`, {
+      place: projectIds.pay,
+      rev: asked.rev,
+    });
+    expect(x.body).toMatchObject({
+      status: 'ticketed',
+      remembered: { match: '年终奖核对', can_undo: true },
+    });
+    const [l] = await lessonsOf('年终奖核对');
+    expect(l).toMatchObject({ project_id: projectIds.pay, status: 'active' });
+
+    const list = await call('lin', 'GET', '/remembered');
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(list.body)).not.toMatch(/年终奖|薪酬机密/);
+    expect((await undo('lin', { id: l!.id, rev: 0 })).status).toBe(404);
+    // 他说同一件事：带上的里没有这一条，也不说有这么个地方
+    const same = await say('lin', '年终奖核对页也打不开', [nothing]);
+    expect(same.status).toBe('asking');
+    expect(promptOf('年终奖核对页也打不开')).not.toContain('matched this report');
+    expect(JSON.stringify(same)).not.toContain(projectIds.pay);
+  });
+
+  it('又换了一次：以前说在别处的停用，同一处不重复记', async () => {
+    const first = await move(
+      'wang',
+      await foundInAtt('wang', '补假单提示补卡失败', '补假单'),
+      'app',
+    );
+    const second = await move('wang', first, 'att');
+    expect(second.remembered).toMatchObject({ match: '补假单' });
+    expect((await lessonsOf('补假单')).map((l) => [l.project_id, l.status])).toEqual([
+      [projectIds.app, 'disabled'],
+      [projectIds.att, 'active'],
+    ]);
+    const again = await say('wang', '补假单这次在别处', [nothing]);
+    expect(again.place).toMatchObject({ project_id: projectIds.att, sure: true });
+  });
+
+  it('已经开修的换成一张新单，一样记住', async () => {
+    const r = await foundInAtt('wang', '排班导入提示补卡失败', '排班导入');
+    await su.query(`update rounds set status = 'fixing' where ticket_id = $1`, [r.ticket!.id]);
+    await su.query(`update tickets set status = 'fixing' where id = $1`, [r.ticket!.id]);
+    const moved = await move('wang', await get('wang', r.id), 'app');
+    expect(moved.remembered).toMatchObject({ match: '排班导入', can_undo: true });
+    expect(moved.ticket!.no).toBe(r.ticket!.no);
+  });
+}, 60_000);
+
 describe('同时来很多条、同仓多项目', () => {
   /** 这一批里交给了 AI 的，每条的输入现在怎样 */
   const delivered = async (batch: string) =>
