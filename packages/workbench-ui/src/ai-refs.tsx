@@ -302,10 +302,10 @@ export function SuggestionCard(p: {
       ) : p.onTake ? (
         <>
           <div className="row g8">
-            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={p.onTake}>
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri grow" onClick={p.onTake}>
               {t('sk.ai.take')}
             </button>
-            <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onDrop}>
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-sec grow" onClick={p.onDrop}>
               {t('sk.ai.drop')}
             </button>
           </div>
