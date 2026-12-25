@@ -43,7 +43,7 @@ import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
 import type { Script } from './model.ts';
 import { asked, scriptedModel } from './model.ts';
-import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention.ts';
+import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention-settings.ts';
 
 let t: TestDb;
 let db: Db;

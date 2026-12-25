@@ -24,12 +24,8 @@ import {
   triageResults,
 } from '../db/schema/index.ts';
 import type { StoredTriageSuggestion } from '../db/schema/triage.ts';
-import {
-  attentionOf,
-  canOpsHealth,
-  DEFAULT_ATTENTION_SETTINGS,
-  type AttentionSettings,
-} from './attention.ts';
+import { attentionOf, canOpsHealth } from './attention.ts';
+import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
