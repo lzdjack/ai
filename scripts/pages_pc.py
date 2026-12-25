@@ -977,7 +977,7 @@ def p_release(in_ticket=True):
         f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div>
   <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">测试环境复测通过</span></div>
-  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · MR 审核通过</span></div>
+  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · 点发布时一起合</span></div>
   <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
   <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
@@ -1009,9 +1009,9 @@ def pill_c(c, t):
 
 
 def p_prod():
-    """和「发布到测试」同一套骨架，只是状态不同：还没点发布，第 1 步完成，其余等待。"""
+    """和「发布到测试」同一套骨架，只是状态不同：还没点发布，五步都等待；点一次先合回主分支再往下发。"""
     lst = pub_list("pub3")
-    pipe = [("合回主分支", "ok", "林某审核通过"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")]
+    pipe = [("合回主分支", "wait", "点发布时一起合"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")]
     ps = "".join(f'<div class="pst{" done" if s=="ok" else ""}"><span class="pdot pd-{s}">{"✓" if s=="ok" else str(i+1)}</span><span class="f13 w6">{n}</span><span class="f11 t3">{t}</span></div>' for i, (n, s, t) in enumerate(pipe))
 
     def env(name, cur, nxt, state, stc, note, grad, dim=False):
@@ -1027,7 +1027,7 @@ def p_prod():
   <div class="card row g16" style="padding:12px 16px;align-items:stretch">{env("正式环境","2.17.4","打包后读出","等你发布","o","在 master 上重新打包","linear-gradient(160deg,#5AC8FA,#007AFF)")}<span style="width:1px;background:var(--hair)"></span>{env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20","linear-gradient(160deg,#4FD6E6,#16A3C0)",True)}</div>
   <div class="card" style="padding:16px 10px 12px"><div class="pipe">{ps}</div></div>
   <div class="row g14" style="align-items:stretch">
-    <div class="card grow" style="padding:14px 16px 6px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">和测试时比</span><span class="f12 t3 mono">master@9b1d3f2</span></div>{ch}</div>
+    <div class="card grow" style="padding:14px 16px 6px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">和测试时比</span><span class="f12 t3">合回后在 <span class="mono">master</span> 上打包</span></div>{ch}</div>
     <div class="card" style="width:300px;flex:none;padding:14px 16px">
       <div class="sec">生效后通知</div>
       <div class="row g10" style="margin-top:10px;padding:8px 10px;border-radius:12px;background:var(--fill)"><span class="av" style="width:30px;height:30px;font-size:11px;background:linear-gradient(150deg,#FFC9A8,#F08F7A)">林某</span><span class="av" style="width:30px;height:30px;font-size:11px;margin-left:-14px;box-shadow:0 0 0 2px var(--glass-2);background:linear-gradient(150deg,#7FB2FF,#4C7DF0)">王某</span><div class="col grow"><span class="f13 w6">林某、王某</span><span class="f11 t3">修复人和测试人</span></div></div>
@@ -1036,10 +1036,10 @@ def p_prod():
   </div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">阶段明细</span><span class="f12 t3">每步单独记录 · 失败从失败处重试</span></div>
     <style>.tbl.tc td{{padding:7px 10px;white-space:nowrap}}</style><table class="tbl tc"><thead><tr><th style="width:15%">阶段</th><th>做了什么</th><th style="width:16%">时间</th><th style="width:11%">结果</th></tr></thead><tbody>
-    <tr><td class="w6">合回主分支</td><td class="t2">MR <span class="mono">!322</span> · 林某审核 · 合入后 <span class="mono">9b1d3f2</span></td><td class="mono f12 t3">11:40</td><td><span class="tag tg-g">成功</span></td></tr>
+    <tr><td class="w6">合回主分支</td><td class="t2">MR <span class="mono">!322</span> → <span class="mono">master</span> · 点发布时一起合</td><td class="mono f12 t3">—</td><td><span class="tag tg-n">等待</span></td></tr>
     <tr><td class="w6">打包上传</td><td class="t2"><span class="mono">tita build</span> · 在 master 上重新打包</td><td class="mono f12 t3">—</td><td><span class="tag tg-n">等待</span></td></tr>
     <tr><td class="w6">发布到正式</td><td class="t2"><span class="mono">tita release --app www --env PROD</span></td><td class="mono f12 t3">—</td><td><span class="tag tg-n">等待</span></td></tr>
-    <tr><td class="w6">核对生效</td><td class="t2">Apollo PROD 的提交号应为 <span class="mono">9b1d3f2</span></td><td class="mono f12 t3">—</td><td><span class="tag tg-n">等待</span></td></tr>
+    <tr><td class="w6">核对生效</td><td class="t2">Apollo PROD 的提交号要和合回后的一致</td><td class="mono f12 t3">—</td><td><span class="tag tg-n">等待</span></td></tr>
     </tbody></table></div>
 </div>
 </main>'''
@@ -1050,13 +1050,12 @@ def p_prod():
         f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}测试环境复测通过</div>
-  <div class="row g8 f13" style="padding:5px 0">{CK()}合回主分支 · MR 审核通过</div>
+  <div class="row g8 f13" style="padding:5px 0">{EMPTY_CK}<span class="t2">合回主分支 · 点发布时一起合</span></div>
   <button class="abtn a-pri" style="width:100%;justify-content:center;height:36px;margin-top:8px">{I("rocket",14)}发布到正式环境</button>
   <div class="row g6 f12 t3" style="margin-top:8px">{I("key",12)}<span class="grow">用你的 Apollo 账号 <span class="mono t2">lin.x</span></span><span class="lnk">改 ›</span></div>
   <div class="f12 t3" style="margin-top:6px">正式发布人：任何人 · 主分支重新打包</div></div>''',
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
-  <div class="log t2"><div class="ln"><span class="ts">11:40:12</span>MR !322 合入 master ✓</div><div class="ln"><span class="ts">11:40:13</span>master@9b1d3f2</div><div class="ln"><span class="ts">11:40:13</span>等发布人确认 …</div></div>
-  <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志</div>
+  <div class="f12 t3" style="padding:4px 0">还没开始，点发布后在这里滚动显示</div></div>''')
     return lst + main + right
 
 def p_waittest():
@@ -1104,7 +1103,7 @@ def p_waittest():
         f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div>
   <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">测试环境复测通过</span></div>
-  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · MR 审核通过</span></div>
+  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · 点发布时一起合</span></div>
   <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
   <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
@@ -1163,7 +1162,7 @@ Command failed with exit code 1.</span></div>'''
         f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div>
   <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">测试环境复测通过</span></div>
-  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · MR 审核通过</span></div>
+  <div class="row g8 f13" style="padding:5px 0"><span class="ck" style="background:var(--fill)"></span><span class="t2">合回主分支 · 点发布时一起合</span></div>
   <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
   <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
@@ -2586,7 +2585,7 @@ def _crow(ck, title, sub, link=""):
     return f'''<div class="row g10" style="padding:10px 0;border-top:1px solid var(--hair)">{ck}<div class="col grow" style="min-width:0"><span class="f13 w6">{title}</span><span class="f12 t3 ell">{sub}</span></div>{f'<span class="f12 lnk" style="flex:none">{link}</span>' if link else ""}</div>'''
 
 
-def _prod_card(c1, c2, c3, label3="合回主分支 · MR 审核通过", on=False):
+def _prod_card(c1, c2, c3, label3="合回主分支 · 点发布时一起合", on=False):
     def r(ok, t):
         return f'<div class="row g8 f13" style="padding:5px 0">{CK() if ok else EMPTY_CK}<span{"" if ok else " class=\"t2\""}>{t}</span></div>'
     return f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
