@@ -335,6 +335,18 @@ String redoText(L l, List<DeliveryDecision> decided, Map<int, String> changes) =
   for (final i in changes.keys.toList()..sort()) l.wbResultRedoLine(decided[i].chose, decided[i].question, changes[i]!),
 ].join('\n');
 
+/// What passing the round leads to, said before the click (afterApproveText in ticket-map.ts, 06 §16.20.1 U9).
+String afterApproveText(L l, TicketDetail d) => switch (d.afterApprove?.goes) {
+  AfterApproveGoes.test => switch (d.afterApprove!.testerName) {
+    final who? => l.wbResultAutoTest(who),
+    _ => l.wbResultAutoTestOnly,
+  },
+  AfterApproveGoes.main => l.wbResultAutoMain,
+  AfterApproveGoes.mainReview => l.wbResultAutoMainReview,
+  AfterApproveGoes.done => l.wbResultAutoDone,
+  _ => d.stages?.test ?? false ? l.wbResultAfterTest : l.wbResultAfterMain,
+};
+
 /// What a round's delivery says about its change: how many files, lines added and removed, the first commit.
 ({int files, int added, int deleted, String sha}) changeOf(DeliveryCard c) => (
   files: c.repos.fold(0, (s, r) => s + r.files.length),

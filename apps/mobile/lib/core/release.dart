@@ -248,7 +248,9 @@ class ReleaseVM {
   final ({String who, String at})? passed;
   final List<({String label, bool ok})> gates;
   final ({String label, String note})? mainRequest;
-  final ({bool enabled, String who}) prod;
+
+  /// merges: the same click merges it back to main first
+  final ({bool enabled, bool merges, String who}) prod;
   final BundleVM? bundle;
 
   /// node key to retry from
@@ -493,7 +495,10 @@ ReleaseVM releaseVM(
   final hasTest = d.stages.test;
   final hasProd = d.stages.production;
   final trunkOnly = !hasTest && !hasProd;
-  final mainStarted = node('main_request')?.status == DeliveryNodeViewStatus.done;
+  // one click releases to production and merges to main with it (06 §16.20.1 U9)
+  final prodAsk = node('prod_request');
+  final once = !inPlan('main_request') && inPlan('prod_request') && hasTest;
+  final mainStarted = (once ? prodAsk : node('main_request'))?.status == DeliveryNodeViewStatus.done;
   // an approval step (人工确认) waiting on its approvers, and the environment it holds up
   final keys = [for (final n in d.nodes) n.key];
   final waitingGate = d.flow?.status == 'running'
@@ -510,6 +515,7 @@ ReleaseVM releaseVM(
   final groups = deliverySteps[st]!;
   // retest passed and the merge back not asked for yet: the production release waits on that
   final awaitingMain = !test && d.flow?.status == 'running' && inPlan('main_request') && !mainStarted;
+  final awaitingProd = !test && d.flow?.status == 'running' && once && !mainStarted;
   final cancelled = d.flow?.status == 'cancelled';
   // the merge ran into its target branch (06 §6.5): into main this release ended, the next round resolves it
   final conflictNode = nodesOf(test ? ['test_mr_trial', 'test_mr_merge'] : ['main_mr_trial', 'main_mr_merge'])
@@ -621,6 +627,8 @@ ReleaseVM releaseVM(
     pill = Tagged(TagTone.orange, d.can.approve ? l.relPillApprovalYou : l.relPillApprovalWait);
   } else if (awaitingMain) {
     pill = Tagged(TagTone.orange, l.relPillMainRequest);
+  } else if (awaitingProd) {
+    pill = Tagged(TagTone.orange, d.can.releaseProd ? l.relPillReleaseYou : l.relPillReleaseWait);
   } else if (failedStep != null) {
     pill = Tagged(TagTone.red, l.relPillFailed(failedStep.name));
   } else if (test && retest?.status == DeliveryNodeViewStatus.waitingHuman) {
@@ -639,7 +647,7 @@ ReleaseVM releaseVM(
 
   final approved = rd?.review;
   final title = l.relTitle(envName, round);
-  final meta = awaitingMain
+  final meta = awaitingMain || awaitingProd
       ? l.relMetaMainRequest(when(passedRec?.at, l, at), plain(passedRec?.testerId).ifEmpty(l.relSomeone))
       : task != null
       ? l.relMetaTask(when(task.createdAt, l, at), task.no, name(task.triggeredBy))
@@ -1012,14 +1020,16 @@ ReleaseVM releaseVM(
     ),
     (label: l.relGateRetest, ok: !mainConflict && d.prodGates.retest),
     ...approvalGates(before: true),
-    (
-      label: d.prodGates.mainMerged
-          ? l.relGateMainMerged
-          : node('main_mr_review')?.status == DeliveryNodeViewStatus.waitingHuman
-          ? l.relGateMainWaiting
-          : (d.can.requestMain ? l.relGateMain : l.relGateMainMerged),
-      ok: !mainConflict && d.prodGates.mainMerged,
-    ),
+    // the click that releases merges it back too: nothing to wait for
+    if (!once || mainStarted)
+      (
+        label: d.prodGates.mainMerged
+            ? l.relGateMainMerged
+            : node('main_mr_review')?.status == DeliveryNodeViewStatus.waitingHuman
+            ? l.relGateMainWaiting
+            : (d.can.requestMain ? l.relGateMain : l.relGateMainMerged),
+        ok: !mainConflict && d.prodGates.mainMerged,
+      ),
     ...approvalGates(before: false),
   ];
 
@@ -1280,6 +1290,7 @@ ReleaseVM releaseVM(
         : null,
     prod: (
       enabled: hasProd && d.can.releaseProd,
+      merges: once && !mainStarted,
       who: hasProd ? l.relProdWho(policyText(cfg?.prodDeployers, people, l).ifEmpty(l.relEnvTagNotSet)) : '',
     ),
     bundle: _bundleVM(
@@ -1606,7 +1617,12 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
     }(),
     ReleaseRowState.stale => out(TagTone.orange, l.relListStale),
     ReleaseRowState.mainRequest => out(TagTone.orange, l.relListMainRequest),
-    ReleaseRowState.releaseReady => out(TagTone.orange, mineNow ? l.relListReleaseYou : l.relListReleaseWait),
+    ReleaseRowState.releaseReady => out(
+      TagTone.orange,
+      x.testerId != null
+          ? l.relListRetested(mineNow ? l.relPillReleaseYou : l.relPillReleaseWait)
+          : (mineNow ? l.relListReleaseYou : l.relListReleaseWait),
+    ),
     ReleaseRowState.retestPassed => out(TagTone.green, l.relListRetestPassed(who(x.testerId))),
     // an emergency rollback took it off production since (PC-发布-正式已回滚)
     ReleaseRowState.effective when x.rolledBack != null => out(

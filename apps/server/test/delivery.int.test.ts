@@ -519,12 +519,22 @@ async function finishRound(
   return head;
 }
 
-/** The assignee approves the delivered round once it is up for review. */
-async function approve(ticketId: string, roundNo: number) {
+/**
+ * The assignee approves the delivered round once it is up for review: its delivery starts by itself
+ * when they may start it. held: the report is withdrawn while they do, so it waits for a click (U9).
+ */
+async function approve(ticketId: string, roundNo: number, o: { held?: true } = {}) {
+  const recall = (on: boolean) =>
+    su.query(
+      `update tickets set source_recalled_at = case when $2 then now() end,
+              source_recall_kind = case when $2 then 'closed' end where id = $1`,
+      [ticketId, on],
+    );
   for (let i = 0; i < 100; i++) {
     const d = await call('GET', `${ws()}/tickets/${ticketId}`);
     if (d.body.status === 'in_review') {
       const r = (d.body.rounds as { delivery: { delivery_digest: string } }[])[roundNo - 1]!;
+      if (o.held) await recall(true);
       const ok = await call('POST', `${ws()}/tickets/${ticketId}/review`, {
         decision: 'approve',
         round_no: roundNo,
@@ -532,6 +542,7 @@ async function approve(ticketId: string, roundNo: number) {
         review_rev: 0,
       });
       expect(ok.status).toBe(200);
+      if (o.held) await recall(false);
       return;
     }
     await new Promise((r) => setTimeout(r, 50));
@@ -552,7 +563,7 @@ async function railOf(id: string) {
   return { stage: result.stage, stages: result.stages };
 }
 
-async function approvedTicket(title: string) {
+async function approvedTicket(title: string, o: { held?: true } = {}) {
   const created = await newTicket(db, A, {
     title,
     body: 'x',
@@ -560,7 +571,7 @@ async function approvedTicket(title: string) {
   const id = created.id as string;
   const branch = `fix/main/${created.no as string}`;
   const head = await finishRound(await take(botAuth, created.flow_id as string), branch);
-  await approve(id, 1);
+  await approve(id, 1, o);
   return { id, branch, head };
 }
 
@@ -951,16 +962,19 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect((await retestOf()).retest).toMatchObject({ outcome: 'passed', version: p.version });
     expect((await retestOf()).retest?.decided_at).toBeTruthy();
 
-    // 10 the assignee asks to merge back; MR → main, reviewed, merged by the release executor
-    await waitNode(id, 'main_request', 'waiting_human');
+    // 10 one click releases to production (06 §16.20.1 U9): it asks for the merge back too
+    v = await waitNode(id, 'prod_request', 'waiting_human');
+    expect(v.nodes.map((n) => n.key)).not.toContain('main_request');
+    expect(v.can).toMatchObject({ request_main: false, release_prod: true });
+    expect(v.prod_gates).toEqual({ code_review: true, retest: true, main_merged: false });
     // the retest passed: what is left is the release, the change itself is fixed
     expect((await railOf(id)).stage).toBe('fixed');
-    // the test release is finished; the production one appears, waiting to be merged back
+    // the test release is finished; the production one appears, waiting for the click
     expect(await releaseRows(id)).toEqual([
       ['test', 'retest_passed', 'done', true],
-      ['production', 'main_request', 'waiting', true],
+      ['production', 'release_ready', 'waiting', true],
     ]);
-    expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
     v = await atReview(id, 'main_mr_review');
     expect(v.merge_requests[1]).toMatchObject({
       direction: 'to_main',
@@ -971,11 +985,12 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     const mainMerge = await playMerge(flowId, () => {});
     expect(await codeMoved()).toBe(1);
 
-    // 11 three gates now hold; a production releaser clicks
-    v = await waitNode(id, 'prod_request', 'waiting_human');
-    expect(v.prod_gates).toEqual({ code_review: true, retest: true, main_merged: true });
-    expect(v.can.release_prod).toBe(true);
-    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    // 11 merged: nobody is asked again
+    expect((await view(id)).prod_gates).toEqual({
+      code_review: true,
+      retest: true,
+      main_merged: true,
+    });
 
     // 12 rebuilt on main (never the test package) → publish → release … and the executor dies
     p = await playRelease(flowId, 'main', mainMerge);
@@ -1207,7 +1222,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // round 2 approved: the release now shown is the new round's, not started yet; round 1 stays
     // readable as it ended, and offers nothing to do
     await finishRound(r2.flow_id, branch);
-    await approve(id, 2);
+    await approve(id, 2, { held: true });
     const now = await view(id);
     expect([now.flow, now.can.start_test]).toEqual([null, true]);
     // 角色策略 (M2p-2): a deny on this project wins over the owner's every-core-key role; the
@@ -1345,7 +1360,7 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
     expect((await put({}, memberAuth)).status).toBe(403);
 
     // the member retests by default; the owner reviews the merge back to main
-    const { id } = await approvedTicket('导出按钮在窄屏下换行');
+    const { id } = await approvedTicket('导出按钮在窄屏下换行', { held: true });
     expect((await view(id)).tester_id).toBe(A.userId);
     const saved = await put({
       retest_policy: { type: 'users', users: [memberId] },
@@ -1509,9 +1524,9 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       ).rows[0]!.n;
     const keep = { round_no: 1, mode: 'keep' };
 
-    const kept = await approvedTicket('流程换了的单');
-    const redone = await approvedTicket('想再改一次的单');
-    const blocked = await approvedTicket('流程多了一步的单');
+    const kept = await approvedTicket('流程换了的单', { held: true });
+    const redone = await approvedTicket('想再改一次的单', { held: true });
+    const blocked = await approvedTicket('流程多了一步的单', { held: true });
     // the workflow is still the one the round ran: nothing to change over to
     expect(await reopenOf(kept.id)).toMatchObject({
       outdated: false,
@@ -1554,8 +1569,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       verify: 'done',
     });
     await approve(kept.id, 2);
-    expect(await reopenOf(kept.id)).toMatchObject({ outdated: false });
-    // the delivery follows the new workflow; once started there is no new round any more
+    // the delivery follows the new workflow and started by itself: no new round any more
     const start = await call('POST', `${ws()}/tickets/${kept.id}/delivery/test`, { round_no: 2 });
     expect(start.status).toBe(200);
     expect((await view(kept.id)).nodes.every((n) => n.stage === 'main')).toBe(true);
@@ -1633,7 +1647,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(pass.status).toBe(200);
     expect(await asks(id)).toEqual([]);
-    await waitNode(id, 'main_request', 'waiting_human');
+    await waitNode(id, 'prod_request', 'waiting_human');
   }, 60_000);
 
   it('插件（M2b-2）：复测通过发出事件；插件在 MR 审核、复测两步打回，不留人的结论，原来的发布作废', async () => {
@@ -2458,9 +2472,9 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
       ).status,
     ).toBe(200);
 
-    // merging back: each changed repo has its MR to main, the library first
-    await waitNode(id, 'main_request', 'waiting_human');
-    expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
+    // the one click to production merges back first: each changed repo has its MR, the library first
+    await waitNode(id, 'prod_request', 'waiting_human');
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
     v = await atReview(id, `main_mr_review@${libId}`);
     expect(v.bundles.map((b) => b.units.map((u) => u.role))).toEqual([
       ['library', 'changed'],
@@ -2473,11 +2487,9 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     expect(v.prod_gates.main_merged).toBe(false);
     expect((await review(id, head['demo-app']!)).status).toBe(200);
     const mainMerge = await playMerge(flowId, () => {});
-    v = await waitNode(id, 'prod_request', 'waiting_human');
-    expect(v.prod_gates).toEqual({ code_review: true, retest: true, main_merged: true });
+    expect((await view(id)).prod_gates.main_merged).toBe(true);
 
     // production: the app is rebuilt on main, every repo at main
-    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
     const q = await playRelease(flowId, 'main', mainMerge, 'demo-app');
     expect(q.build.config.repo_refs).toBeUndefined();
     await releaseAndVerify(flowId, q);
@@ -3033,7 +3045,7 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     // the platform wants it: approving leaves one pending item, and the list groups it there
     const c = await collected(tita, 'OKR-412');
     const head = await finishRound(await take(botAuth, c.flowId), c.branch);
-    await approve(c.id, 1);
+    await approve(c.id, 1, { held: true });
     let d = await detail(c.id);
     expect(d.status).toBe('approved');
     expect(d.platform_confirm).toEqual({
@@ -3791,5 +3803,212 @@ describe('看一次结果就够（SE1a，06 §16.20.1 U8）', () => {
       confirmed_by: expect.any(String),
     });
     expect(await rounds()).toHaveLength(2);
+  }, 60_000);
+});
+
+describe('通过以后自动走（SE1b，06 §16.20.1 U9）', () => {
+  const same = { conflict: false, same_diff: true };
+  const detail = async (id: string) => (await call('GET', `${ws()}/tickets/${id}`)).body;
+  const reviewsMain = (users: string[] | null) =>
+    policies({ main_reviewers: users ? { type: 'users', users } : { type: 'assignee' } });
+  const policies = async (body: Record<string, unknown>) => {
+    const url = `${ws()}/projects/${A.projectId}/release-config`;
+    const { items } = (await call('GET', url)).body as unknown as ReleaseSettingsView;
+    const { config } = items.find((x) => x.repo_id === repoId)!;
+    const r = await call('PUT', url, {
+      repo_id: repoId,
+      provider_connector_id: relConn,
+      target_ref: config!.target_ref,
+      test_branch: 'test',
+      ...body,
+    });
+    expect(r.status).toBe(200);
+  };
+  /** The trial merge says whether the MR's diff is the reviewed one; then the flow goes on by itself. */
+  const trialed = async (id: string, out: Record<string, unknown>) => {
+    const s = await take(botAuth, (await view(id)).flow!.id);
+    expect(s.config.action).toBe('trial_merge');
+    // what the reviewer read started here: the executor compares the MR with it
+    expect(s.config.reviewed_base).toEqual(expect.any(String));
+    await complete(botAuth, s, out);
+  };
+  const mr = (v: DeliveryView, direction: string) =>
+    v.merge_requests.filter((m) => m.direction === direction).at(-1);
+  const releaseTest = async (id: string) => {
+    const flowId = (await view(id)).flow!.id;
+    const merge = await playMerge(flowId, () => {});
+    const p = await playRelease(flowId, 'test', merge);
+    await complete(relAuth, p.rel, { revision: '71' });
+    await complete(relAuth, await take(relAuth, flowId), {
+      version: p.version,
+      commit: p.commit,
+      revision: '71',
+    });
+    const v = await waitNode(id, 'retest', 'waiting_human');
+    const pass = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
+      decision: 'pass',
+      release_task_id: v.release_tasks.at(-1)!.id,
+    });
+    expect(pass.status).toBe(200);
+    return flowId;
+  };
+  /** A round up for review: what its reviewer is told passing it leads to. */
+  const told = async (title: string) => {
+    const created = await newTicket(db, A, { title, body: 'x' });
+    const id = created.id as string;
+    await finishRound(
+      await take(botAuth, created.flow_id as string),
+      `fix/main/${created.no as string}`,
+    );
+    for (let i = 0; i < 100; i++) {
+      const d = await detail(id);
+      if (d.status === 'in_review') return { id, after: d.after_approve };
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('never in review');
+  };
+  /** Nothing moves without a person: the step still waits a while later. */
+  const stays = async (id: string, key: string) => {
+    await waitNode(id, key, 'waiting_human');
+    await new Promise((r) => setTimeout(r, 400));
+    expect((await view(id)).nodes.find((n) => n.key === key)?.status).toBe('waiting_human');
+  };
+
+  beforeAll(async () => {
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+    await usePreset('standard_frontend');
+    await policies({ retest_policy: { type: 'reporter' }, main_reviewers: { type: 'assignee' } });
+  });
+
+  it('一共点 3 次：通过后自动发测试，同一个人不再审合并请求，发正式点一次就到底；不点不会自己进主分支、自己发正式', async () => {
+    const { id, after } = await told('通过一次就到测试环境');
+    expect(after).toEqual({ goes: 'test', tester_name: expect.any(String), releases: true });
+
+    // 1 通过: the delivery runs in the reviewer's name, and the MR to test is not reviewed again
+    await approve(id, 1);
+    let v = await view(id);
+    expect(v.flow).toMatchObject({ round_no: 1, status: 'running' });
+    expect(v.release_tasks[0]).toMatchObject({ triggered_by: A.userId });
+    await trialed(id, same);
+    // 2 复测通过
+    const flowId = await releaseTest(id);
+    v = await view(id);
+    expect(mr(v, 'to_env')).toMatchObject({ state: 'merged', reviewer_id: A.userId });
+    expect(merged.at(-1)).toMatchObject({ token: 'tok-owner' });
+    expect(await asks(id)).toEqual([]);
+
+    // nothing goes to main or production by itself, whoever passed what
+    await stays(id, 'prod_request');
+    v = await view(id);
+    expect(mr(v, 'to_main')).toBeUndefined();
+    expect(v.release_tasks.map((x) => x.environment.tier)).toEqual(['test_gate']);
+    const notes = await su.query<{ title: string }>(
+      `select title from notifications where ref_id = $1 and event_type = 'retest_passed'`,
+      [id],
+    );
+    expect(notes.rows.map((n) => n.title)).toEqual([expect.stringContaining('可以发布到正式环境')]);
+
+    // 3 发布到正式环境: merged back, built and released with this one click
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    await trialed(id, same);
+    const mainMerge = await playMerge(flowId, () => {});
+    const p = await playRelease(flowId, 'main', mainMerge);
+    expect(p.rel.config).toMatchObject({ provider_env: 'PRO' });
+    await complete(relAuth, p.rel, { revision: '72' });
+    await complete(relAuth, await take(relAuth, flowId), {
+      version: p.version,
+      commit: p.commit,
+      revision: '72',
+    });
+    await waitFlow(id, 'done');
+    expect(mr(await view(id), 'to_main')).toMatchObject({
+      state: 'merged',
+      reviewer_id: A.userId,
+    });
+  }, 60_000);
+
+  it('差异变了、换了审核人、没有个人凭据的合并请求都等人看', async () => {
+    // someone else's change is in the MR's diff
+    const changed = await approvedTicket('合并请求里多了别人的改动');
+    await trialed(changed.id, { conflict: false, same_diff: false });
+    await stays(changed.id, 'test_mr_review');
+    expect(await asks(changed.id)).toEqual(['merge_review']);
+
+    // the main branch has another reviewer: the test MR passes, the one to main waits for them
+    const other = await reviewerOf('se1b-reviewer', A.projectId);
+    await reviewsMain([other.userId]);
+    const { id } = await approvedTicket('主分支由别人审');
+    await trialed(id, same);
+    await releaseTest(id);
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    await trialed(id, same);
+    await stays(id, 'main_mr_review');
+    expect(mr(await view(id), 'to_main')).toMatchObject({ state: 'open', reviewer_id: null });
+    await reviewsMain(null);
+
+    // no account of their own on the code platform: nobody merges in their place
+    expect((await call('DELETE', `${ws()}/me/accounts/${codeConn}`)).status).toBe(200);
+    const bare = await approvedTicket('没有配代码平台账号');
+    await trialed(bare.id, same);
+    await stays(bare.id, 'test_mr_review');
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+
+    // no account on the release platform, or not one of who releases to test: the click waits for one
+    expect((await call('DELETE', `${ws()}/me/accounts/${relConn}`)).status).toBe(200);
+    const unset = await told('没有配发布平台账号');
+    expect(unset.after).toMatchObject({ goes: 'click' });
+    await approve(unset.id, 1);
+    expect((await view(unset.id)).flow).toBeNull();
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    await policies({ test_deployers: { type: 'users', users: [other.userId] } });
+    const listedOnly = await told('发测试的人是别人');
+    expect(listedOnly.after).toMatchObject({ goes: 'click' });
+    await approve(listedOnly.id, 1);
+    expect(await detail(listedOnly.id)).toMatchObject({ status: 'approved' });
+    expect((await view(listedOnly.id)).flow).toBeNull();
+    await policies({ test_deployers: { type: 'anyone' } });
+  }, 60_000);
+
+  it('高合规照旧一步一点；没有测试段时「通过」就是合进主分支，发正式仍等人点', async () => {
+    await usePreset('high_compliance');
+    const { id, after } = await told('高合规的单');
+    expect(after).toMatchObject({ goes: 'click' });
+    await approve(id, 1);
+    expect((await view(id)).flow).toBeNull();
+    const other = await invitedMember('se1b-tester', [A.projectId]);
+    const testerId = (await call('GET', '/v1/me', undefined, other)).body.id as string;
+    const start = await call('POST', `${ws()}/tickets/${id}/delivery/test`, {
+      round_no: 1,
+      tester_id: testerId,
+    });
+    expect(start.status).toBe(200);
+    // the very same diff, the same reviewer: still looked at
+    await trialed(id, same);
+    await stays(id, 'test_mr_review');
+    expect((await view(id)).nodes.map((n) => n.key)).toEqual(
+      expect.arrayContaining(['main_request', 'prod_request']),
+    );
+
+    await usePreset('single_trunk');
+    const trunk = await told('没有测试段的单');
+    expect(trunk.after).toEqual({ goes: 'main', tester_name: null, releases: true });
+    await approve(trunk.id, 1);
+    await trialed(trunk.id, same);
+    await playMerge((await view(trunk.id)).flow!.id, () => {});
+    await stays(trunk.id, 'prod_request');
+    // someone else reviews main: the MR waits for them, and the reviewer is told so beforehand
+    await reviewsMain([testerId]);
+    const held = await told('主分支由别人审的单主干');
+    expect(held.after).toMatchObject({ goes: 'main_review' });
+    await approve(held.id, 1);
+    await trialed(held.id, same);
+    await stays(held.id, 'main_mr_review');
+    await reviewsMain(null);
+    await usePreset('standard_frontend');
   }, 60_000);
 });

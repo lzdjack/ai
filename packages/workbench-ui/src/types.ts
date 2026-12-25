@@ -236,6 +236,8 @@ export interface ResultVM {
   later: LaterAction[];
   /** what passing it leads to, beside the buttons */
   after: string;
+  /** passing it merges into the main branch at once: the button says so */
+  toMain: boolean;
   /** the caller reviews it */
   canAct: boolean;
 }

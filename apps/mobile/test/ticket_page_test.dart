@@ -697,11 +697,17 @@ class TicketServer implements HttpClientAdapter {
         (n) => n['stage'] == 'approval' && n['status'] == 'waiting_human',
       );
       final mine = (deliveries['1']!['can']! as Map)['approve'] == true;
+      final ready = (deliveries['1']!['can']! as Map)['release_prod'] == true;
       return _json(200, {
         'items': [
-          if (gate)
+          if (gate || ready)
             {
-              ..._releaseRow('1', '分组切换后列表卡住', 'approval', mine ? 'waiting' : 'running'),
+              ..._releaseRow(
+                '1',
+                '分组切换后列表卡住',
+                ready ? 'release_ready' : 'approval',
+                mine || ready ? 'waiting' : 'running',
+              ),
               'key': '1:1:production',
               'stage': 'production',
               'environment_name': '正式环境',
@@ -1350,6 +1356,54 @@ void main() {
     expect(find.text(l.relRecPass), findsNothing);
   });
 
+  testWidgets('retest passed: one button releases to production, and says it merges to main too', (tester) async {
+    final server = TicketServer();
+    server.deliveries['1'] = {
+      ..._approvalDelivery(),
+      'nodes': [
+        for (final k in _testKeys) _node(k, 'test', 'done'),
+        _node('retest', 'retest', 'done'),
+        _node('prod_request', 'production', 'waiting_human'),
+        for (final k in _prodKeys) _node(k, 'production', 'pending'),
+      ],
+      'approval_records': <Object>[],
+      'can': {..._retestDelivery()['can']! as Map<String, Object?>, 'retest': false, 'release_prod': true},
+    };
+    final l = await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    app.read(shellTabProvider.notifier).select(CcTab.release);
+    await _settle(tester);
+    await _open(tester, l.relListRow('正式环境', 'M-1'));
+    expect(find.widgetWithText(CcPrimaryButton, l.relMainRequest), findsNothing);
+    expect(find.textContaining(l.mRelGatesOk), findsOneWidget);
+    expect(find.textContaining(l.relGateMainWithProd), findsOneWidget);
+    await tester.tap(find.text(l.relGateTitle).last);
+    await _settle(tester);
+    expect(server.posts.last.$1, '/delivery/production');
+  });
+
+  for (final (goes, who, says, button) in [
+    ('test', '周岚', lookupL(const Locale('zh')).wbResultAutoTest('周岚'), lookupL(const Locale('zh')).wbResultApprove),
+    ('main', null, lookupL(const Locale('zh')).wbResultAutoMain, lookupL(const Locale('zh')).wbResultApproveMain),
+  ]) {
+    testWidgets('what passing leads to stands under the button: $goes', (tester) async {
+      final server = TicketServer()
+        ..put({
+          ..._detail(
+            '7',
+            '导出按钮没反应',
+            'in_review',
+            _round(status: 'delivered', delivery: _delivery('L1', [('tests', true)])),
+          ),
+          'after_approve': {'goes': goes, 'tester_name': who, 'releases': true},
+        });
+      await _start(tester, server);
+      await _open(tester, '导出按钮没反应');
+      expect(find.text(says), findsOneWidget);
+      expect(find.text(button), findsOneWidget);
+    });
+  }
+
   testWidgets('the task doing the AI step asks: the ticket says so, the answer is given in the task', (tester) async {
     final server = TicketServer()
       ..put({
@@ -1366,7 +1420,12 @@ void main() {
   ) async {
     final delivery = _delivery('L1', [('tests', true)])
       ..['decisions'] = [
-        {'question': '人名太长怎么办', 'chose': '人名最多显示一行', 'why': '和列表页一样', 'options': ['人名最多显示一行', '换行']},
+        {
+          'question': '人名太长怎么办',
+          'chose': '人名最多显示一行',
+          'why': '和列表页一样',
+          'options': ['人名最多显示一行', '换行'],
+        },
         {'question': '空着时写什么', 'chose': '写「未填」', 'why': null, 'options': <Object>[]},
       ];
     final round = _round(status: 'delivered', delivery: delivery)

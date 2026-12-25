@@ -197,6 +197,7 @@ export function useReviewTabs(o: {
             onDetach={() => setAttached(null)}
             busy={o.busy}
             reviewError={o.reviewError}
+            toMain={detail?.after_approve?.goes === 'main'}
             onApprove={o.onApprove}
             onReject={() => o.onReject()}
             openDoubts={second?.state === 'found' ? second.open : 0}

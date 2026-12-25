@@ -92,6 +92,29 @@ beforeAll(() => {
   g(origin, 'checkout', '-q', '--detach');
 });
 
+it('差异和审核人看过的一样不一样（06 §16.20.1 U9）：目标分支往前走了也比内容，多出别人的改动、没给起点都算不一样', async () => {
+  const start = g(origin, 'rev-parse', 'main');
+  const same = async (config: Record<string, unknown>) => (await trial(config)).output?.same_diff;
+  expect(await same({ target_branch: 'main', reviewed_base: start })).toBe(true);
+  expect(await same({ target_branch: 'main' })).toBe(false);
+  // main moved on, and fix/ took it in: the base differs, the change shown is still the reviewed one
+  const other = 'other.ts';
+  g(origin, 'checkout', '-q', '-B', 'moved', 'main');
+  fs.writeFileSync(path.join(origin, other), 'x\n');
+  g(origin, 'add', '.');
+  g(origin, 'commit', '-qm', 'someone else');
+  const moved = g(origin, 'rev-parse', 'HEAD');
+  g(origin, 'checkout', '-q', '-B', 'fix/demo/M-2', moved);
+  fs.writeFileSync(path.join(origin, FILE), 'return list.filter(visible)\n');
+  g(origin, 'commit', '-qam', 'fix on the moved main');
+  const head = g(origin, 'rev-parse', 'HEAD');
+  g(origin, 'checkout', '-q', '--detach');
+  const m2 = { fix_branch: 'fix/demo/M-2', expect_head: head };
+  expect(await same({ ...m2, target_branch: 'moved', reviewed_base: moved })).toBe(true);
+  // into a branch without that commit, the MR brings it along: not what was reviewed
+  expect(await same({ ...m2, target_branch: 'main', reviewed_base: moved })).toBe(false);
+});
+
 it('试合并：干净的、已经在目标分支上的只报告；修复分支动过就停', async () => {
   expect(await trial({ target_branch: 'main' })).toMatchObject({
     outcome: 'done',

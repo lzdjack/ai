@@ -85,7 +85,8 @@ export const WorkflowNode = Type.Object(
     /**
      * By kind — ai_agent: require_repro, allowed_tools; deterministic_verify: checks,
      * gate (hard / soft); human_gate: gate (code_review / approval); release_deploy: stage
-     * (test / production), retest, merge_main, upgrade_review (`mr` / `code_review`: where a
+     * (test / production), retest, merge_main, auto_start (test: passing the review starts the
+     * delivery, see stepByStep; default true), upgrade_review (`mr` / `code_review`: where a
      * Bot's pure dependency upgrade goes, 04 §5 rule 3; default mr); cr_merge: direction; plugin_step: plugin_id, step_id, arguments.
      */
     config: Type.Record(Type.String(), Type.Unknown()),
@@ -296,6 +297,13 @@ export const DeliveryStages = Type.Object({
   production: Type.Boolean(),
 });
 export type DeliveryStages = Static<typeof DeliveryStages>;
+
+/**
+ * 一步一点 (06 §16.20.1 U9): the test release is not started by the passed review, and then every step
+ * of the delivery waits for its own click, whether or not this round's conditions run the test.
+ */
+export const stepByStep = (nodes: WorkflowNode[]) =>
+  nodes.some((n) => isTestRelease(n) && n.config.auto_start === false);
 
 export const isMainMerge = (n: WorkflowNode) =>
   n.node_kind === 'cr_merge' && n.config.direction === 'to_main';

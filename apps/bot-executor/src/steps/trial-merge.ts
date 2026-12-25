@@ -32,6 +32,8 @@ interface TrialConfig {
   target_repo: string;
   fix_branch: string;
   expect_head: string;
+  /** what the reviewed diff started from: is the MR's diff the very same (06 §16.20.1 U9) */
+  reviewed_base?: string;
   target_branch: string;
   /** into a test branch: where a conflict is resolved */
   port_branch?: string;
@@ -60,9 +62,17 @@ export function trialMerge(o: TrialMergeOptions): StepHandler {
         };
       const into = `origin/${c.target_branch}`;
       const targetHead = (await git(dir, ['rev-parse', into])).trim();
-      const base = { head_sha: head, target_head: targetHead };
+      const base = {
+        head_sha: head,
+        target_head: targetHead,
+        same_diff: await sameDiff(dir, c.reviewed_base, head, into),
+      };
       if (c.port_branch && c.port_head)
-        return await checkPort(o, step, signal, c as Required<TrialConfig>, base);
+        return await checkPort(o, step, signal, c as Required<TrialConfig>, {
+          ...base,
+          // what merges is the resolved branch, which nobody reviewed
+          same_diff: false,
+        });
       try {
         await git(dir, ['merge-base', '--is-ancestor', head, into]);
         return { outcome: 'done', output: { ...base, already_in: true, conflict: false } };
@@ -98,6 +108,22 @@ export function trialMerge(o: TrialMergeOptions): StepHandler {
 }
 
 /**
+ * The MR into `into` shows byte for byte what the reviewer passed (reviewed_base..head). One that
+ * cannot be told, or is too large to compare, is not the same: a person looks at it.
+ */
+async function sameDiff(dir: string, reviewedBase: string | undefined, head: string, into: string) {
+  if (!reviewedBase) return false;
+  const diff = (from: string) =>
+    git(dir, ['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', from, head]);
+  try {
+    const from = (await git(dir, ['merge-base', into, head])).trim();
+    return from === reviewedBase || (await diff(from)) === (await diff(reviewedBase));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The port/ branch as the task pushed it: at the head it handed in, a merge of the reviewed fix/ head
  * (first parent) and a commit of the test branch (second), then built offline.
  */
@@ -106,7 +132,7 @@ async function checkPort(
   step: Parameters<StepHandler>[0],
   signal: AbortSignal,
   c: Required<TrialConfig>,
-  base: { head_sha: string; target_head: string },
+  base: { head_sha: string; target_head: string; same_diff: boolean },
 ): Promise<StepResult> {
   const spec = step.repos.find((r) => r.name === c.target_repo)!;
   const out = {
