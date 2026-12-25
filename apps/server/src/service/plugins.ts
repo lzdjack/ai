@@ -40,6 +40,12 @@ export function codeSourceOf(reg: Connectors, pluginId: string): CodeSourceConne
   return p;
 }
 
+/** Whether 「AI 能看哪些代码」 can be set on it: by what the connector can do, never by which one it is. */
+export function listsRepos(reg: Connectors, pluginId: string): boolean {
+  const p = reg.get(pluginId);
+  return !!p && isCodeSource(p) && p.listsRepos === true;
+}
+
 export function releaseProviderOf(reg: Connectors, pluginId: string): ReleaseProviderConnector {
   const p = connectorOf(reg, pluginId);
   if (!isReleaseProvider(p))

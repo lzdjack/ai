@@ -539,6 +539,7 @@ function Detail(p: { t: Translate; data: RestorePreview; keep: number; done: boo
         </Card>
       ) : null}
       {rows.length ? <DiffTable key={ev.id} t={t} rows={rows} changed={changed} /> : null}
+      {data.hidden && !rows.length ? <div className="f12 t3 ol-empty">{t('ol.hidden')}</div> : null}
       {ok && changed ? (
         <Card className="ol-steps">
           <div className="f12 w7">{t('ol.steps')}</div>

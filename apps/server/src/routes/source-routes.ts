@@ -30,8 +30,11 @@ import {
   UpdateEnvAccountRequest,
   RemoteBranchList,
   RemoteRepoList,
+  RepoGroupList,
   RepoList,
   RepoRow,
+  SaveAiAccessRequest,
+  SaveAiAccessResponse,
   UpdateRepoRequest,
   VerifyConnectorRequest,
   SetReviewMark,
@@ -60,6 +63,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
+import * as aiAccess from '../service/ai-access-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { getProjectReadiness } from '../service/project-readiness.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
@@ -188,7 +192,7 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/connectors',
     { schema: { params: Ws, response: { 200: ConnectorList } } },
     async (req) => ({
-      items: await src.listConnectors(db, user(req), p<Static<typeof Ws>>(req).ws),
+      items: await src.listConnectors(db, s, user(req), p<Static<typeof Ws>>(req).ws),
       next_cursor: null,
       has_more: false,
     }),
@@ -222,6 +226,25 @@ export function sourceRoutes(
         page: q.page ?? 1,
         refresh: q.refresh === 1,
       });
+    },
+  );
+  // AI 能看哪些代码 (06 §16.20.1 第 39 条)
+  app.get(
+    '/v1/workspaces/:ws/connectors/:id/repo-groups',
+    { schema: { params: Item, response: { 200: RepoGroupList } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return aiAccess.listRepoGroups(db, s, user(req), ws, id);
+    },
+  );
+  app.put(
+    '/v1/workspaces/:ws/connectors/:id/ai-access',
+    {
+      schema: { params: Item, body: SaveAiAccessRequest, response: { 200: SaveAiAccessResponse } },
+    },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return aiAccess.saveAiAccess(db, s, user(req), ws, id, req.body as SaveAiAccessRequest);
     },
   );
   app.get('/v1/workspaces/:ws/code-services', { schema: { params: Ws } }, async (req) =>

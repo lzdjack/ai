@@ -11,6 +11,7 @@ import type {
 import { Card, PlusIcon, RocketIcon, ScrollArea, useT } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago, type IntakeCalls } from './intake-parts.tsx';
+import { AiAccessDialog } from './ai-access-dialog.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
 import { UndoBar, useOpLog } from './oplog.tsx';
@@ -44,6 +45,8 @@ export function SettingsConnectors(p: {
   const [filter, setFilter] = useState<'all' | Group>('all');
   const [scope, setScope] = useState<Scope>('all');
   const [drawer, setDrawer] = useState<{ id?: string; plugin?: string } | null>(null);
+  /** the connector whose 「AI 能看哪些代码」 is open */
+  const [access, setAccess] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ eventId: string; what: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +83,7 @@ export function SettingsConnectors(p: {
   const total = GROUPS.reduce((n, g) => n + count(g), 0);
   const pluginOf = (id: string) => plugins.find((x) => x.id === id);
   const unused = plugins.filter((x) => !all.some((c) => c.plugin_id === x.id));
+  const accessOf = access ? all.find((c) => c.id === access) : undefined;
   const editing = drawer?.id ? all.find((c) => c.id === drawer.id) : undefined;
 
   const card = (o: {
@@ -187,9 +191,16 @@ export function SettingsConnectors(p: {
           {t('ik.src.renew')}
         </button>
       ) : (
-        <button type="button" className="ob-lnk w6" onClick={() => setDrawer({ id: c.id })}>
-          {t(g === 'ticket' ? 'cn.edit.ticket' : 'cn.edit')}
-        </button>
+        <span className="row g12">
+          {c.ai_access && !off ? (
+            <button type="button" className="ob-lnk w6" onClick={() => setAccess(c.id)}>
+              {t('cn.ai.open')}
+            </button>
+          ) : null}
+          <button type="button" className="ob-lnk w6" onClick={() => setDrawer({ id: c.id })}>
+            {t(g === 'ticket' ? 'cn.edit.ticket' : 'cn.edit')}
+          </button>
+        </span>
       ),
     });
   };
@@ -394,6 +405,23 @@ export function SettingsConnectors(p: {
             if (editing) setUndo({ eventId, what: `${t('ol.type.connectors')} ${editing.name}` });
             opLog.refresh();
             setDrawer(null);
+            changed();
+          }}
+        />
+      ) : null}
+      {accessOf?.ai_access ? (
+        <AiAccessDialog
+          calls={calls}
+          connector={accessOf}
+          access={accessOf.ai_access}
+          onClose={() => {
+            setAccess(null);
+            // someone else may have changed it meanwhile: opened again, it shows what is there now
+            changed();
+          }}
+          onSaved={() => {
+            setAccess(null);
+            opLog.refresh();
             changed();
           }}
         />

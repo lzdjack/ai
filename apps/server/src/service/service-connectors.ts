@@ -150,6 +150,7 @@ type Call = ReturnType<typeof caller>;
 function codeSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean) {
   const p: CodeSourceConnector = {
     manifest: manifestOf(t),
+    ...(has('code.list_repos@1') ? { listsRepos: true } : {}),
     verify: (config, credential) => call('code.verify@1', { config, credential }, {}),
     listRepos: (config, credential, q) =>
       call(

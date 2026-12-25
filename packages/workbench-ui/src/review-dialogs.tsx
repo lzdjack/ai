@@ -25,8 +25,8 @@ const errText = (e: unknown) => (e as { message?: string }).message ?? String(e)
 
 export function Dialog(p: {
   width: number;
-  icon: ReactNode;
-  iconClass: string;
+  icon?: ReactNode;
+  iconClass?: string;
   title: string;
   sub: ReactNode;
   onClose: () => void;
@@ -41,7 +41,7 @@ export function Dialog(p: {
       <div className="cc-scrim" onClick={p.onClose} />
       <div className="cc-dialog wb-dlg" role="dialog" aria-modal="true" style={{ width: p.width }}>
         <div className="row g10">
-          <span className={`wb-icbox ${p.iconClass}`}>{p.icon}</span>
+          {p.icon ? <span className={`wb-icbox ${p.iconClass}`}>{p.icon}</span> : null}
           <div className="col grow" style={{ minWidth: 0 }}>
             <span className="f18 w7">{p.title}</span>
             <span className="f12 t3" style={{ marginTop: 2 }}>
