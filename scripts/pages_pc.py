@@ -2036,7 +2036,7 @@ def _egress_main():
   <div class="card" style="padding:12px 16px 14px"><div class="row g8" style="margin-bottom:10px"><span class="sec grow">AI 同事出网</span><span class="f12 t3">执行器上的电脑连外面都经这里 · 真的密钥不进电脑</span></div>
     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
     {kind("lock", "var(--ink-red)", "验证环境", "什么都不放", "验证结果只看代码本身，不能连外面")}
-    {kind("code", "var(--ink-blue)", "任务工作区", "只放下面的规则", "修单、跑测试用的电脑")}
+    {kind("code", "var(--ink-blue)", "任务工作区", "只放规则和测试环境", "修单、跑测试用的电脑；项目的测试环境只能看")}
     {kind("file", "var(--ink-blue)", "草稿沙箱", "只放下面的规则", "AI 同事随手试东西用的电脑")}
     {kind("monitor", "var(--ink-green)", "个人电脑", "公网都能连", "本机和内网要写规则；不往代码仓库站点写")}</div>
     <div class="row g6 f12 t3" style="margin-top:10px">{I("shield",12,style="flex:none")}云主机元数据地址谁都不能连，写了规则也不放</div></div>

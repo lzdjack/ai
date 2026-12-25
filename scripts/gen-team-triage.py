@@ -310,6 +310,8 @@ def _team_right():
     num = lambda v, t: f'<div class="col grow" style="gap:2px"><span class="w7" style="font-size:24px;line-height:1.2">{v}</span><span class="f12 t3">{t}</span></div>'
     find = f'''<div class="card" style="padding:12px 14px"><div class="mini">找代码找得准不准 · 近 30 天</div>
   <div class="row g8" style="margin-top:8px">{num("92%", "第一次就找对")}{num("0.3 次", "平均每张单问")}</div></div>'''
+    same = f'''<div class="card" style="padding:12px 14px"><div class="mini">同一个问题合到一起 · 近 30 天</div>
+  <div class="row g8" style="margin-top:8px">{num("14 次", "少修一遍")}{num("1 次", "后来又分开")}</div></div>'''
     return aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini">这周</div>
   <div class="kv2"><span class="t2">分诊了</span><span class="f13 w6">86 张</span></div>
@@ -318,6 +320,7 @@ def _team_right():
   <div class="kv2"><span class="t2">问了提单人</span><span class="f13 w6">14 张 · 回了 11</span></div>
   <div class="kv2"><span class="t2">没分诊成</span><span class="f13 w6" style="color:var(--ink-red)">2 张</span></div></div>''',
         find,
+        same,
         f'''<div class="card" style="padding:12px 14px 6px"><div class="mini row"><span class="grow">最近分诊的</span><span class="lnk" style="font-weight:500">全部 ›</span></div>
   {rec("OKR-3320", "目标对齐后父目标不更新", "建议 P1、交给周某 · 已采纳")}
   {rec("KQ-120", "考勤月报少一列", "问了提单人 · 等回复", "var(--ink-orange)")}
@@ -343,6 +346,7 @@ def p_team():
     {_row("类型", "Bug 还是需求，只用来标记和筛选", _seg(False))}
     {_row("优先级", "P0～P3；原单带来的优先级会被改掉", _seg(False))}
     {_row("代码在哪", "找准了就直接开修；拿不准会问一句，不在这里设", _lock("AI 自己找"))}
+    {_row("同一个问题合到一起修", "有人提过就加进那张单，不再修第二遍；拿不准的照常各修各的", _sw(True))}
     {_row("负责人", "只在单子还没有修复人时建议；直接生效时直接指定并通知他", _seg(False))}
     {_row("开修前等分诊", "负责人设成直接生效时有用；等不到就照常往下走", _num(3, "分钟", "最多等"))}</div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">额度与做法</span><span class="f12 t3">用量算在空间上</span></div>
