@@ -936,3 +936,27 @@
 .st-ch-ft .cc-btn-pri {
   padding: 0 18px;
 }
+
+/* 个性化（图 PC-设置-我的账号） */
+.st-persona-ask {
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.st-persona.cc-textarea {
+  margin-top: 7px;
+  padding: 8px 12px;
+  min-height: 62px;
+  max-height: 220px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  field-sizing: content;
+  resize: none;
+}
+.st-persona-foot {
+  margin-top: 8px;
+}
+.st-over {
+  color: var(--ink-red);
+  font-weight: 600;
+}

@@ -3,6 +3,7 @@
 // one's own (plugin-account.tsx), the look of this device, and what one may do in each project.
 import {
   AI_CAPABILITIES,
+  AI_INSTRUCTIONS_MAX,
   CAPABILITIES,
   type AiCapability,
   type AiGuardView,
@@ -41,6 +42,70 @@ import { RunnerCheck, SealedNote, useSealed } from './sealed.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
+/** 个性化：希望 AI 同事怎么跟我说话。没存上时写的内容留着 */
+function Persona(p: { text: string; onSave: (text: string) => Promise<unknown> }) {
+  const t = useT();
+  const [text, setText] = useState(p.text);
+  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<{ error: string } | 'saved' | null>(null);
+  const n = [...text.trim()].length;
+  const save = () => {
+    setBusy(true);
+    setState(null);
+    p.onSave(text.trim())
+      .then(
+        () => setState('saved'),
+        (e) => setState({ error: errText(e) }),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Card style={{ padding: '10px 14px' }}>
+      <div className="row g8">
+        <span className="wb-sec grow" style={{ fontSize: 14 }}>
+          {t('ac.persona')}
+        </span>
+        <span className="f12 t3">{t('ac.persona.note')}</span>
+      </div>
+      <div className="f12 t2 st-persona-ask">{t('ac.persona.ask')}</div>
+      <textarea
+        className="cc-textarea st-persona"
+        value={text}
+        aria-label={t('ac.persona.ask')}
+        placeholder={t('ac.persona.ph')}
+        onChange={(e) => {
+          setText(e.target.value);
+          setState(null);
+        }}
+      />
+      {state && state !== 'saved' ? (
+        <div className="ob-err" role="alert">
+          {state.error}
+        </div>
+      ) : null}
+      <div className="row g8 st-persona-foot">
+        <span className="f12 t3 grow">{t('ac.persona.hint')}</span>
+        {state === 'saved' ? (
+          <span className="f12 w6 st-yes" role="status">
+            {t('ac.persona.saved')}
+          </span>
+        ) : null}
+        <span className={`f12 ${n > AI_INSTRUCTIONS_MAX ? 'st-over' : 't3'}`}>
+          {n} / {AI_INSTRUCTIONS_MAX}
+        </span>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={busy || n > AI_INSTRUCTIONS_MAX || text.trim() === p.text}
+          onClick={save}
+        >
+          {t('ac.persona.save')}
+        </button>
+      </div>
+    </Card>
+  );
+}
+
 const isSecret = (key: string) => /pass|token|secret|key/i.test(key);
 
 export function SettingsAccounts(p: {
@@ -63,6 +128,8 @@ export function SettingsAccounts(p: {
     setTheme: (id: string | null) => void;
   };
   onChanged?: () => void;
+  /** 个性化（SE6）：本人写给 AI 同事的一段话 */
+  onInstructions: (text: string) => Promise<unknown>;
 }) {
   const t = useT();
   const { platform, plugins: readPlugins, market, follow } = p;
@@ -162,6 +229,7 @@ export function SettingsAccounts(p: {
                 {t('pw.title')}
               </button>
             </Card>
+            <Persona text={p.me.ai_instructions ?? ''} onSave={p.onInstructions} />
             {accounts && accounts.length + own.length > 0 ? (
               <div className="cn-grid">
                 {accounts.map((a) => (
