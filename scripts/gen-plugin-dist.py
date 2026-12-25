@@ -816,7 +816,7 @@ def m_egress():
     inner = f'''{mnav("全局 AI", "AI 同事出网")}
 <div class="pad mfeather" style="height:700px">
   <div class="card2" style="padding:2px 14px;margin-top:4px">
-    {kv("验证环境", "什么都不放", "var(--ink-red)")}{kv("任务工作区、草稿沙箱", "只放下面的规则", "var(--ink-blue)")}{kv("个人电脑", "公网都能连", "var(--ink-green)")}</div>
+    {kv("验证环境", "什么都不放", "var(--ink-red)")}{kv("任务工作区", "只放规则和测试环境", "var(--ink-blue)")}{kv("草稿沙箱", "只放下面的规则", "var(--ink-blue)")}{kv("个人电脑", "公网都能连", "var(--ink-green)")}</div>
   <div class="sec2">出网规则 · 5 条</div>
   <div class="grp glass">
     {rule("registry.npmjs.org", "/", "任务工作区、草稿沙箱", False)}

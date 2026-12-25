@@ -38,7 +38,8 @@ class EgressPage extends ConsumerWidget {
                   CcCard(
                     children: [
                       _Kv(l.aegKindVerify, l.aegKindVerifyLine, tone: c.inkRed),
-                      _Kv(l.aegMTaskScratch, l.aegKindTaskLine, tone: c.inkBlue),
+                      _Kv(l.aegKindTask, l.aegKindTaskLine, tone: c.inkBlue),
+                      _Kv(l.aegKindScratch, l.aegKindScratchLine, tone: c.inkBlue),
                       _Kv(l.aegKindPersonal, l.aegKindPersonalLine, tone: c.inkGreen),
                     ],
                   ),

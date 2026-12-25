@@ -2,6 +2,7 @@
 // 中继（infra/sandbox/egress-relay.mjs）；中继每条连接先报一行令牌，这里凭它认出是哪台电脑，再按电脑的种类和空间
 // 的出网规则决定每个请求：
 //   验证环境：一律不放。任务工作区、草稿沙箱：只放规则写了的「主机 + 路径前缀」（没写能改的只放读）。
+//   任务工作区另外能读任务所属项目登记的测试环境，不用写规则；提交一律拦，本机回环地址仍要规则。
 //   个人电脑：规则之外还放行公网，但拦私网和本机地址，并拦已接入代码仓库的站点的写请求（读走 Git 代理和插件）。
 //   云元数据和链路本地地址谁都不放，规则写了也不放。
 // HTTPS 一律拆开（egress-tls.ts 现签站点证书），才看得到路径、才能换真值。电脑里的密钥只是占位符：请求头里带着
@@ -19,7 +20,7 @@ import {
   type AiEgressOutcome,
 } from '@cloudcraft/core-protocol';
 import { addressKind, pinnedLookup, resolveHost } from '@cloudcraft/egress-net';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { codeHostWriteOn } from '../ai/guard.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { withWorkspaceTx } from '../db/client.ts';
@@ -27,8 +28,12 @@ import {
   aiEgressEvents,
   aiEnvironments,
   aiSettings,
+  aiTasks,
+  environments,
+  repoTargets,
   repos,
   secretItems,
+  tickets,
   type AiEgressStored,
 } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
@@ -118,6 +123,8 @@ interface Rule {
   port: number | null;
   pathPrefix: string;
   write: boolean;
+  /** 不是人写的规则：任务所属项目登记的测试环境，自动只读放行 */
+  testEnv?: true;
 }
 
 interface Policy {
@@ -176,21 +183,72 @@ export async function loadEgressPolicy(
       kind === 'personal' && !!env.owner && (await codeHostWriteOn(tx, env.owner));
     return {
       kind,
-      rules: mine.map((r) => {
-        const [host, port] = r.host.split(':');
-        return {
-          id: r.id,
-          host: host!,
-          port: port ? Number(port) : null,
-          pathPrefix: r.path_prefix,
-          write: r.write,
-        };
-      }),
+      rules: [
+        ...mine.map((r) => {
+          const [host, port] = r.host.split(':');
+          return {
+            id: r.id,
+            host: host!,
+            port: port ? Number(port) : null,
+            pathPrefix: r.path_prefix,
+            write: r.write,
+          };
+        }),
+        // 排在后面：人写的规则先对上
+        ...(kind === 'task' ? await testEnvRules(tx, id.env) : []),
+      ],
       secrets,
       codeHosts,
       codeHostWrite,
       uploadBytes: (stored?.upload_limit_mb ?? AI_EGRESS_DEFAULT_UPLOAD_MB) * 1024 * 1024,
     };
+  });
+}
+
+/**
+ * 这台电脑的任务能直接打开的测试环境（用户定，2026-12-25）：来源工单所在的项目登记的；没有来源工单的，看任务的仓库在
+ * 哪些项目里。正式环境、联调环境不算，要连还是写规则。
+ */
+async function testEnvRules(tx: Orm, envId: string): Promise<Rule[]> {
+  const [task] = await tx
+    .select({ repos: aiTasks.repos, projectId: tickets.projectId })
+    .from(aiTasks)
+    .leftJoin(tickets, eq(tickets.id, aiTasks.workItemId))
+    .where(eq(aiTasks.envId, envId));
+  if (!task) return [];
+  const projects = task.projectId
+    ? [task.projectId]
+    : (
+        await tx
+          .select({ id: repoTargets.projectId })
+          .from(repoTargets)
+          .where(and(inArray(repoTargets.repoId, task.repos), isNull(repoTargets.deletedAt)))
+      ).map((r) => r.id);
+  const rows = await tx
+    .select({ id: environments.id, url: environments.entryUrl })
+    .from(environments)
+    .where(
+      and(
+        inArray(environments.projectId, projects),
+        eq(environments.envTier, 'test_gate'),
+        isNull(environments.deletedAt),
+      ),
+    )
+    .orderBy(asc(environments.sortOrder));
+  return rows.flatMap((e) => {
+    if (!URL.canParse(e.url)) return [];
+    const u = new URL(e.url);
+    return [
+      {
+        id: e.id,
+        host: plainHost(u.hostname),
+        port: u.port ? Number(u.port) : null,
+        // 页面的脚本、图片、接口不一定在入口地址下面，整站都能读
+        pathPrefix: '/',
+        write: false,
+        testEnv: true as const,
+      },
+    ];
   });
 }
 
@@ -220,12 +278,16 @@ function hostOfCloneUrl(url: string): string | null {
 
 // ---------- 地址 ----------
 
+/** a URL's host as the rules name it: lower case, an IPv6 address without its brackets */
+const plainHost = (hostname: string) => hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
 // ---------- 判定 ----------
 
 export type EgressBlock =
   | 'egress.verify_closed'
   | 'egress.not_allowed'
   | 'egress.read_only'
+  | 'egress.test_env_read_only'
   | 'egress.private_address'
   | 'egress.metadata_address'
   | 'egress.code_host_write'
@@ -331,9 +393,10 @@ export async function startEgressProxy(o: {
   /** 这台电脑能不能连这个主机（CONNECT 时先看一遍，拆开后每个请求再按路径看） */
   async function addressFor(p: Policy, host: string, port: number): Promise<string[]> {
     if (p.kind === 'verify') throw new Blocked('egress.verify_closed');
-    const ruled = p.rules.some(
+    const rules = p.rules.filter(
       (r) => r.host === host && (r.port ? r.port === port : port === 443 || port === 80),
     );
+    const ruled = rules.length > 0;
     if (!ruled && p.kind !== 'personal') throw new Blocked('egress.not_allowed');
     let ips: string[];
     try {
@@ -346,6 +409,9 @@ export async function startEgressProxy(o: {
       const k = addressKind(ip);
       if (k === 'never') throw new Blocked('egress.metadata_address');
       if (!ruled && k !== 'public') throw new Blocked('egress.private_address');
+      // 登记环境的人不一定管得了出网：回环是服务端这台机器自己的服务，只认管理员写的规则
+      if (k === 'loopback' && ruled && rules.every((r) => r.testEnv))
+        throw new Blocked('egress.private_address');
     }
     return ips;
   }
@@ -368,7 +434,8 @@ export async function startEgressProxy(o: {
         if (!p.codeHostWrite) throw new Blocked('egress.code_host_write');
         codeHostWrite = true;
       }
-    } else if (!rule.write && !SAFE.has(method)) throw new Blocked('egress.read_only');
+    } else if (!rule.write && !SAFE.has(method))
+      throw new Blocked(rule.testEnv ? 'egress.test_env_read_only' : 'egress.read_only');
     if ((path + search).includes(PLACEHOLDER_PREFIX)) throw new Blocked('egress.secret_in_url');
     const used = { rule: null as string | null };
     const out: http.OutgoingHttpHeaders = {};
@@ -514,7 +581,7 @@ export async function startEgressProxy(o: {
       return refuse(req, res, 'egress.unsupported');
     }
     if (u.protocol !== 'http:') return refuse(req, res, 'egress.unsupported');
-    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const host = plainHost(u.hostname);
     void forward(id, req, res, 'http', host, Number(u.port || 80), u.pathname + u.search);
   });
   outer.on('upgrade', (_req, socket: net.Socket) => socket.destroy());
