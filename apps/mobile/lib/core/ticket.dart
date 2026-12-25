@@ -383,6 +383,7 @@ String checkLabel(L l, String key) => switch (key) {
   'typecheck' => l.wbCheckTypecheck,
   'tests' => l.wbCheckTests,
   'ratchet' => l.wbCheckRatchet,
+  'build' => l.wbCheckBuild,
   'diagnosis_tests' => l.wbCheckDiagnosisTests,
   _ => key,
 };

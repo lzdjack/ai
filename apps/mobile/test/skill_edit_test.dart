@@ -32,7 +32,7 @@ const _used = <String, Map<String, Object?>>{
 };
 
 class _Server implements HttpClientAdapter {
-  _Server({String status = 'draft'})
+  _Server({String status = 'draft', String provenance = 'manual', bool editable = true})
     : skills = [
         for (final MapEntry(key: id, value: name) in _names.entries)
           {
@@ -42,7 +42,7 @@ class _Server implements HttpClientAdapter {
             'description': '',
             'project_id': null,
             'load_mode': 'on_demand',
-            'provenance': 'manual',
+            'provenance': provenance,
             'trust_tier': 'trusted',
             'status': status,
             'default_on': false,
@@ -56,7 +56,7 @@ class _Server implements HttpClientAdapter {
               'created_by': null,
               'created_at': _now,
             },
-            'editable': true,
+            'editable': editable,
             'draft': null,
             'origin': null,
             'usage': [
@@ -257,5 +257,104 @@ void main() {
     expect(find.text(_l.skUseSchedules(2)), findsOneWidget);
     expect(find.text(_l.skUseNone), findsOneWidget);
     expect(find.text(_l.skStale(60)), findsOneWidget);
+  });
+
+  testWidgets('one only others may change is not called built-in, and offers no copy', (tester) async {
+    await _pump(tester, _Server(status: 'active', editable: false), const SkillEditPage(id: 'fix'));
+    expect(find.text(_l.mSkReadonly(2)), findsOneWidget);
+    expect(find.text(_l.skHeadBuiltin(2)), findsNothing);
+    expect(_button(_l.skCopy), findsNothing);
+  });
+
+  testWidgets('a built-in one is copied to change it', (tester) async {
+    await _pump(
+      tester,
+      _Server(status: 'active', provenance: 'official', editable: false),
+      const SkillEditPage(id: 'fix'),
+    );
+    expect(find.text(_l.skHeadBuiltin(2)), findsOneWidget);
+    expect(_button(_l.skCopy), findsOneWidget);
+  });
+
+  group('going back', () {
+    Future<_Server> open(WidgetTester tester) async {
+      final server = _Server();
+      await _pump(
+        tester,
+        server,
+        Builder(
+          builder: (context) => CupertinoButton(
+            onPressed: () =>
+                Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const SkillEditPage(id: 'fix'))),
+            child: const Text('open'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      return server;
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.tap(find.text(_l.skTitle));
+      await _settle(tester);
+    }
+
+    testWidgets('with nothing changed just goes', (tester) async {
+      await open(tester);
+      await back(tester);
+      expect(find.text(_l.mSkLeaveTitle), findsNothing);
+      expect(find.byType(SkillEditPage), findsNothing);
+    });
+
+    testWidgets('with a change asks: stay, save it, or let it go', (tester) async {
+      final server = await open(tester);
+      Future<void> write(String body) async {
+        await tester.enterText(find.byType(CupertinoTextField).last, body);
+        await _settle(tester);
+        await back(tester);
+        expect(find.text(_l.mSkLeaveTitle), findsOneWidget);
+      }
+
+      await write('# 新的写法');
+      await tester.tap(find.text(_l.mSkLeaveStay));
+      await _settle(tester);
+      expect(find.byType(SkillEditPage), findsOneWidget);
+      expect(find.text('# 新的写法'), findsOneWidget);
+
+      await back(tester);
+      await tester.tap(find.text(_l.mSkLeaveSave));
+      await _settle(tester);
+      expect(server.drafts['fix'], containsPair('body', '# 新的写法'));
+      expect(find.byType(SkillEditPage), findsNothing);
+
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      await write('# 不要了');
+      await tester.tap(find.text(_l.mSkLeaveDrop));
+      await _settle(tester);
+      expect(server.drafts['fix'], containsPair('body', '# 新的写法'));
+      expect(find.byType(SkillEditPage), findsNothing);
+    });
+  });
+
+  testWidgets('headings of the text stand out, also while an input method is at work', (tester) async {
+    await _pump(tester, _Server(), const SkillEditPage(id: 'fix'));
+    final field = tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last);
+    field.controller!.value = const TextEditingValue(
+      text: '## 复现\n1. 登录 shi\n#不是标题',
+      composing: TextRange(start: 12, end: 15),
+    );
+    final span = field.controller!.buildTextSpan(
+      context: tester.element(find.byType(CupertinoTextField).last),
+      withComposing: true,
+    );
+    final parts = [for (final x in span.children!.cast<TextSpan>()) (x.text, x.style!.fontWeight, x.style!.decoration)];
+    expect(parts, [
+      ('## 复现', FontWeight.w600, null),
+      ('\n1. 登录 ', null, null),
+      ('shi', null, TextDecoration.underline),
+      ('\n#不是标题', null, null),
+    ]);
   });
 }

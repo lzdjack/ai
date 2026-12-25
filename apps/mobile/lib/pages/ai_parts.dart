@@ -13,11 +13,18 @@ class AiMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.cc;
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(size * .3)),
+      decoration: BoxDecoration(
+        // `.aid` of the design
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF5E8BFF), Color(0xFFB157F0)],
+        ),
+        borderRadius: BorderRadius.circular(size * .3),
+      ),
       child: Icon(CupertinoIcons.sparkles, size: size * .55, color: const Color(0xFFFFFFFF)),
     );
   }
