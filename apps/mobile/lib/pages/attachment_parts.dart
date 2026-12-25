@@ -202,6 +202,7 @@ class NewFileThumbs extends ConsumerWidget {
         children: [
           for (final x in s.items)
             Semantics(
+              container: true,
               label: x.name,
               child: _Thumb(
                 size: 72,

@@ -229,7 +229,11 @@ final placesProvider = FutureProvider.autoDispose<List<PlaceRef>>((ref) async {
 
 /// The people of the workspace, by id.
 final memberNamesProvider = Provider.autoDispose<Map<String, String>>(
-  (ref) => {for (final m in ref.watch(triageMembersProvider).value ?? const <Member>[]) m.userId: m.displayName},
+  (ref) => {
+    // someone who may not read the members still knows their own name
+    if (ref.watch(authProvider.select((a) => a.me)) case final me?) me.id: me.displayName,
+    for (final m in ref.watch(triageMembersProvider).value ?? const <Member>[]) m.userId: m.displayName,
+  },
 );
 
 /// The places a report may go to, those that fit it first.

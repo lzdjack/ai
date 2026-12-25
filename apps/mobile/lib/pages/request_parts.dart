@@ -63,7 +63,8 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cc;
     return Container(
-      padding: const EdgeInsets.all(14),
+      // a link at the end has its own room around the words
+      padding: EdgeInsets.fromLTRB(14, 14, 14, children.last is _Link || children.last is _NotHere ? 6 : 14),
       decoration: BoxDecoration(
         color: c.glass2,
         borderRadius: BorderRadius.circular(20),
@@ -248,15 +249,20 @@ class CodeFound extends StatelessWidget {
 
 /// A quiet button of a card, 44 high.
 class _Chip extends StatelessWidget {
-  const _Chip(this.label, {required this.onTap, this.primary = false});
+  const _Chip(this.label, {required this.onTap, this.primary = false, this.small = false});
   final String label;
   final VoidCallback? onTap;
   final bool primary;
+
+  /// beside a line of text, as wide as its own
+  final bool small;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
     return Semantics(
+      // read on its own, not as part of the card
+      container: true,
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -266,16 +272,18 @@ class _Chip extends StatelessWidget {
           child: Container(
             height: CcSize.mTouch,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            alignment: Alignment.center,
             decoration: BoxDecoration(color: primary ? c.btnPriBg : c.fill, borderRadius: BorderRadius.circular(14)),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                color: primary ? const Color(0xFFFFFFFF) : c.text2,
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: small ? 12.5 : 14.5,
+                  fontWeight: FontWeight.w600,
+                  color: primary ? const Color(0xFFFFFFFF) : c.text2,
+                ),
               ),
             ),
           ),
@@ -294,6 +302,8 @@ class _Link extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cc;
     return Semantics(
+      // read on its own, not as part of the card
+      container: true,
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -354,7 +364,7 @@ class _Other extends StatelessWidget {
             const SizedBox(width: 10),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 160),
-              child: _Chip(action!, onTap: onTap),
+              child: _Chip(action!, onTap: onTap, small: true),
             ),
           ],
         ],

@@ -367,10 +367,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                 },
                                 if (i == opening) ...[
                                   if (report != null) _found(report),
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
-                                  ),
+                                  TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef, gap: 10),
                                 ],
                               ],
                               if (acc != null) AcceptanceCheckCard(check: acc),
