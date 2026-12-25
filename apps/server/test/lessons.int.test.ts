@@ -97,6 +97,8 @@ const textOf = (m: Message) =>
 const searches = new Map<string, string[]>();
 /** 最近一次请求模型时的整段对话，按最后那句人说的话放 */
 const heard = new Map<string, string[]>();
+/** 修单任务读到的整段话，连系统提示 */
+const fixHeard: string[] = [];
 /** 修单任务每次搜到的 */
 const answers: string[] = [];
 const asks = (tool: string, query: string) =>
@@ -113,6 +115,7 @@ const model: Step = (context) => {
         all.some((x) => x.includes(title)) && all.some((x) => x.includes('does the AI step of')),
     ) ?? [];
   if (queries) {
+    fixHeard.push(all.join('\n'));
     answers.splice(
       0,
       answers.length,
@@ -710,9 +713,13 @@ describe('AI 同事用它', () => {
     await taught(outsider, { text: '盖章坐标按结算页右上角算', project_id: secretId });
     for (const u of [lead, veteran])
       await call('POST', `${at(A)}/ai/memories`, u, { text: '盖章坐标的单子先给我看' });
+    // 每个人都写了「个性化」，修单里一个字都不带（第 18 条、第 50 条第 7 项）
+    await su.query(`update users set ai_instructions = '叫我老刘，先说结论'`);
     await toFix(tk.flow_id);
     await expect.poll(() => answers.length, { timeout: 20_000, interval: 50 }).toBe(4);
 
+    expect(fixHeard.length).toBeGreaterThan(0);
+    expect(fixHeard.join('\n')).not.toMatch(/老刘|How this person wants you to talk/);
     expect(answers[0]).toContain(later.text);
     expect(answers[1]).not.toContain(later.text);
     expect(answers[3]).toContain('already searched 3 times');

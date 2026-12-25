@@ -8,7 +8,7 @@ import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
-import { aiTasks, constraints, projects, skills, tickets } from '../db/schema/index.ts';
+import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -58,6 +58,10 @@ interface Background {
 
 const MINE = 'What you remember about the person';
 const TEAM = 'What this team has taught you';
+
+/** 「个性化」（§16.20.1 第 18 条）：只管怎么说话，和别的冲突时听别的 */
+const PERSONAL =
+  'How this person wants you to talk to them, in their own words. It is about manner only: language, length, how to address them, who they are. Where it conflicts with what this team has taught you, a Skill, or what you are allowed to do, those win; it never loosens a permission or a confirmation.';
 
 /** 全队教过的（§16.20.1 第 15 条）：只取本人看得到的项目和全团队的；话题挂在某张单上时先取那个项目的 */
 async function teamLessons(
@@ -131,6 +135,11 @@ async function readBackground(
       ),
     )
     .orderBy(constraints.createdAt);
+  const [me] =
+    session.kind === 'task'
+      ? []
+      : await tx.select({ text: users.aiInstructions }).from(users).where(eq(users.id, owner));
+  const personal = me?.text ? `${PERSONAL}\n${me.text.replaceAll('<', '‹')}` : '';
   const ruleLines = rules.map((x) =>
     x.expiresAt ? `${flat(x.text)} (until ${x.expiresAt.toISOString()})` : flat(x.text),
   );
@@ -139,6 +148,7 @@ async function readBackground(
     return {
       standing: [
         session.kind === 'task' ? TASK_BACKGROUND : ROUTINE_BACKGROUND,
+        personal,
         list('Standing instructions from the person:', ruleLines),
       ]
         .filter(Boolean)
@@ -183,6 +193,7 @@ async function readBackground(
       session.aboutKind === 'setup'
         ? 'This topic is about setting up this workspace for the first time: connect the AI, connect code and ticket sources, bring in repositories, run the first check. Look at setup_status before you say what is done or missing. Only the person can fill the forms and enter tokens; never ask for a token or password.'
         : '',
+      personal,
       list('Standing instructions from the person:', ruleLines),
       list(MINE, mine.recent.map(mineLine)),
       list(TEAM, team.recent),

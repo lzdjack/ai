@@ -594,6 +594,9 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     const pool = await projectSkillList(db, A.userId, A.workspaceId, A.projectId);
     expect(pool.items.find((s) => s.skill_key === triageKey)?.applies).toBe(false);
 
+    // 每个人都写了「个性化」，分诊里一个字都不带（§16.20.1 第 18 条、第 50 条第 7 项）
+    await su.query(`update users set ai_instructions = '叫我老刘，先说结论'`);
+
     // 2. 收集一张无负责人的新单，检查第 1 轮排 waiting_triage，且写了 triage_results(queued) + outbox(ai_triage)
     const ticket = await collectUnassignedTicket({
       title: '账单导出 PDF 分页重复数据',
@@ -731,6 +734,9 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     expect(recordedPrompts[0]!.systemPrompt).toContain('team intake-triage colleague');
     for (const p of recordedPrompts) {
       expect(new Set(p.tools)).toEqual(TRIAGE_TOOL_NAMES);
+      expect([p.systemPrompt, ...p.messages].join('\n')).not.toMatch(
+        /老刘|How this person wants you to talk/,
+      );
     }
     expect(recordedPrompts[0]!.messages.join('\n')).toContain(triageSkill!.name);
     expect(recordedPrompts[0]!.messages.join('\n')).toContain('<material>');

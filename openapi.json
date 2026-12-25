@@ -24572,6 +24572,7 @@
           "display_name",
           "locale",
           "theme_id",
+          "ai_instructions",
           "workspaces"
         ],
         "properties": {
@@ -24589,6 +24590,10 @@
             "type": "string"
           },
           "theme_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "ai_instructions": {
             "type": "string",
             "nullable": true
           },
@@ -36240,6 +36245,11 @@
           "theme_id": {
             "type": "string",
             "pattern": "^[a-z0-9-]{1,64}/[a-z0-9-]{1,64}$",
+            "nullable": true
+          },
+          "ai_instructions": {
+            "type": "string",
+            "maxLength": 6000,
             "nullable": true
           }
         },
