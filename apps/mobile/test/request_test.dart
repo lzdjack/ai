@@ -476,6 +476,11 @@ void main() {
     await tester.tap(find.text(_l.requestSayGo));
     await _settle(tester);
     expect(server.done.last.$2, {'text': '补卡那一页', 'rev': 1});
+    // as many words as the computer takes, by the key as by the button
+    await tester.enterText(find.byType(CupertinoTextField), '补' * 1200);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(server.done.last.$2, {'text': '补' * 1000, 'rev': 1});
     await tester.tap(find.text('审批'));
     await _settle(tester);
     expect(server.done.last.$2, {'place': 'p2', 'rev': 1});

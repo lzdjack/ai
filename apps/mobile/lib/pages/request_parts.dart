@@ -449,9 +449,11 @@ class _WhereState extends ConsumerState<_Where> {
     if (same != null) {
       widget.onPlace(same.id);
     } else {
-      widget.onSay?.call(q);
+      _say(q);
     }
   }
+
+  void _say(String q) => widget.onSay?.call(q.length > requestSayMax ? q.substring(0, requestSayMax) : q);
 
   Future<void> _more(List<PlaceRef> rest) async {
     final l = L.of(context);
@@ -518,9 +520,7 @@ class _WhereState extends ConsumerState<_Where> {
                 : CupertinoButton(
                     padding: const EdgeInsets.only(left: 8),
                     minimumSize: const Size(CcSize.mTouch, CcSize.mTouch),
-                    onPressed: widget.busy
-                        ? null
-                        : () => widget.onSay!(q.length > requestSayMax ? q.substring(0, requestSayMax) : q),
+                    onPressed: widget.busy ? null : () => _say(q),
                     child: Text(
                       l.requestSayGo,
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
