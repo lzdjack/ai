@@ -318,78 +318,86 @@ export function notHere(
   id: string,
   req: NotHere,
 ): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, (tx, ctx) => notHereTx(tx, ctx, userId, id, req));
+}
+
+export async function notHereTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  id: string,
+  req: NotHere,
+): Promise<RequestView> {
   const text = masked((req.text ?? '').trim());
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await lockRequest(tx, id);
-    if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
-    const [t] = r.ticketId
-      ? await tx.select().from(tickets).where(eq(tickets.id, r.ticketId)).for('update')
-      : [];
-    if (!t) {
-      await requestRow(tx, userId, id);
-      throw new ApiFailure(
-        r.ticketId ? 404 : 409,
-        r.ticketId ? 'request.not_found' : 'request.not_asking',
-      );
-    }
-    if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
-      throw new ApiFailure(404, 'request.not_found');
-    sameRev(r, req.rev);
-    await assertMovable(tx, t);
-    if (req.place && !(await placeable(tx, userId, req.place)))
-      throw new ApiFailure(404, 'request.place_unavailable');
-    const done = async (row: Row) => (await views(tx, userId, [row]))[0]!;
-    if (req.place === t.projectId) return done(r);
-    const from = t.projectId;
-    const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
-    const leads = clues.length ? { evidence: [], others: [], clues } : null;
-    if (req.place && (await canChangeProjectTx(tx, t.id))) {
-      await moveTicketProjectTx(tx, ctx, t, req.place, {
-        actor: userId,
-        auto: false,
-        allowed: true,
-      });
-      const row = await updateRow(tx, ctx, ticketRequests, r.id, { leads } as never);
-      await publishRequest(tx, ctx, row);
-      return done(row);
-    }
-    const stopped = await stopMoved(tx, ctx, r, t);
-    const place: StoredPlace = {
-      ...r.place,
-      project_id: req.place ?? null,
-      by: req.place ? 'person' : null,
-      sure: !!req.place,
-      excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== req.place),
-      moved: { by: 'person', at: new Date().toISOString() },
-    };
-    if (!req.place)
-      return done(
-        await findAgain(tx, ctx, r, {
-          ...stopped,
-          place,
-          leads,
-          ...(text ? { text: joined(r, text) } : {}),
-        }),
-      );
-    const made = await ticketFor(
-      tx,
-      ctx,
-      { ...r, ...stopped } as Row,
-      await filesOf(tx, r.id),
-      req.place,
-      { by: userId },
+  const r = await lockRequest(tx, id);
+  if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+  const [t] = r.ticketId
+    ? await tx.select().from(tickets).where(eq(tickets.id, r.ticketId)).for('update')
+    : [];
+  if (!t) {
+    await requestRow(tx, userId, id);
+    throw new ApiFailure(
+      r.ticketId ? 404 : 409,
+      r.ticketId ? 'request.not_found' : 'request.not_asking',
     );
-    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
-      ...stopped,
-      status: 'ticketed',
-      place: { ...place, project_id: made.projectId },
-      leads,
-      ticketId: made.ticketId,
-      decidedBy: userId,
-    } as never);
+  }
+  if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
+    throw new ApiFailure(404, 'request.not_found');
+  sameRev(r, req.rev);
+  await assertMovable(tx, t);
+  if (req.place && !(await placeable(tx, userId, req.place)))
+    throw new ApiFailure(404, 'request.place_unavailable');
+  const done = async (row: Row) => (await views(tx, userId, [row]))[0]!;
+  if (req.place === t.projectId) return done(r);
+  const from = t.projectId;
+  const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
+  const leads = clues.length ? { evidence: [], others: [], clues } : null;
+  if (req.place && (await canChangeProjectTx(tx, t.id))) {
+    await moveTicketProjectTx(tx, ctx, t, req.place, {
+      actor: userId,
+      auto: false,
+      allowed: true,
+    });
+    const row = await updateRow(tx, ctx, ticketRequests, r.id, { leads } as never);
     await publishRequest(tx, ctx, row);
     return done(row);
-  });
+  }
+  const stopped = await stopMoved(tx, ctx, r, t);
+  const place: StoredPlace = {
+    ...r.place,
+    project_id: req.place ?? null,
+    by: req.place ? 'person' : null,
+    sure: !!req.place,
+    excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== req.place),
+    moved: { by: 'person', at: new Date().toISOString() },
+  };
+  if (!req.place)
+    return done(
+      await findAgain(tx, ctx, r, {
+        ...stopped,
+        place,
+        leads,
+        ...(text ? { text: joined(r, text) } : {}),
+      }),
+    );
+  const made = await ticketFor(
+    tx,
+    ctx,
+    { ...r, ...stopped } as Row,
+    await filesOf(tx, r.id),
+    req.place,
+    { by: userId },
+  );
+  const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+    ...stopped,
+    status: 'ticketed',
+    place: { ...place, project_id: made.projectId },
+    leads,
+    ticketId: made.ticketId,
+    decidedBy: userId,
+  } as never);
+  await publishRequest(tx, ctx, row);
+  return done(row);
 }
 
 /** 重新找, and 找一找 of whoever was asked to look (第 38 条): as that person. */
