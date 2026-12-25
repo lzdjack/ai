@@ -245,7 +245,10 @@ export function requestState(t: Translate, r: RequestView): { tone: Tone; text: 
       ? { tone: 'teal', text: t('request.st.finding') }
       : { tone: 'orange', text: t('request.st.asking') };
   if (s === 'approved' || s === 'done') return { tone: 'green', text: t('request.st.done') };
-  if (s === 'in_review') return { tone: 'blue', text: t('request.st.in_review') };
+  if (s === 'in_review')
+    return r.ticket!.mine
+      ? { tone: 'blue', text: t('request.st.in_review') }
+      : { tone: 'gray', text: t('wb.status.in_review_other') };
   if (s === 'needs_help') return { tone: 'orange', text: t('request.st.needs_help') };
   return { tone: 'teal', text: t(s === 'fixing' ? 'request.st.fixing' : 'request.st.pending') };
 }

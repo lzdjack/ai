@@ -46,6 +46,8 @@ const ORDER: TicketGroupKey[] = [
   'bot_asking',
   'bot_fixing',
   'queued',
+  // only in 「全部」: its fixer is the one who looks at the result
+  'waiting_others',
   'releasing',
   'platform_confirm',
   'done',
@@ -129,6 +131,7 @@ export function groupTickets(
     const src = x.source ? sources[x.source.connector_id] : undefined;
     // taken over: a person works on it, not the Bot
     const human = x.status === 'fixing' && x.executor === 'human';
+    const others = x.status === 'in_review' && !x.is_assignee;
     const key = nofixer
       ? 'need_action'
       : waitingReporterMe || x.waiting_on_me || human
@@ -137,7 +140,9 @@ export function groupTickets(
           ? 'bot_asking'
           : confirm
             ? 'platform_confirm'
-            : (GROUP[x.status] ?? 'queued');
+            : others
+              ? 'waiting_others'
+              : (GROUP[x.status] ?? 'queued');
     // a collected ticket goes by the platform's key and reporter (定稿图), its own number elsewhere
     const no = x.source?.external_key ?? x.no;
     const reporter = x.reporter_name ?? src?.name ?? no;
@@ -154,7 +159,9 @@ export function groupTickets(
             ? 'blue'
             : guessed
               ? 'teal'
-              : (TONE[x.status] ?? 'gray'),
+              : others
+                ? 'gray'
+                : (TONE[x.status] ?? 'gray'),
       ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
       note: waitingReporterMe
         ? `${no} · ${t('wb.list.waiting_reporter_me')}`
@@ -182,7 +189,7 @@ export function groupTickets(
                             ? `${no} · ${t('request.row.guessed', { place: guessed })}`
                             : x.prod_rolled_back
                               ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
-                              : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+                              : `${no} · ${t(human ? 'wb.status.human' : others ? 'wb.status.in_review_other' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(halted || waitingReporterMe || waitingReporter
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -398,13 +405,15 @@ function deliveryVM(
   };
 }
 
-/** still the same night: finished between 18:00 the day before and 8:00 of today */
-const overnight = (iso: string, now = new Date()) => {
-  const at = new Date(iso);
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return (
-    at.getTime() >= day.getTime() - 6 * 3_600_000 && at.getTime() < day.getTime() + 8 * 3_600_000
-  );
+/**
+ * Done overnight: finished between 18:00 the day before and 8:00 of today, and not only begun this
+ * morning (after 6:00).
+ */
+const overnight = (startedAt: string, at: string, now = new Date()) => {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const [from, done] = [new Date(startedAt).getTime(), new Date(at).getTime()];
+  const hour = 3_600_000;
+  return done >= day - 6 * hour && done < day + 8 * hour && from < day + 6 * hour;
 };
 
 /** The acceptance check in the reviewer's words, in place of its two or three runs (01 §10.22). */
@@ -496,7 +505,7 @@ function resultRail(
     title: t(
       !straight
         ? 'wb.result.way'
-        : overnight(c.delivered_at)
+        : overnight(r.started_at, c.delivered_at)
           ? 'wb.result.way_night'
           : 'wb.result.way_straight',
     ),
@@ -697,8 +706,8 @@ export function ticketVM(
     issue?: IdentityIssueRow | null;
     /** the caller's work-item topic about this ticket */
     ai?: TicketTopic | null;
-    /** where its release stands, as the Dock 「发布」 row says it (ticketReleaseNote) */
-    release?: string | null;
+    /** where its release stands, as the Dock 「发布」 row says it (ticketRelease) */
+    release?: { text: string; mine: boolean; tester?: string; prod?: string } | null;
     /** an emergency rollback took its change off production (the list row's prod_rolled_back) */
     rolledBack?: boolean;
     /** 团队同事分诊状态（AC9d，用于头部胶囊、右栏谁来处理与经过时间线） */
@@ -1035,6 +1044,7 @@ export function ticketVM(
     d.close_reason === 'no_code_fix' || (d.status === 'in_review' && !!card?.diagnosis);
   // an approved change on its way out: the rail says where its release stands, as the Dock does
   const shipping = !recalled && !noCode && (d.status === 'approved' || d.status === 'done');
+  const releaseMine = shipping && d.status === 'approved' && !o.rolledBack && !!o.release?.mine;
   const timeline: TicketDetailVM['rail']['timeline'] = [
     {
       tone: 'green',
@@ -1142,7 +1152,9 @@ export function ticketVM(
                 ? taken.checking
                   ? 'wb.rail.now.human_checking'
                   : 'wb.rail.now.human'
-                : `wb.rail.now.${d.status}`,
+                : d.status === 'in_review' && !d.is_assignee
+                  ? 'wb.status.in_review_other'
+                  : `wb.rail.now.${d.status}`,
               { round: last.round_no },
             ),
             sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
@@ -1235,23 +1247,27 @@ export function ticketVM(
                 ? { tone: 'orange', text: t('wb.status.missing', { what: missing }) }
                 : taskAsking
                   ? { tone: 'orange', text: t('wb.status.task_asking') }
-                  : d.status === 'approved' && pc?.status === 'pending'
-                    ? { tone: 'green', text: t('wb.status.approved_platform') }
-                    : {
-                        tone: human ? 'blue' : TONE[d.status],
-                        text: t(
-                          human
-                            ? taken.checking
-                              ? 'wb.status.human_checking'
-                              : 'wb.status.human'
-                            : d.status === 'done' && noCode
-                              ? 'wb.status.done_no_code'
-                              : d.status === 'in_review' && noCode
-                                ? 'wb.status.in_review_no_code'
-                                : `wb.status.${d.status}`,
-                          { round: d.current_round },
-                        ),
-                      },
+                  : releaseMine
+                    ? { tone: 'orange', text: o.release!.text }
+                    : d.status === 'approved' && pc?.status === 'pending'
+                      ? { tone: 'green', text: t('wb.status.approved_platform') }
+                      : d.status === 'in_review' && !d.is_assignee && fixers
+                        ? { tone: 'gray', text: t('wb.status.in_review_by', { who: fixers }) }
+                        : {
+                            tone: human ? 'blue' : TONE[d.status],
+                            text: t(
+                              human
+                                ? taken.checking
+                                  ? 'wb.status.human_checking'
+                                  : 'wb.status.human'
+                                : d.status === 'done' && noCode
+                                  ? 'wb.status.done_no_code'
+                                  : d.status === 'in_review' && noCode
+                                    ? 'wb.status.in_review_no_code'
+                                    : `wb.status.${d.status}`,
+                              { round: d.current_round },
+                            ),
+                          },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card ? card.screenshots.length + card.videos.length : 0,
@@ -1327,11 +1343,11 @@ export function ticketVM(
       timeline,
       env: {
         test: o.env ? o.env.entry_url.replace(/^https?:\/\//, '') : t('wb.rail.none'),
-        prod: t('wb.rail.none'),
-        tester: t('wb.rail.none'),
+        prod: o.release?.prod ?? t('wb.rail.none'),
+        tester: o.release?.tester ?? t('wb.rail.none'),
       },
       progress: {
-        codeReviewWaiting: d.status === 'in_review' && !noCode,
+        codeReviewWaiting: d.status === 'in_review' && d.is_assignee && !noCode,
         ...(d.completion && !d.completion.stages.test && !d.completion.stages.production
           ? { trunk: true }
           : {}),
@@ -1342,7 +1358,7 @@ export function ticketVM(
           shipping && o.rolledBack
             ? t('wb.rail.release_rolled_back')
             : shipping && o.release
-              ? o.release
+              ? o.release.text
               : t(
                   recalled
                     ? `wb.rail.release_locked.${sr.kind}`
@@ -1353,6 +1369,7 @@ export function ticketVM(
                         : 'wb.rail.not_started',
                 ),
         ...(recalled ? { releaseLocked: true } : {}),
+        ...(releaseMine ? { releaseMine } : {}),
         ...(lastSecond
           ? {
               second: {

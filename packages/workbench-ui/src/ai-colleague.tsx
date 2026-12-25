@@ -15,6 +15,7 @@ import type {
   AiSessionSummary,
   AiTaskResult,
   AiTaskSummary,
+  ReleaseList,
   TicketSummary,
   RequestView,
 } from '@cloudcraft/core-protocol';
@@ -37,6 +38,7 @@ import {
   PlusIcon,
   RefreshIcon,
   ReviewIcon,
+  RocketIcon,
   ScrollArea,
   SearchIcon,
   ShieldCheckIcon,
@@ -1159,15 +1161,17 @@ function Decisions(p: {
   sessions: AiSessionSummary[];
   tickets: TicketSummary[];
   reports: RequestView[];
+  releases: ReleaseList | null;
   onReport: (id: string) => void;
   onSession: (id: string) => void;
-  onTicket: (id: string) => void;
+  onTicket: (id: string, at?: 'release') => void;
 }) {
   const t = useT();
-  const list = decisionsOf(p.sessions, p.tickets, t, p.reports);
+  const list = decisionsOf(p.sessions, p.tickets, t, p.reports, p.releases);
   const ICON = {
     card: { c: 'is-blue', i: <ShieldCheckIcon width={15} height={15} /> },
     review: { c: 'is-blue', i: <ReviewIcon width={15} height={15} /> },
+    release: { c: 'is-blue', i: <RocketIcon width={15} height={15} /> },
     asking: { c: 'is-orange', i: <HelpIcon width={15} height={15} /> },
     place: { c: 'is-orange', i: <SearchIcon width={15} height={15} /> },
     attach: { c: 'is-orange', i: <BranchIcon width={13} height={13} /> },
@@ -1188,13 +1192,13 @@ function Decisions(p: {
             </span>
             <button
               type="button"
-              className={`aic-go${x.kind === 'review' ? '' : ' is-sec'}`}
+              className={`aic-go${x.kind === 'review' || x.kind === 'release' ? '' : ' is-sec'}`}
               onClick={() =>
-                (x.kind === 'card'
-                  ? p.onSession
+                x.kind === 'card'
+                  ? p.onSession(x.target)
                   : x.kind === 'place' || x.kind === 'attach'
-                    ? p.onReport
-                    : p.onTicket)(x.target)
+                    ? p.onReport(x.target)
+                    : p.onTicket(x.target, x.kind === 'release' ? 'release' : undefined)
               }
             >
               {t(`aic.decide.go.${x.kind}`)}
@@ -1269,7 +1273,12 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
             {ticketNo(x)} {x.title}
           </span>
           <span className="f12 t3 ell">
-            {t(`wb.status.${x.status}`, { round: x.current_round })}
+            {t(
+              x.status === 'in_review' && !x.is_assignee
+                ? 'wb.status.in_review_other'
+                : `wb.status.${x.status}`,
+              { round: x.current_round },
+            )}
           </span>
         </span>
       </div>
@@ -1288,11 +1297,14 @@ export function AiColleaguePage(p: {
   me: string;
   myId: string;
   tickets: TicketSummary[];
+  /** 发布列表，「等你决定」里列审核之后轮到我的 */
+  releases: ReleaseList | null;
   /** names of the places tickets are collected from (第一次打开的例句) */
   sources: string[];
   /** 打开这个会话（换工作项话题时从工单页带过来） */
   open?: string | null;
-  onOpenTicket: (id: string) => void;
+  /** at：直接打开「发布」标签，审核之后轮到我的那一步在那里做 */
+  onOpenTicket: (id: string, at?: 'release') => void;
   /** 答了卡：工单列表重读 */
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
@@ -1679,6 +1691,7 @@ export function AiColleaguePage(p: {
                     sessions={list.items ?? []}
                     tickets={p.tickets}
                     reports={p.reports}
+                    releases={p.releases}
                     onReport={p.onOpenReport}
                     onSession={setPicked}
                     onTicket={p.onOpenTicket}

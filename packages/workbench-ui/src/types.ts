@@ -18,6 +18,7 @@ export type TicketGroupKey =
   | 'bot_asking'
   | 'bot_fixing'
   | 'queued'
+  | 'waiting_others'
   | 'releasing'
   | 'platform_confirm'
   | 'done';
@@ -322,6 +323,8 @@ export interface TicketDetailVM {
       release: string;
       /** the release waits for a decision on the withdrawn report (lock, orange) */
       releaseLocked?: boolean;
+      /** its next step (retest, merge, approval, release) waits for the caller: the row opens 发布 */
+      releaseMine?: boolean;
       /** 独立复核 of the last delivery: e.g. 2 个疑点 (orange) */
       second?: { text: string; tone: 'orange' | 'green' | 'muted' };
       platform: string;

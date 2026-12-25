@@ -298,7 +298,10 @@ String progressText(L l, RequestView r) {
           ? (tone: RowTone.orange, text: l.mReqStNotFound)
           : (tone: RowTone.orange, text: l.requestStAsking),
     'approved' || 'done' => (tone: RowTone.green, text: l.requestStDone),
-    'in_review' => (tone: RowTone.blue, text: l.requestStInReview),
+    'in_review' =>
+      r.ticket!.mine
+          ? (tone: RowTone.blue, text: l.requestStInReview)
+          : (tone: RowTone.gray, text: l.wbStatusInReviewOther),
     'needs_help' => (tone: RowTone.orange, text: l.requestStNeedsHelp),
     'fixing' => (tone: RowTone.teal, text: l.requestStFixing),
     _ => (tone: RowTone.teal, text: l.requestStPending),

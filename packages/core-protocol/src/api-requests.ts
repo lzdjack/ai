@@ -286,6 +286,8 @@ export const RequestView = Type.Object({
       no: Type.String(),
       title: Type.String(),
       status: Type.Enum([...TICKET_STATUSES]),
+      /** the reader fixes it: its result waits for them */
+      mine: Type.Boolean(),
     }),
   ),
   created_by: Nullable(Type.String()),

@@ -1468,6 +1468,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
           t: tickets,
           reporter: users.displayName,
           reason: rounds.helpReason,
+          startedAt: rounds.createdAt,
           executorType: rounds.executorType,
           flowId: rounds.flowInstanceId,
           card: sql<DeliveryCard | null>`case when ${tickets.status} = 'in_review' then ${rounds.deliveryPayload} end`,
@@ -1630,6 +1631,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
               : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
           finished: r.card && {
             at: r.card.delivered_at,
+            started_at: (r.startedAt ?? r.t.createdAt).toISOString(),
             project_id: r.t.projectId,
             files: r.card.repos.reduce((n, x) => n + x.files.length, 0),
             decided: r.card.decisions.length,
