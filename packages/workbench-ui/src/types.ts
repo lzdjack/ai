@@ -50,7 +50,8 @@ export interface EvidenceShotVM {
   image: string;
   /** e.g. 0:18 */
   duration: string;
-  seen: boolean;
+  /** the caller looked at all of this side; left out: their marks are not read, or another round's */
+  seen?: boolean;
 }
 
 /** A doubt of the second review (M2g): a place in the change when it names one. */

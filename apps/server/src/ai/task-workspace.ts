@@ -4,36 +4,25 @@
 // 已经检出的只换令牌。
 import type { TaskGit } from '../service/vault.ts';
 
-/** 每个仓库放在工作目录下的哪个文件夹：取路径的最后一段，重名的用整条路径 */
-export function repoDirs(paths: string[]): string[] {
-  const last = paths.map((p) => p.split('/').pop()!);
-  return paths.map((p, i) =>
-    last.filter((x) => x === last[i]).length > 1 ? p.replaceAll('/', '-') : last[i]!,
-  );
-}
-
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** 代码目录的仓库推到哪：任务文件夹里的暂存仓库，每个仓库一个（相对任务文件夹） */
 export const HOLDING = '.cc-outbox';
-export const holdingOf = (g: TaskGit, repoId: string): string => {
-  const i = g.repos.findIndex((r) => r.repo_id === repoId);
-  return `${HOLDING}/${repoDirs(g.repos.map((r) => r.path))[i]!}.git`;
-};
+export const holdingOf = (g: TaskGit, repoId: string): string =>
+  `${HOLDING}/${g.repos.find((r) => r.repo_id === repoId)!.dir}.git`;
 
 /** 检出脚本：`server` 是电脑里看到的服务端地址（经中继） */
 export function checkoutScript(g: TaskGit, server: string): string {
-  const dirs = repoDirs(g.repos.map((r) => r.path));
   const b = q(g.branch);
   const lines = ['set -e', 'export GIT_TERMINAL_PROMPT=0'];
-  g.repos.forEach((r, i) => {
-    const d = q(dirs[i]!);
+  g.repos.forEach((r) => {
+    const d = q(r.dir);
     // a code folder (AC6-7f): fetched from as it is; pushes go to the holding repository in the task's
     // folder, and the system takes them on to the folder when the change is handed in
     const local = 'local_path' in r;
     const h = local ? '' : q(r.header);
     const url = q(local ? `file://${r.local_path}` : `${server}${r.url_path}`);
-    const hold = q(`${HOLDING}/${dirs[i]!}.git`);
+    const hold = q(`${HOLDING}/${r.dir}.git`);
     lines.push(
       `if [ ! -d ${d}/.git ]; then`,
       `  rm -rf ${d}.cc-new`,
@@ -46,7 +35,7 @@ export function checkoutScript(g: TaskGit, server: string): string {
             `if [ ! -d ${hold} ]; then`,
             `  git init --quiet --bare ${hold}`,
             // from its own objects: the executor reads it too, where the folder may have another name
-            `  echo ${q(`../../../${dirs[i]!}/.git/objects`)} > ${hold}/objects/info/alternates`,
+            `  echo ${q(`../../../${r.dir}/.git/objects`)} > ${hold}/objects/info/alternates`,
             'fi',
             // ($PWD ends in a slash where the folder is a drive of the run's: Windows)
             `git -C ${d} remote set-url --push origin "\${PWD%/}/"${hold}`,
@@ -74,7 +63,7 @@ export function checkoutScript(g: TaskGit, server: string): string {
       'fi',
       `git -C ${d} config branch.${g.branch}.remote origin`,
       `git -C ${d} config branch.${g.branch}.merge refs/heads/${g.branch}`,
-      `echo "ready ${dirs[i]} $(git -C ${d} rev-parse HEAD)"`,
+      `echo "ready ${r.dir} $(git -C ${d} rev-parse HEAD)"`,
     );
   });
   return lines.join('\n');
@@ -82,10 +71,9 @@ export function checkoutScript(g: TaskGit, server: string): string {
 
 /** 第一次用电脑时告诉模型：仓库在哪、在哪条分支、只能推这条 */
 export function checkoutNote(g: TaskGit): string {
-  const dirs = repoDirs(g.repos.map((r) => r.path));
   return [
     `This task's repositories are checked out in the working folder, on the task's own branch ${g.branch}:`,
-    ...g.repos.map((r, i) => `- ${dirs[i]}/ (${r.path}, from ${r.default_branch})`),
+    ...g.repos.map((r) => `- ${r.dir}/ (${r.path}, from ${r.default_branch})`),
     `Commit there and push with plain \`git push\`; only ${g.branch} can be pushed.`,
     ...(g.repos.some((r) => 'local_path' in r)
       ? [

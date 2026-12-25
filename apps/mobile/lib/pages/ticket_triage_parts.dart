@@ -629,7 +629,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         style: TextStyle(fontSize: 12, color: c.text3),
       ),
       TriageInfoRequestSummaryStatus.cancelled || TriageInfoRequestSummaryStatus.$unknown => Text(
-        l.triageInfoSkippedNote,
+        l.triageInfoClosedNote,
         style: TextStyle(fontSize: 12, color: c.text3),
       ),
     };

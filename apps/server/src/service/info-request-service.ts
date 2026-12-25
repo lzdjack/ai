@@ -50,7 +50,7 @@ import { installedRows, mcpOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { moduleRows } from './module-keys.ts';
-import { notify } from './notify-service.ts';
+import { notify, settleTicketNotices } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
 import { reworkInReview, ticketNo, ticketSummary } from './ticket-service.ts';
@@ -303,8 +303,9 @@ export async function maybeCreateInfoRequestTx(
     .where(and(eq(infoRequests.ticketId, o.ticket.id), isNull(infoRequests.deletedAt)))
     .orderBy(asc(infoRequests.createdAt));
 
-  const active = existing.filter((r) =>
-    ACTIVE_COUNT_STATUSES.includes(r.status as InfoRequestStatus),
+  // 发出去过的，后来收掉或跳过了也算问过
+  const active = existing.filter(
+    (r) => r.sentAt || ACTIVE_COUNT_STATUSES.includes(r.status as InfoRequestStatus),
   );
   // 1. 超过单张工单上限
   if (active.length >= o.settings.ask.max_per_ticket) return null;
@@ -314,7 +315,7 @@ export async function maybeCreateInfoRequestTx(
   const nowMs = (o.now ?? new Date()).getTime();
   // 3. 24 小时内问过一次就不再问
   const recentSent = active.some((r) => {
-    if (r.status !== 'sent' && r.status !== 'answered') return false;
+    if (!r.sentAt && r.status !== 'sent' && r.status !== 'answered') return false;
     const at = (r.sentAt ?? r.createdAt).getTime();
     return nowMs - at < INFO_REQUEST_COOLDOWN_MS;
   });
@@ -439,6 +440,42 @@ export async function askReporterTx(
   for (const el of Object.values(card.elements))
     if (el.type === 'missing') el.props = { ...el.props, request_id: asked.id };
   await updateRow(tx, ctx, triageResults, run.id, { card: card as never });
+}
+
+/**
+ * 不用再问提单人了：修好交付了，或单子关了。没回的、没确认的、没发成的都收掉（还没发出去的不再发），通知一起办结，
+ * 单子不再显示「等你补充」（§16.18.8）。
+ */
+export async function closeInfoRequestsTx(tx: Tx, ctx: ActorCtx, ticketId: string): Promise<void> {
+  const open = await tx
+    .select({ id: infoRequests.id })
+    .from(infoRequests)
+    .where(
+      and(
+        eq(infoRequests.ticketId, ticketId),
+        inArray(infoRequests.status, ['pending_confirm', 'sent', 'failed']),
+        isNull(infoRequests.deletedAt),
+      ),
+    )
+    .for('update');
+  for (const { id } of open) {
+    await updateRow(tx, ctx, infoRequests, id, { status: 'cancelled' });
+    await cancelWork(tx, { singletonKey: infoRequestExpireKey(id) });
+    const key = infoRequestOutboxKey(id);
+    // 正在发的那一条由它自己收尾
+    await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+    await tx
+      .update(outbox)
+      .set({ deliveredAt: sql`now()`, updatedAt: sql`now()` })
+      .where(
+        and(
+          eq(outbox.topic, INFO_REQUEST_SEND_TOPIC),
+          eq(outbox.dedupeKey, key),
+          isNull(outbox.deliveredAt),
+        ),
+      );
+  }
+  await settleTicketNotices(tx, ctx, ticketId, { events: ['info_requested'] });
 }
 
 /** 这张单正停在「照着材料没复现出来」等人看吗；是就返回它 */
@@ -618,8 +655,8 @@ async function processInfoRequestSend(
     }
 
     if (result) {
+      // 状态不动：发的时候单子修好了，它已经收掉
       await updateRow(tx, ctx, infoRequests, req.id, {
-        status: 'sent',
         sentAt: new Date(),
         externalCommentId: result.comment_id,
       });
@@ -669,6 +706,7 @@ async function processInfoRequestSend(
     const attempts = ob?.attempts ?? maxAttempts;
     await completeWork(tx, lease, 'failed', `${err.code}: ${err.message}`.slice(0, 500));
 
+    if (req.status !== 'sent') return; // 发的时候收掉了，不再重试
     if (err.retryable && attempts < maxAttempts) {
       await enqueueWork(tx, ctx, {
         kind: INFO_REQUEST_SEND_WORK,

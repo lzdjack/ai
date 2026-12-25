@@ -29,6 +29,7 @@ import {
 } from './plugin-call-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { repoGuides, type RepoFile } from './skill-assist-service.ts';
+import { repoDirs } from './repo-dirs.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export interface VaultPluginCall {
@@ -56,6 +57,8 @@ export type TaskRepoAccess = {
   repo_id: string;
   /** the repository's path on its platform, e.g. group/app; a code folder's name */
   path: string;
+  /** its folder in the task's working folder; the name the step's plan gives it when there is one */
+  dir: string;
   default_branch: string;
 } & (
   | {
@@ -240,13 +243,24 @@ export function localVault(
           .select({ name: users.displayName, email: users.email })
           .from(users)
           .where(eq(users.id, userId));
-        const [flow] =
-          task.kind === 'acceptance' && task.workflowInstanceId
-            ? await tx
-                .select({ plan: flowInstances.plan })
-                .from(flowInstances)
-                .where(eq(flowInstances.id, task.workflowInstanceId))
-            : [];
+        const [flow] = task.workflowInstanceId
+          ? await tx
+              .select({ plan: flowInstances.plan })
+              .from(flowInstances)
+              .where(eq(flowInstances.id, task.workflowInstanceId))
+          : [];
+        // what the AI hands in names a repository by its folder: the plan's name for it
+        const planned = (flow?.plan as Plan | undefined)?.repos ?? [];
+        const dirs = new Map(planned.map((x) => [x.id, x.name]));
+        const rest = task.repos.flatMap((id) => {
+          const r = dirs.has(id) ? undefined : rows.find((x) => x.id === id);
+          return r ? [r] : [];
+        });
+        const free = repoDirs(
+          rest.map((r) => r.path),
+          [...dirs.values()],
+        );
+        rest.forEach((r, i) => dirs.set(r.id, free[i]!));
         // a trial merge's conflict (06 §6.5): the port/ branch is cut from the reviewed fix/ branch
         const [trial] = task.nodeRunId
           ? await tx
@@ -258,7 +272,7 @@ export function localVault(
         const from =
           port.port_branch === task.branch && port.fix_branch
             ? port.fix_branch
-            : flow
+            : flow && task.kind === 'acceptance'
               ? await preparedBranch(tx, task.workflowInstanceId!, flow.plan as Plan)
               : null;
         return {
@@ -267,6 +281,7 @@ export function localVault(
           repos: rows.map((r): TaskRepoAccess => ({
             repo_id: r.id,
             path: r.path,
+            dir: dirs.get(r.id)!,
             default_branch: r.defaultBranch,
             ...(r.sourceType === 'local' && r.localPath
               ? { local_path: r.localPath }

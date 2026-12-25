@@ -19,6 +19,7 @@ import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts'
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { users, workspaceMembers, roleBindings, roles } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
+import { projectRepoGraph } from '../src/service/source-service.ts';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { rpc, runnerKeys } from './runner-rpc.ts';
@@ -271,8 +272,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     const moved = await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: other });
     expect(moved.body.project_id).toBe(other);
     await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: project });
-    // another group's demo-lib: the link means the one already there, and two of one name would be
-    // checked out into one folder, so it gets a project of its own
+    // another group's demo-lib: the link means the one already there, so it gets a project of its own
     REPOS['31'] = 'other/demo-lib';
     FILES['31'] = FILES['12']!;
     try {
@@ -287,6 +287,34 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       expect(own.status).toBe(200);
       expect(own.body.project_id).toBeTruthy();
       expect(own.body.project_id).not.toBe(project);
+      // somebody puts the two together: each its own folder, the link still means the one there first
+      const plan = async () => {
+        const g = await withWorkspaceTx(
+          db,
+          { userId: A.userId, workspaceId: A.workspaceId },
+          (tx) => projectRepoGraph(tx, project),
+        );
+        return { names: g.specs.map((x) => [x.id, x.name]), web: g.links[web] };
+      };
+      const move = (id: string, to: unknown) =>
+        call('PATCH', `${ws()}/repos/${id}`, owner, { project_id: to });
+      expect((await move(twin, project)).status).toBe(200);
+      expect(await plan()).toEqual({
+        names: [
+          [lib, 'demo-lib'],
+          [web, 'demo-web'],
+          [twin, 'other-demo-lib'],
+        ],
+        web: [lib],
+      });
+      // one that left and came back is the later one now
+      await move(twin, own.body.project_id);
+      await su.query(
+        `update repo_targets set created_at = now() - interval '1 year' where repo_id = $1`,
+        [twin],
+      );
+      await move(twin, project);
+      expect((await plan()).names).toContainEqual([twin, 'other-demo-lib']);
       expect((await call('DELETE', `${ws()}/repos/${twin}`, owner)).status).toBe(200);
     } finally {
       delete REPOS['31'];

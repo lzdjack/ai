@@ -5,8 +5,10 @@ import {
   DELIVERY_STEPS,
   approvalStage,
   deliveryStepKey,
+  releaseAsk,
   releaseSteps,
   type DeliveryStages,
+  type ReleaseAsk,
   type ReleaseList,
   type ReleaseRow,
   type ReleaseRowState,
@@ -179,6 +181,28 @@ const FINISHED: ReleaseRowState[] = [
 export function releaseList(db: Db, userId: string, ws: string): Promise<ReleaseList> {
   return inWorkspace(db, userId, ws, (tx) => releaseRows(tx, userId), SNAPSHOT_READ);
 }
+
+/** What each ticket's release waits for the caller to do: the rows 「发布」 lists as waiting for them. */
+export async function releaseAsksOf(tx: Tx, userId: string): Promise<Map<string, ReleaseAsk>> {
+  // a release only goes on while its ticket is approved: the finished ones are not worked out
+  const going = await tx
+    .select({ id: tickets.id })
+    .from(tickets)
+    .where(and(eq(tickets.status, 'approved'), isNull(tickets.deletedAt)));
+  const out = new Map<string, ReleaseAsk>();
+  if (!going.length) return out;
+  const { items } = await releaseRows(
+    tx,
+    userId,
+    going.map((x) => x.id),
+  );
+  for (const x of items) {
+    const ask = x.group === 'waiting' && !out.has(x.ticket_id) ? releaseAsk(x) : null;
+    if (ask) out.set(x.ticket_id, ask);
+  }
+  return out;
+}
+
 export async function releaseRows(tx: Tx, userId: string, within?: string[]): Promise<ReleaseList> {
   const found = await tx
     .select({ f: flowInstances, t: tickets, roundNo: rounds.roundNo })

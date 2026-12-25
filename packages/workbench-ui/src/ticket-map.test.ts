@@ -1,6 +1,7 @@
 // 无代码结单（M1d）: what a concluded round and a ticket closed so look like in the conversation.
 import type { TicketDetail, TicketSummary } from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
+import { videoName } from './round-map.ts';
 import { groupTickets, ticketVM } from './ticket-map.ts';
 
 const t = (k: string) => k;
@@ -151,6 +152,45 @@ it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现�
     noPage: 'wb.no_page.ai_skipped',
     verifiedOn: 'wb.delivery.verified_human',
   });
+});
+
+it('结果卡：这一边的截图和录屏都看过才写「已查阅」；还没读到看过什么时两个都不写', () => {
+  const round1 = detail({}).rounds[0]!;
+  const d = detail({
+    rounds: [
+      {
+        ...round1,
+        delivery: {
+          ...round1.delivery!,
+          diagnosis: undefined,
+          repro: { tests: [], browser: true, no_page: null },
+          screenshots: [{ name: 'head-after', sha256: 'x', evidence_id: null }],
+          videos: [
+            { side: 'before', duration_ms: 8_458 },
+            { side: 'after', duration_ms: 2_317 },
+          ],
+        },
+      },
+    ],
+  });
+  const seen = (marks: string[] | null, round = 1) => {
+    const x = ticketVM(d, {
+      projectName: 'p',
+      env: null,
+      images: {},
+      t,
+      seen: marks && { round, marks },
+    }).result!.delivery!;
+    return [x.before!.seen, x.after!.seen];
+  };
+  // 没读到，或读到的是别的轮次
+  expect(seen(null)).toEqual([undefined, undefined]);
+  expect(seen([], 2)).toEqual([undefined, undefined]);
+  // 改之前只有录屏：没看过就是没看过
+  expect(seen([])).toEqual([false, false]);
+  expect(seen(['evidence:head-after'])).toEqual([false, false]);
+  expect(seen([`evidence:${videoName('before')}`])).toEqual([true, false]);
+  expect(seen(['evidence:head-after', `evidence:${videoName('after')}`])).toEqual([false, true]);
 });
 
 it('「证据」标签上的数字把录屏也算进去', () => {

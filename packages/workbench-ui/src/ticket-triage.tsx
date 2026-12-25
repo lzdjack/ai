@@ -570,7 +570,7 @@ function InfoRequestCard(p: {
     if (req.status === 'cancelled') {
       return (
         <div className="tr-hist">
-          <span>{t('triage.info.skipped_note')}</span>
+          <span>{t('triage.info.closed_note')}</span>
         </div>
       );
     }

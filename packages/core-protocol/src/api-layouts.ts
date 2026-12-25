@@ -1,7 +1,7 @@
 // 可搭界面（06 §16.19）。查询参数同时供模型、编辑页和服务端校验使用。
 import { Type, type Static } from 'typebox';
 import { UiSpec, LAYOUT_PARTS } from '@cloudcraft/ui-spec';
-import { TICKET_STATUSES } from './api-tickets.ts';
+import { RELEASE_ASKS, TICKET_STATUSES } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
 export const UI_SLOTS = ['board', 'ticket_side', 'ai_side'] as const;
 export type UiSlot = (typeof UI_SLOTS)[number];
@@ -24,15 +24,10 @@ export const FindTickets = Type.Object({
   mine: Type.Optional(Type.Boolean({ description: 'only tickets the person fixes' })),
   waiting_for_me: Type.Optional(
     Type.Union(
-      [
-        Type.Literal('review'),
-        Type.Literal('answer'),
-        Type.Literal('merge_review'),
-        Type.Literal('retest'),
-      ],
+      [Type.Literal('review'), Type.Literal('answer'), ...RELEASE_ASKS.map((x) => Type.Literal(x))],
       {
         description:
-          'review: delivered, this person reviews it; answer: it needs help from this person; merge_review / retest: a release step waits on this person',
+          'review: delivered, this person reviews it; answer: it needs help from this person; any other: its release waits for this person to do that (test_request: send it to test, merge_review: review the merge request, retest: test the fix, main_request: ask to merge it into main, approval: approve, prod_request: release it to production)',
       },
     ),
   ),

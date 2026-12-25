@@ -32,9 +32,9 @@ import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { like } from '../repo/search-repo.ts';
 import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
-import { releaseRows } from './release-list-service.ts';
+import { releaseAsksOf, releaseRows } from './release-list-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
-import { ticketNo, waitingOnMe } from './ticket-service.ts';
+import { ticketNo } from './ticket-service.ts';
 import type { Vault } from './vault.ts';
 
 const ROWS = 30;
@@ -137,7 +137,7 @@ async function rowsOf(
   found: { t: typeof tickets.$inferSelect; project: string | null }[],
 ) {
   const mine = await assignedTo(tx, userId);
-  const waiting = await waitingOnMe(tx, userId, mine);
+  const waiting = await releaseAsksOf(tx, userId);
   return found.map(({ t, project }) => ({
     id: t.id,
     no: ticketNo(t.seqNo),
@@ -182,7 +182,6 @@ async function ticketFilters(
   within?: string[],
 ) {
   const mine = await assignedTo(tx, c.userId);
-  const waiting = a.waiting_for_me ? await waitingOnMe(tx, c.userId, mine) : new Map();
   const among = (ids: Iterable<string>) => {
     const list = [...ids];
     return list.length ? inArray(tickets.id, list) : sql`false`;
@@ -206,8 +205,10 @@ async function ticketFilters(
     step === 'review' || step === 'answer'
       ? and(among(mine), eq(tickets.status, step === 'review' ? 'in_review' : 'needs_help'))
       : undefined,
-    step === 'merge_review' || step === 'retest'
-      ? among([...waiting].filter(([, w]) => w === step).map(([id]) => id as string))
+    step && step !== 'review' && step !== 'answer'
+      ? among(
+          [...(await releaseAsksOf(tx, c.userId))].filter(([, w]) => w === step).map(([id]) => id),
+        )
       : undefined,
     a.project ? ilike(projects.name, like(a.project)) : undefined,
     a.updated_within_days

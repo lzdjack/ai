@@ -13,7 +13,7 @@ import type {
 import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
-import { clock, noPageLine, provenByTests } from './round-map.ts';
+import { clock, noPageLine, provenByTests, videoName } from './round-map.ts';
 import type {
   DeliveryVM,
   DoubtVM,
@@ -329,16 +329,17 @@ function deliveryVM(
   const after = c.screenshots.filter((x) => x.name.startsWith('head-'));
   const img = (x?: { evidence_id?: string | null }) =>
     (x?.evidence_id && images[x.evidence_id]) || '';
-  // without the caller's marks (an earlier round) nothing asks to be looked at
   const human = c.executor === 'human';
-  const looked = (xs: typeof before) =>
-    !marks || !xs.length || xs.every((x) => marks.includes(`evidence:${x.name}`));
   // a side has a frame when the browser replay left a picture or a recording of it
   const frame = (xs: typeof before, side: 'before' | 'after') => {
     const v = c.videos.find((x) => x.side === side);
-    return xs.length || v
-      ? { image: img(xs[xs.length - 1]), duration: v ? clock(v.duration_ms) : '', seen: looked(xs) }
-      : undefined;
+    if (!xs.length && !v) return undefined;
+    const names = [...xs.map((x) => x.name), ...(v ? [videoName(side)] : [])];
+    return {
+      image: img(xs[xs.length - 1]),
+      duration: v ? clock(v.duration_ms) : '',
+      ...(marks ? { seen: names.every((n) => marks.includes(`evidence:${n}`)) } : {}),
+    };
   };
   const shots = { before: frame(before, 'before'), after: frame(after, 'after') };
   const answers = previous?.review?.result === 'rejected' && !human;
