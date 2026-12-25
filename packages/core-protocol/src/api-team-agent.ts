@@ -708,6 +708,8 @@ export const TicketTriageView = Type.Object({
   can_assign: Type.Boolean(),
   can_triage: Type.Boolean(),
   can_change_project: Type.Boolean(),
+  /** 「以后都这样」要等谁点头；自己就能定的是空的 */
+  always_deciders: Type.Array(Type.String()),
   team_agent: Type.Object({
     name: Nullable(Type.String()),
     avatar: Nullable(Type.String()),

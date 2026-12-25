@@ -43,7 +43,7 @@ class _Store extends LocalStore {
   Future<void> clear([String? ws]) async => kept.removeWhere((k, _) => ws == null || k.startsWith('$ws/'));
 }
 
-const _me = Me(id: 'u1', email: 'u1@demo.test', displayName: '小刘', locale: 'zh-CN', themeId: null, workspaces: []);
+const _me = Me(id: 'u1', email: 'u1@demo.test', displayName: '小刘', locale: 'zh-CN', themeId: null, aiInstructions: null, workspaces: []);
 
 /// Signed in to workspace a, moved by hand.
 class _Auth extends AuthNotifier {

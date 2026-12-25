@@ -126,9 +126,10 @@ export const BranchIcon = (p: P) => (
     aria-hidden="true"
     {...p}
   >
-    <circle cx="18" cy="18" r="3" />
-    <circle cx="6" cy="6" r="3" />
-    <path d="M6 21V9a9 9 0 009 9" />
+    <circle cx="6" cy="5" r="2.2" />
+    <circle cx="6" cy="19" r="2.2" />
+    <circle cx="18" cy="7" r="2.2" />
+    <path d="M6 7.2v9.6M18 9.2c0 5-6 4-12 7.6" />
   </svg>
 );
 
@@ -700,6 +701,14 @@ export const BookIcon = line(
   <>
     <path d="M4 19.5A2.5 2.5 0 016.5 17H20V2H6.5A2.5 2.5 0 004 4.5z" />
     <path d="M4 19.5A2.5 2.5 0 006.5 22H20v-5" />
+  </>,
+);
+export const FlagIcon = line(
+  14,
+  2,
+  <>
+    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+    <path d="M4 22v-7" />
   </>,
 );
 export const ReviewIcon = line(

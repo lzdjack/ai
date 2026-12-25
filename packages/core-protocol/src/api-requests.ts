@@ -144,6 +144,13 @@ export type NotHere = AnswerRequest;
 export const RequestRev = Type.Object({ rev: Type.Integer() }, { additionalProperties: false });
 export type RequestRev = Static<typeof RequestRev>;
 
+/** POST …/requests/:id/attach-repo (第 40 条): connect the repository and go on, or 「不是这个」. */
+export const AttachRequestRepo = Type.Object(
+  { accept: Type.Boolean(), rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type AttachRequestRepo = Static<typeof AttachRequestRepo>;
+
 /** GET …/requests/stats (第 44 条), over the last `days`. */
 export const RequestStatsQuery = Type.Object({
   days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
@@ -194,10 +201,26 @@ export const RequestHandedTo = Type.Object({
   name: Type.String(),
   at: Nullable(Type.String()),
 });
+export const RequestAttachState = Type.Enum(['ask', 'added', 'no_build']);
+/** The repository its code is in was not connected (第 40 条); told only to those who manage projects. */
+export const RequestAttach = Type.Object({
+  /** its name on the platform */
+  repo: Type.String(),
+  /**
+   * ask: 「要加进来吗？」 is waiting for them; added: it was connected on the way; no_build: it is connected, and
+   * its build command has to be filled in before the ticket can be made
+   */
+  state: RequestAttachState,
+  /** added without asking: whose grant it went by */
+  granted_by: Nullable(RequestHelper),
+});
+export type RequestAttach = Static<typeof RequestAttach>;
 export const RequestCan = Type.Object({
   answer: Type.Boolean(),
   restart: Type.Boolean(),
   move: Type.Boolean(),
+  /** 「加进来，开始修 / 不是这个」 waits for the reader; the repository's name is in `attach` */
+  attach: Type.Boolean(),
 });
 
 /** What was remembered of the place a person named: the entry, and the words of the report it goes by. */
@@ -248,6 +271,7 @@ export const RequestView = Type.Object({
   handed_to: Nullable(RequestHandedTo),
   /** its author, once someone else looks into it: the only thing told */
   progress: Nullable(RequestProgress),
+  attach: Nullable(RequestAttach),
   /** the reader may answer, look again, or say 「不是这里」 now */
   can: RequestCan,
   /** the collection rules that found it name these; only those the reader sees */

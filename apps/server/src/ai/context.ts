@@ -2,13 +2,13 @@
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
-import { activeLessonsFor } from '../repo/lessons-repo.ts';
+import { lessonsKnownTo } from '../repo/lessons-repo.ts';
 import { pickRelevant, type Picked } from '../repo/relevance.ts';
 import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
-import { aiTasks, constraints, projects, skills, tickets } from '../db/schema/index.ts';
+import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -58,6 +58,13 @@ interface Background {
 
 const MINE = 'What you remember about the person';
 const TEAM = 'What this team has taught you';
+/** 本人教的、还在等人点头：只在他自己的对话里算数，不混进全队那一段（第 21 条） */
+const WAITING =
+  "What this person taught you that still waits for someone to agree; go by it with them, it is not the team's yet";
+
+/** 「个性化」（§16.20.1 第 18 条）：只管怎么说话，和别的冲突时听别的 */
+const PERSONAL =
+  'How this person wants you to talk to them, in their own words. It is about manner only: language, length, how to address them, who they are. Where it conflicts with what this team has taught you, a Skill, or what you are allowed to do, those win; it never loosens a permission or a confirmation.';
 
 /** 全队教过的（§16.20.1 第 15 条）：只取本人看得到的项目和全团队的；话题挂在某张单上时先取那个项目的 */
 async function teamLessons(
@@ -66,13 +73,14 @@ async function teamLessons(
   who: AiToolSession,
   asked: string,
   limit: number,
-): Promise<Picked<string>> {
+): Promise<Picked<string> & { waiting: string[] }> {
   if (!who.ownerUserId || ['task', 'routine_run', 'triage'].includes(who.kind))
-    return { recent: [], matched: [] };
+    return { recent: [], matched: [], waiting: [] };
   const owner = who.ownerUserId;
   return inWorkspace(db, owner, ws, async (tx) => {
-    const all = await activeLessonsFor(tx, owner, 'fix');
-    const ids = [...new Set(all.flatMap((l) => l.projectId ?? []))];
+    const known = await lessonsKnownTo(tx, owner, 'fix');
+    const all = known.filter((l) => l.status === 'active');
+    const ids = [...new Set(known.flatMap((l) => l.projectId ?? []))];
     const names = new Map(
       ids.length
         ? (
@@ -102,6 +110,8 @@ async function teamLessons(
     return {
       recent: [...first.recent, ...rest.recent].map(line),
       matched: [...first.matched, ...rest.matched].map(line),
+      // 每人同时等点头的不超过 10 条，全带上
+      waiting: known.filter((l) => l.status === 'pending').map(line),
     };
   });
 }
@@ -111,7 +121,7 @@ async function readBackground(
   session: AiToolSession,
   s: Pick<AiWorkerSettings, 'memoryItems' | 'activeTasks'>,
   asked: string,
-  team: Picked<string>,
+  team: Awaited<ReturnType<typeof teamLessons>>,
 ): Promise<Background> {
   // 团队同事替人找代码（§16.20.1 第 33 条）用的是他的权限，不是他的记忆
   if (!session.ownerUserId || session.kind === 'triage') return { standing: '', tasks: '' };
@@ -131,6 +141,11 @@ async function readBackground(
       ),
     )
     .orderBy(constraints.createdAt);
+  const [me] =
+    session.kind === 'task'
+      ? []
+      : await tx.select({ text: users.aiInstructions }).from(users).where(eq(users.id, owner));
+  const personal = me?.text ? `${PERSONAL}\n${me.text.replaceAll('<', '‹')}` : '';
   const ruleLines = rules.map((x) =>
     x.expiresAt ? `${flat(x.text)} (until ${x.expiresAt.toISOString()})` : flat(x.text),
   );
@@ -139,6 +154,7 @@ async function readBackground(
     return {
       standing: [
         session.kind === 'task' ? TASK_BACKGROUND : ROUTINE_BACKGROUND,
+        personal,
         list('Standing instructions from the person:', ruleLines),
       ]
         .filter(Boolean)
@@ -183,8 +199,10 @@ async function readBackground(
       session.aboutKind === 'setup'
         ? 'This topic is about setting up this workspace for the first time: connect the AI, connect code and ticket sources, bring in repositories, run the first check. Look at setup_status before you say what is done or missing. Only the person can fill the forms and enter tokens; never ask for a token or password.'
         : '',
+      personal,
       list('Standing instructions from the person:', ruleLines),
       list(MINE, mine.recent.map(mineLine)),
+      list(WAITING, team.waiting),
       list(TEAM, team.recent),
     ]
       .filter(Boolean)

@@ -11,6 +11,7 @@ import {
   type CreatedLesson,
   LESSON_MATCH_MIN,
   type CreateLessonRequest,
+  type DeleteLessonQuery,
   type LessonRow,
   type LessonSource,
   type LessonUse,
@@ -156,21 +157,31 @@ async function assertRoom(
   });
 }
 
-/** 换掉哪一条：要在同一范围、同一用途里，还生效着 */
+/**
+ * 换掉哪一条：要在同一范围、同一用途里，还生效着。说的是同一段话的代码在哪时，以前说在别处的也换得掉，
+ * 只是得能管那一处
+ */
 async function replaceable(
   tx: Tx,
+  userId: string,
   id: string | null,
-  l: { use: LessonUse; projectId: string | null },
+  l: { use: LessonUse; projectId: string | null; match: string | null },
 ): Promise<Lesson | null> {
   if (!id) return null;
   const old = await lessonById(tx, id);
-  return old && old.status === 'active' && old.usedFor === l.use && old.projectId === l.projectId
+  if (!old || old.status !== 'active' || old.usedFor !== l.use) return null;
+  if (old.projectId === l.projectId) return old;
+  return l.match && old.match === l.match && (await canDecide(tx, userId, old.projectId))
     ? old
     : null;
 }
 
-/** 说的是代码在哪：那段话要逐字出自看得到的那张单，句子由系统拼（第 9 条） */
-async function placeText(tx: Tx, req: CreateLessonRequest): Promise<string> {
+/** 说的是代码在哪：那段话要逐字出自看得到的那张单，或者这个人刚说的话，句子由系统拼（第 9 条） */
+async function placeText(
+  tx: Tx,
+  req: { match: string; project_id?: string | null; source_ticket_id?: string | null },
+  said = '',
+): Promise<string> {
   const [t] = req.source_ticket_id
     ? await tx
         .select({ title: tickets.title, body: tickets.body })
@@ -183,9 +194,9 @@ async function placeText(tx: Tx, req: CreateLessonRequest): Promise<string> {
         .from(projects)
         .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)))
     : [];
-  if (!t || !p || !`${t.title}\n${t.body}`.includes(req.match!))
+  if (!p || !`${t ? `${t.title}\n${t.body}` : ''}\n${said}`.includes(req.match))
     throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
-  return lessonText(tr('remembered.place_text', { match: req.match!, place: p.name }));
+  return lessonText(tr('remembered.place_text', { match: req.match, place: p.name }));
 }
 
 /**
@@ -198,35 +209,56 @@ export function createLesson(
   ws: string,
   req: CreateLessonRequest,
 ): Promise<CreatedLesson> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const projectId = req.project_id ?? null;
-    const use = req.used_for ?? 'fix';
-    // 分单用的只有说代码在哪时才写项目（第 9 条）
-    if (
-      use === 'triage'
-        ? (req.match === undefined) !== (projectId === null)
-        : req.match !== undefined
-    )
-      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
-    if (projectId && !(await canSeeProject(tx, userId, projectId)))
-      throw new ApiFailure(404, 'project.not_found');
-    const text = req.match === undefined ? lessonText(req.text ?? '') : await placeText(tx, req);
-    if (req.source_ticket_id) {
-      const [t] = await tx
-        .select({ id: tickets.id })
-        .from(tickets)
-        .where(and(eq(tickets.id, req.source_ticket_id), isNull(tickets.deletedAt)));
-      if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    }
-    return propose(tx, ctx, userId, {
-      text,
-      use,
-      projectId,
-      source: req.match === undefined ? 'manual' : 'place',
-      match: req.match ?? null,
-      sourceTicketId: req.source_ticket_id ?? null,
-      replacesId: req.replaces_id,
-    });
+  return inWorkspace(db, userId, ws, (tx, ctx) => createLessonTx(tx, ctx, userId, req));
+}
+
+/** 对话里教的（第 21 条）比页面上写的多知道的 */
+export interface TaughtBy {
+  /** 同一次调用重来时还是这一条 */
+  id: string;
+  /** 这一回合人亲口说的话：代码在哪的那段话可以出自这里 */
+  said: string;
+  /** 认定了是人这一回合亲口说的；认不定的只算提交，点头之前谁都不用（第 24 条） */
+  trusted: boolean;
+}
+
+/** 在调用方的事务里提一条 */
+export async function createLessonTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  req: CreateLessonRequest,
+  by?: TaughtBy,
+): Promise<CreatedLesson> {
+  const projectId = req.project_id ?? null;
+  const use = req.used_for ?? 'fix';
+  const { match } = req;
+  // 分单用的只有说代码在哪时才写项目（第 9 条）
+  if (use === 'triage' ? (match === undefined) !== (projectId === null) : match !== undefined)
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+  if (projectId && !(await canSeeProject(tx, userId, projectId)))
+    throw new ApiFailure(404, 'project.not_found');
+  const text =
+    match === undefined
+      ? lessonText(req.text ?? '')
+      : await placeText(tx, { ...req, match }, by?.said);
+  if (req.source_ticket_id) {
+    const [t] = await tx
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(and(eq(tickets.id, req.source_ticket_id), isNull(tickets.deletedAt)));
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  }
+  return propose(tx, ctx, userId, {
+    id: by?.id,
+    text,
+    use,
+    projectId,
+    source: match !== undefined ? 'place' : by ? 'chat' : 'manual',
+    match: match ?? null,
+    sourceTicketId: req.source_ticket_id ?? null,
+    replacesId: req.replaces_id,
+    trusted: by?.trusted ?? true,
   });
 }
 
@@ -281,6 +313,7 @@ async function propose(
   ctx: ActorCtx,
   userId: string,
   o: {
+    id?: string;
     text: string;
     use: LessonUse;
     projectId: string | null;
@@ -288,20 +321,27 @@ async function propose(
     match: string | null;
     sourceTicketId: string | null;
     replacesId: string | null | undefined;
+    trusted?: boolean;
   },
 ): Promise<CreatedLesson> {
-  const now = await canDecide(tx, userId, o.projectId);
+  const { trusted = true } = o;
+  const now = trusted && (await canDecide(tx, userId, o.projectId));
   await lockLessons(tx, ctx.workspaceId);
   if (!now && (await countPendingBy(tx, userId)) >= LESSON_PENDING_PER_USER_MAX)
     throw new ApiFailure(409, 'lesson.pending_limit', { max: LESSON_PENDING_PER_USER_MAX });
-  const similar = await similarLessons(tx, o);
+  // 代码在哪的句子除了那段话都一样，不能按「像不像」认：只有说同一段话的才算
+  const similar = o.match
+    ? (await placeLessonsOf(tx, o.match)).map(({ id, text }) => ({ id, text }))
+    : await similarLessons(tx, o);
   const old = await replaceable(
     tx,
+    userId,
     o.replacesId === undefined ? (similar[0]?.id ?? null) : o.replacesId,
     o,
   );
   if (now) await assertRoom(tx, o, old?.id ?? null);
   const row = await insertRow(tx, ctx, sharedLessons, {
+    ...(o.id ? { id: o.id } : {}),
     text: o.text,
     usedFor: o.use,
     projectId: o.projectId,
@@ -311,11 +351,12 @@ async function propose(
     source: o.source,
     match: o.match,
     sourceTicketId: o.sourceTicketId,
-    sourceTrust: 'trusted',
+    sourceTrust: trusted ? 'trusted' : 'untrusted',
     replacesId: old?.id ?? null,
   });
   if (now && old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
-  const deciders = now ? [] : await askDeciders(tx, ctx, row);
+  // 认不定是他说的不去惊动别人，只放在「AI 记住的」最前面
+  const deciders = now || !trusted ? [] : await askDeciders(tx, ctx, row);
   return { ...(await rowOf(tx, row)), similar, deciders };
 }
 
@@ -328,7 +369,10 @@ async function mustBeCurrent(tx: Tx, l: Lesson, rev: number) {
     });
 }
 
-/** 改字：能点头的人都行，改完马上用新的；提的人在点头之前能改自己的。说代码在哪的句子是系统拼的，不能改 */
+/**
+ * 改字：能点头的人都行，改完马上用新的；提的人在点头之前能改自己的。说代码在哪的句子是系统拼的，只能换那段话，
+ * 记着原单的照旧要逐字出自那张单
+ */
 export function updateLesson(
   db: Db,
   userId: string,
@@ -339,22 +383,46 @@ export function updateLesson(
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const l = await mustSee(tx, userId, id);
     if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
-    if (l.match) throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+    if (l.match ? req.match === undefined || req.text !== undefined : req.match !== undefined)
+      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
     await mustBeCurrent(tx, l, req.rev);
-    const text = lessonText(req.text);
-    return rowOf(
-      tx,
-      await updateRow(tx, ctx, sharedLessons, id, { text }, { expectedRev: req.rev }),
-    );
+    const { match } = req;
+    const patch =
+      match === undefined
+        ? { text: lessonText(req.text ?? '') }
+        : {
+            match,
+            text: await placeText(
+              tx,
+              { match, project_id: l.projectId, source_ticket_id: l.sourceTicketId },
+              // 不是从哪张单来的：这个人现在写的就是他说的
+              l.sourceTicketId ? '' : match,
+            ),
+          };
+    return rowOf(tx, await updateRow(tx, ctx, sharedLessons, id, patch, { expectedRev: req.rev }));
   });
 }
 
-/** 删：下一张单起不再带上，正在修的不受影响；提的人在点头之前能撤回自己的 */
-export async function deleteLesson(db: Db, userId: string, ws: string, id: string, rev: number) {
+/**
+ * 删：下一张单起不再带上，正在修的不受影响；提的人在点头之前能撤回自己的。undo 是刚教的撤销掉：它生效时换掉的
+ * 那条接着用（第 22 条）
+ */
+export async function deleteLesson(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  { rev, undo }: DeleteLessonQuery,
+) {
   await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    if (undo) await lockLessons(tx, ctx.workspaceId);
     const l = await mustSee(tx, userId, id);
     if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
     await softDelete(tx, ctx, sharedLessons, id, { expectedRev: rev });
+    const old =
+      undo && l.status === 'active' && l.replacesId ? await lessonById(tx, l.replacesId) : null;
+    if (old?.status === 'disabled')
+      await updateRow(tx, ctx, sharedLessons, old.id, { status: 'active' });
   });
 }
 
@@ -381,9 +449,10 @@ export function approveLesson(
     const l = await mustPending(tx, ctx, userId, id, req.rev);
     if (l.match && req.text !== undefined)
       throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
-    const at = { use: l.usedFor as LessonUse, projectId: l.projectId };
+    const at = { use: l.usedFor as LessonUse, projectId: l.projectId, match: l.match };
     const old = await replaceable(
       tx,
+      userId,
       req.replaces_id === undefined ? l.replacesId : req.replaces_id,
       at,
     );

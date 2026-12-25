@@ -40,15 +40,25 @@ export async function fixLessonsOf(tx: AnyTx, projectId: string) {
     );
 }
 
-/** 这个人看得到的、生效的：RLS 之外再按他现在看得到的项目过滤一次（第 48 条） */
-export async function activeLessonsFor(tx: AnyTx, userId: string, usedFor?: LessonUse) {
-  return tx
+/**
+ * 本人的对话里用得上的：他看得到的、生效的，加上他自己教的、还在等人点头的（第 21 条「本人的 AI 马上能用」；
+ * 认不定是他说的不算）。RLS 之外再按他现在看得到的项目过滤一次（第 48 条）
+ */
+export async function lessonsKnownTo(tx: AnyTx, userId: string, usedFor?: LessonUse) {
+  const rows = await tx
     .select()
     .from(sharedLessons)
     .where(
       and(
         live,
-        eq(sharedLessons.status, 'active'),
+        or(
+          eq(sharedLessons.status, 'active'),
+          and(
+            eq(sharedLessons.status, 'pending'),
+            eq(sharedLessons.proposedBy, userId),
+            eq(sharedLessons.sourceTrust, 'trusted'),
+          ),
+        ),
         usedFor ? eq(sharedLessons.usedFor, usedFor) : undefined,
         or(
           isNull(sharedLessons.projectId),
@@ -56,6 +66,11 @@ export async function activeLessonsFor(tx: AnyTx, userId: string, usedFor?: Less
         ),
       ),
     );
+  // 自己教的新的一句还在等人点头，自己的 AI 就不再照旧的那句
+  const instead = new Set(
+    rows.flatMap((l) => (l.status === 'pending' ? (l.replacesId ?? []) : [])),
+  );
+  return rows.filter((l) => !instead.has(l.id));
 }
 
 /** 分单用的、生效的，按写下的先后 */
@@ -332,8 +347,9 @@ export async function rememberedPage(
 export const cursorOf = (x: RememberedRaw) => `${x.mine_to_decide ? 1 : 0}|${x.updated_at}|${x.id}`;
 
 export async function rememberedTotals(tx: Tx, r: Reader) {
-  const { rows } = await tx.execute<{ total: number; to_decide: number }>(sql`
-    select count(*)::int as total, count(*) filter (where x.mine_to_decide)::int as to_decide
+  const { rows } = await tx.execute<{ total: number; to_decide: number; taught: number }>(sql`
+    select count(*)::int as total, count(*) filter (where x.mine_to_decide)::int as to_decide,
+           count(*) filter (where x.kind = 'shared' and not x.pending)::int as taught
       from (${remembered(r)}) x`);
   return rows[0]!;
 }

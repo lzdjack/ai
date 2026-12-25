@@ -84,6 +84,7 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import { canDecide, decidersOf } from './lesson-service.ts';
 import {
   answerInfoRequestTx,
   askReporterTx,
@@ -1591,6 +1592,9 @@ async function buildTicketTriageViewTx(
     can_assign: canAssign,
     can_triage: canTriage,
     can_change_project: canChangeProject,
+    always_deciders: (await canDecide(tx, userId, null))
+      ? []
+      : (await decidersOf(tx, null)).map((d) => d.name),
     team_agent: {
       name: settings.name,
       avatar: settings.avatar,

@@ -563,6 +563,7 @@ export function Root() {
       <App
         key={ws}
         me={me}
+        onMe={setMe}
         workspaceId={ws}
         entry={entry}
         onOpenWizard={(step, projectId) => {

@@ -1,5 +1,5 @@
 {
-  "id": "19329d3b-5557-4b87-83d5-95a233ec02c3",
+  "id": "63f491c8-7ddb-4df5-8f36-29a6db647c13",
   "prevId": "e319ed58-c327-4ced-80eb-1b16889a12d7",
   "version": "7",
   "dialect": "postgresql",
@@ -337,6 +337,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "ai_instructions": {
+          "name": "ai_instructions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "timezone": {
           "name": "timezone",
           "type": "text",
@@ -420,6 +426,10 @@
         "users_locale_check": {
           "name": "users_locale_check",
           "value": "locale in ('system', 'zh-CN', 'en-US')"
+        },
+        "users_ai_instructions_check": {
+          "name": "users_ai_instructions_check",
+          "value": "char_length(ai_instructions) between 1 and 1500"
         },
         "users_bootstrap_state_check": {
           "name": "users_bootstrap_state_check",
@@ -7773,18 +7783,6 @@
         "cost_usd": {
           "name": "cost_usd",
           "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rejections": {
-          "name": "rejections",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recalls": {
-          "name": "recalls",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },

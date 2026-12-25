@@ -160,6 +160,10 @@
   margin-top: 10px;
   field-sizing: content;
 }
+.tr-always-wait {
+  margin-top: 8px;
+  color: var(--ink-orange);
+}
 .tr-always-foot {
   margin-top: 12px;
   padding-top: 11px;

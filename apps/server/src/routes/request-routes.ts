@@ -1,6 +1,7 @@
 // /v1 routes of what people ask for before it is a ticket (docs/06 §16.20.1 第 47 条).
 import {
   AnswerRequest,
+  AttachRequestRepo,
   CreateRequest,
   DeleteRequestQuery,
   DeleteResult,
@@ -124,6 +125,18 @@ export function requestRoutes(
         p<ItemP>(req).ws,
         p<ItemP>(req).id,
         (req.body as RequestRev).rev,
+      ),
+  );
+  app.post(
+    '/v1/workspaces/:ws/requests/:id/attach-repo',
+    { schema: { params: Item, body: AttachRequestRepo, response: View } },
+    async (req) =>
+      rq.attachRequestRepo(
+        db,
+        user(req),
+        p<ItemP>(req).ws,
+        p<ItemP>(req).id,
+        req.body as AttachRequestRepo,
       ),
   );
   // the body is the file, read as it comes onto the disk, never whole in memory

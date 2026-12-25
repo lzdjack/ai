@@ -222,6 +222,7 @@ class FeedServer implements HttpClientAdapter {
           'has_more': false,
           'total': 0,
           'to_decide': 0,
+          'taught': 0,
         });
       case 'GET /v1/workspaces/ws1/computers':
         return _json(200, {'items': const [], 'limit': 2, 'active': 0});

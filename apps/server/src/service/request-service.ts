@@ -7,6 +7,7 @@ import {
   grants,
   SECRET_MASK,
   type AnswerRequest,
+  type AttachRequestRepo,
   type CreateRequest,
   type DeleteResult,
   type IntakeItem,
@@ -38,6 +39,7 @@ import type { StoredPlace } from '../db/schema/intake.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
 import {
   lookingAt,
+  PERM_MANAGE,
   queueFind,
   reportText,
   taughtBy,
@@ -46,7 +48,8 @@ import {
 import { placesLearnedFrom } from '../repo/lessons-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { filesForRequest } from './evidence-service.ts';
-import { findAgain, lockRequest, PERM_MANAGE } from './find-code-service.ts';
+import { goOnAttaching, notThatOne } from './find-code-attach.ts';
+import { findAgain, lockRequest } from './find-code-service.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest } from './intake-service.ts';
@@ -71,7 +74,7 @@ const STATS_DAYS = 30;
 /** Those this person may read; the rest do not exist for them. */
 async function readable(tx: Tx, userId: string) {
   const live = isNull(ticketRequests.deletedAt);
-  if (grants(await permissionsOf(tx, userId), PERM_MANAGE)) return live;
+  if (await managesProjects(tx, userId)) return live;
   return and(
     live,
     or(
@@ -453,9 +456,33 @@ export function restartRequest(
     const r = await held(tx, userId, id);
     if (!mayRestart(r, userId)) throw new ApiFailure(409, 'request.not_asking');
     sameRev(r, rev);
-    return (await views(tx, userId, [await findAgain(tx, ctx, r)]))[0]!;
+    // its repository could not be connected: on from the step that failed, not all over
+    const again = r.reason === 'failed' && r.place?.attach ? goOnAttaching : findAgain;
+    return (await views(tx, userId, [await again(tx, ctx, r)]))[0]!;
   });
 }
+
+/** 「加进来，开始修 / 不是这个」 (第 40 条), of whoever manages projects: the first answer counts. */
+export function attachRequestRepo(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  req: AttachRequestRepo,
+): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const r = await held(tx, userId, id);
+    // to anyone else there is no such repository (第 38 条)
+    if (r.reason !== 'not_connected' || !(await managesProjects(tx, userId)))
+      throw new ApiFailure(409, 'request.not_asking');
+    sameRev(r, req.rev);
+    const row = req.accept ? await goOnAttaching(tx, ctx, r, userId) : await notThatOne(tx, ctx, r);
+    return (await views(tx, userId, [row]))[0]!;
+  });
+}
+
+const managesProjects = async (tx: Tx, userId: string) =>
+  grants(await permissionsOf(tx, userId), PERM_MANAGE);
 
 /** 请人来看 (第 38 条): from now on it is looked into as that person; the author hears only how far it is. */
 export function handOverRequest(
@@ -635,8 +662,12 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
   const progress = await progressOf(tx, away);
   const names = await namesOf(
     tx,
-    rows.flatMap((r) => (r.scopeUserId && r.createdBy !== r.scopeUserId ? r.scopeUserId : [])),
+    rows.flatMap((r) => [
+      ...(r.scopeUserId && r.createdBy !== r.scopeUserId ? [r.scopeUserId] : []),
+      ...(r.place?.attach?.granted_by ? [r.place.attach.granted_by] : []),
+    ]),
   );
+  const manages = rows.some((r) => r.place?.attach) && (await managesProjects(tx, userId));
   const looking = await lookingAt(
     tx,
     rows.flatMap((r) => (r.status === 'finding' && !away.includes(r) ? r.id : [])),
@@ -678,7 +709,12 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       id: r.id,
       origin: r.origin as RequestView['origin'],
       status: hidden ? 'waiting' : (r.status as RequestView['status']),
-      reason: hidden ? 'handed_over' : (r.reason as RequestView['reason']),
+      // a repository not connected yet does not exist for whoever does not manage projects (第 39 条)
+      reason: hidden
+        ? 'handed_over'
+        : r.reason === 'not_connected' && !manages
+          ? 'not_found'
+          : (r.reason as RequestView['reason']),
       title,
       text,
       masked: text.includes(SECRET_MASK) || title.includes(SECRET_MASK),
@@ -732,6 +768,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
         : null,
       helper: mayHandOver(r, userId) ? helper : null,
       handed_to: helpedBy(r, names),
+      attach: manages && !hidden ? attachOf(r, names) : null,
       progress: progress.get(r.id) ?? null,
       can: {
         answer: open && !hidden,
@@ -741,6 +778,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
           !!ticket &&
           (r.createdBy === userId || mayMove.has(ticket.projectId)) &&
           !['approved', 'done'].includes(ticket.status),
+        attach: r.reason === 'not_connected' && manages && !hidden,
       },
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],
       uncovered: hint?.uncovered ?? [],
@@ -750,6 +788,19 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       rev: r.rev,
     };
   });
+}
+
+function attachOf(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestView['attach'] {
+  const a = r.place?.attach;
+  if (!a) return null;
+  const repo = a.path.split('/').pop()!;
+  if (r.reason === 'not_connected') return { repo, state: 'ask', granted_by: null };
+  if (r.status === 'waiting' && r.reason === 'failed' && a.no_build)
+    return { repo, state: 'no_build', granted_by: null };
+  // moved somewhere else since: that place was connected before
+  return r.status === 'ticketed' && a.project_id === r.place?.project_id
+    ? { repo, state: 'added', granted_by: names.get(a.granted_by ?? '') ?? null }
+    : null;
 }
 
 function helpedBy(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestView['handed_to'] {

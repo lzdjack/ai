@@ -37,18 +37,11 @@ async function settable(tx: Tx, s: SourceSettings, userId: string, id: string) {
   return c;
 }
 
-/** What the platform has now, by group; asked outside any transaction. */
-export async function listRepoGroups(
-  db: Db,
+/** Every repository the platform lists for this connector, up to the limits; asked outside any transaction. */
+export async function reposOf(
   s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
-): Promise<RepoGroupList> {
-  const o = await inWorkspace(db, userId, ws, async (tx) => {
-    await settable(tx, s, userId, id);
-    return opened(tx, s, id);
-  });
+  o: Pick<Awaited<ReturnType<typeof opened>>, 'plugin' | 'config' | 'credential'>,
+): Promise<{ items: RemoteRepo[]; more: boolean }> {
   const read = (page: number) =>
     o.plugin.listRepos(o.config, o.credential, { page, perPage: PER_PAGE });
   const repos = new Map<string, RemoteRepo>();
@@ -80,8 +73,24 @@ export async function listRepoGroups(
   } finally {
     clearTimeout(timer);
   }
+  return { items: [...repos.values()], more };
+}
+
+/** What the platform has now, by group. */
+export async function listRepoGroups(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<RepoGroupList> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
+    await settable(tx, s, userId, id);
+    return opened(tx, s, id);
+  });
+  const { items: repos, more } = await reposOf(s, o);
   const count = new Map<string, number>();
-  for (const { path } of repos.values()) {
+  for (const { path } of repos) {
     const parts = path.split('/').slice(0, -1);
     parts.forEach((_, i) => {
       const group = parts.slice(0, i + 1).join('/');
