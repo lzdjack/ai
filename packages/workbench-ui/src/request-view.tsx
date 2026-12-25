@@ -30,6 +30,8 @@ export interface RequestCalls {
   notHere(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
   restart(r: RequestView): Promise<RequestView>;
   handOver(r: RequestView): Promise<RequestView>;
+  /** take back what was remembered of the place a person named */
+  forget(r: RequestView): Promise<RequestView>;
 }
 
 /** What the blocks need of the page around them. */
@@ -130,7 +132,7 @@ export function useRun() {
 
 // ---------- 零件 ----------
 
-function Row(p: { icon: ReactNode; title: ReactNode; sub?: ReactNode }) {
+function Row(p: { icon: ReactNode; title: ReactNode; sub?: ReactNode; end?: ReactNode }) {
   return (
     <div className="row g8 rq-row">
       {p.icon}
@@ -138,15 +140,41 @@ function Row(p: { icon: ReactNode; title: ReactNode; sub?: ReactNode }) {
         <span className="f13 w6">{p.title}</span>
         {p.sub ? <span className="f12 t3">{p.sub}</span> : null}
       </div>
+      {p.end}
     </div>
   );
 }
-const Done = (p: { title: ReactNode; sub?: ReactNode }) => (
+const Done = (p: { title: ReactNode; sub?: ReactNode; end?: ReactNode }) => (
   <Row icon={<CheckBoldIcon className="is-ok" width={14} height={14} strokeWidth={2.6} />} {...p} />
 );
 const Going = (p: { title: ReactNode; sub?: ReactNode }) => (
   <Row icon={<ClockIcon className="is-on" width={14} height={14} strokeWidth={2.6} />} {...p} />
 );
+
+/** 人指过地方以后记住的那一句，能管那里的人可以撤销（第 37 条「当场记」） */
+function Learnt(p: { r: RequestView; place: string; busy: boolean; onForget: () => void }) {
+  const t = useT();
+  const l = p.r.remembered;
+  if (!l) return null;
+  return (
+    <Done
+      title={t('request.found.learnt', { place: p.place })}
+      sub={t('remembered.place_text', { match: l.match, place: p.place })}
+      end={
+        l.can_undo ? (
+          <button
+            type="button"
+            className="f12 wb-link rv-plain"
+            disabled={p.busy}
+            onClick={p.onForget}
+          >
+            {t('remembered.undo')}
+          </button>
+        ) : null
+      }
+    />
+  );
+}
 
 const Warn = (p: { icon: typeof ClockIcon; children: ReactNode }) => (
   <div className="row g8 f12 rq-warn">
@@ -352,7 +380,7 @@ export const placesFor = <T extends { id: string }>(r: RequestView, places: T[])
 
 // ---------- 找到了、拿不准、换了地方 ----------
 
-/** 单子开头：AI 在哪找到的，不对就说一声；人指定的、只有一处的没有这一段 */
+/** 单子开头：AI 在哪找到的，不对就说一声；人指定的、只有一处的没有这一段，除非刚记住了什么 */
 export function FoundBlock(p: {
   r: RequestView;
   world: RequestWorld;
@@ -363,7 +391,7 @@ export function FoundBlock(p: {
   const { busy, error, run } = useRun();
   const [asking, setAsking] = useState(false);
   useEffect(() => setAsking(false), [r.id, r.rev]);
-  if (!r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved)) return null;
+  if (!r.place || !r.ticket || (r.place.by !== 'ai' && !r.moved && !r.remembered)) return null;
   const place = w.placeName(r.place.project_id);
   const code = r.evidence.find((e) => e.kind === 'code');
   const guess = r.place.by === 'ai' && !r.place.sure;
@@ -374,6 +402,7 @@ export function FoundBlock(p: {
       p.onNext(await w.calls.notHere(r, to));
       w.onChanged();
     });
+  const forget = () => void run(async () => p.onNext(await w.calls.forget(r)));
   return (
     <div className="col g10 rq-block">
       {r.moved ? (
@@ -384,6 +413,7 @@ export function FoundBlock(p: {
           sub={t('request.found.still', { at: shortTime(r.moved.at, t), no: r.ticket.no })}
         />
       ) : null}
+      <Learnt r={r} place={place} busy={busy} onForget={forget} />
       {r.place.by === 'ai' && !r.moved ? (
         <Done
           title={t(guess ? 'request.found.guess' : 'request.found.sure', { place })}
@@ -630,6 +660,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       setR(await w.calls.notHere(r, to));
       w.onChanged();
     });
+  const forget = () => void run(async () => setR(await w.calls.forget(r)));
   return (
     <div className="card col g10 rq-card">
       <div className="row g8">
@@ -650,6 +681,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
               sub={t('request.found.still', { at: shortTime(r.moved.at, t), no: r.ticket!.no })}
             />
           ) : null}
+          <Learnt r={r} place={place} busy={busy} onForget={forget} />
           {code ? <CodeFound e={code} /> : null}
           {why ? (
             <div className="f13 t2 rq-why">{t('request.found.where', { place, why })}</div>

@@ -8234,6 +8234,7 @@
   "request.found.moved": "Moved to {place}, fixing again",
   "request.found.moved_ai": "AI moved it to {place}, fixing again",
   "request.found.still": "{at} · still ticket {no}",
+  "request.found.learnt": "Got it. Next time it goes straight to {place}",
   "request.found.where": "The code is in {place}: {why}",
   "request.by.picture": "“{q}” in the screenshot is written here",
   "request.by.report": "“{q}” is written here",
