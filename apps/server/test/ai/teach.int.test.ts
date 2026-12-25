@@ -322,6 +322,26 @@ describe('教一次', () => {
     expect((await cardNow(boss)).ticket).toMatchObject({ state: 'undone', can_undo: false });
   });
 
+  it('改完一张才说「以后都这样」：带上同一张单，只记以后的，单子不动', async () => {
+    const a = await ticket('调班申请看不到');
+    await teach(boss, { ticket: { ref: a.no, project: '考勤' } });
+    const { card, told } = await teach(boss, {
+      ticket: { ref: a.no, project: '考勤' },
+      lesson: alwaysAttendance('调班申请'),
+    });
+    expect(card).toMatchObject({ ticket: null, lesson: { state: 'active', match: '调班申请' } });
+    expect(told).toContain('already there');
+    expect(await projectOf(a.id)).toBe(attendance);
+
+    // 只说改到哪、本来就在那儿：没有卡
+    const session = (await createAiTopic(db, boss, {})).id;
+    const again = await say(boss, session, {
+      calls: [[{ name: 'teach', args: { ticket: { ref: a.no, project: '考勤' } } }]],
+      say: `Done ${++turnNo}.`,
+    });
+    expect(again.card).toBeUndefined();
+  });
+
   it('和以前教的不一样：换掉旧的那句，撤销以后旧的接着用；一般的话也一样', async () => {
     const a = await ticket('外勤打卡定位漂移');
     const old = (
@@ -481,7 +501,8 @@ describe('教一次', () => {
     });
     expect(leaked.card).toMatchObject({
       ticket: { state: 'moved' },
-      lesson: { state: 'refused', refused: 'lesson.text_invalid' },
+      // 像密码的不在卡上再写一遍
+      lesson: { state: 'refused', refused: 'lesson.text_invalid', text: '' },
     });
     expect(await projectOf(b.id)).toBe(attendance);
     expect(await lessons()).toHaveLength(1);

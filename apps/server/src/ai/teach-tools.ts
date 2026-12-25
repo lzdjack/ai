@@ -40,7 +40,7 @@ const teach = (d: WorkToolDeps) =>
 - about this person alone (their work, how they like things): remember;
 - about the code, the team, or where tickets belong: this tool; when unsure, treat it as the team's;
 - a whole way of working, in a topic about a Skill: suggest_skill.
-ticket moves one ticket to where its code is. lesson writes one sentence down for good: to "triage" with project and match when it says where the code is (match is the few words in the ticket or in what the person said that tell such tickets apart, copied exactly; the system writes the sentence), "triage" without match for other rules of sorting tickets, "project" for one place's code, "team" for everyone. replaces is the older sentence it takes the place of, copied exactly. Write only what the person said; never a secret.
+ticket moves one ticket to where its code is. lesson writes one sentence down for good: to "triage" with project and match when it says where the code is (match is the few words in the ticket or in what the person said that tell such tickets apart, copied exactly; the system writes the sentence), "triage" without match for other rules of sorting tickets, "project" for one place's code, "team" for everyone. The words are looked for in the ticket you give and in what the person just said, so when they say "always" about a ticket you already moved, give that ticket again with the lesson; it stays where it is. replaces is the older sentence it takes the place of, copied exactly. Write only what the person said; never a secret.
 Give lesson only when the person said it holds from now on. Otherwise give ticket alone: only this one changes, and the card offers "always". When you cannot see why they want it changed, do it first, then ask once, in passing, for the reason; if they do not answer, leave it at this one and do not guess a reason.
 It takes effect at once and the card under your answer has undo; do not ask for confirmation. If the result says someone else has to agree, say who. If the person wants it only for themselves, undo is on the card, and you write it with remember.`,
     parameters: obj({
@@ -93,10 +93,11 @@ It takes effect at once and the card under your answer has undo; do not ask for 
           return { text: 'Not done: things are taught only in the main conversation or a topic.' };
         const t = ticket && (await oneTicket(d, call, ticket.ref));
         const trusted = call.approved === true;
-        const { record, failures, view } = await acting(d, call, async (tx, ctx) => {
+        const { record, failures, view, already } = await acting(d, call, async (tx, ctx) => {
           const outside = (await taintOf(tx, call.sessionId, call.turn)).length > 0;
           // 没说过「以后都这样」：这一句不记，单子也先不动，让 AI 只改这一张再来
-          if (!trusted && t && !outside) return { record: null, failures: [], view: null };
+          if (!trusted && t && !outside)
+            return { record: null, failures: [], view: null, already: false };
           const done = await teachTx(tx, ctx, call.userId!, {
             ...(t && trusted ? { ticket: { id: t.id, project: ticket.project } } : {}),
             ...(lesson ? { lesson } : {}),
@@ -119,6 +120,7 @@ It takes effect at once and the card under your answer has undo; do not ask for 
               ? `${view.ticket.no} was not moved.`
               : `${view.ticket.no} is now in ${view.ticket.to?.name ?? 'its new place'}.`,
           );
+        else if (already) said.push(`${ticket!.ref} was already there; nothing was moved.`);
         else if (t)
           said.push(
             `${ticket.ref} was not moved: do that with ticket alone, if the person asked for it.`,
@@ -145,7 +147,8 @@ It takes effect at once and the card under your answer has undo; do not ask for 
             said.push('Nothing was written down.');
         }
         if (failures.length) said.push(`Not done: ${failures.map(why).join('; ')}.`);
-        return { text: said.join('\n'), cards: { taught: record } };
+        const text = said.join('\n');
+        return record.ticket || record.lesson ? { text, cards: { taught: record } } : { text };
       }),
   });
 

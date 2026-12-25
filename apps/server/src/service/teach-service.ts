@@ -162,6 +162,8 @@ export interface Taught {
   record: TaughtRecord;
   /** 没成的那几项为什么，给 AI 看 */
   failures: ApiFailure[];
+  /** 单子本来就在那儿，没有动它 */
+  already: boolean;
 }
 
 export async function teachTx(
@@ -173,6 +175,7 @@ export async function teachTx(
   const record: TaughtRecord = {};
   const failures: ApiFailure[] = [];
   let about = req.aboutTicketId;
+  let already = false;
   if (req.ticket) {
     const { id, project } = req.ticket;
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, id));
@@ -187,13 +190,16 @@ export async function teachTx(
       record.ticket = { no, ticket_id: id, refused: done.code };
     } else {
       about = done.ticketId;
-      record.ticket = {
-        no,
-        ticket_id: done.ticketId,
-        request_id: done.requestId,
-        from: t!.projectId,
-        to: done.to,
-      };
+      already = t!.projectId === done.to;
+      // 本来就在那儿：只说明这句话讲的是哪张单，没有什么可撤销
+      if (!already)
+        record.ticket = {
+          no,
+          ticket_id: done.ticketId,
+          request_id: done.requestId,
+          from: t!.projectId,
+          to: done.to,
+        };
     }
   }
   if (req.lesson) {
@@ -201,10 +207,12 @@ export async function teachTx(
     const done = await part(tx, (sp) => learn(sp, ctx, userId, req, l, about));
     if (done instanceof ApiFailure) {
       failures.push(done);
-      record.lesson = { text: l.text, refused: done.code };
+      // 像密码的不再写一遍
+      const secret = (done.data as { reason?: string } | undefined)?.reason === 'secret';
+      record.lesson = { text: secret ? '' : l.text, refused: done.code };
     } else record.lesson = done;
   }
-  return { record, failures };
+  return { record, failures, already };
 }
 
 async function learn(

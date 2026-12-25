@@ -125,7 +125,9 @@ function lessonText(x: TaughtLesson, t: Translate): { mark: Mark; title: string;
     case 'refused':
       return {
         mark: 'failed',
-        title: t('teach.lesson.refused', { text: x.text }),
+        title: x.text
+          ? t('teach.lesson.refused', { text: x.text })
+          : t('teach.lesson.refused_bare'),
         sub:
           x.refused === 'lesson.text_invalid'
             ? t('teach.lesson.refused_text')
@@ -350,7 +352,9 @@ export function TeachRail(p: {
 }) {
   const t = useT();
   const fate = fateOf(p.taught, t);
-  const recent = [...(p.list?.items ?? [])]
+  // 刚教的那一句就在卡上，不再列一遍
+  const recent = (p.list?.items ?? [])
+    .filter((r) => r.ref.id !== p.taught.lesson?.id)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, RECENT);
   return (
