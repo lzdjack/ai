@@ -93,7 +93,7 @@ String _status(L l, TicketSummary x, {bool human = false}) {
 
 /// 停下了 (ticket-map.ts groupTickets `halted`).
 bool haltedRow(TicketSummary x) =>
-    (x.questionOpen && x.status == TicketSummaryStatus.fixing) ||
+    ((x.questionOpen || x.noCredit) && x.status == TicketSummaryStatus.fixing) ||
     (x.missing != null && x.status == TicketSummaryStatus.needsHelp);
 
 typedef LastNight = ({List<TicketSummary> fixed, List<TicketSummary> stopped, DateTime at});
@@ -200,7 +200,9 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
         : waiting
         ? '$no · ${_waiting(l, x.waitingOnMe!)}'
         : asking
-        ? (x.missing == null ? '$no · ${l.wbListTaskAsking}' : l.wbListMissing(x.missing!))
+        ? (x.missing == null
+              ? '$no · ${x.noCredit ? l.wbListNoCredit : l.wbListTaskAsking}'
+              : l.wbListMissing(x.missing!))
         : waitReporter
         ? '$no · ${l.wbListWaitingReporter}'
         : guessed != null

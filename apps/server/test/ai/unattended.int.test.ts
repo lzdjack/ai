@@ -429,6 +429,7 @@ beforeAll(async () => {
       failureBackoffMs: 200,
       taskResumeMs: [80, 80, 80],
       taskWaitMs: 100,
+      taskQuotaMs: 1_500,
     },
     name: 'worker',
     notifications: notes,
@@ -833,6 +834,51 @@ describe('断了自己接着做', () => {
     expect(await told(id, 'round_needs_help')).toHaveLength(1);
     // 停下就不再请求模型
     expect(scripts.get('图片不显示')).toHaveLength(done.length);
+  });
+
+  it('模型账户没钱：写清要充值，只通知管设置的人一次；充上了自己做完，通知跟着办完', async () => {
+    const title = '导出的表是空的';
+    const broke = () => new Error('403 INSUFFICIENT_BALANCE');
+    const id = await arrives(title, [push, broke(), broke(), handIn, 'Handed in.']);
+    const notices = async () =>
+      (
+        await su.query<{ user_id: string; read: boolean }>(
+          `select user_id, read_at is not null as read from notifications
+            where workspace_id = $1 and event_type = 'model_no_credit'`,
+          [S.workspaceId],
+        )
+      ).rows;
+    const d = await until('the wait', async () => {
+      const x = await detail(id);
+      return x.no_credit && x;
+    });
+    expect(d.rounds[0]).toMatchObject({ status: 'fixing' });
+    // 任务只有负责人看得到，为什么停着是看得到单子的人都看得到
+    for (const who of [A, D]) {
+      const { items } = (await call('GET', '/tickets', undefined, who)).body as {
+        items: { id: string; no_credit: boolean; question_open: boolean }[];
+      };
+      expect(items.find((x) => x.id === id)).toMatchObject({
+        no_credit: true,
+        question_open: false,
+      });
+    }
+    expect((await call('GET', `/tickets/${id}`, undefined, D)).body.round_task).toMatchObject({
+      state: 'no_credit',
+    });
+    expect(await notices()).toEqual([{ user_id: A.userId, read: false }]);
+
+    // 过一会儿再试还是没钱：不再说一遍
+    await until('the second try', async () => scripts.get(title)!.length === 2);
+    await until('the second wait', async () => (await detail(id)).no_credit);
+    expect(await notices()).toHaveLength(1);
+
+    const done = await inReview(id);
+    expect(done.no_credit).toBe(false);
+    expect(await told(id, 'round_needs_help')).toEqual([]);
+    // 交出去以后这一回合才收尾
+    await until('the settled notice', async () => (await notices()).every((x) => x.read));
+    expect(await notices()).toHaveLength(1);
   });
 
   it('电脑掉线：一直等，上线了自己接着做，不算次数', async () => {

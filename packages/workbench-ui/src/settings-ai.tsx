@@ -120,8 +120,9 @@ export function SettingsAi(p: {
     setTrying(true);
     setError(null);
     try {
-      const r = await platform.tryAi();
-      setAi((v) => (v ? { ...v, last_try: r, proxy_online: true } : v));
+      await platform.tryAi();
+      // the connection tried is the one stored now, which someone may have changed since this page was read
+      await load();
     } catch (e) {
       setError(errText(e));
       await load();

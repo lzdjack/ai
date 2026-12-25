@@ -43,7 +43,10 @@ class AicNightBlock extends ConsumerWidget {
 
     String sub(TicketSummary x) {
       final f = x.finished;
-      if (f == null) return x.missing == null ? l.wbListTaskAsking : l.wbStatusMissing(x.missing!);
+      if (f == null) {
+        if (x.missing case final what?) return l.wbStatusMissing(what);
+        return x.noCredit ? l.wbListNoCredit : l.wbListTaskAsking;
+      }
       final project = projects.where((p) => p.id == f.projectId).firstOrNull?.name;
       return [?project, f.decided > 0 ? l.mNightDecided(f.decided) : l.mNightFiles(f.files)].join(' · ');
     }

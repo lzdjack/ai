@@ -200,11 +200,13 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   final last = d.rounds.isEmpty ? null : d.rounds.last;
   final round = d.currentRound;
   final halted = haltedOf(d);
+  final unpaid = unpaidOf(d);
   final human = last?.executor == RoundExecutor.human && d.status == TicketDetailStatus.fixing;
   final text = switch (d.status) {
     TicketDetailStatus.pending => l.wbStatusPending,
     _ when queued(d) => l.wbStatusPending,
     _ when halted != null => halted.what == null ? l.wbStatusTaskAsking : l.wbStatusMissing(halted.what!),
+    _ when unpaid => l.wbStatusNoCredit,
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
     TicketDetailStatus.needsHelp => l.wbStatusNeedsHelp(round),
     TicketDetailStatus.inReview when !d.isAssignee && d.assignees.isNotEmpty => l.wbStatusInReviewBy(
@@ -218,7 +220,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   };
   return (
     text: text,
-    orange: halted != null || d.status == TicketDetailStatus.needsHelp,
+    orange: halted != null || unpaid || d.status == TicketDetailStatus.needsHelp,
     blue: d.status == TicketDetailStatus.inReview && d.isAssignee,
     green: d.status == TicketDetailStatus.approved || d.status == TicketDetailStatus.done,
   );
@@ -281,6 +283,12 @@ class Halted {
 
   /// the task that asked and still listens; null: the round has to be started again
   final String? session;
+}
+
+/// The model's account has no money left: the Bot goes on by itself once that is paid (ticket-map.ts `unpaid`).
+bool unpaidOf(TicketDetail d) {
+  final r = d.rounds.lastOrNull;
+  return d.noCredit && r?.executor == RoundExecutor.bot && r?.status == TicketRoundStatus.fixing;
 }
 
 Halted? haltedOf(TicketDetail d, [L? l]) {
@@ -545,6 +553,8 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
     );
     if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
       out.add(FlowDivider(l.wbFlowRoundStopped(r.roundNo)));
+    } else if (r == d.rounds.last && unpaidOf(d)) {
+      out.add(FlowDivider(l.wbFlowNoCredit));
     } else if (r.status == TicketRoundStatus.needsHelp && (r != d.rounds.last || haltedOf(d) == null)) {
       out.add(FlowDivider(l.wbStepNeedsHelp(reasonText(r.reason ?? '', l))));
     }

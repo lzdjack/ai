@@ -175,6 +175,10 @@ export const workItems = workspaceTable(
     index('work_items_lesson_draft_idx')
       .on(t.workspaceId, t.updatedAt)
       .where(sql`kind = 'lesson_draft'`),
+    // 这个任务上一次为什么停下、等着自己接（06 §16.20.1 U11）
+    index('work_items_task_resume_idx')
+      .on(sql`(payload->'resume'->>'task_id')`, t.createdAt)
+      .where(sql`payload->'resume' is not null`),
     enumCheck('work_items_status_check', 'status', WORK_STATUSES),
   ],
   { audit: false, definerAccess: true },

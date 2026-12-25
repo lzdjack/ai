@@ -467,7 +467,8 @@ bool _firstFix(TicketDetail d) =>
     !d.missingFixer &&
     (d.status == TicketDetailStatus.pending || d.status == TicketDetailStatus.fixing) &&
     d.rounds.lastOrNull?.executor != RoundExecutor.human &&
-    haltedOf(d) == null;
+    haltedOf(d) == null &&
+    !unpaidOf(d);
 
 /// a round is going, not only queued
 bool _fixing(TicketDetail d) => d.status == TicketDetailStatus.fixing && !queued(d);

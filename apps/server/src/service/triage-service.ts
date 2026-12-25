@@ -59,6 +59,7 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
+import { outOfCredit } from '../ai/turn-end.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { aiSessionUsage } from '../repo/ai-repo.ts';
@@ -1114,7 +1115,11 @@ async function startTriageRun(
   return session.durableSessionId;
 }
 
-export function mapEndReasonToError(reason: string | null | undefined): TriageErrorCode {
+export function mapEndReasonToError(
+  reason: string | null | undefined,
+  detail?: string | null,
+): TriageErrorCode {
+  if (reason === 'model_error' && outOfCredit(detail)) return 'no_credit';
   switch (reason) {
     case 'no_model':
     case 'model_error':
@@ -1169,7 +1174,8 @@ async function watchTriageRun(
     .where(eq(aiInbox.id, p.inbox_id))
     .limit(1);
 
-  let ended: { kind: 'done' | 'failed'; reason: string | null } | null = null;
+  let ended: { kind: 'done' | 'failed'; reason: string | null; detail?: string | null } | null =
+    null;
   if (!inboxRow || (inboxRow.status !== 'queued' && inboxRow.status !== 'consumed')) {
     ended = { kind: 'failed', reason: 'rejected' };
   } else if (inboxRow.status === 'consumed') {
@@ -1187,7 +1193,7 @@ async function watchTriageRun(
         .where(eq(aiSessionViews.sessionId, p.session_id));
       const view = v?.view as AiSessionView | undefined;
       if (view?.last_end) {
-        ended = { kind: 'failed', reason: view.last_end.reason };
+        ended = { kind: 'failed', reason: view.last_end.reason, detail: view.last_end.detail };
       } else if (row.startedAt && Date.now() - row.startedAt.getTime() >= 5_000) {
         ended = { kind: 'failed', reason: null };
       }
@@ -1220,7 +1226,7 @@ async function watchTriageRun(
       cfg,
     );
   } else {
-    const code = mapEndReasonToError(ended.reason);
+    const code = mapEndReasonToError(ended.reason, ended.detail);
     await failTriageTx(tx, ctx, row.id, code, ended.reason ?? code, cfg);
   }
 }

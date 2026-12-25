@@ -124,8 +124,11 @@ export function groupTickets(
     const waitingReporter = !!x.waiting_reporter && x.status !== 'done';
     const suggestedAssignee = x.status !== 'done' ? (x.triage_suggested_assignee ?? null) : null;
     // it really stopped: only a person has what is missing (06 §16.20.1 U10)
+    const unpaid = x.no_credit && x.status === 'fixing';
     const halted =
-      (x.question_open && x.status === 'fixing') || (!!x.missing && x.status === 'needs_help');
+      unpaid ||
+      (x.question_open && x.status === 'fixing') ||
+      (!!x.missing && x.status === 'needs_help');
     // approved and the source still waits for 我已在原单确认 (05 step 13)
     const confirm = x.status === 'approved' && x.platform_pending;
     const src = x.source ? sources[x.source.connector_id] : undefined;
@@ -182,7 +185,7 @@ export function groupTickets(
                       : halted
                         ? x.missing
                           ? t('wb.list.missing', { what: x.missing })
-                          : `${no} · ${t('wb.list.task_asking')}`
+                          : `${no} · ${t(unpaid ? 'wb.list.no_credit' : 'wb.list.task_asking')}`
                         : x.status === 'needs_help' && x.help_reason
                           ? `${no} · ${helpReasonText(x.help_reason, t)}`
                           : guessed && !human
@@ -738,6 +741,8 @@ export function ticketVM(
   // the task doing the round's AI step asks its owner, in the AI colleague's task (06 §16.2 D6)
   const taskAsking =
     d.round_task?.state === 'asking' && last?.executor === 'bot' && last.status === 'fixing';
+  // only a person can pay for the model; the task goes on by itself after that (06 §16.20.1 U11)
+  const unpaid = d.no_credit && last?.executor === 'bot' && last.status === 'fixing';
   // what is missing, while the task still listens or after the round gave up on it (06 §16.20.1 U10)
   const asked = taskAsking ? (d.round_task?.asked ?? null) : null;
   const missing =
@@ -900,8 +905,8 @@ export function ticketVM(
                 }),
           }
         : {}),
-      ...(taskAsking && r === last ? { note: t('wb.flow.halted') } : {}),
-      ...((halted || stuck) && r.steps.length
+      ...((taskAsking || unpaid) && r === last ? { note: t('wb.flow.halted') } : {}),
+      ...((halted || stuck || (unpaid && r === last)) && r.steps.length
         ? {
             stepStates: per((s) =>
               s.status === 'done' || s.status.startsWith('skipped')
@@ -958,6 +963,7 @@ export function ticketVM(
         listening: !!asked,
         canAct: d.is_assignee,
       });
+    else if (r === last && unpaid) flow.push({ kind: 'divider', text: t('wb.flow.no_credit') });
     else if (r.status === 'needs_help')
       flow.push({
         kind: 'divider',
@@ -1148,15 +1154,17 @@ export function ticketVM(
             current: !nofixer && !recalled,
           }
         : {
-            tone: human ? 'blue' : TONE[d.status],
+            tone: human ? 'blue' : unpaid ? 'orange' : TONE[d.status],
             title: t(
               human
                 ? taken.checking
                   ? 'wb.rail.now.human_checking'
                   : 'wb.rail.now.human'
-                : d.status === 'in_review' && !d.is_assignee
-                  ? 'wb.status.in_review_other'
-                  : `wb.rail.now.${d.status}`,
+                : unpaid
+                  ? 'wb.rail.now.no_credit'
+                  : d.status === 'in_review' && !d.is_assignee
+                    ? 'wb.status.in_review_other'
+                    : `wb.rail.now.${d.status}`,
               { round: last.round_no },
             ),
             sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
@@ -1249,27 +1257,29 @@ export function ticketVM(
                 ? { tone: 'orange', text: t('wb.status.missing', { what: missing }) }
                 : taskAsking
                   ? { tone: 'orange', text: t('wb.status.task_asking') }
-                  : releaseMine
-                    ? { tone: 'orange', text: o.release!.text }
-                    : d.status === 'approved' && pc?.status === 'pending'
-                      ? { tone: 'green', text: t('wb.status.approved_platform') }
-                      : d.status === 'in_review' && !d.is_assignee && fixers
-                        ? { tone: 'gray', text: t('wb.status.in_review_by', { who: fixers }) }
-                        : {
-                            tone: human ? 'blue' : TONE[d.status],
-                            text: t(
-                              human
-                                ? taken.checking
-                                  ? 'wb.status.human_checking'
-                                  : 'wb.status.human'
-                                : d.status === 'done' && noCode
-                                  ? 'wb.status.done_no_code'
-                                  : d.status === 'in_review' && noCode
-                                    ? 'wb.status.in_review_no_code'
-                                    : `wb.status.${d.status}`,
-                              { round: d.current_round },
-                            ),
-                          },
+                  : unpaid
+                    ? { tone: 'orange', text: t('wb.status.no_credit') }
+                    : releaseMine
+                      ? { tone: 'orange', text: o.release!.text }
+                      : d.status === 'approved' && pc?.status === 'pending'
+                        ? { tone: 'green', text: t('wb.status.approved_platform') }
+                        : d.status === 'in_review' && !d.is_assignee && fixers
+                          ? { tone: 'gray', text: t('wb.status.in_review_by', { who: fixers }) }
+                          : {
+                              tone: human ? 'blue' : TONE[d.status],
+                              text: t(
+                                human
+                                  ? taken.checking
+                                    ? 'wb.status.human_checking'
+                                    : 'wb.status.human'
+                                  : d.status === 'done' && noCode
+                                    ? 'wb.status.done_no_code'
+                                    : d.status === 'in_review' && noCode
+                                      ? 'wb.status.in_review_no_code'
+                                      : `wb.status.${d.status}`,
+                                { round: d.current_round },
+                              ),
+                            },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card ? card.screenshots.length + card.videos.length : 0,

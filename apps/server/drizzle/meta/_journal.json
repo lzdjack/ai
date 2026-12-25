@@ -862,6 +862,13 @@
       "when": 1798201104492,
       "tag": "0122_dusty_miss_america",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1798224518943,
+      "tag": "0123_glossy_ironclad",
+      "breakpoints": true
     }
   ]
 }
