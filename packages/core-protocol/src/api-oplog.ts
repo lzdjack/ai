@@ -28,7 +28,8 @@ export type OpLogQuery = Static<typeof OpLogQuery>;
 /**
  * Why a change cannot be restored (i18n oplog.block.*): kept as a record only; already restored;
  * the deleted thing is back already; what it belongs to is deleted; the changed thing itself is
- * deleted now; past the recycle period; the version it pointed at is gone; nothing would change.
+ * deleted now; past the recycle period; the version it pointed at is gone; nothing would change; the
+ * settings it was granted under changed with it or since.
  */
 export const RESTORE_BLOCKS = [
   'record_only',
@@ -39,6 +40,7 @@ export const RESTORE_BLOCKS = [
   'expired',
   'version_missing',
   'no_change',
+  'settings_changed',
 ] as const;
 export type RestoreBlock = (typeof RESTORE_BLOCKS)[number];
 
