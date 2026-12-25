@@ -5,7 +5,7 @@ import {
   AI_CLAIM_CITES,
   AI_TASK_AI_STEPS,
   DIAGNOSIS_CATEGORIES,
-  TaskPageRepro,
+  TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
 import { arr, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
@@ -297,7 +297,7 @@ async function handedIn(d: WorkToolDeps, call: AiToolCall, taskId: string) {
 const requestCheckTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: REQUEST_CHECK_TOOL,
-    version: '2',
+    version: '3',
     description:
       "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). In claims, write your explanation for the reviewer one finding per sentence, each with the system checks that will show it: before (the check fails on the code before the change), after (it passes on your change), reversed (it fails again with your change taken back out), tests (the existing tests), build, typecheck. The system matches each sentence to the results of those checks on your commit; a sentence with no check, or whose check does not hold, is shown as not verified. When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change. When this step's material has browser_repro and your change is in one of its repos, also give exactly one of browser_repro (steps that show the bug on the page) and no_browser_repro (why it is not checked on a page).",
     parameters: obj({
@@ -332,10 +332,10 @@ const requestCheckTool = (d: WorkToolDeps) =>
         }),
       ),
       browser_repro: opt(
-        unsafe<TaskPageRepro>({
-          ...TaskPageRepro,
+        unsafe<TaskPageReproArgs>({
+          ...TaskPageReproArgs,
           description:
-            'The system runs the same steps on the build before your change and on the build with it: before, they must stop on an expect_text; after, all must pass. Start with goto (a path of the environment, e.g. /#/list) and put a screenshot before and after what there is to see. The environment is shared and not reset between the two runs, so do not assert totals, page counts or which row is first: search or filter down to one certain row, then assert on it. A locator is exactly one of role (with name), text, label, css.',
+            'The system runs the same steps on the build before your change and on the build with it: before, they must stop on an expect_text; after, all must pass. Start with goto (a path of the environment, e.g. /#/list) and put a screenshot before and after what there is to see. The environment is shared and not reset between the two runs, so do not assert totals, page counts or which row is first: search or filter down to one certain row, then assert on it. expect_text finds the text anywhere on the page and matches part of it ("#1" is also in "#19"), so say where with in, or use mode equals. A locator is exactly one of role (with name), text, label, css.',
         }),
       ),
       no_browser_repro: opt(

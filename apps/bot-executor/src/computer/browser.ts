@@ -82,9 +82,9 @@ export interface ComputerBrowser {
 }
 
 export function computerBrowser(o: {
-  /** the profile lives here */
+  /** the executor's own folder: the browser's pid, and its profile unless it runs as another user */
   dir: string;
-  /** a server computer: the browser runs as this user, through the egress proxy */
+  /** a server computer: the browser runs as this user, who cannot enter `dir`, its profile in `home` */
   runAs?: { uid: number; gid: number; home: string };
   runEnv?: Record<string, string>;
   /** a member's computer in a sandbox: the egress outlet, so pages follow the AI network rules (AC5-4c) */
@@ -122,7 +122,9 @@ export function computerBrowser(o: {
   function launch(): Promise<{ browser: Browser; proc: ChildProcess }> {
     const exe = findExecutable();
     if (!exe) throw new ComputerError('no_browser', 'no Chrome, Edge or Chromium on this computer');
-    const profile = path.join(o.dir, 'browser-profile');
+    const profile = o.runAs
+      ? path.join(o.runAs.home, '.cc-browser-profile')
+      : path.join(o.dir, 'browser-profile');
     // a browser an earlier life of this executor left running (it was killed) holds the profile
     const pidFile = path.join(o.dir, 'browser.pid');
     const left = Number(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : 0);

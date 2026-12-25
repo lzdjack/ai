@@ -2929,7 +2929,11 @@ async function deliverOne(
     const [accepted] =
       typeof vo.acceptance_id === 'string'
         ? await tx
-            .select({ id: acceptanceChecks.id, tests: acceptanceChecks.tests })
+            .select({
+              id: acceptanceChecks.id,
+              tests: acceptanceChecks.tests,
+              heads: acceptanceChecks.heads,
+            })
             .from(acceptanceChecks)
             .where(eq(acceptanceChecks.id, vo.acceptance_id))
         : [];

@@ -47,6 +47,40 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  '浏览器的配置目录在跑命令的用户自己的 HOME 里：执行器的目录只有它自己进得去',
+  async () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-server-browser-')));
+    const home = path.join(base, 'home');
+    const seen = path.join(base, 'args');
+    // stands in for the browser: says how it was started
+    const exe = path.join(base, 'browser.sh');
+    fs.writeFileSync(exe, `#!/bin/sh\nprintf '%s\\n' "$@" > '${seen}'\nexit 1\n`, { mode: 0o755 });
+    fs.mkdirSync(path.join(base, 'root'));
+    const was = process.env.CC_BROWSER_EXECUTABLE;
+    process.env.CC_BROWSER_EXECUTABLE = exe;
+    const ws = computerWorkspace({
+      root: path.join(base, 'root'),
+      dir: path.join(base, 'me'),
+      isolation: 'container',
+      runAs: { uid: process.getuid!(), gid: process.getgid!(), home },
+    });
+    try {
+      await expect(
+        ws.handle('browser.open', { call_id: 'open', url: 'http://127.0.0.1:1/' }),
+      ).rejects.toThrow('did not start');
+      const profile = /^--user-data-dir=(.*)$/m.exec(fs.readFileSync(seen, 'utf8'))![1]!;
+      expect(path.dirname(profile)).toBe(home);
+      expect(fs.statSync(path.join(base, 'me')).mode & 0o777).toBe(0o700);
+    } finally {
+      if (was === undefined) delete process.env.CC_BROWSER_EXECUTABLE;
+      else process.env.CC_BROWSER_EXECUTABLE = was;
+      await ws.close();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  },
+);
+
 it('电脑里的程序不经转译、由 Node 直接从源码起得来（服务端电脑的容器里就是这样起的）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-server-start-'));
   try {
