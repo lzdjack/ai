@@ -39,6 +39,7 @@ import {
   workspaceMembers,
 } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
+import { findTokensToday } from '../../src/repo/find-code-repo.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import { setAiVision } from '../../src/service/ai-settings-service.ts';
 import { createTask } from '../../src/service/ai-task-service.ts';
@@ -935,6 +936,99 @@ describe('三个项目只有两个的权限（第 18 项）', () => {
     expect(await waiting()).not.toContain(r.id);
   });
 });
+
+describe('同时来很多条', () => {
+  /** 这一批里交给了 AI 的，每条的输入现在怎样 */
+  const delivered = async (batch: string) =>
+    (
+      await su.query<{ status: string }>(
+        `select i.status from ai_inbox i join ai_sessions s on s.id = i.session_id
+           join ticket_requests r on r.id = s.about_id
+          where s.about_kind = 'request' and r.text like $1`,
+        [`${batch}%`],
+      )
+    ).rows.map((x) => x.status);
+  const states = async (batch: string) =>
+    (
+      await su.query<{ status: string; reason: string | null; n: number }>(
+        `select status, reason, count(*)::int as n from ticket_requests where text like $1
+          group by 1, 2 order by 1, 2`,
+        [`${batch}%`],
+      )
+    ).rows;
+  const said = async (batch: string, n: number) => {
+    for (let i = 0; i < n; i++) await call('lin', 'POST', '/requests', { text: `${batch} ${i}` });
+  };
+  /** 没轮到的也马上再看，直到这一批都有结果 */
+  const drain = async (batch: string, cfg: Partial<FindCodeSettings> = {}) => {
+    for (const end = Date.now() + 40_000; Date.now() < end; await wait(40)) {
+      await tick(cfg);
+      if ((await states(batch)).every((x) => x.status !== 'finding')) return;
+      await su.query(
+        `update work_items set run_after = now() where kind = 'find_code' and status = 'queued'
+            and run_after < now() + interval '10 seconds'`,
+      );
+    }
+    throw new Error('still finding');
+  };
+  const handedAgo = (seconds: number) =>
+    su.query(
+      `update work_items set payload = payload
+         || jsonb_build_object('started_at', to_jsonb(now() - make_interval(secs => $1)))
+       where kind = 'find_code_watch' and status = 'queued'`,
+      [seconds],
+    );
+
+  it('一次来很多条：只有几条同时在找，别的排着；排着的不算没抓好', async () => {
+    const { slots } = workerSettings;
+    workerSettings.slots = 0;
+    try {
+      await wait(300);
+      await said('批量的一句', 30);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(await delivered('批量的一句')).toEqual(['queued', 'queued', 'queued']);
+      await handedAgo(160);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(await states('批量的一句')).toEqual([{ status: 'finding', reason: null, n: 30 }]);
+      // 工作进程一直没起来：停下，没开始的那条也撤掉，不会过后又去找
+      await handedAgo(11 * 60);
+      await tick();
+      expect((await delivered('批量的一句')).filter((x) => x === 'withdrawn')).toHaveLength(3);
+      expect(await states('批量的一句')).toEqual([
+        { status: 'finding', reason: null, n: 27 },
+        { status: 'waiting', reason: 'failed', n: 3 },
+      ]);
+    } finally {
+      workerSettings.slots = slots;
+    }
+    // 工作进程起来以后，排着的一条条都找完
+    scripts.set('批量的一句', [nothing]);
+    await drain('批量的一句');
+    expect(await states('批量的一句')).toEqual([
+      { status: 'asking', reason: null, n: 27 },
+      { status: 'waiting', reason: 'failed', n: 3 },
+    ]);
+  });
+
+  it('额度用到一半时来一批：正在找的找完，用完以后剩下的写额度用完', async () => {
+    // 前面几条交完以后还要说一句才结束：都结束了，用量才不再变
+    for (let left = 1; left; await wait(40)) {
+      const { rows } = await su.query<{ n: number }>(
+        `select count(*)::int as n from ai_record_submissions where status not in ('done', 'unanswered')`,
+      );
+      left = rows[0]!.n;
+    }
+    const used = await inOwn((tx) => findTokensToday(tx));
+    expect(used).toBeGreaterThan(0);
+    scripts.set('快用完了', [nothing]);
+    await said('快用完了', 10);
+    await drain('快用完了', { dailyTokens: used + 1 });
+    expect(await states('快用完了')).toEqual([
+      { status: 'asking', reason: null, n: 3 },
+      { status: 'waiting', reason: 'quota', n: 7 },
+    ]);
+  });
+}, 60_000);
 
 /** 一张 64×64 的真图片 */
 function picture(): Buffer {

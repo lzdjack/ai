@@ -238,6 +238,7 @@ export const findCodeSettings = (c: Config): FindCodeSettings => ({
   maxSearches: c.CC_AI_FIND_MAX_SEARCHES,
   dailyTokens: c.CC_AI_FIND_DAILY_TOKENS,
   maxMoves: c.CC_AI_FIND_MAX_MOVES,
+  maxRunning: c.CC_AI_FIND_MAX_RUNNING,
   maxResubmit: c.CC_TRIAGE_MAX_RESUBMIT,
 });
 

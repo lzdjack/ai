@@ -39,6 +39,21 @@ export async function queueFind(tx: AnyTx, ctx: ActorCtx, requestId: string, run
     .where(and(eq(workItems.singletonKey, singletonKey), eq(workItems.status, 'queued')));
 }
 
+/** 本空间交给了 AI、还没有结果的有几条。拿着锁数：几个进程同时开始也不会都看到有空位 */
+export async function findsRunning(tx: AnyTx, workspaceId: string): Promise<number> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:find_code'), hashtext(${workspaceId}))`,
+  );
+  return tx.$count(
+    workItems,
+    and(
+      eq(workItems.workspaceId, workspaceId),
+      eq(workItems.kind, FIND_CODE_WATCH_WORK),
+      inArray(workItems.status, ['queued', 'leased']),
+    ),
+  );
+}
+
 /** 一处代码：一个项目里的一个仓库（仓库里有几个项目时，是它自己的那个目录） */
 export interface CodePlace {
   /** 给模型用的编号（repo_targets.id） */

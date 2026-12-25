@@ -15,7 +15,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { UiCalls } from '@cloudcraft/ui-spec';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
-import { postAiInbox } from '../ai/inbox.ts';
+import { postAiInbox, settleInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { readAs, withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import {
@@ -34,6 +34,7 @@ import {
   ensureFindSession,
   FIND_CODE_WATCH_WORK,
   FIND_CODE_WORK,
+  findsRunning,
   findTokensToday,
   queueFind,
   reportText,
@@ -82,6 +83,8 @@ export interface FindCodeSettings {
   dailyTokens: number;
   /** 修单的 AI 自己最多换几次地方 */
   maxMoves: number;
+  /** 每个空间同时在找的最多几条，多的排着 */
+  maxRunning: number;
   /** 交的依据一条都对不上时还能再交几次 */
   maxResubmit: number;
 }
@@ -92,10 +95,15 @@ export const DEFAULT_FIND_SETTINGS: FindCodeSettings = {
   maxSearches: 12,
   dailyTokens: 500_000,
   maxMoves: 1,
+  maxRunning: 3,
   maxResubmit: 2,
 };
 
 const WATCH_POLL_MS = 2_000;
+/** 同时在找的满了，过这么久再来看有没有空位 */
+const BUSY_MS = 3_000;
+/** 交给 AI 以后一直没开始（AI 的工作进程没起来）最多等这么久 */
+const UNSTARTED_MAX_MS = 10 * 60_000;
 /** 没抓好的代码过这么久自动再搜一次（第 34 条） */
 const AGAIN_MS = 60_000;
 const BODY_MAX = 6_000;
@@ -482,6 +490,7 @@ interface FindPayload extends Record<string, unknown> {
   session_id?: string;
   durable_session_id?: string;
   inbox_id?: string;
+  /** 什么时候交给 AI 的；AI 真正开始的时间看 inbox */
   started_at?: string;
 }
 
@@ -505,6 +514,11 @@ async function startFind(
       next.setUTCHours(24, 1, 0, 0);
       await queueFind(tx, ctx, id, next);
     }
+    return null;
+  }
+  // 一次来很多条也只有几条同时在找，这样每条开始前看的额度才是准的（第 44 条）
+  if ((await findsRunning(tx, ctx.workspaceId)) >= cfg.maxRunning) {
+    await queueFind(tx, ctx, id, new Date(Date.now() + BUSY_MS));
     return null;
   }
   // 能搜的先按本人权限筛好；一处都没有就没什么可找的（第 38 条）
@@ -571,36 +585,43 @@ async function watchFind(tx: Tx, ctx: ActorCtx, p: FindPayload, cfg: FindCodeSet
       );
     if (newer) return 'stale' as const;
     const [m] = await tx
-      .select({ status: aiInbox.status })
+      .select({ status: aiInbox.status, at: aiInbox.updatedAt })
       .from(aiInbox)
       .where(eq(aiInbox.id, p.inbox_id!));
     if (!m) return 'stale' as const;
-    if (m.status === 'queued') return null;
+    // 排着的不算在找：只在一直没人来取时停下
+    if (m.status === 'queued') return waited(p.started_at!, UNSTARTED_MAX_MS);
     if (m.status !== 'consumed') return { reason: null };
+    const late = waited(m.at, cfg.timeoutMs + 30_000);
     const { rows } = await tx.execute<{ status: string }>(
       sql`select status from ai_record_submissions
           where durable_session_id = ${p.durable_session_id!}::uuid
             and request_id = ${JSON.stringify(p.inbox_id)}`,
     );
-    if (rows[0]?.status !== 'done' && rows[0]?.status !== 'unanswered') return null;
+    if (rows[0]?.status !== 'done' && rows[0]?.status !== 'unanswered') return late;
     const [v] = await tx
       .select({ view: aiSessionViews.view })
       .from(aiSessionViews)
       .where(eq(aiSessionViews.sessionId, p.session_id!));
     const why = (v?.view as AiSessionView | undefined)?.last_end?.reason ?? null;
     // 没答完的，结束原因比提交状态晚写一步：等它写出来，不然没模型会当成没抓好
-    return rows[0].status === 'unanswered' && !why ? null : { reason: why };
+    return rows[0].status === 'unanswered' && !why ? late : { reason: why };
   });
   if (end === 'stale') return;
-  const late = Date.now() - Date.parse(p.started_at!) > cfg.timeoutMs + 30_000;
-  if (!end && !late) {
+  if (!end) {
     await watchLater(tx, ctx, p);
     return;
   }
   // 排着一会儿以后自动再搜的那一次，这一回合到这里就是正常结束
-  if (r.place?.again && end && !end.reason && (await findQueued(tx, r.id))) return;
-  await waitFor(tx, ctx, r, end?.reason === 'no_model' ? 'no_model' : 'failed');
+  if (r.place?.again && !end.reason && (await findQueued(tx, r.id))) return;
+  // 还没开始的那条撤掉：人这边已经停下了，AI 不该过后又去找
+  await asOwner(tx, r.scopeUserId, () => settleInbox(tx, p.inbox_id!, 'withdrawn'));
+  await waitFor(tx, ctx, r, end.reason === 'no_model' ? 'no_model' : 'failed');
 }
+
+/** 从 `since` 起等够了没有：等够了按没找成停下，没有就接着看 */
+const waited = (since: Date | string, ms: number) =>
+  Date.now() - new Date(since).getTime() > ms ? { reason: null } : null;
 
 const findQueued = async (tx: Tx, requestId: string) => {
   const { rows } = await tx.execute(
@@ -669,17 +690,17 @@ export async function runFindCode(
   owner = 'cc-sys',
   waker?: AiWaker,
 ): Promise<number> {
-  const leases = await claimWork(db, {
-    kinds: [FIND_CODE_WORK, FIND_CODE_WATCH_WORK],
-    limit: 20,
-    owner,
-    leaseSeconds: 60,
-  });
-  for (const lease of leases) {
-    const wake = await step(db, lease, cfg);
-    if (wake) waker?.wake(wake);
+  let done = 0;
+  // 先看找着的，空出位置再开始排着的；分开取，排着的再多也不耽误看
+  for (const kind of [FIND_CODE_WATCH_WORK, FIND_CODE_WORK]) {
+    const leases = await claimWork(db, { kinds: [kind], limit: 20, owner, leaseSeconds: 60 });
+    for (const lease of leases) {
+      const wake = await step(db, lease, cfg);
+      if (wake) waker?.wake(wake);
+    }
+    done += leases.length;
   }
-  return leases.length;
+  return done;
 }
 
 const step = (db: Db, lease: Lease, cfg: FindCodeSettings) =>
