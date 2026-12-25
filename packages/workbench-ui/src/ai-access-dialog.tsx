@@ -150,12 +150,12 @@ export function AiAccessDialog(p: {
                 ? t('cn.ai.picked_only', { n: picked.length })
                 : t('cn.ai.picked', { n: picked.length, repos: pickedRepos })}
           </span>
-          <button type="button" className="cc-btn cc-btn-sec" onClick={p.onClose}>
+          <button type="button" className="cc-btn cc-btn-sec cc-btn-sm" onClick={p.onClose}>
             {t('ob.cancel')}
           </button>
           <button
             type="button"
-            className="cc-btn cc-btn-pri"
+            className="cc-btn cc-btn-pri cc-btn-sm"
             disabled={busy || (wanted && !picked.length)}
             onClick={() => void save()}
           >
