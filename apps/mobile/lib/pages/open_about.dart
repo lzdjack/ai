@@ -13,6 +13,7 @@ import '../ui/tab_bar.dart';
 import 'ai_colleague_page.dart';
 import 'ai_feed_page.dart';
 import 'ai_routine_page.dart';
+import 'request_page.dart';
 import 'shell_page.dart';
 import 'ticket_page.dart';
 
@@ -23,6 +24,8 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
   switch ((a.refType, a.refId)) {
     case ('ticket', final String id):
       push(TicketPage(id: id, onUnbuilt: onUnbuilt, tab: a.release ? 4 : 0));
+    case ('request', final String id):
+      push(RequestPage(id: id, onUnbuilt: onUnbuilt));
     case ('ai_session', final String id):
       final kind = await _kindOf(ref, id);
       if (!context.mounted) return;

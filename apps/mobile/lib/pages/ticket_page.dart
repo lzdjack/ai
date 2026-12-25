@@ -1,9 +1,9 @@
-import 'layout_page.dart';
-
 // One ticket (定稿图 `移动端` screen 2, `移动端-审核与排队` screens 1–2, `移动端-代码与审核` screen 3,
 // `移动端-证据报错发布` screens 1–3): its header, the tabs (对话, 证据, 日志 and 发布 here, 改动 opens the change page),
 // and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead; 发布 has what the caller may do with the
 // release, when there is something).
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,6 +14,7 @@ import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/outbox.dart';
 import '../core/release.dart';
+import '../core/request.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -29,7 +30,10 @@ import 'ai_parts.dart';
 import 'attachment_parts.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart';
+import 'layout_page.dart';
 import 'release_page.dart';
+import 'request_page.dart';
+import 'request_parts.dart';
 import 'review_dock.dart';
 import 'no_access_view.dart';
 import 'onboarding_envs_page.dart' show addTestAccount;
@@ -109,6 +113,19 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     ],
   );
 
+  /// 不是这里: the same ticket goes on elsewhere, or it is looked for again without one
+  void _moved(RequestView r) {
+    if (r.ticket?.id == widget.id) {
+      _n.reload();
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      CupertinoPageRoute<void>(
+        builder: (_) => RequestPage(id: r.id, onUnbuilt: widget.onUnbuilt),
+      ),
+    );
+  }
+
   Future<void> _addAccount(TicketDetail d) async {
     if (await addTestAccount(context, ref, d.projectId, d.rounds.lastOrNull?.reproEnv.name)) await _n.reload();
   }
@@ -153,7 +170,14 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     if (d == null && err is ApiFailure && (err.code == 'ticket.not_found' || err.code == 'auth.forbidden')) {
       return const CcPushedPage(child: NoAccessView());
     }
-    if (d == null) {
+    // where the AI found it, for one that began with something said (第 34 条)
+    final began = ref.watch(requestProvider(requestOfTicket(widget.id)));
+    final report = began.value;
+    // it is being fixed for the first time, and nothing waits for anyone (定稿图 `移动端-新建工单-说一句` screens 3–4)
+    final first = d != null && _tab == 0 && _firstFix(d);
+    // which of the two it looks like is known once that is read: it does not jump
+    final waits = first && began.isLoading && !began.hasValue && !began.hasError;
+    if (d == null || waits) {
       return CcPushedPage(
         child: Column(
           children: [
@@ -185,8 +209,9 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final result = resultRound(d);
     final halted = haltedOf(d, l);
     final stopped = halted?.what == null ? null : halted;
-    final plain = _tab == 0 && (result != null || stopped != null);
-    final talk = result == null || _tab != 0 || _talk;
+    final fresh = first && report != null;
+    final plain = _tab == 0 && (result != null || stopped != null || fresh);
+    final talk = (result == null && !fresh) || _tab != 0 || _talk;
     final acc = result == null ? d.rounds.lastOrNull?.acceptance : null;
     final noCode = result?.delivery?.diagnosis != null;
     final opening = flow.indexWhere((x) => x is FlowUser && x.opening);
@@ -220,10 +245,23 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                   title: widget.place ?? d.no,
                   trailing: CcNavButton(
                     icon: CupertinoIcons.ellipsis,
-                    onTap: () => _menu(plain: plain, result: result != null),
+                    onTap: () => _menu(plain: plain, result: result != null || fresh),
                   ),
                 ),
-                if (plain) _PlainHeader(d: d) else _Header(d: d),
+                if (fresh)
+                  RequestHeader(
+                    title: d.title,
+                    state: _fixing(d) ? l.requestStFixing : l.requestStPending,
+                    tone: CcTagTone.teal,
+                  )
+                else if (plain)
+                  RequestHeader(
+                    title: d.title,
+                    state: statusOf(d, l).text,
+                    tone: statusOf(d, l).orange ? CcTagTone.orange : CcTagTone.blue,
+                  )
+                else
+                  _Header(d: d),
                 if (!plain)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -258,6 +296,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               ? ccDockRoom
                               : releasing
                               ? release.room
+                              : fresh && !talk
+                              ? 40
                               : reviewDockRoom(d, talk: talk),
                         ),
                         sliver: SliverList.list(
@@ -302,10 +342,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
                               if (l2) l2Notice(),
                               TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
-                              // the triage follows what came in
-                              if (opening < 0) TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
+                              // where it was found and the triage follow what came in
+                              if (opening < 0) ...[
+                                if (report != null) _found(report),
+                                TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
+                              ],
                               for (final (i, x) in flow.indexed) ...[
                                 switch (x) {
+                                  FlowDivider() when fresh => const SizedBox.shrink(),
+                                  FlowUser() when fresh && x.opening => SaidBlock(text: x.text, files: x.files),
+                                  FlowBot() when fresh => _Fixing(since: d.rounds.last.startedAt),
                                   FlowDivider() => _Divider(x.text),
                                   FlowUser() => _UserBubble(x),
                                   FlowBot() => _BotRound(
@@ -319,11 +365,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   ),
                                   FlowQueued() => _QueuedCard(x),
                                 },
-                                if (i == opening)
+                                if (i == opening) ...[
+                                  if (report != null) _found(report),
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 10),
                                     child: TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
                                   ),
+                                ],
                               ],
                               if (acc != null) AcceptanceCheckCard(check: acc),
                               // the caller's own topic about this ticket: after the conversation, only they see it
@@ -382,6 +430,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                   ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt)
                   : releasing
                   ? release
+                  : fresh && !talk
+                  ? const SizedBox.shrink()
                   : ReviewDock(id: widget.id, talk: talk, onLog: () => setState(() => _tab = 3)),
             ),
           ],
@@ -389,6 +439,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       ),
     );
   }
+
+  Widget _found(RequestView r) => foundWorthSaying(r)
+      ? Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: FoundCard(of: requestOfTicket(widget.id), r: r, onNext: _moved),
+        )
+      : const SizedBox.shrink();
 
   /// Pull to refresh: the ticket, and the round 证据 or 日志 shows.
   Future<void> _refresh() async {
@@ -403,7 +460,51 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
     if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
     ref.invalidate(ticketTriageProvider(widget.id));
+    ref.invalidate(requestProvider(requestOfTicket(widget.id)));
     await _n.reload();
+  }
+}
+
+/// Its first round, the AI's, is on its way or about to be.
+bool _firstFix(TicketDetail d) =>
+    d.rounds.length <= 1 &&
+    !d.missingFixer &&
+    (d.status == TicketDetailStatus.pending || d.status == TicketDetailStatus.fixing) &&
+    d.rounds.lastOrNull?.executor != RoundExecutor.human &&
+    haltedOf(d) == null;
+
+/// a round is going, not only queued
+bool _fixing(TicketDetail d) => d.status == TicketDetailStatus.fixing && !queued(d);
+
+/// 正在修, and for how long already.
+class _Fixing extends StatefulWidget {
+  const _Fixing({required this.since});
+  final String since;
+
+  @override
+  State<_Fixing> createState() => _FixingState();
+}
+
+class _FixingState extends State<_Fixing> {
+  late final _tick = Timer.periodic(const Duration(seconds: 30), (_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _tick;
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final n = DateTime.now().difference(DateTime.parse(widget.since)).inMinutes;
+    return GoingCard(title: l.requestStFixing, sub: n < 1 ? l.mReqFixingNow : l.mReqFixingFor(n));
   }
 }
 
@@ -501,37 +602,6 @@ class _Header extends ConsumerWidget {
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Above a result or a stop: the title and how it stands, nothing else (定稿图 `移动端-工单-一次看完结果`).
-class _PlainHeader extends StatelessWidget {
-  const _PlainHeader({required this.d});
-  final TicketDetail d;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    final s = statusOf(d, L.of(context));
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: double.infinity,
-            child: Text(
-              d.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.text),
-            ),
-          ),
-          const SizedBox(height: 6),
-          CcTag(s.text, tone: s.orange ? CcTagTone.orange : CcTagTone.blue),
         ],
       ),
     );

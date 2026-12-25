@@ -1,7 +1,7 @@
 // Pictures and recordings on the phone (M3d-3): the strip of pictures a send-back or a question takes along (拍照,
 // 相册, each one with ×), the pictures a message took along, one picture full screen, and a round's recording
-// played from where the check is about. The screenshots and recordings of a ticket about to be made
-// (定稿图 `移动端-手动建单-环境与附件`).
+// played from where the check is about. The screenshots and recordings of something about to be said
+// (定稿图 `移动端-新建工单-说一句` screen 1).
 import 'dart:async';
 import 'dart:io';
 
@@ -79,8 +79,9 @@ class AttachmentStrip extends ConsumerWidget {
 }
 
 class _Thumb extends StatelessWidget {
-  const _Thumb({required this.child, required this.onRemove, this.name});
+  const _Thumb({required this.child, required this.onRemove, this.name, this.size = 64});
   final Widget child;
+  final double size;
 
   /// said by 「去掉」
   final String? name;
@@ -93,8 +94,8 @@ class _Thumb extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     return SizedBox(
-      width: 64,
-      height: 64,
+      width: size,
+      height: size,
       child: Stack(
         children: [
           Positioned.fill(
@@ -179,14 +180,11 @@ Future<void> pickAttachment(BuildContext context, WidgetRef ref, ({String id, St
   if (source != null) await ref.read(attachmentsProvider(of).notifier).add(source);
 }
 
-/// 截图和录屏 of a ticket about to be made: what is picked, small, and 拍照 / 截图 / 录屏 to add one.
-class NewFilesField extends ConsumerWidget {
-  const NewFilesField({super.key, required this.seen, required this.busy});
+/// 截图和录屏 of something about to be said: what is picked, small, inside the box it is written in.
+class NewFileThumbs extends ConsumerWidget {
+  const NewFileThumbs({super.key, required this.busy});
 
-  /// the Bot runs on a model that may see pictures
-  final bool seen;
-
-  /// the ticket is being created: nothing changes meanwhile
+  /// it is being handed over: nothing changes meanwhile
   final bool busy;
 
   @override
@@ -195,89 +193,96 @@ class NewFilesField extends ConsumerWidget {
     final c = context.cc;
     final s = ref.watch(newFilesProvider);
     final n = ref.read(newFilesProvider.notifier);
+    if (s.items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final x in s.items)
+            Semantics(
+              label: x.name,
+              child: _Thumb(
+                size: 72,
+                name: x.name,
+                onRemove: busy || x.sending ? null : () => n.remove(x.key),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (x.bytes != null)
+                      Image.memory(x.bytes!, fit: BoxFit.cover, gaplessPlayback: true)
+                    else
+                      const _RecordingThumb(),
+                    if (x.sending)
+                      Container(
+                        color: tint(c.terminalBg, .45),
+                        alignment: Alignment.center,
+                        child: const CupertinoActivityIndicator(radius: 9, color: Color(0xFFFFFFFF)),
+                      )
+                    else if (x.failed != null)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: busy ? null : () => n.retry(x.key),
+                        child: Container(
+                          color: tint(c.btnDangerBg, .72),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(CupertinoIcons.arrow_2_circlepath, size: 16, color: Color(0xFFFFFFFF)),
+                              const SizedBox(height: 2),
+                              Text(
+                                l.wbNewFilesRetry,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFFFFFFF),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 拍照 / 截图 / 录屏 under that box, and why a file did not go along.
+class NewFileTools extends ConsumerWidget {
+  const NewFileTools({super.key, required this.busy});
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final s = ref.watch(newFilesProvider);
+    final n = ref.read(newFilesProvider.notifier);
     // what the server says about one it turned down; without network the line under them says enough
     final why = s.items.map((x) => x.failed).nonNulls.where((x) => !x.offline).firstOrNull?.message;
+    final off = busy || s.full;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (s.items.isNotEmpty) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final x in s.items)
-                Semantics(
-                  label: x.name,
-                  child: _Thumb(
-                    name: x.name,
-                    onRemove: busy || x.sending ? null : () => n.remove(x.key),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (x.bytes != null)
-                          Image.memory(x.bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-                        else
-                          const _RecordingThumb(),
-                        if (x.sending)
-                          Container(
-                            color: tint(c.terminalBg, .45),
-                            alignment: Alignment.center,
-                            child: const CupertinoActivityIndicator(radius: 9, color: Color(0xFFFFFFFF)),
-                          )
-                        else if (x.failed != null)
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: busy ? null : () => n.retry(x.key),
-                            child: Container(
-                              color: tint(c.btnDangerBg, .72),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(CupertinoIcons.arrow_2_circlepath, size: 16, color: Color(0xFFFFFFFF)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    l.wbNewFilesRetry,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFFFFFFFF),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(seen ? l.mNewFilesSeen : l.mNewFilesKept, style: TextStyle(fontSize: 12, color: c.text3, height: 1.5)),
-          const SizedBox(height: 8),
-        ],
-        if (!s.full && !busy)
-          Wrap(
-            spacing: 8,
-            children: [
-              _AddButton(
-                icon: CupertinoIcons.camera,
-                label: l.mAttCamera,
-                onTap: () => n.addPicture(PictureSource.camera, l.mAttCamera),
+        Row(
+          spacing: 8,
+          children: [
+            for (final (icon, label, add) in [
+              (CupertinoIcons.camera, l.mAttCamera, () => n.addPicture(PictureSource.camera, l.mAttCamera)),
+              (CupertinoIcons.photo, l.mNewShot, () => n.addPicture(PictureSource.album, l.mNewShot)),
+              (CupertinoIcons.videocam, l.mNewRecording, () => n.addRecording(l.mNewRecording)),
+            ])
+              Expanded(
+                child: _Tool(icon: icon, label: label, onTap: off ? null : add),
               ),
-              _AddButton(
-                icon: CupertinoIcons.photo_on_rectangle,
-                label: l.mNewShot,
-                onTap: () => n.addPicture(PictureSource.album, l.mNewShot),
-              ),
-              _AddButton(
-                icon: CupertinoIcons.videocam,
-                label: l.mNewRecording,
-                onTap: () => n.addRecording(l.mNewRecording),
-              ),
-            ],
-          ),
+          ],
+        ),
+        if (s.full) CcErrorText(l.requestFilesFull(attachmentsPerRequest)),
         if (s.refused case final r?)
           CcErrorText(switch (r) {
             FileRefusal.type => l.errorAttachmentBadFile,
@@ -287,8 +292,41 @@ class NewFilesField extends ConsumerWidget {
             FileRefusal.noAlbum => l.mAttNoAlbum,
             FileRefusal.unreadable => l.mAttUnreadable,
           }),
-        if (s.failed > 0) ...[if (why != null) CcErrorText(why), CcErrorText(l.mNewFilesFailed(s.failed))],
+        if (s.failed > 0) ...[if (why != null) CcErrorText(why), CcErrorText(l.requestFilesBad)],
       ],
+    );
+  }
+}
+
+class _Tool extends StatelessWidget {
+  const _Tool({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+
+  /// null: no more can be added
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Opacity(
+        opacity: onTap == null ? .5 : 1,
+        child: Container(
+          height: 64,
+          decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20, color: c.text2),
+              const SizedBox(height: 4),
+              Text(label, style: TextStyle(fontSize: 12, color: c.text2)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -21,6 +21,8 @@ import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'night_parts.dart';
+import 'request_parts.dart';
+import 'ticket_page.dart';
 
 const _white = Color(0xFFFFFFFF);
 
@@ -918,6 +920,15 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           AicBubble(x.text),
         ],
       ),
+      // what was handed over: its state, not what the AI did (第 43 条)
+      AiItemKind.tool when x.requestId != null => RequestCard(
+        id: x.requestId!,
+        onTicket: (id) => Navigator.of(context).push(
+          CupertinoPageRoute<void>(
+            builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
+          ),
+        ),
+      ),
       AiItemKind.tool => Row(
         children: [
           Icon(
@@ -1051,7 +1062,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     for (final (i, x) in items.indexed) {
       body.addAll(settledUntil(x.at));
       if (x.kind == AiItemKind.material) continue;
-      if (t != null && x.kind == AiItemKind.tool && x.question == null) {
+      if (t != null && x.kind == AiItemKind.tool && x.question == null && x.requestId == null) {
         if (x.step == null) tools.add(x);
         continue;
       }

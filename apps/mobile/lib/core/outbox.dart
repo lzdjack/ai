@@ -16,6 +16,7 @@ import 'attachments.dart';
 import 'local_store.dart';
 import 'new_ticket.dart' show sendRequest;
 import 'push.dart' show newUuid;
+import 'request.dart' show openRequestsProvider;
 import 'session.dart';
 import 'tickets.dart';
 
@@ -111,7 +112,7 @@ class Queued {
   final String? ticket;
   final QueuedTicket? draft;
 
-  /// the question, or the new ticket's title
+  /// the question, or what the list shows of the new ticket ([titleOfRequest])
   final String text;
   final DateTime at;
   final QueuedState state;
@@ -256,17 +257,22 @@ class OutboxNotifier extends Notifier<List<Queued>> {
       _keep((_) async => Queued(id: id ?? newUuid(), ticket: ticket, text: text, at: DateTime.now()));
 
   /// Keeps a new ticket with its files, copied into the app's own space, to make once there is network. [request]
-  /// is what the form says ([requestBody]), [title] what the list shows. Null when it is kept.
-  Future<KeepRefusal?> putTicket(String title, Map<String, Object?> request, List<NewFile> files) {
+  /// is what was said ([requestBody]), [title] what the list shows. One written before under the same id is
+  /// replaced (去改), and stays as it was when this one is not kept. Null when it is kept.
+  Future<KeepRefusal?> putTicket(String title, Map<String, Object?> request, List<NewFile> files) async {
     final id = request['id']! as String;
-    return _keep(
+    final copied = <File>[];
+    Directory? dir;
+    final refused = await _keep(
       (ws) async {
-        if (files.isNotEmpty) {
-          final dir = await _folder(ws, id);
+        dir = await _folder(ws, id);
+        if (files.any((x) => x.keptAs == null)) {
           if (dir == null) throw _FileGone();
-          await dir.create(recursive: true);
-          for (final (i, x) in files.indexed) {
-            final to = File('${dir.path}${Platform.pathSeparator}$i');
+          await dir!.create(recursive: true);
+          for (final x in files) {
+            if (x.keptAs != null) continue;
+            final to = File('${dir!.path}${Platform.pathSeparator}${x.id}');
+            copied.add(to);
             final out = await to.open(mode: FileMode.write);
             try {
               await for (final part in x.read()) {
@@ -285,8 +291,15 @@ class OutboxNotifier extends Notifier<List<Queued>> {
           draft: QueuedTicket(
             request: request,
             files: [
-              for (final (i, x) in files.indexed)
-                QueuedFile(id: x.id, file: '$i', name: x.name, type: x.type, size: x.size, uploaded: x.uploaded),
+              for (final x in files)
+                QueuedFile(
+                  id: x.id,
+                  file: x.keptAs ?? x.id,
+                  name: x.name,
+                  type: x.type,
+                  size: x.size,
+                  uploaded: x.uploaded,
+                ),
             ],
           ),
         );
@@ -294,6 +307,38 @@ class OutboxNotifier extends Notifier<List<Queued>> {
       id: id,
       bytes: files.fold(0, (n, x) => n + x.size),
     );
+    // what is not of it any more: the copies when it was not kept, the files taken off when it was
+    final keep = {for (final x in files) x.keptAs ?? x.id};
+    try {
+      if (refused != null) {
+        for (final x in copied) {
+          if (x.existsSync()) await x.delete();
+        }
+        if (dir != null && dir!.existsSync() && dir!.listSync().isEmpty) await dir!.delete();
+      } else if (dir != null && dir!.existsSync()) {
+        for (final x in dir!.listSync()) {
+          if (!keep.contains(x.uri.pathSegments.last)) await x.delete();
+        }
+      }
+    } on FileSystemException {
+      // one that stays takes room only until the ticket is made or deleted
+    }
+    return refused;
+  }
+
+  /// The files of [x] that are still on the phone, to write it anew (去改).
+  Future<List<({QueuedFile file, File at})>> filesOf(Queued x) async {
+    final owner = _owner;
+    final dir = owner == null ? null : await _folder(owner.ws, x.id);
+    if (dir == null) return const [];
+    final all = [
+      for (final f in x.draft?.files ?? const <QueuedFile>[])
+        (file: f, at: File('${dir.path}${Platform.pathSeparator}${f.file}')),
+    ];
+    return [
+      for (final f in all)
+        if (f.at.existsSync() && f.at.lengthSync() == f.file.size) f,
+    ];
   }
 
   Future<KeepRefusal?> _keep(Future<Queued> Function(String ws) make, {String? id, int bytes = 0}) async {
@@ -301,18 +346,29 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     if (owner == null) return KeepRefusal.file;
     await _loaded;
     if (!_is(owner)) return id == null ? _keepAway(owner, make) : KeepRefusal.file;
-    if (state.length >= outboxLimit) return KeepRefusal.count;
-    final waiting = state.expand((x) => x.draft?.files ?? const <QueuedFile>[]).fold(0, (n, x) => n + x.size);
+    // written anew, it takes its own place
+    final was = id == null ? null : state.where((x) => x.id == id).firstOrNull;
+    if (was == null && state.length >= outboxLimit) return KeepRefusal.count;
+    final waiting = state
+        .where((x) => x.id != id)
+        .expand((x) => x.draft?.files ?? const <QueuedFile>[])
+        .fold(0, (n, x) => n + x.size);
     if (bytes > 0 && waiting + bytes > outboxFilesLimit) return KeepRefusal.size;
     KeepRefusal? refused;
     try {
       final x = await make(owner.ws);
       if (_is(owner)) {
-        state = [...state, x];
+        final had = state.any((y) => y.id == x.id);
+        state = had ? [for (final y in state) y.id == x.id ? x : y] : [...state, x];
         try {
           await _kept.write(owner.ws, 'outbox', state);
         } on Object {
-          if (_is(owner)) state = [...state.where((y) => y.id != x.id)];
+          if (_is(owner)) {
+            state = [
+              for (final y in state)
+                if (y.id != x.id) y else ?was,
+            ];
+          }
           rethrow;
         }
       } else {
@@ -326,10 +382,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     } on Object {
       refused = KeepRefusal.file;
     }
-    if (refused != null) {
-      if (id != null) await LocalStore.drop(await _folder(owner.ws, id));
-      return refused;
-    }
+    if (refused != null) return refused;
     // the network may be back since it went
     if (ref.read(onlineProvider)) unawaited(flush());
     return null;
@@ -419,7 +472,12 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         if (!_is(owner)) return;
         await remove(x.id);
         if (!_is(owner)) return;
-        ref.invalidate(x.draft == null ? workItemTopicProvider(x.ticket!) : ticketsProvider);
+        if (x.draft == null) {
+          ref.invalidate(workItemTopicProvider(x.ticket!));
+        } else {
+          ref.invalidate(openRequestsProvider);
+          ref.invalidate(ticketsProvider);
+        }
       } on _Left {
         return;
       } on _FileGone {

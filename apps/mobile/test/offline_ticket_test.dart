@@ -424,6 +424,63 @@ void main() {
     expect(queue(app), isEmpty);
   });
 
+  test('written anew it takes its own place: what stays is not copied again, what was taken off goes', () async {
+    final app = await start();
+    app.read(onlineProvider.notifier).set(false);
+    final first = _request('条码');
+    await box(app).putTicket('条码', first, [
+      _file('a.png', [1]),
+      _file('b.png', [2]),
+    ]);
+    await box(app).putTicket('后面一条', _request('后面一条'), const []);
+    final was = await box(app).filesOf(queue(app).first);
+    expect(
+      [for (final x in was) x.at.readAsBytesSync()],
+      [
+        [1],
+        [2],
+      ],
+    );
+    NewFile again(QueuedFile f) => NewFile(
+      key: 0,
+      id: newUuid(),
+      name: f.name,
+      type: f.type,
+      size: f.size,
+      read: () => Stream.error(StateError('kept already')),
+      keptAs: f.file,
+    );
+
+    // it does not fit: what was there stays as it was
+    expect(
+      await box(app).putTicket('太大', first, [
+        again(was.first.file),
+        _file('c.png', [3], size: 5),
+      ]),
+      KeepRefusal.file,
+    );
+    expect(queue(app).first.text, '条码');
+    expect(stored(), 2);
+
+    expect(
+      await box(app).putTicket('条码扫不出', first, [
+        again(was.last.file),
+        _file('c.png', [3]),
+      ]),
+      isNull,
+    );
+    expect([for (final x in queue(app)) x.text], ['条码扫不出', '后面一条']);
+    expect(stored(), 2);
+    await box(app).flush();
+    expect(server.files.values, [
+      [2],
+      [3],
+    ]);
+    expect(server.tickets, hasLength(2));
+    expect(server.tickets[first['id']]!['file_ids'], [...server.files.keys]);
+    expect(stored(), 0);
+  });
+
   test('a question whose answer was lost goes again under its own number', () async {
     final app = await start();
     app.read(onlineProvider.notifier).set(false);
@@ -465,15 +522,19 @@ void main() {
           supportedLocales: L.supportedLocales,
           builder: (_, child) => CcTheme(dark: false, child: child!),
           home: CupertinoPageScaffold(
-            child: QueuedTickets([
-              Queued(
-                id: 'q1',
-                text: '扫不出条码',
-                at: DateTime(2026, 12, 23, 9),
-                state: QueuedState.sending,
-                draft: QueuedTicket(request: const {}, files: [file('0', uploaded: true), file('1'), file('2')]),
-              ),
-            ], now: DateTime(2026, 12, 23, 10)),
+            child: QueuedTickets(
+              [
+                Queued(
+                  id: 'q1',
+                  text: '扫不出条码',
+                  at: DateTime(2026, 12, 23, 9),
+                  state: QueuedState.sending,
+                  draft: QueuedTicket(request: const {}, files: [file('0', uploaded: true), file('1'), file('2')]),
+                ),
+              ],
+              now: DateTime(2026, 12, 23, 10),
+              onMade: (_) {},
+            ),
           ),
         ),
       ),

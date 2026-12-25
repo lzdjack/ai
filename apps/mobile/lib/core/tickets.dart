@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'local_store.dart';
+import 'request.dart' show progressText;
 import 'session.dart';
 
 enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
@@ -13,14 +14,20 @@ enum RowTone { red, orange, blue, teal, gray, green }
 
 class TicketRow {
   const TicketRow({
-    required this.ticket,
+    required this.id,
+    required this.title,
+    this.request = false,
     required this.reporter,
     required this.tone,
     required this.note,
     this.noteTone,
     required this.time,
   });
-  final TicketSummary ticket;
+  final String id;
+  final String title;
+
+  /// a report without a ticket yet: it opens its own page
+  final bool request;
   final String reporter;
   final RowTone tone;
   final String note;
@@ -114,7 +121,32 @@ LastNight? lastNight(List<TicketSummary> items, DateTime now) {
   return (fixed: fixed, stopped: stopped, at: times.reduce((a, b) => a.isAfter(b) ? a : b));
 }
 
-Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, DateTime now) {
+/// Reports without a ticket yet, for [me], with the names of who wrote them.
+typedef OpenReports = ({List<RequestView> items, String me, Map<String, String> names});
+
+/// nothing for the caller to do: it is looked for, or someone else looks into it
+bool _going(RequestView x) => x.status == RequestViewStatus.finding || x.progress != null;
+
+String _reportNote(L l, RequestView x, OpenReports r) {
+  if (x.progress != null) return progressText(l, x);
+  if (x.status == RequestViewStatus.finding) return l.requestRowFinding;
+  if (x.reason == RequestViewReason.handedOver && x.createdBy != null) {
+    return l.requestRowAsked(r.names[x.createdBy] ?? '');
+  }
+  return x.reason == RequestViewReason.quota || x.reason == RequestViewReason.noModel
+      ? l.requestRowPick
+      : l.requestRowWaiting;
+}
+
+/// its fix is on its way: 「先按考勤修了」 is worth saying
+const _guessed = {TicketSummaryStatus.pending, TicketSummaryStatus.fixing};
+
+Map<TicketGroup, List<TicketRow>> groupTickets(
+  List<TicketSummary> items,
+  L l,
+  DateTime now, {
+  OpenReports reports = (items: const [], me: '', names: const {}),
+}) {
   final by = <TicketGroup, List<TicketRow>>{};
   // 「我的」: assigned to me, a delivery step waits on me, waiting on me to supply info, or nobody fixes yet
   for (final x in items.where(
@@ -142,6 +174,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
     final no = x.source?.externalKey ?? x.no;
     final reporter = x.reporterName ?? no;
     final suggested = x.triageSuggestedAssignee?.trim();
+    final guessed = !human && !asking && _guessed.contains(x.status) ? x.guessedPlace : null;
     final note = nofixer
         ? (suggested != null && suggested.isNotEmpty
               ? '$no · ${l.wbListWaitingOwnerSuggested(suggested)}'
@@ -154,6 +187,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         ? (x.missing == null ? '$no · ${l.wbListTaskAsking}' : l.wbListMissing(x.missing!))
         : waitReporter
         ? '$no · ${l.wbListWaitingReporter}'
+        : guessed != null
+        ? '$no · ${l.requestRowGuessed(guessed)}'
         : x.prodRolledBack
         ? '$no · ${l.wbListProdRolledBack(_status(l, x))}'
         : '$no · ${_status(l, x, human: human)}';
@@ -161,7 +196,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         .putIfAbsent(key, () => [])
         .add(
           TicketRow(
-            ticket: x,
+            id: x.id,
+            title: x.title,
             reporter: reporter,
             tone: nofixer
                 ? RowTone.red
@@ -169,6 +205,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
                 ? RowTone.orange
                 : human
                 ? RowTone.blue
+                : guessed != null
+                ? RowTone.teal
                 : (_tone[x.status] ?? RowTone.gray),
             note: note,
             noteTone: asking || waitReporterMe || waitReporter
@@ -177,6 +215,27 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
             time: shortTime(x.updatedAt, l, now),
           ),
         );
+  }
+  // one that was collected has nobody else to wait on, like a ticket with no fixer
+  final asked = reports.items.where(
+    (x) => x.createdBy == null || x.createdBy == reports.me || x.handedTo?.userId == reports.me,
+  );
+  for (final key in [TicketGroup.waitingYou, TicketGroup.botFixing]) {
+    final rows = [
+      for (final x in asked)
+        if (_going(x) == (key == TicketGroup.botFixing))
+          TicketRow(
+            id: x.id,
+            title: x.title,
+            request: true,
+            reporter: reports.names[x.createdBy] ?? x.title,
+            tone: _going(x) ? RowTone.teal : RowTone.orange,
+            note: _reportNote(l, x, reports),
+            noteTone: _going(x) ? null : RowTone.orange,
+            time: shortTime(x.createdAt, l, now),
+          ),
+    ];
+    if (rows.isNotEmpty) by[key] = [...rows, ...?by[key]];
   }
   return {
     for (final g in TicketGroup.values)

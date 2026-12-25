@@ -25,6 +25,7 @@ import '../ui/widgets.dart';
 import 'home_page.dart';
 import 'plugin_page.dart';
 import 'release_page.dart';
+import 'request_page.dart';
 import 'ai_colleague_page.dart';
 import 'settings_page.dart';
 import 'skills_page.dart';
@@ -157,6 +158,11 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                           onOpen: _soon,
                           onBell: _bell,
                           onTicket: openTicket,
+                          onRequest: (id) => Navigator.of(context).push(
+                            CupertinoPageRoute<void>(
+                              builder: (_) => RequestPage(id: id, onUnbuilt: _soon),
+                            ),
+                          ),
                           onAvatar: () =>
                               Navigator.of(context)
                                   .push(CupertinoPageRoute<void>(builder: (_) => SettingsPage(onUnbuilt: _soon))),

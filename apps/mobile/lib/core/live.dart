@@ -21,6 +21,7 @@ import 'e2e.dart';
 import 'local_store.dart';
 import 'notices.dart';
 import 'plugins.dart';
+import 'request.dart';
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart';
@@ -157,9 +158,17 @@ class _Link {
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
         ref.invalidate(ticketTriageProvider(id));
+        // what was said about it goes on with it
+        ref.invalidate(requestProvider);
+      case 'ticket_request':
+        ref.invalidate(openRequestsProvider);
+        ref.invalidate(requestProvider);
       case 'notification':
         // the caller's own: a new one, or read on another device
         ref.invalidate(noticesProvider);
+        // the author of a report hears of a ticket they do not see only by notice
+        ref.invalidate(openRequestsProvider);
+        ref.invalidate(requestProvider);
       case 'encryption':
         // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
         ref.invalidate(encryptionProvider);
@@ -182,6 +191,8 @@ class _Link {
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
+    ref.invalidate(openRequestsProvider);
+    ref.invalidate(requestProvider);
     ref.invalidate(pluginPagesProvider);
     ref.invalidate(noticesProvider);
   }
