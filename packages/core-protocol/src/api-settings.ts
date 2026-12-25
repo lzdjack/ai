@@ -172,6 +172,8 @@ export const UpdateAiSettingsRequest = Type.Object(
     rev: Type.Integer({ minimum: 0 }),
     prompt: Type.Optional(Type.String({ maxLength: 4000 })),
     browser_repro: Type.Optional(Type.Boolean()),
+    /** 从打回里自己学（06 §16.20.1 第 26 条） */
+    learn_from_feedback: Type.Optional(Type.Boolean()),
     limits: Type.Optional(AiLimits),
   },
   closed,
@@ -245,6 +247,7 @@ export interface AiSettingsView {
   vision_models: string[];
   prompt: string;
   browser_repro: boolean;
+  learn_from_feedback: boolean;
   limits: AiLimits;
   stats: {
     runners_online: number;

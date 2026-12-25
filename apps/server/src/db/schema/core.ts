@@ -171,6 +171,10 @@ export const workItems = workspaceTable(
     index('work_items_due_idx')
       .on(t.runAfter)
       .where(sql`status = 'queued'`),
+    // 从打回里学当天用了多少（06 §16.20.1 第 26 条）
+    index('work_items_lesson_draft_idx')
+      .on(t.workspaceId, t.updatedAt)
+      .where(sql`kind = 'lesson_draft'`),
     enumCheck('work_items_status_check', 'status', WORK_STATUSES),
   ],
   { audit: false, definerAccess: true },

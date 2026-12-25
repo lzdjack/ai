@@ -114,6 +114,7 @@ import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
+import { noteCorrection } from './learning-service.ts';
 import { notify, settleTicketNotices } from './notify-service.ts';
 import { accountsMissing, personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
@@ -1931,6 +1932,7 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
       await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'retest_rejected' } as never);
     }
     await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
+    await noteCorrection(tx, ctx, 'retest', t.projectId, null);
     return { ok: true };
   });
 }

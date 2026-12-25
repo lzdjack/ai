@@ -744,14 +744,14 @@ end $$;
 
 -- ---------- AI usage outside tickets (06 §12, official Token cost plugin) ----------
 
--- What the AI colleague's answers counted in the transaction's workspace since p_since, by day (in
--- p_timezone) and model: sums only, never a question, an answer or who asked. Conversations are
+-- What the AI colleague's answers ('assistant') and learning from send-backs ('learning', 06 §16.20.1
+-- 第 26 条) counted in the transaction's workspace since p_since, by day (in p_timezone) and model: sums only, never a question, an answer or who asked. Conversations are
 -- readable by their own person only (cc_tenant), so a plugin's credential reads them through here.
 drop function if exists app_assistant_usage(timestamptz, text);
 create function app_assistant_usage(p_since timestamptz, p_timezone text)
-returns table (day date, model text, input bigint, output bigint, cache_read bigint)
+returns table (day date, source text, model text, input bigint, output bigint, cache_read bigint)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select (m.at at time zone p_timezone)::date, coalesce(m.message->>'model', ''),
+  select (m.at at time zone p_timezone)::date, 'assistant', coalesce(m.message->>'model', ''),
          sum(coalesce((m.message->'usage'->>'input')::bigint, 0))::bigint,
          sum(coalesce((m.message->'usage'->>'output')::bigint, 0))::bigint,
          sum(coalesce((m.message->'usage'->>'cacheRead')::bigint, 0))::bigint
@@ -769,7 +769,17 @@ language sql stable security definer set search_path = public, pg_temp as $$
           and t.workflow_instance_id is not null)
   ) m
   where m.at >= p_since
-  group by 1, 2
+  group by 1, 3
+  union all
+  select (w.updated_at at time zone p_timezone)::date, 'learning',
+         coalesce(w.payload->'usage'->>'model', ''),
+         sum((w.payload->'usage'->>'input')::bigint)::bigint,
+         sum((w.payload->'usage'->>'output')::bigint)::bigint,
+         sum((w.payload->'usage'->>'cache_read')::bigint)::bigint
+  from work_items w
+  where w.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+    and w.kind = 'lesson_draft' and w.updated_at >= p_since and w.payload ? 'usage'
+  group by 1, 3
 $$;
 
 -- 这些 AI 会话从 p_since 以来模型回答的合计（读 pi 的回答记录只在这一处）：次数、出错或中断的次数、各项 token、

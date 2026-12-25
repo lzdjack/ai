@@ -25,6 +25,7 @@ import type { ApnsKey, PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { kernelConnectors } from './plugins.ts';
+import type { LearningLimits, LearningSettings } from './learning-service.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import type { FindCodeSettings } from './find-code-service.ts';
@@ -139,6 +140,18 @@ export const secondReviewSettings = (c: Config): SecondReviewSettings => ({
   timeoutMs: c.CC_REVIEW_TIMEOUT_SECONDS * 1000,
   proxy: modelProxy(llmProxySocket(c)),
   evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+});
+
+/** 从打回里学（06 §16.20.1 第 26 条）：和第二次复核一样，一次问完，等同样久 */
+export const learningSettings = (c: Config): LearningSettings => ({
+  proxy: modelProxy(llmProxySocket(c)),
+  timeoutMs: c.CC_REVIEW_TIMEOUT_SECONDS * 1000,
+});
+export const learningLimits = (c: Config): LearningLimits => ({
+  windowDays: c.CC_LEARNING_WINDOW_DAYS,
+  minSame: c.CC_LEARNING_MIN_SAME,
+  quietDays: c.CC_LEARNING_QUIET_DAYS,
+  dailyTokens: c.CC_LEARNING_DAILY_TOKENS,
 });
 
 /** Alert thresholds of the operations metrics (06 §13.5). */

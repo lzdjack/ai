@@ -21682,6 +21682,12 @@
             "format": "uuid",
             "nullable": true
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "review"
+            ]
+          },
           "replaces_id": {
             "type": "string",
             "format": "uuid",
@@ -36504,6 +36510,9 @@
             "maxLength": 4000
           },
           "browser_repro": {
+            "type": "boolean"
+          },
+          "learn_from_feedback": {
             "type": "boolean"
           },
           "limits": {

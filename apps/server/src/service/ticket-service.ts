@@ -111,6 +111,7 @@ import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
+import { noteCorrection } from './learning-service.ts';
 import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { connectorOf } from './plugins.ts';
@@ -2141,6 +2142,7 @@ export async function reviewIn(
       category: req.reject_category ?? null,
       location: req.location ?? null,
     });
+    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
     return;
   }
   await tellAuthorFixed(tx, ctx, t.id);
@@ -2242,6 +2244,7 @@ export async function reopenRound(
       restartFrom,
       category: req.reject_category ?? null,
     });
+    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
   });
   return ticketDetail(db, userId, ws, id);
 }

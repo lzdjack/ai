@@ -14,7 +14,7 @@ export type LessonUse = (typeof LESSON_USES)[number];
 /** disabled：被新的一条换掉了 */
 export const LESSON_STATUSES = ['pending', 'active', 'rejected', 'disabled'] as const;
 export type LessonStatus = (typeof LESSON_STATUSES)[number];
-/** 从哪学来的：对话、打回、问答反馈、告诉它代码在哪、自己写的 */
+/** 从哪学来的：对话里教的、打回时勾了「以后都这样」、AI 自己从纠正里学的（没有教的人）、告诉它代码在哪、自己写的 */
 export const LESSON_SOURCES = ['chat', 'review', 'feedback', 'place', 'manual'] as const;
 export type LessonSource = (typeof LESSON_SOURCES)[number];
 /** 个人记忆要不要给全队用：suggested 等本人点头，点头之前别人看不到 */
@@ -118,6 +118,8 @@ export const CreateLessonRequest = Type.Object(
     /** 分单用、说的是代码在哪：原单里逐字的一小段，要同时传 project_id 和 source_ticket_id */
     match: Type.Optional(Type.String({ minLength: 1, maxLength: LESSON_MATCH_MAX })),
     source_ticket_id: Type.Optional(Nullable(Uuid)),
+    /** 打回时勾了「以后都这样」：哪张单写在 source_ticket_id；不写就是自己写的 */
+    source: Type.Optional(Type.Literal('review')),
     /** 换掉哪一条；不传就换掉最像的那条，传 null 两条都留 */
     replaces_id: Type.Optional(Nullable(Uuid)),
   },
