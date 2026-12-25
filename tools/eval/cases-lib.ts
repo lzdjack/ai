@@ -1,4 +1,5 @@
 // pnpm eval:cases 的纯函数：命令行参数、花钱前的估算、每例结果怎么归类、成功率按口径分栏、改动文件重合。
+import type { Config } from '@cloudcraft/config';
 import type { EvalStage } from '@cloudcraft/server';
 import type { Usage } from './common.ts';
 import { costOf, type Pricing } from './common.ts';
@@ -19,7 +20,9 @@ export interface CaseArgs {
   model: string | null;
   /** frozen：用例那一轮当时的 Skill；current：项目现在的 Skill */
   skills: 'frozen' | 'current';
-  /** 这批成绩叫什么，对比时用；不填按模型、Skill 拼 */
+  /** on：带上全队记住的，和平时一样；off：开轮不带、不能查、卡住也不附（06 §16.20.1 第 16b 条） */
+  lessons: 'on' | 'off';
+  /** 这批成绩叫什么，对比时用；不填按模型、Skill、带不带记住的拼 */
   name: string | null;
   yes: boolean;
 }
@@ -32,6 +35,7 @@ const VALUE_FLAGS = new Set([
   '--limit',
   '--model',
   '--skills',
+  '--lessons',
   '--name',
 ]);
 
@@ -47,6 +51,7 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     drill: false,
     model: null,
     skills: 'frozen',
+    lessons: 'on',
     name: null,
     yes: false,
   };
@@ -72,6 +77,9 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
       else if (x === '--skills') {
         if (v !== 'frozen' && v !== 'current') throw new Error('--skills 只能是 frozen 或 current');
         a.skills = v;
+      } else if (x === '--lessons') {
+        if (v !== 'on' && v !== 'off') throw new Error('--lessons 只能是 on 或 off');
+        a.lessons = v;
       } else if (x === '--label') {
         if (v !== 'approved' && v !== 'rejected')
           throw new Error('--label 只能是 approved 或 rejected');
@@ -90,12 +98,27 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
   return a;
 }
 
-/** 一批成绩的默认名字：模型（假模型叫 drill）、Skill 用哪版 */
+/** 一批成绩的默认名字：模型（假模型叫 drill）、Skill 用哪版、带不带记住的 */
 export function runName(a: CaseArgs, model: string | null) {
   if (a.name) return a.name;
   const who = a.drill ? 'drill' : (model ?? '?');
-  return `${who} skills=${a.skills}`;
+  return `${who} skills=${a.skills} lessons=${a.lessons}`;
 }
+
+/**
+ * 回放用的服务端怎么设：不带时开轮的预算和修单中途能查的次数都是 0，后一个是 0 就没有 recall_lessons。
+ * 卡住时附的那几条没有开关，靠不往回放空间里抄（carried）。
+ */
+export const lessonSettings = (
+  lessons: CaseArgs['lessons'],
+): Partial<Pick<Config, 'CC_AI_ROUND_LESSON_TOKENS' | 'CC_AI_TASK_RECALL_MAX'>> =>
+  lessons === 'off' ? { CC_AI_ROUND_LESSON_TOKENS: 0, CC_AI_TASK_RECALL_MAX: 0 } : {};
+
+/** 抄进回放空间的：不带时一条都没有，开轮、查、卡住都找不到 */
+export const carried = <T>(
+  lessons: CaseArgs['lessons'],
+  has: { start: T[]; more: T[] },
+): { start: T[]; more: T[] } => (lessons === 'off' ? { start: [], more: [] } : has);
 
 /** S3 实测（07 S3）每例的平均用量，开跑前估算用 */
 export const S3_PER_CASE: Usage = { requests: 12, input: 137_000, output: 2_700, cacheRead: 0 };

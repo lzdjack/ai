@@ -17,12 +17,13 @@ export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {
   currentSkillsOf,
   readEvalCases,
+  replayLessons,
   replayOf,
   type CaseFilter,
   type FrozenCase,
   type CaseReplay,
+  type ReplayLesson,
 } from './service/eval-replay-service.ts';
-export { roundLessons } from './service/lesson-service.ts';
 export {
   evalCasesOfRuns,
   findEvalRuns,
@@ -44,6 +45,7 @@ export type { Mailer } from './service/mailer.ts';
 export {
   ENROLL_TOKEN_MINUTES,
   issueEnrollToken,
+  rejectionsOf,
   type RunnerSettings,
 } from './service/runner-service.ts';
 export {

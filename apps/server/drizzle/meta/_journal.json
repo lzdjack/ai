@@ -834,6 +834,13 @@
       "when": 1798177722074,
       "tag": "0118_same_silver_fox",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1798180599349,
+      "tag": "0119_majestic_shocker",
+      "breakpoints": true
     }
   ]
 }

@@ -15,6 +15,8 @@ export interface EvalRunConfig {
   thinking: string | null;
   /** 'frozen': the Skills the case's round had; 'current': the project's Skills now */
   skills: 'frozen' | 'current';
+  /** 'off': a round starts with none of what the team had written down, and cannot look it up (06 §16.20.1 第 16b 条) */
+  lessons: 'on' | 'off';
 }
 
 export interface EvalCaseScore {
@@ -24,6 +26,9 @@ export interface EvalCaseScore {
   ms: number;
   usage: { requests: number; input: number; output: number; cacheRead: number } | null;
   cost_usd: number | null;
+  /** how often the machine check turned the delivery down, and the AI looked up what was written down; null: no round */
+  rejections: number | null;
+  recalls: number | null;
   bot_files: string[];
   notes: string[];
 }
@@ -61,6 +66,8 @@ export async function recordEvalResult(tx: Tx, ctx: ActorCtx, runId: string, s: 
     outputTokens: s.usage?.output ?? null,
     cacheReadTokens: s.usage?.cacheRead ?? null,
     costUsd: s.cost_usd,
+    rejections: s.rejections,
+    recalls: s.recalls,
     botFiles: s.bot_files,
     notes: s.notes,
   });
@@ -141,6 +148,10 @@ export interface EvalScore {
   avg_ms: number | null;
   input_tokens: number;
   output_tokens: number;
+  cache_read_tokens: number;
+  /** null when no case had a round */
+  rejections: number | null;
+  recalls: number | null;
   /** null when no case had a price */
   cost_usd: number | null;
   /** cases with a price */
@@ -173,6 +184,9 @@ export async function scoreEvalRuns(tx: Tx, runIds: string[]): Promise<EvalScore
       avg_ms: sql<number | null>`(avg(${evalResults.ms}) filter (where ${ran}))::float8`,
       input_tokens: sql<number>`coalesce(sum(${evalResults.inputTokens}), 0)::int`,
       output_tokens: sql<number>`coalesce(sum(${evalResults.outputTokens}), 0)::int`,
+      cache_read_tokens: sql<number>`coalesce(sum(${evalResults.cacheReadTokens}), 0)::int`,
+      rejections: sql<number | null>`sum(${evalResults.rejections})::int`,
+      recalls: sql<number | null>`sum(${evalResults.recalls})::int`,
       cost_usd: sql<number | null>`sum(${evalResults.costUsd})::float8`,
       priced: count(sql`${evalResults.costUsd} is not null`),
     })
@@ -208,6 +222,9 @@ export async function scoreEvalRuns(tx: Tx, runIds: string[]): Promise<EvalScore
         avg_ms: r.avg_ms,
         input_tokens: r.input_tokens,
         output_tokens: r.output_tokens,
+        cache_read_tokens: r.cache_read_tokens,
+        rejections: r.rejections,
+        recalls: r.recalls,
         cost_usd: r.priced ? r.cost_usd : null,
         priced: r.priced,
       },
@@ -274,7 +291,8 @@ export interface EvalRunBrief {
 
 /**
  * Finished runs with their score, newest first (按单选模型, M2f-2): optionally only one model, and
- * only the cases of one project, which is what a route is judged by.
+ * only the cases of one project, which is what a route is judged by. Runs without the lessons are left
+ * out: they tell what the lessons are worth, not how good a model is.
  */
 export async function latestEvalScores(
   tx: Tx,
@@ -305,6 +323,7 @@ export async function latestEvalScores(
       and(
         eq(evalRuns.status, 'done'),
         isNotNull(evalRuns.finishedAt),
+        sql`${evalRuns.config}->>'lessons' = 'on'`,
         o.model ? sql`${evalRuns.config}->>'model' = ${o.model}` : undefined,
         o.projectId ? eq(evalResults.projectId, o.projectId) : undefined,
       ),

@@ -517,7 +517,7 @@ export const evalRuns = workspaceTable(
   {
     /** what people call this configuration in a comparison */
     name: text().notNull(),
-    /** engine, model, api, thinking, skills ('frozen' | 'current') */
+    /** engine, model, api, thinking, skills ('frozen' | 'current'), lessons ('on' | 'off') */
     config: jsonb().notNull(),
     /** which cases were picked (ids, project, label, limit) */
     selection: jsonb().notNull().default({}),
@@ -545,6 +545,10 @@ export const evalResults = projectTable(
     cacheReadTokens: integer(),
     /** null when the model has no price */
     costUsd: doublePrecision(),
+    /** how often the machine check turned the delivery down; null: no round ran */
+    rejections: integer(),
+    /** how often the AI looked up what the team had written down; null: no round ran */
+    recalls: integer(),
     /** files the Bot changed, as repo/path */
     botFiles: jsonb().notNull().default([]),
     notes: jsonb().notNull().default([]),

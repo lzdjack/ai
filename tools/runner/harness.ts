@@ -24,6 +24,7 @@ import {
   type Db,
   type Plan,
   type SourceSettings,
+  rejectionsOf,
 } from '@cloudcraft/server';
 import type { RepoSpec } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
@@ -448,6 +449,22 @@ export async function startHarness(
           )
           .orderBy(schema.nodeRuns.createdAt),
       ).then((rs) => rs.map((r) => r.run)),
+    /** how often the machine check turned a ticket's round down, and the AI looked up what was written down */
+    roundLookupsOf: (ticketId: string, roundNo = 1) =>
+      asOwner(async (tx) => {
+        const [round] = await tx
+          .select({ flowId: schema.rounds.flowInstanceId })
+          .from(schema.rounds)
+          .where(
+            sql`${schema.rounds.ticketId} = ${ticketId} and ${schema.rounds.roundNo} = ${roundNo}`,
+          );
+        if (!round?.flowId) return null;
+        const { rows } = await tx.execute<{ n: number }>(sql`
+          select count(*)::int as n from ai_outlet_claims c
+            join ai_tasks t on t.session_id = c.session_id
+           where t.workflow_instance_id = ${round.flowId} and c.tool_name = 'recall_lessons'`);
+        return { rejections: await rejectionsOf(tx, round.flowId), recalls: rows[0]!.n };
+      }),
     startExecutor,
     killExecutor,
     /** where the Bot executor keeps its identity (credentials.json, keys) */
