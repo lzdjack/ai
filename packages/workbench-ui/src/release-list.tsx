@@ -2,7 +2,7 @@
 // the releases of every ticket in one list — in progress, waiting for you, finished — and the detail
 // header that names the ticket and leads back to it. The detail body is the release tab's own panel.
 import type { ReleaseList as ReleaseListDTO, ReleaseRow } from '@cloudcraft/core-protocol';
-import { releaseSteps } from '@cloudcraft/core-protocol';
+import { releaseAsk, releaseSteps } from '@cloudcraft/core-protocol';
 import {
   Avatar,
   BoxIcon,
@@ -180,18 +180,8 @@ export function releaseRowVM(
 
 /** What waits for the caller on a `waiting` row, in a few words (the AI colleague's 「等你决定」). */
 export function waitingText(x: ReleaseRow, t: Translate): string {
-  switch (x.state) {
-    case 'pending_retest':
-      return t('wb.waiting.retest');
-    case 'merge_review':
-      return t(x.conflict ? 'rel.list.conflict_you' : 'wb.waiting.merge_review');
-    case 'approval':
-      return t('rel.pill.approval_you');
-    case 'release_ready':
-      return t('rel.pill.release_you');
-    default:
-      return t('rel.list.main_request');
-  }
+  if (x.state === 'merge_review' && x.conflict) return t('rel.list.conflict_you');
+  return t(`wb.waiting.${releaseAsk(x)}`);
 }
 
 /**

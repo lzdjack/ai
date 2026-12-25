@@ -859,4 +859,49 @@ void main() {
     expect(grouped[TicketGroup.waitingYou]?.single.note, contains('等你补充'));
     expect(grouped[TicketGroup.needAction]?.single.note, contains('建议交给张伟'));
   });
+
+  test('groupTickets：发布轮到我的单（发测试、审 MR、复测、合回主分支、审批、发布）都进「等你决定」，写明等我做什么', () {
+    final l = lookupL(const Locale('zh', 'CN'));
+    final says = {
+      'test_request': l.wbWaitingTestRequest,
+      'merge_review': l.wbWaitingMergeReview,
+      'retest': l.wbWaitingRetest,
+      'main_request': l.wbWaitingMainRequest,
+      'approval': l.wbWaitingApproval,
+      'prod_request': l.wbWaitingProdRequest,
+    };
+    final grouped = groupTickets(
+      [
+        for (final ask in says.keys)
+          TicketSummary.fromJson({
+            'id': ask,
+            'no': 'M-10',
+            'title': '修好了，在发布',
+            'status': 'approved',
+            'close_reason': null,
+            'priority': 'P2',
+            'kind': 'bug',
+            'labels': <Object>[],
+            'current_round': 1,
+            'executor': 'bot',
+            'reporter_name': '林某',
+            'help_reason': null,
+            'question_open': false,
+            'missing': null,
+            'finished': null,
+            'is_assignee': false,
+            'waiting_on_me': ask,
+            'source': null,
+            'missing_fixer': false,
+            'platform_pending': false,
+            'prod_rolled_back': false,
+            'updated_at': _now,
+          }),
+      ],
+      l,
+      DateTime.now(),
+    );
+    expect(grouped.keys, [TicketGroup.waitingYou]);
+    expect([for (final r in grouped[TicketGroup.waitingYou]!) r.note], [for (final x in says.values) 'M-10 · $x']);
+  });
 }

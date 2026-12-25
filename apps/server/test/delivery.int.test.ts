@@ -641,6 +641,15 @@ async function releaseRows(ticketId: string, auth?: string) {
     .sort((a, b) => b[0].localeCompare(a[0]));
 }
 
+/** What the ticket list says the release waits on the caller for: the same as its row in the Dock list. */
+const waitsOnMe = async (id: string, auth?: string) =>
+  (
+    (await call('GET', `${ws()}/tickets`, undefined, auth)).body.items as {
+      id: string;
+      waiting_on_me: string | null;
+    }[]
+  ).find((x) => x.id === id)!.waiting_on_me;
+
 /** The release executor merges: it opens the step's accounts with its release_exec key. */
 async function playMerge(flowId: string, branchHead: (target: string) => void) {
   const s = await take(relAuth, flowId);
@@ -802,6 +811,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(listed.map((c) => c.id).sort()).toEqual([codeConn, relConn].sort());
     // approved and not released yet: already a release, waiting for its starter
     expect(await releaseRows(id)).toEqual([['test', 'before', 'waiting', true]]);
+    expect(await waitsOnMe(id)).toBe('test_request');
     // 原单撤回提醒 (M2k-1): the report was closed on its platform; the release waits for a fixer
     await su.query(
       `update tickets set source_recalled_at = now(), source_recall_kind = 'closed' where id = $1`,
@@ -832,11 +842,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(v.can.review_mr).toBe(true);
     expect(v.missing_accounts).toEqual([codeConn]);
     // the assignee reviews the test MR: it is "mine" in the list with what waits on them
-    const listed1 = (await call('GET', `${ws()}/tickets`)).body.items as {
-      id: string;
-      waiting_on_me: string | null;
-    }[];
-    expect(listed1.find((x) => x.id === id)?.waiting_on_me).toBe('merge_review');
+    expect(await waitsOnMe(id)).toBe('merge_review');
     expect(await releaseRows(id)).toEqual([['test', 'merge_review', 'waiting', true]]);
     // the code review is done: only the MR is left to do
     expect(await asks(id)).toEqual(['merge_review']);
@@ -926,11 +932,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(v.tester_id).toBe(A.userId);
     expect(v.people[A.userId]).toBeTruthy();
     expect(v.config).toMatchObject({ provider_connector_id: relConn, test_branch: 'test' });
-    const listed2 = (await call('GET', `${ws()}/tickets`)).body.items as {
-      id: string;
-      waiting_on_me: string | null;
-    }[];
-    expect(listed2.find((x) => x.id === id)?.waiting_on_me).toBe('retest');
+    expect(await waitsOnMe(id)).toBe('retest');
     expect(await releaseRows(id)).toEqual([['test', 'pending_retest', 'waiting', true]]);
     expect(await releaseRows(id, other)).toEqual([['test', 'pending_retest', 'running', false]]);
     expect(
@@ -974,6 +976,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       ['test', 'retest_passed', 'done', true],
       ['production', 'release_ready', 'waiting', true],
     ]);
+    expect(await waitsOnMe(id)).toBe('prod_request');
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
     v = await atReview(id, 'main_mr_review');
     expect(v.merge_requests[1]).toMatchObject({
@@ -1992,6 +1995,8 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       ['test', 'retest_passed', 'done', true],
       ['production', 'approval', 'waiting', true],
     ]);
+    expect(await waitsOnMe(id)).toBe('approval');
+    expect(await waitsOnMe(id, otherAuth)).toBeNull();
     const told = async (event: string) =>
       (
         await su.query<{ user_id: string; title: string }>(
@@ -2034,6 +2039,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect((await yes()).status).toBe(200);
     expect(await asks(next.id)).toEqual([]);
     v = await waitNode(next.id, 'main_request', 'waiting_human');
+    expect(await waitsOnMe(next.id)).toBe('main_request');
     expect(v.approval_records).toMatchObject([{ result: 'approved', user_id: A.userId }]);
     expect((await yes()).body.code).toBe('approval.not_waiting');
     // the tests below release with the reporter retesting
@@ -2547,12 +2553,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
         ).status,
       ).toBe(200);
     const waitingOn = async (id: string, auth: string) => ({
-      ticket: (
-        (await call('GET', `${ws()}/tickets`, undefined, auth)).body.items as {
-          id: string;
-          waiting_on_me: string | null;
-        }[]
-      ).find((x) => x.id === id)!.waiting_on_me,
+      ticket: await waitsOnMe(id, auth),
       release: (await releaseRows(id, auth)).map((x) => x[3]),
     });
     const reviewAs = (auth: string, id: string, head: string) =>

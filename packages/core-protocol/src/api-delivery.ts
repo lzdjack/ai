@@ -4,7 +4,12 @@
 import { Type, type Static } from 'typebox';
 import { RELEASE_CONFIG_FIELDS } from './api-admin.ts';
 import { RollbackVerification } from './api-rollback.ts';
-import { DELIVERY_WAIT_REASONS, RestartChoices, RestartFrom } from './api-tickets.ts';
+import {
+  DELIVERY_WAIT_REASONS,
+  RestartChoices,
+  RestartFrom,
+  type ReleaseAsk,
+} from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
 import { DeliveryStages } from './workflow.ts';
 
@@ -616,6 +621,24 @@ export const RELEASE_ROW_STATES = [
   'cancelled',
 ] as const;
 export type ReleaseRowState = (typeof RELEASE_ROW_STATES)[number];
+
+/** What a row waits for; null: nothing a person does. With no test stage the first click merges into main. */
+export function releaseAsk(x: Pick<ReleaseRow, 'state' | 'stages'>): ReleaseAsk | null {
+  switch (x.state) {
+    case 'before':
+      return x.stages.test ? 'test_request' : 'main_request';
+    case 'pending_retest':
+      return 'retest';
+    case 'release_ready':
+      return 'prod_request';
+    case 'merge_review':
+    case 'main_request':
+    case 'approval':
+      return x.state;
+    default:
+      return null;
+  }
+}
 
 export const ReleaseRow = Type.Object({
   /** stable while the release moves on: ticket, round and stage */

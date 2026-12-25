@@ -11,6 +11,17 @@ import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
 import { AcceptanceCheckView, AiClaim, AiQuestion } from './api-ai-task.ts';
 import { DeliveryStages } from './workflow.ts';
 
+/** What a release waits for a person to do, wherever it is told: the ticket list, 等你决定, find_tickets. */
+export const RELEASE_ASKS = [
+  'test_request',
+  'merge_review',
+  'retest',
+  'main_request',
+  'approval',
+  'prod_request',
+] as const;
+export type ReleaseAsk = (typeof RELEASE_ASKS)[number];
+
 export const TICKET_STATUSES = [
   'pending',
   'fixing',
@@ -534,8 +545,8 @@ export const TicketSummary = Type.Object({
   ),
   /** the caller is one of its assignees ("我的") */
   is_assignee: Type.Boolean(),
-  /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
-  waiting_on_me: Nullable(Type.Union([Type.Literal('retest'), Type.Literal('merge_review')])),
+  /** its release waits on the caller, as its row in the Dock list says (also "我的", 05 steps 5–12) */
+  waiting_on_me: Nullable(Type.Union(RELEASE_ASKS.map((x) => Type.Literal(x)))),
   source: Nullable(TicketSource),
   /** collected without every fixer found: an identity issue is open (06 §4.4, 01 §10.16) */
   missing_fixer: Type.Boolean(),

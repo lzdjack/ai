@@ -36222,8 +36222,12 @@
           "waiting_on_me": {
             "type": "string",
             "enum": [
+              "test_request",
+              "merge_review",
               "retest",
-              "merge_review"
+              "main_request",
+              "approval",
+              "prod_request"
             ],
             "nullable": true
           },

@@ -146,6 +146,17 @@ String _reportNote(L l, RequestView x, OpenReports r) {
 /// its fix is on its way: 「先按考勤修了」 is worth saying
 const _guessed = {TicketSummaryStatus.pending, TicketSummaryStatus.fixing};
 
+/// what its release waits on the caller for, as the computer's list says it (`wb.waiting.*`)
+String _waiting(L l, TicketSummaryWaitingOnMe x) => switch (x) {
+  TicketSummaryWaitingOnMe.testRequest => l.wbWaitingTestRequest,
+  TicketSummaryWaitingOnMe.mergeReview => l.wbWaitingMergeReview,
+  TicketSummaryWaitingOnMe.retest => l.wbWaitingRetest,
+  TicketSummaryWaitingOnMe.mainRequest => l.wbWaitingMainRequest,
+  TicketSummaryWaitingOnMe.approval => l.wbWaitingApproval,
+  TicketSummaryWaitingOnMe.prodRequest => l.wbWaitingProdRequest,
+  TicketSummaryWaitingOnMe.$unknown => l.wbGroupWaitingYou,
+};
+
 Map<TicketGroup, List<TicketRow>> groupTickets(
   List<TicketSummary> items,
   L l,
@@ -187,7 +198,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
         : waitReporterMe
         ? '$no · ${l.wbListWaitingReporterMe}'
         : waiting
-        ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
+        ? '$no · ${_waiting(l, x.waitingOnMe!)}'
         : asking
         ? (x.missing == null ? '$no · ${l.wbListTaskAsking}' : l.wbListMissing(x.missing!))
         : waitReporter

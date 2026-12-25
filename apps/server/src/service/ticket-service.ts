@@ -109,7 +109,7 @@ import { routeStepConfig } from './engine-route-service.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
-import { deniedTo, inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
+import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
@@ -131,6 +131,7 @@ import {
 import type { Attestation } from './runner-service.ts';
 import { currentStages, planStages } from './delivery-stages.ts';
 import { afterApprove, startApproved } from './delivery-service.ts';
+import { releaseAsksOf } from './release-list-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
@@ -1497,7 +1498,7 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
             .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
         ).map((x) => x.id),
       );
-      const waiting = await waitingOnMe(tx, userId, mine);
+      const waiting = await releaseAsksOf(tx, userId);
       const missing = await missingFixers(tx);
       const rolledBack = await ticketsRolledBack(
         tx,
@@ -1657,52 +1658,6 @@ export function listTickets(db: Db, userId: string, ws: string, query?: TicketLi
     },
     SNAPSHOT_READ,
   );
-}
-
-/**
- * Delivery steps waiting on the caller (05 steps 6, 9, 10): a version to retest, or an open MR whose
- * review is due and whose reviewer policy names them (06 §2.4; "anyone" is not listed for everyone).
- */
-export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
-  const out = new Map<string, 'retest' | 'merge_review'>();
-  const mrs = await tx.execute<{
-    ticket_id: string;
-    project_id: string;
-    created_by: string | null;
-    policy: { type: string; users?: string[] };
-  }>(sql`
-    select m.ticket_id, m.project_id, t.created_by,
-           case when m.direction = 'to_main' then rt.main_reviewers
-                else rt.test_reviewers end as policy
-      from merge_requests m
-      join tickets t on t.id = m.ticket_id
-      join node_runs nr on nr.flow_instance_id = m.flow_instance_id
-       and nr.status = 'waiting_human'
-       -- a bundle reviews its repos' MRs one after another: the one waiting now
-       and split_part(nr.node_key, '@', 1) like '%\_mr\_review'
-       and split_part(nr.node_key, '@', 2) in ('', m.repo_id::text)
-      join repo_targets rt on rt.repo_id = m.repo_id and rt.project_id = m.project_id
-       and rt.deleted_at is null
-     where m.state = 'open' and m.deleted_at is null`);
-  for (const r of mrs.rows) {
-    const p = r.policy;
-    if (
-      ((p.type === 'users' && (p.users ?? []).includes(userId)) ||
-        (p.type === 'assignee' && mine.has(r.ticket_id)) ||
-        (p.type === 'reporter' && r.created_by === userId)) &&
-      // a deny rule on reviewing takes the MR off them, as it does the button (06 §2.3)
-      !(await deniedTo(tx, userId, 'core:tickets:review', r.project_id))
-    )
-      out.set(r.ticket_id, 'merge_review');
-  }
-  const tests = await tx.execute<{ ticket_id: string }>(sql`
-    select rt.ticket_id
-      from test_records tr
-      join release_tasks rt on rt.id = tr.release_task_id
-     where tr.tester_id = ${userId}::uuid and tr.result = 'pending'
-       and rt.status = 'effective_pending_retest' and tr.deleted_at is null`);
-  for (const r of tests.rows) out.set(r.ticket_id, 'retest');
-  return out;
 }
 
 /** The task doing the current round's AI step, while the round is being fixed (06 §16.2 D6). */
