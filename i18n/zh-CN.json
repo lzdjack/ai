@@ -2106,6 +2106,8 @@
   "ops.alert.memory_free": "服务器可用内存偏低",
   "error.connector.not_ticket_source": "这个连接器不是工单来源",
   "error.connector.remote_failed": "读取平台上的项目失败：{error_raw}",
+  "error.connector.groups_failed": "读取平台上的分组失败：{error_raw}",
+  "error.connector.groups_timeout": "读平台上的分组超过 {n} 秒还没读完，稍后再试",
   "error.connector.fields_unsupported": "这个连接器还不能列出对方的字段，更新插件后再试；收单不受影响",
   "error.connector.fields_failed": "没拿到对方的字段：{error_raw}",
   "error.connector.field_in_use": "收单规则还在用这个字段：{projects}。先去改规则，再移除",

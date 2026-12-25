@@ -69,8 +69,18 @@ export interface SourceSettings extends ConnectorSources {
   marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
   artifactLinkBase?: string;
+  /** how much of a platform's repository list is read for its groups (ai-access-service.ts) */
+  repoGroups?: RepoGroupLimits;
   /** searching repositories' code (code-search-service.ts); without it none is fetched or searched */
   codeSearch?: CodeSearchSettings;
+}
+
+export interface RepoGroupLimits {
+  maxPages: number;
+  /** pages asked for at the same time once there is more than one */
+  atOnce: number;
+  /** the longest the whole reading is waited for; one page has the plugins' own timeout */
+  waitMs: number;
 }
 
 export interface CodeSearchSettings {

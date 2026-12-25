@@ -2106,6 +2106,8 @@
   "ops.alert.memory_free": "d3fd88095d2f",
   "error.connector.not_ticket_source": "c80a0d5cc38e",
   "error.connector.remote_failed": "5383e5f67d0e",
+  "error.connector.groups_failed": "7ba8aa208dd2",
+  "error.connector.groups_timeout": "2f461a550dab",
   "error.connector.fields_unsupported": "8c0e0f9ad7a2",
   "error.connector.fields_failed": "684f7acd6093",
   "error.connector.field_in_use": "7791d703da09",

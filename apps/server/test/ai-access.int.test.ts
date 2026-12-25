@@ -41,8 +41,11 @@ const PATHS = [
   'alone',
 ];
 let down = false;
-const onSlot = (slot: string, args: Obj): unknown => {
+/** how long the platform takes for a page */
+let slowMs = 0;
+const onSlot = async (slot: string, args: Obj): Promise<unknown> => {
   if (slot === 'code.list_repos@1') {
+    if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
     if (down) throw new Error('503 from the platform');
     const [page, per] = [args.page as number, args.per_page as number];
     return {
@@ -328,7 +331,7 @@ describe('AI 能看哪些代码（SE7a）', () => {
   it('平台连不上：分组读不出来写明原因，已经选的照样能改', async () => {
     down = true;
     const r = await call('GET', `/connectors/${code}/repo-groups`);
-    expect([r.status, r.body.code]).toEqual([502, 'connector.remote_failed']);
+    expect([r.status, r.body.code]).toEqual([502, 'connector.groups_failed']);
     const { rev } = await rowOf(code);
     expect((await save(code, ATTACHED, rev)).status).toBe(200);
     down = false;

@@ -2106,6 +2106,8 @@
   "ops.alert.memory_free": "Available server memory is low",
   "error.connector.not_ticket_source": "This connector isn’t a ticket source",
   "error.connector.remote_failed": "Couldn’t load projects from the platform: {error_raw}",
+  "error.connector.groups_failed": "Couldn’t load groups from the platform: {error_raw}",
+  "error.connector.groups_timeout": "The platform’s groups were still loading after {n} seconds. Try again later.",
   "error.connector.fields_unsupported": "This connector can't list the source's fields yet. Update the plugin and try again; ticket intake isn't affected",
   "error.connector.fields_failed": "Couldn't get the source's fields: {error_raw}",
   "error.connector.field_in_use": "Intake rules still use this field: {projects}. Change the rules before removing it",

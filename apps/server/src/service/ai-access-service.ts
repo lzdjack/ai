@@ -15,15 +15,19 @@ import { updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { listsRepos } from './plugins.ts';
-import { need, opened, sharedConnector, type SourceSettings } from './source-service.ts';
+import {
+  need,
+  opened,
+  sharedConnector,
+  type RepoGroupLimits,
+  type SourceSettings,
+} from './source-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
 
 /** the most a page of `code.list_repos` holds */
 const PER_PAGE = 100;
-/** pages asked for at the same time once there is more than one */
-const AT_ONCE = 5;
-/** 5000 repositories: past that the groups are of those read (`has_more`) */
-const MAX_PAGES = 50;
+/** past `maxPages` the groups are of the repositories read (`has_more`) */
+const LIMITS: RepoGroupLimits = { maxPages: 50, atOnce: 5, waitMs: 30_000 };
 
 async function settable(tx: Tx, s: SourceSettings, userId: string, id: string) {
   await need(tx, userId, 'core:connectors:manage');
@@ -49,18 +53,32 @@ export async function listRepoGroups(
     o.plugin.listRepos(o.config, o.credential, { page, perPage: PER_PAGE });
   const repos = new Map<string, RemoteRepo>();
   let more = true;
+  const { maxPages, atOnce, waitMs } = s.repoGroups ?? LIMITS;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new ApiFailure(502, 'connector.groups_timeout', { n: waitMs / 1000 })),
+      waitMs,
+    );
+  });
   try {
-    for (let page = 1; more && page <= MAX_PAGES;) {
-      const n = page === 1 ? 1 : Math.min(AT_ONCE, MAX_PAGES - page + 1);
-      const got = await Promise.all(Array.from({ length: n }, (_, i) => read(page + i)));
+    for (let page = 1; more && page <= maxPages;) {
+      const n = page === 1 ? 1 : Math.min(atOnce, maxPages - page + 1);
+      const got = await Promise.race([
+        Promise.all(Array.from({ length: n }, (_, i) => read(page + i))),
+        late,
+      ]);
       for (const r of got.flatMap((g) => g.items)) repos.set(r.remote_id, r);
       more = got.every((g) => g.has_more);
       page += n;
     }
   } catch (e) {
-    throw new ApiFailure(502, 'connector.remote_failed', {
+    if (e instanceof ApiFailure) throw e;
+    throw new ApiFailure(502, 'connector.groups_failed', {
       error_raw: (e as Error).message.slice(0, 500),
     });
+  } finally {
+    clearTimeout(timer);
   }
   const count = new Map<string, number>();
   for (const { path } of repos.values()) {
