@@ -164,8 +164,11 @@ it('两个环节换一份：跟最新版或固定一版；归档、删除、没�
 
     // 换不成：草稿、没有的版本；原来的选择不动
     const draft = await make(`${stage} 草稿`, { draft: true });
-    for (const bad of [set(stage, draft.id), set(stage, own.id, 9)])
-      await expect(bad).rejects.toMatchObject({ status: 409, code: 'skill.stage_unavailable' });
+    for (const [id, version] of [[draft.id], [own.id, 9]] as const)
+      await expect(set(stage, id, version)).rejects.toMatchObject({
+        status: 409,
+        code: 'skill.stage_unavailable',
+      });
     expect((await resolved(stage)).id).toBe(own.id);
 
     // 选好以后用不了了：环节不停，照内置最新版，页面看得出来
@@ -295,4 +298,56 @@ it('发布时间：首次发布和每次发新版都写；用在哪和多久没�
   expect(later.filter((x) => x.provenance === 'official').some((x) => x.stale)).toBe(false);
   configureSkills({ ...DEFAULTS, staleDays: 90 });
   expect((await itemOf(s.id)).stale).toBe(false);
+});
+
+it('最近用过只看「多少天没用过」那段时间：以内的有时间、不算没用；更早的为空、算没用', async () => {
+  const [fixed, triaged, scheduled] = [
+    await make('修单照的'),
+    await make('分诊照的'),
+    await make('定时照的'),
+  ];
+  const all = [fixed, triaged, scheduled];
+  await su.query(
+    "update skills set published_at = now() - interval '100 days', created_at = now() - interval '100 days' where workspace_id = $1",
+    [S.workspaceId],
+  );
+  const used = [{ version_id: fixed.latest.id, name: '修单照的', version_no: 1 }];
+  /** 三处都是这么多天前用的 */
+  const usedAgo = async (days: number) => {
+    const at = new Date(Date.now() - days * 86_400_000);
+    const c = await su.connect();
+    try {
+      // 只造用过的记录，所在的会话、动态和单子不造
+      await c.query('begin; set local session_replication_role = replica');
+      for (const x of ['schedule_fires', 'schedules', 'triage_results'])
+        await c.query(`delete from ${x} where workspace_id = $1`, [S.workspaceId]);
+      await c.query(
+        `update node_runs set used_skill_versions = $2::jsonb, finished_at = $3
+          where id = (select id from node_runs where workspace_id = $1 order by id limit 1)`,
+        [S.workspaceId, JSON.stringify(used), at],
+      );
+      await c.query(
+        `insert into triage_results (workspace_id, ticket_id, run_no, trigger, skill_id, started_at)
+         values ($1, gen_random_uuid(), 1, 'created', $2, $3)`,
+        [S.workspaceId, triaged.id, at],
+      );
+      await c.query(
+        `with s as (
+           insert into schedules (workspace_id, owner_user_id, agent_profile_id, session_id, title, prompt, rule, tool_scope, skill_id)
+           values ($1, $2, gen_random_uuid(), gen_random_uuid(), '早报', '写早报', '{}', '{}', $3) returning id)
+         insert into schedule_fires (workspace_id, schedule_id, planned_at, inbox_id)
+         select $1, id, $4, gen_random_uuid() from s`,
+        [S.workspaceId, S.userId, scheduled.id, at],
+      );
+      await c.query('commit');
+    } finally {
+      c.release();
+    }
+    const items = (await list()).items;
+    return { at: at.toISOString(), items: all.map((s) => items.find((x) => x.id === s.id)!) };
+  };
+  const recent = await usedAgo(59);
+  for (const x of recent.items) expect(x).toMatchObject({ stale: false, last_used_at: recent.at });
+  const old = await usedAgo(61);
+  for (const x of old.items) expect(x).toMatchObject({ stale: true, last_used_at: null });
 });

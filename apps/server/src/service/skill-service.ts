@@ -58,6 +58,12 @@ type Version = typeof skillVersions.$inferSelect;
 let catalogMax = 30;
 let staleDays = 60;
 
+/** 这之前用过的都算「很久没用过」 */
+const staleBefore = () => new Date(Date.now() - staleDays * 86_400_000);
+/** When each Skill was last used within the last `staleDays`, over every project. */
+const lastUsedOf = (tx: Tx, ids: string[]) =>
+  withAllProjects(tx, () => skillLastUsed(tx, ids, staleBefore()));
+
 /** 启动时按 CC_AI_SKILL_CATALOG_MAX、CC_LEARNING_STALE_DAYS 定一次 */
 export function configureSkills(o: { catalogMax: number; staleDays: number }) {
   catalogMax = o.catalogMax;
@@ -368,11 +374,9 @@ export async function roundSkills(
   // only a pool that can overflow a step's catalog needs to know what was used last
   const lastUsed =
     pool.length > catalogMax
-      ? await withAllProjects(tx, () =>
-          skillLastUsed(
-            tx,
-            pool.map((e) => e.skill.id),
-          ),
+      ? await lastUsedOf(
+          tx,
+          pool.map((e) => e.skill.id),
         )
       : new Map<string, Date>();
   const byNode: Record<string, NodeSkills> = {};
@@ -441,33 +445,22 @@ const versionView = (v: Version): SkillVersionView => ({
   created_at: v.createdAt.toISOString(),
 });
 
-interface Use {
-  usedIn: SkillUsedIn;
-  lastUsedAt: Date | null;
-}
-
-/** Where each Skill is in use and when it was last used, counted over every project (06 §16.20.1 第 8 条). */
-async function usesOf(tx: Tx, ctx: ActorCtx, ids: string[]): Promise<(id: string) => Use> {
+/** Where each Skill is in use, counted over every project (06 §16.20.1 第 8 条). */
+async function usesOf(tx: Tx, ctx: ActorCtx, ids: string[]): Promise<(id: string) => SkillUsedIn> {
   const stages = await stagesInUse(tx, ctx);
-  return withAllProjects(tx, async () => {
-    const counts = await skillUseCounts(tx, ids);
-    const last = await skillLastUsed(tx, ids);
-    return (id) => {
-      const c = counts.get(id);
-      return {
-        usedIn: {
-          projects: c?.projects ?? 0,
-          stages: stages.get(id) ?? [],
-          schedules: c?.schedules ?? 0,
-          workflows: c?.workflows ?? 0,
-        },
-        lastUsedAt: last.get(id) ?? null,
-      };
+  const counts = await withAllProjects(tx, () => skillUseCounts(tx, ids));
+  return (id) => {
+    const c = counts.get(id);
+    return {
+      projects: c?.projects ?? 0,
+      stages: stages.get(id) ?? [],
+      schedules: c?.schedules ?? 0,
+      workflows: c?.workflows ?? 0,
     };
-  });
+  };
 }
 
-const skillView = (s: Skill, latest: Version, manage: boolean, use: Use): SkillView => ({
+const skillView = (s: Skill, latest: Version, manage: boolean, usedIn: SkillUsedIn): SkillView => ({
   id: s.id,
   skill_key: s.skillKey,
   name: s.name,
@@ -480,8 +473,7 @@ const skillView = (s: Skill, latest: Version, manage: boolean, use: Use): SkillV
   default_on: s.defaultOn,
   latest: versionView(latest),
   editable: manage && s.provenance !== 'official',
-  used_in: use.usedIn,
-  last_used_at: use.lastUsedAt?.toISOString() ?? null,
+  used_in: usedIn,
 });
 
 const draftOf = (s: Skill) => (s.draft as SkillDraftView | null) ?? null;
@@ -620,12 +612,13 @@ export function workspaceSkillList(
     );
     const u = await usageMap(tx, list);
     const uses = await usesOf(tx, ctx, ids);
-    const staleBefore = Date.now() - staleDays * 86_400_000;
+    const lastUsed = await lastUsedOf(tx, ids);
+    const before = staleBefore().getTime();
     /** nobody loaded or read it for `staleDays`, counted from when it was published at the earliest */
-    const stale = (s: Skill, last: Date | null) =>
+    const stale = (s: Skill, last: Date | undefined) =>
       s.status === 'active' &&
       s.provenance !== 'official' &&
-      Math.max(last?.getTime() ?? 0, (s.publishedAt ?? s.createdAt).getTime()) < staleBefore;
+      Math.max(last?.getTime() ?? 0, (s.publishedAt ?? s.createdAt).getTime()) < before;
     const items = list.flatMap((s): SkillListItem[] => {
       const last = latest.get(s.id);
       if (!last) return [];
@@ -642,7 +635,8 @@ export function workspaceSkillList(
               : [];
           }),
           everywhere: s.status === 'active' && !s.projectId && s.defaultOn,
-          stale: stale(s, uses(s.id).lastUsedAt),
+          last_used_at: lastUsed.get(s.id)?.toISOString() ?? null,
+          stale: stale(s, lastUsed.get(s.id)),
         },
       ];
     });

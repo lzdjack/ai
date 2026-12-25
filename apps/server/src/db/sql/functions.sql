@@ -823,10 +823,13 @@ $$;
 -- 只给个数和时间，不给是谁的、做什么
 create or replace function app_skill_schedules() returns table (skill_id uuid, n int, last_at timestamptz)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select s.skill_id, (count(distinct s.id) filter (where s.deleted_at is null))::int, max(f.planned_at)
+  select s.skill_id, (count(*) filter (where s.deleted_at is null))::int, max(f.planned_at)
   from schedules s
-  left join schedule_fires f on f.workspace_id = s.workspace_id and f.schedule_id = s.id
-    and f.inbox_id is not null
+  left join lateral (
+    select planned_at from schedule_fires
+    where schedule_id = s.id and inbox_id is not null
+    order by planned_at desc limit 1
+  ) f on true
   where s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
     and s.skill_id is not null
   group by s.skill_id

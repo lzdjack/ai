@@ -27176,7 +27176,6 @@
           "latest",
           "editable",
           "used_in",
-          "last_used_at",
           "applies",
           "pinned_version_id",
           "version"
@@ -27241,10 +27240,6 @@
           },
           "used_in": {
             "$ref": "#/components/schemas/SkillUsedIn"
-          },
-          "last_used_at": {
-            "type": "string",
-            "nullable": true
           },
           "applies": {
             "type": "boolean"
@@ -31903,7 +31898,6 @@
           "latest",
           "editable",
           "used_in",
-          "last_used_at",
           "rev",
           "versions",
           "draft",
@@ -31972,10 +31966,6 @@
           },
           "used_in": {
             "$ref": "#/components/schemas/SkillUsedIn"
-          },
-          "last_used_at": {
-            "type": "string",
-            "nullable": true
           },
           "rev": {
             "type": "integer"
@@ -32161,11 +32151,11 @@
           "latest",
           "editable",
           "used_in",
-          "last_used_at",
           "draft",
           "origin",
           "usage",
           "everywhere",
+          "last_used_at",
           "stale"
         ],
         "properties": {
@@ -32229,10 +32219,6 @@
           "used_in": {
             "$ref": "#/components/schemas/SkillUsedIn"
           },
-          "last_used_at": {
-            "type": "string",
-            "nullable": true
-          },
           "draft": {
             "allOf": [
               {
@@ -32257,6 +32243,10 @@
           },
           "everywhere": {
             "type": "boolean"
+          },
+          "last_used_at": {
+            "type": "string",
+            "nullable": true
           },
           "stale": {
             "type": "boolean"

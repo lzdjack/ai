@@ -163,8 +163,6 @@ export const SkillView = Type.Object({
   /** official Skills are copied, never edited */
   editable: Type.Boolean(),
   used_in: SkillUsedIn,
-  /** 最近一次被加载或读过；从没用过为空 */
-  last_used_at: Type.Union([Type.String(), Type.Null()]),
 });
 export type SkillView = Static<typeof SkillView>;
 
@@ -225,6 +223,8 @@ export const SkillListItem = Type.Object({
   usage: Type.Array(SkillUse),
   /** a workspace default every project loads unless it turns it off (P1) */
   everywhere: Type.Boolean(),
+  /** `stale_days` 天以内最近一次被加载或读过；这段时间没用过为空 */
+  last_used_at: Type.Union([Type.String(), Type.Null()]),
   /** 发布以后超过 stale_days 天没被加载或读过；内置的和草稿不算 */
   stale: Type.Boolean(),
 });

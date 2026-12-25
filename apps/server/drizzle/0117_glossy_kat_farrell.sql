@@ -19,4 +19,5 @@ ALTER TABLE "skill_stage_bindings" ADD CONSTRAINT "skill_stage_bindings_workspac
 ALTER TABLE "skill_stage_bindings" ADD CONSTRAINT "skill_stage_bindings_deleted_by_users_id_fk" FOREIGN KEY ("deleted_by") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "skill_stage_bindings" ADD CONSTRAINT "skill_stage_bindings_skill_fk" FOREIGN KEY ("workspace_id","skill_id") REFERENCES "public"."skills"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "skill_stage_bindings_stage_key" ON "skill_stage_bindings" USING btree ("workspace_id","stage") WHERE deleted_at is null;--> statement-breakpoint
+CREATE INDEX "node_runs_used_skills_idx" ON "node_runs" USING btree ("workspace_id","finished_at") WHERE used_skill_versions <> '[]'::jsonb;--> statement-breakpoint
 ALTER TABLE "skills" DROP COLUMN "kind";

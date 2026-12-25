@@ -32,23 +32,32 @@ export async function skillUseCounts(tx: Tx, ids: readonly string[]) {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** 最近一次用：修单的一步加载或读过、分诊照过、搭界面存过照它搭的一版、定时到点跑过 */
-export async function skillLastUsed(tx: Tx, ids: readonly string[]): Promise<Map<string, Date>> {
+/**
+ * `since` 以来最近一次用：修单的一步加载或读过、分诊照过、搭界面存过照它搭的一版、定时到点跑过。
+ * 更早用过的不返回：几张流水表一直在长，只按时间索引读这一段。
+ */
+export async function skillLastUsed(
+  tx: Tx,
+  ids: readonly string[],
+  since: Date,
+): Promise<Map<string, Date>> {
   if (!ids.length) return new Map();
+  const from = sql`${since.toISOString()}::timestamptz`;
   const { rows } = await tx.execute<{ id: string; at: string | Date }>(sql`
     select id, max(at) as at from (
-      select v.skill_id as id, coalesce(r.finished_at, r.updated_at) as at
+      select v.skill_id as id, r.finished_at as at
         from node_runs r
         cross join lateral jsonb_array_elements(r.used_skill_versions) u
         join skill_versions v on v.id = (u->>'version_id')::uuid
+        where r.used_skill_versions <> '[]'::jsonb and r.finished_at >= ${from}
       union all
-      select skill_id, started_at from triage_results
+      select skill_id, started_at from triage_results where started_at >= ${from}
       union all
-      select skill_id, created_at from ui_layout_versions
+      select skill_id, created_at from ui_layout_versions where created_at >= ${from}
       union all
-      select skill_id, last_at from app_skill_schedules()
+      select skill_id, last_at from app_skill_schedules() where last_at >= ${from}
     ) x
-    where id = any(${uuids(ids)}) and at is not null
+    where id = any(${uuids(ids)})
     group by id`);
   return new Map(rows.map((r) => [r.id, new Date(r.at)]));
 }

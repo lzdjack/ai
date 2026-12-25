@@ -1,5 +1,5 @@
 {
-  "id": "e739d81a-ae51-42ad-8581-61da16d55e34",
+  "id": "371def9f-d58b-4fe2-8817-d4a713cb98d1",
   "prevId": "84173f66-25c2-4b08-96ec-b6201bfea3f5",
   "version": "7",
   "dialect": "postgresql",
@@ -1235,7 +1235,30 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "node_runs_used_skills_idx": {
+          "name": "node_runs_used_skills_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "finished_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "used_skill_versions <> '[]'::jsonb",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "node_runs_workspace_id_workspaces_id_fk": {
           "name": "node_runs_workspace_id_workspaces_id_fk",
