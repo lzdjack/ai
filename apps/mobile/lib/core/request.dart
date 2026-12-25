@@ -337,6 +337,7 @@ String progressText(L l, RequestView r) {
           ? (tone: RowTone.blue, text: l.requestStInReview)
           : (tone: RowTone.gray, text: l.wbStatusInReviewOther),
     'needs_help' => (tone: RowTone.orange, text: l.requestStNeedsHelp),
+    'fixing' when r.ticket!.noCredit => (tone: RowTone.orange, text: l.wbStatusNoCredit),
     'fixing' => (tone: RowTone.teal, text: l.requestStFixing),
     _ => (tone: RowTone.teal, text: l.requestStPending),
   };

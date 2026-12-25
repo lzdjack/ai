@@ -135,6 +135,14 @@ export function NewRequestDialog(p: {
     }
   };
 
+  const { onClose } = p;
+  useEffect(() => {
+    // an Escape that only ends typing Chinese stays with the input method
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && !busy && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [busy, onClose]);
+
   // the one who says it looks at the result, unless they may not fix there
   const mine = !fixers.length || fixers.some((x) => x.user_id === p.meId);
   const envs = place?.envs ?? [];

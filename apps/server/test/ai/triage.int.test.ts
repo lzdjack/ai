@@ -1329,10 +1329,12 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     modelHandler = () =>
       fauxAssistantMessage([], {
         stopReason: 'error',
-        errorMessage: 'still down',
+        errorMessage: '403 INSUFFICIENT_BALANCE',
       });
     const errEnd2 = await driveTriageToEnd(tkErr2.id);
     expect(errEnd2.status).toBe('failed');
+    // 没钱了和连不上分开说：要人去充值
+    expect(errEnd2.error_code).toBe('no_credit');
     expect(
       (
         await su.query(

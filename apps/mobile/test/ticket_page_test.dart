@@ -53,6 +53,7 @@ Map<String, Object?> _summary(Map<String, Object?> d) => {
   'said_by_me': false,
   'help_reason': null,
   'question_open': false,
+  'no_credit': false,
   'missing': null,
   'finished': null,
   'is_assignee': true,
@@ -163,6 +164,7 @@ Map<String, Object?> _detail(
   'cancelled': null,
   'can': {'merge': true},
   'source_recall': null,
+  'no_credit': false,
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
@@ -1492,6 +1494,7 @@ void main() {
     final server = TicketServer()
       ..put({
         ..._detail('7', '导出按钮没反应', 'fixing', _round(status: 'fixing')),
+        'no_credit': false,
         'round_task': {'session_id': 's1', 'state': 'asking', 'step': 'plan', 'asked': null},
       });
     final l = await _start(tester, server);

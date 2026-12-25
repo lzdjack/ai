@@ -39,7 +39,7 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     burst: true,
     desktop: true,
     mobile: true,
-    events: ['round_needs_help', 'request_asking', 'request_handed_over'],
+    events: ['round_needs_help', 'request_asking', 'request_handed_over', 'model_no_credit'],
   },
   {
     key: 'review',

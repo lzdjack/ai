@@ -39,6 +39,15 @@ export const NO_MODEL = 'cc.no_model';
 /** models.ts 在工作流 AI 步请求模型的次数到了上限时给出的错误 */
 export const STEP_REQUESTS = 'cc.step_requests';
 
+/**
+ * 供应商说账户没钱、额度用完时的几种说法：等多久都不会自己好，要人去充值。频率到顶（429、限流）过一会儿自己好，不算；
+ * 权限不够、没开通也不算。
+ */
+const NO_CREDIT =
+  /\b402\b|insufficient[ _-]?(\w+[ _-])?(balance|credit|fund|quota)|credit balance|billing.{0,20}limit|余额不足|欠费|额度(不足|已?(用完|用尽|耗尽))/i;
+export const outOfCredit = (detail: string | null | undefined): boolean =>
+  !!detail && NO_CREDIT.test(detail);
+
 const WHY: Record<AiTurnEndReason, string> = {
   stopped: 'The user stopped this turn.',
   time_limit: 'This turn was stopped: it ran for too long.',

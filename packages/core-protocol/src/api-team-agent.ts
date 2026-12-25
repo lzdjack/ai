@@ -19,6 +19,7 @@ export type TriageStatus = (typeof TRIAGE_STATUSES)[number];
 
 export const TRIAGE_ERROR_CODES = [
   'model_unavailable',
+  'no_credit',
   'timeout',
   'invalid_output',
   'over_limit',

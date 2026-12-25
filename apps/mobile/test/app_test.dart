@@ -38,6 +38,7 @@ Map<String, Object?> _ticket(
   'said_by_me': false,
   'help_reason': help,
   'question_open': asking,
+  'no_credit': false,
   'missing': null,
   'finished': null,
   'is_assignee': assignee,

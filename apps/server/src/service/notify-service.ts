@@ -437,6 +437,10 @@ const REQUEST_ASKS = ['request_asking', 'request_handed_over'] as const;
 export const settleRequestNotices = (tx: Tx, ctx: ActorCtx, requestId: string) =>
   settle(tx, ctx, 'request', requestId, REQUEST_ASKS);
 
+/** 没额度了要人去充值（credit-notice.ts）：充上了就办完了 */
+export const settleModelNotices = (tx: Tx, ctx: ActorCtx) =>
+  settle(tx, ctx, 'model', ctx.workspaceId, ['model_no_credit']);
+
 async function settle(
   tx: Tx,
   ctx: ActorCtx,

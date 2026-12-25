@@ -20714,6 +20714,7 @@
           "done",
           "review",
           "asking",
+          "no_credit",
           "queued",
           "stuck",
           "running"
@@ -30957,7 +30958,8 @@
               "no",
               "title",
               "status",
-              "mine"
+              "mine",
+              "no_credit"
             ],
             "properties": {
               "id": {
@@ -30982,6 +30984,9 @@
                 "type": "string"
               },
               "mine": {
+                "type": "boolean"
+              },
+              "no_credit": {
                 "type": "boolean"
               }
             },
@@ -35400,6 +35405,7 @@
           "error_code": {
             "enum": [
               "model_unavailable",
+              "no_credit",
               "timeout",
               "invalid_output",
               "over_limit",
@@ -35688,6 +35694,7 @@
           "can",
           "source_recall",
           "round_task",
+          "no_credit",
           "plugin_cards",
           "plugin_badges",
           "rounds"
@@ -35911,6 +35918,9 @@
               }
             ],
             "nullable": true
+          },
+          "no_credit": {
+            "type": "boolean"
           },
           "plugin_cards": {
             "type": "array",
@@ -36601,6 +36611,7 @@
           "reporter_name",
           "help_reason",
           "question_open",
+          "no_credit",
           "missing",
           "finished",
           "is_assignee",
@@ -36671,6 +36682,9 @@
             "nullable": true
           },
           "question_open": {
+            "type": "boolean"
+          },
+          "no_credit": {
             "type": "boolean"
           },
           "missing": {
@@ -37016,6 +37030,7 @@
           "error_code": {
             "enum": [
               "model_unavailable",
+              "no_credit",
               "timeout",
               "invalid_output",
               "over_limit",
@@ -37293,6 +37308,7 @@
           "error_code": {
             "enum": [
               "model_unavailable",
+              "no_credit",
               "timeout",
               "invalid_output",
               "over_limit",

@@ -35,6 +35,7 @@ import {
 } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
+  rounds,
   projects,
   requestFiles,
   ticketAssignees,
@@ -54,6 +55,7 @@ import {
 } from '../repo/find-code-repo.ts';
 import { placesLearnedFrom } from '../repo/lessons-repo.ts';
 import { inTicket, reporterNames } from '../repo/request-repo.ts';
+import { flowsOutOfCredit } from './ai-task-resume.ts';
 import { ApiFailure } from './errors.ts';
 import { filesForRequest } from './evidence-service.ts';
 import { goOnAttaching, notThatOne } from './find-code-attach.ts';
@@ -706,6 +708,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
         .from(tickets)
         .where(and(inArray(tickets.id, ticketIds), isNull(tickets.deletedAt)))
     : [];
+  const unpaid = await outOfCreditOf(tx, seenTickets);
   const mine = new Set(
     seenTickets.length
       ? (
@@ -901,7 +904,9 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
         : null,
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],
       uncovered: hint?.uncovered ?? [],
-      ticket: ticket ? { ...ticketView(ticket), mine: mine.has(ticket.id) } : null,
+      ticket: ticket
+        ? { ...ticketView(ticket), mine: mine.has(ticket.id), no_credit: unpaid.has(ticket.id) }
+        : null,
       created_by: r.createdBy,
       said_by: said.get(r.id) ?? null,
       created_at: r.createdAt.toISOString(),
@@ -965,9 +970,28 @@ async function namesOf(tx: Tx, ids: string[]) {
   return new Map(rows.map((u) => [u.user_id, u]));
 }
 
+/** Those being fixed whose round waits for the model account to be topped up. */
+async function outOfCreditOf(tx: Tx, ts: (typeof tickets.$inferSelect)[]): Promise<Set<string>> {
+  const ids = ts.filter((x) => x.status === 'fixing').map((x) => x.id);
+  if (!ids.length) return new Set();
+  const now = await tx
+    .select({ id: tickets.id, flow: rounds.flowInstanceId })
+    .from(rounds)
+    .innerJoin(
+      tickets,
+      and(eq(tickets.id, rounds.ticketId), eq(tickets.currentRound, rounds.roundNo)),
+    )
+    .where(and(inArray(rounds.ticketId, ids), eq(rounds.status, 'fixing')));
+  const flows = await flowsOutOfCredit(
+    tx,
+    now.flatMap((x) => x.flow ?? []),
+  );
+  return new Set(now.flatMap((x) => (x.flow && flows.has(x.flow) ? x.id : [])));
+}
+
 function ticketView(
   t: typeof tickets.$inferSelect,
-): Omit<NonNullable<RequestView['ticket']>, 'mine'> {
+): Omit<NonNullable<RequestView['ticket']>, 'mine' | 'no_credit'> {
   const { id, no, title, status } = ticketSummary(t);
   return { id, no, title, status: status as NonNullable<RequestView['ticket']>['status'] };
 }

@@ -1,5 +1,5 @@
 {
-  "id": "d7215ae9-1e75-49ca-90db-af83e3ce57e2",
+  "id": "ae78f1b7-ad09-4b96-8177-fed3fa8e8d7a",
   "prevId": "91453261-4221-47d0-aa09-1221310e88c9",
   "version": "7",
   "dialect": "postgresql",
@@ -1902,6 +1902,28 @@
           ],
           "isUnique": false,
           "where": "kind = 'lesson_draft'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "work_items_task_resume_idx": {
+          "name": "work_items_task_resume_idx",
+          "columns": [
+            {
+              "expression": "(payload->'resume'->>'task_id')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "payload->'resume' is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -8276,12 +8298,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "external_id": {
-          "name": "external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "status": {
           "name": "status",
           "type": "text",
@@ -8387,7 +8403,7 @@
         "platform_confirms_ticket_key": {
           "name": "platform_confirms_ticket_key",
           "nullsNotDistinct": false,
-          "columns": ["ticket_id", "connector_id", "external_id"]
+          "columns": ["ticket_id"]
         }
       },
       "policies": {},
@@ -12571,18 +12587,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "joined_to": {
-          "name": "joined_to",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "same": {
-          "name": "same",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "decided_by": {
           "name": "decided_by",
           "type": "uuid",
@@ -12618,50 +12622,6 @@
         }
       },
       "indexes": {
-        "ticket_requests_joined_to_idx": {
-          "name": "ticket_requests_joined_to_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "joined_to",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "joined_to is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ticket_requests_ticket_idx": {
-          "name": "ticket_requests_ticket_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "ticket_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "ticket_id is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "ticket_requests_delivery_key": {
           "name": "ticket_requests_delivery_key",
           "columns": [
@@ -12804,15 +12764,6 @@
           "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "ticket_requests_joined_to_fk": {
-          "name": "ticket_requests_joined_to_fk",
-          "tableFrom": "ticket_requests",
-          "tableTo": "ticket_requests",
-          "columnsFrom": ["workspace_id", "joined_to"],
-          "columnsTo": ["workspace_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -12831,7 +12782,7 @@
         },
         "ticket_requests_status_check": {
           "name": "ticket_requests_status_check",
-          "value": "status in ('finding', 'asking', 'waiting', 'ticketed', 'joined', 'archived')"
+          "value": "status in ('finding', 'asking', 'waiting', 'ticketed', 'archived')"
         },
         "ticket_requests_reason_check": {
           "name": "ticket_requests_reason_check",
@@ -12844,10 +12795,6 @@
         "ticket_requests_ticketed_check": {
           "name": "ticket_requests_ticketed_check",
           "value": "(status = 'ticketed') = (ticket_id is not null)"
-        },
-        "ticket_requests_joined_check": {
-          "name": "ticket_requests_joined_check",
-          "value": "(status = 'joined') = (joined_to is not null)"
         },
         "ticket_requests_waiting_check": {
           "name": "ticket_requests_waiting_check",
@@ -14506,13 +14453,6 @@
         },
         "learn_from_feedback": {
           "name": "learn_from_feedback",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "join_same": {
-          "name": "join_same",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -21180,7 +21120,7 @@
         },
         "triage_results_error_check": {
           "name": "triage_results_error_check",
-          "value": "error_code in ('model_unavailable', 'timeout', 'invalid_output', 'over_limit', 'internal')"
+          "value": "error_code in ('model_unavailable', 'no_credit', 'timeout', 'invalid_output', 'over_limit', 'internal')"
         },
         "triage_results_run_no_check": {
           "name": "triage_results_run_no_check",

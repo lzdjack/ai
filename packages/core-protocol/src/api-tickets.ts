@@ -552,6 +552,8 @@ export const TicketSummary = Type.Object({
   help_reason: Nullable(Type.String()),
   /** the task doing the round's AI step asks its owner (06 §16.2 D6; group 「AI 在问你」) */
   question_open: Type.Boolean(),
+  /** the model's account has no money left: its fix goes on by itself once that is paid (06 §16.20.1 U11) */
+  no_credit: Type.Boolean(),
   /** it stopped because something is missing: what it is, as the AI named it (06 §16.20.1 U10) */
   missing: Nullable(Type.String()),
   /** it waits for its review: when it was done, how much was settled for the reviewer (01 §10.22) */
@@ -860,6 +862,8 @@ export const TicketDetail = Type.Object({
   source_recall: Nullable(SourceRecallView),
   /** the task doing the current round's AI step; null when none is (yet) */
   round_task: Nullable(RoundTaskView),
+  /** the model's account has no money left, which everyone who sees the ticket is told (06 §16.20.1 U11) */
+  no_credit: Type.Boolean(),
   /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
   plugin_cards: Type.Array(PluginCard),
   /** one per enabled plugin that set it */

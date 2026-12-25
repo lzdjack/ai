@@ -279,6 +279,7 @@ export function requestState(t: Translate, r: RequestView): { tone: Tone; text: 
       ? { tone: 'blue', text: t('request.st.in_review') }
       : { tone: 'gray', text: t('wb.status.in_review_other') };
   if (s === 'needs_help') return { tone: 'orange', text: t('request.st.needs_help') };
+  if (r.ticket?.no_credit) return { tone: 'orange', text: t('wb.status.no_credit') };
   return { tone: 'teal', text: t(s === 'fixing' ? 'request.st.fixing' : 'request.st.pending') };
 }
 
@@ -911,6 +912,12 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
   if (!r || r.progress) return null;
   const s = r.ticket?.status;
   const over = s === 'in_review' || s === 'approved' || s === 'done';
+  const halted =
+    s === 'needs_help'
+      ? t('request.st.needs_help')
+      : r.ticket?.no_credit
+        ? t('wb.status.no_credit')
+        : null;
   type Dot = 'done' | 'now' | 'ask' | 'next';
   const steps: { dot: Dot; title: string; sub: string }[] = [
     { dot: 'done', title: t('request.rail.heard'), sub: r.ticket?.title ?? r.title },
@@ -944,9 +951,9 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
               ),
             },
     {
-      dot: over ? 'done' : s === 'needs_help' ? 'ask' : r.ticket ? 'now' : 'next',
+      dot: over ? 'done' : halted ? 'ask' : r.ticket ? 'now' : 'next',
       title: t(over ? 'request.rail.fixed' : 'request.rail.fix'),
-      sub: s === 'needs_help' ? t('request.st.needs_help') : t('request.rail.fix.sub'),
+      sub: halted ?? t('request.rail.fix.sub'),
     },
     {
       dot: s === 'in_review' ? 'now' : over ? 'done' : 'next',

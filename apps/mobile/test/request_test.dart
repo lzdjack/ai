@@ -32,7 +32,7 @@ final _l = lookupL(const Locale('zh'));
 final _ago = DateTime.now().toUtc().subtract(const Duration(minutes: 3, seconds: 5)).toIso8601String();
 
 const _said = '补卡提交后一直转圈，没有提示。早上好几个人都这样。';
-const _ticket = {'id': 't1', 'no': 'M-105', 'title': '补卡提交后一直转圈', 'status': 'fixing', 'mine': true};
+const _ticket = {'id': 't1', 'no': 'M-105', 'title': '补卡提交后一直转圈', 'status': 'fixing', 'mine': true, 'no_credit': false};
 const _code = {
   'kind': 'code',
   'project_id': 'p1',
@@ -137,6 +137,7 @@ Map<String, Object?> _ticketDetail({String id = 't1', String status = 'fixing'})
   'cancelled': null,
   'can': {'merge': true},
   'source_recall': null,
+  'no_credit': false,
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],

@@ -233,7 +233,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           l.mHomeCardWaitingYou,
                           c.inkBlue,
                         ),
-                        (TicketGroup.botAsking, count([TicketGroup.botAsking]), l.mHomeCardBotAsking, c.inkOrange),
+                        (TicketGroup.botAsking, count([TicketGroup.botAsking]), l.wbGroupBotAsking, c.inkOrange),
                         (TicketGroup.botFixing, count([TicketGroup.botFixing]), l.mHomeCardBotFixing, c.inkBlue),
                       ]) ...[
                         if (g != TicketGroup.waitingYou) const SizedBox(width: 10),

@@ -68,9 +68,11 @@ export function EngineRouteCards(p: {
   const [editing, setEditing] = useState<EngineRouteView | 'new' | null>(null);
   const [copied, setCopied] = useState(false);
   const { platform, onError } = p;
+  // the last row names the main model: read again once it is another one
+  const main = p.ai.gateway.model;
   useEffect(() => {
     platform.engineRoutes().then(setList, (e) => onError(errText(e)));
-  }, [platform, onError]);
+  }, [platform, onError, main]);
   if (!list) return null;
 
   const days = list.score_days;

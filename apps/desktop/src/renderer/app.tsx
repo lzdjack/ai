@@ -1160,7 +1160,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       slots.closePage();
       setAiOpen(REMEMBERED);
       setDock('ai');
-    } else if (n.ref_type === 'team_agent') {
+    } else if (n.ref_type === 'team_agent' || n.ref_type === 'model') {
       slots.closePage();
       setSettingsSection('ai');
       setDock('settings');

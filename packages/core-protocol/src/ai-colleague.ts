@@ -224,7 +224,7 @@ export const AI_TASK_STATUSES = ['active', 'done', 'failed', 'cancelled'] as con
 /**
  * 任务卡上显示的状态（§16.2 D6）：系统按会话记录和任务表推算，自上而下取第一个符合的，不落库，模型也报不了。
  * stopped 有停止登记、failed 以失败结束、cancelled 取消了、done 做完了、review 系统判定通过等人审核、asking 有没答的
- * 提问或确认卡、queued 还没分到电脑或执行名额、stuck 太久没有新活动（只是提醒）、running 以上都不是
+ * 提问或确认卡、no_credit 模型账户没额度了，充值后自己接着做、queued 还没分到电脑或执行名额、stuck 太久没有新活动（只是提醒）、running 以上都不是
  */
 export const AI_TASK_STATES = [
   'stopped',
@@ -233,6 +233,7 @@ export const AI_TASK_STATES = [
   'done',
   'review',
   'asking',
+  'no_credit',
   'queued',
   'stuck',
   'running',

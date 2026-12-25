@@ -342,6 +342,8 @@ export const RequestView = Type.Object({
       status: Type.Enum([...TICKET_STATUSES]),
       /** the reader fixes it: its result waits for them */
       mine: Type.Boolean(),
+      /** being fixed, but stopped until the model account is topped up */
+      no_credit: Type.Boolean(),
     }),
   ),
   created_by: Nullable(Type.String()),
