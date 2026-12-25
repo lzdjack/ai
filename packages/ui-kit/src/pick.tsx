@@ -43,7 +43,15 @@ export function Pick<K extends string>(p: {
   useLayoutEffect(() => setAt(open && menu.current ? place(menu.current) : { up: false }), [open]);
   const shown = p.options.find(([k]) => k === p.value)?.[1] ?? p.value;
   return (
-    <span style={{ position: 'relative', ...p.style }}>
+    <span
+      style={{ position: 'relative', ...p.style }}
+      onKeyDown={(e) => {
+        // only the menu closes, not the dialog it is in
+        if (!open || e.key !== 'Escape') return;
+        e.stopPropagation();
+        setOpen(false);
+      }}
+    >
       <button
         type="button"
         className={`cc-select ${p.className ?? 'cc-select-sm'}`}
