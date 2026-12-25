@@ -188,7 +188,7 @@ class _Tile extends ConsumerWidget {
                 ],
                 QueuedState.failed => [
                   note(
-                    CupertinoIcons.exclamationmark_triangle,
+                    null,
                     x.fileGone
                         ? l.mOfflineFileGone
                         : (x.error ?? '').isEmpty
