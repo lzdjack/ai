@@ -1,4 +1,4 @@
-// What the form of a new ticket offers: the projects, their environments and who can fix in them. Read when the
+// Something said, handed over as a report (06 §16.20.1 第 29～30 条), and what 自己填更多 offers: the projects, their environments and who can fix in them. Read when the
 // form opens and kept in the phone's copy (core/local_store.dart), so that a ticket can be written without network
 // (定稿图 `移动端-离线-新建工单` screen 1); it is made once there is one (core/outbox.dart).
 import 'dart:async';
@@ -7,26 +7,31 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../l10n/app_localizations.dart';
 import 'change.dart' show rawDioProvider;
 import 'local_store.dart';
 import 'session.dart';
 
-/// What the form says, as it goes over the wire (`POST …/requests`, 06 §16.20.1 第 30 条), without the files.
+/// What was said, as it goes over the wire (`POST …/requests`, 06 §16.20.1 第 30 条), without the files. What was not filled in is not
+/// there: the AI finds it out.
 Map<String, Object?> requestBody({
   required String id,
   required String text,
-  required RequestFields fields,
-  required bool withoutEnv,
+  RequestFields fields = const RequestFields(),
+  bool withoutEnv = false,
 }) => {
   'id': id,
   'text': text,
-  'fields': {
-    // the generated toJson leaves enums as they are
-    ...jsonDecode(jsonEncode(fields)) as Map<String, Object?>,
+  // the generated toJson leaves enums as they are
+  if (jsonDecode(jsonEncode(fields)) as Map<String, Object?> case final f when f.isNotEmpty || withoutEnv)
     // null says that no environment is wanted, which the generated model can't tell from not saying
-    if (withoutEnv) 'repro_env_code': null,
-  },
+    'fields': {...f, if (withoutEnv) 'repro_env_code': null},
 };
+
+/// What the list calls it until it is sent: the first line, or the first file (request-ticket.ts `titleOf`).
+String titleOfRequest(L l, String text, List<String> files) =>
+    text.split('\n').map((x) => x.trim()).where((x) => x.isNotEmpty).firstOrNull ??
+    l.requestTitleOfFile(files.firstOrNull ?? '');
 
 /// Hands it over with its uploaded files; sent again under the same id it is taken once.
 Future<RequestView> sendRequest(Ref ref, String ws, Map<String, Object?> body, List<String> files) async {
@@ -40,14 +45,11 @@ Future<RequestView> sendRequest(Ref ref, String ws, Map<String, Object?> body, L
 }
 
 class NewTicketChoices {
-  const NewTicketChoices({required this.projects, required this.ready, required this.seeing, required this.envs});
+  const NewTicketChoices({required this.projects, required this.ready, required this.envs});
   final List<ProjectRow> projects;
 
   /// projects a ticket can be fixed in (a read-write repo: the readiness `code` item, as on PC)
   final Set<String> ready;
-
-  /// projects whose Bot runs on a model that may see pictures
-  final Set<String> seeing;
 
   /// each project's environments, in its own order
   final Map<String, List<EnvironmentRow>> envs;
@@ -55,14 +57,12 @@ class NewTicketChoices {
   Map<String, Object?> toJson() => {
     'projects': projects,
     'ready': [...ready],
-    'seeing': [...seeing],
     'envs': envs,
   };
 
   static NewTicketChoices fromJson(Map<String, Object?> j) => NewTicketChoices(
     projects: [for (final x in j['projects']! as List) ProjectRow.fromJson(x as Map<String, Object?>)],
     ready: {...(j['ready']! as List).cast<String>()},
-    seeing: {...(j['seeing']! as List).cast<String>()},
     envs: {
       for (final e in (j['envs']! as Map<String, Object?>).entries)
         e.key: [for (final x in e.value! as List) EnvironmentRow.fromJson(x as Map<String, Object?>)],
@@ -95,10 +95,6 @@ class NewTicketForm {
       ready: {
         for (final (i, p) in res.items.indexed)
           if (facts[i].$1.items.any((x) => x.key == ProjectReadinessItemKey.code && x.ok)) p.id,
-      },
-      seeing: {
-        for (final (i, p) in res.items.indexed)
-          if (facts[i].$1.seesPictures) p.id,
       },
       envs: {for (final (i, p) in res.items.indexed) p.id: facts[i].$2.items},
     );

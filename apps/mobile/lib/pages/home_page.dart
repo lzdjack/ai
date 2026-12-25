@@ -11,6 +11,7 @@ import '../api/export.dart';
 import '../core/ai_colleague.dart';
 import '../core/notices.dart';
 import '../core/outbox.dart';
+import '../core/request.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket_filter.dart';
@@ -32,6 +33,7 @@ class HomePage extends ConsumerStatefulWidget {
     required this.onOpen,
     required this.onBell,
     required this.onTicket,
+    required this.onRequest,
     required this.onAvatar,
   });
 
@@ -43,6 +45,9 @@ class HomePage extends ConsumerStatefulWidget {
 
   /// a ticket of the list, by its id
   final ValueChanged<String> onTicket;
+
+  /// a report without a ticket yet
+  final ValueChanged<String> onRequest;
 
   /// 设置, opened from the avatar
   final VoidCallback onAvatar;
@@ -80,6 +85,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
   }
 
+  /// What came of something said: its ticket, or itself until there is one.
+  void _open(RequestView r) => r.ticket == null ? widget.onRequest(r.id) : widget.onTicket(r.ticket!.id);
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -94,13 +102,19 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
     final online = ref.watch(onlineProvider);
     final readAt = ref.watch(ticketsReadAtProvider);
-    // 还没创建 (定稿图 `移动端-离线-新建工单` screens 2–3): written without network
+    // 还没交给 AI (定稿图 `移动端-离线-新建工单` screens 2–3): written without network
     final drafts = [
       for (final x in ref.watch(outboxProvider))
         if (x.draft != null) x,
     ];
     final unsent = drafts.where((x) => x.state == QueuedState.failed).length;
-    final reload = ref.read(ticketsProvider.notifier).reload;
+    // said, without a ticket yet: they stand among the tickets; what the filter asks for only tickets have
+    final said = filter.any ? const <RequestView>[] : ref.watch(openRequestsProvider).value ?? const <RequestView>[];
+    final names = ref.watch(memberNamesProvider);
+    Future<void> reload() async {
+      ref.invalidate(openRequestsProvider);
+      await ref.read(ticketsProvider.notifier).reload();
+    }
 
     return Builder(
       builder: (context) {
@@ -116,7 +130,11 @@ class _HomePageState extends ConsumerState<HomePage> {
               };
         final all = tickets.value ?? const <TicketSummary>[];
         final items = searched(all);
-        final groups = groupTickets(items, l, now);
+        final reports = [
+          for (final x in said)
+            if (q.isEmpty || x.title.toLowerCase().contains(q)) x,
+        ];
+        final groups = groupTickets(items, l, now, reports: (items: reports, me: me.id, names: names));
         int count(List<TicketGroup> gs) => gs.fold(0, (n, g) => n + (groups[g]?.length ?? 0));
         final shown = inCard(groups);
 
@@ -149,9 +167,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ),
                       _PlusButton(
                         onTap: () async {
-                          final createdId = await Navigator.of(context)
-                              .push<String>(CupertinoPageRoute<String>(builder: (_) => const NewTicketPage()));
-                          if (createdId != null && context.mounted) widget.onTicket(createdId);
+                          final r = await Navigator.of(context)
+                              .push<RequestView>(CupertinoPageRoute(builder: (_) => const NewTicketPage()));
+                          if (r != null && context.mounted) _open(r);
                         },
                       ),
                       const SizedBox(width: 8),
@@ -233,7 +251,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   TeamLayout(row: true, onUnbuilt: widget.onOpen),
-                  if (drafts.isNotEmpty) QueuedTickets(drafts, now: now),
+                  if (drafts.isNotEmpty) QueuedTickets(drafts, now: now, onMade: _open),
                   if (!tickets.hasValue && !tickets.hasError)
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
                   else if (tickets.hasError && !tickets.hasValue)
@@ -242,7 +260,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     SearchNone(
                       query: _search.text.trim(),
                       where: _filter == null ? null : groupTitle(l, _filter!),
-                      inAll: items.length,
+                      inAll: items.length + reports.length,
                       onAll: () => setState(() => _filter = null),
                       onAsk: _ask,
                     )
@@ -251,7 +269,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       text: all.isEmpty ? l.mFltNone : l.mFltNoneMine(all.length),
                       onClear: () => ref.read(ticketFilterProvider.notifier).set(const TicketFilter()),
                     )
-                  else if (shown.isEmpty && drafts.isEmpty && (tickets.value?.isEmpty ?? false))
+                  else if (shown.isEmpty && drafts.isEmpty && said.isEmpty && (tickets.value?.isEmpty ?? false))
                     BotWaiting(onSources: widget.onOpen)
                   else if (shown.isEmpty && drafts.isEmpty)
                     Padding(
@@ -284,7 +302,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                           for (final (i, row) in e.value.indexed) ...[
                             if (i > 0)
                               Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
-                            _TicketTile(row: row, onTap: () => widget.onTicket(row.ticket.id)),
+                            _TicketTile(
+                              row: row,
+                              onTap: () => row.request ? widget.onRequest(row.id) : widget.onTicket(row.id),
+                            ),
                           ],
                         ],
                       ),
@@ -346,7 +367,7 @@ class _TicketTile extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          row.ticket.title,
+                          row.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: c.text),

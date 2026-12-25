@@ -1,16 +1,18 @@
-// 还没创建 on the ticket list (定稿图 `移动端-离线-新建工单` screens 2–3): tickets written without network, with their
+// 还没交给 AI on the ticket list (定稿图 `移动端-离线-新建工单` screens 2–3): tickets written without network, with their
 // files, waiting for it, on their way, or turned down (core/outbox.dart).
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/export.dart';
 import '../core/outbox.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
+import 'new_ticket_page.dart';
 
 /// Why something was not kept on the phone, in words.
 String keepRefusal(L l, KeepRefusal r) => switch (r) {
@@ -21,8 +23,11 @@ String keepRefusal(L l, KeepRefusal r) => switch (r) {
 };
 
 class QueuedTickets extends StatelessWidget {
-  const QueuedTickets(this.items, {super.key, required this.now});
+  const QueuedTickets(this.items, {super.key, required this.now, required this.onMade});
   final List<Queued> items;
+
+  /// one written anew was handed over
+  final ValueChanged<RequestView> onMade;
   final DateTime now;
 
   @override
@@ -52,7 +57,7 @@ class QueuedTickets extends StatelessWidget {
             children: [
               for (final (i, x) in items.indexed) ...[
                 if (i > 0) Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
-                _Tile(x, now: now),
+                _Tile(x, now: now, onMade: onMade),
               ],
             ],
           ),
@@ -63,7 +68,8 @@ class QueuedTickets extends StatelessWidget {
 }
 
 class _Tile extends ConsumerWidget {
-  const _Tile(this.x, {required this.now});
+  const _Tile(this.x, {required this.now, required this.onMade});
+  final ValueChanged<RequestView> onMade;
   final Queued x;
   final DateTime now;
 
@@ -182,7 +188,7 @@ class _Tile extends ConsumerWidget {
                 ],
                 QueuedState.failed => [
                   note(
-                    CupertinoIcons.exclamationmark_triangle,
+                    null,
                     x.fileGone
                         ? l.mOfflineFileGone
                         : (x.error ?? '').isEmpty
@@ -190,7 +196,12 @@ class _Tile extends ConsumerWidget {
                         : l.mOfflineFailed(x.error!),
                     c.inkRed,
                   ),
-                  if (!x.fileGone) link(l.mOfflineResend, () => ref.read(outboxProvider.notifier).retry(x.id)),
+                  // written anew under the same id, so that it is still made once
+                  link(l.mOfflineEdit, () async {
+                    final r = await Navigator.of(context)
+                        .push<RequestView>(CupertinoPageRoute(builder: (_) => NewTicketPage(edit: x)));
+                    if (r != null) onMade(r);
+                  }),
                   link(l.mOfflineDelete, () => _delete(context, ref)),
                 ],
               },

@@ -20,6 +20,9 @@ import 'session.dart';
 /// at most this many pictures go with one send-back or question (core-protocol ATTACHMENTS_PER_MESSAGE)
 const attachmentsPerMessage = 6;
 
+/// at most this many pictures and recordings go with something said (core-protocol ATTACHMENTS_PER_REQUEST)
+const attachmentsPerRequest = 10;
+
 /// the largest picture and recording (core-protocol ATTACHMENT_LIMIT, RECORDING_LIMIT)
 const _pictureLimit = 10 * 1024 * 1024;
 const _recordingLimit = 100 * 1024 * 1024;
@@ -197,6 +200,7 @@ class NewFile {
     this.uploaded = false,
     this.sending = false,
     this.failed,
+    this.keptAs,
   });
   final int key;
   final String name;
@@ -215,6 +219,9 @@ class NewFile {
   /// why it was not uploaded
   final ApiFailure? failed;
 
+  /// its file in the outbox's folder, when it is kept there already (去改)
+  final String? keptAs;
+
   bool get recording => bytes == null;
 
   NewFile _now({bool uploaded = false, bool sending = false, ApiFailure? failed}) => NewFile(
@@ -228,6 +235,7 @@ class NewFile {
     uploaded: uploaded,
     sending: sending,
     failed: failed,
+    keptAs: keptAs,
   );
 }
 
@@ -241,7 +249,7 @@ class NewFiles {
   /// why the last pick was not taken
   final FileRefusal? refused;
 
-  bool get full => items.length >= attachmentsPerMessage;
+  bool get full => items.length >= attachmentsPerRequest;
   int get failed => items.where((x) => x.failed != null).length;
   bool get sending => items.any((x) => x.sending);
 }
@@ -306,6 +314,25 @@ class NewFilesNotifier extends Notifier<NewFiles> {
           : null,
     );
   }
+
+  /// Those of one written before (去改): read from where they are kept, uploaded anew.
+  void restore(
+    List<({String file, String name, String type, int size, Stream<List<int>> Function() read, Uint8List? bytes})> was,
+  ) => state = NewFiles(
+    items: [
+      for (final x in was)
+        NewFile(
+          name: x.name,
+          key: _next++,
+          id: newUuid(),
+          type: x.type,
+          size: x.size,
+          read: x.read,
+          bytes: x.bytes,
+          keptAs: x.file,
+        ),
+    ],
+  );
 
   void _add(NewFile x, FileRefusal? refused) =>
       state = NewFiles(items: [...state.items, if (refused == null && !state.full) x], refused: refused);

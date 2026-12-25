@@ -19,7 +19,10 @@ import '../ui_spec/ui_card.dart';
 
 /// 工单对话页顶部的团队同事分诊区（01 §10.17）
 class TicketTriageSection extends ConsumerStatefulWidget {
-  const TicketTriageSection({super.key, required this.ticket, this.onOpenTicketRef});
+  const TicketTriageSection({super.key, required this.ticket, this.onOpenTicketRef, this.gap = 0});
+
+  /// the room under it, none when there is nothing to show
+  final double gap;
 
   final TicketDetail ticket;
   final void Function(String ref)? onOpenTicketRef;
@@ -270,58 +273,61 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         if (h.id != latest?.id) h,
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 顶部细分隔线「团队同事 · 分诊」
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              Expanded(child: Container(height: 1, color: c.hair)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(l.triageCardHeader(agentName), style: TextStyle(fontSize: 12, color: c.text3)),
-              ),
-              Expanded(child: Container(height: 1, color: c.hair)),
-            ],
-          ),
-        ),
-        // 更早的分诊折叠条
-        for (final h in olderHistory)
+    return Padding(
+      padding: EdgeInsets.only(bottom: widget.gap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 顶部细分隔线「团队同事 · 分诊」
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: CcPill(
-              icon: CupertinoIcons.clock,
-              iconColor: c.text3,
-              text: l.triageHistoryItem(shortTimeOf(h.finishedAt ?? h.queuedAt, l), h.runNo),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Expanded(child: Container(height: 1, color: c.hair)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(l.triageCardHeader(agentName), style: TextStyle(fontSize: 12, color: c.text3)),
+                ),
+                Expanded(child: Container(height: 1, color: c.hair)),
+              ],
             ),
           ),
-        // 最新一次分诊卡
-        if (latest != null) _buildLatestCard(context, view, latest, agentName),
-        // 补充信息请求卡（站内表单 / 原单评论）
-        for (final req in view.infoRequests) ...[
-          const SizedBox(height: 10),
-          _buildInfoRequestCard(context, view, req, agentName),
+          // 更早的分诊折叠条
+          for (final h in olderHistory)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: CcPill(
+                icon: CupertinoIcons.clock,
+                iconColor: c.text3,
+                text: l.triageHistoryItem(shortTimeOf(h.finishedAt ?? h.queuedAt, l), h.runNo),
+              ),
+            ),
+          // 最新一次分诊卡
+          if (latest != null) _buildLatestCard(context, view, latest, agentName),
+          // 补充信息请求卡（站内表单 / 原单评论）
+          for (final req in view.infoRequests) ...[
+            const SizedBox(height: 10),
+            _buildInfoRequestCard(context, view, req, agentName),
+          ],
+          // 第 1 轮在等负责人 / 没等分诊条
+          if (widget.ticket.rounds.isEmpty && widget.ticket.missingFixer) ...[
+            const SizedBox(height: 10),
+            CcPill(
+              icon: CupertinoIcons.person_crop_circle_badge_exclam,
+              iconColor: c.inkOrange,
+              text: l.triageRoundWaitOwner,
+            ),
+          ] else if (latest?.status == TriageResultViewStatus.failed) ...[
+            const SizedBox(height: 10),
+            CcPill(icon: CupertinoIcons.arrow_right_circle, iconColor: c.text3, text: l.mTriageRound1NoWait),
+          ],
+          if (_error != null) CcErrorText(_error!),
+          if (_toast != null) ...[
+            const SizedBox(height: 8),
+            CcToast(icon: CupertinoIcons.checkmark_circle_fill, iconColor: c.inkGreen, text: _toast!),
+          ],
         ],
-        // 第 1 轮在等负责人 / 没等分诊条
-        if (widget.ticket.rounds.isEmpty && widget.ticket.missingFixer) ...[
-          const SizedBox(height: 10),
-          CcPill(
-            icon: CupertinoIcons.person_crop_circle_badge_exclam,
-            iconColor: c.inkOrange,
-            text: l.triageRoundWaitOwner,
-          ),
-        ] else if (latest?.status == TriageResultViewStatus.failed) ...[
-          const SizedBox(height: 10),
-          CcPill(icon: CupertinoIcons.arrow_right_circle, iconColor: c.text3, text: l.mTriageRound1NoWait),
-        ],
-        if (_error != null) CcErrorText(_error!),
-        if (_toast != null) ...[
-          const SizedBox(height: 8),
-          CcToast(icon: CupertinoIcons.checkmark_circle_fill, iconColor: c.inkGreen, text: _toast!),
-        ],
-      ],
+      ),
     );
   }
 

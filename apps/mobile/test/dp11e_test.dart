@@ -12,8 +12,6 @@ import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/acceptance_card.dart';
-import 'package:cloudcraft/pages/attachment_parts.dart' show AttachedFiles;
-import 'package:cloudcraft/pages/new_ticket_page.dart';
 import 'package:cloudcraft/pages/release_page.dart' show ReleaseDock;
 import 'package:cloudcraft/ui/page_parts.dart' show CcSheet;
 import 'package:cloudcraft/ui/widgets.dart';
@@ -460,7 +458,13 @@ void main() {
       if (p == '/v1/workspaces/ws1/tickets/t1/review' && req.method == 'POST') {
         sent = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
         approved = true;
-        return (200, _ticketDetail(status: 'approved', acceptance: _acceptance(confirmedBy: '林某')));
+        return (
+          200,
+          _ticketDetail(
+            status: 'approved',
+            acceptance: _acceptance(confirmedBy: '林某'),
+          ),
+        );
       }
       if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
       if (p.endsWith('/releases')) {
@@ -533,228 +537,6 @@ void main() {
     expect(find.textContaining('这一轮又交了新的改动，看完最新一版再审'), findsOneWidget);
   });
 
-  testWidgets('manual new ticket from + button loads fixers, picks kind and assignee, and opens ticket', (
-    tester,
-  ) async {
-    Map<String, Object?>? createdBody;
-    var askedBlocked = false;
-    var dropped = false;
-    PickedRecording? recording;
-    final tickets = <Map<String, Object?>>[];
-
-    final server = _FakeServer((req) {
-      final p = req.path;
-      if (p == '/v1/workspaces/ws1/tickets') {
-        return (200, {'items': tickets.map(_ticketSummary).toList(), 'next_cursor': null, 'has_more': false});
-      }
-      if (p == '/v1/workspaces/ws1/projects') {
-        return (
-          200,
-          {
-            'items': [
-              {'id': 'p0', 'name': '网关', 'slug': 'gateway', 'rev': 1},
-              {'id': 'p1', 'name': 'my-test', 'slug': 'my-test', 'rev': 1},
-            ],
-            'next_cursor': null,
-            'has_more': false,
-          },
-        );
-      }
-      final readiness = RegExp(r'^/v1/workspaces/ws1/projects/(p\d)/readiness$').firstMatch(p);
-      if (readiness != null) {
-        final ok = readiness.group(1) == 'p1';
-        return (
-          200,
-          {
-            'ready': ok,
-            'sees_pictures': false,
-            'items': [
-              {'key': 'code', 'ok': ok, 'required': true, 'hint_code': 'project.readiness.code.ok'},
-            ],
-          },
-        );
-      }
-      if (p == '/v1/workspaces/ws1/projects/p0/environments') {
-        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
-      }
-      if (p == '/v1/workspaces/ws1/projects/p1/environments') {
-        return (
-          200,
-          {
-            'items': [
-              {'id': 'e1', 'env_code': 'test', 'env_tier': 'test_gate', 'name': '测试环境', 'entry_url': 'http://t'},
-              {'id': 'e2', 'env_code': 'pre', 'env_tier': 'custom', 'name': '预发', 'entry_url': 'https://pre.t/a'},
-              {'id': 'e3', 'env_code': 'prod', 'env_tier': 'production', 'name': '正式环境', 'entry_url': 'https://t'},
-            ],
-            'next_cursor': null,
-            'has_more': false,
-          },
-        );
-      }
-      if (p == '/v1/workspaces/ws1/projects/p0/fixers') askedBlocked = true;
-      if (p == '/v1/workspaces/ws1/projects/p1/fixers') {
-        return (
-          200,
-          {
-            'items': [
-              {'user_id': 'u1', 'name': '林某', 'avatar': null, 'open_count': 1},
-              {'user_id': 'u2', 'name': '王某', 'avatar': null, 'open_count': 3},
-            ],
-          },
-        );
-      }
-      if (p == '/v1/workspaces/ws1/request-files') {
-        final name = '${req.queryParameters['name']}'.split('.').last;
-        // the server fails on the recording, once
-        if (name == 'mov' && !dropped) {
-          dropped = true;
-          return (500, {'code': 'app.error', 'message': '出错了'});
-        }
-        // kept under the number the phone gave it
-        return (201, {'id': req.queryParameters['file_id'], 'name': name});
-      }
-      if (p == '/v1/workspaces/ws1/requests' && req.method == 'POST') {
-        createdBody = Map<String, Object?>.from(jsonDecode(jsonEncode(req.data)) as Map);
-        final title = (createdBody!['fields']! as Map)['title']! as String;
-        final created = _ticketDetail(id: 't-new', no: 'M-9', title: title);
-        created['attachments'] = [
-          {'id': 'att-shot.png', 'name': 'shot.png', 'content_type': 'image/png', 'size_bytes': 70},
-          {'id': 'att-rec.mov', 'name': 'rec.mov', 'content_type': 'video/quicktime', 'size_bytes': 3},
-        ];
-        tickets.add(created);
-        return (
-          201,
-          {
-            'id': createdBody!['id'],
-            'origin': 'manual',
-            'status': 'ticketed',
-            'reason': null,
-            'title': title,
-            'text': createdBody!['text'],
-            'masked': false,
-            'files': created['attachments'],
-            'source': null,
-            'place': {'project_id': 'p1', 'by': 'person', 'sure': true},
-            'evidence': <Object>[],
-            'others': <Object>[],
-            'looking': null,
-            'question': null,
-            'moved': null,
-            'helper': null,
-            'handed_to': null,
-            'progress': null,
-            'attach': null,
-            'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
-            'candidate_project_ids': <Object>[],
-            'uncovered': <Object>[],
-            'ticket': {'id': 't-new', 'no': 'M-9', 'title': title, 'status': 'pending'},
-            'created_by': 'u1',
-            'created_at': '2026-12-23T08:00:00Z',
-            'rev': 1,
-          },
-        );
-      }
-      if (p == '/v1/workspaces/ws1/tickets/t-new') return (200, tickets.first);
-      if (p.endsWith('/plugins/installed') || p.endsWith('/layouts')) return (200, {'items': <Object>[]});
-      if (p.endsWith('/releases')) {
-        return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
-      }
-      if (p.endsWith('/triage')) return (404, {'code': 'not_found', 'message': 'none'});
-      if (p.contains('/ai/sessions')) return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false});
-      return (200, <String, Object>{});
-    });
-
-    await _start(tester, server, recording: () => recording);
-
-    await tester.tap(find.byIcon(CupertinoIcons.add));
-    await _settle(tester);
-    expect(find.byType(NewTicketPage), findsOneWidget);
-    final l = lookupL(const Locale('zh'));
-    // a project with no editable repo is listed but can't be picked; the first one that can is
-    expect(find.text(l.wbNewProjectNoRepo('网关')), findsOneWidget);
-    expect(find.text(l.wbNewProjectReady('my-test')), findsOneWidget);
-    expect(find.text('测试环境'), findsOneWidget);
-    expect(find.text('林某（我）'), findsOneWidget);
-    await tester.tap(find.text(l.wbNewProjectNoRepo('网关')));
-    await _settle(tester);
-    expect(askedBlocked, isFalse);
-    expect(find.text('林某（我）'), findsOneWidget);
-
-    await tester.tap(find.text('需求'));
-    await _settle(tester);
-
-    await tester.tap(find.text('林某（我）'));
-    await _settle(tester);
-    expect(find.text('手上 3 张'), findsOneWidget);
-    expect(find.text('只列这个项目里能修单的成员'), findsOneWidget);
-    await tester.tap(find.text('王某'));
-    await _settle(tester);
-
-    final fields = find.byType(CupertinoTextField);
-    await tester.enterText(fields.first, '下单页加优惠券说明');
-    await tester.enterText(fields.last, '满 100 减 20 说明文字');
-    await _settle(tester);
-
-    // where the Bot reproduces it: every environment, or none
-    await tester.tap(find.text('测试环境'));
-    await _settle(tester);
-    expect(find.text(l.wbNewEnvReadonly), findsOneWidget);
-    expect(find.text(l.wbNewEnvOff), findsOneWidget);
-    await tester.tap(find.text('预发'));
-    await _settle(tester);
-
-    // a screenshot and a recording; a file the server does not take is refused at once
-    await tester.ensureVisible(find.text(l.mNewFoot));
-    await tester.tap(find.text(l.mNewShot));
-    await _settle(tester);
-    recording = (name: 'x.avi', type: 'video/avi', size: 3, read: () => Stream.value([1, 2, 3]));
-    await tester.tap(find.text(l.mNewRecording));
-    await _settle(tester);
-    expect(find.text(l.errorAttachmentBadFile), findsOneWidget);
-    recording = (name: 'rec.mov', type: 'video/quicktime', size: 3, read: () => Stream.value([1, 2, 3]));
-    await tester.tap(find.text(l.mNewRecording));
-    await _settle(tester);
-    expect(find.text(l.errorAttachmentBadFile), findsNothing);
-    expect(find.text(l.mNewFilesNote(attachmentsPerMessage, 2)), findsOneWidget);
-    expect(server.uploads, isEmpty);
-
-    // 创建 uploads them first: one did not make it, so there is no ticket yet
-    await tester.tap(find.text('创建'));
-    await _settle(tester);
-    expect(find.text(l.mNewFilesFailed(1)), findsOneWidget);
-    expect(createdBody, isNull);
-    await tester.tap(find.text(l.wbNewFilesRetry));
-    await _settle(tester);
-    expect(find.text(l.mNewFilesFailed(1)), findsNothing);
-
-    await tester.tap(find.text('创建'));
-    await _settle(tester);
-
-    // the screenshot went up once, the recording twice
-    expect(
-      [for (final (name, type, _) in server.uploads) (name, type)],
-      [
-        ('${l.mNewShot}-1.png', 'image/png'),
-        ('${l.mNewRecording}-3.mov', 'video/quicktime'),
-        ('${l.mNewRecording}-3.mov', 'video/quicktime'),
-      ],
-    );
-    expect(server.uploads.last.$3, [1, 2, 3]);
-    final said = createdBody!['fields']! as Map;
-    expect(said['repro_env_code'], 'pre');
-    expect(said['project_id'], 'p1');
-    expect(createdBody?['file_ids'], [server.uploadIds.first, server.uploadIds.last]);
-    // the recording went again under its own number, so the server keeps it once
-    expect(server.uploadIds[1], server.uploadIds[2]);
-    expect(said['title'], '下单页加优惠券说明');
-    expect(said['kind'], 'requirement');
-    expect(said['assignee_user_id'], 'u2');
-    expect(find.text('M-9'), findsOneWidget);
-    // the conversation opens with what it was made with
-    expect(find.byType(AttachedFiles), findsOneWidget);
-    expect(find.textContaining(l.wbFlowCreatedIn('测试环境')), findsOneWidget);
-  });
-
   test('a merge-only delivery of two repositories lists each one with its own reviewers', () {
     final json = _trunkDelivery(merged: false);
     List<Object?> of(String key, String repo, void Function(Map<String, Object?> x) change) => [
@@ -805,7 +587,10 @@ void main() {
       me: 'u1',
       l: lookupL(const Locale('zh')),
     );
-    expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [('lib', '林某 通过', '已合入'), ('app', '审核人：赵某', '等审核')]);
+    expect(vm.trunk!.repos.map((r) => (r.name, r.sub, r.tag.text)), [
+      ('lib', '林某 通过', '已合入'),
+      ('app', '审核人：赵某', '等审核'),
+    ]);
     expect(vm.trunk!.merged, isFalse);
     expect(vm.trunk!.steps.map((s) => s.tone), [StepTone.ok, StepTone.ok, StepTone.you, StepTone.wait]);
   });

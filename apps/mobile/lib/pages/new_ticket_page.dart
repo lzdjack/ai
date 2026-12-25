@@ -1,7 +1,9 @@
-// Manual ticket creation page (01 §10.18, 06 §17.1 #1 #17, 定稿图 `移动端-工单-确认验收检查与手动建单` screen 3,
-// `移动端-手动建单-环境与附件`).
-// Opened from the top-right 「+」 button on the ticket list. Returns the newly created ticket ID on success. Without
-// network (定稿图 `移动端-离线-新建工单`) the ticket waits on the phone with its files (core/outbox.dart).
+// 哪里不对？ (01 §10.21, 06 §16.20.1 第 29～30 条; 定稿图 `移动端-新建工单-说一句` screen 1): a few words, a
+// picture or a recording, and it is the AI's; 自己填更多 for who already knows where, how urgent, who and in which
+// environment. Without network (定稿图 `移动端-离线-新建工单` screens 1, 4) it waits on the phone with its files
+// (core/outbox.dart), and one that was turned down is written anew here (去改).
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +12,7 @@ import '../core/attachments.dart';
 import '../core/new_ticket.dart';
 import '../core/outbox.dart';
 import '../core/push.dart' show newUuid;
+import '../core/request.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart';
@@ -20,145 +23,148 @@ import '../ui/widgets.dart';
 import 'attachment_parts.dart';
 import 'outbox_parts.dart';
 
+/// at most this much is said (core-protocol REQUEST_TEXT_MAX)
+const _textMax = 4000;
+
+/// Pops with the report once it is handed over; with nothing when it was kept on the phone, or left.
 class NewTicketPage extends ConsumerStatefulWidget {
-  const NewTicketPage({super.key});
+  const NewTicketPage({super.key, this.edit});
+
+  /// 去改: one that waits on the phone
+  final Queued? edit;
 
   @override
   ConsumerState<NewTicketPage> createState() => _NewTicketPageState();
 }
 
+/// the environment it is to be reproduced in; null: by tests alone
+typedef _Env = ({String? code});
+
 class _NewTicketPageState extends ConsumerState<NewTicketPage> {
-  final _title = TextEditingController();
-  final _steps = TextEditingController();
-  final _titleFocus = FocusNode();
-  final _stepsFocus = FocusNode();
+  final _text = TextEditingController();
+  final _focus = FocusNode();
 
-  List<ProjectRow> _projects = const [];
-  var _loadingProjects = true;
-  String? _projectId;
+  /// 自己填更多 is open
+  var _more = false;
 
-  /// projects a ticket can be fixed in (a read-write repo: the readiness `code` item, as on PC)
-  Set<String> _ready = const {};
+  /// null: not read yet
+  NewTicketChoices? _choices;
+  String? _choicesError;
 
-  /// each project's environments, in its own order
-  Map<String, List<EnvironmentRow>> _envs = const {};
-
-  /// projects whose Bot runs on a model that may see pictures
-  Set<String> _seeing = const {};
-
-  /// where Bot reproduces the problem; not chosen: the project's first test environment
-  ({EnvironmentRow? env})? _envChoice;
+  /// each null until chosen: the AI finds it out
+  String? _placeId;
+  RequestFieldsPriority? _priority;
+  String? _fixerId;
+  _Env? _env;
 
   List<ProjectFixer> _fixers = const [];
-  var _loadingFixers = false;
-  String? _assigneeId;
-
-  var _kind = RequestFieldsKind.bug;
-  var _priority = RequestFieldsPriority.p1;
-  var _submitting = false;
+  var _busy = false;
   String? _error;
 
-  /// without network, and the projects were never read on this phone
-  var _unread = false;
+  /// the files of the one written before are being read
+  var _restoring = false;
 
-  /// the ticket's id, made here: sent again when no answer came, the ticket is made once
-  final _id = newUuid();
+  /// its id, made here: sent again when no answer came, it is taken once
+  late final _id = widget.edit?.id ?? newUuid();
 
   @override
   void initState() {
     super.initState();
-    _title.addListener(() => setState(() {}));
-    _steps.addListener(() => setState(() {}));
-    _titleFocus.addListener(() => setState(() {}));
-    _stepsFocus.addListener(() => setState(() {}));
-    _loadProjects();
+    _text.addListener(() => setState(() {}));
+    _focus.addListener(() => setState(() {}));
+    if (widget.edit != null) unawaited(_restore(widget.edit!));
+    unawaited(_loadChoices());
   }
 
   @override
   void dispose() {
-    _title.dispose();
-    _steps.dispose();
-    _titleFocus.dispose();
-    _stepsFocus.dispose();
+    _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
-  Future<void> _loadProjects() async {
-    final ws = ref.read(authProvider).workspaceId;
-    if (ws == null) return;
-    setState(() {
-      _loadingProjects = true;
-      _error = null;
-    });
+  Future<void> _restore(Queued x) async {
+    final request = x.draft!.request;
+    _text.text = request['text'] as String? ?? '';
+    if (request['fields'] case final Map<String, Object?> raw) {
+      final f = RequestFields.fromJson(raw);
+      _placeId = f.projectId;
+      _priority = f.priority;
+      _fixerId = f.assigneeUserId;
+      if (raw.containsKey('repro_env_code')) _env = (code: f.reproEnvCode);
+      _more = true;
+    }
+    _restoring = true;
+    try {
+      final was = await ref.read(outboxProvider.notifier).filesOf(x);
+      final files = [
+        for (final (:file, :at) in was)
+          (
+            file: file.file,
+            name: file.name,
+            type: file.type,
+            size: file.size,
+            read: at.openRead,
+            bytes: file.picture ? await at.readAsBytes() : null,
+          ),
+      ];
+      if (!mounted) return;
+      ref.read(newFilesProvider.notifier).restore(files);
+      if (was.length < x.draft!.files.length) setState(() => _error = L.of(context).mOfflineFileGone);
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  Future<void> _loadChoices() async {
     try {
       final got = await ref.read(newTicketFormProvider).choices();
       if (!mounted) return;
-      final first = got.projects.where((p) => got.ready.contains(p.id)).firstOrNull;
       setState(() {
-        _projects = got.projects;
-        _ready = got.ready;
-        _envs = got.envs;
-        _seeing = got.seeing;
-        _projectId = first?.id;
-        _loadingProjects = false;
+        _choices = got;
+        _choicesError = null;
       });
-      if (first != null) await _loadFixers(first.id);
+      // it can't be fixed there any more
+      if (_placeId != null && !got.ready.contains(_placeId)) _choosePlace(null);
+      if (_placeId != null) await _loadFixers(_placeId!);
     } on Object catch (e) {
       if (!mounted) return;
       final f = ApiFailure.from(e);
-      setState(() {
-        _loadingProjects = false;
-        _unread = f.offline;
-        _error = f.offline ? null : f.message;
-      });
+      setState(() => _choicesError = f.offline ? L.of(context).mOfflineNoChoices : f.message);
     }
   }
 
-  Future<void> _loadFixers(String projectId) async {
-    final ws = ref.read(authProvider).workspaceId;
-    if (ws == null) return;
-    final meId = ref.read(authProvider).me?.id;
-    setState(() {
-      _loadingFixers = true;
-      _fixers = const [];
-      _assigneeId = null;
-    });
+  Future<void> _loadFixers(String place) async {
     try {
-      final fixers = await ref.read(newTicketFormProvider).fixers(projectId);
-      if (!mounted || _projectId != projectId) return;
-      final self = fixers.where((x) => x.userId == meId).firstOrNull;
+      final got = await ref.read(newTicketFormProvider).fixers(place);
+      if (!mounted || _placeId != place) return;
       setState(() {
-        _fixers = fixers;
-        _assigneeId = (self ?? fixers.firstOrNull)?.userId;
-        _loadingFixers = false;
+        _fixers = got;
+        if (!got.any((x) => x.userId == _fixerId)) _fixerId = null;
       });
     } on Object {
-      if (!mounted || _projectId != projectId) return;
-      setState(() => _loadingFixers = false);
+      // the row keeps what goes without choosing
     }
   }
 
-  void _selectProject(String id) {
-    if (_projectId == id) return;
+  void _choosePlace(String? id) {
+    if (_placeId == id) return;
     setState(() {
-      _projectId = id;
-      _envChoice = null;
+      _placeId = id;
+      _fixerId = null;
+      _env = null;
+      _fixers = const [];
     });
-    _loadFixers(id);
+    if (id != null) unawaited(_loadFixers(id));
   }
 
-  List<EnvironmentRow> get _projectEnvs => _envs[_projectId] ?? const [];
+  List<EnvironmentRow> get _envs => _choices?.envs[_placeId] ?? const [];
 
-  /// null: reproduced by tests alone
-  EnvironmentRow? get _env =>
-      _envChoice == null ? _projectEnvs.where((e) => e.envTier == 'test_gate').firstOrNull : _envChoice!.env;
-
-  /// a title, and words or a file; a file that did not go up is tried again or taken off first
+  /// words or a file; a file that did not go up is tried again or taken off first
   bool _canSubmit(NewFiles files) =>
-      !_submitting &&
-      _projectId != null &&
-      _title.text.trim().isNotEmpty &&
-      (_steps.text.trim().isNotEmpty || files.items.isNotEmpty) &&
+      !_busy &&
+      !_restoring &&
+      (_text.text.trim().isNotEmpty || files.items.isNotEmpty) &&
       files.failed == 0 &&
       !files.sending;
 
@@ -167,72 +173,68 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     final ws = ref.read(authProvider).workspaceId;
     if (ws == null) return;
     setState(() {
-      _submitting = true;
+      _busy = true;
       _error = null;
     });
-    final env = _env;
-    final title = _title.text.trim();
     final request = requestBody(
       id: _id,
-      text: _steps.text.trim(),
+      text: _text.text.trim(),
       fields: RequestFields(
-        projectId: _projectId,
-        title: title,
+        projectId: _placeId,
         priority: _priority,
-        kind: _kind,
-        assigneeUserId: _assigneeId,
-        reproEnvCode: env?.envCode,
+        assigneeUserId: _fixerId,
+        reproEnvCode: _env?.code,
       ),
-      withoutEnv: env == null && _projectEnvs.isNotEmpty,
+      withoutEnv: _env != null && _env!.code == null,
     );
     try {
-      if (!ref.read(onlineProvider)) return await _keep(title, request);
+      if (!ref.read(onlineProvider)) return await _keep(request);
       final files = await ref.read(newFilesProvider.notifier).sendAll();
       if (!mounted) return;
       if (files == null) {
-        // the network went as they were sent: the ticket waits with them; one the server turned down is shown
+        // the network went as they were sent: it waits with them; one the server turned down is shown
         final failed = ref.read(newFilesProvider).items.map((x) => x.failed).nonNulls;
-        if (failed.every((x) => x.offline)) await _keep(title, request);
+        if (failed.every((x) => x.offline)) await _keep(request);
         return;
       }
       final res = await ref.read(newTicketFormProvider).send(ws, request, files);
+      if (widget.edit != null) await ref.read(outboxProvider.notifier).remove(_id);
+      ref.invalidate(openRequestsProvider);
       ref.invalidate(ticketsProvider);
-      if (mounted) Navigator.of(context).pop(res.ticket?.id);
+      if (mounted) Navigator.of(context).pop(res);
     } on Object catch (e) {
       if (!mounted) return;
       final f = ApiFailure.from(e);
-      if (f.offline) return await _keep(title, request);
-      setState(() => _error = L.of(context).ticketActionFailed(f.message));
+      if (f.offline) return await _keep(request);
+      setState(() => _error = f.message);
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   /// Without network: it waits on the phone, files and all, and the list shows it (core/outbox.dart).
-  Future<void> _keep(String title, Map<String, Object?> request) async {
+  Future<void> _keep(Map<String, Object?> request) async {
+    final l = L.of(context);
     final files = ref.read(newFilesProvider.notifier).toKeep();
+    final title = titleOfRequest(l, request['text']! as String, [for (final x in files) x.name]);
     final refused = await ref.read(outboxProvider.notifier).putTicket(title, request, files);
     if (!mounted) return;
     if (refused == null) return Navigator.of(context).pop();
-    setState(() => _error = keepRefusal(L.of(context), refused));
+    setState(() => _error = keepRefusal(l, refused));
   }
 
-  Future<void> _pickFixer() async {
-    if (_fixers.isEmpty) return;
-    final meId = ref.read(authProvider).me?.id;
-    final picked = await showCupertinoModalPopup<String>(
+  Future<void> _pick<T>(
+    String title,
+    List<({T value, String label, String? sub})> options,
+    T now,
+    ValueChanged<T> on,
+  ) async {
+    _focus.unfocus();
+    final picked = await showCupertinoModalPopup<({T value})>(
       context: context,
-      builder: (_) => _FixerSheet(fixers: _fixers, selected: _assigneeId, meId: meId),
+      builder: (_) => _PickSheet<T>(title: title, options: options, now: now),
     );
-    if (picked != null && mounted) setState(() => _assigneeId = picked);
-  }
-
-  Future<void> _pickEnv() async {
-    final picked = await showCupertinoModalPopup<({EnvironmentRow? env})>(
-      context: context,
-      builder: (_) => _EnvSheet(envs: _projectEnvs, selected: _env),
-    );
-    if (picked != null && mounted) setState(() => _envChoice = picked);
+    if (picked != null && mounted) setState(() => on(picked.value));
   }
 
   @override
@@ -240,196 +242,112 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
     final l = L.of(context);
     final c = context.cc;
     final files = ref.watch(newFilesProvider);
-    final canSubmit = _canSubmit(files);
+    final can = _canSubmit(files);
     final online = ref.watch(onlineProvider);
-    final me = ref.watch(authProvider).me;
-    final selectedFixer = _fixers.where((x) => x.userId == _assigneeId).firstOrNull;
-    final fixerName = selectedFixer?.name ?? me?.displayName ?? '';
-    final isMe = selectedFixer != null ? selectedFixer.userId == me?.id : true;
-    final hasEnvs = _projectEnvs.isNotEmpty;
-    final env = _env;
+    final focused = _focus.hasFocus;
 
     return CcPushedPage(
       child: Column(
         children: [
           CcNavBar(
             back: l.mkCancel,
-            title: l.mNewTitle,
+            title: l.requestTitle,
             trailing: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: canSubmit ? _submit : null,
+              onTap: can ? _submit : null,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: CcSize.mTouch, minWidth: 44),
+                constraints: const BoxConstraints(minHeight: CcSize.mTouch, minWidth: CcSize.mTouch),
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: _submitting
-                      ? const CupertinoActivityIndicator()
-                      : Text(
-                          online ? l.ticketCreateSubmitShort : l.mOfflineKeep,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: canSubmit ? c.inkBlue : c.text3,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: _busy
+                        ? const CupertinoActivityIndicator()
+                        : Text(
+                            online ? l.requestSubmit : l.mOfflineKeep,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: can ? c.inkBlue : c.text3,
+                            ),
                           ),
-                        ),
+                  ),
                 ),
               ),
             ),
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+              padding: const EdgeInsets.fromLTRB(18, 2, 18, 40),
               children: [
-                if (online)
-                  Text(l.mNewSub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.45))
-                else
+                if (!online) ...[
                   CcPill(icon: CupertinoIcons.wifi_slash, iconColor: c.inkOrange, text: l.mOfflineNew),
-                const SizedBox(height: 14),
-                _FieldLabel(l.wbNewProject),
-                if (_loadingProjects)
-                  const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: CupertinoActivityIndicator())
-                else if (_projects.isEmpty)
-                  Text(
-                    _unread ? l.mOfflineNoChoices : l.ticketCreateNoProjects,
-                    style: TextStyle(fontSize: 14, color: c.text3, height: 1.45),
-                  )
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final p in _projects)
-                        _ChoicePill(
-                          label: _ready.contains(p.id) ? l.wbNewProjectReady(p.name) : l.wbNewProjectNoRepo(p.name),
-                          selected: p.id == _projectId,
-                          onTap: _ready.contains(p.id) ? () => _selectProject(p.id) : null,
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 16),
-                _FieldLabel(l.ticketCreateKind),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _ChoicePill(
-                      label: l.ticketCreateKindBugShort,
-                      selected: _kind == RequestFieldsKind.bug,
-                      onTap: () => setState(() => _kind = RequestFieldsKind.bug),
-                    ),
-                    _ChoicePill(
-                      label: l.ticketCreateKindRequirementShort,
-                      selected: _kind == RequestFieldsKind.requirement,
-                      onTap: () => setState(() => _kind = RequestFieldsKind.requirement),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _FieldLabel(l.mNewPriority),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final (p, label) in [
-                      (RequestFieldsPriority.p1, l.wbNewPriorityP1),
-                      (RequestFieldsPriority.p2, l.wbNewPriorityP2),
-                      (RequestFieldsPriority.p3, l.wbNewPriorityP3),
-                    ])
-                      _ChoicePill(label: label, selected: _priority == p, onTap: () => setState(() => _priority = p)),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                CcGlass(
-                  raised: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  child: Column(
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _fixers.isEmpty ? null : _pickFixer,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 50),
-                          child: Row(
-                            children: [
-                              Text(l.mNewFixer, style: TextStyle(fontSize: 15, color: c.text)),
-                              const Spacer(),
-                              if (_loadingFixers)
-                                const CupertinoActivityIndicator()
-                              else if (fixerName.isNotEmpty) ...[
-                                CcAvatar(name: fixerName.characters.first, size: 24),
-                                const SizedBox(width: 8),
-                                Text(
-                                  isMe ? l.wbNewMe(fixerName) : fixerName,
-                                  style: TextStyle(fontSize: 15, color: c.text2),
-                                ),
-                                if (_fixers.length > 1) ...[
-                                  const SizedBox(width: 6),
-                                  Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
-                                ],
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      Container(height: 1, color: c.hair),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: hasEnvs ? _pickEnv : null,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 50),
-                          child: Row(
-                            children: [
-                              Text(l.wbNewEnv, style: TextStyle(fontSize: 15, color: c.text)),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  env?.name ?? (hasEnvs ? l.wbNewEnvOff : l.wbNewEnvNone),
-                                  textAlign: TextAlign.right,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 15, color: hasEnvs ? c.text2 : c.text3),
-                                ),
-                              ),
-                              if (hasEnvs) ...[
-                                const SizedBox(width: 6),
-                                Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                _FieldLabel(l.wbNewTicketTitle),
-                _BoxField(controller: _title, focusNode: _titleFocus, placeholder: l.wbNewTicketTitle, maxLines: 1),
-                const SizedBox(height: 16),
-                _FieldLabel(l.wbNewSteps),
-                _BoxField(
-                  controller: _steps,
-                  focusNode: _stepsFocus,
-                  placeholder: l.wbNewStepsPlaceholder,
-                  minLines: 4,
-                  maxLines: 7,
-                ),
-                const SizedBox(height: 16),
-                _FieldLabel(l.wbNewFiles, note: l.mNewFilesNote(attachmentsPerMessage, files.items.length)),
-                NewFilesField(seen: _seeing.contains(_projectId), busy: _submitting),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Text(l.mNewFoot, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 14),
-                  CcToast(
-                    icon: CupertinoIcons.exclamationmark_circle_fill,
-                    iconColor: c.inkRed,
-                    text: _error!,
-                    danger: true,
-                  ),
+                  const SizedBox(height: 12),
                 ],
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _focus.requestFocus,
+                  child: AnimatedContainer(
+                    duration: CcDur.base,
+                    constraints: const BoxConstraints(minHeight: 196),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: focused ? c.glass2 : c.well,
+                      borderRadius: BorderRadius.circular(CcSize.rLg),
+                      border: Border.all(color: focused ? c.focusRing : c.hair),
+                      boxShadow: focused ? [BoxShadow(color: c.focusHalo, spreadRadius: 3)] : null,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CupertinoTextField.borderless(
+                          controller: _text,
+                          focusNode: _focus,
+                          autofocus: widget.edit == null,
+                          readOnly: _busy,
+                          minLines: 1,
+                          maxLines: 12,
+                          maxLength: _textMax,
+                          padding: EdgeInsets.zero,
+                          placeholder: l.requestPlaceholder,
+                          placeholderStyle: TextStyle(fontSize: 16, color: c.text3, height: 1.6),
+                          style: TextStyle(fontSize: 16, color: c.text, height: 1.6),
+                          cursorColor: c.focusRing,
+                        ),
+                        NewFileThumbs(busy: _busy),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                NewFileTools(busy: _busy || _restoring),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+                    child: Text(_error!, style: TextStyle(fontSize: 13, color: c.inkRed, height: 1.55)),
+                  )
+                else if (!online)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+                    child: Text(l.mOfflineAuto, style: TextStyle(fontSize: 13, color: c.text3, height: 1.55)),
+                  ),
+                const SizedBox(height: 6),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _more = !_more),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      children: [
+                        Text(l.requestMore, style: TextStyle(fontSize: 14, color: c.text3)),
+                        const SizedBox(width: 4),
+                        Icon(_more ? CupertinoIcons.chevron_up : CupertinoIcons.chevron_down, size: 13, color: c.text3),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_more) ..._fields(l, c),
               ],
             ),
           ),
@@ -437,281 +355,235 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       ),
     );
   }
-}
 
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text, {this.note});
-  final String text;
-
-  /// at the right
-  final String? note;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 2, bottom: 8),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: context.cc.text2),
+  /// 自己填更多: four things, each of which goes without
+  List<Widget> _fields(L l, CcColors c) {
+    final got = _choices;
+    if (got == null) {
+      return [
+        if (_choicesError == null)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: CupertinoActivityIndicator())
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(_choicesError!, style: TextStyle(fontSize: 13, color: c.text3, height: 1.55)),
           ),
-        ),
-        if (note != null) Text(note!, style: TextStyle(fontSize: 12, color: context.cc.text3)),
-      ],
-    ),
-  );
+      ];
+    }
+    final me = ref.watch(authProvider).me;
+    final ready = [
+      for (final p in got.projects)
+        if (got.ready.contains(p.id)) p,
+    ];
+    // the one who says it looks at the result, unless they may not fix there (request-dialog.tsx `mine`)
+    final mine = _fixers.isEmpty || _fixers.any((x) => x.userId == me?.id);
+    final anyone = mine ? l.requestMe(me?.displayName ?? '') : l.requestFReviewerAuto;
+    final testEnv = _envs.where((e) => e.envTier == 'test_gate').firstOrNull?.name ?? l.requestFEnvAuto;
+    String priority(RequestFieldsPriority? p) => switch (p) {
+      RequestFieldsPriority.p1 => l.requestFPriorityP1,
+      RequestFieldsPriority.p2 => l.requestFPriorityP2,
+      RequestFieldsPriority.p3 => l.requestFPriorityP3,
+      _ => l.requestFPriorityAuto,
+    };
+    return [
+      CcCard(
+        children: [
+          _FieldRow(
+            label: l.requestFPlace,
+            value: ready.where((p) => p.id == _placeId).firstOrNull?.name ?? l.requestFPlaceAuto,
+            onTap: ready.isEmpty
+                ? null
+                : () => _pick<String?>(
+                    l.requestFPlace,
+                    [
+                      (value: null, label: l.requestFPlaceAuto, sub: null),
+                      for (final p in ready) (value: p.id, label: p.name, sub: null),
+                    ],
+                    _placeId,
+                    _choosePlace,
+                  ),
+          ),
+          _FieldRow(
+            label: l.requestFPriority,
+            value: priority(_priority),
+            onTap: () => _pick<RequestFieldsPriority?>(
+              l.requestFPriority,
+              [
+                for (final p in [null, RequestFieldsPriority.p1, RequestFieldsPriority.p2, RequestFieldsPriority.p3])
+                  (value: p, label: priority(p), sub: null),
+              ],
+              _priority,
+              (p) => _priority = p,
+            ),
+          ),
+          _FieldRow(
+            label: l.requestFReviewer,
+            value: _fixers.where((x) => x.userId == _fixerId).firstOrNull?.name ?? anyone,
+            // who may is known once the place is
+            onTap: _fixers.isEmpty
+                ? null
+                : () => _pick<String?>(
+                    l.requestFReviewer,
+                    [
+                      (value: null, label: anyone, sub: null),
+                      for (final x in _fixers)
+                        if (!mine || x.userId != me?.id)
+                          (value: x.userId, label: x.name, sub: l.ticketCreateOpenCount(x.openCount)),
+                    ],
+                    _fixerId,
+                    (x) => _fixerId = x,
+                  ),
+          ),
+          _FieldRow(
+            label: l.requestFEnv,
+            value: _env == null
+                ? testEnv
+                : _env!.code == null
+                ? l.requestFEnvNone
+                : _envs.where((e) => e.envCode == _env!.code).firstOrNull?.name ?? _env!.code!,
+            onTap: _envs.isEmpty
+                ? null
+                : () => _pick<_Env?>(
+                    l.requestFEnv,
+                    [
+                      (value: null, label: testEnv, sub: null),
+                      for (final e in _envs)
+                        (
+                          value: (code: e.envCode),
+                          label: e.name,
+                          sub: e.envTier == 'production'
+                              ? l.wbNewEnvReadonly
+                              : e.entryUrl.replaceFirst(RegExp('^https?://'), ''),
+                        ),
+                      (value: (code: null), label: l.requestFEnvNone, sub: null),
+                    ],
+                    _env,
+                    (x) => _env = x,
+                  ),
+          ),
+        ],
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+        child: Text(l.requestFNote, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
+      ),
+    ];
+  }
 }
 
-class _ChoicePill extends StatelessWidget {
-  const _ChoicePill({required this.label, required this.selected, required this.onTap});
+/// One of 自己填更多: what it is, and what it is now.
+class _FieldRow extends StatelessWidget {
+  const _FieldRow({required this.label, required this.value, required this.onTap});
   final String label;
-  final bool selected;
+  final String value;
 
-  /// null: can't be picked (shown dimmed)
+  /// null: nothing to choose from yet
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    final pill = GestureDetector(
+    return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: CcDur.fast,
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: selected ? tint(c.blue, .14) : c.fill,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: selected ? tint(c.blue, .45) : const Color(0x00000000)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? c.inkBlue : c.text2,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    return onTap == null ? Opacity(opacity: .5, child: pill) : pill;
-  }
-}
-
-class _BoxField extends StatelessWidget {
-  const _BoxField({
-    required this.controller,
-    required this.focusNode,
-    required this.placeholder,
-    this.minLines = 1,
-    this.maxLines = 1,
-  });
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final String placeholder;
-  final int minLines;
-  final int maxLines;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    final focused = focusNode.hasFocus;
-    return AnimatedContainer(
-      duration: CcDur.base,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: focused ? c.glass2 : c.well,
-        borderRadius: BorderRadius.circular(CcSize.rLg),
-        border: Border.all(color: focused ? c.focusRing : c.hair, width: focused ? 1.5 : 1),
-        boxShadow: focused ? [BoxShadow(color: c.focusHalo, spreadRadius: 2)] : null,
-      ),
-      child: CupertinoTextField.borderless(
-        controller: controller,
-        focusNode: focusNode,
-        minLines: minLines,
-        maxLines: maxLines,
-        padding: EdgeInsets.zero,
-        placeholder: placeholder,
-        placeholderStyle: TextStyle(fontSize: 15.5, color: c.text3, height: 1.45),
-        style: TextStyle(fontSize: 15.5, color: c.text, height: 1.45),
-        cursorColor: c.focusRing,
-      ),
-    );
-  }
-}
-
-class _FixerSheet extends StatelessWidget {
-  const _FixerSheet({required this.fixers, required this.selected, required this.meId});
-  final List<ProjectFixer> fixers;
-  final String? selected;
-  final String? meId;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    return CcSheet(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l.ticketCreatePickFixer,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
-              ),
-            ),
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(44, 32),
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(l.mkCancel, style: TextStyle(fontSize: 15, color: c.text2)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        CcGlass(
-          raised: true,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Column(
-            children: [
-              for (final (i, f) in fixers.indexed) ...[
-                if (i > 0) Container(height: 1, color: c.hair),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).pop(f.userId),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 54),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        children: [
-                          CcAvatar(name: f.name.characters.first, size: 30),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              f.userId == meId ? l.wbNewMe(f.name) : f.name,
-                              style: TextStyle(
-                                fontSize: 15.5,
-                                fontWeight: f.userId == selected ? FontWeight.w600 : FontWeight.w400,
-                                color: c.text,
-                              ),
-                            ),
-                          ),
-                          Text(l.ticketCreateOpenCount(f.openCount), style: TextStyle(fontSize: 13, color: c.text3)),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 18,
-                            child: f.userId == selected
-                                ? Icon(CupertinoIcons.checkmark_alt, size: 17, color: c.inkBlue)
-                                : null,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          l.ticketCreateFixersHint,
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: c.text3),
-        ),
-        const SizedBox(height: 6),
-      ],
-    );
-  }
-}
-
-/// Where Bot reproduces the problem: every environment of the project, or none.
-class _EnvSheet extends StatelessWidget {
-  const _EnvSheet({required this.envs, required this.selected});
-  final List<EnvironmentRow> envs;
-  final EnvironmentRow? selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    Widget row(EnvironmentRow? e) => GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.of(context).pop((env: e)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 58),
+        constraints: const BoxConstraints(minHeight: 50),
         child: Row(
           children: [
+            Text(label, style: TextStyle(fontSize: 15, color: c.text)),
+            const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    e?.name ?? l.wbNewEnvOff,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    e == null ? l.wbNewEnvOffHint : e.entryUrl.replaceFirst(RegExp('^https?://'), ''),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.text3),
-                  ),
-                ],
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, color: onTap == null ? c.text3 : c.text2),
               ),
             ),
-            if (e?.envTier == 'production') ...[
-              const SizedBox(width: 8),
-              CcTag(l.wbNewEnvReadonly, tone: CcTagTone.orange),
-            ],
-            if (e?.id == selected?.id) ...[
-              const SizedBox(width: 8),
-              Icon(CupertinoIcons.checkmark_alt, size: 18, color: c.inkBlue),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
             ],
           ],
         ),
       ),
     );
+  }
+}
+
+class _PickSheet<T> extends StatelessWidget {
+  const _PickSheet({required this.title, required this.options, required this.now});
+  final String title;
+  final List<({T value, String label, String? sub})> options;
+  final T now;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
     return CcSheet(
       children: [
         Row(
           children: [
             Expanded(
               child: Text(
-                l.wbNewEnv,
+                title,
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
               ),
             ),
             CupertinoButton(
               padding: EdgeInsets.zero,
-              minimumSize: const Size(44, 32),
+              minimumSize: const Size(CcSize.mTouch, 32),
               onPressed: () => Navigator.of(context).pop(),
               child: Text(l.mkClose, style: TextStyle(fontSize: 15, color: c.text2)),
             ),
           ],
         ),
-        Text(l.mNewEnvSub, style: TextStyle(fontSize: 12, color: c.text3)),
-        const SizedBox(height: 12),
-        CcGlass(
-          raised: true,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-          child: Column(
-            children: [
-              for (final (i, e) in envs.indexed) ...[if (i > 0) Container(height: 1, color: c.hair), row(e)],
-            ],
-          ),
-        ),
         const SizedBox(height: 10),
-        CcGlass(raised: true, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), child: row(null)),
+        CcCard(
+          children: [
+            for (final x in options)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(context).pop((value: x.value)),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          x.label,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: x.value == now ? FontWeight.w600 : FontWeight.w400,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      if (x.sub != null) ...[
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 160),
+                          child: Text(
+                            x.sub!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, color: c.text3),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 18,
+                        child: x.value == now ? Icon(CupertinoIcons.checkmark_alt, size: 17, color: c.inkBlue) : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
         const SizedBox(height: 6),
       ],
     );
