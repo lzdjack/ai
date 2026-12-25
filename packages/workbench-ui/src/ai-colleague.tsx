@@ -579,6 +579,10 @@ export function AiConversation(p: AiConversationProps) {
     )
       ? last
       : null;
+  // 按钮在这一轮答完以后才出来，跟着滚到底
+  useEffect(() => {
+    if (askedWhy) end.current?.scrollIntoView({ block: 'end' });
+  }, [askedWhy?.id]);
   for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     if (task && x.kind === 'tool' && !x.question) {
@@ -693,7 +697,7 @@ export function AiConversation(p: AiConversationProps) {
             {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
           </div>
           {x === askedWhy ? (
-            <div className="row g8">
+            <div className="row g8 aic-ask">
               <button
                 type="button"
                 className="cc-btn cc-btn-sm cc-btn-sec"

@@ -316,6 +316,9 @@
     animation: none;
   }
 }
+.aic-ask {
+  padding-left: 30px;
+}
 .aic-acts {
   padding-left: 30px;
   align-items: center;
