@@ -64,6 +64,7 @@ Map<String, Object?> _summary(Map<String, Object?> d) => {
 Map<String, Object?> _round({required String status, Map<String, Object?>? delivery, Map<String, Object?>? review}) => {
   'round_no': 1,
   'started_at': _now,
+  'lessons': <Object?>[],
   'cause': 'initial',
   'repro_env': {'name': '测试环境', 'url': null, 'tier': 'test_gate', 'missing': null},
   'status': status,
@@ -677,6 +678,27 @@ class TicketServer implements HttpClientAdapter {
             {'id': 'ws1', 'kind': 'personal', 'name': '我的空间', 'slug': 'me', 'unread_notifications': 0},
           ],
         });
+      case 'GET /v1/workspaces/ws1/projects':
+        return _json(200, {
+          'items': [
+            {'id': 'p1', 'name': '审批', 'slug': 'sp', 'rev': 1},
+          ],
+          'next_cursor': null,
+          'has_more': false,
+        });
+      case 'POST /v1/workspaces/ws1/lessons':
+        posts.add(('/lessons', body));
+        return _json(200, {
+          'id': 'k1',
+          'text': body['text'],
+          'status': 'pending',
+          'used_for': 'fix',
+          'project_id': body['project_id'],
+          'replaces': null,
+          'rev': 1,
+          'similar': <Object?>[],
+          'deciders': ['王敏'],
+        });
       case 'GET /v1/workspaces/ws1/tickets':
         return _json(200, {
           'items': [for (final d in tickets.values) _summary(d)],
@@ -1037,6 +1059,49 @@ void main() {
 
     // every call to the workspace said it came from the phone
     expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('sent back with 以后都这样 (SE8): greyed until words are there, remembered after the send-back', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    ((server.tickets['3']!['rounds']! as List).first as Map)['lessons'] = [
+      {
+        'text': '撤回后要清掉草稿缓存',
+        'by': {'name': '周宁', 'me': false, 'left': true},
+      },
+      {'text': '新代码用 /v2/flow', 'by': null},
+    ];
+    final l = await _start(tester, server);
+    await _open(tester, '改了登录鉴权');
+    await tester.scrollUntilVisible(find.text(l.mTeachRound(2)), -200, scrollable: find.byType(Scrollable).last);
+    await tester.tap(find.text(l.mTeachRound(2)));
+    await _settle(tester);
+    expect(find.text('撤回后要清掉草稿缓存'), findsOneWidget);
+    expect(find.text(l.rememberedByLeft('周宁')), findsOneWidget);
+
+    await tester.tap(find.text(l.mTkReject));
+    await _settle(tester);
+    final box = find.widgetWithText(CcCheckbox, l.wbRejectAlways('审批'));
+    expect(tester.widget<CcCheckbox>(box).onChanged, isNull);
+    await tester.enterText(find.byType(CupertinoTextField).last, '用组件库里现成的日期选择');
+    await tester.pump();
+    expect(tester.widget<CcCheckbox>(box).value, isFalse);
+    await tester.tap(box);
+    await tester.pump();
+    await tester.tap(find.text(l.wbRejectSubmit));
+    await _settle(tester);
+    expect(server.posts[server.posts.length - 2].$1, '/review');
+    expect(server.posts.last.$1, '/lessons');
+    expect(server.posts.last.$2, {
+      'text': '用组件库里现成的日期选择',
+      'project_id': 'p1',
+      'source_ticket_id': '3',
+      'source': 'review',
+    });
+    expect(find.text(l.rememberedAsked('王敏')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
+    expect(find.text(l.rememberedAsked('王敏')), findsNothing);
   });
 
   testWidgets('the change on the phone: a line with the send-back, files marked seen, L2 approved with a tick, 发到 PC', (

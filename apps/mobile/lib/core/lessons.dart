@@ -1,0 +1,165 @@
+// 教它的那些话（SE8，docs/06 §16.20.1 第 26 条）：打回时勾了「以后修…都这样」，打回成功以后把意见当一条提交，记没记成
+// 在页面上边说一声（always.tsx useAlways）；「从打回里自己学」的开关（settings-team-agent.tsx LearnCard）；
+// 「AI 记住的」里刚删的那条先藏着，能撤销（ai-memory.tsx）。
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'ai_colleague.dart';
+import 'session.dart';
+
+/// 一句最多多长（core-protocol LESSON_TEXT_MAX、LESSON_MATCH_MAX）；记给自己的见 AiMemoryPage
+const lessonTextMax = 300;
+const lessonMatchMax = 60;
+
+/// 个性化最多写多长（core-protocol AI_INSTRUCTIONS_MAX）
+const aiInstructionsMax = 1500;
+
+/// 意见能不能当一条记下来：写了话，又不太长
+bool canAlways(String comment) {
+  final said = comment.trim();
+  return said.isNotEmpty && said.runes.length <= lessonTextMax;
+}
+
+/// 教完一句以后怎么说：记住了、换掉了旧的，或者等谁点头
+String taughtText(CreatedLesson x, L l) => switch (x.replaces) {
+  _ when x.status == CreatedLessonStatus.pending => l.rememberedAsked(decidersText(x.deciders, l)),
+  final old? => l.rememberedReplaced(old.text),
+  _ => l.rememberedSaved,
+};
+
+enum SaidTone { ok, wait, bad }
+
+@immutable
+class Said {
+  const Said(this.tone, this.text);
+  final SaidTone tone;
+  final String text;
+}
+
+/// 打回以后记没记成：弹层已经关了，在页面上边说（SaidToast）
+final saidProvider = NotifierProvider<SaidNotifier, Said?>(SaidNotifier.new);
+
+class SaidNotifier extends Notifier<Said?> {
+  @override
+  Said? build() => null;
+
+  void clear() => state = null;
+
+  /// 没记成不影响打回，只说清楚为什么
+  Future<void> always(L l, {required String text, required String projectId, required String ticketId}) async {
+    final ws = ref.read(authProvider).workspaceId!;
+    try {
+      final x = await ref
+          .read(apiProvider)
+          .lessons
+          .postWorkspacesLessons(
+            ws: ws,
+            body: CreateLessonRequest(
+              text: text.trim(),
+              projectId: projectId,
+              sourceTicketId: ticketId,
+              source: CreateLessonRequestSource.review,
+            ),
+          );
+      ref.invalidate(rememberedProvider);
+      state = Said(x.status == CreatedLessonStatus.pending ? SaidTone.wait : SaidTone.ok, taughtText(x, l));
+    } on Object catch (e) {
+      final f = ApiFailure.from(e);
+      final why = f.offline
+          ? l.mLoginServerDown
+          : f.message.isEmpty
+          ? l.teachFailed
+          : f.message;
+      state = Said(SaidTone.bad, l.wbRejectAlwaysFailed(why));
+    }
+  }
+}
+
+/// 以前的那句也留着：明说不换掉谁。生成的模型里空值不发，这里要发出去
+class KeepBothRequest extends CreateLessonRequest {
+  const KeepBothRequest({required String super.text});
+
+  @override
+  Map<String, Object?> toJson() => {...super.toJson(), 'replaces_id': null};
+}
+
+/// 刚删的先藏起来，过几秒或离开那一页才真的删，这之间能撤销
+final forgottenProvider = NotifierProvider<ForgottenNotifier, RememberedRow?>(ForgottenNotifier.new);
+
+class ForgottenNotifier extends Notifier<RememberedRow?> {
+  /// 已经发出去的那条，撤销不了了
+  RememberedRow? _sent;
+
+  @override
+  RememberedRow? build() => null;
+
+  void put(RememberedRow r) => state = r;
+
+  void undo() {
+    if (!identical(state, _sent)) state = null;
+  }
+
+  Future<void> settle() async {
+    final r = state;
+    if (r == null || identical(r, _sent)) return;
+    _sent = r;
+    final api = ref.read(apiProvider);
+    final ws = ref.read(authProvider).workspaceId!;
+    try {
+      await switch (r.ref.kind) {
+        RememberedRefKind.shared => api.lessons.deleteWorkspacesLessonsById(ws: ws, id: r.ref.id, rev: r.rev),
+        RememberedRefKind.rule => api.ai.deleteWorkspacesAiConstraintsById(ws: ws, id: r.ref.id),
+        _ => api.ai.deleteWorkspacesAiMemoriesById(ws: ws, id: r.ref.id),
+      };
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    } finally {
+      // 读到没有它的列表再放手，不然它会闪一下
+      try {
+        ref.invalidate(rememberedProvider);
+        await ref.read(rememberedProvider.future);
+      } on Object {
+        // 列表自己会说没读到
+      }
+      if (identical(state, r)) state = null;
+    }
+  }
+}
+
+/// 全局 AI 的设置：手机上只用「从打回里自己学」这一项
+final aiSettingsProvider = AsyncNotifierProvider.autoDispose<AiSettingsNotifier, AiSettingsView>(
+  AiSettingsNotifier.new,
+);
+
+class AiSettingsNotifier extends AsyncNotifier<AiSettingsView> {
+  @override
+  Future<AiSettingsView> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) throw ApiFailure('auth.signed_out', '');
+    try {
+      return await ref.read(apiProvider).aiSettings.getWorkspacesAiSettings(ws: ws);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  /// 别人刚改过：重读一次，不然以后每次都带着旧的版本号
+  Future<void> setLearn(bool on) async {
+    try {
+      final next = await ref
+          .read(apiProvider)
+          .aiSettings
+          .patchWorkspacesAiSettings(
+            ws: ref.read(authProvider).workspaceId!,
+            body: UpdateAiSettingsRequest(rev: state.requireValue.rev, learnFromFeedback: on),
+          );
+      if (ref.mounted) state = AsyncData(next);
+    } on Object catch (e) {
+      final f = ApiFailure.from(e);
+      if (f.code == 'common.rev_conflict' && ref.mounted) ref.invalidateSelf();
+      throw f;
+    }
+  }
+}

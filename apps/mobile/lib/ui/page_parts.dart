@@ -24,6 +24,38 @@ class CcPushedPage extends StatelessWidget {
   );
 }
 
+/// A line over the page at its top (「已加入 X」, 记没记成): above the navigator, tapped away or gone after a while.
+class CcTopToast extends StatelessWidget {
+  const CcTopToast({super.key, required this.icon, required this.color, required this.text, required this.onTap});
+  final IconData icon;
+  final Color color;
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: CcPhoneWidth(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+          child: GestureDetector(
+            onTap: onTap,
+            // above the navigator there is no page to give the text its style
+            child: DefaultTextStyle(
+              style: CupertinoTheme.of(context).textTheme.textStyle,
+              child: Semantics(
+                liveRegion: true,
+                child: CcToast(icon: icon, iconColor: color, text: text),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// `.nav`: 「‹ back」 at the left, the title in the middle, an optional button at the right.
 class CcNavBar extends StatelessWidget {
   const CcNavBar({super.key, required this.back, required this.title, this.trailing});

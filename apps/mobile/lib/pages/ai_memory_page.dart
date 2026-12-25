@@ -1,18 +1,26 @@
-// AI 记住的（SE5a，照 packages/workbench-ui/src/ai-memory.tsx）：「话题和任务」最下面一行进来，一个列表。等我点头的
-// 排最前，能「不对」「对」；其余点「…」改、删；最下面教它一句。手机自己的界面由 SE8 照定稿图再做。
+// AI 记住的（SE5a、SE8，定稿图 `移动端-AI同事-AI记住的`，照 packages/workbench-ui/src/ai-memory.tsx）：「话题和任务」最下面
+// 一行进来，一个列表，能搜。等我点头的排最前，能「不对」「对」；其余点开看从哪来，能改能删；最下面教它一句。
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/lessons.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_colleague_parts.dart' show AicInputBar, AicSendButton;
+import 'ai_teach.dart' show clashOr, showEditSentence;
 import 'review_dock.dart' show showFailure;
+
+/// 只有我用的一条最多多长（ai-memory.tsx MAX.mine）
+const _mineMax = 500;
 
 /// 有效期的三个选项（ai-memory.tsx expiryAt）
 DateTime? _expiryAt(String e) {
@@ -46,12 +54,37 @@ String _meta(RememberedRow r, L l, String? me) {
   final old = DateTime.now().difference(r.updatedAt).inDays >= 60;
   return [
     r.scopeText,
-    if (r.from.kind == RememberedFromKind.review && refs.isNotEmpty)
+    if (r.from.kind == RememberedFromKind.feedback && refs.isNotEmpty)
       l.rememberedLearned(refs.length)
     else if (by != null)
       r.status == RememberedRowStatus.pending && refs.isNotEmpty ? l.rememberedFromTicket(by, refs.first) : by,
     if (used > 0) l.rememberedUsed(used) else if (r.used60d == 0 && old) l.rememberedUnused,
   ].join(' · ');
+}
+
+/// 点开以后的两行：给谁用、谁哪天从哪张单教的；用没用上
+String _whence(RememberedRow r, L l, String? me) {
+  if (r.ref.kind != RememberedRefKind.shared) return _meta(r, l, me);
+  final refs = r.from.ticketRefs;
+  final at = _date(r.updatedAt, l);
+  final who = switch (r.by) {
+    null => null,
+    final x when x.userId == me => l.mRememberedMe,
+    final x when x.left => l.mRememberedWhoLeft(x.name),
+    final x => x.name,
+  };
+  final used = r.used60d ?? 0;
+  return [
+    [
+      r.scopeText,
+      if (r.from.kind == RememberedFromKind.feedback && refs.isNotEmpty)
+        l.rememberedLearned(refs.length)
+      else if (who != null)
+        refs.isEmpty ? l.mRememberedOn(at, who) : l.mRememberedOnTicket(at, refs.first, who),
+    ].join(' · '),
+    if (r.from.kind == RememberedFromKind.feedback && refs.isNotEmpty) refs.join(l.rememberedNamesSep),
+    if (used > 0) l.mRememberedUsed60d(used),
+  ].join('\n');
 }
 
 /// 「话题和任务」最下面那一行：一共几条，有等我点头的标橙
@@ -72,7 +105,8 @@ class AiMemoryEntry extends ConsumerWidget {
         padding: const EdgeInsets.all(4),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const AiMemoryPage())),
+          onTap: () =>
+              Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => AiMemoryPage(back: l.mAicListTitle))),
           child: Container(
             constraints: const BoxConstraints(minHeight: 56),
             padding: const EdgeInsets.all(10),
@@ -118,7 +152,10 @@ class AiMemoryEntry extends ConsumerWidget {
 }
 
 class AiMemoryPage extends ConsumerStatefulWidget {
-  const AiMemoryPage({super.key});
+  const AiMemoryPage({super.key, required this.back});
+
+  /// 从哪儿进来的
+  final String back;
 
   @override
   ConsumerState<AiMemoryPage> createState() => _AiMemoryPageState();
@@ -126,16 +163,52 @@ class AiMemoryPage extends ConsumerStatefulWidget {
 
 class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
   var _busy = false;
+  final _search = TextEditingController();
+  final _teachText = TextEditingController();
+  Timer? _typing;
+  Timer? _undoable;
 
   /// 刚教完：记住了、换掉了旧的，或者等谁点头
-  String? _said;
+  CreatedLesson? _done;
+  String? _teachError;
+  var _teaching = false;
+
+  /// 离开这一页时用：那时不能再用 ref
+  late final _query = ref.read(rememberedQueryProvider.notifier);
+  late final _forgotten = ref.read(forgottenProvider.notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    _query;
+    _forgotten;
+    _teachText.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    _undoable?.cancel();
+    _search.dispose();
+    _teachText.dispose();
+    // 刚删的这时真的删；搜索的字清掉。页面拆的时候不能改状态，等它拆完
+    unawaited(
+      Future.microtask(() {
+        _query.set('');
+        return _forgotten.settle().catchError((Object _) {});
+      }),
+    );
+    super.dispose();
+  }
+
+  void _searched(String q) {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 250), () => _query.set(q.trim()));
+  }
 
   Future<void> _act(Future<void> Function(CcApi api, String ws) fn) async {
     if (_busy) return;
-    setState(() {
-      _busy = true;
-      _said = null;
-    });
+    setState(() => _busy = true);
     try {
       await fn(ref.read(apiProvider), ref.read(authProvider).workspaceId!);
       ref.invalidate(rememberedProvider);
@@ -146,65 +219,55 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
     }
   }
 
-  /// 写一条或改一条：弹一个输入框，返回写好的字（取消返回 null）
-  Future<String?> _typed(String title, {String text = '', int max = 300}) async {
+  Future<void> _teach(CreateLessonRequest body, {bool clear = false}) async {
+    if (_teaching) return;
     final l = L.of(context);
-    final input = TextEditingController(text: text);
-    final typed = await showCupertinoDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text(title),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: CupertinoTextField(
-            controller: input,
-            autofocus: true,
-            maxLength: max,
-            minLines: 2,
-            maxLines: 5,
-            style: const TextStyle(fontSize: 14),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.rememberedCancel)),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.of(ctx).pop(input.text.trim()),
-            child: Text(l.rememberedSave),
-          ),
-        ],
-      ),
-    );
-    input.dispose();
-    return typed == null || typed.isEmpty ? null : typed;
-  }
-
-  Future<void> _teach() async {
-    final l = L.of(context);
-    final text = await _typed(l.rememberedPh);
-    if (text == null) return;
-    await _act((api, ws) async {
-      final x = await api.lessons.postWorkspacesLessons(
-        ws: ws,
-        body: CreateLessonRequest(text: text),
-      );
-      final old = x.replaces;
-      _said = switch (x.status) {
-        CreatedLessonStatus.pending => l.rememberedAsked(decidersText(x.deciders, l)),
-        _ when old != null => l.rememberedReplaced(old.text),
-        _ => l.rememberedSaved,
-      };
+    setState(() {
+      _teaching = true;
+      _teachError = null;
+      _done = null;
     });
+    try {
+      final x = await ref
+          .read(apiProvider)
+          .lessons
+          .postWorkspacesLessons(ws: ref.read(authProvider).workspaceId!, body: body);
+      ref.invalidate(rememberedProvider);
+      if (!mounted) return;
+      if (clear) _teachText.clear();
+      setState(() => _done = x);
+    } on Object catch (e) {
+      final f = ApiFailure.from(e);
+      if (mounted) {
+        setState(
+          () => _teachError = f.offline
+              ? l.mLoginServerDown
+              : f.message.isEmpty
+              ? l.teachFailed
+              : f.message,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _teaching = false);
+    }
   }
 
-  Future<void> _delete(RememberedRow r) => _act(
-    (api, ws) => switch (r.ref.kind) {
-      RememberedRefKind.shared => api.lessons.deleteWorkspacesLessonsById(ws: ws, id: r.ref.id, rev: r.rev),
-      RememberedRefKind.rule => api.ai.deleteWorkspacesAiConstraintsById(ws: ws, id: r.ref.id),
-      _ => api.ai.deleteWorkspacesAiMemoriesById(ws: ws, id: r.ref.id),
-    },
-  );
+  /// 删：先藏起来，几秒后真的删；上一条还没删完的现在就删
+  Future<void> _delete(RememberedRow r) async {
+    _undoable?.cancel();
+    final before = _settle();
+    _forgotten.put(r);
+    _undoable = Timer(const Duration(seconds: 6), () => unawaited(_settle()));
+    await before;
+  }
+
+  Future<void> _settle() async {
+    try {
+      await _forgotten.settle();
+    } on ApiFailure catch (f) {
+      if (mounted) await showFailure(context, f);
+    }
+  }
 
   Future<void> _yes(RememberedRow r) => _act(
     (api, ws) => r.ref.kind == RememberedRefKind.shared
@@ -224,11 +287,12 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
             body: RejectLessonRequest(rev: r.rev),
           ),
         )
-      : _delete(r);
+      : _act((api, ws) => api.ai.deleteWorkspacesAiMemoriesById(ws: ws, id: r.ref.id));
 
-  /// 一条的「…」：改、删；记住的要求改的是什么时候用、用到哪天
-  Future<void> _menu(RememberedRow r) async {
+  /// 点开一条：从哪来，能改能删；记住的要求改的是什么时候用、用到哪天
+  Future<void> _open(RememberedRow r) async {
     final l = L.of(context);
+    final c = context.cc;
     if (r.ref.kind == RememberedRefKind.rule) {
       AiConstraint? rule;
       await _act((api, ws) async {
@@ -238,50 +302,110 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
       if (rule case final x? when mounted) await _ruleMenu(x);
       return;
     }
+    final me = ref.read(authProvider).me?.id;
+    final wait = r.status == RememberedRowStatus.pending ? decidersText(r.deciders, l) : null;
     final pick = await showCupertinoModalPopup<String>(
       context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        message: Text(r.text, maxLines: 3, overflow: TextOverflow.ellipsis),
-        actions: [
-          if (r.can.edit)
-            CupertinoActionSheetAction(
-              onPressed: () => Navigator.of(ctx).pop('edit'),
-              child: Text(l.mRememberedMenuEdit),
+      builder: (sheet) => CcSheet(
+        children: [
+          Text(
+            r.text,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
+          ),
+          const SizedBox(height: 6),
+          Text(_whence(r, l, me), style: TextStyle(fontSize: 13, color: c.text3, height: 1.6)),
+          if (wait != null)
+            Text(
+              r.can.edit ? l.rememberedWait(wait) : l.rememberedWaitNote(wait),
+              style: TextStyle(fontSize: 13, color: c.inkOrange, height: 1.6),
             ),
-          if (r.can.delete)
-            CupertinoActionSheetAction(
-              isDestructiveAction: true,
-              onPressed: () => Navigator.of(ctx).pop('delete'),
-              child: Text(l.rememberedDelete),
+          if (r.can.edit || r.can.delete) ...[
+            const SizedBox(height: 16),
+            Row(
+              spacing: 8,
+              children: [
+                if (r.can.delete)
+                  Expanded(
+                    child: CcPrimaryButton(
+                      label: l.mRememberedForget,
+                      secondary: true,
+                      danger: true,
+                      onPressed: () => Navigator.of(sheet).pop('delete'),
+                    ),
+                  ),
+                if (r.can.edit)
+                  Expanded(
+                    child: CcPrimaryButton(label: l.mRememberedEdit, onPressed: () => Navigator.of(sheet).pop('edit')),
+                  ),
+              ],
             ),
+          ],
+          if (r.can.delete) ...[
+            const SizedBox(height: 10),
+            Text(
+              l.mRememberedForgetNote,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: c.text3),
+            ),
+          ],
         ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: Text(l.rememberedCancel),
-        ),
       ),
     );
     if (!mounted) return;
-    if (pick == 'delete') {
-      await _delete(r);
-    } else if (pick == 'edit') {
-      final shared = r.ref.kind == RememberedRefKind.shared;
-      final text = await _typed(l.mRememberedMenuEdit, text: r.text, max: shared ? 300 : 500);
-      if (text == null || text == r.text) return;
-      await _act(
-        (api, ws) => shared
-            ? api.lessons.patchWorkspacesLessonsById(
-                ws: ws,
-                id: r.ref.id,
-                body: UpdateLessonRequest(text: text, rev: r.rev),
-              )
-            : api.ai.patchWorkspacesAiMemoriesById(
-                ws: ws,
-                id: r.ref.id,
-                body: SaveAiMemoryRequest(text: text),
-              ),
-      );
-    }
+    if (pick == 'delete') await _delete(r);
+    if (pick == 'edit') await _edit(r);
+  }
+
+  Future<void> _edit(RememberedRow r) {
+    final l = L.of(context);
+    final shared = r.ref.kind == RememberedRefKind.shared;
+    final wait = r.status == RememberedRowStatus.pending;
+    // 弹层开着的时候可能重读过：版本号用现在的
+    RememberedRow? now() => ref
+        .read(rememberedProvider)
+        .value
+        ?.items
+        .where((x) => x.ref.kind == r.ref.kind && x.ref.id == r.ref.id)
+        .firstOrNull;
+    return showEditSentence(
+      context,
+      text: r.text,
+      max: shared ? lessonTextMax : _mineMax,
+      wait: wait,
+      hint: !shared
+          ? l.rememberedEditHintMine
+          : wait
+          ? l.mTeachEditWait(decidersText(r.deciders, l))
+          : l.rememberedEditHint,
+      onSave: (text) async {
+        final was = now() ?? r;
+        if (text == was.text) return;
+        final api = ref.read(apiProvider);
+        final ws = ref.read(authProvider).workspaceId!;
+        try {
+          if (shared) {
+            await api.lessons.patchWorkspacesLessonsById(
+              ws: ws,
+              id: r.ref.id,
+              body: UpdateLessonRequest(text: text, rev: was.rev),
+            );
+          } else {
+            await api.ai.patchWorkspacesAiMemoriesById(
+              ws: ws,
+              id: r.ref.id,
+              body: SaveAiMemoryRequest(text: text),
+            );
+          }
+        } on Object catch (e) {
+          await clashOr(ApiFailure.from(e), l, () async {
+            ref.invalidate(rememberedProvider);
+            await ref.read(rememberedProvider.future);
+            return mounted ? now()?.text : null;
+          });
+        }
+        if (mounted) ref.invalidate(rememberedProvider);
+      },
+    );
   }
 
   /// 一条记住的要求的「…」：改范围、改有效期、删除（原话不能改）
@@ -340,6 +464,8 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
     final l = L.of(context);
     final c = context.cc;
     final me = ref.watch(authProvider.select((a) => a.me?.id));
+    final gone = ref.watch(forgottenProvider);
+    final q = ref.watch(rememberedQueryProvider);
     final list = ref.watch(rememberedProvider);
     final b = list.value;
     final items = b?.items ?? const <RememberedRow>[];
@@ -351,11 +477,15 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
       for (final r in items)
         if (!r.can.decide) r,
     ];
+    final typed = _teachText.text.trim();
+    final teach = typed.isEmpty || _teaching
+        ? null
+        : () => unawaited(_teach(CreateLessonRequest(text: typed), clear: true));
     return CcPushedPage(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CcNavBar(back: l.mAicListTitle, title: l.rememberedTitle),
+          CcNavBar(back: widget.back, title: l.rememberedTitle),
           Expanded(
             child: b == null
                 ? Center(
@@ -366,72 +496,232 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
                           )
                         : const CupertinoActivityIndicator(),
                   )
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2),
-                        child: Text(l.rememberedSub, style: TextStyle(fontSize: 12, color: c.text3, height: 1.5)),
-                      ),
-                      if (first.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        _Pending(
-                          items: [for (final r in first) (r: r, meta: _meta(r, l, me))],
-                          busy: _busy,
-                          onNo: (r) => unawaited(_no(r)),
-                          onYes: (r) => unawaited(_yes(r)),
-                        ),
-                      ],
-                      if (rest.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        CcGlass(
-                          radius: 18,
-                          padding: const EdgeInsets.fromLTRB(14, 2, 14, 2),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (final (i, r) in rest.indexed)
-                                _Row(
-                                  first: i == 0,
-                                  text: r.text,
-                                  meta: _meta(r, l, me),
-                                  wait: r.status == RememberedRowStatus.pending
-                                      ? l.rememberedWait(decidersText(r.deciders, l))
-                                      : null,
-                                  onMore: r.can.edit || r.can.delete ? () => unawaited(_menu(r)) : null,
+                : ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    // 下面还有：到输入框跟前淡出去
+                    shaderCallback: (r) => LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [Color(0xFF000000), Color(0x00000000)],
+                      stops: [1 - 28 / r.height, 1],
+                    ).createShader(r),
+                    child: ListView(
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                      children: [
+                        _Search(controller: _search, onChanged: _searched),
+                        if (first.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          _Pending(
+                            items: [for (final r in first) (r: r, meta: _meta(r, l, me))],
+                            busy: _busy,
+                            onNo: (r) => unawaited(_no(r)),
+                            onYes: (r) => unawaited(_yes(r)),
+                          ),
+                        ],
+                        if (rest.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          CcGlass(
+                            radius: 18,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final (i, r) in rest.indexed)
+                                  if (gone?.ref.kind == r.ref.kind && gone?.ref.id == r.ref.id)
+                                    _Gone(first: i == 0, row: r, onUndo: _forgotten.undo)
+                                  else
+                                    _Row(
+                                      first: i == 0,
+                                      text: r.text,
+                                      meta: _meta(r, l, me),
+                                      wait: r.status == RememberedRowStatus.pending
+                                          ? l.rememberedWait(decidersText(r.deciders, l))
+                                          : null,
+                                      onOpen: () => unawaited(_open(r)),
+                                    ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (items.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 40),
+                            child: Column(
+                              spacing: 6,
+                              children: [
+                                Text(
+                                  q.isEmpty ? l.rememberedEmpty : l.rememberedNone(q),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
                                 ),
-                            ],
+                                Text(
+                                  q.isEmpty ? '${l.rememberedEmptySub}\n${l.rememberedEmptySub2}' : l.rememberedNoneSub,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 13, color: c.text2, height: 1.6),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                        if (b.hasMore)
+                          CupertinoButton(
+                            onPressed: () => unawaited(
+                              ref.read(rememberedProvider.notifier).more().catchError((Object e) async {
+                                if (context.mounted) await showFailure(context, ApiFailure.from(e));
+                              }),
+                            ),
+                            child: Text(l.rememberedMore, style: TextStyle(fontSize: 14, color: c.inkBlue)),
+                          ),
                       ],
-                      if (items.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 32),
-                          child: Text(
-                            '${l.rememberedEmpty}\n${l.rememberedEmptySub}\n${l.rememberedEmptySub2}',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 13, color: c.text2, height: 1.6),
-                          ),
-                        ),
-                      if (b.hasMore)
-                        CupertinoButton(
-                          onPressed: () => unawaited(
-                            ref.read(rememberedProvider.notifier).more().catchError((Object e) async {
-                              if (context.mounted) await showFailure(context, ApiFailure.from(e));
-                            }),
-                          ),
-                          child: Text(l.rememberedMore, style: TextStyle(fontSize: 14, color: c.inkBlue)),
-                        ),
-                      const SizedBox(height: 10),
-                      if (_said case final said?)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-                          child: Text(said, style: TextStyle(fontSize: 13, color: c.text2, height: 1.5)),
-                        ),
-                      _Add(label: l.rememberedPh, onTap: () => unawaited(_teach())),
-                    ],
+                    ),
                   ),
           ),
+          if (b != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                0,
+                14,
+                12 + math.max(MediaQuery.paddingOf(context).bottom, MediaQuery.viewInsetsOf(context).bottom),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_teachError case final e?)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                      child: Text(e, style: TextStyle(fontSize: 13, color: c.inkRed, height: 1.5)),
+                    ),
+                  if (_done case final x?)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  taughtText(x, l),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: x.status == CreatedLessonStatus.pending ? c.inkOrange : c.text2,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (x.replaces case final old? when x.status == CreatedLessonStatus.active)
+                            CupertinoButton(
+                              padding: const EdgeInsets.only(left: 10),
+                              minimumSize: const Size(CcSize.mTouch, CcSize.mTouch),
+                              onPressed: _teaching ? null : () => unawaited(_teach(KeepBothRequest(text: old.text))),
+                              child: Text(
+                                l.rememberedKeepBoth,
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  AicInputBar(
+                    controller: _teachText,
+                    placeholder: l.mRememberedPh,
+                    maxLength: lessonTextMax,
+                    onSubmitted: () => teach?.call(),
+                    button: AicSendButton(label: l.rememberedTeach, busy: _teaching, lit: teach != null, onTap: teach),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 「搜一搜」
+class _Search extends StatelessWidget {
+  const _Search({required this.controller, required this.onChanged});
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      height: CcSize.mTouch,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: c.well,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.hair),
+      ),
+      child: Row(
+        children: [
+          Icon(CupertinoIcons.search, size: 17, color: c.text3),
+          const SizedBox(width: 8),
+          Expanded(
+            child: CupertinoTextField(
+              controller: controller,
+              onChanged: onChanged,
+              placeholder: L.of(context).rememberedSearch,
+              placeholderStyle: TextStyle(fontSize: 14, color: c.text3),
+              style: TextStyle(fontSize: 14, color: c.text),
+              decoration: null,
+              padding: EdgeInsets.zero,
+              textInputAction: TextInputAction.search,
+              clearButtonMode: OverlayVisibilityMode.editing,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 刚删的那条：几秒里能撤销
+class _Gone extends StatelessWidget {
+  const _Gone({required this.first, required this.row, required this.onUndo});
+  final bool first;
+  final RememberedRow row;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      decoration: BoxDecoration(
+        border: first ? null : Border(top: BorderSide(color: c.hair)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(l.rememberedForgot(row.text), style: TextStyle(fontSize: 14, color: c.text2, height: 1.5)),
+              ),
+              CupertinoButton(
+                padding: const EdgeInsets.only(left: 10),
+                minimumSize: const Size(CcSize.mTouch, CcSize.mTouch),
+                onPressed: onUndo,
+                child: Text(
+                  l.rememberedUndo,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.inkBlue),
+                ),
+              ),
+            ],
+          ),
+          if (row.ref.kind == RememberedRefKind.shared && row.status == RememberedRowStatus.active)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(l.rememberedForgotNote, style: TextStyle(fontSize: 12, color: c.text3)),
+            ),
         ],
       ),
     );
@@ -440,11 +730,11 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
 
 /// 一行：正文、下面一行出处，右边「…」；等别人点头的多一行橙字
 class _Row extends StatelessWidget {
-  const _Row({required this.first, required this.text, required this.meta, this.onMore, this.wait});
+  const _Row({required this.first, required this.text, required this.meta, required this.onOpen, this.wait});
   final bool first;
   final String text;
   final String meta;
-  final VoidCallback? onMore;
+  final VoidCallback onOpen;
   final String? wait;
 
   @override
@@ -452,20 +742,19 @@ class _Row extends StatelessWidget {
     final c = context.cc;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onMore,
+      onTap: onOpen,
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(
           border: first ? null : Border(top: BorderSide(color: c.hair)),
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(text, style: TextStyle(fontSize: 14.5, color: c.text, height: 1.5)),
+                  Text(text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
                   const SizedBox(height: 3),
                   Text(meta, style: TextStyle(fontSize: 12, color: c.text3)),
                   if (wait case final w?) ...[
@@ -476,36 +765,7 @@ class _Row extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            if (onMore != null) Icon(CupertinoIcons.ellipsis, size: 16, color: c.text3),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 「教它一句」
-class _Add extends StatelessWidget {
-  const _Add({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: 44,
-        margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
-        child: Row(
-          children: [
-            Icon(CupertinoIcons.plus, size: 15, color: c.text3),
-            const SizedBox(width: 8),
-            Text(label, style: TextStyle(fontSize: 13, color: c.text3)),
+            Icon(CupertinoIcons.ellipsis, size: 17, color: c.text3),
           ],
         ),
       ),
@@ -526,7 +786,7 @@ class _Pending extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: c.glass,
         borderRadius: BorderRadius.circular(18),
@@ -545,7 +805,7 @@ class _Pending extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(x.r.text, style: TextStyle(fontSize: 14.5, color: c.text, height: 1.5)),
+                  Text(x.r.text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
                   const SizedBox(height: 3),
                   Text(x.meta, style: TextStyle(fontSize: 12, color: c.text3)),
                   const SizedBox(height: 10),

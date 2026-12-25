@@ -355,6 +355,12 @@ class AuthNotifier extends Notifier<Auth> {
     state = Auth(state.status, me: me, workspaceId: state.workspaceId);
   }
 
+  /// 个性化: how the AI talks to this person, kept on the account; an empty one takes it away.
+  Future<void> setAiInstructions(String text) async {
+    final me = await _call(() => api.me.patchMePreferences(body: UpdatePreferencesRequest(aiInstructions: text)));
+    state = Auth(state.status, me: me, workspaceId: state.workspaceId);
+  }
+
   /// 退出登录: the session ends on the server too, so its phone gets no more pushes.
   Future<void> logout() async {
     final r = _refresh;

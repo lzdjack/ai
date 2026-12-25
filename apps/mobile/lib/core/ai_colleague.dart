@@ -361,6 +361,26 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     );
   }
 
+  /// Reads one entry again: what a card says changed under it (a sentence taught, the ticket moved).
+  Future<void> refresh(int entryId) async {
+    final d = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId, before: entryId + 1, limit: 1);
+    final x = state.detail;
+    if (!ref.mounted || x == null) return;
+    final now = {for (final i in d.items) i.id: i};
+    state = state.copy(
+      detail: AiSessionDetail(
+        session: x.session,
+        turn: x.turn,
+        lastEnd: x.lastEnd,
+        queued: x.queued,
+        approvals: x.approvals,
+        items: [for (final i in x.items) now[i.id] ?? i],
+        hasMore: x.hasMore,
+        headSeq: x.headSeq,
+      ),
+    );
+  }
+
   /// [refs]: what the words are about (06 §16.1): the AI reads them itself. [as]: the number the message goes under;
   /// sent again under the same one it is taken once
   Future<void> send(String text, {List<AiRef> refs = const [], String? as}) => _say(
@@ -784,17 +804,35 @@ final rememberedProvider = AsyncNotifierProvider.autoDispose<RememberedNotifier,
   RememberedNotifier.new,
 );
 
+/// 「AI 记住的」里正在搜的字；条数一直是全部的
+final rememberedQueryProvider = NotifierProvider.autoDispose<RememberedQueryNotifier, String>(
+  RememberedQueryNotifier.new,
+);
+
+class RememberedQueryNotifier extends Notifier<String> {
+  @override
+  String build() => '';
+
+  /// 离开那一页时也会来清，那时可能已经没人看了
+  void set(String q) {
+    if (ref.mounted) state = q;
+  }
+}
+
 class RememberedNotifier extends AsyncNotifier<RememberedList> {
   @override
   Future<RememberedList> build() async {
     final ws = ref.watch(authProvider.select((a) => a.workspaceId));
     if (ws == null) throw ApiFailure('auth.signed_out', '');
-    return _page(ws, null);
+    return _page(ws, null, ref.watch(rememberedQueryProvider));
   }
 
-  Future<RememberedList> _page(String ws, String? cursor) async {
+  Future<RememberedList> _page(String ws, String? cursor, String q) async {
     try {
-      return await ref.read(apiProvider).remembered.getWorkspacesRemembered(ws: ws, cursor: cursor);
+      return await ref
+          .read(apiProvider)
+          .remembered
+          .getWorkspacesRemembered(ws: ws, q: q.isEmpty ? null : q, cursor: cursor);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
@@ -805,7 +843,7 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
     final now = state.value;
     final cursor = now?.nextCursor;
     if (now == null || cursor == null) return;
-    final next = await _page(ref.read(authProvider).workspaceId!, cursor);
+    final next = await _page(ref.read(authProvider).workspaceId!, cursor, ref.read(rememberedQueryProvider));
     if (!ref.mounted || !identical(state.value, now)) return;
     state = AsyncData(
       RememberedList(

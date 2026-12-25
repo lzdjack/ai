@@ -13,6 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'invite_sheet.dart';
+import 'persona_page.dart';
 
 class AccountPage extends ConsumerWidget {
   const AccountPage({super.key});
@@ -127,6 +128,13 @@ class AccountPage extends ConsumerWidget {
                       value: _languageName(l, UpdatePreferencesRequestLocale.fromJson(me.locale)),
                       onTap: () =>
                           showCupertinoModalPopup<void>(context: context, builder: (_) => const _LanguageSheet()),
+                    ),
+                    CcIconRow(
+                      icon: CupertinoIcons.sparkles,
+                      color: c.indigo,
+                      label: l.acPersona,
+                      onTap: () =>
+                          Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const PersonaPage())),
                     ),
                   ],
                 ),

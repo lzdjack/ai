@@ -24,6 +24,7 @@ import 'ai_computer_parts.dart' show AicComputerChip;
 import 'ai_feed_page.dart' show AiFeedEntry;
 import 'ai_memory_page.dart' show AiMemoryEntry;
 import 'ai_routine_page.dart';
+import 'ai_teach.dart' show TeamTaughtRow;
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
 
@@ -286,6 +287,7 @@ class _FirstOpenState extends ConsumerState<_FirstOpen> {
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: c.text2, height: 1.6),
         ),
+        const Padding(padding: EdgeInsets.only(top: 18), child: TeamTaughtRow()),
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 28, 6, 7),
           child: Text(

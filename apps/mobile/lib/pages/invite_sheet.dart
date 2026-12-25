@@ -259,30 +259,11 @@ class _JoinedToastState extends ConsumerState<JoinedToast> {
     });
     final name = ref.watch(joinedProvider);
     if (name == null) return const SizedBox.shrink();
-    return SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: CcPhoneWidth(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-            child: GestureDetector(
-              onTap: ref.read(joinedProvider.notifier).clear,
-              // above the navigator there is no page to give the text its style
-              child: DefaultTextStyle(
-                style: CupertinoTheme.of(context).textTheme.textStyle,
-                child: Semantics(
-                  liveRegion: true,
-                  child: CcToast(
-                    icon: CupertinoIcons.checkmark_circle_fill,
-                    iconColor: context.cc.inkGreen,
-                    text: L.of(context).mInvJoined(name),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return CcTopToast(
+      icon: CupertinoIcons.checkmark_circle_fill,
+      color: context.cc.inkGreen,
+      text: L.of(context).mInvJoined(name),
+      onTap: ref.read(joinedProvider.notifier).clear,
     );
   }
 }

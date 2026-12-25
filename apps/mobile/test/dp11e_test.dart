@@ -112,6 +112,7 @@ Map<String, Object?> _ticketDetail({
     {
       'round_no': 1,
       'started_at': _now,
+      'lessons': <Object?>[],
       'cause': 'initial',
       'repro_env': {'name': '测试环境', 'url': null, 'tier': 'test_gate', 'missing': null},
       'status': status == 'approved' || status == 'done' ? 'approved' : 'delivered',
