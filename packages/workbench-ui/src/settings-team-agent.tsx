@@ -297,8 +297,11 @@ export function TeamAgentCards(p: {
         <div className="row g8" style={{ marginTop: 14, marginBottom: 4 }}>
           <span className="wb-sec grow">{t('ta.quota.title')}</span>
         </div>
-        <div className="wb-kv">
-          <span className="t2">{t('ta.quota.hourly')}</span>
+        <div className="ta-row">
+          <div className="col g2 grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6">{t('ta.quota.hourly')}</span>
+            <span className="f12 t3">{t('ta.quota.hourly_sub')}</span>
+          </div>
           <span className="row g8">
             <span className="f13 w6">{t('ta.quota.hourly_val', { n: s.hourly_limit })}</span>
             {v.can_manage ? (
@@ -308,8 +311,11 @@ export function TeamAgentCards(p: {
             ) : null}
           </span>
         </div>
-        <div className="wb-kv">
-          <span className="t2">{t('ta.quota.model')}</span>
+        <div className="ta-row">
+          <div className="col g2 grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6">{t('ta.quota.model')}</span>
+            <span className="f12 t3">{t('ta.quota.model_sub')}</span>
+          </div>
           <span className="row g8">
             <span className="f13">{s.model || t('ta.quota.model_default')}</span>
             {v.can_manage ? (
@@ -319,10 +325,13 @@ export function TeamAgentCards(p: {
             ) : null}
           </span>
         </div>
-        <div className="wb-kv">
-          <span className="t2">{t('ta.quota.skill')}</span>
+        <div className="ta-row">
+          <div className="col g2 grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6">{t('ta.quota.skill')}</span>
+            <span className="f12 t3">{t('ta.quota.skill_sub')}</span>
+          </div>
           <span className="row g8">
-            <span className="f13">
+            <span className="f13 w6">
               {ta.skill
                 ? t('ta.quota.skill_val', {
                     name: ta.skill.skill_name,
@@ -861,7 +870,7 @@ function SkillDialog(p: {
     onPick: () => void,
     right?: ReactNode,
   ) => (
-    <div key={key} className={`wb-choice row g10${on ? ' is-on' : ''}`}>
+    <div key={key} className="wb-choice is-flat row g10">
       <button
         type="button"
         role="radio"

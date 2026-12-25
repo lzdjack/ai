@@ -523,11 +523,26 @@ export function recentIntake(db: Db, userId: string, ws: string, limit = 50) {
       where jsonb_array_length(r.items) > 0
       order by r.started_at desc
       limit ${limit}`);
-    const items: RecentIntake[] = r.rows.map((x) => ({
-      ...x.item,
-      connector_id: x.connector_id,
-      at: new Date(x.at).toISOString(),
-    }));
+    // one that waited says what became of it, as far as the reader sees the ticket
+    const waited = r.rows.flatMap((x) => (x.item.result === 'waiting' && x.item.request_id) || []);
+    const made = waited.length
+      ? await tx
+          .select({ id: ticketRequests.id, ticketId: tickets.id, projectId: tickets.projectId })
+          .from(ticketRequests)
+          .innerJoin(tickets, eq(tickets.id, ticketRequests.ticketId))
+          .where(inArray(ticketRequests.id, waited))
+      : [];
+    const items: RecentIntake[] = r.rows.map((x) => {
+      const m = made.find((y) => y.id === x.item.request_id);
+      return {
+        ...x.item,
+        ...(x.item.result === 'waiting' && m
+          ? { result: 'created' as const, ticket_id: m.ticketId, project_id: m.projectId }
+          : {}),
+        connector_id: x.connector_id,
+        at: new Date(x.at).toISOString(),
+      };
+    });
     return { items, next_cursor: null, has_more: false };
   });
 }

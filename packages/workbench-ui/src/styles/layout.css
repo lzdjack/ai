@@ -46,6 +46,7 @@
   width: var(--ctl-lg);
   height: var(--ctl-lg);
   background: linear-gradient(160deg, var(--teal), var(--blue) 55%, var(--btn-pri-bg));
+  color: #fff;
 }
 .ly-ok {
   display: inline-flex;

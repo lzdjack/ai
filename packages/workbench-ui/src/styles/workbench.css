@@ -249,7 +249,8 @@
   max-width: 70%;
   padding: 10px 14px;
   border-radius: 18px 18px 6px 18px;
-  background: var(--btn-pri-bg);
+  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
   color: #fff;
   font-size: 14px;
   line-height: 1.55;
@@ -921,6 +922,11 @@
   padding-top: 12px;
   border-top: 1px solid var(--hair);
 }
+/* only buttons, nothing said beside them */
+.wb-dlg-ft.is-plain {
+  padding-top: 0;
+  border-top: 0;
+}
 .wb-err {
   font-size: 12px;
   color: var(--ink-red);
@@ -1255,6 +1261,15 @@
 .wb-choice.is-on {
   border-color: color-mix(in srgb, var(--blue) 60%, transparent);
   background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+/* the radio alone says which one is chosen (定稿图 PC-设置-全局AI-团队同事-照哪份Skill) */
+.wb-choice.is-flat {
+  border-color: transparent;
+  background: var(--fill);
+}
+.wb-choice.is-flat .wb-choice-head {
+  align-items: center;
+  padding: 10px 12px;
 }
 .wb-choice-head {
   display: flex;

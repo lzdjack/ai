@@ -205,6 +205,47 @@ it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步�
   });
 });
 
+it('a round that waits, has no steps yet or needs help never shows a step as done that was not', () => {
+  const bot = (round: Record<string, unknown>) =>
+    vm(
+      detail({
+        status: 'fixing',
+        rounds: [
+          {
+            round_no: 1,
+            executor: 'bot',
+            started_at: new Date().toISOString(),
+            steps: [],
+            auto_retries: [],
+            supplements: [],
+            skills: [],
+            repro_env: { name: null, url: null, tier: null, missing: null },
+            takeover: null,
+            review: null,
+            delivery: null,
+            ...round,
+          },
+        ],
+      }),
+    ).flow.find((f) => f.kind === 'bot');
+  expect(bot({ status: 'queued' })).toMatchObject({
+    stepStates: ['todo', 'todo', 'todo'],
+    note: 'wb.status.pending',
+  });
+  expect(bot({ status: 'fixing' })).toMatchObject({ stepStates: ['now', 'todo', 'todo'] });
+  expect(
+    bot({
+      status: 'needs_help',
+      reason: 'x',
+      steps: [
+        { key: 'prepare', title: null, status: 'done' },
+        { key: 'fix', title: null, status: 'failed' },
+        { key: 'verify', title: null, status: 'pending' },
+      ],
+    }),
+  ).toMatchObject({ stepStates: ['done', 'warn', 'todo'] });
+});
+
 it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详情显示标签与右栏团队同事建议', () => {
   const list = groupTickets(
     [

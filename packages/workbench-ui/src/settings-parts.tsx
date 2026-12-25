@@ -155,7 +155,7 @@ export function SmallDialog(p: {
         <span className="f18 w7">{p.title}</span>
         {p.body}
         {p.error ? <div className="wb-err">{p.error}</div> : null}
-        <div className="row g10 wb-dlg-ft">
+        <div className="row g10 wb-dlg-ft is-plain">
           <span className="grow" />
           {p.onSubmit ? (
             <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>

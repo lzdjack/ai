@@ -211,6 +211,13 @@ class _SkillRow extends StatelessWidget {
     final c = context.cc;
     final d = s.draft;
     final sub = [skillPlaces(s, l), if (d != null) l.mSkSaved(_hm(d.savedAt))].join(' · ');
+    final tag = d != null || s.status == SkillListItemStatus.draft
+        ? CcTag(l.skDraft, tone: CcTagTone.orange)
+        : s.stale
+        ? CcTag(l.skStale(staleDays))
+        : isBuiltin(s)
+        ? CcTag(l.skSrcOfficial)
+        : null;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -224,11 +231,18 @@ class _SkillRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    d?.name ?? s.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          d?.name ?? s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                        ),
+                      ),
+                      ?tag,
+                    ],
                   ),
                   const SizedBox(height: 3),
                   Text(
@@ -240,12 +254,6 @@ class _SkillRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (d != null || s.status == SkillListItemStatus.draft)
-              CcTag(l.skDraft, tone: CcTagTone.orange)
-            else if (s.stale)
-              CcTag(l.skStale(staleDays))
-            else if (isBuiltin(s))
-              CcTag(l.skSrcOfficial),
           ],
         ),
       ),
@@ -275,14 +283,15 @@ class _Empty extends StatelessWidget {
             width: 60,
             height: 60,
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [c.purple.withValues(alpha: 0.75), c.purple],
+              gradient: const LinearGradient(
+                begin: Alignment(-.44, -1.2),
+                end: Alignment(.44, 1.2),
+                colors: [Color(0xFFC08BFF), Color(0xFF8A4DFF)],
               ),
               borderRadius: BorderRadius.circular(CcSize.rLg),
             ),
-            child: const Icon(CupertinoIcons.layers_alt_fill, size: 30, color: Color(0xFFFFFFFF)),
+            alignment: Alignment.center,
+            child: SvgPicture.string(_layersSvg, width: 28, height: 28),
           ),
           const SizedBox(height: 14),
           Text(
@@ -371,7 +380,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
   late String? _id = widget.id;
   final _name = TextEditingController();
   final _desc = TextEditingController();
-  final _body = TextEditingController();
+  final _body = _MarkdownController();
   bool _filled = false;
   bool _busy = false;
 
@@ -413,7 +422,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
   });
 
   bool _dirty(SkillDetail? d) {
-    if (d == null) return _name.text.trim().isNotEmpty || _body.text.trim().isNotEmpty;
+    if (d == null) return [_name, _desc, _body].any((t) => t.text.trim().isNotEmpty);
     final f = d.draft;
     return _name.text != (f?.name ?? d.name) ||
         _desc.text != (f?.description ?? d.description) ||
@@ -447,6 +456,36 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
       });
       return null;
     }
+  }
+
+  /// Going back with something not saved: save it first, let it go, or stay.
+  Future<void> _leave(bool ready) async {
+    final l = L.of(context);
+    final save = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(l.mSkLeaveTitle),
+        content: Text(l.mSkLeaveSub),
+        actions: [
+          // without a name and a text there is nothing to save yet
+          if (ready)
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l.mSkLeaveSave),
+            ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l.mSkLeaveDrop),
+          ),
+          CupertinoDialogAction(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.mSkLeaveStay)),
+        ],
+      ),
+    );
+    if (save == null || !mounted) return;
+    if (save && await _save() == null) return;
+    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _copy(String sid) async {
@@ -497,99 +536,144 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     final d = async.value;
     if (d != null && !_filled) _fill(d);
     final readOnly = d != null && !d.editable;
+    // someone else's to change is not a built-in one: there is nothing to copy it for
+    final builtin = d?.provenance == SkillDetailProvenance.official;
     final loading = _id != null && d == null;
     final next = (d?.latest.versionNo ?? 0) + (d?.draft != null ? 1 : 0);
     final ready = _name.text.trim().isNotEmpty && _body.text.trim().isNotEmpty;
-    return CcPushedPage(
-      child: Stack(
-        children: [
-          Column(
-            children: [
-              CcNavBar(
-                back: l.skTitle,
-                title: readOnly ? (d.name) : (_id == null ? l.skHeadNew : l.mSkEdit),
-                trailing: readOnly || loading
-                    ? null
-                    : GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: !_busy && ready ? _save : null,
-                        child: Text(
-                          l.mSkSave,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: ready ? c.inkBlue : c.text3,
+    return PopScope(
+      canPop: loading || readOnly || !_dirty(d),
+      onPopInvokedWithResult: (left, _) {
+        if (!left) _leave(ready);
+      },
+      child: CcPushedPage(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                CcNavBar(
+                  back: l.skTitle,
+                  title: readOnly ? (d.name) : (_id == null ? l.skHeadNew : l.mSkEdit),
+                  trailing: readOnly || loading
+                      ? null
+                      : GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: !_busy && ready ? _save : null,
+                          child: Text(
+                            l.mSkSave,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: ready ? c.inkBlue : c.text3,
+                            ),
                           ),
+                        ),
+                ),
+                Expanded(
+                  child: loading
+                      ? Center(
+                          child: async.hasError
+                              ? CupertinoButton(
+                                  onPressed: () => ref.invalidate(skillProvider(_id)),
+                                  child: Text(l.mHomeRetry),
+                                )
+                              : const CupertinoActivityIndicator(),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, ccDockRoom),
+                          children: [
+                            if (readOnly)
+                              _Banner(
+                                icon: CupertinoIcons.lock,
+                                text: builtin ? l.skHeadBuiltin(d.latest.versionNo) : l.mSkReadonly(d.latest.versionNo),
+                              )
+                            else if (_savedAt != null)
+                              _Banner(icon: CupertinoIcons.desktopcomputer, text: l.mSkResume(_hm(_savedAt!))),
+                            CcSection(l.skFName),
+                            SkillField(controller: _name, placeholder: l.skFNamePh, readOnly: readOnly),
+                            CcSection(l.mSkDesc),
+                            SkillField(controller: _desc, placeholder: l.skFDescPh, readOnly: readOnly, lines: 2),
+                            CcSection(l.skFBody, note: 'Markdown'),
+                            SkillField(
+                              controller: _body,
+                              placeholder: l.skFBodyPh,
+                              readOnly: readOnly,
+                              lines: 10,
+                              code: true,
+                            ),
+                            // AI 帮你改 asked on the computer or in AI 同事: its last suggestion, under the text
+                            if (!readOnly && d != null)
+                              if (_suggestion(d.id) case final x?) ...[
+                                const SizedBox(height: 10),
+                                _SuggestionCard(
+                                  card: x.card,
+                                  body: _body.text,
+                                  rev: d.rev,
+                                  onTake: () => _take(x.card),
+                                  onDrop: () => setState(() => _dropped.add(x.id)),
+                                ),
+                              ],
+                            if (_error != null) CcErrorText(_error!),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+            if (!loading && (!readOnly || builtin))
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: readOnly
+                    ? CcDock(
+                        child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
+                      )
+                    : CcDock(
+                        note: d == null ? l.skEmptyNote : l.mSkNext(d.latest.versionNo),
+                        child: CcPrimaryButton(
+                          label: l.mSkEnable,
+                          busy: _busy,
+                          onPressed: d == null || !ready || next == 0 ? null : () => _enable(d),
                         ),
                       ),
               ),
-              Expanded(
-                child: loading
-                    ? Center(
-                        child: async.hasError
-                            ? CupertinoButton(
-                                onPressed: () => ref.invalidate(skillProvider(_id)),
-                                child: Text(l.mHomeRetry),
-                              )
-                            : const CupertinoActivityIndicator(),
-                      )
-                    : ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, ccDockRoom),
-                        children: [
-                          if (readOnly)
-                            _Banner(icon: CupertinoIcons.lock, text: l.skHeadBuiltin(d.latest.versionNo))
-                          else if (_savedAt != null)
-                            _Banner(icon: CupertinoIcons.desktopcomputer, text: l.mSkResume(_hm(_savedAt!))),
-                          CcSection(l.skFName),
-                          SkillField(controller: _name, placeholder: l.skFNamePh, readOnly: readOnly),
-                          CcSection(l.mSkDesc),
-                          SkillField(controller: _desc, placeholder: l.skFDescPh, readOnly: readOnly, lines: 2),
-                          CcSection(l.skFBody, note: 'Markdown'),
-                          SkillField(
-                            controller: _body,
-                            placeholder: l.skFBodyPh,
-                            readOnly: readOnly,
-                            lines: 10,
-                            code: true,
-                          ),
-                          // AI 帮你改 asked on the computer or in AI 同事: its last suggestion, under the text
-                          if (!readOnly && d != null)
-                            if (_suggestion(d.id) case final x?) ...[
-                              const SizedBox(height: 10),
-                              _SuggestionCard(
-                                card: x.card,
-                                body: _body.text,
-                                rev: d.rev,
-                                onTake: () => _take(x.card),
-                                onDrop: () => setState(() => _dropped.add(x.id)),
-                              ),
-                            ],
-                          if (_error != null) CcErrorText(_error!),
-                        ],
-                      ),
-              ),
-            ],
-          ),
-          if (!loading)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: readOnly
-                  ? CcDock(
-                      child: CcPrimaryButton(label: l.skCopy, busy: _busy, onPressed: () => _copy(d.id)),
-                    )
-                  : CcDock(
-                      note: d == null ? l.skEmptyNote : l.mSkNext(d.latest.versionNo),
-                      child: CcPrimaryButton(
-                        label: l.mSkEnable,
-                        busy: _busy,
-                        onPressed: d == null || !ready || next == 0 ? null : () => _enable(d),
-                      ),
-                    ),
-            ),
-        ],
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// The text of a Skill as it is written: its headings stand out (定稿图 `移动端-Skills与设置` screen 2).
+class _MarkdownController extends TextEditingController {
+  static final _heading = RegExp(r'^#{1,6} .*$', multiLine: true);
+
+  @override
+  TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
+    final marked = TextStyle(color: context.cc.inkPurple, fontWeight: FontWeight.w600);
+    final typing = withComposing && value.isComposingRangeValid ? value.composing : TextRange.empty;
+    final headings = [for (final m in _heading.allMatches(text)) TextRange(start: m.start, end: m.end)];
+    final cuts = {
+      0,
+      text.length,
+      if (typing.isValid) ...[typing.start, typing.end],
+      for (final h in headings) ...[h.start, h.end],
+    }.toList()..sort();
+    return TextSpan(
+      style: style,
+      children: [
+        for (var i = 0; i + 1 < cuts.length; i++)
+          TextSpan(
+            text: text.substring(cuts[i], cuts[i + 1]),
+            style: (headings.any((h) => h.start <= cuts[i] && cuts[i + 1] <= h.end) ? marked : const TextStyle())
+                .copyWith(
+                  // the letters an input method is still turning into words
+                  decoration: typing.isValid && typing.start <= cuts[i] && cuts[i + 1] <= typing.end
+                      ? TextDecoration.underline
+                      : null,
+                ),
+          ),
+      ],
     );
   }
 }
@@ -692,7 +776,7 @@ class _SuggestionCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.45,
-                    color: x.kind == 'add' ? c.inkGreen : c.inkRed,
+                    color: x.kind == 'add' ? c.text2 : c.inkRed,
                     decoration: x.kind == 'del' ? TextDecoration.lineThrough : null,
                   ),
                 ),

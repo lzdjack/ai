@@ -18,6 +18,7 @@ import {
   type SkillVersionView,
 } from '@cloudcraft/core-protocol';
 import {
+  BookIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -660,7 +661,7 @@ function SkillAiCard(p: {
       {asked ? (
         <>
           <div className="row g6 f12 t3 sk-ai-ref">
-            <FileIcon width={12} height={12} />
+            <BookIcon width={12} height={12} />
             {t('ai.ref.draft', { hm: asked.at ? hm(asked.at) : '' })}
           </div>
           <div className="wb-me sk-ai-me">{asked.text}</div>
@@ -832,15 +833,19 @@ function EditorRail(p: {
         <div className="wb-mini">{t('sk.rail.enable')}</div>
         {d.projects.length ? (
           d.projects.map((x) => (
-            <label key={x.project_id} className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}>
+            <div
+              key={x.project_id}
+              className={`row g8 sk-proj${x.can_manage ? '' : ' is-off'}`}
+              onClick={() =>
+                x.can_manage && setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
+              }
+            >
               <span
                 className={`cc-checkbox${checked[x.project_id] ? ' is-checked' : ''}${x.can_manage ? '' : ' is-disabled'}`}
                 role="checkbox"
                 aria-checked={!!checked[x.project_id]}
+                aria-label={x.name}
                 tabIndex={x.can_manage ? 0 : -1}
-                onClick={() =>
-                  x.can_manage && setChecked({ ...checked, [x.project_id]: !checked[x.project_id] })
-                }
                 onKeyDown={(e) =>
                   e.key === ' ' &&
                   x.can_manage &&
@@ -853,7 +858,7 @@ function EditorRail(p: {
               <span className="f12 t3" style={{ flex: 'none' }}>
                 {status(x)}
               </span>
-            </label>
+            </div>
           ))
         ) : (
           <div className="f12 t3">{t('sk.rail.no_projects')}</div>
