@@ -1,7 +1,7 @@
 // 「AI 记住的」的数据访问（docs/06 §16.20.1 第 9～16 条）：shared_lessons，和三处拼成的一个列表。
 import type { LessonSource, LessonUse, RoundLesson } from '@cloudcraft/core-protocol';
 import { LESSON_SIMILAR_MIN } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import { rounds, sharedLessons, users, workspaceMembers } from '../db/schema/index.ts';
@@ -220,22 +220,62 @@ export async function similarLessons(
     .limit(5);
 }
 
-/** 一字不差的已经记着了，或者正等人点头 */
+/** 一字不差的已经记着了，或者正等人点头；生效的在前 */
 export async function alreadySaid(
   tx: Tx,
   o: { text: string; use: LessonUse; projectId: string | null },
-): Promise<boolean> {
-  const n = await tx.$count(
-    sharedLessons,
-    and(
-      live,
-      inArray(sharedLessons.status, ['active', 'pending']),
-      eq(sharedLessons.usedFor, o.use),
-      inProject(o.projectId),
-      eq(sharedLessons.text, o.text),
-    ),
-  );
-  return n > 0;
+): Promise<Lesson | undefined> {
+  const [row] = await tx
+    .select()
+    .from(sharedLessons)
+    .where(
+      and(
+        live,
+        inArray(sharedLessons.status, ['active', 'pending']),
+        eq(sharedLessons.usedFor, o.use),
+        inProject(o.projectId),
+        eq(sharedLessons.text, o.text),
+      ),
+    )
+    .orderBy(asc(sharedLessons.status), asc(sharedLessons.createdAt))
+    .limit(1);
+  return row;
+}
+
+/** 这一条已经是全队的了：谁名下还留着原来那句，就删掉（第 20 条） */
+export const dropShared = (tx: Tx, lessonId: string) =>
+  tx.execute(sql`select app_memory_shared(${lessonId}::uuid)`);
+
+/** 一个项目自己的、修单用的、生效的，按写下的先后 */
+export const rulesOfPlace = (tx: AnyTx, projectId: string) =>
+  tx
+    .select({ id: sharedLessons.id, text: sharedLessons.text })
+    .from(sharedLessons)
+    .where(
+      and(
+        live,
+        eq(sharedLessons.projectId, projectId),
+        eq(sharedLessons.status, 'active'),
+        eq(sharedLessons.usedFor, 'fix'),
+      ),
+    )
+    .orderBy(asc(sharedLessons.createdAt), asc(sharedLessons.id));
+
+/** 这几条里修单用的、生效的、说的是某个项目的（整理成 Skill 只收这种，第 27 条） */
+export async function placeRules(tx: AnyTx, ids: string[]) {
+  if (!ids.length) return [];
+  return tx
+    .select({ id: sharedLessons.id, projectId: sql<string>`${sharedLessons.projectId}` })
+    .from(sharedLessons)
+    .where(
+      and(
+        live,
+        inArray(sharedLessons.id, ids),
+        eq(sharedLessons.status, 'active'),
+        eq(sharedLessons.usedFor, 'fix'),
+        isNotNull(sharedLessons.projectId),
+      ),
+    );
 }
 
 /** 这一轮后来查到的追加进快照（第 16a 条） */
@@ -364,6 +404,8 @@ const remembered = (r: Reader): SQL => sql`
     from memory_items m
    where m.owner_user_id = ${r.userId}::uuid and m.deleted_at is null
      and m.status in ('active', 'pending_confirm')
+     and not exists (select 1 from shared_lessons w where w.id = m.lesson_id and w.status = 'pending'
+                        and w.deleted_at is null)
   union all
   select 'rule', c.id, c.text, null, null, null, s.title, c.scope = 'session', null, null, false, 'chat', null,
          '{}'::uuid[], null, c.created_at, false, false, c.expires_at, c.rev, c.updated_at

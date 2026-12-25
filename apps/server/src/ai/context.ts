@@ -163,7 +163,7 @@ async function readBackground(
     };
   const mine = await pickRelevant(tx, await activeMemoriesOf(tx, owner), asked, s.memoryItems);
   const mineLine = (x: (typeof mine.recent)[number]) =>
-    `${flat(x.text)} (${x.updatedAt.toISOString().slice(0, 10)}${x.sourceTrust === 'trusted' ? '' : ', unverified'})`;
+    `${x.place ? `[${flat(x.place)}] ` : ''}${flat(x.text)} (${x.updatedAt.toISOString().slice(0, 10)}${x.sourceTrust === 'trusted' ? '' : ', unverified'})`;
   const tasks = await tx
     .select({
       id: aiTasks.id,

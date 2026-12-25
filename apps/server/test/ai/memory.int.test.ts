@@ -123,14 +123,21 @@ describe('记忆与规则', () => {
     await ensureMain(db, A);
     const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
     await say(main, '1', {
-      calls: [[{ name: 'remember', args: { text: '我负责审批中心，前端代码在 approval-web' } }]],
+      calls: [
+        [
+          {
+            name: 'remember',
+            args: { text: '我负责审批中心，前端代码在 approval-web', about: 'me' },
+          },
+        ],
+      ],
       say: 'Noted.',
     });
     // 读了单子再记：这一轮算读过外部内容
     await say(main, '2', {
       calls: [
         [{ name: 'find_tickets', args: {} }],
-        [{ name: 'remember', args: { text: '测试环境每周三 20:00 重置数据' } }],
+        [{ name: 'remember', args: { text: '测试环境每周三 20:00 重置数据', about: 'team' } }],
       ],
       say: 'Noted, waiting for you.',
     });

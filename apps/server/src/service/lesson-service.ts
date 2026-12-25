@@ -19,18 +19,22 @@ import {
   type LessonVia,
   type RejectLessonRequest,
   type RoundLesson,
+  type SharedMemories,
+  type ShareMemoriesRequest,
   type UpdateLessonRequest,
 } from '@cloudcraft/core-protocol';
 import { plain } from '@cloudcraft/ui-spec';
-import { and, eq, isNull } from 'drizzle-orm';
+import crypto from 'node:crypto';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
-import { projects, sharedLessons, tickets, users } from '../db/schema/index.ts';
+import { memoryItems, projects, sharedLessons, tickets, users } from '../db/schema/index.ts';
 import { insertRow, redact, softDelete, updateRow } from '../db/write.ts';
 import {
   alreadySaid,
   appendRoundLessons,
   countActive,
   countPendingBy,
+  dropShared,
   fixLessonsOf,
   lastEditor,
   lessonById,
@@ -40,9 +44,10 @@ import {
   similarLessons,
   type Lesson,
 } from '../repo/lessons-repo.ts';
+import { lockOffers, recordAnswer } from '../repo/offers-repo.ts';
 import { mostSimilar, pickRelevant } from '../repo/relevance.ts';
 import { ApiFailure } from './errors.ts';
-import { tr } from './i18n.ts';
+import { tr, type Locale } from './i18n.ts';
 import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { canSeeProject } from './ticket-owner.ts';
@@ -410,6 +415,90 @@ export async function proposeLearned(
   await askDeciders(tx, ctx, row);
 }
 
+// ---------- 告诉全队（第 20 条） ----------
+
+type Shared = SharedMemories['items'][number];
+
+/**
+ * AI 替本人记下的几条交给全队：逐条当他自己教的提（第 11、12 条），一条没成不影响别的。生效的删掉本人那条，等人点头的
+ * 等同意了再删；去掉勾选的以后不再问。
+ */
+export function shareMemories(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: ShareMemoriesRequest,
+  locale: Locale,
+): Promise<SharedMemories> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await lockOffers(tx, ws);
+    const mine = and(
+      eq(memoryItems.ownerUserId, userId),
+      eq(memoryItems.status, 'active'),
+      eq(memoryItems.share, 'suggested'),
+      isNull(memoryItems.lessonId),
+      isNull(memoryItems.deletedAt),
+    );
+    const bump = { rev: sql`${memoryItems.rev} + 1`, updatedAt: new Date() };
+    const share = async (sp: Tx, it: ShareMemoriesRequest['items'][number]): Promise<Shared> => {
+      const [m] = await sp
+        .select()
+        .from(memoryItems)
+        .where(and(mine, eq(memoryItems.id, it.memory_id)))
+        .for('update');
+      if (!m) throw new ApiFailure(404, 'lesson.not_found');
+      if (m.rev !== it.rev) throw new ApiFailure(409, 'common.rev_conflict', { rev: m.rev });
+      const text = lessonText(it.text ?? m.text);
+      const known = await alreadySaid(sp, { text, use: 'fix', projectId: m.projectId });
+      const l =
+        known ??
+        (await createLessonTx(
+          sp,
+          ctx,
+          userId,
+          { text, project_id: m.projectId },
+          { id: crypto.randomUUID(), said: '', trusted: true },
+        ));
+      const waits = l.status === 'pending';
+      await sp
+        .update(memoryItems)
+        .set({
+          ...bump,
+          lessonId: l.id,
+          ...(waits ? {} : { status: 'deleted', deletedAt: new Date() }),
+        })
+        .where(eq(memoryItems.id, m.id));
+      const deciders = waits ? (await decidersOf(sp, m.projectId)).map((d) => d.name) : [];
+      return { memory_id: m.id, state: waits ? 'pending' : 'active', deciders, refused: null };
+    };
+    const items: Shared[] = [];
+    for (const it of req.items)
+      try {
+        items.push(await tx.transaction((sp) => share(sp, it)));
+      } catch (e) {
+        if (!(e instanceof ApiFailure)) throw e;
+        const params = e.data as Record<string, string | number> | undefined;
+        items.push({
+          memory_id: it.memory_id,
+          state: 'refused',
+          deciders: [],
+          refused: { code: e.code, message: tr(`error.${e.code}`, params, locale) },
+        });
+      }
+    const declined = req.declined?.length
+      ? await tx
+          .update(memoryItems)
+          .set({ ...bump, share: 'declined' })
+          .where(and(mine, inArray(memoryItems.id, req.declined)))
+          .returning({ id: memoryItems.id })
+      : [];
+    // 一条都没成的不算答过，改好了还能再来
+    if (declined.length || items.some((x) => x.state !== 'refused'))
+      await recordAnswer(tx, ctx, { kind: 'share', topic: userId, userId, yes: true });
+    return { items };
+  });
+}
+
 /** 两个人同时改：说出是谁刚改的，页面先给看那个人写的 */
 async function mustBeCurrent(tx: Tx, l: Lesson, rev: number) {
   if (l.rev !== rev)
@@ -515,6 +604,7 @@ export function approveLesson(
       replacesId: old?.id ?? null,
     });
     if (old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+    await dropShared(tx, id);
     return rowOf(tx, row);
   });
 }

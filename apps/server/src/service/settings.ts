@@ -26,6 +26,7 @@ import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { kernelConnectors } from './plugins.ts';
 import type { LearningLimits, LearningSettings } from './learning-service.ts';
+import type { OfferLimits } from './offer-service.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import type { FindCodeSettings } from './find-code-service.ts';
@@ -152,6 +153,11 @@ export const learningLimits = (c: Config): LearningLimits => ({
   minSame: c.CC_LEARNING_MIN_SAME,
   quietDays: c.CC_LEARNING_QUIET_DAYS,
   dailyTokens: c.CC_LEARNING_DAILY_TOKENS,
+});
+export const offerLimits = (c: Config): OfferLimits => ({
+  shareItems: c.CC_LEARNING_SHARE_AFTER_ITEMS,
+  shareDays: c.CC_LEARNING_SHARE_AFTER_DAYS,
+  skillItems: c.CC_LEARNING_SKILL_AFTER_ITEMS,
 });
 
 /** Alert thresholds of the operations metrics (06 §13.5). */

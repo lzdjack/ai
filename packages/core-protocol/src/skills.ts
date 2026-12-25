@@ -3,6 +3,7 @@
 // human input (P4) and the platform's safety limits (P5); the higher one wins. A Skill keeps
 // immutable versions; a round freezes the versions it uses, so edits reach the next round only.
 import { Type, type Static } from 'typebox';
+import { LESSON_ACTIVE_MAX } from './api-remembered.ts';
 
 export const SKILL_LOAD_MODES = ['always_on', 'on_demand'] as const;
 export const SKILL_PROVENANCES = ['official', 'manual', 'ai_draft', 'imported'] as const;
@@ -203,6 +204,8 @@ export const SkillDraftView = Type.Object({
   body: Type.String(),
   saved_at: Type.String(),
   saved_by: Type.Union([Type.String(), Type.Null()]),
+  /** 写进去了的「记住的」（06 §16.20.1 第 27 条）：启用到它们那个项目以后停用 */
+  lesson_ids: Type.Array(Type.String()),
 });
 export type SkillDraftView = Static<typeof SkillDraftView>;
 
@@ -411,6 +414,10 @@ export const SaveSkillDraftRequest = Type.Object(
     description: Type.String({ maxLength: 200 }),
     body: Body,
     rev: Type.Integer(),
+    /** 用了 AI 的一版时带上它写进去的那几条；不传就留着草稿里原来的 */
+    lesson_ids: Type.Optional(
+      Type.Array(Type.String({ format: 'uuid' }), { maxItems: LESSON_ACTIVE_MAX.project }),
+    ),
   },
   { additionalProperties: false },
 );

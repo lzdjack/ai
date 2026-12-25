@@ -6,6 +6,7 @@ import {
   type AiExplanation,
   type DiffSnapshot,
   EVIDENCE_TYPES,
+  LESSON_ACTIVE_MAX,
   maskSecrets,
   STEP_LOG_NAME,
   isRecording,
@@ -23,6 +24,8 @@ import {
   skillVersions,
 } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
+import { placeRules, rulesOfPlace } from '../repo/lessons-repo.ts';
+import { placeNamed } from '../service/teach-service.ts';
 import { sessionModel } from '../service/ai-node-service.ts';
 import { gatewayOf, infoOf, mainModel, visionModels } from '../service/ai-settings-service.ts';
 import { inRead, material } from '../service/assistant-tools.ts';
@@ -39,6 +42,7 @@ import { ctxOf, oneTicket, ownerOf, refusing, type WorkToolDeps } from './as-own
 
 const CHARS = 16_000;
 const SKILL_CHARS = 20_000;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const MANAGE = 'core:projects:manage';
 
 const ticket = str({ minLength: 1, maxLength: 120, description: 'the ticket, e.g. M-12' });
@@ -430,9 +434,9 @@ const readSkill = (d: WorkToolDeps) =>
 const suggestSkill = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'suggest_skill',
-    version: '1',
+    version: '2',
     description:
-      'Shows the person a new text for a Skill as a card with the difference; nothing is stored until they take it on the page. Read it with read_skill first and pass its rev. body is the whole rule as Markdown without line numbers: a "# title", one line on when it applies, then "##" sections with numbered, checkable statements. When they ask for a change, leave every other line exactly as it is. Write only what the person asked for or what you read; never invent commands, paths or conventions; never write passwords, tokens or account names. name and description only when they should change. After it, answer in one or two sentences without repeating the text.',
+      'Shows the person a new text for a Skill as a card with the difference; nothing is stored until they take it on the page. Read it with read_skill first and pass its rev. body is the whole rule as Markdown without line numbers: a "# title", one line on when it applies, then "##" sections with numbered, checkable statements. When they ask for a change, leave every other line exactly as it is. Write only what the person asked for or what you read; never invent commands, paths or conventions; never write passwords, tokens or account names. name and description only when they should change. lesson_ids: when you wrote it from what the team taught (project_rules), the ids of the ones whose content is really in this text; once the Skill is in use there, those are no longer kept apart, so leave out any you dropped. After it, answer in one or two sentences without repeating the text.',
     parameters: obj({
       skill,
       rev: int({ minimum: 0 }),
@@ -441,6 +445,9 @@ const suggestSkill = (d: WorkToolDeps) =>
         str({ maxLength: 200, description: 'one line: when the Bot should use it' }),
       ),
       body: str({ minLength: 1, maxLength: SKILL_CHARS }),
+      lesson_ids: opt(
+        arr(str({ minLength: 36, maxLength: 36 }), { maxItems: LESSON_ACTIVE_MAX.project }),
+      ),
     }),
     effect: 'read',
     describe: (a) => a.skill,
@@ -452,6 +459,15 @@ const suggestSkill = (d: WorkToolDeps) =>
           return not(
             `Not shown: the Skill changed since you read it (rev ${s.rev}). Read it again.`,
           );
+        const ids = [...new Set(a.lesson_ids ?? [])];
+        const known = ids.every((x) => UUID.test(x))
+          ? await inRead(ctxOf(d, call), (tx) => placeRules(tx, ids))
+          : [];
+        const fits = known.filter((l) => !s.project_id || l.projectId === s.project_id);
+        if (fits.length !== ids.length)
+          return not(
+            'Not shown: some lesson_ids are not rules in use there. Read them again with project_rules and copy the ids.',
+          );
         return {
           text: 'The person sees the new text now. It is stored only if they take it.',
           cards: {
@@ -461,8 +477,34 @@ const suggestSkill = (d: WorkToolDeps) =>
               name: a.name?.trim() || null,
               description: a.description?.trim() || null,
               body: maskSecrets(a.body).text,
+              lesson_ids: ids,
             },
           },
+        };
+      }),
+  });
+
+const projectRules = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: 'project_rules',
+    version: '1',
+    description:
+      'Reads every rule the team wrote down for fixing in one place (a project), with its id. Use it to turn them into a Skill: read them all, group what belongs together, keep every one that still holds in the words of the rule, then hand over the text with suggest_skill and the ids of the rules that are in it. To look something up, use recall instead.',
+    parameters: obj({
+      project: str({ minLength: 1, maxLength: 120, description: 'the place, by name' }),
+    }),
+    effect: 'read',
+    describe: (a) => a.project,
+    run: (a, call) =>
+      refusing(async () => {
+        const c = ctxOf(d, call);
+        const { p, rules } = await inRead(c, async (tx) => {
+          const place = await placeNamed(tx, c.userId, a.project);
+          return { p: place, rules: await rulesOfPlace(tx, place.id) };
+        });
+        if (!rules.length) return not(`Nothing is written down for ${p.name}.`);
+        return {
+          text: data(`rules:${p.name}`, rules.map((l) => `- ${l.id} ${l.text}`).join('\n')),
         };
       }),
   });
@@ -519,6 +561,7 @@ export const referenceTools = (d: WorkToolDeps): AiTool[] => [
   explainFailure(d),
   readSkill(d),
   suggestSkill(d),
+  projectRules(d),
   readRepoGuides(d),
   setupStatus(d),
 ];

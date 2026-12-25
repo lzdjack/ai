@@ -192,6 +192,36 @@ export const DeleteLessonQuery = Type.Object(
 );
 export type DeleteLessonQuery = Static<typeof DeleteLessonQuery>;
 
+// ---------- 告诉全队（第 20 条） ----------
+
+export const ShareMemory = Type.Object(
+  { memory_id: Uuid, rev: Rev, text: Type.Optional(Type.String({ maxLength: 2000 })) },
+  closed,
+);
+export type ShareMemory = Static<typeof ShareMemory>;
+/** AI 记下、只有本人在用的几条交给全队；去掉勾选的放进 declined，以后不再问 */
+export const ShareMemoriesRequest = Type.Object(
+  {
+    items: Type.Array(ShareMemory, { maxItems: 100 }),
+    declined: Type.Optional(Type.Array(Uuid, { maxItems: 100 })),
+  },
+  closed,
+);
+export type ShareMemoriesRequest = Static<typeof ShareMemoriesRequest>;
+
+/** 一条的结果；refused 的留在本人这里，写明为什么 */
+export const SharedMemory = Type.Object({
+  memory_id: Uuid,
+  state: Type.Enum(['active', 'pending', 'refused']),
+  /** pending：能点头的人 */
+  deciders: Type.Array(Type.String()),
+  /** refused：错误编号和按请求语言写好的原因 */
+  refused: Nullable(Type.Object({ code: Type.String(), message: Type.String() })),
+});
+export type SharedMemory = Static<typeof SharedMemory>;
+export const SharedMemories = Type.Object({ items: Type.Array(SharedMemory) });
+export type SharedMemories = Static<typeof SharedMemories>;
+
 // ---------- 教一次（第 21～23 条） ----------
 
 /** 把一张单换到另一处；还没开修的原地换，已经开修的换一张新单、单号跟着走 */

@@ -11,7 +11,10 @@ import {
   AiFeedItem,
   AiFeedList,
   AiFeedQuery,
+  AiOfferList,
   AiProactiveConfig,
+  AnswerAiOfferRequest,
+  AnsweredAiOffer,
   AiRoutine,
   AiRoutineDetail,
   AiMemory,
@@ -80,6 +83,8 @@ import {
   updateProactiveConfig,
 } from '../service/ai-proactive-service.ts';
 import { DEFAULT_ROUTINE_SETTINGS, type RoutineSettings } from '../service/ai-routine-service.ts';
+import { answerOffer, listOffers } from '../service/offer-service.ts';
+import type { SourceSettings } from '../service/source-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 
@@ -96,6 +101,7 @@ export function aiRoutes(
   db: Db,
   a: AccountSettings,
   waker: AiWaker,
+  sources: SourceSettings,
   routines: RoutineSettings = DEFAULT_ROUTINE_SETTINGS,
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ) {
@@ -119,6 +125,14 @@ export function aiRoutes(
       reply.code(201);
       return createAiTopic(db, who(req), req.body as CreateAiTopicRequest);
     },
+  );
+  app.get(`${B}/offers`, { schema: { params: Ws, response: { 200: AiOfferList } } }, async (req) =>
+    listOffers(db, who(req)),
+  );
+  app.post(
+    `${B}/offers/answer`,
+    { schema: { params: Ws, body: AnswerAiOfferRequest, response: { 200: AnsweredAiOffer } } },
+    async (req) => answerOffer(db, sources, who(req), req.body as AnswerAiOfferRequest, waker),
   );
   app.get(
     `${B}/sessions/:id`,

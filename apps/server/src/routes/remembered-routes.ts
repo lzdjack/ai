@@ -11,6 +11,8 @@ import {
   RejectLessonRequest,
   RememberedList,
   RememberedQuery,
+  SharedMemories,
+  ShareMemoriesRequest,
   UpdateLessonRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -57,6 +59,18 @@ export function rememberedRoutes(app: FastifyInstance, db: Db, a: AccountSetting
       reply.code(201);
       return lessons.createLesson(db, user(req), p(req).ws, req.body as CreateLessonRequest);
     },
+  );
+  app.post(
+    `${B}/lessons/from-memories`,
+    { schema: { params: Ws, body: ShareMemoriesRequest, response: { 200: SharedMemories } } },
+    async (req) =>
+      lessons.shareMemories(
+        db,
+        user(req),
+        p(req).ws,
+        req.body as ShareMemoriesRequest,
+        localeOf(req.headers['accept-language']),
+      ),
   );
   app.patch(
     `${B}/lessons/:id`,

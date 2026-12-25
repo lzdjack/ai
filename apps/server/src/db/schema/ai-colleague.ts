@@ -52,6 +52,7 @@ import {
   AI_INBOX_KINDS,
   AI_INBOX_STATUSES,
   AI_MEMORY_SHARES,
+  AI_OFFER_KINDS,
   AI_MEMORY_STATUSES,
   AI_OUTLET_CLAIM_STATUSES,
   AI_SCHEDULE_KINDS,
@@ -69,6 +70,7 @@ import {
   GATE_RESULTS,
   USER_CHANGE_KINDS,
 } from '@cloudcraft/core-protocol';
+import { sharedLessons } from './lessons.ts';
 import { runners } from './runner.ts';
 import { skills } from './skills.ts';
 import { enumCheck, projects, registerTenantTable, users, workspaceTable } from './tenant.ts';
@@ -949,6 +951,8 @@ export const memoryItems = workspaceTable(
     projectId: uuid(),
     /** suggested：说的是项目或团队的事，等本人点头给全队用 */
     share: text().notNull().default('private'),
+    /** 已经提给全队的那一条：等点头时不再问，生效后本人这条就删掉（functions.sql app_memory_shared） */
+    lessonId: uuid(),
     text: text().notNull(),
     sourceSessionId: uuid(),
     sourceEntryId: big(),
@@ -962,8 +966,32 @@ export const memoryItems = workspaceTable(
     enumCheck('memory_items_status_check', 'status', AI_MEMORY_STATUSES),
     sameWs('memory_items_source_fk', t.workspaceId, t.sourceSessionId, aiSessions),
     sameWs('memory_items_project_fk', t.workspaceId, t.projectId, projects),
+    sameWs('memory_items_lesson_fk', t.workspaceId, t.lessonId, sharedLessons),
+    index('memory_items_lesson_idx').on(t.lessonId),
   ],
-  { audit: false, ownerColumn: 'owner_user_id', mixedProject: true },
+  { audit: false, ownerColumn: 'owner_user_id', mixedProject: true, definerAccess: true },
+);
+
+/**
+ * 主对话里 AI 问的一句（§16.20.1 第 20、27、41 条）最近一次是谁怎么答的，管多久以后再问。只记答案，不记问了什么；
+ * topic：告诉全队按人（用户编号），整理成 Skill 按项目，两个仓库放在一起按这一对
+ */
+export const aiOfferAnswers = workspaceTable(
+  'ai_offer_answers',
+  {
+    kind: text().notNull(),
+    topic: text().notNull(),
+    answeredBy: uuid()
+      .notNull()
+      .references(() => users.id),
+    yes: boolean().notNull(),
+    answeredAt: ts().notNull(),
+  },
+  (t) => [
+    unique('ai_offer_answers_key').on(t.workspaceId, t.kind, t.topic),
+    enumCheck('ai_offer_answers_kind_check', 'kind', AI_OFFER_KINDS),
+  ],
+  { audit: false },
 );
 
 /** 承诺：盯着某件事、到点提醒；属于一个会话 */

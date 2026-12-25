@@ -39,8 +39,16 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull, max, or, sql } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
-import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
+import {
+  projectSkills,
+  projects,
+  sharedLessons,
+  skillVersions,
+  skills,
+  users,
+} from '../db/schema/index.ts';
 import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
+import { placeRules } from '../repo/lessons-repo.ts';
 import { skillLastUsed, skillUseCounts } from '../repo/skill-use-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -488,6 +496,7 @@ async function project(tx: Tx, projectId: string) {
 
 const canManage = async (tx: Tx, userId: string, projectId?: string) =>
   grants(await permissionsOf(tx, userId, projectId), MANAGE);
+export { canManage as canManageSkills };
 
 async function mustManage(tx: Tx, userId: string, projectId?: string) {
   if (!(await canManage(tx, userId, projectId)))
@@ -782,53 +791,85 @@ async function freeKey(tx: Tx, base: string, projectId: string | null) {
  * credentials never reach it.
  */
 export function createSkill(db: Db, userId: string, ws: string, req: CreateSkillRequest) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await mustManage(tx, userId);
-    if (req.project_id) await project(tx, req.project_id);
-    await ensureBuiltinSkills(tx, ctx);
-    const key = (req.skill_key ?? req.name).trim().toLowerCase();
-    const [taken] = await tx
-      .select({ id: skills.id })
-      .from(skills)
-      .where(
-        and(
-          eq(skills.skillKey, key),
-          isNull(skills.deletedAt),
-          req.project_id ? eq(skills.projectId, req.project_id) : isNull(skills.projectId),
-        ),
-      );
-    if (taken) throw new ApiFailure(409, 'skill.key_taken');
-    // an always-on rule that applies at once needs a recent eval score (06 §5.9, M2f-2)
-    if (req.load_mode === 'always_on' && !req.draft && (req.project_id || req.default_on))
-      await needRecentScore(tx, req.project_id ? [req.project_id] : null);
-    const via = req.origin?.via;
-    const imported = via === 'file' || via === 'link' || via === 'paste';
-    const body = maskSecrets(req.body).text;
-    const s = await insertRow(tx, ctx, skills, {
-      projectId: req.project_id ?? null,
-      skillKey: key,
-      name: req.name.trim(),
-      description: req.description?.trim() ?? '',
-      loadMode: req.load_mode,
-      provenance: imported ? 'imported' : via === 'ai' ? 'ai_draft' : 'manual',
-      trustTier: imported ? 'T2' : 'T1',
-      status: req.draft ? 'draft' : 'active',
-      publishedAt: req.draft ? null : sql`now()`,
-      defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
-      origin: req.origin ?? null,
-      createdBy: userId,
-    });
-    await insertRow(tx, ctx, skillVersions, {
-      projectId: s.projectId,
-      skillId: s.id,
-      versionNo: 1,
-      body,
-      summary: summaryOf(body, req.summary),
-      tokenEstimate: estimateTokens(body),
-      createdBy: userId,
-    });
-    return detail(tx, ctx, userId, s);
+  return inWorkspace(db, userId, ws, async (tx, ctx) =>
+    detail(tx, ctx, userId, await createSkillTx(tx, ctx, userId, req)),
+  );
+}
+
+/**
+ * 把一个项目记住的整理成 Skill（06 §16.20.1 第 27 条）：先建一份空的草稿，是这个项目自己的，看不到项目的人也看不到它；
+ * 正文由 AI 在它的话题里写，人点「用这一版」才进来
+ */
+export async function createSkillFromLessons(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  place: { id: string; name: string },
+) {
+  await mustManage(tx, userId, place.id);
+  const name = tr('offer.skill.name', { place: place.name }).slice(0, 40);
+  return createSkillTx(tx, ctx, userId, {
+    name,
+    skill_key: await freeKey(tx, name.toLowerCase(), place.id),
+    project_id: place.id,
+    body: `# ${name}\n`,
+    load_mode: 'on_demand',
+    draft: true,
+    origin: { via: 'ai' },
   });
+}
+
+async function createSkillTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  req: CreateSkillRequest,
+): Promise<Skill> {
+  await mustManage(tx, userId);
+  if (req.project_id) await project(tx, req.project_id);
+  await ensureBuiltinSkills(tx, ctx);
+  const key = (req.skill_key ?? req.name).trim().toLowerCase();
+  const [taken] = await tx
+    .select({ id: skills.id })
+    .from(skills)
+    .where(
+      and(
+        eq(skills.skillKey, key),
+        isNull(skills.deletedAt),
+        req.project_id ? eq(skills.projectId, req.project_id) : isNull(skills.projectId),
+      ),
+    );
+  if (taken) throw new ApiFailure(409, 'skill.key_taken');
+  // an always-on rule that applies at once needs a recent eval score (06 §5.9, M2f-2)
+  if (req.load_mode === 'always_on' && !req.draft && (req.project_id || req.default_on))
+    await needRecentScore(tx, req.project_id ? [req.project_id] : null);
+  const via = req.origin?.via;
+  const imported = via === 'file' || via === 'link' || via === 'paste';
+  const body = maskSecrets(req.body).text;
+  const s = await insertRow(tx, ctx, skills, {
+    projectId: req.project_id ?? null,
+    skillKey: key,
+    name: req.name.trim(),
+    description: req.description?.trim() ?? '',
+    loadMode: req.load_mode,
+    provenance: imported ? 'imported' : via === 'ai' ? 'ai_draft' : 'manual',
+    trustTier: imported ? 'T2' : 'T1',
+    status: req.draft ? 'draft' : 'active',
+    publishedAt: req.draft ? null : sql`now()`,
+    defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
+    origin: req.origin ?? null,
+    createdBy: userId,
+  });
+  await insertRow(tx, ctx, skillVersions, {
+    projectId: s.projectId,
+    skillId: s.id,
+    versionNo: 1,
+    body,
+    summary: summaryOf(body, req.summary),
+    tokenEstimate: estimateTokens(body),
+    createdBy: userId,
+  });
+  return s;
 }
 
 /** 复制一份来改: a draft copy of a Skill (an official one included) starting from its latest text. */
@@ -898,6 +939,7 @@ export function saveSkillDraft(
       body: maskSecrets(req.body).text,
       saved_at: new Date().toISOString(),
       saved_by: userId,
+      lesson_ids: req.lesson_ids ?? draftOf(s)?.lesson_ids ?? [],
     };
     const next = await updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
     return detail(tx, ctx, userId, next);
@@ -1014,6 +1056,7 @@ export function rolloutSkill(
     if (s.rev !== req.rev) throw new RevConflictError(s.rev);
     let versionId = req.version_id ?? null;
     let picked: Version | null = null;
+    let written: string[] = [];
     if (req.publish_draft) {
       await mustManage(tx, userId);
       const d = draftOf(await editable(tx, s.id));
@@ -1024,6 +1067,7 @@ export function rolloutSkill(
         note: req.note ?? null,
       });
       versionId = v.id;
+      written = d.lesson_ids;
       s = await updateRow(tx, ctx, skills, s.id, {
         name: d.name,
         description: d.description,
@@ -1090,6 +1134,11 @@ export function rolloutSkill(
         });
       any ||= p.enabled;
     }
+    // 写进去的那几条从这时起由这份 Skill 管（06 §16.20.1 第 27 条）；只停用这次启用了它的项目里的，别处还没有这份 Skill
+    const on = new Set(req.projects.filter((p) => p.enabled).map((p) => p.project_id));
+    for (const l of await placeRules(tx, written))
+      if (on.has(l.projectId))
+        await updateRow(tx, ctx, sharedLessons, l.id, { status: 'disabled' });
     if (published || (any && s.status === 'draft'))
       s = await updateRow(tx, ctx, skills, s.id, {
         ...(s.status === 'draft' ? { status: 'active' } : {}),
