@@ -603,6 +603,8 @@ void main() {
     expect(find.text('审批前端 和 审批组件 总是一起改，要放在一起吗？'), findsOneWidget);
     expect(find.text(l.offerTogetherSub(3)), findsOneWidget);
 
+    // 两个按钮并排
+    expect(t.getCenter(find.text(l.offerTogetherYes)).dy, t.getCenter(find.text(l.offerTogetherNo)).dy);
     await _tap(t, find.text(l.offerTogetherNo));
     expect(find.text(l.offerTogetherSay('审批前端', '审批组件')), findsNothing);
     await _tap(t, find.text(l.offerSkillYes));

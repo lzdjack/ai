@@ -139,7 +139,7 @@ class _AskLineState extends ConsumerState<_AskLine> with _Answers {
           )
         else ...[
           if (t.sub case final s?) Text(s, style: TextStyle(fontSize: 12.5, color: c.text3, height: 1.5)),
-          Wrap(
+          Row(
             spacing: 8,
             children: [
               AicSayChip(t.yes, onTap: _busy ? null : () => unawaited(_say(yes: true))),
