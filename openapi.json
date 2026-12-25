@@ -4156,6 +4156,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/connectors/{id}/ai-access": {
+      "put": {
+        "operationId": "putWorkspacesConnectorsByIdAiAccess",
+        "tags": [
+          "connectors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAiAccessRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveAiAccessResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/connectors/{id}/collect": {
       "post": {
         "operationId": "postWorkspacesConnectorsByIdCollect",
@@ -4304,6 +4364,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RemoteRepoList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/connectors/{id}/repo-groups": {
+      "get": {
+        "operationId": "getWorkspacesConnectorsByIdRepoGroups",
+        "tags": [
+          "connectors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoGroupList"
                 }
               }
             }
@@ -16182,6 +16292,52 @@
           }
         }
       },
+      "AiAccess": {
+        "type": "object",
+        "required": [
+          "mode",
+          "groups"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "attached",
+              "groups"
+            ],
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/AiAccessGroup"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AiAccessGroup": {
+        "type": "object",
+        "required": [
+          "path",
+          "level"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "level": {
+            "enum": [
+              "look",
+              "fix"
+            ],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "AiAllowRule": {
         "type": "object",
         "required": [
@@ -20698,6 +20854,9 @@
               "skip"
             ],
             "type": "string"
+          },
+          "ai_access": {
+            "$ref": "#/components/schemas/AiAccess"
           }
         }
       },
@@ -28332,6 +28491,44 @@
           }
         }
       },
+      "RepoGroup": {
+        "type": "object",
+        "required": [
+          "path",
+          "repos"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "repos": {
+            "type": "integer"
+          }
+        }
+      },
+      "RepoGroupList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoGroup"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "RepoList": {
         "type": "object",
         "required": [
@@ -30368,6 +30565,37 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "SaveAiAccessRequest": {
+        "type": "object",
+        "required": [
+          "ai_access",
+          "rev"
+        ],
+        "properties": {
+          "ai_access": {
+            "$ref": "#/components/schemas/AiAccess"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveAiAccessResponse": {
+        "type": "object",
+        "required": [
+          "ai_access",
+          "rev"
+        ],
+        "properties": {
+          "ai_access": {
+            "$ref": "#/components/schemas/AiAccess"
           },
           "rev": {
             "type": "integer"
