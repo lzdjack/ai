@@ -18,7 +18,10 @@ import type {
   RemoteBranch,
   RemoteProject,
   RemoteRepo,
+  RepoGroupList,
   RepoRow,
+  SaveAiAccessRequest,
+  SaveAiAccessResponse,
   SaveTicketFieldsRequest,
   SaveTicketFieldsResponse,
   SaveTriggerRequest,
@@ -104,6 +107,9 @@ export interface OnboardingCalls extends OpLogCalls {
     connectorId: string,
     body: SaveTicketFieldsRequest,
   ): Promise<SaveTicketFieldsResponse>;
+  /** 「AI 能看哪些代码」 (06 §16.20.1 第 39 条): the platform's groups, asked now */
+  repoGroups(connectorId: string): Promise<RepoGroupList>;
+  saveAiAccess(connectorId: string, body: SaveAiAccessRequest): Promise<SaveAiAccessResponse>;
   /** whether the caller may add and remove them */
   mayManageConnectors(): Promise<boolean>;
   remoteProjects(connectorId: string): Promise<RemoteProject[]>;

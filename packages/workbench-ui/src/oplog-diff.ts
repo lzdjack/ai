@@ -91,6 +91,9 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
   const entry = (v: unknown, n: number): string => {
     if (typeof v === 'string' && !UUID.test(v)) return has(`ol.v.${v}`) ?? v;
     if (typeof v === 'string' && w.names[v]) return w.names[v];
+    // a group the AI may look in, and what it may do there
+    if (isObj(v) && typeof v.path === 'string' && typeof v.level === 'string')
+      return `${v.path} · ${has(`ol.v.${v.level}`) ?? v.level}`;
     return nth(n);
   };
   const nth = (n: number) => t('ol.val.nth', { n: n + 1 });
@@ -144,7 +147,9 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
 
   const open = (id: string, key: string, name: string, a: Obj, b: Obj, deep: boolean) => {
     const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
-    const nameOf = (k: string) => (OPEN_KEYS.includes(key) ? k : label(k));
+    // a key that means something else in this setting has words of its own
+    const nameOf = (k: string) =>
+      OPEN_KEYS.includes(key) ? k : (has(`ol.field.${key}.${k}`) ?? label(k));
     const flat = keys.filter((k) => isLeaf(a[k]) && isLeaf(b[k]));
     if (flat.length) {
       group(id, name);

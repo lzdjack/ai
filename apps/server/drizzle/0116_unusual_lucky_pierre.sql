@@ -1,0 +1,1 @@
+ALTER TABLE "connectors" ADD COLUMN "ai_access" jsonb DEFAULT '{"mode":"attached","groups":[]}'::jsonb NOT NULL;

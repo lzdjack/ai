@@ -3,6 +3,7 @@
 // carry a hint. New repositories are read-only until someone makes them writable, which puts them in a
 // project (1:1 by default) and probes them.
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   isSealed,
   KERNEL_GIT,
@@ -44,7 +45,7 @@ import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
+import { codeSourceOf, connectorOf, listsRepos, type ConnectorRegistry } from './plugins.ts';
 import { probeRepo } from './probe.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
@@ -68,8 +69,18 @@ export interface SourceSettings extends ConnectorSources {
   marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
   artifactLinkBase?: string;
+  /** how much of a platform's repository list is read for its groups (ai-access-service.ts) */
+  repoGroups?: RepoGroupLimits;
   /** searching repositories' code (code-search-service.ts); without it none is fetched or searched */
   codeSearch?: CodeSearchSettings;
+}
+
+export interface RepoGroupLimits {
+  maxPages: number;
+  /** pages asked for at the same time once there is more than one */
+  atOnce: number;
+  /** the longest the whole reading is waited for; one page has the plugins' own timeout */
+  waitMs: number;
 }
 
 export interface CodeSearchSettings {
@@ -189,8 +200,11 @@ export async function createConnector(
   });
 }
 
-export function listConnectors(db: Db, userId: string, ws: string) {
+export function listConnectors(db: Db, s: ConnectorSources, userId: string, ws: string) {
   return inWorkspace(db, userId, ws, async (tx) => {
+    const types = grants(await permissionsOf(tx, userId), 'core:connectors:manage')
+      ? await connectorsIn(tx, s)
+      : null;
     const rows = await tx
       .select({ c: connectors, hint: secretItems.hint })
       .from(connectors)
@@ -204,11 +218,12 @@ export function listConnectors(db: Db, userId: string, ws: string) {
       ...connectorRow(r.c, r.hint ?? ''),
       usage: usage.get(r.c.id) ?? { projects: 0, repos: 0, release_configs: 0, triggers: 0 },
       auth_failed: refused.has(r.c.id),
+      ...(types && listsRepos(types, r.c.pluginId) ? { ai_access: r.c.aiAccess } : {}),
     }));
   });
 }
 
-async function sharedConnector(tx: Tx, id: string) {
+export async function sharedConnector(tx: Tx, id: string) {
   const [c] = await tx
     .select()
     .from(connectors)
@@ -309,6 +324,11 @@ export async function updateConnector(
       {
         ...(req.name ? { name: req.name.trim() } : {}),
         ...(nextConfig && (req.config || check?.normalized_url) ? { config: nextConfig } : {}),
+        // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
+        // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
+        ...(nextConfig && !isDeepStrictEqual(nextConfig, c.config)
+          ? { aiAccess: { mode: 'attached', groups: [] } }
+          : {}),
         ...(req.status ? { status: req.status } : {}),
       } as never,
       { expectedRev: req.rev },

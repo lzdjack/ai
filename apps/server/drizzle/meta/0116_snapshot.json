@@ -1,5 +1,5 @@
 {
-  "id": "eb6fa607-3100-451f-a0b5-73587d0c1994",
+  "id": "84173f66-25c2-4b08-96ec-b6201bfea3f5",
   "prevId": "05491668-115e-42ff-a031-228c23a85ebe",
   "version": "7",
   "dialect": "postgresql",
@@ -5740,6 +5740,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'queue'"
+        },
+        "ai_access": {
+          "name": "ai_access",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"mode\":\"attached\",\"groups\":[]}'::jsonb"
         },
         "rev": {
           "name": "rev",
@@ -18087,12 +18094,6 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"owner_user_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
             }
           ],
           "isUnique": true,
@@ -18206,7 +18207,7 @@
         },
         "ai_sessions_about_kind_check": {
           "name": "ai_sessions_about_kind_check",
-          "value": "about_kind in ('skill', 'setup', 'request')"
+          "value": "about_kind in ('skill', 'setup')"
         },
         "ai_sessions_about_check": {
           "name": "ai_sessions_about_check",
