@@ -37,6 +37,7 @@ import {
   findsRunning,
   findTokensToday,
   grantedConnectors,
+  lockFindSessions,
   PERM_MANAGE,
   queueFind,
   reportText,
@@ -532,6 +533,7 @@ async function startFind(
   id: string,
   cfg: FindCodeSettings,
 ): Promise<string | null> {
+  await lockFindSessions(tx, id);
   const r = await lockRequest(tx, id);
   // 额度用完的第二天自己接着找
   if (!r || (r.status !== 'finding' && !(r.status === 'waiting' && r.reason === 'quota')))

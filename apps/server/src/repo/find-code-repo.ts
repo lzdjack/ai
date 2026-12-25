@@ -9,7 +9,7 @@ import {
   type IntakeItem,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
-import { withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
+import { readAs, withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import {
   aiDurableSessions,
@@ -318,6 +318,34 @@ export async function ensureFindSession(
     })
     .returning();
   return session!;
+}
+
+/**
+ * 这一行已经有的会话先锁上，再去锁这一行：AI 交结果时也是先会话、再提单，反过来两边会互相等住。上一回合还没收尾、又要
+ * 开始下一回合时会碰上
+ */
+export async function lockFindSessions(tx: Tx, requestId: string) {
+  const [r] = await tx
+    .select({ owner: ticketRequests.scopeUserId })
+    .from(ticketRequests)
+    .where(eq(ticketRequests.id, requestId));
+  if (!r) return;
+  const lock = () =>
+    tx
+      .select({ id: aiDurableSessions.id })
+      .from(aiDurableSessions)
+      .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
+      .where(
+        and(
+          eq(aiSessions.kind, 'triage'),
+          eq(aiSessions.aboutKind, 'request'),
+          eq(aiSessions.aboutId, requestId),
+          isNull(aiSessions.deletedAt),
+        ),
+      )
+      .orderBy(aiDurableSessions.id)
+      .for('no key update', { of: aiDurableSessions });
+  await (r.owner ? readAs(tx, r.owner, lock) : lock());
 }
 
 /** 这个空间今天（按 UTC 的一天）找代码用掉的 token（第 44 条） */

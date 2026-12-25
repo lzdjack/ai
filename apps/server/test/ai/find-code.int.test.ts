@@ -1871,6 +1871,35 @@ describe('没接进来的仓库（第 15 项）', () => {
     const { body } = await call('wang', 'POST', '/requests', { text });
     await settled(body.id, {}, (r) => r.again);
     expect(await rowOf(body.id)).toMatchObject({ status: 'finding', again: true });
+    // 上一回合还占着会话、正要锁提单：重新开始的那边不能先拿走提单，不然两边互相等住
+    const turn = await su.connect();
+    await turn.query('begin');
+    await turn.query(
+      `select 1 from ai_durable_sessions where id in
+         (select durable_session_id from ai_sessions where about_id = $1) for update`,
+      [body.id],
+    );
+    await su.query(
+      `update work_items set run_after = now()
+        where kind = 'find_code' and status = 'queued' and payload->>'request_id' = $1`,
+      [body.id],
+    );
+    const again = runFindCode(db, DEFAULT_FIND_SETTINGS, 'test-sys', waker);
+    await expect
+      .poll(async () => {
+        const { rowCount } = await su.query(
+          `select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and query like '%ai_durable_sessions%'
+              and (query like '%least(wake_at%' or query like '%for no key update%')`,
+        );
+        return rowCount;
+      })
+      .toBeGreaterThan(0);
+    await turn.query('select 1 from ticket_requests where id = $1 for update nowait', [body.id]);
+    await turn.query('commit');
+    turn.release();
+    await again;
     onAsk.clear();
     scripts.set(text, finds('web'));
     await found(body.id);
