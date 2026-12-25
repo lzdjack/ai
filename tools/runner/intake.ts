@@ -89,7 +89,7 @@ await withSim(c, async (simBase) => {
         plugin_id: 'connector-jira',
         name: '模拟 Jira',
         config: { base_url: simBase },
-        credential: { password: JIRA_TOKEN },
+        credential: { token: JIRA_TOKEN },
       }));
     const src = conn.id as string;
     await call('POST', `${ws}/identities`, {
