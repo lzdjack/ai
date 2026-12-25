@@ -326,6 +326,22 @@ describe('推送', () => {
       expect(caught.data.items.find((x) => x.kind === 'assistant')!.text).toBe('second');
       expect(caught.data.items.some((x) => x.text === long)).toBe(false);
 
+      // 那句话先推过来，动过东西是后来的事：它跟着再推一次，不再写着能重答
+      const w = await newTopic(A);
+      const c3 = connect();
+      await stream.watch(c3, { op: 'ai.watch', sessions: [{ session_id: w.id, last_seq: 0 }] });
+      const asked = () =>
+        c3.got.flatMap((e) =>
+          e.op === 'ai.ev' ? e.data.items.filter((x) => x.kind === 'user') : [],
+        );
+      await say(A, w.id, { calls: [['charge']], say: 'paid' });
+      await until('question pushed', async () => asked().length > 0);
+      expect(asked().at(-1)!.read_only).toBe(true);
+      await approve(A, w.id);
+      const q = users_(await ended(A, w.id, 1))[0]!;
+      await until('question pushed again', async () => asked().at(-1)!.read_only === false);
+      expect(asked().at(-1)).toMatchObject({ id: q.id, text: q.text, seq: q.seq, versions: null });
+
       // 别人的会话订不上
       const cb = { ...B, socket: { send: () => {} } } as AiConn;
       await stream.watch(cb, { op: 'ai.watch', sessions: [{ session_id: s.id, last_seq: 0 }] });

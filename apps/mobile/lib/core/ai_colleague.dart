@@ -154,10 +154,11 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
   final out = [...items];
   for (final x in more) {
     final i = at[x.id];
-    if (i == null) {
-      out.add(x);
-    } else {
+    if (i != null) {
       out[i] = x;
+    } else if (items.isEmpty || x.id > items.first.id) {
+      // earlier than what was read: read when paging back
+      out.add(x);
     }
   }
   return out;

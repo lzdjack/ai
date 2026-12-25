@@ -325,16 +325,16 @@ export async function transcript(
     all = [...page.items].reverse();
     shown = all.slice(Math.max(0, all.length - o.limit));
   }
-  const ids = all.map((e) => Number(e.id));
-
   const seqs = new Map<number, number>();
-  if (ids.length) {
+  const readSeqs = async (ids: number[]) => {
+    if (!ids.length) return;
     const { rows } = await r.client.query<{ id: string; commit_seq: string }>(
       `select id, commit_seq from ai_record_entries where durable_session_id = $1 and id = any($2::bigint[])`,
       [o.durableSessionId, ids],
     );
     for (const x of rows) seqs.set(Number(x.id), Number(x.commit_seq));
-  }
+  };
+  await readSeqs(all.map((e) => Number(e.id)));
   if (o.afterSeq !== undefined)
     shown = shown.filter((e) => (seqs.get(Number(e.id)) ?? 0) > o.afterSeq!);
 
@@ -348,6 +348,28 @@ export async function transcript(
       [o.durableSessionId, callKeys],
     );
     for (const x of rows) writes.add(x.call_key);
+  }
+
+  // 只补新内容时，动过东西的那次调用和它答的那句话可能不在同一批：那句话已经推过，写着「能重答」，要带上它再推一次
+  if (o.afterSeq !== undefined) {
+    const wrote = shown.findIndex(
+      (e) => e.byTaskId !== undefined && writes.has(String(e.byTaskId)),
+    );
+    const first = shown[0];
+    if (wrote >= 0 && first && !shown.slice(0, wrote).some((e) => askOf(e))) {
+      const back = await storage.scanEntries(
+        { conversationId, maxEntryId: (Number(first.id) - 1) as never },
+        o.limit,
+        undefined,
+      );
+      const i = back.items.findIndex((e) => askOf(e));
+      const question = back.items[i];
+      if (question) {
+        all = [...back.items.slice(0, i + 2).reverse(), ...shown];
+        shown = [question, ...shown];
+        await readSeqs([Number(question.id)]);
+      }
+    }
   }
 
   const convs = await conversations(r, o.durableSessionId);
