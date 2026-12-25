@@ -500,7 +500,11 @@ function resultRail(
           step('blue', 'pass', t('wb.result.step.you', { who: o.owners })),
           ...(d.stages?.test
             ? [
-                step('gray', 'to_test', later),
+                step(
+                  'gray',
+                  'to_test',
+                  goes === 'test_review' ? t('wb.result.step.main_review') : later,
+                ),
                 ...(auto && !tester
                   ? []
                   : [

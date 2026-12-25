@@ -3953,10 +3953,21 @@ describe('通过以后自动走（SE1b，06 §16.20.1 U9）', () => {
 
     // no account of their own on the code platform: nobody merges in their place
     expect((await call('DELETE', `${ws()}/me/accounts/${codeConn}`)).status).toBe(200);
-    const bare = await approvedTicket('没有配代码平台账号');
+    const bare = await told('没有配代码平台账号');
+    expect(bare.after).toMatchObject({ goes: 'test_review' });
+    await approve(bare.id, 1);
     await trialed(bare.id, same);
     await stays(bare.id, 'test_mr_review');
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+
+    // the test branch has another reviewer: the reviewer is told somebody looks first, and they do
+    await policies({ test_reviewers: { type: 'users', users: [other.userId] } });
+    const seen = await told('测试分支由别人审');
+    expect(seen.after).toMatchObject({ goes: 'test_review', tester_name: expect.any(String) });
+    await approve(seen.id, 1);
+    await trialed(seen.id, same);
+    await stays(seen.id, 'test_mr_review');
+    await policies({ test_reviewers: { type: 'assignee' } });
 
     // no account on the release platform, or not one of who releases to test: the click waits for one
     expect((await call('DELETE', `${ws()}/me/accounts/${relConn}`)).status).toBe(200);

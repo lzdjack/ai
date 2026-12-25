@@ -16303,6 +16303,7 @@
           "goes": {
             "enum": [
               "test",
+              "test_review",
               "main",
               "main_review",
               "done",

@@ -341,6 +341,7 @@ String afterApproveText(L l, TicketDetail d) => switch (d.afterApprove?.goes) {
     final who? => l.wbResultAutoTest(who),
     _ => l.wbResultAutoTestOnly,
   },
+  AfterApproveGoes.testReview => l.wbResultAutoTestReview,
   AfterApproveGoes.main => l.wbResultAutoMain,
   AfterApproveGoes.mainReview => l.wbResultAutoMainReview,
   AfterApproveGoes.done => l.wbResultAutoDone,

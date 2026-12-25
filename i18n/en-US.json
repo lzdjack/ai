@@ -377,6 +377,7 @@
   "wb.result.after_main": "After passing it, go to Release to merge it into the main branch",
   "wb.result.auto_test": "Passing it puts it on the test environment by itself and asks {who} to test again",
   "wb.result.auto_test_only": "Passing it puts it on the test environment by itself",
+  "wb.result.auto_test_review": "Passing it opens a merge request; it goes to the test environment once its reviewer has looked",
   "wb.result.auto_main": "Passing it merges it into the main branch at once",
   "wb.result.auto_main_review": "Passing it opens a merge request; it goes into the main branch once its reviewer has looked",
   "wb.result.auto_done": "Passing it finishes this ticket",

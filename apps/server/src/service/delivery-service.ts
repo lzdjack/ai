@@ -1180,17 +1180,9 @@ export async function afterApprove(
     stages.production &&
     (await allowed(tx, userId, deployers(about.target, 'production'), t, 'core:releases:run'));
   if (!stages.test) {
-    // without a test release passing is the click that merges; each MR still asks its own reviewers
-    for (const id of await changedRepos(tx, round.id)) {
-      const [repo] = await tx.select().from(repos).where(eq(repos.id, id));
-      const { mainReviewers } = await targetOf(tx, t.projectId, id);
-      if (
-        !(await allowed(tx, userId, mainReviewers, t, 'core:tickets:review')) ||
-        (await accountsMissing(tx, userId, [repo?.connectorId ?? null])).length
-      )
-        return { goes: 'main_review', tester_name: null, releases };
-    }
-    return { goes: 'main', tester_name: null, releases };
+    // without a test release passing is the click that merges
+    const goes = (await reviewsMrs(tx, userId, t, round.id, 'to_main')) ? 'main' : 'main_review';
+    return { goes, tester_name: null, releases };
   }
   if (about.rc && (await accountsMissing(tx, userId, [about.rc.providerConnectorId])).length)
     return click;
@@ -1204,7 +1196,28 @@ export async function afterApprove(
   const [tester] = testerId
     ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, testerId))
     : [];
-  return { goes: 'test', tester_name: tester?.name ?? null, releases };
+  const goes = (await reviewsMrs(tx, userId, t, round.id, 'to_env')) ? 'test' : 'test_review';
+  return { goes, tester_name: tester?.name ?? null, releases };
+}
+
+/** Would every MR of this round pass with who passed it: they review each, with their own account. */
+async function reviewsMrs(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  roundId: string,
+  direction: 'to_env' | 'to_main',
+) {
+  for (const id of await changedRepos(tx, roundId)) {
+    const [repo] = await tx.select().from(repos).where(eq(repos.id, id));
+    const policy = mrReviewers(await targetOf(tx, t.projectId, id), direction);
+    if (
+      !(await allowed(tx, userId, policy, t, 'core:tickets:review')) ||
+      (await accountsMissing(tx, userId, [repo?.connectorId ?? null])).length
+    )
+      return false;
+  }
+  return true;
 }
 
 async function startDelivery(

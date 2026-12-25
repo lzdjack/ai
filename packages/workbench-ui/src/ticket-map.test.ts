@@ -520,6 +520,9 @@ describe('一次看完结果（06 §16.20.1 U8）', () => {
       'wb.result.step.you',
       'wb.result.step.once',
     ]);
+    const looked = go({ goes: 'test_review', tester_name: '周岚' });
+    expect(looked.result).toMatchObject({ after: 'wb.result.auto_test_review', toMain: false });
+    expect(looked.rail.result!.next[1]!.sub).toBe('wb.result.step.main_review');
     const trunk = go({ goes: 'main', releases: false }, { test: false, production: true });
     expect(trunk.result).toMatchObject({ after: 'wb.result.auto_main', toMain: true });
     expect(trunk.rail.result!.next.map((s) => s.sub)).toEqual([

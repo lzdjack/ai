@@ -377,6 +377,7 @@
   "wb.result.after_main": "通过后，去「发布」合进主分支",
   "wb.result.auto_test": "通过后自动发到测试环境，通知{who}复测",
   "wb.result.auto_test_only": "通过后自动发到测试环境",
+  "wb.result.auto_test_review": "通过后自动提合并请求，审核人看过再发到测试环境",
   "wb.result.auto_main": "通过后马上合进主分支",
   "wb.result.auto_main_review": "通过后自动提合并请求，审核人看过再合进主分支",
   "wb.result.auto_done": "通过后这张单就完成了",

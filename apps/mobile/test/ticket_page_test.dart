@@ -1376,7 +1376,8 @@ void main() {
     await _open(tester, l.relListRow('正式环境', 'M-1'));
     expect(find.widgetWithText(CcPrimaryButton, l.relMainRequest), findsNothing);
     expect(find.textContaining(l.mRelGatesOk), findsOneWidget);
-    expect(find.textContaining(l.relGateMainWithProd), findsOneWidget);
+    // on one line, not cut: who may click gives way
+    expect(find.text('${l.mRelGatesOk} · ${l.relGateMainWithProd}'), findsOneWidget);
     expect(find.text(l.relSubWithProd), findsOneWidget);
     await tester.tap(find.text(l.relGateTitle).last);
     await _settle(tester);
@@ -1385,6 +1386,12 @@ void main() {
 
   for (final (goes, who, says, button) in [
     ('test', '周岚', lookupL(const Locale('zh')).wbResultAutoTest('周岚'), lookupL(const Locale('zh')).wbResultApprove),
+    (
+      'test_review',
+      '周岚',
+      lookupL(const Locale('zh')).wbResultAutoTestReview,
+      lookupL(const Locale('zh')).wbResultApprove,
+    ),
     ('main', null, lookupL(const Locale('zh')).wbResultAutoMain, lookupL(const Locale('zh')).wbResultApproveMain),
   ]) {
     testWidgets('what passing leads to stands under the button: $goes', (tester) async {

@@ -691,11 +691,11 @@ export const TicketRound = Type.Object({
 export type TicketRound = Static<typeof TicketRound>;
 
 /**
- * test: it goes to the test environment by itself; main: into main by itself; main_review: an MR into
- * main opens and waits for its reviewers; done: nothing comes after; click: someone clicks in 「发布」.
+ * test: it goes to the test environment by itself; test_review: an MR into the test branch opens and
+ * waits for its reviewers first; main, main_review: the same into main; done: nothing comes after; click: someone clicks in 「发布」.
  */
 export const AfterApprove = Type.Object({
-  goes: Type.Enum(['test', 'main', 'main_review', 'done', 'click']),
+  goes: Type.Enum(['test', 'test_review', 'main', 'main_review', 'done', 'click']),
   /** who retests it there; null: no retest, or nobody set yet */
   tester_name: Nullable(Type.String()),
   /** the reviewer is one of who release it to production later */
