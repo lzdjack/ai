@@ -1527,7 +1527,7 @@ export function AiColleaguePage(p: {
           </aside>
         </>
       ) : onRemembered ? (
-        <RememberedMain book={book} calls={p.calls} me={p.myId} />
+        <RememberedMain book={book} calls={p.calls} me={p.myId} onOpenTicket={p.onOpenTicket} />
       ) : routine ? (
         <>
           <AiRoutineMain

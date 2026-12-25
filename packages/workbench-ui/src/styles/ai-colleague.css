@@ -1741,6 +1741,15 @@
 .rm-txt > .f12 {
   line-height: 1.5;
 }
+/* AI 是从哪几次打回里看出来的：一次一行，长的省略 */
+.rm-said {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-said > button {
+  margin-right: 2px;
+}
 .rm-say {
   text-align: left;
   line-height: inherit;

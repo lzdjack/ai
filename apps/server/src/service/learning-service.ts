@@ -120,6 +120,21 @@ async function evidenceFor(tx: Tx, s: Subject): Promise<Correction[] | null> {
   return fresh.length >= limits.minSame ? fresh : null;
 }
 
+const DAY = 86_400_000;
+
+/** 等点头的一句是从哪几次纠正里看出来的：写它的时候已经有的、它记着的那几张单上的 */
+export async function learnedFrom(
+  tx: Tx,
+  l: { topic: string; ticketIds: string[]; at: Date },
+): Promise<Correction[]> {
+  const [source, projectId, topic] = l.topic.split('/');
+  const src = LEARNING_SOURCES.find((x) => x.source === source);
+  if (!src || !projectId || !topic) return [];
+  const days = limits.windowDays + Math.ceil((Date.now() - l.at.getTime()) / DAY);
+  const all = await src.recent(tx, projectId, topic, days);
+  return all.filter((c) => c.at <= l.at && l.ticketIds.includes(c.ticketId));
+}
+
 /** 人刚纠正了一次（记录已经写下）：同类的够数了就排一次起草 */
 export async function noteCorrection(
   tx: Tx,

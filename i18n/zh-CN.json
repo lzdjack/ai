@@ -7527,6 +7527,8 @@
   "remembered.by_left": "{name}教的（已离开）",
   "remembered.from_ticket": "{by}，从 {no} 来",
   "remembered.learned": "AI 从 {n} 次打回里学到的",
+  "remembered.said": "「{text}」· {who}，{at}",
+  "remembered.you": "你",
   "remembered.used": "用在 {n} 张单上",
   "remembered.unused": "60 天没用过",
   "remembered.until": "到 {at}",

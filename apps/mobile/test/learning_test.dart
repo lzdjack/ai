@@ -118,6 +118,9 @@ class LearnServer implements HttpClientAdapter {
       case 'POST $b/lessons/l1/approve':
         rows[0] = _row('l1', '新代码用 /v2/flow', by: '李娜');
         return _json(200, _lesson('l1', '新代码用 /v2/flow'));
+      case 'POST $b/lessons/l4/approve':
+        rows[rows.length - 1] = _row('l4', body['text'] as String, kind: 'feedback', refs: ['TK-7', 'TK-8']);
+        return _json(200, _lesson('l4', body['text'] as String));
       case 'PATCH $b/lessons/l2':
         if (clash) {
           clash = false;
@@ -215,7 +218,21 @@ Json _row(
   'text': text,
   'scope_text': decide ? '以后修审批都这样？' : '修审批时用',
   'by': by == null ? null : {'user_id': 'u-$by', 'name': by, 'left': false},
-  'from': {'kind': kind, 'ticket_refs': refs},
+  'from': {
+    'kind': kind,
+    'ticket_refs': refs,
+    'said': [
+      if (pending)
+        for (final x in refs)
+          {
+            'ticket_id': 'id-$x',
+            'ticket_ref': x,
+            'text': '又自己写了一个弹窗',
+            'by': {'user_id': 'u2', 'name': '李娜'},
+            'at': _now,
+          },
+    ],
+  },
   'status': pending ? 'pending' : 'active',
   'used_60d': pending ? null : used,
   'expires_at': null,
@@ -443,6 +460,22 @@ void main() {
     await _tap(t, find.text(l.rememberedKeepBoth));
     expect(srv.bodies('POST /v1/workspaces/ws1/lessons').last, {'text': '接口返回分', 'replaces_id': null});
     expect(find.text(l.rememberedSaved), findsOneWidget);
+
+    // AI 自己学来、等我点头的：点开看得到那几次打回的原话
+    srv.rows.add(_row('l4', '弹窗用组件库的', kind: 'feedback', pending: true, decide: true, refs: ['TK-7', 'TK-8']));
+    await t.enterText(search, '弹窗');
+    await _settle(t);
+    await _tap(t, find.text('弹窗用组件库的'));
+    expect(find.textContaining('TK-7「又自己写了一个弹窗」· 李娜'), findsOneWidget);
+    expect(find.textContaining('TK-8「又自己写了一个弹窗」· 李娜'), findsOneWidget);
+    expect(find.textContaining(l.rememberedWait(l.rememberedAdmin)), findsNothing);
+    // 能点头的人改字：保存就算点头
+    await _tap(t, find.text(l.mRememberedEdit));
+    expect(find.text(l.rememberedEditHintYes), findsOneWidget);
+    await t.enterText(find.byType(CupertinoTextField).last, '弹窗都用组件库的');
+    await t.pump();
+    await _tap(t, find.text(l.rememberedSave));
+    expect(srv.bodies('POST /v1/workspaces/ws1/lessons/l4/approve').single, {'rev': 1, 'text': '弹窗都用组件库的'});
 
     // 删了就走：离开这一页时真的删
     srv.rows.add(_row('l2', '走之前删的', by: '周宁'));

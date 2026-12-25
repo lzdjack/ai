@@ -7527,6 +7527,8 @@
   "remembered.by_left": "Taught by {name} (left)",
   "remembered.from_ticket": "{by}, from {no}",
   "remembered.learned": "AI learned this from {n, plural, one {# send-back} other {# send-backs}}",
+  "remembered.said": "“{text}” · {who}, {at}",
+  "remembered.you": "you",
   "remembered.used": "Used on {n, plural, one {# ticket} other {# tickets}}",
   "remembered.unused": "Not used in 60 days",
   "remembered.until": "Until {at}",

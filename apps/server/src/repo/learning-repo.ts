@@ -15,6 +15,7 @@ export interface Correction {
   ticketTitle: string;
   /** 他说的，或者他把什么改成了什么 */
   said: string;
+  by: { id: string; name: string };
 }
 
 interface Row extends Record<string, unknown> {
@@ -22,12 +23,15 @@ interface Row extends Record<string, unknown> {
   ticket_id: string;
   no: string;
   title: string;
+  by_id: string;
+  by_name: string;
 }
 const base = (r: Row) => ({
   at: new Date(r.at),
   ticketId: r.ticket_id,
   ticketNo: r.no,
   ticketTitle: r.title,
+  by: { id: r.by_id, name: r.by_name },
 });
 
 /** 一次最多看这么多条 */
@@ -42,9 +46,11 @@ export async function reviewRejections(
   days: number,
 ): Promise<Correction[]> {
   const { rows } = await tx.execute<Row & { said: string }>(sql`
-    select v.updated_at as at, t.id as ticket_id, ${NO} as no, t.title, v.comment as said
+    select v.updated_at as at, t.id as ticket_id, ${NO} as no, t.title, v.comment as said,
+           u.id as by_id, u.display_name as by_name
       from reviews v
       join rounds r on r.id = v.round_id
+      join users u on u.id = v.reviewer_id
       join tickets t on t.id = r.ticket_id and t.deleted_at is null
      where v.project_id = ${projectId}::uuid and v.result = 'rejected' and v.comment is not null
        and v.reject_category is not distinct from ${category}::text
@@ -60,13 +66,15 @@ export async function retestRejections(
   days: number,
 ): Promise<Correction[]> {
   const { rows } = await tx.execute<Row & { said: string }>(sql`
-    select c.decided_at as at, t.id as ticket_id, ${NO} as no, t.title, c.comment as said
-      from (select distinct k.ticket_id, c.decided_at, c.comment
+    select c.decided_at as at, t.id as ticket_id, ${NO} as no, t.title, c.comment as said,
+           u.id as by_id, u.display_name as by_name
+      from (select distinct k.ticket_id, c.decided_at, c.comment, c.tester_id
               from test_records c join release_tasks k on k.id = c.release_task_id
              where c.project_id = ${projectId}::uuid and c.result = 'rejected'
                and c.comment is not null and c.deleted_at is null
                and c.decided_at > now() - make_interval(days => ${days})) c
       join tickets t on t.id = c.ticket_id and t.deleted_at is null
+      join users u on u.id = c.tester_id
      order by c.decided_at desc limit ${RECENT_MAX}`);
   return rows.map((r) => ({ ...base(r), said: r.said }));
 }
@@ -85,13 +93,15 @@ export async function triageCorrections(
     Row & { undone: boolean; now: string | string[] | null; was: string | string[] | null }
   >(sql`
     select x.created_at as at, t.id as ticket_id, ${NO} as no, t.title,
-           x.action = 'undone' as undone, x.value as now, x.previous as was
+           x.action = 'undone' as undone, x.value as now, x.previous as was,
+           u.id as by_id, u.display_name as by_name
       from (select d.*, lag(d.action) over w as before,
                    row_number() over (partition by d.ticket_id, d.by_user is not null
                                       order by d.created_at desc, d.id desc) as nth
               from triage_decisions d where d.key = ${key}
             window w as (partition by d.ticket_id order by d.created_at, d.id)) x
       join tickets t on t.id = x.ticket_id and t.deleted_at is null
+      join users u on u.id = x.by_user
      where t.project_id = ${projectId}::uuid and x.by_user is not null and x.nth = 1
        and (x.action = 'changed' or (x.action = 'undone' and x.before in ('applied_auto', 'adopted')))
        and x.created_at > now() - make_interval(days => ${days})

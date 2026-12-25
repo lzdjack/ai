@@ -28792,7 +28792,8 @@
         "type": "object",
         "required": [
           "kind",
-          "ticket_refs"
+          "ticket_refs",
+          "said"
         ],
         "properties": {
           "kind": {
@@ -28809,6 +28810,51 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "said": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "ticket_id",
+                "ticket_ref",
+                "text",
+                "by",
+                "at"
+              ],
+              "properties": {
+                "ticket_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "ticket_ref": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "object",
+                  "required": [
+                    "user_id",
+                    "name"
+                  ],
+                  "properties": {
+                    "user_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
             }
           }
         }

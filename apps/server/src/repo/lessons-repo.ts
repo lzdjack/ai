@@ -291,6 +291,9 @@ export interface RememberedRaw extends Record<string, unknown> {
   source: LessonSource;
   match: string | null;
   ticket_ids: string[];
+  /** AI 自己学来的：哪一类纠正、什么时候写的 */
+  topic: string | null;
+  created_at: string;
   pending: boolean;
   /** 等我点头 */
   mine_to_decide: boolean;
@@ -344,6 +347,7 @@ const remembered = (r: Reader): SQL => sql`
          l.source, l.match,
          l.ticket_ids || case when l.source_ticket_id is null or l.source_ticket_id = any(l.ticket_ids)
                               then '{}'::uuid[] else array[l.source_ticket_id] end as ticket_ids,
+         l.topic, l.created_at,
          l.status = 'pending' as pending,
          l.status = 'pending' and case when l.project_id is null then ${r.team}::boolean
                                        else l.project_id = any(${uuids(r.managed)}) end as mine_to_decide,
@@ -356,13 +360,13 @@ const remembered = (r: Reader): SQL => sql`
      and (l.source <> 'feedback' or l.project_id is not null or l.status <> 'pending' or ${r.team}::boolean)
   union all
   select 'mine', m.id, m.text, null, null, null, null, false, null, null, false, 'chat', null, '{}'::uuid[],
-         m.status = 'pending_confirm', m.status = 'pending_confirm', null, m.rev, m.updated_at
+         null, m.created_at, m.status = 'pending_confirm', m.status = 'pending_confirm', null, m.rev, m.updated_at
     from memory_items m
    where m.owner_user_id = ${r.userId}::uuid and m.deleted_at is null
      and m.status in ('active', 'pending_confirm')
   union all
   select 'rule', c.id, c.text, null, null, null, s.title, c.scope = 'session', null, null, false, 'chat', null,
-         '{}'::uuid[], false, false, c.expires_at, c.rev, c.updated_at
+         '{}'::uuid[], null, c.created_at, false, false, c.expires_at, c.rev, c.updated_at
     from constraints c
     left join ai_sessions s on s.id = c.session_id
    where c.owner_user_id = ${r.userId}::uuid and c.deleted_at is null

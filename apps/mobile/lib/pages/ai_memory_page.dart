@@ -82,7 +82,11 @@ String _whence(RememberedRow r, L l, String? me) {
       else if (who != null)
         refs.isEmpty ? l.mRememberedOn(at, who) : l.mRememberedOnTicket(at, refs.first, who),
     ].join(' · '),
-    if (r.from.kind == RememberedFromKind.feedback && refs.isNotEmpty) refs.join(l.rememberedNamesSep),
+    if (r.from.said.isNotEmpty)
+      for (final x in r.from.said)
+        '${x.ticketRef}${l.rememberedSaid(_date(x.at, l), x.text, x.by.userId == me ? l.mRememberedMe : x.by.name)}'
+    else if (r.from.kind == RememberedFromKind.feedback && refs.isNotEmpty)
+      refs.join(l.rememberedNamesSep),
     if (used > 0) l.mRememberedUsed60d(used),
   ].join('\n');
 }
@@ -303,7 +307,7 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
       return;
     }
     final me = ref.read(authProvider).me?.id;
-    final wait = r.status == RememberedRowStatus.pending ? decidersText(r.deciders, l) : null;
+    final wait = r.status == RememberedRowStatus.pending && !r.can.decide ? decidersText(r.deciders, l) : null;
     final pick = await showCupertinoModalPopup<String>(
       context: context,
       builder: (sheet) => CcSheet(
@@ -359,7 +363,9 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
   Future<void> _edit(RememberedRow r) {
     final l = L.of(context);
     final shared = r.ref.kind == RememberedRefKind.shared;
-    final wait = r.status == RememberedRowStatus.pending;
+    // 等我点头的：保存就算点头
+    final decide = shared && r.can.decide;
+    final wait = r.status == RememberedRowStatus.pending && !decide;
     // 弹层开着的时候可能重读过：版本号用现在的
     RememberedRow? now() => ref
         .read(rememberedProvider)
@@ -374,16 +380,24 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
       wait: wait,
       hint: !shared
           ? l.rememberedEditHintMine
+          : decide
+          ? l.rememberedEditHintYes
           : wait
           ? l.mTeachEditWait(decidersText(r.deciders, l))
           : l.rememberedEditHint,
       onSave: (text) async {
         final was = now() ?? r;
-        if (text == was.text) return;
+        if (text == was.text && !decide) return;
         final api = ref.read(apiProvider);
         final ws = ref.read(authProvider).workspaceId!;
         try {
-          if (shared) {
+          if (decide) {
+            await api.lessons.postWorkspacesLessonsByIdApprove(
+              ws: ws,
+              id: r.ref.id,
+              body: ApproveLessonRequest(rev: was.rev, text: text),
+            );
+          } else if (shared) {
             await api.lessons.patchWorkspacesLessonsById(
               ws: ws,
               id: r.ref.id,
@@ -515,6 +529,7 @@ class _AiMemoryPageState extends ConsumerState<AiMemoryPage> {
                           _Pending(
                             items: [for (final r in first) (r: r, meta: _meta(r, l, me))],
                             busy: _busy,
+                            onOpen: (r) => unawaited(_open(r)),
                             onNo: (r) => unawaited(_no(r)),
                             onYes: (r) => unawaited(_yes(r)),
                           ),
@@ -773,11 +788,18 @@ class _Row extends StatelessWidget {
   }
 }
 
-/// 等我点头：橙色描边；每条原话、出处，「不对」「对」
+/// 等我点头：橙色描边；每条原话、出处，「不对」「对」；点那句话看是从哪来的
 class _Pending extends StatelessWidget {
-  const _Pending({required this.items, required this.busy, required this.onNo, required this.onYes});
+  const _Pending({
+    required this.items,
+    required this.busy,
+    required this.onOpen,
+    required this.onNo,
+    required this.onYes,
+  });
   final List<({RememberedRow r, String meta})> items;
   final bool busy;
+  final void Function(RememberedRow r) onOpen;
   final void Function(RememberedRow r) onNo;
   final void Function(RememberedRow r) onYes;
 
@@ -805,10 +827,21 @@ class _Pending extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(x.r.text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
-                  const SizedBox(height: 3),
-                  Text(x.meta, style: TextStyle(fontSize: 12, color: c.text3)),
-                  const SizedBox(height: 10),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onOpen(x.r),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(x.r.text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
+                          const SizedBox(height: 3),
+                          Text(x.meta, style: TextStyle(fontSize: 12, color: c.text3)),
+                        ],
+                      ),
+                    ),
+                  ),
                   Row(
                     children: [
                       Expanded(

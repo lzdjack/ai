@@ -65,6 +65,16 @@ export const RememberedRef = Type.Object({ kind: Type.Enum([...REMEMBERED_KINDS]
 export const RememberedFrom = Type.Object({
   kind: Type.Enum([...LESSON_SOURCES]),
   ticket_refs: Type.Array(Type.String()),
+  /** AI 自己学来、还在等点头的：是从哪几次打回里看出来的，点头的人照着原话判断 */
+  said: Type.Array(
+    Type.Object({
+      ticket_id: Uuid,
+      ticket_ref: Type.String(),
+      text: Type.String(),
+      by: Type.Object({ user_id: Uuid, name: Type.String() }),
+      at: At,
+    }),
+  ),
 });
 export const RememberedRow = Type.Object({
   ref: RememberedRef,
