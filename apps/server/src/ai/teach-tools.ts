@@ -1,6 +1,6 @@
 // 教一次就照做（docs/06 §16.20.1 第 19、21～25 条）：人纠正一句，把这张单换到该去的地方，说了「以后都这样」的再给全队
 // 记一句。不出确认卡：先做，结果卡上能撤销、能改。认不定是人这一回合亲口说的，只算提交，等人点头。
-import { LESSON_MATCH_MAX, LESSON_TEXT_MAX } from '@cloudcraft/core-protocol';
+import { LESSON_MATCH_MAX, LESSON_MATCH_MIN, LESSON_TEXT_MAX } from '@cloudcraft/core-protocol';
 import { obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { and, eq, inArray } from 'drizzle-orm';
 import { aiSessions } from '../db/schema/index.ts';
@@ -59,7 +59,7 @@ It takes effect at once and the card under your answer has undo; do not ask for 
           to: oneOf(['project', 'team', 'triage']),
           project: opt(str({ minLength: 1, maxLength: NAME_MAX })),
           text: str({ minLength: 1, maxLength: LESSON_TEXT_MAX }),
-          match: opt(str({ minLength: 1, maxLength: LESSON_MATCH_MAX })),
+          match: opt(str({ minLength: LESSON_MATCH_MIN, maxLength: LESSON_MATCH_MAX })),
           replaces: opt(str({ minLength: 1, maxLength: LESSON_TEXT_MAX })),
         }),
       ),
