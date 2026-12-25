@@ -436,17 +436,19 @@ class _AicTaughtState extends ConsumerState<AicTaught> {
   Future<void> _edit(TaughtLesson x) {
     final l = L.of(context);
     final match = x.match != null;
-    final wait = !match && x.state == TaughtLessonState.pending;
+    final wait = x.state == TaughtLessonState.pending;
     return showEditSentence(
       context,
       text: x.match ?? x.text,
       max: match ? lessonMatchMax : lessonTextMax,
       wait: wait,
-      hint: match
-          ? l.teachEditMatch(x.place ?? '')
-          : wait
-          ? (x.deciders.isEmpty ? l.rememberedEditHintPending : l.mTeachEditWait(decidersText(x.deciders, l)))
-          : l.rememberedEditHint,
+      hint: [
+        if (match) l.teachEditMatch(x.place ?? ''),
+        if (wait)
+          x.deciders.isEmpty ? l.rememberedEditHintPending : l.mTeachEditWait(decidersText(x.deciders, l))
+        else if (!match)
+          l.rememberedEditHint,
+      ].join('\n'),
       onSave: (text) async {
         try {
           await _api.lessons.patchWorkspacesLessonsById(
