@@ -4,6 +4,7 @@
 // 发测试前试合并和测试分支有冲突（§6.5）也交给这个任务：它切到 port/ 分支合入测试分支、解冲突、推上去再请求检查，
 // 试合并节点一直「进行中」，拿到它推的提交后再交给执行器核对、构建。
 import {
+  BROWSER_STEP_FORMS,
   browserReproErrors,
   DELIVERY_DECISIONS_MAX,
   normalizeBrowserRepro,
@@ -11,7 +12,7 @@ import {
   type BotEnvAccount,
   type DiagnosisCategory,
   type TaskDelivery,
-  type TaskPageRepro,
+  type TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import {
@@ -971,7 +972,7 @@ export interface CheckRequest {
   claims: AiClaim[];
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
   /** 在页面上看得见 Bug 的步骤，和为什么不在页面上验：最多给一个（§16.21 第 2 条） */
-  browser_repro?: TaskPageRepro;
+  browser_repro?: TaskPageReproArgs;
   no_browser_repro?: string;
 }
 
@@ -1003,8 +1004,10 @@ function pageHandedIn(
   }
   const r = normalizeBrowserRepro(a.browser_repro);
   const roles = ((config.env_accounts ?? []) as BotEnvAccount[]).map((x) => x.role);
+  const wrongSteps = browserReproErrors(r);
   const problems = [
-    ...browserReproErrors(r),
+    ...wrongSteps,
+    ...(wrongSteps.length ? [`steps: each is exactly one of ${BROWSER_STEP_FORMS}`] : []),
     ...(!page.repos.includes(r.repo)
       ? [`repo: "${r.repo}" cannot be checked on a page; it can be ${page.repos.join(', ')}`]
       : !changed.includes(r.repo)

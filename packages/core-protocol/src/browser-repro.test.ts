@@ -1,7 +1,12 @@
 // 页面复现的结果（docs/06 §16.21 第 7 条）：同一份步骤在修前、修后的构建上各跑一遍，表里每一行一条。只有「修后还停在
 // 断言上」和「只有修后页面崩溃」算没修好，别的说不清的都只写原因。
 import { expect, it } from 'vitest';
-import { browserOutcome, type BrowserRunFacts } from './browser-repro.ts';
+import {
+  browserOutcome,
+  browserReproErrors,
+  normalizeBrowserRepro,
+  type BrowserRunFacts,
+} from './browser-repro.ts';
 
 const held = {
   entry_js_replaced: true,
@@ -59,4 +64,41 @@ it.each<[string, BrowserRunFacts, BrowserRunFacts, string]>([
 ])('%s', (_name, base, head, want) => {
   const r = browserOutcome(base, head);
   expect(r.kind === 'unproven' ? r.code : r.kind).toBe(want);
+});
+
+it('步骤写得不对：逐步说清错在哪；没用到的字段填成空的不算错，清空输入框的空值留着', () => {
+  const steps = [
+    { op: 'goto', path: '/#/list' },
+    { goto: '/#/list', screenshot: 'list' },
+    { click: { css: 'th' }, value: 'x' },
+    { screenshot: '默认倒序' },
+    { fill: { label: 'Title' } },
+    { expect_text: 'a', mode: 'same' },
+    { click: { text: 'Sort', css: 'th' } },
+    { expect_text: 'a', in: { css: 'tr', nth: 0 }, mode: 'equals' },
+  ];
+  const errors = browserReproErrors({ steps });
+  expect(errors.slice(0, 4)).toEqual([
+    'step 1: needs one of goto, click, fill, select, expect_text, screenshot; it has op, path',
+    'step 2: goto and screenshot are separate steps',
+    'step 3: click does not take value',
+    'step 4: a screenshot name is 1 to 40 of a-z, 0-9 and -',
+  ]);
+  expect(errors.filter((e) => e.startsWith('step 5: ')).join()).toContain('value');
+  expect(errors.filter((e) => e.startsWith('step 6: ')).join()).toContain('mode');
+  expect(errors.at(-1)).toBe('step 7: a locator needs exactly one of role, text, label, css');
+
+  const filled = normalizeBrowserRepro({
+    repo: 'web',
+    account: '',
+    steps: [
+      { goto: '/#/list', click: {}, value: '', expect_text: '', in: { css: '' }, screenshot: '' },
+      { fill: { label: 'Title', css: '' }, value: '', goto: '' },
+    ],
+  });
+  expect(filled).toEqual({
+    repo: 'web',
+    steps: [{ goto: '/#/list' }, { fill: { label: 'Title' }, value: '' }],
+  });
+  expect(browserReproErrors(filled)).toEqual([]);
 });

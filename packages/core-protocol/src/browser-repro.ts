@@ -3,6 +3,7 @@
 // It must fail on the base build and pass on the fix. Only the assert steps decide the verdict; a
 // script that breaks on a click or a missing element proves nothing.
 import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
 import { Nullable } from './schema-kit.ts';
 
 const Text = Type.String({ minLength: 1, maxLength: 300 });
@@ -123,45 +124,114 @@ export type BrowserRepro = Static<typeof BrowserRepro>;
  * What a round's task may hand in (06 §16.21 第 2 条): the page a reviewer looks at shows real answers,
  * so no canned ones.
  */
-export const TaskPageRepro = Type.Object(
+export type TaskPageRepro = Omit<BrowserRepro, 'mock_rules'>;
+
+/** The forms of a step, as an AI reads them. */
+export const BROWSER_STEP_FORMS = [
+  '{"goto": "/#/list"}',
+  '{"click": {"role": "button", "name": "Search"}}',
+  '{"fill": {"label": "Title"}, "value": "abc"}',
+  '{"select": {"css": "select"}, "value": "Approved"}',
+  '{"expect_text": "Order 24", "in": {"css": "tbody tr", "nth": 0}, "mode": "equals"} (in and mode are optional; mode is contains, not_contains or equals)',
+  '{"screenshot": "sorted-list"}',
+].join('; ');
+
+/**
+ * How the tool takes a TaskPageRepro. Of a union the model would hear about one form's missing fields
+ * only, and some gateways flatten unions on the way; so a step is one flat object here, and
+ * browserReproErrors says which form it breaks.
+ */
+export const TaskPageReproArgs = Type.Object(
   {
     repo: BrowserRepro.properties.repo,
     account: BrowserRepro.properties.account,
-    steps: BrowserRepro.properties.steps,
+    steps: Type.Array(
+      Type.Object(
+        {
+          goto: Type.Optional(
+            Type.String({ description: 'path on the test environment, e.g. /#/list' }),
+          ),
+          click: Type.Optional(BrowserLocator),
+          fill: Type.Optional(BrowserLocator),
+          select: Type.Optional(BrowserLocator),
+          value: Type.Optional(Type.String({ description: 'with fill or select' })),
+          expect_text: Type.Optional(Type.String({ description: 'the text to find' })),
+          in: Type.Optional(BrowserLocator),
+          mode: Type.Optional(Type.String({ description: 'contains, not_contains or equals' })),
+          screenshot: Type.Optional(
+            Type.String({ description: 'name of the shot: a-z, 0-9 and - only' }),
+          ),
+        },
+        { description: `One step, in exactly one of these forms: ${BROWSER_STEP_FORMS}` },
+      ),
+      { minItems: 2, maxItems: 40 },
+    ),
   },
   { additionalProperties: false },
 );
-export type TaskPageRepro = Static<typeof TaskPageRepro>;
+export type TaskPageReproArgs = Static<typeof TaskPageReproArgs>;
+
+const LOCATORS = ['click', 'fill', 'select', 'in'];
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * Models that fill every optional field send "" for the selector kinds they do not use; those mean
- * "not given". Returns a copy without them.
+ * Models that fill every optional field send "" (or {}) for the ones they do not use; those mean "not
+ * given". Returns a copy without them. Filling a field with "" clears it, so that one stays.
  */
-export function normalizeBrowserRepro(r: BrowserRepro): BrowserRepro {
-  const clean = (l: BrowserLocator) =>
-    Object.fromEntries(Object.entries(l).filter(([, v]) => v !== '')) as BrowserLocator;
+export function normalizeBrowserRepro(r: TaskPageReproArgs | BrowserRepro): BrowserRepro {
   const { account, ...rest } = r;
+  const given = (o: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ''));
   return {
     ...rest,
     ...(account ? { account } : {}),
     steps: r.steps.map((s) => {
-      const x = { ...(s as Record<string, unknown>) };
-      for (const k of ['click', 'fill', 'select', 'in'])
-        if (x[k] && typeof x[k] === 'object') x[k] = clean(x[k] as BrowserLocator);
+      const raw = s as Record<string, unknown>;
+      const x = given(raw);
+      for (const k of LOCATORS)
+        if (isObject(x[k])) {
+          const l = given(x[k]);
+          if (Object.keys(l).length) x[k] = l;
+          else delete x[k];
+        }
+      if (raw.value === '' && (x.fill || x.select)) x.value = '';
       return x as BrowserStep;
     }),
   };
 }
 
-/** Locator problems of a whole script, as `step N: …`, counted from 1 as the step log does. */
-export function browserReproErrors(r: BrowserRepro): string[] {
-  return r.steps.flatMap((s, i) => {
-    const x = s as Record<string, unknown>;
-    const loc = (x.click ?? x.fill ?? x.select ?? x.in) as BrowserLocator | undefined;
-    const e = loc ? locatorError(loc) : null;
-    return e ? [`step ${i + 1}: ${e}`] : [];
-  });
+const FORMS = Object.fromEntries(
+  BrowserStep.anyOf.map((f) => [Object.keys(f.properties)[0]!, f] as const),
+);
+
+function stepErrors(step: unknown): string[] {
+  const x = isObject(step) ? step : {};
+  const kinds = Object.keys(FORMS).filter((k) => k in x);
+  if (kinds.length !== 1)
+    return [
+      kinds.length
+        ? `${kinds.join(' and ')} are separate steps`
+        : `needs one of ${Object.keys(FORMS).join(', ')}${Object.keys(x).length ? `; it has ${Object.keys(x).join(', ')}` : ''}`,
+    ];
+  const kind = kinds[0]!;
+  const form = FORMS[kind]!;
+  const extra = Object.keys(x).filter((k) => !(k in form.properties));
+  if (extra.length) return [`${kind} does not take ${extra.join(', ')}`];
+  if (kind === 'screenshot' && !Value.Check(form, x))
+    return ['a screenshot name is 1 to 40 of a-z, 0-9 and -'];
+  const wrong = [...Value.Errors(form, x)].map(
+    (e) => `${e.instancePath.slice(1).replaceAll('/', '.') || kind} ${e.message}`,
+  );
+  if (wrong.length) return [...new Set(wrong)];
+  const loc = LOCATORS.map((k) => x[k]).find((l) => l !== undefined) as BrowserLocator | undefined;
+  const e = loc ? locatorError(loc) : null;
+  return e ? [e] : [];
 }
+
+/** What is wrong with a script's steps, as `step N: …`, counted from 1 as the step log does. */
+export const browserReproErrors = (r: { steps: readonly unknown[] }): string[] =>
+  r.steps.flatMap((s, i) => stepErrors(s).map((e) => `step ${i + 1}: ${e}`));
 
 /** Invariants of a dist-replacement run (06 §5.7, browser_dist_replace Hard Gate). */
 export interface DistReplaceInvariants {

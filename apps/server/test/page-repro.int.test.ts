@@ -14,6 +14,8 @@ import {
   type TaskDelivery,
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
+import type { TSchema } from 'typebox';
+import { Value } from 'typebox/value';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { taskTools } from '../src/ai/task-tools.ts';
 import { buildApp } from '../src/app.ts';
@@ -254,24 +256,24 @@ async function handIn(f: Flow, args: Record<string, unknown>): Promise<string> {
     plugins: undefined,
     evidenceDir: os.tmpdir(),
   }).find((x) => x.name === 'request_check')!;
-  const r = await tool.run(
-    {
-      root_cause: 'compared strings',
-      summary: 'compare times',
-      verification: 'vitest',
-      repro_tests: ['demo-web/src/sort.test.ts'],
-      claims: [{ text: 'it was strings', cites: ['before', 'after'] }],
-      ...args,
-    },
-    {
-      sessionId: task.session_id,
-      userId: task.owner_user_id,
-      workspaceId: task.workspace_id,
-      idempotencyKey: crypto.randomUUID(),
-      outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
-      signal: new AbortController().signal,
-    },
-  );
+  const given = {
+    root_cause: 'compared strings',
+    summary: 'compare times',
+    verification: 'vitest',
+    repro_tests: ['demo-web/src/sort.test.ts'],
+    claims: [{ text: 'it was strings', cites: ['before', 'after'] }],
+    ...args,
+  };
+  // what the schema turns away never reaches the tool: the AI would read the schema's own words
+  expect([...Value.Errors(tool.parameters as TSchema, given)]).toEqual([]);
+  const r = await tool.run(given, {
+    sessionId: task.session_id,
+    userId: task.owner_user_id,
+    workspaceId: task.workspace_id,
+    idempotencyKey: crypto.randomUUID(),
+    outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
+    signal: new AbortController().signal,
+  });
   return (r as { text: string }).text;
 }
 /** still open: the AI can hand it in again */
@@ -398,6 +400,24 @@ describe('修单交页面复现（06 §16.21，AC12b）', () => {
       '- step 2: a locator needs exactly one',
       '- step 1: the first step must be goto',
       '- steps: at least one expect_text',
+    );
+    // a form of its own (seen from a real model): each step is told what it lacks, and the forms once
+    await back(
+      {
+        browser_repro: {
+          repo: 'demo-web',
+          account: ROLE,
+          steps: [
+            { op: 'goto', path: '/#/list' },
+            { op: 'expect_text', text: 'newest', locator: 'css=tbody tr:first-child' },
+          ],
+        },
+      },
+      'task.page_repro_bad',
+      '- step 1: needs one of goto, click, fill, select, expect_text, screenshot; it has op, path',
+      '- step 2: needs one of',
+      '- steps: each is exactly one of {"goto": "/#/list"}',
+      '"in": {"css": "tbody tr", "nth": 0}',
     );
 
     // selector kinds a model filled with "" are dropped
