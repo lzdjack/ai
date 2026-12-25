@@ -507,6 +507,14 @@ describe('intake (06 §4)', () => {
       (await su.query(`select status, queue_reason from rounds where ticket_id = $1`, [tb!.id]))
         .rows[0],
     ).toEqual({ status: 'queued', queue_reason: 'waiting_onboard' });
+    // 最近收单 says what became of it; the one nobody answered still waits
+    const seen = await recent();
+    expect(seen.filter((x) => x.external_id === both.external_id && x.request_id)).toContainEqual(
+      expect.objectContaining({ result: 'created', ticket_id: tb!.id, project_id: project2 }),
+    );
+    expect(seen.filter((x) => x.external_id === gone.external_id && x.request_id)).toContainEqual(
+      expect.objectContaining({ result: 'waiting', ticket_id: null, project_id: null }),
+    );
     expect((await answer(multi, A.projectId)).body.code).toBe('request.already_ticketed');
 
     // 不修了; and collected again neither is anything new
