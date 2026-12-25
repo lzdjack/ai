@@ -355,7 +355,6 @@ class _TriageServer implements HttpClientAdapter {
         },
       },
     },
-    'resolved_skill': {'id': 'sk-1', 'name': '收单分诊', 'version': 1},
     'updated_at': _now,
   };
 

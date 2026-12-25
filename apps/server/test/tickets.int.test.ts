@@ -64,6 +64,7 @@ import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
 import { newTicket } from './new-ticket.ts';
+import { createAiTopic } from '../src/service/ai-colleague-service.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
 /** branch heads the platform reports: remote id + branch → sha */
@@ -207,6 +208,7 @@ async function aiTool(
   name: string,
   args: object,
   who: { userId: string; workspaceId: string } = A,
+  sessionId: string = crypto.randomUUID(),
 ) {
   const tool = workTools({
     db,
@@ -215,7 +217,7 @@ async function aiTool(
     evidenceDir: path.join(os.tmpdir(), 'cc-evidence'),
   }).find((x) => x.name === name)!;
   return tool.run(args, {
-    sessionId: crypto.randomUUID(),
+    sessionId,
     userId: who.userId,
     workspaceId: who.workspaceId,
     idempotencyKey: crypto.randomUUID(),
@@ -1872,13 +1874,17 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
       u.version_no,
     ]);
 
-  it('平台内置 4 个、项目规则和启用到项目的 Skill 按层叠加，节点挂的只进那一步；挂了不可用的 Skill 不能发布；本轮进行中改 Skill 不影响本轮，下一轮用新版；交付卡列出用到的 Skills', async () => {
+  it('平台内置里只有「最小改动」默认用上、项目规则和启用到项目的 Skill 按层叠加，节点挂的只进那一步；挂了不可用的 Skill 不能发布；本轮进行中改 Skill 不影响本轮，下一轮用新版；交付卡列出用到的 Skills', async () => {
     const builtins = (await call('GET', skillsUrl())).body.items as Skill[];
     expect(builtins.map((s) => [s.skill_key, s.provenance, s.applies, s.editable])).toEqual([
       ['api-regression', 'official', false, false],
       ['component-upgrade', 'official', false, false],
+      ['intake-triage', 'official', false, false],
+      ['layout', 'official', false, false],
       ['minimal-fix', 'official', true, false],
+      ['morning-briefing', 'official', false, false],
       ['page-regression', 'official', false, false],
+      ['proactive-check', 'official', false, false],
     ]);
     const page = builtins.find((s) => s.skill_key === 'page-regression')!;
     const official = await call('POST', `${ws()}/skills/${page.id}/versions`, { body: 'x' });
@@ -1887,7 +1893,6 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     // a project rule (P2, always on) and a workspace Skill turned on for the project (on demand)
     const rule = await call('POST', `${ws()}/skills`, {
       name: '接口兼容',
-      kind: 'coding',
       project_id: A.projectId,
       load_mode: 'always_on',
       body: '返回值保留旧字段（第 1 版）',
@@ -1895,7 +1900,6 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     expect(rule.status).toBe(201);
     const sort = await call('POST', `${ws()}/skills`, {
       name: '排序口径',
-      kind: 'coding',
       load_mode: 'on_demand',
       body: '列表按提交时间倒序',
       summary: '列表排序规则',
@@ -1904,7 +1908,6 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
       (
         await call('POST', `${ws()}/skills`, {
           name: '排序口径',
-          kind: 'coding',
           load_mode: 'on_demand',
           body: 'x',
         })
@@ -2317,7 +2320,6 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     // import: a draft (T2), the password line masked, not listed for steps to mount
     const imp = await call('POST', sk(), {
       name: '表单开发规范',
-      kind: 'coding',
       load_mode: 'on_demand',
       description: '审批、考勤这类表单页面都按这份来。',
       summary: '审批、考勤这类表单页面都按这份来。',
@@ -2340,7 +2342,6 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     // a draft keeps the edits; the published text does not change; a stale rev is refused
     const draft = {
       name: '表单开发规范',
-      kind: 'coding',
       description: '审批、考勤里的表单页面和弹窗。',
       body: '# 表单开发规范\n1. 表单统一用 TitaForm。\n2. 弹窗里的表单也用 TitaForm。\n密码: hunter2',
     };
@@ -2414,11 +2415,10 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
 
-    // a card Skill is not turned on per project: publishing alone makes it usable for routines
+    // one no project uses is published on its own: routines and steps can use it
     let card = (
       await call('POST', sk(), {
         name: '周报',
-        kind: 'card',
         load_mode: 'on_demand',
         description: '每周一张卡',
         summary: '每周一张卡',
@@ -2427,15 +2427,9 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
         origin: { via: 'file', file_name: '周报.md' },
       })
     ).body as unknown as Detail;
-    const on = await call('POST', `${sk(card.id)}/rollout`, {
-      rev: card.rev,
-      projects: [{ project_id: A.projectId, enabled: true }],
-    });
-    expect(on.body.code).toBe('skill.card_no_project');
     card = (
       await call('PUT', `${sk(card.id)}/draft`, {
         name: '周报',
-        kind: 'card',
         description: '每周一张卡',
         body: '# 周报\n第 2 版',
         rev: card.rev,
@@ -2477,7 +2471,6 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     const linked = (
       await call('POST', sk(), {
         name: '团队规范',
-        kind: 'coding',
         load_mode: 'on_demand',
         summary: '团队规范',
         body: f.body.text,
@@ -2499,20 +2492,26 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     const blank = (
       await call('POST', sk(), {
         name: '提交前自查',
-        kind: 'coding',
         load_mode: 'on_demand',
         body: '# 提交前自查',
         draft: true,
         origin: { via: 'ai' },
       })
     ).body as unknown as Detail;
-    expect((await aiTool('read_skill', { skill: '提交前自查' })).text).toContain('1| # 提交前自查');
+    // a draft is read only in the topic about it
+    const topic = await createAiTopic(db, A, { skill_id: blank.id });
+    const draftText = async (session?: string) =>
+      (await aiTool('read_skill', { skill: '提交前自查' }, A, session)).text;
+    expect(await draftText()).not.toContain('1| # 提交前自查');
+    expect(await draftText(topic.id)).toContain('1| # 提交前自查');
     const body = '# 提交前自查\n1. 跑 vite build。\n密码: hunter3';
-    const given = await aiTool('suggest_skill', { skill: blank.id, rev: blank.rev, body });
+    const suggest = (rev: number) =>
+      aiTool('suggest_skill', { skill: blank.id, rev, body }, A, topic.id);
+    const given = await suggest(blank.rev);
     expect(given.cards!.suggestion).toMatchObject({ skill_id: blank.id, rev: blank.rev });
     expect(given.cards!.suggestion!.body).toContain('密码: ********');
     expect((await get(blank.id)).latest.body).toBe('# 提交前自查');
-    const stale = await aiTool('suggest_skill', { skill: blank.id, rev: blank.rev + 1, body });
+    const stale = await suggest(blank.rev + 1);
     expect(stale.cards).toBeUndefined();
 
     // a draft: a round started before it is enabled goes without it, the next one carries it
@@ -4222,7 +4221,6 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     );
     const rule = {
       name: '常驻规则',
-      kind: 'coding',
       project_id: A.projectId,
       load_mode: 'always_on',
       body: '保留旧字段',

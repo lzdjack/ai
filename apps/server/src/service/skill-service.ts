@@ -23,13 +23,13 @@ import {
   type ProjectSkillView,
   type SetProjectSkillRequest,
   type SkillDetail,
-  type SkillKind,
   type SkillLayer,
   type SkillLoadMode,
   type SkillMountMode,
   type SkillSnapshotEntry,
   type SkillVersionRequest,
   type SkillVersionView,
+  type SkillUsedIn,
   type SkillView,
   type SkillsSnapshot,
   type UsedSkill,
@@ -37,15 +37,17 @@ import {
   type WorkflowIssue,
   type WorkflowNode,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNull, max, notInArray, or, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { and, desc, eq, inArray, isNull, max, or, sql } from 'drizzle-orm';
+import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
 import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
+import { skillLastUsed, skillUseCounts } from '../repo/skill-use-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { ticketNo } from './ticket-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { needRecentScore } from './engine-route-service.ts';
+import { stagesInUse } from './skill-stages.ts';
 
 const MANAGE = 'core:projects:manage';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,13 +55,25 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Skill = typeof skills.$inferSelect;
 type Version = typeof skillVersions.$inferSelect;
 
-/** 不按项目启用的几类：发布了就能用，记发布时间，一律用最新版 */
-const STANDALONE = ['card', 'layout', 'triage'];
+let catalogMax = 30;
+let staleDays = 60;
+
+/** 这之前用过的都算「很久没用过」 */
+const staleBefore = () => new Date(Date.now() - staleDays * 86_400_000);
+/** When each Skill was last used within the last `staleDays`, over every project. */
+const lastUsedOf = (tx: Tx, ids: string[]) =>
+  withAllProjects(tx, () => skillLastUsed(tx, ids, staleBefore()));
+
+/** 启动时按 CC_AI_SKILL_CATALOG_MAX、CC_LEARNING_STALE_DAYS 定一次 */
+export function configureSkills(o: { catalogMax: number; staleDays: number }) {
+  catalogMax = o.catalogMax;
+  staleDays = o.staleDays;
+}
 
 // ---------- the platform's own Skills ----------
 
 /**
- * The four official Skills every workspace has (T0, read-only: people copy them to change them).
+ * The official Skills every workspace has (T0, read-only: people copy them to change them).
  * Their text is in i18n under skill.builtin.<text>; raising `version` adds that version to every
  * workspace the next time Skills are read there, and rounds after that use it.
  */
@@ -67,13 +81,10 @@ const STANDALONE = ['card', 'layout', 'triage'];
 export const MORNING_BRIEFING = 'morning-briefing';
 /** 内置的主动检查 Skill：主动检查那条定时有新发现时照它出卡 */
 export const PROACTIVE_CHECK = 'proactive-check';
-/** 内置的收单分诊 Skill：团队同事 settings.skill 为 null 时跟随它的最新版（06 §16.18.5） */
-export const INTAKE_TRIAGE = 'intake-triage';
 
 const BUILTINS: {
   key: string;
   text: string;
-  kind: SkillKind;
   loadMode: SkillLoadMode;
   defaultOn: boolean;
   version: number;
@@ -81,7 +92,6 @@ const BUILTINS: {
   {
     key: 'minimal-fix',
     text: 'minimal_fix',
-    kind: 'coding',
     loadMode: 'always_on',
     defaultOn: true,
     version: 1,
@@ -89,7 +99,6 @@ const BUILTINS: {
   {
     key: 'component-upgrade',
     text: 'component_upgrade',
-    kind: 'coding',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
@@ -97,7 +106,6 @@ const BUILTINS: {
   {
     key: 'page-regression',
     text: 'page_regression',
-    kind: 'verify',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
@@ -105,7 +113,6 @@ const BUILTINS: {
   {
     key: 'api-regression',
     text: 'api_regression',
-    kind: 'verify',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
@@ -113,16 +120,14 @@ const BUILTINS: {
   {
     key: 'layout',
     text: 'layout',
-    kind: 'layout',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
   },
-  // 早报（AC7b）：定时照它查三样、交一张卡；card 种类不进修单轮次
+  // 早报（AC7b）：定时照它查三样、交一张卡
   {
     key: MORNING_BRIEFING,
     text: 'morning_briefing',
-    kind: 'card',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
@@ -131,16 +136,14 @@ const BUILTINS: {
   {
     key: PROACTIVE_CHECK,
     text: 'proactive_check',
-    kind: 'card',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 1,
   },
   // 收单分诊（AC9b，06 §16.18.5；SE3b 加「找代码」一节，06 §16.20.1 第 33 条）
   {
-    key: INTAKE_TRIAGE,
+    key: 'intake-triage',
     text: 'intake_triage',
-    kind: 'triage',
     loadMode: 'on_demand',
     defaultOn: false,
     version: 3,
@@ -177,12 +180,12 @@ export async function ensureBuiltinSkills(tx: Tx, ctx: ActorCtx): Promise<void> 
       (await insertRow(tx, ctx, skills, {
         skillKey: b.key,
         name: t('name'),
-        kind: b.kind,
         description: t('desc'),
         loadMode: b.loadMode,
         provenance: 'official',
         trustTier: 'T0',
         status: 'active',
+        publishedAt: sql`now()`,
         defaultOn: b.defaultOn,
       }));
     if ((found?.versionNo ?? 0) < b.version)
@@ -194,62 +197,6 @@ export async function ensureBuiltinSkills(tx: Tx, ctx: ActorCtx): Promise<void> 
         tokenEstimate: estimateTokens(t('body')),
       });
   }
-}
-
-/**
- * 团队同事分诊用的 Skill（06 §16.18.5）：settings.skill 为 null 时跟随内置「收单分诊」最新版；
- * 指定了 { id, version } 时读取该版本（必须是 active 的 triage 种类），找不到时退回内置最新版。
- */
-export async function resolveTriageSkill(
-  tx: Tx,
-  ctx: ActorCtx,
-  ref: { id: string; version: number } | null,
-): Promise<{ id: string; name: string; version: number; body: string }> {
-  await ensureBuiltinSkills(tx, ctx);
-  if (ref && UUID.test(ref.id)) {
-    const [picked] = await tx
-      .select({
-        id: skills.id,
-        name: skills.name,
-        version: skillVersions.versionNo,
-        body: skillVersions.body,
-      })
-      .from(skills)
-      .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
-      .where(
-        and(
-          eq(skills.id, ref.id),
-          eq(skills.kind, 'triage'),
-          eq(skills.status, 'active'),
-          isNull(skills.deletedAt),
-          isNull(skills.projectId),
-          eq(skillVersions.versionNo, ref.version),
-        ),
-      )
-      .limit(1);
-    if (picked) return picked;
-  }
-  const [builtin] = await tx
-    .select({
-      id: skills.id,
-      name: skills.name,
-      version: skillVersions.versionNo,
-      body: skillVersions.body,
-    })
-    .from(skills)
-    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
-    .where(
-      and(
-        eq(skills.skillKey, INTAKE_TRIAGE),
-        eq(skills.kind, 'triage'),
-        eq(skills.provenance, 'official'),
-        isNull(skills.deletedAt),
-        isNull(skills.projectId),
-      ),
-    )
-    .orderBy(desc(skillVersions.versionNo))
-    .limit(1);
-  return builtin!;
 }
 
 // ---------- what applies in a project ----------
@@ -270,12 +217,7 @@ async function skillPool(tx: Tx, ctx: ActorCtx, projectId: string): Promise<Pool
     .select()
     .from(skills)
     .where(
-      and(
-        isNull(skills.deletedAt),
-        // 做卡、搭界面和分诊的 Skill 只给定时、团队同事这类引用它的地方用，不进修单轮次
-        notInArray(skills.kind, STANDALONE),
-        or(isNull(skills.projectId), eq(skills.projectId, projectId)),
-      ),
+      and(isNull(skills.deletedAt), or(isNull(skills.projectId), eq(skills.projectId, projectId))),
     )
     .orderBy(skills.createdAt, skills.skillKey);
   if (!rows.length) return [];
@@ -338,9 +280,11 @@ interface Picked {
  * What one AI step loads (06 §5.9). P2 replaces a P1 Skill of the same key; a mount adds its Skill
  * (`merge`) or also drops outer ones of its key (`override`). P3 is always loaded, P1 / P2 when they
  * are always-on; T2 (imported, not reviewed) is never loaded, only listed. Over budget, P1 and then
- * P2 bodies fold into the catalog, largest first; P3 never does.
+ * P2 bodies fold into the catalog, largest first; P3 never does. The catalog lists at most
+ * `catalogMax` (06 §16.20.1 第 5 条): the step's mounts first, then the project's, then the defaults,
+ * the last used first within each; the step gets nothing of the others.
  */
-function assembleStep(pool: PoolEntry[], node: WorkflowNode) {
+function assembleStep(pool: PoolEntry[], node: WorkflowNode, lastUsed: Map<string, Date>) {
   const byId = new Map(pool.map((e) => [e.skill.id, e]));
   let outer: Picked[] = [];
   for (const layer of ['workspace', 'project'] as const)
@@ -358,7 +302,7 @@ function assembleStep(pool: PoolEntry[], node: WorkflowNode) {
     );
     mounted.push({ e, layer: 'node', mode: m.mode, loaded: true, folded: false });
   }
-  const picked = [
+  let picked = [
     ...mounted,
     ...outer.filter((p) => p.layer === 'project'),
     ...outer.filter((p) => p.layer === 'workspace'),
@@ -376,6 +320,17 @@ function assembleStep(pool: PoolEntry[], node: WorkflowNode) {
       p.loaded = false;
       p.folded = true;
     }
+  const listed = picked.filter((p) => !p.loaded);
+  if (listed.length > catalogMax) {
+    const at = (p: Picked) => lastUsed.get(p.e.skill.id)?.getTime() ?? 0;
+    // `picked` is already in layer order and the sort keeps it for equals
+    const kept = new Set(
+      (['node', 'project', 'workspace'] as const)
+        .flatMap((l) => listed.filter((p) => p.layer === l).sort((a, b) => at(b) - at(a)))
+        .slice(0, catalogMax),
+    );
+    picked = picked.filter((p) => p.loaded || kept.has(p));
+  }
   const plan: NodeSkills = {
     rules: picked
       .filter((p) => p.loaded)
@@ -416,10 +371,18 @@ export async function roundSkills(
   g: WorkflowGraph,
 ): Promise<{ byNode: Record<string, NodeSkills>; snapshot: SkillsSnapshot }> {
   const pool = await skillPool(tx, ctx, projectId);
+  // only a pool that can overflow a step's catalog needs to know what was used last
+  const lastUsed =
+    pool.length > catalogMax
+      ? await lastUsedOf(
+          tx,
+          pool.map((e) => e.skill.id),
+        )
+      : new Map<string, Date>();
   const byNode: Record<string, NodeSkills> = {};
   const snapshot: SkillsSnapshot = {};
   for (const n of g.nodes.filter((x) => x.node_kind === 'ai_agent')) {
-    const s = assembleStep(pool, n);
+    const s = assembleStep(pool, n, lastUsed);
     byNode[n.key] = s.plan;
     snapshot[n.key] = s.snapshot;
   }
@@ -482,11 +445,25 @@ const versionView = (v: Version): SkillVersionView => ({
   created_at: v.createdAt.toISOString(),
 });
 
-const skillView = (s: Skill, latest: Version, manage: boolean): SkillView => ({
+/** Where each Skill is in use, counted over every project (06 §16.20.1 第 8 条). */
+async function usesOf(tx: Tx, ctx: ActorCtx, ids: string[]): Promise<(id: string) => SkillUsedIn> {
+  const stages = await stagesInUse(tx, ctx);
+  const counts = await withAllProjects(tx, () => skillUseCounts(tx, ids));
+  return (id) => {
+    const c = counts.get(id);
+    return {
+      projects: c?.projects ?? 0,
+      stages: stages.get(id) ?? [],
+      schedules: c?.schedules ?? 0,
+      workflows: c?.workflows ?? 0,
+    };
+  };
+}
+
+const skillView = (s: Skill, latest: Version, manage: boolean, usedIn: SkillUsedIn): SkillView => ({
   id: s.id,
   skill_key: s.skillKey,
   name: s.name,
-  kind: s.kind as SkillView['kind'],
   description: s.description,
   project_id: s.projectId,
   load_mode: s.loadMode as SkillView['load_mode'],
@@ -496,6 +473,7 @@ const skillView = (s: Skill, latest: Version, manage: boolean): SkillView => ({
   default_on: s.defaultOn,
   latest: versionView(latest),
   editable: manage && s.provenance !== 'official',
+  used_in: usedIn,
 });
 
 const draftOf = (s: Skill) => (s.draft as SkillDraftView | null) ?? null;
@@ -531,15 +509,19 @@ export function projectSkillList(db: Db, userId: string, ws: string, projectId: 
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await project(tx, projectId);
     const manage = await canManage(tx, userId);
-    const items = (await skillPool(tx, ctx, projectId))
-      // a draft Skill applies nowhere and cannot be mounted yet
-      .filter((e) => e.skill.status === 'active')
-      .map((e): ProjectSkillView => ({
-        ...skillView(e.skill, e.latest, manage),
-        applies: e.layer !== null,
-        pinned_version_id: e.pinnedVersionId,
-        version: versionView(e.version),
-      }));
+    // a draft Skill applies nowhere and cannot be mounted yet
+    const pool = (await skillPool(tx, ctx, projectId)).filter((e) => e.skill.status === 'active');
+    const uses = await usesOf(
+      tx,
+      ctx,
+      pool.map((e) => e.skill.id),
+    );
+    const items = pool.map((e): ProjectSkillView => ({
+      ...skillView(e.skill, e.latest, manage, uses(e.skill.id)),
+      applies: e.layer !== null,
+      pinned_version_id: e.pinnedVersionId,
+      version: versionView(e.version),
+    }));
     return { items, next_cursor: null, has_more: false } satisfies ProjectSkillList;
   });
 }
@@ -588,6 +570,20 @@ async function usageMap(tx: Tx, list: Skill[]) {
   return { projects: ps, useIn, latest };
 }
 
+/**
+ * How many Skills a step's catalog in a project would list before the cap, without the step's own mounts:
+ * those read on demand, and a project's rule in place of the default of the same key.
+ */
+function listedIn(list: Skill[], applies: (s: Skill) => boolean) {
+  const on = list.filter(applies);
+  const own = new Set(on.filter((s) => s.projectId || !s.defaultOn).map((s) => s.skillKey));
+  return on.filter(
+    (s) =>
+      (s.projectId || !s.defaultOn || !own.has(s.skillKey)) &&
+      (s.loadMode !== 'always_on' || s.trustTier === 'T2'),
+  ).length;
+}
+
 /** The Skills page (Dock「Skills」, 01 §13): every Skill of the workspace and where it is used. */
 export function workspaceSkillList(
   db: Db,
@@ -615,12 +611,20 @@ export function workspaceSkillList(
       ).map((v) => [v.skillId, v]),
     );
     const u = await usageMap(tx, list);
+    const uses = await usesOf(tx, ctx, ids);
+    const lastUsed = await lastUsedOf(tx, ids);
+    const before = staleBefore().getTime();
+    /** nobody loaded or read it for `staleDays`, counted from when it was published at the earliest */
+    const stale = (s: Skill, last: Date | undefined) =>
+      s.status === 'active' &&
+      s.provenance !== 'official' &&
+      Math.max(last?.getTime() ?? 0, (s.publishedAt ?? s.createdAt).getTime()) < before;
     const items = list.flatMap((s): SkillListItem[] => {
       const last = latest.get(s.id);
       if (!last) return [];
       return [
         {
-          ...skillView(s, last, manage),
+          ...skillView(s, last, manage, uses(s.id)),
           draft: draftOf(s),
           origin: originOf(s),
           usage: u.projects.flatMap((p) => {
@@ -631,6 +635,8 @@ export function workspaceSkillList(
               : [];
           }),
           everywhere: s.status === 'active' && !s.projectId && s.defaultOn,
+          last_used_at: lastUsed.get(s.id)?.toISOString() ?? null,
+          stale: stale(s, lastUsed.get(s.id)),
         },
       ];
     });
@@ -644,6 +650,14 @@ export function workspaceSkillList(
       has_more: false,
       people,
       link_sources: await linkSources(tx),
+      stale_days: staleDays,
+      catalog: {
+        max: catalogMax,
+        over: u.projects.flatMap((p) => {
+          const count = listedIn(list, (s) => !!u.useIn(s, p.id));
+          return count > catalogMax ? [{ project_id: p.id, project_name: p.name, count }] : [];
+        }),
+      },
     } satisfies SkillList;
   });
 }
@@ -689,7 +703,7 @@ async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
   }));
 }
 
-async function detail(tx: Tx, userId: string, s: Skill): Promise<SkillDetail> {
+async function detail(tx: Tx, ctx: ActorCtx, userId: string, s: Skill): Promise<SkillDetail> {
   const manage = await canManage(tx, userId);
   const versions = await tx
     .select()
@@ -719,7 +733,7 @@ async function detail(tx: Tx, userId: string, s: Skill): Promise<SkillDetail> {
   }
   const draft = draftOf(s);
   return {
-    ...skillView(s, versions[0]!, manage),
+    ...skillView(s, versions[0]!, manage, (await usesOf(tx, ctx, [s.id]))(s.id)),
     rev: s.rev,
     versions: versions.map(versionView),
     draft,
@@ -731,7 +745,9 @@ async function detail(tx: Tx, userId: string, s: Skill): Promise<SkillDetail> {
 }
 
 export function skillDetail(db: Db, userId: string, ws: string, skillId: string) {
-  return inWorkspace(db, userId, ws, async (tx) => detail(tx, userId, await skillOf(tx, skillId)));
+  return inWorkspace(db, userId, ws, async (tx, ctx) =>
+    detail(tx, ctx, userId, await skillOf(tx, skillId)),
+  );
 }
 
 const summaryOf = (body: string, summary?: string) =>
@@ -792,13 +808,12 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       projectId: req.project_id ?? null,
       skillKey: key,
       name: req.name.trim(),
-      kind: req.kind,
       description: req.description?.trim() ?? '',
       loadMode: req.load_mode,
       provenance: imported ? 'imported' : via === 'ai' ? 'ai_draft' : 'manual',
       trustTier: imported ? 'T2' : 'T1',
       status: req.draft ? 'draft' : 'active',
-      publishedAt: !req.draft && STANDALONE.includes(req.kind) ? sql`now()` : null,
+      publishedAt: req.draft ? null : sql`now()`,
       defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
       origin: req.origin ?? null,
       createdBy: userId,
@@ -812,7 +827,7 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       tokenEstimate: estimateTokens(body),
       createdBy: userId,
     });
-    return detail(tx, userId, s);
+    return detail(tx, ctx, userId, s);
   });
 }
 
@@ -831,7 +846,6 @@ export function copySkill(db: Db, userId: string, ws: string, skillId: string) {
       projectId: src.projectId,
       skillKey: await freeKey(tx, `${src.skillKey}-copy`, src.projectId),
       name: tr('skill.copy_name', { name: src.name }).slice(0, 40),
-      kind: src.kind,
       description: src.description,
       loadMode: src.loadMode,
       provenance: 'manual',
@@ -856,7 +870,7 @@ export function copySkill(db: Db, userId: string, ws: string, skillId: string) {
       note: null,
       createdBy: userId,
     });
-    return detail(tx, userId, s);
+    return detail(tx, ctx, userId, s);
   });
 }
 
@@ -880,14 +894,13 @@ export function saveSkillDraft(
     const s = await editable(tx, skillId);
     const draft: SkillDraftView = {
       name: req.name.trim(),
-      kind: req.kind,
       description: req.description.trim(),
       body: maskSecrets(req.body).text,
       saved_at: new Date().toISOString(),
       saved_by: userId,
     };
     const next = await updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
-    return detail(tx, userId, next);
+    return detail(tx, ctx, userId, next);
   });
 }
 
@@ -949,10 +962,10 @@ export function addSkillVersion(
     const s = await editable(tx, skillId);
     await newVersion(tx, ctx, s, req);
     const next =
-      s.status === 'active' && STANDALONE.includes(s.kind)
+      s.status === 'active'
         ? await updateRow(tx, ctx, skills, s.id, { publishedAt: sql`now()` })
         : s;
-    return detail(tx, userId, next);
+    return detail(tx, ctx, userId, next);
   });
 }
 
@@ -984,7 +997,8 @@ async function upsertProjectSkill(
  * 启用到项目 (01 §13): publish the draft as the next version (or take a chosen one, default the
  * latest) and turn the Skill on or off in each listed project; each project needs its own manage
  * permission. A copy turned on in a project turns off what it was copied from there. A draft Skill
- * turned on anywhere becomes active. Rounds running now keep the versions they froze.
+ * published or turned on anywhere becomes active; with no project listed it is only published. Rounds
+ * running now keep the versions they froze.
  */
 export function rolloutSkill(
   db: Db,
@@ -1012,7 +1026,6 @@ export function rolloutSkill(
       versionId = v.id;
       s = await updateRow(tx, ctx, skills, s.id, {
         name: d.name,
-        kind: d.kind,
         description: d.description,
         draft: null,
       });
@@ -1042,29 +1055,25 @@ export function rolloutSkill(
         tx,
         req.projects.filter((p) => p.enabled).map((p) => p.project_id),
       );
-    // 出卡、分诊的 Skill 不按项目启用：建定时或配团队同事时点名、记下版本，发布了就能用（02「出卡 Skill 不按项目启用」、06 §16.18.5）。
-    // 对它 rollout 就是发布：有草稿发成下一版，复制来还没发布的按现有的版本发
-    const standalone = STANDALONE.includes(s.kind);
-    if (standalone && req.projects.some((p) => p.enabled))
-      throw new ApiFailure(
-        409,
-        s.kind === 'triage' ? 'skill.triage_no_project' : 'skill.card_no_project',
-      );
-    if (standalone) await mustManage(tx, userId);
-    // 这几类一律用最新版：重新发布旧版就把旧版正文发成新的一版（和可搭界面「退回」一样）
-    if (standalone && picked) {
+    // 不挑项目就是只发布：给固定环节、定时、流程节点用。选了旧版就把旧版正文发成新的一版（和可搭界面「退回」一样）
+    const publishOnly = !req.projects.length;
+    let published = !!req.publish_draft;
+    if (publishOnly) {
+      await mustManage(tx, userId);
       const [last] = await tx
         .select({ no: max(skillVersions.versionNo) })
         .from(skillVersions)
         .where(eq(skillVersions.skillId, s.id));
-      if (picked.versionNo !== last!.no)
+      if (picked && picked.versionNo !== last!.no) {
         await newVersion(tx, ctx, await editable(tx, s.id), {
           body: picked.body,
           summary: picked.summary,
           note: req.note ?? null,
         });
+        published = true;
+      }
     }
-    let any = standalone;
+    let any = publishOnly;
     for (const p of req.projects) {
       await project(tx, p.project_id);
       await mustManage(tx, userId, p.project_id);
@@ -1081,12 +1090,12 @@ export function rolloutSkill(
         });
       any ||= p.enabled;
     }
-    if (standalone || (any && s.status === 'draft'))
+    if (published || (any && s.status === 'draft'))
       s = await updateRow(tx, ctx, skills, s.id, {
         ...(s.status === 'draft' ? { status: 'active' } : {}),
-        ...(standalone ? { publishedAt: sql`now()` } : {}),
+        publishedAt: sql`now()`,
       });
-    return detail(tx, userId, s);
+    return detail(tx, ctx, userId, s);
   });
 }
 
@@ -1104,9 +1113,6 @@ export function setProjectSkill(
     await mustManage(tx, userId, projectId);
     const s = await skillOf(tx, skillId);
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
-    if (req.enabled && (s.kind === 'card' || s.kind === 'layout'))
-      throw new ApiFailure(409, 'skill.card_no_project');
-    if (req.enabled && s.kind === 'triage') throw new ApiFailure(409, 'skill.triage_no_project');
     if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
       // only when it starts applying here; pinning another version of one already on does not
       const [on] = await tx
@@ -1135,7 +1141,7 @@ export function setProjectSkill(
     });
     const entry = (await skillPool(tx, ctx, projectId)).find((e) => e.skill.id === s.id)!;
     return {
-      ...skillView(entry.skill, entry.latest, true),
+      ...skillView(entry.skill, entry.latest, true, (await usesOf(tx, ctx, [s.id]))(s.id)),
       applies: entry.layer !== null,
       pinned_version_id: entry.pinnedVersionId,
       version: versionView(entry.version),

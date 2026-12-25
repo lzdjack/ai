@@ -5,8 +5,6 @@ import type { Db, Tx } from '../db/client.ts';
 import { withinTickets } from './ticket-repo.ts';
 
 import {
-  skills,
-  skillVersions,
   uiLayouts as layouts,
   uiLayoutVersions as versions,
   uiLayoutDrafts as drafts,
@@ -186,35 +184,6 @@ export async function remove(tx: Tx, ctx: ActorCtx, current: Current) {
   });
 }
 
-// 团队最近发布的空间版优先（按发布时间，不按版本写下的时间），未发布的草稿和项目私有版不参与选择。
-// 每份用最新版，和 Skills 页写的版本一致。
-export async function activeLayoutSkill(tx: Tx) {
-  const [skill] = await tx
-    .select({
-      skillId: skills.id,
-      skillVersionNo: skillVersions.versionNo,
-      body: skillVersions.body,
-    })
-    .from(skills)
-    .innerJoin(skillVersions, eq(skillVersions.skillId, skills.id))
-    .where(
-      and(
-        eq(skills.kind, 'layout'),
-        eq(skills.status, 'active'),
-        isNull(skills.projectId),
-        isNull(skills.deletedAt),
-        isNull(skillVersions.deletedAt),
-      ),
-    )
-    .orderBy(
-      eq(skills.provenance, 'official'),
-      sql`${skills.publishedAt} desc nulls last`,
-      skills.id,
-      desc(skillVersions.versionNo),
-    )
-    .limit(1);
-  return skill;
-}
 export async function storeDraft(
   tx: Tx,
   workspaceId: string,

@@ -2,11 +2,10 @@
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
-import { activeLayoutSkill } from '../repo/layout-repo.ts';
 import { activeLessonsFor } from '../repo/lessons-repo.ts';
 import { pickRelevant, type Picked } from '../repo/relevance.ts';
 import { activeMemoriesOf } from '../service/ai-memory-service.ts';
-import { ensureBuiltinSkills } from '../service/skill-service.ts';
+import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets } from '../db/schema/index.ts';
@@ -224,23 +223,19 @@ export function backgroundHook(
   session: (id: ConversationId) => Promise<AiToolSession>,
   space: { db: Db; ws: string; layout: boolean },
 ) {
-  type Skill = Awaited<ReturnType<typeof activeLayoutSkill>>;
-  async function skillFor(who: AiToolSession) {
+  async function skillFor(who: AiToolSession): Promise<StageSkill | undefined> {
     if (!space.layout || !who.ownerUserId || who.kind === 'routine_run') return;
-    return inWorkspace(space.db, who.ownerUserId, space.ws, async (tx, ctx) => {
-      const current = await activeLayoutSkill(tx);
-      if (current) return current;
-      await ensureBuiltinSkills(tx, ctx);
-      return activeLayoutSkill(tx);
-    });
+    return inWorkspace(space.db, who.ownerUserId, space.ws, (tx, ctx) =>
+      resolveStageSkill(tx, ctx, 'layout'),
+    );
   }
   const kept = new Map<
     number,
     {
       turn: number | undefined;
       text: Promise<Background>;
-      skill: Promise<Skill>;
-      shown?: Skill;
+      skill: Promise<StageSkill | undefined>;
+      shown?: StageSkill;
       askedAt?: number;
     }
   >();
@@ -283,7 +278,7 @@ export function backgroundHook(
           ...note(tasks),
           ...note(
             skill
-              ? `Only for draft_layout, use this team's layout guidance (v${skill.skillVersionNo}):\n${flat(skill.body)}`
+              ? `Only for draft_layout, use this team's layout guidance (v${skill.version}):\n${flat(skill.body)}`
               : '',
           ),
           ...messages.slice(at),
@@ -296,8 +291,7 @@ export function backgroundHook(
     layoutSkill(id: ConversationId, first?: number) {
       const cached = kept.get(id);
       if (!cached?.shown || cached.turn !== first) return;
-      const { skillId, skillVersionNo } = cached.shown;
-      return { skillId, skillVersionNo };
+      return { skillId: cached.shown.id, skillVersionNo: cached.shown.version };
     },
   };
 }

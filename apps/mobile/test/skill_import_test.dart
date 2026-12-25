@@ -39,7 +39,6 @@ class _Server implements HttpClientAdapter {
     String id,
     String name,
     String body, {
-    String kind = 'verify',
     String description = '写表单时用',
     required int versionNo,
     required String status,
@@ -47,7 +46,6 @@ class _Server implements HttpClientAdapter {
     'id': id,
     'skill_key': id,
     'name': name,
-    'kind': kind,
     'description': description,
     'project_id': null,
     'load_mode': 'on_demand',
@@ -70,6 +68,9 @@ class _Server implements HttpClientAdapter {
     'origin': null,
     'usage': <Object>[],
     'everywhere': false,
+    'used_in': {'projects': 0, 'stages': <String>[], 'schedules': 0, 'workflows': 0},
+    'last_used_at': null,
+    'stale': false,
   };
 
   Map<String, Object?> _detail(Map<String, Object?> s) => {
@@ -120,6 +121,8 @@ class _Server implements HttpClientAdapter {
           'has_more': false,
           'people': <String, String>{},
           'link_sources': sources,
+          'stale_days': 60,
+          'catalog': {'max': 30, 'over': <Object>[]},
         });
       case 'POST /v1/workspaces/ws1/skills/read-link':
         if (!'${body['url']}'.contains('/form.md')) {
@@ -136,7 +139,6 @@ class _Server implements HttpClientAdapter {
             's2',
             '${body['name']}',
             '${body['body']}',
-            kind: '${body['kind']}',
             description: '${body['description']}',
             versionNo: 1,
             status: 'draft',
@@ -147,7 +149,6 @@ class _Server implements HttpClientAdapter {
         saved = body;
         skills.first['draft'] = {
           'name': body['name'],
-          'kind': body['kind'],
           'description': body['description'],
           'body': body['body'],
           'saved_at': _now,
@@ -252,10 +253,9 @@ void main() {
     await _tap(tester, find.text(_l.mSkImpMore));
     expect(find.text('3. 不吞掉报错。'), findsOneWidget);
 
-    await _tap(tester, find.text(_l.skKindCard));
     await _tap(tester, _go);
     expect(server.created, containsPair('name', '接口错误处理'));
-    expect(server.created, containsPair('kind', 'card'));
+    expect(server.created, isNot(contains('kind')));
     expect(server.created, containsPair('draft', true));
     expect(server.created!['body'], _file.replaceAll('Abc123', secretMask));
     expect(server.created!['origin'], {'via': 'file', 'file_name': '接口规范.MD'});
@@ -266,7 +266,7 @@ void main() {
     Navigator.of(tester.element(find.byType(SkillEditPage))).pop();
     await _settle(tester);
     expect(find.text('接口错误处理'), findsOneWidget);
-    expect(find.text(_l.skUseDraft(1)), findsOneWidget);
+    expect(find.text(_l.skUseNone), findsNWidgets(2));
   });
 
   testWidgets('a link: not found says so, a text like one already there becomes its next version', (tester) async {
@@ -288,10 +288,9 @@ void main() {
     expect(find.text(_l.skImpSimilar('复用表单组件')), findsOneWidget);
     await _tap(tester, find.text(_l.skImpAsVersion(4)));
     await _tap(tester, _go);
-    // it keeps its own name and kind, and is saved over the revision just read
+    // it keeps its own name, and is saved over the revision just read
     expect(server.created, isNull);
     expect(server.saved, containsPair('name', '复用表单组件'));
-    expect(server.saved, containsPair('kind', 'verify'));
     expect(server.saved, containsPair('rev', 7));
     expect(server.saved, containsPair('body', _formBody));
     expect(find.byType(SkillEditPage), findsOneWidget);

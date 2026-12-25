@@ -1,5 +1,5 @@
 {
-  "id": "e51ad6af-3ddd-4be2-833b-8624b88be614",
+  "id": "371def9f-d58b-4fe2-8817-d4a713cb98d1",
   "prevId": "84173f66-25c2-4b08-96ec-b6201bfea3f5",
   "version": "7",
   "dialect": "postgresql",
@@ -1235,7 +1235,30 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "node_runs_used_skills_idx": {
+          "name": "node_runs_used_skills_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "finished_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "used_skill_versions <> '[]'::jsonb",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "node_runs_workspace_id_workspaces_id_fk": {
           "name": "node_runs_workspace_id_workspaces_id_fk",
@@ -13762,6 +13785,152 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.skill_stage_bindings": {
+      "name": "skill_stage_bindings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delete_reason": {
+          "name": "delete_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delete_batch_id": {
+          "name": "delete_batch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "skill_id": {
+          "name": "skill_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_no": {
+          "name": "version_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "skill_stage_bindings_stage_key": {
+          "name": "skill_stage_bindings_stage_key",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stage",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "deleted_at is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "skill_stage_bindings_workspace_id_workspaces_id_fk": {
+          "name": "skill_stage_bindings_workspace_id_workspaces_id_fk",
+          "tableFrom": "skill_stage_bindings",
+          "tableTo": "workspaces",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "skill_stage_bindings_deleted_by_users_id_fk": {
+          "name": "skill_stage_bindings_deleted_by_users_id_fk",
+          "tableFrom": "skill_stage_bindings",
+          "tableTo": "users",
+          "columnsFrom": ["deleted_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "skill_stage_bindings_skill_fk": {
+          "name": "skill_stage_bindings_skill_fk",
+          "tableFrom": "skill_stage_bindings",
+          "tableTo": "skills",
+          "columnsFrom": ["workspace_id", "skill_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "skill_stage_bindings_ws_id_key": {
+          "name": "skill_stage_bindings_ws_id_key",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.skill_versions": {
       "name": "skill_versions",
       "schema": "",
@@ -13961,12 +14130,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "description": {
           "name": "description",
           "type": "text",
@@ -14136,10 +14299,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "skills_kind_check": {
-          "name": "skills_kind_check",
-          "value": "kind in ('coding', 'verify', 'card', 'layout', 'triage')"
-        },
         "skills_load_mode_check": {
           "name": "skills_load_mode_check",
           "value": "load_mode in ('always_on', 'on_demand')"
@@ -18094,12 +18253,6 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"owner_user_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
             }
           ],
           "isUnique": true,
@@ -18213,7 +18366,7 @@
         },
         "ai_sessions_about_kind_check": {
           "name": "ai_sessions_about_kind_check",
-          "value": "about_kind in ('skill', 'setup', 'request')"
+          "value": "about_kind in ('skill', 'setup')"
         },
         "ai_sessions_about_check": {
           "name": "ai_sessions_about_check",

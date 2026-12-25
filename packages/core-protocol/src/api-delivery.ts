@@ -593,8 +593,8 @@ export type DeliveryView = Static<typeof DeliveryView>;
  *
  * before: approved, nobody has started its delivery yet; stale: an upstream package or library moved
  * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
- * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
- * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
+ * someone to ask for the merge back to main; release_ready: waiting for the production click, which
+ * merges it back to main first unless that was done before; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
  * the next round started; main_conflict: the merge back ran into main, the next round resolves it;
  * approval: a person-in-charge step of the template (人工确认) waits on its approvers.
  */

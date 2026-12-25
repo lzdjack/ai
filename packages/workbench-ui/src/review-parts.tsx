@@ -140,6 +140,8 @@ export function ReviewBar(p: {
   onDetach: () => void;
   busy?: boolean;
   reviewError?: string | null;
+  /** passing it merges into the main branch at once: the button says so */
+  toMain: boolean;
   onApprove: () => void;
   onReject: () => void;
   /** 独立复核's doubts nobody has handled yet: said, never in the way */
@@ -172,7 +174,7 @@ export function ReviewBar(p: {
         </Button>
         <Button variant="pri" size="lg" onClick={p.onApprove} disabled={p.busy}>
           <CheckBoldIcon />
-          {t('wb.review.approve', { sha: p.sha })}
+          {t(p.toMain ? 'wb.review.approve_main' : 'wb.review.approve', { sha: p.sha })}
         </Button>
       </div>
       {p.reviewError ? <ReviewToast text={p.reviewError} /> : null}

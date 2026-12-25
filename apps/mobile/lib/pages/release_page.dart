@@ -1589,7 +1589,8 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
           _note(
             [
               missing.isEmpty ? l.mRelGatesOk : l.mRelGatesMissing(missing.join(l.obListSep)),
-              vm.prod.who.split(' · ').first,
+              // the line has room for one more: what the click does besides, else who may click
+              vm.prod.merges ? l.relGateMainWithProd : vm.prod.who.split(' · ').first,
             ].join(' · '),
             rollback ? l.mRelCanRollback : null,
           ),

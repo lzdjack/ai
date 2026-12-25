@@ -12,9 +12,16 @@ import {
   type StepLog,
 } from '@cloudcraft/core-protocol';
 import { arr, fitImage, int, obj, opt, str } from '@cloudcraft/durable-session';
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
-import { evidences, nodeRuns, rounds, skills, skillVersions } from '../db/schema/index.ts';
+import {
+  aiSessions,
+  evidences,
+  nodeRuns,
+  rounds,
+  skills,
+  skillVersions,
+} from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { sessionModel } from '../service/ai-node-service.ts';
 import { gatewayOf, infoOf, mainModel, visionModels } from '../service/ai-settings-service.ts';
@@ -320,30 +327,43 @@ const explainFailure = (d: WorkToolDeps) =>
       }),
   });
 
-/** 编号或名字对上的那份 Skill */
+/**
+ * 编号或名字对上的那份 Skill，只认发布过的（§16.20.1 第 7 条）。改它的话题里连没发布的草稿一起给（`draft`），
+ * 别处读不到草稿。
+ */
 async function skillNamed(d: WorkToolDeps, call: AiToolCall, name: string) {
   const { userId, ws } = ownerOf(call);
   const key = name.trim();
-  const id = await inRead(ctxOf(d, call), async (tx) => {
+  const hit = await inRead(ctxOf(d, call), async (tx) => {
+    const [here] = await tx
+      .select({ kind: aiSessions.aboutKind, id: aiSessions.aboutId })
+      .from(aiSessions)
+      .where(eq(aiSessions.id, call.sessionId));
+    const editing = here?.kind === 'skill' ? here.id : null;
     const [s] = await tx
       .select({ id: skills.id })
       .from(skills)
       .where(
         and(
           isNull(skills.deletedAt),
-          or(
-            sql`${skills.id}::text = ${key}`,
-            eq(skills.name, key),
-            sql`${skills.draft}->>'name' = ${key}`,
-          ),
+          or(sql`${skills.id}::text = ${key}`, eq(skills.name, key)),
+          editing
+            ? or(eq(skills.status, 'active'), eq(skills.id, editing))
+            : eq(skills.status, 'active'),
         ),
       )
-      .orderBy(desc(skills.updatedAt))
+      .orderBy(
+        ...(editing ? [sql`${skills.id} = ${editing}::uuid desc`] : []),
+        desc(skills.updatedAt),
+      )
       .limit(1);
-    return s?.id;
+    return s && { id: s.id, editing: s.id === editing };
   });
-  if (!id) throw new ApiFailure(404, 'skill.not_found');
-  return skillDetail(d.db, userId, ws, id);
+  if (!hit) throw new ApiFailure(404, 'skill.not_found');
+  const s = await skillDetail(d.db, userId, ws, hit.id);
+  const saved = s.draft ?? { name: s.name, description: s.description, body: s.latest.body };
+  const unpublished = s.status === 'draft' || s.draft !== null;
+  return { s, draft: hit.editing && unpublished ? saved : null };
 }
 
 const skill = str({
@@ -366,7 +386,9 @@ async function frozenVersion(d: WorkToolDeps, call: AiToolCall, ref: string) {
       })
       .from(skillVersions)
       .innerJoin(skills, eq(skills.id, skillVersions.skillId))
-      .where(and(eq(skillVersions.id, ref), isNull(skillVersions.deletedAt)));
+      .where(
+        and(eq(skillVersions.id, ref), isNull(skillVersions.deletedAt), ne(skills.status, 'draft')),
+      );
     return v ?? null;
   });
 }
@@ -374,9 +396,9 @@ async function frozenVersion(d: WorkToolDeps, call: AiToolCall, ref: string) {
 const readSkill = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'read_skill',
-    version: '1',
+    version: '2',
     description:
-      'Reads a Skill (a rule the Bot follows) as it stands now: the draft when there is one, else the version in use. The line numbers are not part of the text. rev is what suggest_skill needs.',
+      'Reads a Skill (a rule the Bot follows): its latest published version. Only in the topic about that very Skill it is the draft being edited, and the result says so. The line numbers are not part of the text. rev is what suggest_skill needs.',
     parameters: obj({ skill }),
     effect: 'read',
     describe: (a) => a.skill,
@@ -390,8 +412,8 @@ const readSkill = (d: WorkToolDeps) =>
               `version ${v.versionNo} as this step uses it\nname: ${v.name}\ndescription: ${v.summary}\n\n${maskSecrets(v.body).text}`,
             ),
           };
-        const s = await skillNamed(d, call, a.skill);
-        const now = s.draft ?? { name: s.name, description: s.description, body: s.latest.body };
+        const { s, draft } = await skillNamed(d, call, a.skill);
+        const now = draft ?? { name: s.name, description: s.description, body: s.latest.body };
         const body = maskSecrets(now.body)
           .text.split('\n')
           .map((l, i) => `${i + 1}| ${l}`)
@@ -399,7 +421,7 @@ const readSkill = (d: WorkToolDeps) =>
         return {
           text: data(
             `skill:${s.id}`,
-            `id ${s.id} · rev ${s.rev} · ${s.draft ? 'draft' : `version ${s.latest.version_no}`} · ${s.editable ? 'this person may change it' : 'this person may not change it'}\nname: ${now.name}\ndescription: ${now.description ?? ''}\n\n${body}`,
+            `id ${s.id} · rev ${s.rev} · ${draft ? 'draft, not published: nothing follows it yet' : `version ${s.latest.version_no}`} · ${s.editable ? 'this person may change it' : 'this person may not change it'}\nname: ${now.name}\ndescription: ${now.description ?? ''}\n\n${body}`,
           ),
         };
       }),
@@ -424,7 +446,7 @@ const suggestSkill = (d: WorkToolDeps) =>
     describe: (a) => a.skill,
     run: (a, call) =>
       refusing(async () => {
-        const s = await skillNamed(d, call, a.skill);
+        const { s } = await skillNamed(d, call, a.skill);
         if (!s.editable) return not('Not shown: this person may not change this Skill.');
         if (s.rev !== a.rev)
           return not(

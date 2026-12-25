@@ -137,6 +137,10 @@ export const nodeRuns = projectTable(
     unique('node_runs_attempt_key')
       .on(t.flowInstanceId, t.nodeKey, t.attemptNo, t.repoId)
       .nullsNotDistinct(),
+    // 每份 Skill 最近一次用是什么时候（06 §16.20.1 第 8 条）
+    index('node_runs_used_skills_idx')
+      .on(t.workspaceId, t.finishedAt)
+      .where(sql`used_skill_versions <> '[]'::jsonb`),
     enumCheck('node_runs_run_mode_check', 'run_mode', ['full', 'verify_only']),
     enumCheck('node_runs_status_check', 'status', NODE_STATUSES),
   ],

@@ -492,7 +492,10 @@ export function releaseVM(
         action: t('release.wait.go_executors'),
       }
     : null;
-  const mainStarted = node('main_request')?.status === 'done';
+  // one click releases to production and merges to main with it (06 §16.20.1 U9)
+  const prodAsk = node('prod_request');
+  const once = !inPlan('main_request') && inPlan('prod_request') && hasTest;
+  const mainStarted = (once ? prodAsk : node('main_request'))?.status === 'done';
   // an approval step (人工确认) waiting on its approvers, and the environment it holds up
   const keys = d.nodes.map((n) => n.key);
   const waitingGate =
@@ -512,6 +515,9 @@ export function releaseVM(
     d.flow?.status === 'running' &&
     inPlan('main_request') &&
     !mainStarted;
+  // the click that releases merges it back too: nobody is asked to review it before that
+  const withProd = stage === 'production' && once && !mainStarted;
+  const awaitingProd = withProd && d.flow?.status === 'running';
   const cancelled = d.flow?.status === 'cancelled';
   const mrPrefix = stage === 'test' ? 'test' : 'main';
   const conflictNode = nodesOf([`${mrPrefix}_mr_trial`, `${mrPrefix}_mr_merge`]).find(
@@ -582,9 +588,11 @@ export function releaseVM(
               ? t('rel.sub.trial', {
                   branch: stageBranch(stage),
                 })
-              : reviewers
-                ? t('rel.sub.mr_by', { who: policyText(reviewers, people, t) })
-                : 'MR';
+              : withProd
+                ? t('rel.sub.with_prod')
+                : reviewers
+                  ? t('rel.sub.mr_by', { who: policyText(reviewers, people, t) })
+                  : 'MR';
     else if (i === 1) {
       const b = stepOf('build');
       sub =
@@ -677,6 +685,11 @@ export function releaseVM(
       text: d.can.approve ? t('rel.pill.approval_you') : t('rel.pill.approval_wait'),
     };
   else if (awaitingMain) pill = { tone: 'orange', text: t('rel.pill.main_request') };
+  else if (awaitingProd)
+    pill = {
+      tone: 'orange',
+      text: d.can.release_prod ? t('rel.pill.release_you') : t('rel.pill.release_wait'),
+    };
   else if (failedStep)
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
   else if (stage === 'test' && retest?.status === 'waiting_human')
@@ -711,7 +724,7 @@ export function releaseVM(
       ]
         .filter(Boolean)
         .join(' · ')
-    : awaitingMain
+    : awaitingMain || awaitingProd
       ? t('rel.meta.main_request', {
           who: plain(passedRec?.tester_id) || t('rel.someone'),
           at: when(passedRec?.at, t),
@@ -1241,13 +1254,15 @@ export function releaseVM(
             branch: m.target_branch || branch,
             who: policyText(reviewersOf(prefix), people, t),
           })
-      : reviewersOf(prefix)
-        ? t('rel.what.mr_will', {
-            sha: sha7(fix?.head_sha),
-            branch,
-            who: policyText(reviewersOf(prefix), people, t),
-          })
-        : `MR ${sha7(fix?.head_sha)} → ${branch}`;
+      : prefix === 'main' && withProd
+        ? t('rel.what.mr_with_prod', { sha: sha7(fix?.head_sha), branch })
+        : reviewersOf(prefix)
+          ? t('rel.what.mr_will', {
+              sha: sha7(fix?.head_sha),
+              branch,
+              who: policyText(reviewersOf(prefix), people, t),
+            })
+          : `MR ${sha7(fix?.head_sha)} → ${branch}`;
     if (mainConflict) {
       const row = rowOf(conflictNode!.key, label, '');
       row.what = t('rel.what.main_conflict_branch', { branch, n: nextNo });
@@ -1448,7 +1463,13 @@ export function releaseVM(
         ? t('rel.gate.main_merged')
         : node('main_mr_review')?.status === 'waiting_human'
           ? t('rel.gate.main_waiting')
-          : t(d.can.request_main ? 'rel.gate.main' : 'rel.gate.main_merged'),
+          : t(
+              once && prodAsk?.status !== 'done'
+                ? 'rel.gate.main_with_prod'
+                : d.can.request_main
+                  ? 'rel.gate.main'
+                  : 'rel.gate.main_merged',
+            ),
       ok: !mainConflict && d.prod_gates.main_merged,
       main: true,
     },

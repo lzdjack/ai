@@ -56,6 +56,7 @@ import {
   noticeSource,
   type NotifyDevice,
   ApproveDialog,
+  afterApproveText,
   RejectDialog,
   RequestPane,
   FoundBlock,
@@ -1609,6 +1610,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           files={current.delivery.repos.reduce((n, r) => n + r.files.length, 0)}
           passed={unheld.checks.map((c) => c.label)}
           failed={unheld.failed}
+          next={afterApproveText(detail, t)}
+          toMain={detail.after_approve?.goes === 'main'}
           onLog={() => {
             setDialog(null);
             reviewTabs.openRound(current.round_no, 'log');

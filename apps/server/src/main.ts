@@ -51,6 +51,7 @@ import { startSysLoop } from './sys.ts';
 import { dockerProvider } from '@cloudcraft/docker-sandbox';
 import { k8sProvider } from './service/k8s-provider.ts';
 import { configureRoundLessons } from './service/lesson-service.ts';
+import { configureSkills } from './service/skill-service.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
 import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
@@ -71,6 +72,7 @@ configureOutbound({
 configureGitAddresses(addressAllowed);
 // how much of what the team wrote down a round carries, wherever the round is started (06 §16.20)
 configureRoundLessons(c.CC_AI_ROUND_LESSON_TOKENS);
+configureSkills({ catalogMax: c.CC_AI_SKILL_CATALOG_MAX, staleDays: c.CC_LEARNING_STALE_DAYS });
 // the master key is read only where keys are used: never in an AI worker (06 §16.2 D9)
 const sources = role === 'ai-worker' ? null : await sourceSettings(c);
 const vaultSocket = path.join(c.CC_DATA_DIR, 'run', 'vault.sock');

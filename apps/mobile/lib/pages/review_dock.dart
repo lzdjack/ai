@@ -112,7 +112,11 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     final r = d == null ? null : reviewable(d);
     final changes = ref.watch(resultChangesProvider(widget.id));
     final noCode = r?.delivery?.diagnosis != null;
-    final pass = noCode ? l.wbDiagnosisClose : l.wbResultApprove;
+    final pass = noCode
+        ? l.wbDiagnosisClose
+        : d?.afterApprove?.goes == AfterApproveGoes.main
+        ? l.wbResultApproveMain
+        : l.wbResultApprove;
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final unlock = l2 && d!.mobileL2Approve;
     // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
@@ -151,9 +155,7 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
         ? null
         : changes.isNotEmpty
         ? l.wbResultAfterRedo(changes.length)
-        : d!.stages?.test ?? false
-        ? l.wbResultAfterTest
-        : l.wbResultAfterMain;
+        : afterApproveText(l, d!);
     return Padding(
       padding: EdgeInsets.fromLTRB(10, 0, 10, typing ? 8 : 22),
       child: CcGlass(
@@ -740,6 +742,8 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
     final ch = changeOf(card);
     final ok = card.checks.where((x) => x.ok).toList();
     final failed = card.failedChecks ?? const <FailedCheck>[];
+    final d = ref.watch(ticketProvider(widget.id)).value;
+    final toMain = d?.afterApprove?.goes == AfterApproveGoes.main;
     final label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2);
     return CcSheet(
       children: [
@@ -797,7 +801,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
         if ((_ack || failed.isEmpty) && (_ackL2 || !widget.l2))
           CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
-            label: l.wbReviewApprove(ch.sha).trim(),
+            label: (toMain ? l.wbReviewApproveMain(ch.sha) : l.wbReviewApprove(ch.sha)).trim(),
             busy: _busy,
             onPressed: _approve,
           )
@@ -806,7 +810,11 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
         if (_error != null) CcErrorText(_error!),
         const SizedBox(height: 10),
         Center(
-          child: Text(l.mTkApproveNote, style: TextStyle(fontSize: 12, color: c.text3)),
+          child: Text(
+            widget.round.delivery?.diagnosis != null || d == null ? '' : afterApproveText(l, d),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: c.text3),
+          ),
         ),
       ],
     );

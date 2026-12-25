@@ -86,15 +86,6 @@ export const TeamAgentAskKeySetting = Type.Object(
 );
 export type TeamAgentAskKeySetting = Static<typeof TeamAgentAskKeySetting>;
 
-export const TeamAgentSkillRef = Type.Object(
-  {
-    id: Type.String({ minLength: 1, maxLength: 100 }),
-    version: Type.Integer({ minimum: 1 }),
-  },
-  closed,
-);
-export type TeamAgentSkillRef = Static<typeof TeamAgentSkillRef>;
-
 export const TeamAgentApply = Type.Object(
   {
     labels: ApplyMode,
@@ -141,7 +132,6 @@ export const TeamAgentSettings = Type.Object(
     wait_before_fix_min: Type.Integer({ minimum: 0, maximum: 10 }),
     hourly_limit: Type.Integer({ minimum: 1, maximum: 500 }),
     model: Nullable(Type.String({ minLength: 1, maxLength: 200 })),
-    skill: Nullable(TeamAgentSkillRef),
     labels: Type.Array(Type.String({ minLength: 1, maxLength: TRIAGE_LABEL_LEN_MAX }), {
       maxItems: TRIAGE_LABELS_MAX,
     }),
@@ -176,7 +166,6 @@ export function defaultTeamAgentSettings(labels: readonly string[] = []): TeamAg
     wait_before_fix_min: 0,
     hourly_limit: 60,
     model: null,
-    skill: null,
     labels: [...labels],
     ask: {
       mode: 'auto',
@@ -215,7 +204,6 @@ const TOP_KEYS = new Set<string>([
   'wait_before_fix_min',
   'hourly_limit',
   'model',
-  'skill',
   'labels',
   'ask',
 ]);
@@ -223,7 +211,6 @@ const APPLY_KEYS = new Set<string>(TRIAGE_FIELD_KEYS);
 const ASK_TOP_KEYS = new Set<string>(['mode', 'max_per_ticket', 'keys']);
 const ASK_ITEM_KEYS = new Set<string>(INFO_REQUEST_KEYS);
 const ASK_ENTRY_KEYS = new Set<string>(['on', 'wording']);
-const SKILL_KEYS = new Set<string>(['id', 'version']);
 
 function checkKnownKeys(
   obj: Record<string, unknown>,
@@ -305,22 +292,6 @@ export function parseTeamAgentSettings(
   }
   if (raw.model !== undefined) {
     next.model = cleanNullableText(raw.model, 'model', 200, false, errors);
-  }
-  if (raw.skill !== undefined) {
-    if (raw.skill === null) {
-      next.skill = null;
-    } else if (!isRecord(raw.skill)) {
-      errors.push('skill: must be an object or null');
-    } else {
-      checkKnownKeys(raw.skill, SKILL_KEYS, 'skill', errors);
-      const id = typeof raw.skill.id === 'string' ? raw.skill.id.trim() : '';
-      const version = raw.skill.version;
-      if (!id || id.length > 100) errors.push('skill.id: must be a non-empty string');
-      if (typeof version !== 'number' || !Number.isInteger(version) || version < 1)
-        errors.push('skill.version: must be an integer >= 1');
-      if (id && typeof version === 'number' && Number.isInteger(version) && version >= 1)
-        next.skill = { id, version };
-    }
   }
   if (raw.labels !== undefined) {
     if (!Array.isArray(raw.labels)) {
@@ -484,7 +455,6 @@ export const UpdateTeamAgentRequest = Type.Object(
     wait_before_fix_min: Type.Optional(Type.Integer({ minimum: 0, maximum: 10 })),
     hourly_limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
     model: Type.Optional(Nullable(Type.String({ maxLength: 200 }))),
-    skill: Type.Optional(Nullable(TeamAgentSkillRef)),
     labels: Type.Optional(
       Type.Array(Type.String({ minLength: 1, maxLength: TRIAGE_LABEL_LEN_MAX }), {
         maxItems: TRIAGE_LABELS_MAX,
@@ -531,8 +501,6 @@ export const TeamAgentView = Type.Object({
   can_manage: Type.Boolean(),
   can_triage: Type.Boolean(),
   settings: TeamAgentSettings,
-  /** 当前实际跟随的分诊 Skill（settings.skill 为 null 时为内置「收单分诊」最新版） */
-  resolved_skill: Nullable(TriageSkillSummary),
   updated_at: Type.String(),
 });
 export type TeamAgentView = Static<typeof TeamAgentView>;

@@ -53,7 +53,6 @@ describe('TeamAgentSettings 校验与默认值补齐', () => {
       { hourly_limit: 501 },
       { apply: { labels: 'force' } },
       { apply: { extra: 'auto' } },
-      { skill: { id: 'builtin', version: 0 } },
       { labels: Array.from({ length: 21 }, (_, i) => `标签${i}`) },
       { labels: ['一二三四五六七八九十甲乙丙'] }, // 13 字
       { labels: ['   '] },

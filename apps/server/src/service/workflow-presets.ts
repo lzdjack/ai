@@ -124,13 +124,17 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
     review,
     mainMerge,
   ],
-  // a person in charge approves before production; retests are done by another tester
+  // a person in charge approves before production; retests are done by another tester; every step waits
+  // for its own click (auto_start: false)
   high_compliance: [
     prepare,
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     { ...review, config: { gate: 'code_review', line_by_line: true } },
-    { ...testRelease, config: { stage: 'test', retest: true, retest_by: 'other_tester' } },
+    {
+      ...testRelease,
+      config: { stage: 'test', retest: true, retest_by: 'other_tester', auto_start: false },
+    },
     { key: 'approval', phase: 'delivery', node_kind: 'human_gate', config: { gate: 'approval' } },
     prodRelease,
   ],

@@ -126,6 +126,7 @@ import {
 } from './second-review-service.ts';
 import type { Attestation } from './runner-service.ts';
 import { currentStages, planStages } from './delivery-stages.ts';
+import { afterApprove, startApproved } from './delivery-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
@@ -1893,6 +1894,10 @@ export function ticketDetail(
               }
             : null,
         stages: t.status === 'in_review' ? await currentStages(tx, id) : null,
+        after_approve:
+          latest && t.status === 'in_review' && assignees.some((a) => a.user_id === userId)
+            ? await afterApprove(tx, userId, t, latest)
+            : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
         round_task: roundTask,
@@ -1969,7 +1974,8 @@ export function ticketDetail(
  * the digest and review_rev the reviewer saw; one review per round (whoever writes first). Sending
  * back starts the next round at once with the comment; the reviewed flow's review step closes either
  * way (the decision is the review row). Approving a round that concluded no code has to change closes
- * the ticket (确认结单): nothing to merge, to release or to confirm on the source.
+ * the ticket (确认结单): nothing to merge, to release or to confirm on the source. A passed change goes on
+ * by itself from here (startApproved).
  */
 export function reviewTicket(
   db: Db,
@@ -1980,9 +1986,10 @@ export function reviewTicket(
   reg: ConnectorSources,
   from: 'phone' | 'pc' = 'pc',
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, (tx, ctx) =>
-    reviewIn(tx, ctx, userId, id, req, reg, from),
-  ).then(() => ticketDetail(db, userId, ws, id));
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await reviewIn(tx, ctx, userId, id, req, reg, from);
+    if (req.decision === 'approve') await startApproved(tx, ctx, userId, id);
+  }).then(() => ticketDetail(db, userId, ws, id));
 }
 
 /**

@@ -1,7 +1,7 @@
 // AC9b 分诊回合演练集成测试（docs/06 §16.18.1、.5～.7、.10、.13、.15；§16.19）。
 // 全程使用演练假模型（fauxProvider），绝不调用任何真实模型或外部服务。
 // 覆盖：
-// 1. 内置 Skill「收单分诊」（kind='triage'，不进修单池，TeamAgentSettings.skill=null 时跟随）、
+// 1. 内置 Skill「收单分诊」（默认不进修单，分诊环节没换过就照它）、
 //    五个分诊工具、工具隔离（团队同事只看到这 5 个工具、不进任何人的会话列表、个人接口 404）、
 //    分诊卡 suggestion 场合校验与看的人可见性过滤（隐藏项目的相似单按看的人去掉）、
 //    规则命中 used_count + 1、labels 自动生效、释放 waiting_triage → waiting_owner；
@@ -58,7 +58,8 @@ import {
 } from '../../src/service/ai-colleague-service.ts';
 import { aiSessionGuard } from '../../src/service/ai-guard-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
-import { INTAKE_TRIAGE, projectSkillList, rolloutSkill } from '../../src/service/skill-service.ts';
+import { projectSkillList } from '../../src/service/skill-service.ts';
+import { SKILL_STAGES } from '../../src/service/skill-stages.ts';
 import { createCollectedTicket } from '../../src/service/ticket-service.ts';
 import {
   DEFAULT_TRIAGE_SETTINGS,
@@ -573,39 +574,25 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
   let mainResultId = '';
 
   it('内置 Skill「收单分诊」不进修单池；新单排 waiting_triage → 五工具跑完出卡、自动生效 labels、释放 waiting_owner、会话与可见性严格隔离', async () => {
-    // 1. 验证内置 Skill「收单分诊」（kind = 'triage'）存在、不进修单池、不能按项目启用
+    // 1. 验证内置 Skill「收单分诊」存在、默认不进修单
+    const triageKey = SKILL_STAGES.find((s) => s.stage === 'triage')!.builtinKey;
     const skillsRes = await call('GET', `${wsA()}/skills`, A.userId);
     expect(skillsRes.status).toBe(200);
     const allSkills = skillsRes.body as unknown as {
       items: {
         id: string;
         skill_key: string;
-        kind: string;
         name: string;
         rev: number;
         latest: { version_no: number };
       }[];
     };
-    const triageSkill = allSkills.items.find((s) => s.skill_key === INTAKE_TRIAGE);
+    const triageSkill = allSkills.items.find((s) => s.skill_key === triageKey);
     expect(triageSkill).toBeDefined();
-    expect(triageSkill!.kind).toBe('triage');
     expect(triageSkill!.latest.version_no).toBe(3);
 
     const pool = await projectSkillList(db, A.userId, A.workspaceId, A.projectId);
-    expect(pool.items.some((s) => s.skill_key === INTAKE_TRIAGE || s.kind === 'triage')).toBe(
-      false,
-    );
-
-    const detailRes = await call('GET', `${wsA()}/skills/${triageSkill!.id}`, A.userId);
-    expect(detailRes.status).toBe(200);
-    const triageRev = (detailRes.body as { rev: number }).rev;
-
-    await expect(
-      rolloutSkill(db, A.userId, A.workspaceId, triageSkill!.id, {
-        rev: triageRev,
-        projects: [{ project_id: A.projectId, enabled: true }],
-      }),
-    ).rejects.toMatchObject({ status: 409, code: 'skill.triage_no_project' });
+    expect(pool.items.find((s) => s.skill_key === triageKey)?.applies).toBe(false);
 
     // 2. 收集一张无负责人的新单，检查第 1 轮排 waiting_triage，且写了 triage_results(queued) + outbox(ai_triage)
     const ticket = await collectUnassignedTicket({
@@ -1569,14 +1556,12 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     );
     expect(step).toEqual({ model: null, thinking: null, over: false });
 
-    // 6. AC9d: 列表按 kind / label 筛选、assignee_candidates、labels_catalog 与 resolved_skill
+    // 6. AC9d: 列表按 kind / label 筛选、assignee_candidates、labels_catalog
     const taViewRes = await call('GET', `${wsA()}/team-agent`, adminId);
     expect(taViewRes.status).toBe(200);
     const taView = taViewRes.body as unknown as {
-      resolved_skill: { id: string; name: string; version: number } | null;
       settings: { labels: string[] };
     };
-    expect(taView.resolved_skill?.version).toBeGreaterThanOrEqual(1);
     expect(view2.labels_catalog).toEqual(taView.settings.labels);
     expect(Array.isArray(view2.assignee_candidates)).toBe(true);
     expect(view2.assignee_candidates.length).toBeGreaterThan(0);

@@ -13311,6 +13311,107 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/skill-stages": {
+      "get": {
+        "operationId": "getWorkspacesSkillStages",
+        "tags": [
+          "skill-stages"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillStageList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/skill-stages/{stage}": {
+      "put": {
+        "operationId": "putWorkspacesSkillStagesByStage",
+        "tags": [
+          "skill-stages"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSkillStageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillStageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/skills": {
       "get": {
         "operationId": "getWorkspacesSkills",
@@ -16528,6 +16629,34 @@
             "maxLength": 200
           },
           "accept": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AfterApprove": {
+        "type": "object",
+        "required": [
+          "goes",
+          "tester_name",
+          "releases"
+        ],
+        "properties": {
+          "goes": {
+            "enum": [
+              "test",
+              "test_review",
+              "main",
+              "main_review",
+              "done",
+              "click"
+            ],
+            "type": "string"
+          },
+          "tester_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "releases": {
             "type": "boolean"
           }
         }
@@ -21450,7 +21579,6 @@
         "type": "object",
         "required": [
           "name",
-          "kind",
           "load_mode",
           "body"
         ],
@@ -21459,16 +21587,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
-            "type": "string"
           },
           "description": {
             "type": "string",
@@ -27336,7 +27454,6 @@
           "id",
           "skill_key",
           "name",
-          "kind",
           "description",
           "project_id",
           "load_mode",
@@ -27346,6 +27463,7 @@
           "default_on",
           "latest",
           "editable",
+          "used_in",
           "applies",
           "pinned_version_id",
           "version"
@@ -27358,16 +27476,6 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
             "type": "string"
           },
           "description": {
@@ -27417,6 +27525,9 @@
           },
           "editable": {
             "type": "boolean"
+          },
+          "used_in": {
+            "$ref": "#/components/schemas/SkillUsedIn"
           },
           "applies": {
             "type": "boolean"
@@ -31464,7 +31575,6 @@
         "type": "object",
         "required": [
           "name",
-          "kind",
           "description",
           "body",
           "rev"
@@ -31474,16 +31584,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
-            "type": "string"
           },
           "description": {
             "type": "string",
@@ -32344,6 +32444,26 @@
         },
         "additionalProperties": false
       },
+      "SetSkillStageRequest": {
+        "type": "object",
+        "required": [
+          "skill_id",
+          "version_no"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "SetVisibilityRequest": {
         "type": "object",
         "required": [
@@ -32389,7 +32509,6 @@
           "id",
           "skill_key",
           "name",
-          "kind",
           "description",
           "project_id",
           "load_mode",
@@ -32399,6 +32518,7 @@
           "default_on",
           "latest",
           "editable",
+          "used_in",
           "rev",
           "versions",
           "draft",
@@ -32415,16 +32535,6 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
             "type": "string"
           },
           "description": {
@@ -32474,6 +32584,9 @@
           },
           "editable": {
             "type": "boolean"
+          },
+          "used_in": {
+            "$ref": "#/components/schemas/SkillUsedIn"
           },
           "rev": {
             "type": "integer"
@@ -32524,7 +32637,6 @@
         "type": "object",
         "required": [
           "name",
-          "kind",
           "description",
           "body",
           "saved_at",
@@ -32532,16 +32644,6 @@
         ],
         "properties": {
           "name": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
             "type": "string"
           },
           "description": {
@@ -32585,7 +32687,9 @@
           "next_cursor",
           "has_more",
           "people",
-          "link_sources"
+          "link_sources",
+          "stale_days",
+          "catalog"
         ],
         "properties": {
           "items": {
@@ -32612,6 +32716,43 @@
             "items": {
               "type": "string"
             }
+          },
+          "stale_days": {
+            "type": "integer"
+          },
+          "catalog": {
+            "type": "object",
+            "required": [
+              "max",
+              "over"
+            ],
+            "properties": {
+              "max": {
+                "type": "integer"
+              },
+              "over": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "project_id",
+                    "project_name",
+                    "count"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "project_name": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -32621,7 +32762,6 @@
           "id",
           "skill_key",
           "name",
-          "kind",
           "description",
           "project_id",
           "load_mode",
@@ -32631,10 +32771,13 @@
           "default_on",
           "latest",
           "editable",
+          "used_in",
           "draft",
           "origin",
           "usage",
-          "everywhere"
+          "everywhere",
+          "last_used_at",
+          "stale"
         ],
         "properties": {
           "id": {
@@ -32644,16 +32787,6 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify",
-              "card",
-              "layout",
-              "triage"
-            ],
             "type": "string"
           },
           "description": {
@@ -32704,6 +32837,9 @@
           "editable": {
             "type": "boolean"
           },
+          "used_in": {
+            "$ref": "#/components/schemas/SkillUsedIn"
+          },
           "draft": {
             "allOf": [
               {
@@ -32727,6 +32863,13 @@
             }
           },
           "everywhere": {
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "stale": {
             "type": "boolean"
           }
         }
@@ -32913,6 +33056,68 @@
           }
         }
       },
+      "SkillStageList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillStageView"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SkillStageView": {
+        "type": "object",
+        "required": [
+          "stage",
+          "skill_id",
+          "skill_name",
+          "version_no",
+          "builtin",
+          "follows_latest",
+          "fallback",
+          "can_edit"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string"
+          },
+          "skill_id": {
+            "type": "string"
+          },
+          "skill_name": {
+            "type": "string"
+          },
+          "version_no": {
+            "type": "integer"
+          },
+          "builtin": {
+            "type": "boolean"
+          },
+          "follows_latest": {
+            "type": "boolean"
+          },
+          "fallback": {
+            "type": "boolean"
+          },
+          "can_edit": {
+            "type": "boolean"
+          }
+        }
+      },
       "SkillUse": {
         "type": "object",
         "required": [
@@ -32928,6 +33133,32 @@
             "type": "string"
           },
           "version_no": {
+            "type": "integer"
+          }
+        }
+      },
+      "SkillUsedIn": {
+        "type": "object",
+        "required": [
+          "projects",
+          "stages",
+          "schedules",
+          "workflows"
+        ],
+        "properties": {
+          "projects": {
+            "type": "integer"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schedules": {
+            "type": "integer"
+          },
+          "workflows": {
             "type": "integer"
           }
         }
@@ -33526,7 +33757,6 @@
           "wait_before_fix_min",
           "hourly_limit",
           "model",
-          "skill",
           "labels",
           "ask"
         ],
@@ -33565,14 +33795,6 @@
             "maxLength": 200,
             "nullable": true
           },
-          "skill": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TeamAgentSkillRef"
-              }
-            ],
-            "nullable": true
-          },
           "labels": {
             "type": "array",
             "maxItems": 20,
@@ -33584,25 +33806,6 @@
           },
           "ask": {
             "$ref": "#/components/schemas/TeamAgentAsk"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TeamAgentSkillRef": {
-        "type": "object",
-        "required": [
-          "id",
-          "version"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "version": {
-            "type": "integer",
-            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -33669,7 +33872,6 @@
           "can_manage",
           "can_triage",
           "settings",
-          "resolved_skill",
           "updated_at"
         ],
         "properties": {
@@ -33689,14 +33891,6 @@
           },
           "settings": {
             "$ref": "#/components/schemas/TeamAgentSettings"
-          },
-          "resolved_skill": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TriageSkillSummary"
-              }
-            ],
-            "nullable": true
           },
           "updated_at": {
             "type": "string"
@@ -33788,6 +33982,7 @@
           "reopen",
           "completion",
           "stages",
+          "after_approve",
           "platform_confirm",
           "source_recall",
           "round_task",
@@ -33958,6 +34153,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DeliveryStages"
+              }
+            ],
+            "nullable": true
+          },
+          "after_approve": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AfterApprove"
               }
             ],
             "nullable": true
@@ -36238,14 +36441,6 @@
           "model": {
             "type": "string",
             "maxLength": 200,
-            "nullable": true
-          },
-          "skill": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TeamAgentSkillRef"
-              }
-            ],
             "nullable": true
           },
           "labels": {

@@ -319,7 +319,6 @@ describe('AI 同事替人办事', () => {
   it('一份 Skill、一个空间的向导各一个话题；建议稿作为卡交给人看，什么都没存', async () => {
     const skill = await createSkill(db, A.userId, A.workspaceId, {
       name: 'Check twice',
-      kind: 'coding',
       load_mode: 'on_demand',
       body: '# Check twice\n1. Run the tests.',
       draft: true,

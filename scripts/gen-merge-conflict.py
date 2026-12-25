@@ -97,7 +97,7 @@ def p_port():
 
 # ---------- 2 主分支冲突：已关 MR，开下一轮解冲突 ----------
 def p_main_conflict():
-    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "主分支有冲突 · 第 2 轮修复中")
+    lst = pub_list("pub3").replace("复测通过 · 等你发布", "主分支有冲突 · 第 2 轮修复中")
     head = pub_head(PROD_G, "rocket", "TK-20790 第 1 轮 → 正式环境", "发布任务 R-0415 · 王某 11:20 复测通过 · 林某 11:30 点了「合回主分支」",
                     pill_c("red", "主分支有冲突"), tk_bar("审批单撤回后状态错乱", "TK-20790 · Bot 修复中 · 第 2 轮"))
     env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("正式环境","2.17.4","","未发布","n","第 2 轮测过后再合回主分支",PROD_G)}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","2.18.0-fix.1","","复测通过","g","第 1 轮 · 王某 今天 11:20",TEST_G,True)}</div>'''

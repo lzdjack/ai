@@ -512,7 +512,6 @@ await withSim(c, async (simBase) => {
         seen.add(sk.name);
         await call('POST', `${ws}/skills`, {
           name: sk.name.slice(0, 40),
-          kind: 'coding',
           project_id: project,
           load_mode: sk.mode,
           body: sk.body,

@@ -248,7 +248,8 @@ async function listed(id: string) {
     .map((x) => [x.stage, x.state, x.step, x.steps_done, x.group]);
 }
 
-async function approvedTicket(title: string) {
+/** held: the report is withdrawn while it is approved, so the delivery waits for a click (U9) */
+async function approvedTicket(title: string, o: { held?: true } = {}) {
   const created = await newTicket(db, A, {
     title,
     body: 'x',
@@ -282,6 +283,13 @@ async function approvedTicket(title: string) {
     const d = (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail;
     return d.status === 'in_review' ? d : false;
   }, 'in_review');
+  const recall = (on: boolean) =>
+    su.query(
+      `update tickets set source_recalled_at = case when $2 then now() end,
+              source_recall_kind = case when $2 then 'closed' end where id = $1`,
+      [id, on],
+    );
+  if (o.held) await recall(true);
   const rev = await call('POST', `${ws()}/tickets/${id}/review`, {
     decision: 'approve',
     round_no: 1,
@@ -289,6 +297,7 @@ async function approvedTicket(title: string) {
     review_rev: detail.rounds[0]!.review_rev,
   });
   expect(rev.status).toBe(200);
+  if (o.held) await recall(false);
   return { id, head };
 }
 
@@ -431,7 +440,7 @@ describe('DP11a 单主干交付完成与等待发布执行器提示（06 §17.1 
       },
     ]);
 
-    const { id, head } = await approvedTicket('单主干文案修正');
+    const { id, head } = await approvedTicket('单主干文案修正', { held: true });
     // 还没开始交付：阶段按这一轮的流程版本给，项目登记了测试环境也不算有测试段（06 §17.1 第 5 条）
     const before = await deliveryOf(id);
     expect(before.flow).toBeNull();

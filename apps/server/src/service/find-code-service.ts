@@ -55,7 +55,7 @@ import {
   TITLE_MAX,
   type FilledIn,
 } from './request-ticket.ts';
-import { resolveTriageSkill } from './skill-service.ts';
+import { resolveStageSkill } from './skill-stages.ts';
 import { fence } from './ticket-material.ts';
 import {
   buildTriageCard,
@@ -320,7 +320,7 @@ async function sortedAs(
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, ticketId));
   if (!t) return;
   const now = await ticketFieldSnapshot(tx, t);
-  const skill = await resolveTriageSkill(tx, ctx, o.settings.skill);
+  const skill = await resolveStageSkill(tx, ctx, 'triage');
   const ids = [...f.calls].filter(([, c]) => c.ok);
   const source = (tool: string) => (ids.find(([, c]) => c.tool === tool) ?? ids[0])?.[0] ?? '';
   const suggestions: CheckedTriageSuggestion[] = [];
@@ -516,7 +516,7 @@ async function startFind(
   const row =
     r.status === 'finding' ? r : await save(tx, ctx, r.id, { status: 'finding', reason: null });
   const { profile, settings } = await loadTeamAgentSettings(tx, ctx.workspaceId);
-  const skill = await resolveTriageSkill(tx, ctx, settings.skill);
+  const skill = await resolveStageSkill(tx, ctx, 'triage');
   const text = await prompt(tx, row, places, settings, skill, cfg);
   const { session, inbox } = await asOwner(tx, row.scopeUserId, async () => {
     const session = await ensureFindSession(

@@ -140,7 +140,14 @@ export function releaseRowVM(
     case 'main_request':
       return out('orange', t('rel.list.main_request'));
     case 'release_ready':
-      return out('orange', mineNow ? t('rel.list.release_you') : t('rel.list.release_wait'));
+      return out(
+        'orange',
+        x.tester_id
+          ? t('rel.list.retested', {
+              note: t(mineNow ? 'rel.pill.release_you' : 'rel.pill.release_wait'),
+            })
+          : t(mineNow ? 'rel.list.release_you' : 'rel.list.release_wait'),
+      );
     case 'retest_passed':
       return out('green', t('rel.list.retest_passed', { who: who(x.tester_id) }));
     case 'effective':

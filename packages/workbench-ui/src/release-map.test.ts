@@ -529,3 +529,34 @@ it('审核时间不是今天的带上日期', () => {
   expect(meta(1)).toContain('at=wb.time.yesterday:hm=09:05,');
   expect(meta(9)).toMatch(/at=\d\d-\d\d 09:05,/);
 });
+
+it('复测通过以后只有一个按钮（SE1b）：说明合回主分支一起做，点过以后按正式这一段走', () => {
+  const node = (key: string, stage: string, status: string) => ({ key, stage, status });
+  const flow = (asked: string) =>
+    releaseVM(
+      baseView({
+        flow: { id: 'f1', round_no: 1, status: 'running' },
+        stages: { test: true, production: true },
+        nodes: [
+          node('test_mr_merge', 'test', 'done'),
+          node('retest', 'retest', 'done'),
+          node('prod_request', 'production', asked),
+          node('main_mr_trial', 'main', 'pending'),
+          node('prod_build', 'production', 'pending'),
+        ],
+        can: { ...baseView().can, start_test: false, release_prod: asked === 'waiting_human' },
+      }),
+      { ...opts(baseTicket()), stage: 'production' },
+    );
+  const before = flow('waiting_human');
+  expect(before.pill).toEqual({ tone: 'orange', text: 'rel.pill.release_you' });
+  expect(before.rail.mainRequest).toBeUndefined();
+  expect(before.rail.gates.find((g) => g.main)).toMatchObject({
+    label: 'rel.gate.main_with_prod',
+    ok: false,
+  });
+  // nobody is asked to review the merge before the click, so no step says it waits for one
+  expect(before.steps[0]!.sub).toBe('rel.sub.with_prod');
+  expect(JSON.stringify(before.table)).toContain('rel.what.mr_with_prod');
+  expect(flow('done').rail.gates.find((g) => g.main)!.label).toBe('rel.gate.main_merged');
+});
