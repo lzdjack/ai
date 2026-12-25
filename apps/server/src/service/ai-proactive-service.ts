@@ -28,7 +28,8 @@ import {
   startRun,
   type RoutineSettings,
 } from './ai-routine-service.ts';
-import { attentionOf, canOpsHealth, type AttentionSettings } from './attention.ts';
+import { attentionOf, canOpsHealth } from './attention.ts';
+import type { AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';

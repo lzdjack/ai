@@ -44,7 +44,8 @@ import { notifications, type Notifications } from '../../src/realtime/notificati
 import { newSession } from '../../src/service/ai-colleague-service.ts';
 import { recordRunFeedTx } from '../../src/service/ai-feed-service.ts';
 import { listRoutines, runRoutines, seenRoutine } from '../../src/service/ai-routine-service.ts';
-import { attentionOf, DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention.ts';
+import { attentionOf } from '../../src/service/attention.ts';
+import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention-settings.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { NOTIFY_DIGEST, runNotifyDigests } from '../../src/service/notify-service.ts';
 import { localVault } from '../../src/service/vault.ts';

@@ -19,16 +19,9 @@ import {
   ticketAssignees,
   tickets,
 } from '../db/schema/index.ts';
+import type { AttentionSettings } from './attention-settings.ts';
 import { permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
-
-/** 部署配置（`CC_AI_ATTENTION_*`）：名下任务几小时没动静算卡住；来源连续几次采集失败算异常 */
-export interface AttentionSettings {
-  idleHours: number;
-  failedCollects: number;
-}
-
-export const DEFAULT_ATTENTION_SETTINGS: AttentionSettings = { idleHours: 2, failedCollects: 3 };
 
 /** 每项最多列几条给模型 */
 const ROWS = 20;
