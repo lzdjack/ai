@@ -549,6 +549,8 @@ const submitPlace = (d: FindCodeToolDeps) => {
         const r = x && (await lockRequest(tx, x.row.id));
         if (!x || !r || r.status !== 'finding' || r.scopeUserId !== x.session.ownerUserId)
           return GONE;
+        // 已经交过、正在接仓库：第一次交的算数
+        if (r.place?.attach) return { text: `${ACCEPTED} Finish now.` };
         const recent = await byLastTicket(tx, [
           ...new Set([...places.values()].map((p) => p.projectId)),
         ]);

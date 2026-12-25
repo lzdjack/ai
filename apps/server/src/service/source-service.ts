@@ -27,7 +27,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import type { ClientSource } from '../db/events.ts';
 import {
   connectors,
@@ -830,7 +830,11 @@ export async function updateRepo(
         expectedRev: req.rev,
       });
     let [target] = await placed(tx);
-    if (current.accessMode === 'read_write' && !target) {
+    // which projects are seen was settled when this transaction began: the one somebody made for this
+    // repository since is not among them, and a second one must not be made
+    const taken =
+      !target && !req.project_id && (await withAllProjects(tx, () => placed(tx))).length > 0;
+    if (current.accessMode === 'read_write' && !target && !taken) {
       let projectId =
         req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
       if (!projectId) {

@@ -223,7 +223,7 @@ async function connect(
     return { step: 'write', repo_id: row!.id, path: row!.path };
   }
   const row = await updateRepo(db, s, actor, ws, a.repo_id!, { access_mode: 'read_write' }, via);
-  return { step: 'ticket', project_id: row.project_id! };
+  return { step: 'ticket', project_id: row.project_id ?? undefined };
 }
 
 /** 看这一行到哪了。要去代码平台的答该谁去做；不用去的当场做完 */
@@ -321,7 +321,9 @@ async function failed(tx: Tx, ctx: ActorCtx, lease: Lease, e: unknown) {
   await completeWork(tx, lease, 'failed', (e as Error).message.slice(0, 500));
   if (!r) return;
   const tries = r.place.attach.tries ?? 0;
-  const wait = RETRY_MS[tries];
+  // 认不出怎么构建的，再试也一样，等人在代码仓设置里填
+  const hopeless = e instanceof ApiFailure && e.code === 'repo.not_probed';
+  const wait = hopeless ? undefined : RETRY_MS[tries];
   if (wait === undefined) {
     await waitFor(tx, ctx, r, 'failed');
     return;
