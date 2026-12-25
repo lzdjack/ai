@@ -54,6 +54,7 @@ export const RequestEvidenceKind = Type.Enum([...REQUEST_EVIDENCE_KINDS]);
 export const RequestEvidenceFrom = Type.Enum(['report', 'picture']);
 export const RequestEvidence = Type.Object({
   kind: RequestEvidenceKind,
+  /** a repository that waits to be connected has no project yet: this is no project's id then */
   project_id: Type.String(),
   /** code: the repository's path on its platform, the file in it, the line, and the words found there */
   repo: Type.Optional(Type.String()),

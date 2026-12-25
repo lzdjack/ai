@@ -118,6 +118,15 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
     ),
   );
 
+  /// The repository its code is in: connected and gone on with, or 「不是这个」: it is looked for again.
+  Future<RequestView> attachRepo(RequestView r, {required bool accept}) => _do(
+    (api) => api.postWorkspacesRequestsByIdAttachRepo(
+      ws: _ws,
+      id: r.id,
+      body: AttachRequestRepo(accept: accept, rev: r.rev),
+    ),
+  );
+
   Future<RequestView> handOver(RequestView r) => _do(
     (api) => api.postWorkspacesRequestsByIdHandOver(
       ws: _ws,
@@ -283,7 +292,7 @@ String progressText(L l, RequestView r) {
     null =>
       r.status == RequestViewStatus.finding
           ? (tone: RowTone.blue, text: l.requestStFinding)
-          : r.reason == RequestViewReason.notConnected
+          : r.can.attach
           ? (tone: RowTone.orange, text: l.mReqStConfirm)
           : r.reason == RequestViewReason.notFound || r.status == RequestViewStatus.asking
           ? (tone: RowTone.orange, text: l.mReqStNotFound)
