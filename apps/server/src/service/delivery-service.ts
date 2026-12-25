@@ -1663,8 +1663,11 @@ export async function mainConflict(
 ) {
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
   const [repo] = await tx.select().from(repos).where(eq(repos.id, repoId));
-  if (!t || !repo) return;
-  const name = repo.path.split('/').pop()!;
+  // by the name the next round's plan gives it
+  const name = (await projectRepoGraph(tx, flow.projectId)).specs.find(
+    (r) => r.id === repoId,
+  )?.name;
+  if (!t || !repo || !name) return;
   const comment = tr('delivery.main_conflict_comment', {
     repo: name,
     branch: repo.defaultBranch,
@@ -1899,15 +1902,17 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
         ),
       });
       const tested = await tx
-        .select({ path: repos.path, head: releaseTasks.testedFixHeadSha })
+        .select({ repoId: releaseTasks.repoId, head: releaseTasks.testedFixHeadSha })
         .from(releaseTasks)
-        .innerJoin(repos, eq(repos.id, releaseTasks.repoId))
         .where(
           inArray(
             releaseTasks.id,
             pending.map((x) => x.rt.id),
           ),
         );
+      const planned = (flow.plan as Plan).repos ?? [];
+      const headOf = (name: string) =>
+        tested.find((x) => x.repoId === planned.find((r) => r.name === name)?.id)?.head;
       const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
       await emitEvent(tx, ctx, 'test.passed', {
         ...eventSubject(t),
@@ -1915,7 +1920,7 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
         // the fix branches, at the commit that was tested
         repos: reposOf(round?.deliveryPayload as DeliveryCard | null).map((r) => ({
           ...r,
-          commit_sha: tested.find((x) => x.path.split('/').pop() === r.repo)?.head ?? r.commit_sha,
+          commit_sha: headOf(r.repo) ?? r.commit_sha,
         })),
       });
       await touchTicket(tx, ctx, t);

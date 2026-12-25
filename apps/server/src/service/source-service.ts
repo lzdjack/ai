@@ -53,6 +53,7 @@ import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { credentialOf, secretColumns } from './secrets.ts';
+import { repoDirs } from './repo-dirs.ts';
 import { policyPatch, releaseDefaults } from './scoped-config-service.ts';
 import { assertOwnComputer } from './local-folders.ts';
 import { grants, RELEASE_UNFINISHED, ROUND_ACTIVE } from '@cloudcraft/core-protocol';
@@ -747,7 +748,7 @@ async function runProbe(
  * The project of a writable repo this one is linked with (it links to that repo, or that repo links
  * to it: `link:../<name>`): they only build together, so a repo made writable joins it instead of a
  * project of its own. Not a project that has a repo of this name already: that one is what the link
- * means, and the two would be checked out into one folder.
+ * means. A person may still put the two together (repo-dirs.ts).
  */
 async function linkedProject(
   tx: Tx,
@@ -878,6 +879,8 @@ export async function updateRepo(
     if (target && req.project_id && req.project_id !== target.projectId)
       target = await updateRow(tx, ctx, repoTargets, target.id, {
         projectId: req.project_id,
+        // it comes after the ones already there: they keep their folder names (repo-dirs.ts)
+        createdAt: sql`now()`,
       } as never);
     if (target && (req.settings || req.reset_overrides)) {
       const [fresh] = await tx.select().from(repoTargets).where(eq(repoTargets.id, target.id));
@@ -974,11 +977,13 @@ export async function projectRepoGraph(
         isNull(repoTargets.deletedAt),
         isNull(repos.deletedAt),
       ),
-    );
-  const specs = rows.map(({ r, t, c }) => {
+    )
+    .orderBy(asc(repoTargets.createdAt), asc(repoTargets.id));
+  const names = repoDirs(rows.map((x) => x.r.path));
+  const specs = rows.map(({ r, t, c }, i) => {
     const e = effective(t);
     if (!e?.build_command) throw new ApiFailure(409, 'repo.not_probed', { repo: r.path });
-    const name = r.path.split('/').pop()!;
+    const name = names[i]!;
     const meta = t.autoDetectedMeta as ProbedDeps;
     const deps = meta.link_deps ?? [];
     const spec: RepoSpec = {

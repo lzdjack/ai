@@ -209,7 +209,7 @@ export async function prepareDeliveryStep(
 ): Promise<Record<string, unknown> | null> {
   const c = cfgOf(node);
   const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
-  const name = repo!.path.split('/').pop()!;
+  const name = ((flow.plan as Plan).repos ?? []).find((r) => r.id === c.repo_id)!.name;
   let extra: Record<string, unknown>;
   let effectKey: string | null = null;
 

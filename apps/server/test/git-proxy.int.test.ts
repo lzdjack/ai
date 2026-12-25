@@ -437,4 +437,86 @@ describe('任务工作区经 Git 代理（AC6-2）', () => {
     },
     GIT_TIMEOUT,
   );
+
+  it(
+    '两个同名的仓库各检出到自己的文件夹；工作流里的任务用计划给的名字，交活时按它对得上',
+    async () => {
+      git.createRepo('team/web');
+      const c = await call('POST', '/connectors', {
+        plugin_id: KERNEL_GIT,
+        name: 'team-web',
+        config: { url: git.urlOf('team/web') },
+        credential: { token: TOKEN },
+      });
+      const remote = (await call('GET', `/connectors/${c.id as string}/remote-repos`))
+        .items as RemoteRepo[];
+      const att = await call('POST', '/repos/batch-attach', {
+        connector_id: c.id,
+        remote_ids: [remote[0]!.remote_id],
+      });
+      const twin = (att.items as { id: string }[])[0]!.id;
+      await call('PATCH', `/repos/${twin}`, { access_mode: 'read_write', project_id: A.projectId });
+
+      const who = { userId: A.userId, workspaceId: A.workspaceId };
+      const { taskId } = await withWorkspaceTx(db, who, (tx) =>
+        createTask(tx, who, {
+          title: '两个仓一起改',
+          goal: '两个仓一起改',
+          ticket: null,
+          acceptance: [],
+          constraints: [],
+          repoPaths: ['demo/web', 'team/web'],
+          paths: [],
+          aiNotes: null,
+          parentTaskId: null,
+        }),
+      );
+      const own = (await su.query('select repos from ai_tasks where id = $1', [taskId])).rows[0]!
+        .repos as string[];
+      const dirs = async () => {
+        const g = (await localVault(db, sources, undefined).taskGit(
+          A.workspaceId,
+          A.userId,
+          taskId,
+        ))!;
+        return { g, by: new Map(g.repos.map((r) => [r.repo_id, r.dir])) };
+      };
+      const { g, by } = await dirs();
+      const later = g.repos.find((r) => r.repo_id === own[1])!;
+      expect(own.map((id) => by.get(id))).toEqual(['web', later.path.replace('/', '-')]);
+      const work = fs.mkdtempSync(path.join(tmp, 'twins-'));
+      const out = await exec('sh', ['-c', checkoutScript(g, base)], {
+        cwd: work,
+        env: {
+          PATH: process.env.PATH,
+          HOME: tmp,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+        },
+      });
+      expect(out.stdout.match(/^ready \S+/gm)?.sort()).toEqual(
+        [...by.values()].map((x) => `ready ${x}`).sort(),
+      );
+
+      // the plan of the step it works for names them its own way, whatever order the task has
+      const [flow] = (
+        await su.query("select id, plan from flow_instances where plan ? 'repos' limit 1")
+      ).rows;
+      const one = flow!.plan.repos[0] as { id: string };
+      const repos = [
+        { ...one, name: 'demo-web' },
+        { ...one, id: twin, name: 'web' },
+      ];
+      await su.query('update flow_instances set plan = $2 where id = $1', [
+        flow!.id,
+        { ...flow!.plan, repos },
+      ]);
+      await su.query('update ai_tasks set workflow_instance_id = $2 where id = $1', [
+        taskId,
+        flow!.id,
+      ]);
+      expect((await dirs()).by).toEqual(new Map(repos.map((r) => [r.id, r.name])));
+    },
+    GIT_TIMEOUT,
+  );
 });

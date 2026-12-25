@@ -37,6 +37,7 @@ import {
   releaseDefaults,
   samePolicy,
 } from './scoped-config-service.ts';
+import { repoDirs } from './repo-dirs.ts';
 import { currentGraph } from './workflow-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -44,8 +45,7 @@ const MANAGE = 'core:projects:manage';
 type Target = typeof repoTargets.$inferSelect;
 
 /** Whether another repository of the project builds on this one: linked to it, or by version. */
-function builtOn(rows: { t: Target; r: { path: string } }[], one: Target, path: string) {
-  const name = path.split('/').pop()!;
+function builtOn(rows: { t: Target }[], one: Target, name: string) {
   const pkg = (one.autoDetectedMeta as ProbedDeps | null)?.package_name;
   return rows.some(({ t }) => {
     const meta = t.autoDetectedMeta as ProbedDeps | null;
@@ -65,7 +65,7 @@ export function releaseSettings(
   return inWorkspace(db, userId, ws, async (tx) => {
     const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
     if (!project) throw new ApiFailure(404, 'project.not_found');
-    const rows = await tx
+    const all = await tx
       .select({ t: repoTargets, r: repos, c: connectors })
       .from(repoTargets)
       .innerJoin(repos, eq(repos.id, repoTargets.repoId))
@@ -75,10 +75,15 @@ export function releaseSettings(
           eq(repoTargets.projectId, projectId),
           isNull(repoTargets.deletedAt),
           isNull(repos.deletedAt),
-          eq(repos.accessMode, 'read_write'),
         ),
       )
-      .orderBy(asc(repos.path));
+      .orderBy(asc(repoTargets.createdAt), asc(repoTargets.id));
+    // the folder names of a checkout: what the others' link: dependencies name
+    const dirs = repoDirs(all.map((x) => x.r.path));
+    const rows = all
+      .map((x, i) => ({ ...x, dir: dirs[i]! }))
+      .filter((x) => x.r.accessMode === 'read_write')
+      .sort((a, b) => a.r.path.localeCompare(b.r.path));
     const { locked } = await releaseDefaults(tx);
     const chain = workflowChain(await currentGraph(tx, projectId)) ?? [];
     const stages = { test: chain.some(isTestRelease), production: chain.some(isProdRelease) };
@@ -97,7 +102,7 @@ export function releaseSettings(
           )
       : [];
     return {
-      items: rows.map(({ t, r, c }) => {
+      items: rows.map(({ t, r, c, dir }) => {
         const rc = configs.find((x) => x.repoTargetId === t.id);
         return {
           repo_id: r.id,
@@ -114,7 +119,7 @@ export function releaseSettings(
                 target_ref: rc.targetRef as Record<string, unknown>,
               }
             : null,
-          release_missing: !rc && (stages.test || stages.production) && !builtOn(rows, t, r.path),
+          release_missing: !rc && (stages.test || stages.production) && !builtOn(rows, t, dir),
         };
       }),
       can_manage: grants(await permissionsOf(tx, userId, projectId), MANAGE),
