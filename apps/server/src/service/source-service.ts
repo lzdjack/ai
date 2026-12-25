@@ -3,6 +3,7 @@
 // carry a hint. New repositories are read-only until someone makes them writable, which puts them in a
 // project (1:1 by default) and probes them.
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   isSealed,
   KERNEL_GIT,
@@ -313,6 +314,11 @@ export async function updateConnector(
       {
         ...(req.name ? { name: req.name.trim() } : {}),
         ...(nextConfig && (req.config || check?.normalized_url) ? { config: nextConfig } : {}),
+        // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
+        // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
+        ...(nextConfig && !isDeepStrictEqual(nextConfig, c.config)
+          ? { aiAccess: { mode: 'attached', groups: [] } }
+          : {}),
         ...(req.status ? { status: req.status } : {}),
       } as never,
       { expectedRev: req.rev },
