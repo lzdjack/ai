@@ -119,11 +119,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       _n.reload();
       return;
     }
-    Navigator.of(context).pushReplacement(
-      CupertinoPageRoute<void>(
-        builder: (_) => RequestPage(id: r.id, onUnbuilt: widget.onUnbuilt),
-      ),
-    );
+    swapPage(context, RequestPage(id: r.id, onUnbuilt: widget.onUnbuilt));
   }
 
   Future<void> _addAccount(TicketDetail d) async {

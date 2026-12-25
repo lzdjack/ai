@@ -27,6 +27,16 @@ CcTagTone tagTone(RowTone t) => switch (t) {
   RowTone.gray => CcTagTone.neutral,
 };
 
+/// [page] in the place of the one [context] is on: under a menu that is open over it, and not at all once the person
+/// has left it. pushReplacement takes whatever is on top, which on the way back is the list underneath.
+void swapPage(BuildContext context, Widget page) {
+  final here = ModalRoute.of(context);
+  if (here == null || !here.isActive) return;
+  final next = CupertinoPageRoute<void>(builder: (_) => page);
+  final nav = Navigator.of(context);
+  here.isCurrent ? nav.pushReplacement(next).ignore() : nav.replace(oldRoute: here, newRoute: next);
+}
+
 /// One change at a time, and what went wrong with it.
 mixin _Run<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   var busy = false;

@@ -35,12 +35,7 @@ class _RequestPageState extends ConsumerState<RequestPage> {
     if (_left) return;
     _left = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        CupertinoPageRoute<void>(
-          builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt),
-        ),
-      );
+      if (mounted) swapPage(context, TicketPage(id: id, onUnbuilt: widget.onUnbuilt));
     });
   }
 

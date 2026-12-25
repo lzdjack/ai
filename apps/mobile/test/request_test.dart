@@ -16,6 +16,7 @@ import 'package:cloudcraft/pages/new_ticket_page.dart';
 import 'package:cloudcraft/pages/request_page.dart';
 import 'package:cloudcraft/pages/request_parts.dart';
 import 'package:cloudcraft/pages/ticket_page.dart';
+import 'package:cloudcraft/ui/page_parts.dart';
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
@@ -587,6 +588,47 @@ void main() {
     await _settle(tester);
     expect(find.text(_l.requestGone), findsOneWidget);
     expect(find.text(_l.requestRetry), findsNothing);
+  });
+
+  testWidgets('it became a ticket while leaving or with the menu open: only its own page is swapped', (tester) async {
+    final ticketed = _request({
+      'status': 'ticketed',
+      'rev': 2,
+      'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
+      'evidence': [_code],
+      'can': {'answer': false, 'restart': false, 'move': true},
+      'ticket': _ticket,
+    });
+    Future<void> found() async {
+      server.request = ticketed;
+      app(tester).invalidate(requestProvider(requestById('q1')));
+    }
+
+    // on the way back the list stays what is underneath
+    await open(tester, {'status': 'waiting', 'reason': 'not_found'});
+    await found();
+    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.wbListTitle)));
+    await _settle(tester);
+    expect(find.byType(TicketPage), findsNothing);
+    expect(find.byIcon(CupertinoIcons.add), findsOneWidget);
+
+    // under the menu: the menu goes on, the page beneath is the ticket's, and back leads to the list
+    server.request = _request({'status': 'waiting', 'reason': 'not_found'});
+    app(tester).invalidate(openRequestsProvider);
+    await _settle(tester);
+    await tester.tap(find.text('补卡提交后一直转圈'));
+    await _settle(tester);
+    await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+    await _settle(tester);
+    await found();
+    await _settle(tester);
+    await tester.tap(find.text(_l.mkCancel));
+    await _settle(tester);
+    expect(find.byType(TicketPage), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.wbListTitle)));
+    await _settle(tester);
+    expect(find.byType(TicketPage), findsNothing);
+    expect(find.byIcon(CupertinoIcons.add), findsOneWidget);
   });
 
   testWidgets('a guess is fixed at once; 换成 goes on elsewhere, and 都不是 looks again without the ticket', (tester) async {
