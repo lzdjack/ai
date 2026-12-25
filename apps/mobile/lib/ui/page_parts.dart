@@ -167,12 +167,16 @@ class CcSection extends StatelessWidget {
             title,
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text2),
           ),
-          const Spacer(),
-          if (note != null)
-            Text(
-              note!,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text3),
-            ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: note == null
+                ? const SizedBox.shrink()
+                : Text(
+                    note!,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text3),
+                  ),
+          ),
         ],
       ),
     );
