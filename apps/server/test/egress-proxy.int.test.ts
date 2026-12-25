@@ -6,7 +6,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDb, type Db } from '../src/db/client.ts';
 import {
   getAiEgress,
@@ -24,6 +24,18 @@ import { egressCa, type EgressCa } from '../src/service/egress-tls.ts';
 import type { ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
+
+/** `*.corp.test` 在内网 DNS 里是 10.9.8.7；真去连的时候接到本机的上游 */
+vi.mock('@cloudcraft/egress-net', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@cloudcraft/egress-net')>();
+  return {
+    ...real,
+    resolveHost: async (host: string) =>
+      host.endsWith('.corp.test') ? ['10.9.8.7'] : real.resolveHost(host),
+    pinnedLookup: (ips: string[]) =>
+      real.pinnedLookup(ips.map((ip) => (ip === '10.9.8.7' ? '127.0.0.1' : ip))),
+  };
+});
 
 let t: TestDb;
 let db: Db;
@@ -109,10 +121,19 @@ async function viaHttps(
 }
 
 /** 不加密的 HTTP 代理请求 */
-async function viaHttp(kind: ServerComputerKind, url: string): Promise<Got> {
-  const s = await relayed(kind);
+async function viaHttp(
+  kind: ServerComputerKind,
+  url: string,
+  o: { method?: string; headers?: Record<string, string>; token?: string } = {},
+): Promise<Got> {
+  const s = await relayed(kind, o.token);
   return send(
-    http.request({ createConnection: () => s, path: url, headers: { host: new URL(url).host } }),
+    http.request({
+      createConnection: () => s,
+      method: o.method ?? 'GET',
+      path: url,
+      headers: { host: new URL(url).host, ...o.headers },
+    }),
   );
 }
 
@@ -350,6 +371,127 @@ describe('出口代理', () => {
       status: 403,
       reason: 'egress.not_allowed',
     });
+  });
+
+  it('任务电脑能看本项目登记的测试环境，不用写规则；不能提交，别的环境、别的项目、本机地址不放', async () => {
+    const site = http.createServer((req, res) => res.end(`${req.method} ${req.url}`));
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    const port = (site.address() as net.AddressInfo).port;
+    const one = async (sql: string, v: unknown[]) =>
+      (await su.query<{ id: string }>(`${sql} returning id`, v)).rows[0]!.id;
+    const ws = A.workspaceId;
+    const other = await one(
+      `insert into projects (workspace_id, name, slug) values ($1, 'other', 'other')`,
+      [ws],
+    );
+    const env = (project: string, code: string, tier: string, host: string) =>
+      one(
+        `insert into environments (workspace_id, project_id, env_code, env_tier, name, entry_url)
+         values ($1, $2, $3, $4, $3, $5)`,
+        [ws, project, code, tier, `http://${host}:${port}/app/`],
+      );
+    await env(A.projectId, 'test', 'test_gate', 'Shop.corp.test');
+    await env(A.projectId, 'local', 'test_gate', 'localhost');
+    await env(A.projectId, 'joint', 'dev', 'joint.corp.test');
+    await env(A.projectId, 'prod', 'production', 'prod.corp.test');
+    const gone = await env(A.projectId, 'gone', 'test_gate', 'gone.corp.test');
+    await su.query('update environments set deleted_at = now() where id = $1', [gone]);
+    await env(other, 'test', 'test_gate', 'other.corp.test');
+
+    /** 一个任务和它的电脑；有来源工单的只认工单的项目，不看仓库 */
+    const computer = async (key: string, ticket: string | null, repos: string[], kind = 'code') => {
+      const id = await one(
+        `insert into ai_environments (workspace_id, env_key, owner_user_id, kind, provider, isolation_level, state)
+         values ($1, $2, $3, 'task', 'docker', 'container', 'online')`,
+        [ws, key, A.userId],
+      );
+      await su.query(
+        `insert into ai_tasks (workspace_id, work_item_kind, work_item_id, kind, owner_user_id, env_id, repos)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [ws, ticket ? 'bug' : 'none', ticket, kind, A.userId, id, repos],
+      );
+      return egressRelayToken(masterKey, { ws, u: A.userId, env: id, kind: 'task' });
+    };
+    const repo = await one(
+      `insert into repos (workspace_id, path, clone_url, default_branch)
+       values ($1, 'other/app', 'https://git.corp.test/other/app.git', 'main')`,
+      [ws],
+    );
+    await su.query(
+      'insert into repo_targets (workspace_id, project_id, repo_id) values ($1, $2, $3)',
+      [ws, other, repo],
+    );
+    const ticket = await one(
+      `insert into tickets (workspace_id, project_id, seq_no, title, status)
+       values ($1, $2, 1, '列表不刷新', 'fixing')`,
+      [ws, A.projectId],
+    );
+    const token = await computer('task:shop', ticket, [repo]);
+    const open = (host: string, path = '/app/', method = 'GET', headers = {}) =>
+      viaHttp('task', `http://${host}:${port}${path}`, { token, method, headers });
+
+    expect(await open('shop.corp.test')).toMatchObject({ status: 200, body: 'GET /app/' });
+    // 页面的脚本不在入口地址下面
+    expect(await open('shop.corp.test', '/static/a.js')).toMatchObject({ status: 200 });
+    expect(await open('shop.corp.test', '/api/orders', 'POST')).toMatchObject({
+      status: 403,
+      reason: 'egress.test_env_read_only',
+    });
+    // 只放登记的那个端口；别的规则的密钥替身发到这里也拦
+    expect(await viaHttp('task', `http://shop.corp.test:${upPort}/`, { token })).toMatchObject({
+      status: 403,
+      reason: 'egress.not_allowed',
+    });
+    const ph = egressPlaceholder(masterKey, envs.task!, apiRule);
+    expect(
+      await open('shop.corp.test', '/app/', 'GET', { authorization: `Bearer ${ph}` }),
+    ).toMatchObject({ status: 403, reason: 'egress.secret_elsewhere' });
+    for (const host of ['joint', 'prod', 'gone', 'other'])
+      expect(await open(`${host}.corp.test`), host).toMatchObject({
+        status: 403,
+        reason: 'egress.not_allowed',
+      });
+    expect(await open('localhost')).toMatchObject({
+      status: 403,
+      reason: 'egress.private_address',
+    });
+    // 只给任务电脑
+    expect(await viaHttp('personal', `http://shop.corp.test:${port}/app/`)).toMatchObject({
+      reason: 'egress.private_address',
+    });
+    expect(await viaHttp('verify', `http://shop.corp.test:${port}/app/`)).toMatchObject({
+      reason: 'egress.verify_closed',
+    });
+
+    // 没有来源工单的任务：看它的仓库在哪个项目
+    const loose = await computer('task:other', null, [repo]);
+    const from = (host: string) => viaHttp('task', `http://${host}:${port}/app/`, { token: loose });
+    expect(await from('other.corp.test')).toMatchObject({ status: 200 });
+    expect(await from('shop.corp.test')).toMatchObject({ reason: 'egress.not_allowed' });
+
+    // 管理员写了能改的规则，就按规则
+    const v = await getAiEgress(db, A.userId, ws);
+    await updateAiEgress(db, masterKey, A.userId, ws, {
+      rev: v.rev,
+      upload_limit_mb: v.upload_limit_mb,
+      rules: [
+        ...v.rules.map(({ secret, ...r }) => ({ ...r, secret_env: secret?.env ?? null })),
+        {
+          host: `shop.corp.test:${port}`,
+          path_prefix: '/api',
+          write: true,
+          kinds: ['task'],
+          secret_env: null,
+          note: '',
+        },
+      ],
+    });
+    const ruled = await computer('task:ruled', ticket, [], 'acceptance');
+    const post = (path: string) =>
+      viaHttp('task', `http://shop.corp.test:${port}${path}`, { token: ruled, method: 'POST' });
+    expect(await post('/api/orders')).toMatchObject({ status: 200, body: 'POST /api/orders' });
+    expect(await post('/app/')).toMatchObject({ reason: 'egress.test_env_read_only' });
+    site.close();
   });
 
   it('个人电脑往代码仓库网站写：默认拦下；本人确认打开后放行、每次记一条，开关进安全审计；记录按种类筛', async () => {
