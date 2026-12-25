@@ -960,6 +960,8 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     expect(adoptAss.status).toBe(200);
     const viewAfterAdopt = adoptAss.body as unknown as TicketTriageView;
     expect(viewAfterAdopt.can_change_project).toBe(false);
+    // 自己能定的，「以后都这样」不用等谁
+    expect(viewAfterAdopt.always_deciders).toEqual([]);
 
     const assignees = (
       await su.query<{ user_id: string; source: string }>(

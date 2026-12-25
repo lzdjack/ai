@@ -175,22 +175,26 @@ export function TicketTriageSection(p: {
     p.ticketStatus !== 'done' &&
     latest?.status !== 'running';
 
-  const askAlways = (key: TriageFieldKey) => {
-    const s = latest?.suggestions.find((x) => x.key === key);
-    if (!s?.decision) return;
-    const valText = displayDecisionValue(
-      key,
-      s.decision.value,
-      p.projects,
-      p.members,
-      view.assignee_candidates,
-      t,
-    );
+  const changed = latest?.suggestions.filter((s) => s.decision?.action === 'changed') ?? [];
+  const askAlways = () => {
     setTaught(null);
     setAlways(
       t('triage.always.prefill', {
-        field: t(`triage.field.${key}`),
-        value: valText,
+        what: changed
+          .map((s) =>
+            t('triage.always.one', {
+              field: t(`triage.field.${s.key}`),
+              value: displayDecisionValue(
+                s.key,
+                s.decision!.value,
+                p.projects,
+                p.members,
+                view.assignee_candidates,
+                t,
+              ),
+            }),
+          )
+          .join(t('triage.always.sep')),
       }),
     );
   };
@@ -328,7 +332,7 @@ export function TicketTriageSection(p: {
                   },
                   onUndo: (key) =>
                     void runMutation(() => p.calls.undo(p.ticketId, latest.id, key), key),
-                  onProposeRule: askAlways,
+                  onProposeRule: changed.length ? askAlways : undefined,
                 }}
                 missing={{
                   keyLabel: (k) => t(`triage.ask.name.${k}`),
@@ -440,6 +444,7 @@ export function TicketTriageSection(p: {
               <AlwaysCard
                 key={always}
                 text={always}
+                deciders={view.always_deciders}
                 onClose={() => setAlways(null)}
                 onYes={async (text) => {
                   setTaught(
@@ -988,6 +993,8 @@ function RetriageDialog(p: {
 /** 改完问一句「以后都这样」：那句话能改字，点了才记住 */
 function AlwaysCard(p: {
   text: string;
+  /** 要等谁点头，空的是自己就能定 */
+  deciders: string[];
   onClose: () => void;
   onYes: (text: string) => Promise<void>;
 }) {
@@ -1012,6 +1019,11 @@ function AlwaysCard(p: {
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
+      {p.deciders.length ? (
+        <div className="f12 w6 tr-always-wait">
+          {t('triage.always.wait', { who: namesOf(p.deciders, t) })}
+        </div>
+      ) : null}
       {error ? <div className="ob-err">{error}</div> : null}
       <div className="row g8 tr-always-foot">
         <span className="f12 t3 grow">{t('triage.always.hint')}</span>

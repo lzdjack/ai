@@ -35277,6 +35277,7 @@
           "can_assign",
           "can_triage",
           "can_change_project",
+          "always_deciders",
           "team_agent"
         ],
         "properties": {
@@ -35328,6 +35329,12 @@
           },
           "can_change_project": {
             "type": "boolean"
+          },
+          "always_deciders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "team_agent": {
             "type": "object",
