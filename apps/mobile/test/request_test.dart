@@ -503,7 +503,7 @@ void main() {
     expect(find.byIcon(CupertinoIcons.ellipsis), findsNothing);
   });
 
-  testWidgets('asked which one, out of quota, no model, asked by another, not connected, failed', (tester) async {
+  testWidgets('asked which one, out of quota, no model, asked by another, no build command, failed', (tester) async {
     await open(tester, {
       'status': 'asking',
       'reason': 'not_found',
@@ -558,14 +558,73 @@ void main() {
 
     await now({
       'status': 'waiting',
+      'reason': 'failed',
+      'attach': {'repo': 'gate-sdk', 'state': 'no_build', 'granted_by': null},
+      'can': {'answer': true, 'restart': true, 'move': false, 'attach': false},
+    });
+    // what is missing, not that the AI went wrong
+    expect(find.textContaining('gate-sdk 接进来了，但认不出怎么构建'), findsOneWidget);
+    expect(find.textContaining('填好构建命令'), findsOneWidget);
+    expect(find.text(_l.requestWaitFailed), findsNothing);
+    await tester.tap(find.text(_l.requestRestartAgain));
+    await _settle(tester);
+    expect(server.done.last.$1, 'restart');
+  });
+
+  testWidgets('its code is not connected: 加进来，开始修 or 不是这个, and what was connected is told', (tester) async {
+    final ask = {
+      'status': 'waiting',
       'reason': 'not_connected',
       'evidence': [_code],
-    });
+      'attach': {'repo': 'gate-sdk', 'state': 'ask', 'granted_by': null},
+      'can': {'answer': true, 'restart': false, 'move': false, 'attach': true},
+    };
+    await open(tester, ask);
     expect(find.text(_l.mReqStConfirm), findsOneWidget);
-    expect(find.text(_l.mReqNotConnected('gate-sdk')), findsOneWidget);
-    await tester.tap(find.text(_l.mReqWrong));
+    expect(find.text(_l.requestAttachAsk('gate-sdk')), findsOneWidget);
+    expect(find.text('src/attendance/patch.ts:88'), findsOneWidget);
+    // nothing else to choose from
+    expect(find.byType(CupertinoTextField), findsNothing);
+
+    // someone else was first: said, and the buttons stay
+    server.failure = (409, {'code': 'app.conflict', 'message': '刚刚有人改过'});
+    await tester.tap(find.text(_l.requestAttachYes));
     await _settle(tester);
-    expect(find.byType(CupertinoTextField), findsOneWidget);
+    expect(find.text('刚刚有人改过'), findsOneWidget);
+    server.failure = null;
+
+    server.next = _request({'rev': 2});
+    await tester.tap(find.text(_l.requestAttachNo));
+    await _settle(tester);
+    expect(server.done.last.$1, 'attach-repo');
+    expect(server.done.last.$2, {'accept': false, 'rev': 1});
+    expect(find.text(_l.requestAttachYes), findsNothing);
+    expect(find.text(_l.requestFindingStart), findsOneWidget);
+
+    server
+      ..request = _request({...ask, 'rev': 3})
+      ..next = _request({
+        'rev': 4,
+        'status': 'ticketed',
+        'place': {'project_id': 'p1', 'by': 'ai', 'sure': true},
+        'evidence': [_code],
+        'attach': {
+          'repo': 'gate-sdk',
+          'state': 'added',
+          'granted_by': {'user_id': 'u2', 'name': '王敏'},
+        },
+        'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
+        'ticket': _ticket,
+      });
+    await tester.pump(const Duration(seconds: 3));
+    await _settle(tester);
+    await tester.tap(find.text(_l.requestAttachYes));
+    await _settle(tester);
+    expect(server.done.last.$2, {'accept': true, 'rev': 3});
+    expect(find.byType(TicketPage), findsOneWidget);
+    expect(find.text(_l.requestAttachAdded('gate-sdk')), findsOneWidget);
+    expect(find.text(_l.requestAttachBy('王敏')), findsOneWidget);
+    expect(find.text(_l.requestFoundSure('考勤')), findsOneWidget);
   });
 
   testWidgets('不修了 takes it off the list; one that is gone, or not theirs, says one sentence', (tester) async {
@@ -771,6 +830,17 @@ void main() {
         items: [
           r('looking', {}),
           r('mine', {'status': 'waiting', 'reason': 'not_found'}),
+          r('to connect', {
+            'status': 'waiting',
+            'reason': 'not_connected',
+            'attach': {'repo': 'gate-sdk', 'state': 'ask', 'granted_by': null},
+            'can': {'answer': true, 'restart': false, 'move': false, 'attach': true},
+          }),
+          r('to build', {
+            'status': 'waiting',
+            'reason': 'failed',
+            'attach': {'repo': 'gate-sdk', 'state': 'no_build', 'granted_by': null},
+          }),
           r('collected', {'status': 'waiting', 'reason': 'quota', 'created_by': null}),
           r('not mine', {'status': 'waiting', 'reason': 'not_found', 'created_by': 'u3'}),
           r('asked', {
@@ -797,6 +867,8 @@ void main() {
       {
         TicketGroup.waitingYou: [
           ('mine', _l.requestRowWaiting),
+          ('to connect', _l.requestRowAttach),
+          ('to build', _l.requestRowNoBuild),
           ('collected', _l.requestRowPick),
           ('asked', _l.requestRowAsked('王敏')),
         ],

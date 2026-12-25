@@ -192,9 +192,25 @@ class SaidBlock extends StatelessWidget {
   );
 }
 
+/// A sentence with the repository's name in it, set as code.
+TextSpan _withRepo(String Function(Object repo) say, String repo) {
+  final [before, after] = say('\n').split('\n');
+  return TextSpan(
+    children: [
+      TextSpan(text: before),
+      TextSpan(
+        text: repo,
+        style: const TextStyle(fontFamily: 'Menlo', fontSize: 14),
+      ),
+      TextSpan(text: after),
+    ],
+  );
+}
+
 class _Done extends StatelessWidget {
-  const _Done(this.title, {this.sub});
-  final String title;
+  _Done(String title, {this.sub}) : title = TextSpan(text: title);
+  const _Done.span(this.title, {this.sub});
+  final TextSpan title;
   final String? sub;
 
   @override
@@ -212,7 +228,7 @@ class _Done extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
+              child: Text.rich(
                 title,
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
               ),
@@ -566,6 +582,74 @@ class _NotHere extends StatelessWidget {
   }
 }
 
+// ---------- 代码还没接进来（第 40 条） ----------
+
+/// 授权过的不问，接好了说一声
+_Done? _added(L l, RequestView r, String? me) {
+  final a = r.attach;
+  if (a?.state != RequestAttachState.added) return null;
+  final by = a!.grantedBy;
+  return _Done.span(
+    _withRepo(l.requestAttachAdded, a.repo),
+    sub: by == null
+        ? null
+        : by.userId == me
+        ? l.requestAttachByMe
+        : l.requestAttachBy(by.name),
+  );
+}
+
+/// 只授权了看的，问能管项目的人
+List<Widget> _attachAsk(
+  BuildContext context,
+  RequestView r, {
+  required bool busy,
+  required ValueChanged<bool> onAnswer,
+}) {
+  final l = L.of(context);
+  final c = context.cc;
+  final code = codeOf(r);
+  return [
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFFC58BFF), Color(0xFF6A3DF0)],
+              begin: Alignment(-.36, -1),
+              end: Alignment(.36, 1),
+            ),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: const CcBranchIcon(size: 13, color: Color(0xFFFFFFFF)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text.rich(
+            _withRepo(l.requestAttachAsk, r.attach!.repo),
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.45),
+          ),
+        ),
+      ],
+    ),
+    if (code != null) CodeFound(code),
+    const SizedBox(height: 10),
+    Text(l.requestAttachAskSub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.6)),
+    const SizedBox(height: 12),
+    Row(
+      spacing: 8,
+      children: [
+        Expanded(child: _Chip(l.requestAttachNo, onTap: busy ? null : () => onAnswer(false))),
+        Expanded(child: _Chip(l.requestAttachYes, primary: true, onTap: busy ? null : () => onAnswer(true))),
+      ],
+    ),
+  ];
+}
+
 // ---------- 找到了、拿不准、换了地方 ----------
 
 /// Whether [FoundCard] has something to say: told where, or with one place only, there is none.
@@ -618,7 +702,8 @@ class _FoundCardState extends ConsumerState<FoundCard> with _Run {
           if (names[o.projectId] case final String name) (o: o, name: name),
     ];
     final now = DateTime.now();
-    return _Card(
+    final added = _added(l, r, ref.watch(authProvider.select((a) => a.me?.id)));
+    final card = _Card(
       children: [
         if (r.moved case final moved?)
           _Done(
@@ -642,6 +727,15 @@ class _FoundCardState extends ConsumerState<FoundCard> with _Run {
           if (_asking) _NotHere(r: r, busy: busy, onMove: _move),
         ],
         if (error != null) CcErrorText(error!),
+      ],
+    );
+    if (added == null) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        _Card(children: [added]),
+        card,
       ],
     );
   }
@@ -681,6 +775,20 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
     final c = context.cc;
     final r = widget.r;
     if (r.progress != null) return ProgressCard(r);
+    if (r.can.attach && r.attach != null) {
+      final ask = [
+        ..._attachAsk(
+          context,
+          r,
+          busy: busy,
+          onAnswer: (accept) => unawaited(run(() => _n.attachRepo(r, accept: accept))),
+        ),
+        if (error != null) CcErrorText(error!),
+      ];
+      return widget.bare
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: ask)
+          : _Card(ring: true, children: ask);
+    }
     final names = ref.watch(placeNamesProvider);
     final people = ref.watch(memberNamesProvider);
     final offered = [
@@ -691,15 +799,15 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
     final choose = r.status == RequestViewStatus.asking && offered.isNotEmpty && !_say;
     final handed = r.reason == RequestViewReason.handedOver;
     final idle = r.reason == RequestViewReason.noModel || r.reason == RequestViewReason.quota;
-    final code = codeOf(r);
-    final connect = r.reason == RequestViewReason.notConnected && code != null;
+    final unbuilt = r.attach?.state == RequestAttachState.noBuild;
     final said = switch (r.reason) {
+      _ when unbuilt => l.mReqNoBuild(r.attach!.repo),
       RequestViewReason.handedOver => l.requestWaitHanded(people[r.createdBy] ?? ''),
       RequestViewReason.quota => l.requestWaitQuota,
       RequestViewReason.noModel => l.requestWaitNoModel,
       RequestViewReason.failed => l.requestWaitFailed,
       RequestViewReason.skippedTransient => l.requestWaitSkippedTransient,
-      _ => connect ? l.mReqNotConnected((code.repo ?? '').split('/').last) : whyWaiting(l, r, names),
+      _ => whyWaiting(l, r, names),
     };
     // the first sentence is what it is; the rest explains
     final stop = l.requestStop;
@@ -709,11 +817,7 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
         ? (said.endsWith(end) ? said.substring(0, said.length - end.length) : said)
         : said.substring(0, cut);
     final rest = cut < 0 ? '' : said.substring(cut + stop.length);
-    final sub = connect
-        ? l.mReqNotConnectedSub
-        : rest.isEmpty || rest.endsWith(end)
-        ? rest
-        : '$rest$end';
+    final sub = rest.isEmpty || rest.endsWith(end) ? rest : '$rest$end';
     final helper = r.helper;
     final extra = r.can.restart && (handed || r.reason == RequestViewReason.failed)
         ? (label: handed ? l.requestRestart : l.requestRestartAgain, go: () => _n.restart(r))
@@ -721,28 +825,12 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
         ? (label: l.requestHandOver(helper.name), go: () => _n.handOver(r))
         : null;
     final body = [
-      Row(
-        children: [
-          if (connect) ...[
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(7)),
-              child: const Icon(CupertinoIcons.arrow_branch, size: 14, color: Color(0xFFFFFFFF)),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.45),
-            ),
-          ),
-        ],
+      Text(
+        title,
+        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.45),
       ),
-      if (connect) CodeFound(code),
       if (sub.isNotEmpty) ...[
-        SizedBox(height: connect ? 10 : 4),
+        const SizedBox(height: 4),
         Text(sub, style: TextStyle(fontSize: 13, color: c.text2, height: 1.55)),
       ],
       if (r.can.answer)
@@ -755,9 +843,6 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
               onTap: busy ? null : () => _answer(place: x.id),
             ),
           _Link(l.requestNone, onTap: busy ? null : () => setState(() => _say = true)),
-        ] else if (connect && !_say) ...[
-          const SizedBox(height: 12),
-          _Chip(l.mReqWrong, onTap: busy ? null : () => setState(() => _say = true)),
         ] else
           _Where(
             key: ValueKey(_say),
@@ -775,7 +860,7 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
     ];
     return widget.bare
         ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body)
-        : _Card(ring: connect, children: body);
+        : _Card(children: body);
   }
 }
 
@@ -907,6 +992,10 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
             const SizedBox(height: 10),
             AskCard(of: of, r: r, bare: true),
           ] else if (place != null) ...[
+            if (_added(l, r, ref.watch(authProvider.select((a) => a.me?.id))) case final added?) ...[
+              const SizedBox(height: 10),
+              added,
+            ],
             if (r.moved case final moved?) ...[
               const SizedBox(height: 10),
               _Done(

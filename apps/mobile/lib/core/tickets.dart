@@ -133,6 +133,8 @@ String _reportNote(L l, RequestView x, OpenReports r) {
   if (x.reason == RequestViewReason.handedOver && x.createdBy != null) {
     return l.requestRowAsked(r.names[x.createdBy] ?? '');
   }
+  if (x.can.attach) return l.requestRowAttach;
+  if (x.attach?.state == RequestAttachState.noBuild) return l.requestRowNoBuild;
   return x.reason == RequestViewReason.quota || x.reason == RequestViewReason.noModel
       ? l.requestRowPick
       : l.requestRowWaiting;

@@ -662,6 +662,15 @@ class CcFilterIcon extends _LineIcon {
   const CcFilterIcon({super.key, super.size, super.color}) : super('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>');
 }
 
+/// The branch of a repository: ui-kit's `BranchIcon`.
+class CcBranchIcon extends _LineIcon {
+  const CcBranchIcon({super.key, super.size, super.color})
+    : super(
+        '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/>'
+        '<path d="M6 7.2v9.6M18 9.2c0 5-6 4-12 7.6"/>',
+      );
+}
+
 /// An icon of packages/ui-kit/src/icons.tsx which the icon font lacks.
 /// Size and colour from [size]/[color], else the surrounding [IconTheme].
 abstract class _LineIcon extends StatelessWidget {
