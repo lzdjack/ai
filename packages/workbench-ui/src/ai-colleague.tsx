@@ -99,6 +99,7 @@ import {
   useAiTask,
 } from './ai-task.tsx';
 import { TaskResultCard } from './ai-result.tsx';
+import { OfferBlock, useAiOffers, type OfferWorld } from './ai-offers.tsx';
 import { AiFeedMain, AiFeedRail, useAiFeed, type AiFeedBook } from './ai-feed.tsx';
 import {
   AiRoutineMain,
@@ -462,6 +463,8 @@ export interface AiConversationProps {
   settled?: AiSettledCard[];
   /** 只在主对话：定时的结果（结果放主对话的），按时间插在对话里 */
   results?: AiRoutineResultItem[];
+  /** 只在主对话：AI 主动问的一句，按时间插在对话里 */
+  offers?: OfferWorld;
   /** 结果卡上点了什么 */
   initialText?: string;
   cardHandlers?: AiCardHandlers;
@@ -538,6 +541,17 @@ export function AiConversation(p: AiConversationProps) {
           x={x}
           // 主对话里点的按钮：就在这里发，出错照常显示在输入框上面
           h={{ ...p.cardHandlers, onPress: (text, ref) => void run(() => m.send(text, [ref])) }}
+        />
+      ),
+    })),
+    ...(p.offers?.items ?? []).map((o) => ({
+      at: o.at,
+      node: () => (
+        <OfferBlock
+          key={`o${o.id}${o.at}`}
+          o={o}
+          world={p.offers!}
+          who={<AiLine>{`${t('aic.who')} · ${shortTime(o.at, t)}`}</AiLine>}
         />
       ),
     })),
@@ -1285,6 +1299,8 @@ export function AiColleaguePage(p: {
   onBlocked?: () => void;
   /** 结果卡上「看工单 ›」这类站内地址：回到工单列表 */
   onTickets?: () => void;
+  /** 打开正在整理的那份 Skill */
+  onOpenSkill?: (id: string) => void;
   /** 主动检查卡链接「去发布列表」 */
   onReleases?: () => void;
   /** 主动检查右栏与卡链接跳转设置子页（免打扰 / 执行器 / 来源采集） */
@@ -1305,6 +1321,7 @@ export function AiColleaguePage(p: {
   // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
   const rt = useAiRoutines(p.calls, list.items);
   const results = useAiRoutineResults(p.calls, rt.items);
+  const offers = useAiOffers(p.calls, list.items, picked === REMEMBERED);
   useEffect(() => {
     if (p.open) setPicked(p.open);
   }, [p.open]);
@@ -1443,6 +1460,7 @@ export function AiColleaguePage(p: {
     !!list.items &&
     list.items.length === 1 &&
     !rt.items.length &&
+    !offers.items.length &&
     !!model.detail &&
     model.detail.session.kind === 'main' &&
     !model.detail.items.length &&
@@ -1591,6 +1609,24 @@ export function AiColleaguePage(p: {
           }}
           settled={g?.settled}
           results={head.kind === 'main' ? results : undefined}
+          offers={
+            head.kind === 'main'
+              ? {
+                  calls: p.calls,
+                  items: offers.items,
+                  onDone: (o) => {
+                    offers.keep(o);
+                    // 整理成 Skill 开了一个新话题
+                    void reload();
+                    p.onChanged();
+                    void book.reload().catch(() => {});
+                  },
+                  onGone: () => void offers.reload(),
+                  onRemembered: toRemembered,
+                  onOpenSkill: p.onOpenSkill,
+                }
+              : undefined
+          }
           initialText={head.kind === 'main' ? p.initialText : undefined}
           cardHandlers={cards()}
           result={

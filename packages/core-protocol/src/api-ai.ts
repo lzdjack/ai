@@ -141,6 +141,8 @@ export const AiSuggestion = Type.Object({
   name: Nullable(Type.String()),
   description: Nullable(Type.String()),
   body: Type.String(),
+  /** 写进去了的「记住的」（§16.20.1 第 27 条）：这一版启用以后，它们不再单独用 */
+  lesson_ids: Type.Array(uuid),
 });
 export type AiSuggestion = Static<typeof AiSuggestion>;
 

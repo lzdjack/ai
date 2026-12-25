@@ -169,12 +169,12 @@ class _EditSentenceState extends State<_EditSentence> {
   }
 }
 
-enum _Mark { done, wait, off, failed }
+enum TaughtMark { done, wait, off, failed }
 
 /// 一件事一张小卡：标记、标题、一句说明，右边能点的
-class _One extends StatelessWidget {
-  const _One({required this.mark, required this.title, this.sub, this.right, this.children = const []});
-  final _Mark mark;
+class TaughtOne extends StatelessWidget {
+  const TaughtOne({super.key, required this.mark, required this.title, this.sub, this.right, this.children = const []});
+  final TaughtMark mark;
   final String title;
   final String? sub;
   final Widget? right;
@@ -184,10 +184,10 @@ class _One extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cc;
     final (icon, color) = switch (mark) {
-      _Mark.done => (CupertinoIcons.checkmark_alt, c.inkGreen),
-      _Mark.wait => (CupertinoIcons.clock, c.inkOrange),
-      _Mark.off => (CupertinoIcons.minus, c.text3),
-      _Mark.failed => (CupertinoIcons.exclamationmark_triangle, c.inkOrange),
+      TaughtMark.done => (CupertinoIcons.checkmark_alt, c.inkGreen),
+      TaughtMark.wait => (CupertinoIcons.clock, c.inkOrange),
+      TaughtMark.off => (CupertinoIcons.minus, c.text3),
+      TaughtMark.failed => (CupertinoIcons.exclamationmark_triangle, c.inkOrange),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
@@ -290,15 +290,15 @@ class AicSayChip extends StatelessWidget {
   }
 }
 
-({_Mark mark, String title, String? sub}) _ticketText(TaughtTicket x, TaughtLesson? lesson, L l) {
+({TaughtMark mark, String title, String? sub}) _ticketText(TaughtTicket x, TaughtLesson? lesson, L l) {
   final no = x.no;
   final from = x.from?.name ?? l.teachElsewhere;
   final kept = lesson?.id != null && lesson!.state != TaughtLessonState.removed;
   return switch (x.state) {
-    TaughtTicketState.undone => (mark: _Mark.off, title: l.teachTicketUndone(no, from), sub: null),
-    TaughtTicketState.elsewhere => (mark: _Mark.off, title: l.teachTicketElsewhere(no), sub: null),
+    TaughtTicketState.undone => (mark: TaughtMark.off, title: l.teachTicketUndone(no, from), sub: null),
+    TaughtTicketState.elsewhere => (mark: TaughtMark.off, title: l.teachTicketElsewhere(no), sub: null),
     TaughtTicketState.refused => (
-      mark: _Mark.failed,
+      mark: TaughtMark.failed,
       title: l.teachTicketRefused(no),
       sub: switch (x.refused) {
         'ticket.project_locked' => kept ? l.teachTicketReleasingKept : l.teachTicketReleasing,
@@ -307,7 +307,7 @@ class AicSayChip extends StatelessWidget {
       },
     ),
     _ => (
-      mark: _Mark.done,
+      mark: TaughtMark.done,
       title: l.teachTicketMoved(no, x.to?.name ?? l.teachElsewhere),
       sub: lesson == null ? l.teachOnlyThis : l.teachTicketFrom(from),
     ),
@@ -322,29 +322,29 @@ String _refusedText(String? code, L l) => switch (code) {
   _ => l.teachFailed,
 };
 
-({_Mark mark, String title, String sub}) _lessonText(TaughtLesson x, L l) => switch (x.state) {
+({TaughtMark mark, String title, String sub}) _lessonText(TaughtLesson x, L l) => switch (x.state) {
   TaughtLessonState.active => (
-    mark: _Mark.done,
+    mark: TaughtMark.done,
     title: x.known ? l.teachLessonKnown : l.teachLessonActive,
     sub: x.text,
   ),
   TaughtLessonState.pending => (
-    mark: _Mark.wait,
+    mark: TaughtMark.wait,
     title: x.deciders.isEmpty ? l.teachLessonPendingMe : l.teachLessonPending(decidersText(x.deciders, l)),
     sub: l.teachLessonPendingSub(x.text.replaceFirst(RegExp(r'[。.]$'), '')),
   ),
   TaughtLessonState.unsaid => (
-    mark: _Mark.wait,
+    mark: TaughtMark.wait,
     title: l.teachLessonUnsaid(x.text),
     sub: x.outside ? l.teachLessonUnsaidOutside : l.teachLessonUnsaidUnclear,
   ),
   TaughtLessonState.refused => (
-    mark: _Mark.failed,
+    mark: TaughtMark.failed,
     title: x.text.isEmpty ? l.teachLessonRefusedBare : l.teachLessonRefused(x.text),
     sub: _refusedText(x.refused, l),
   ),
-  TaughtLessonState.replaced => (mark: _Mark.off, title: l.teachLessonReplaced, sub: x.text),
-  _ => (mark: _Mark.off, title: l.teachLessonRemoved, sub: x.text),
+  TaughtLessonState.replaced => (mark: TaughtMark.off, title: l.teachLessonReplaced, sub: x.text),
+  _ => (mark: TaughtMark.off, title: l.teachLessonRemoved, sub: x.text),
 };
 
 /// 「李娜 11 月教的」
@@ -487,7 +487,7 @@ class _AicTaughtState extends ConsumerState<AicTaught> {
       spacing: 10,
       children: [
         if (tt != null)
-          _One(
+          TaughtOne(
             mark: tt.mark,
             title: tt.title,
             sub: tt.sub,
@@ -502,7 +502,7 @@ class _AicTaughtState extends ConsumerState<AicTaught> {
                 : null,
           ),
         if (lt != null)
-          _One(
+          TaughtOne(
             mark: lt.mark,
             title: swapped == null ? lt.title : l.teachSwapped,
             children: [

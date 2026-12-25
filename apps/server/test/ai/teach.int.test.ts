@@ -5,14 +5,19 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import type {
   AiCommand,
+  AiOffer,
+  AiShareOffer,
   AiTaught,
   CreatedLesson,
   LessonRow,
   RememberedList,
+  SharedMemories,
+  SkillDetail,
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AiReviewer } from '../../src/ai/guard.ts';
+import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { recallTools } from '../../src/ai/recall-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { teachTools } from '../../src/ai/teach-tools.ts';
@@ -22,11 +27,13 @@ import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import {
+  memoryItems,
   projects,
   repos,
   repoTargets,
   roleBindings,
   roles,
+  sharedLessons,
   users,
   workspaceMembers,
 } from '../../src/db/schema/index.ts';
@@ -144,7 +151,7 @@ beforeAll(async () => {
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200, pollMs: 100 },
     name: 'worker',
     notifications: notes,
-    tools: [...workTools(deps), ...recallTools(deps, 0), ...teachTools(deps)],
+    tools: [...workTools(deps), ...memoryTools(deps), ...recallTools(deps, 0), ...teachTools(deps)],
     reviewer: async () => verdict,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -152,6 +159,8 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   verdict = { allow: true, reason: 'said so' };
+  await su.query('delete from memory_items');
+  await su.query('delete from ai_offer_answers');
   await su.query('delete from shared_lessons');
 });
 afterEach(() => {
@@ -609,5 +618,388 @@ describe('教一次', () => {
       expect(all).not.toContain('绝不能传出去');
       expect(all).not.toContain(session);
     }
+  });
+});
+
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY);
+/** AI 替这个人记下的几件，全队也用得上 */
+const jotted = (who: Who, texts: string[], projectId: string | null = null, days = 0) =>
+  withWorkspaceTx(db, who, async (tx, ctx) => {
+    const ids: string[] = [];
+    for (const [i, text] of texts.entries())
+      ids.push(
+        (
+          await insertRow(tx, ctx, memoryItems, {
+            ownerUserId: who.userId,
+            text,
+            projectId,
+            share: 'suggested',
+            sourceTrust: 'trusted',
+            createdAt: new Date(ago(days).getTime() + i),
+          })
+        ).id,
+      );
+    return ids;
+  });
+const offersOf = async (who: Who) => {
+  const r = await call(who, 'GET', '/ai/offers');
+  expect(r.status).toBe(200);
+  return r.body.items as AiOffer[];
+};
+const shareOf = async (who: Who) =>
+  (await offersOf(who)).find((o): o is AiShareOffer => o.kind === 'share');
+const answer = (who: Who, id: string, yes: boolean) =>
+  call(who, 'POST', '/ai/offers/answer', { id, yes });
+const share = (who: Who, items: object[], declined: string[] = []) =>
+  call(who, 'POST', '/lessons/from-memories', { items, declined });
+/** 上次答的挪到这么多天以前 */
+const answeredAgo = (days: number) =>
+  su.query('update ai_offer_answers set answered_at = $1', [ago(days)]);
+const memoryOf = async (id: string) =>
+  (
+    await su.query<{ status: string; share: string; lesson_id: string | null }>(
+      'select status, share, lesson_id from memory_items where id = $1',
+      [id],
+    )
+  ).rows[0]!;
+
+describe('告诉全队', () => {
+  it('AI 自己记的分清是谁的事；攒满 5 件才问，改字、去掉、等点头、点了头个人那条就没了，一周只问一次', async () => {
+    const session = await mainOf(lina);
+    const remember = (text: string, about: string) => [{ name: 'remember', args: { text, about } }];
+    const { told } = await say(lina, session, {
+      calls: [
+        remember('我习惯先看结论', 'me'),
+        remember('导出走异步任务', '考勤'),
+        remember('测试环境周三晚上重置', 'team'),
+        remember('排班表按周分表', '考勤'),
+        remember('发版前要跑回归', 'team'),
+        remember('算薪在夜里跑', '薪酬机密'),
+      ],
+      note: '私下说一句绝不能传出去的话',
+      say: `Done ${++turnNo}.`,
+    });
+    // 他看不到的地方当没有，也不告诉他有
+    expect(told).toContain('考勤');
+    expect(told).not.toContain('薪酬机密');
+    // 本人的不算，还差一件
+    expect(await shareOf(lina)).toBeUndefined();
+    await jotted(lina, ['提示文案不带句号']);
+    const card = (await shareOf(lina))!;
+    expect(card.items.map((x) => [x.text, x.place])).toEqual([
+      ['导出走异步任务', '考勤'],
+      ['测试环境周三晚上重置', null],
+      ['排班表按周分表', '考勤'],
+      ['发版前要跑回归', null],
+      ['提示文案不带句号', null],
+    ]);
+    expect(await shareOf(boss)).toBeUndefined();
+    // 本人的 AI 同事不用等，马上能用
+    await say(lina, session, { calls: [], say: `Done ${++turnNo}.` });
+    expect(asked.at(-1)!.messages.join('\n')).toContain('[考勤] 导出走异步任务');
+
+    const [first, second, third, dropped, last] = card.items;
+    const pick = (x: AiShareOffer['items'][number], text?: string) => ({
+      memory_id: x.memory_id,
+      rev: x.rev,
+      ...(text ? { text } : {}),
+    });
+    const done = await share(
+      lina,
+      [pick(first!, '导出一律走异步任务'), pick(second!), pick(third!), pick(last!)],
+      [dropped!.memory_id],
+    );
+    expect(done.status).toBe(200);
+    expect((done.body as SharedMemories).items).toEqual(
+      [first, second, third, last].map((x) => ({
+        memory_id: x!.memory_id,
+        state: 'pending',
+        deciders: ['teach'],
+        refused: null,
+      })),
+    );
+    const kept = (await lessons()).map((x) => [x.text, x.status, x.project_id]);
+    expect(kept).toHaveLength(4);
+    expect(kept).toEqual(
+      expect.arrayContaining([
+        ['导出一律走异步任务', 'pending', attendance],
+        ['测试环境周三晚上重置', 'pending', null],
+        ['排班表按周分表', 'pending', attendance],
+        ['提示文案不带句号', 'pending', null],
+      ]),
+    );
+    expect((await memoryOf(dropped!.memory_id)).share).toBe('declined');
+    // 等点头的只列一次
+    const book = (await call(lina, 'GET', '/remembered')).body as RememberedList;
+    expect(book.items.filter((x) => x.text.includes('重置'))).toHaveLength(1);
+
+    // 一周不出第二次；过了一周只问新攒的
+    await jotted(lina, ['新一', '新二', '新三', '新四', '新五']);
+    expect(await shareOf(lina)).toBeUndefined();
+    await answeredAgo(6);
+    expect(await shareOf(lina)).toBeUndefined();
+    await answeredAgo(8);
+    expect((await shareOf(lina))!.items.map((x) => x.text)).toEqual([
+      '新一',
+      '新二',
+      '新三',
+      '新四',
+      '新五',
+    ]);
+
+    // 点了头，个人那条删掉；不同意的留着，但不再问
+    const waiting = (await call(boss, 'GET', '/remembered')).body as RememberedList;
+    const row = (text: string) => waiting.items.find((x) => x.text === text)!;
+    const decide = (text: string, how: string) =>
+      call(boss, 'POST', `/lessons/${row(text).ref.id}/${how}`, { rev: row(text).rev });
+    expect((await decide('测试环境周三晚上重置', 'approve')).status).toBe(200);
+    expect((await decide('提示文案不带句号', 'reject')).status).toBeLessThan(300);
+    expect((await memoryOf(second!.memory_id)).status).toBe('deleted');
+    expect((await memoryOf(last!.memory_id)).status).toBe('active');
+    expect((await shareOf(lina))!.items).toHaveLength(5);
+
+    // 对话原文和会话号不进共用的表、通知和操作记录
+    for (const table of ['shared_lessons', 'ai_offer_answers', 'notifications', 'events']) {
+      const { rows } = await su.query(`select x::text as x from ${table} x`);
+      const all = rows.map((r) => r.x as string).join('\n');
+      expect(all.length).toBeGreaterThan(0);
+      expect(all).not.toContain('绝不能传出去');
+      expect(all).not.toContain(session);
+    }
+  });
+
+  it('最早一件满 7 天也问；能点头的人交上去马上生效；先不就下周再问', async () => {
+    const [a] = await jotted(boss, ['接口超时统一 30 秒'], null, 6);
+    expect(await shareOf(boss)).toBeUndefined();
+    await su.query('update memory_items set created_at = $1 where id = $2', [ago(8), a]);
+    expect((await shareOf(boss))!.items).toHaveLength(1);
+    expect((await answer(boss, 'share', false)).status).toBe(200);
+    expect(await shareOf(boss)).toBeUndefined();
+    expect((await answer(boss, 'share', false)).body).toMatchObject({ code: 'offer.gone' });
+    await answeredAgo(8);
+    const [x] = (await shareOf(boss))!.items;
+    const done = await share(boss, [{ memory_id: x!.memory_id, rev: x!.rev }]);
+    expect(done.body.items).toEqual([
+      { memory_id: a, state: 'active', deciders: [], refused: null },
+    ]);
+    expect((await memoryOf(a!)).status).toBe('deleted');
+    expect(await lessons()).toMatchObject([{ text: '接口超时统一 30 秒', status: 'active' }]);
+  });
+
+  it('一条没成不影响别的；一条都没成不算答过；别人的交不上去', async () => {
+    const [a, b] = await jotted(boss, ['审批按钮要防重复点', '日志保留三十天'], approval, 9);
+    const bad = await share(boss, [
+      { memory_id: a, rev: 9 },
+      { memory_id: b, rev: 0, text: 'password=Hunter2Hunter2' },
+    ]);
+    expect((bad.body as SharedMemories).items).toMatchObject([
+      { state: 'refused', refused: { code: 'common.rev_conflict' } },
+      { state: 'refused' },
+    ]);
+    expect(await lessons()).toEqual([]);
+    expect((await shareOf(boss))!.items).toHaveLength(2);
+    const mixed = await share(boss, [
+      { memory_id: a, rev: 0 },
+      { memory_id: b, rev: 9 },
+    ]);
+    expect(mixed.body.items.map((x: { state: string }) => x.state)).toEqual(['active', 'refused']);
+    expect(await shareOf(boss)).toBeUndefined();
+
+    const [c] = await jotted(boss, ['只有我知道'], null, 9);
+    expect((await share(lina, [{ memory_id: c, rev: 0 }], [c!])).body.items).toMatchObject([
+      { state: 'refused', refused: { code: 'lesson.not_found' } },
+    ]);
+    expect(await memoryOf(c!)).toMatchObject({ status: 'active', share: 'suggested' });
+  });
+});
+
+describe('整理成 Skill', () => {
+  it('一个项目记到 30 件，问能管 Skill 的人；说好就开话题写，用了以后写进去的几条停用', async () => {
+    const rules = (n: number, from = 0) =>
+      withWorkspaceTx(db, boss, async (tx, ctx) => {
+        const out: string[] = [];
+        for (let i = from; i < from + n; i++) {
+          const v = {
+            projectId: approval,
+            text: `第 ${i} 条做法`,
+            status: 'active' as const,
+            proposedBy: boss.userId,
+            source: 'manual' as const,
+            sourceTrust: 'trusted' as const,
+          };
+          out.push((await insertRow(tx, ctx, sharedLessons, v)).id);
+        }
+        return out;
+      });
+    const ids = await rules(29);
+    expect(await offersOf(boss)).toEqual([]);
+    ids.push(...(await rules(1, 29)));
+    const [o] = await offersOf(boss);
+    expect(o).toMatchObject({
+      kind: 'skill',
+      id: `skill:${approval}`,
+      project: { id: approval, name: '审批中心' },
+      count: 30,
+    });
+    // 管不了 Skill 的看不到这一句，替别人答也不行
+    expect(await offersOf(lina)).toEqual([]);
+    expect((await answer(lina, o!.id, true)).body).toMatchObject({ code: 'offer.gone' });
+
+    // 两端同时点：只办一次
+    const both = await Promise.all([answer(boss, o!.id, true), answer(boss, o!.id, true)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const { skill_id: skillId, session_id: topic } = both.find((r) => r.status === 200)!.body;
+    expect(await offersOf(boss)).toEqual([]);
+    const read = async () =>
+      (await call(boss, 'GET', `/skills/${skillId}`)).body as SkillDetail & { rev: number };
+    let skill = await read();
+    expect(skill).toMatchObject({ project_id: approval, status: 'draft', load_mode: 'on_demand' });
+    for (const end = Date.now() + 20_000; ; await wait(50)) {
+      const d = await readAiSession(db, boss, topic, {});
+      if (!d.turn && d.items.some((x) => x.kind === 'assistant')) break;
+      if (Date.now() > end) throw new Error('the topic never answered');
+    }
+
+    // 没写进去的那一条留着
+    const kept = ids.pop()!;
+    const body = '# 审批的做法\n1. 先看结论。';
+    const suggest = (lesson_ids: string[]) => ({
+      name: 'suggest_skill',
+      args: { skill: skillId, rev: skill.rev, body, lesson_ids },
+    });
+    await say(boss, topic, {
+      calls: [
+        [{ name: 'project_rules', args: { project: '审批中心' } }],
+        [suggest([randomUUID()])],
+        [suggest(ids)],
+      ],
+      say: `Done ${++turnNo}.`,
+    });
+    const heard = asked.at(-1)!.messages;
+    expect(heard.some((m) => m.includes(`${kept} 第 29 条做法`))).toBe(true);
+    expect(heard.some((m) => m.includes('some lesson_ids are not rules in use'))).toBe(true);
+    const drawn = (await readAiSession(db, boss, topic, {})).items.findLast((x) => x.suggestion);
+    expect(drawn!.suggestion).toMatchObject({ skill_id: skillId, body, lesson_ids: ids });
+
+    const saved = await call(boss, 'PUT', `/skills/${skillId}/draft`, {
+      name: skill.name,
+      description: '审批的规矩',
+      body,
+      lesson_ids: ids,
+      rev: skill.rev,
+    });
+    expect(saved.status).toBe(200);
+    // 存了草稿还没启用，记住的照旧
+    expect((await lessons()).filter((x) => x.status === 'active')).toHaveLength(30);
+    skill = await read();
+    const used = await call(boss, 'POST', `/skills/${skillId}/rollout`, {
+      rev: skill.rev,
+      publish_draft: true,
+      projects: [{ project_id: approval, enabled: true }],
+    });
+    expect(used.status).toBe(200);
+    expect((await lessons()).filter((x) => x.status === 'active')).toMatchObject([
+      { text: '第 29 条做法' },
+    ]);
+
+    // 一个项目 30 天最多一次
+    await rules(30, 30);
+    await answeredAgo(29);
+    expect(await offersOf(boss)).toEqual([]);
+    await answeredAgo(31);
+    expect(await offersOf(boss)).toHaveLength(1);
+  });
+});
+
+describe('两个仓库总一起改', () => {
+  /** 一个项目带一个仓库 */
+  const side = (slug: string) =>
+    withWorkspaceTx(db, boss, async (tx, ctx) => ({
+      project: (await insertRow(tx, ctx, projects, { name: slug, slug })).id,
+      repo: (
+        await insertRow(tx, ctx, repos, {
+          sourceType: 'local',
+          path: `demo/${slug}`,
+          cloneUrl: `file:///nowhere/${slug}.git`,
+          defaultBranch: 'main',
+        })
+      ).id,
+    }));
+  const place = (x: { project: string; repo: string }) =>
+    withWorkspaceTx(db, boss, (tx, ctx) =>
+      insertRow(tx, ctx, repoTargets, {
+        projectId: x.project,
+        repoId: x.repo,
+        probeState: 'done',
+        autoDetectedMeta: {},
+      }),
+    );
+  /** 一张单在这个仓库里合并过代码 */
+  const merged = async (ticketId: string, x: { project: string; repo: string }, days = 1) => {
+    const c = await su.connect();
+    try {
+      await c.query('set session_replication_role = replica');
+      await c.query(
+        `insert into merge_requests (workspace_id, project_id, ticket_id, round_id, repo_id, direction,
+           source_branch, target_branch, state, updated_at)
+         values ($1, $2, $3, $4, $5, 'to_main', 'fix', 'main', 'merged', $6)`,
+        [boss.workspaceId, x.project, ticketId, randomUUID(), x.repo, ago(days)],
+      );
+    } finally {
+      await c.query('set session_replication_role = origin');
+      c.release();
+    }
+  };
+
+  it('60 天内 3 张单两边都合过代码才问；同意就放到一起，不要的 90 天内不再问', async () => {
+    const web = await side('a-web');
+    const api = await side('a-api');
+    await place(web);
+    await place(api);
+    // 一张单改完一边、复测没过又换到另一边：换了单号还是同一张
+    const moved = async (days = 1) => {
+      const now = await ticket('一起改的');
+      const before = randomUUID();
+      const c = await su.connect();
+      await c.query('set session_replication_role = replica');
+      await c.query('update ticket_requests set moved_from_ticket_id = $1 where ticket_id = $2', [
+        before,
+        now.id,
+      ]);
+      await c.query('set session_replication_role = origin');
+      c.release();
+      await merged(before, web, days);
+      await merged(now.id, api, days);
+    };
+    await moved();
+    await moved();
+    await moved(61);
+    expect(await offersOf(boss)).toEqual([]);
+    await moved();
+    const [o] = await offersOf(boss);
+    expect(o).toMatchObject({
+      kind: 'together',
+      repo: { id: api.repo, name: 'demo/a-api' },
+      other: { id: web.repo, name: 'demo/a-web' },
+      project: { id: web.project, name: 'a-web' },
+      tickets: 3,
+    });
+    expect(await offersOf(lina)).toEqual([]);
+
+    expect((await answer(boss, o!.id, false)).status).toBe(200);
+    expect(await offersOf(boss)).toEqual([]);
+    await answeredAgo(89);
+    expect(await offersOf(boss)).toEqual([]);
+    await answeredAgo(91);
+    expect((await answer(boss, o!.id, true)).status).toBe(200);
+    const { rows } = await su.query(
+      'select project_id from repo_targets where repo_id = $1 and deleted_at is null',
+      [api.repo],
+    );
+    expect(rows).toEqual([{ project_id: web.project }]);
+    // 已经在一起了，不再问
+    await su.query('delete from ai_offer_answers');
+    expect(await offersOf(boss)).toEqual([]);
   });
 });

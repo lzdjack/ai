@@ -25,7 +25,8 @@ const sessionOf = (d: WorkToolDeps, who: AiToolWho) =>
     return s ?? null;
   });
 
-const why = (e: ApiFailure) =>
+/** 拒绝的原因写给模型看；没有这个地方时把他看得到的列出来 */
+export const why = (e: ApiFailure) =>
   e instanceof NoSuchPlace
     ? `${e.code} (places this person sees: ${e.seen.slice(0, 20).join(', ') || 'none'})`
     : e.data

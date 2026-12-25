@@ -153,6 +153,7 @@ class _Server implements HttpClientAdapter {
           'body': body['body'],
           'saved_at': _now,
           'saved_by': 'u1',
+          'lesson_ids': <String>[],
         };
         return _json(200, _detail(skills.first));
     }

@@ -18,6 +18,7 @@ import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
 import '../ui/widgets.dart' show CcGlass;
 import '../ui/tab_bar.dart' show ccAiTones;
+import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
@@ -880,6 +881,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
     // in this conversation, so the tool runs as the one who pressed it
     final night = widget.hello ? lastNight(ref.watch(ticketsProvider).value ?? const [], now) : null;
+    final offers = widget.hello ? ref.watch(mainOffersProvider) : const <AiOffer>[];
     final later = <(DateTime, Widget)>[
       if (night != null)
         (night.at, AicNightBlock(night, key: const ValueKey('night'), onUnbuilt: widget.onUnbuilt ?? () {})),
@@ -896,6 +898,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               press: (text, r) => ref.read(aiSessionProvider(widget.sessionId).notifier).send(text, refs: [r]),
             ),
           ),
+      for (final o in offers)
+        (
+          offerOf(o).at,
+          AicOffer(o, key: ValueKey('o${offerOf(o)}'), onDone: () => ref.read(answeredOffersProvider.notifier).add(o)),
+        ),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     List<Widget> settledUntil(String? at, {bool all = false}) {
       if (at == null && !all) return const [];
@@ -1226,7 +1233,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             child: Text(l.aicOlder, style: TextStyle(fontSize: 12, color: c.inkBlue)),
           ),
         ),
-      if (widget.hello && d != null && items.isEmpty && night == null) ...[
+      if (widget.hello && d != null && items.isEmpty && night == null && offers.isEmpty) ...[
         AicLine([l.aicWho, shortTime(d.session.createdAt, l, now)].join(' · ')),
         Text(l.mAicHello, style: say),
         const TeamTaughtRow(),

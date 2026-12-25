@@ -44,6 +44,7 @@ import {
   pluginSettings,
   pushSettings,
   learningLimits,
+  offerLimits,
   learningSettings,
   secondReviewSettings,
   sourceSettings,
@@ -59,6 +60,7 @@ import { configureSkills } from './service/skill-service.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
 import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
+import { configureOffers } from './service/offer-service.ts';
 import { runnerProvider } from './service/runner-provider.ts';
 
 const role = process.argv[2] ?? 'all';
@@ -77,6 +79,7 @@ configureGitAddresses(addressAllowed);
 // how much of what the team wrote down a round carries, wherever the round is started (06 §16.20)
 configureRoundLessons(c.CC_AI_ROUND_LESSON_TOKENS);
 configureLearning(learningLimits(c));
+configureOffers(offerLimits(c));
 configureSkills({ catalogMax: c.CC_AI_SKILL_CATALOG_MAX, staleDays: c.CC_LEARNING_STALE_DAYS });
 // the master key is read only where keys are used: never in an AI worker (06 §16.2 D9)
 const sources = role === 'ai-worker' ? null : await sourceSettings(c);

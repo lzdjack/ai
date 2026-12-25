@@ -145,7 +145,10 @@ import type {
   AiFeedItem,
   AiFeedList,
   AiFeedQuery,
+  AiOfferList,
   AiProactiveConfig,
+  AnsweredAiOffer,
+  SharedMemories,
   AiReceipt,
   AiRoutine,
   AiRoutineDetail,
@@ -1132,6 +1135,10 @@ export function aiCalls(ws: string): AiCalls {
     editMemory: (id, body) => call<AiMemory>('PATCH', `${a}/memories/${id}`, body),
     confirmMemory: (id) => call<AiMemory>('POST', `${a}/memories/${id}/confirm`),
     deleteMemory: (id) => call<unknown>('DELETE', `${a}/memories/${id}`),
+    offers: () => call<AiOfferList>('GET', `${a}/offers`),
+    answerOffer: (body) => call<AnsweredAiOffer>('POST', `${a}/offers/answer`, body),
+    shareMemories: (body) =>
+      call<SharedMemories>('POST', `/v1/workspaces/${ws}/lessons/from-memories`, body),
     feed: (q?: AiFeedQuery) =>
       call<AiFeedList>(
         'GET',

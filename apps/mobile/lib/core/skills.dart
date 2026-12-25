@@ -80,7 +80,13 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
   }
 
   /// 保存: the draft of this Skill, or a new draft Skill.
-  Future<SkillDetail> save({required String name, required String description, required String body}) {
+  /// [lessons]：AI 写进这一版的那几条，启用以后它们不再单独带上；空 = 还是原来那几条
+  Future<SkillDetail> save({
+    required String name,
+    required String description,
+    required String body,
+    List<String>? lessons,
+  }) {
     final d = state.value;
     final desc = description.trim();
     if (d == null) {
@@ -103,7 +109,7 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
       (api) => api.skills.putWorkspacesSkillsBySidDraft(
         ws: _ws,
         sid: d.id,
-        body: SaveSkillDraftRequest(name: name.trim(), description: desc, body: body, rev: d.rev),
+        body: SaveSkillDraftRequest(name: name.trim(), description: desc, body: body, rev: d.rev, lessonIds: lessons),
       ),
     );
   }

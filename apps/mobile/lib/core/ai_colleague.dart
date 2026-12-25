@@ -799,6 +799,48 @@ final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResult
   }
 });
 
+/// 主对话里 AI 主动问的一句（SE9b，ai-offers.tsx useAiOffers）：告诉全队、整理成 Skill、两个仓库放在一起；会话列表重读时
+/// 跟着重读
+final aiOffersProvider = FutureProvider.autoDispose<List<AiOffer>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiSessionsProvider);
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiOffers(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+({String id, DateTime at}) offerOf(AiOffer o) => switch (o) {
+  AiOfferAiOfferShare(:final id, :final at) => (id: id, at: at),
+  AiOfferAiOfferSkill(:final id, :final at) => (id: id, at: at),
+  AiOfferAiOfferTogether(:final id, :final at) => (id: id, at: at),
+};
+
+/// 同一件事过一阵再问，是新的一次
+bool sameOffer(AiOffer a, AiOffer b) => offerOf(a) == offerOf(b);
+
+/// 答了「好」的几句，留在原地说结果
+final answeredOffersProvider = NotifierProvider.autoDispose<AnsweredOffers, List<AiOffer>>(AnsweredOffers.new);
+
+class AnsweredOffers extends Notifier<List<AiOffer>> {
+  @override
+  List<AiOffer> build() {
+    ref.watch(authProvider.select((a) => a.workspaceId));
+    return const [];
+  }
+
+  void add(AiOffer o) => state = [...state, o];
+}
+
+/// 主对话里要显示的几句：答过的，加上还没答的
+final mainOffersProvider = Provider.autoDispose<List<AiOffer>>((ref) {
+  final done = ref.watch(answeredOffersProvider);
+  final asked = ref.watch(aiOffersProvider).value ?? const <AiOffer>[];
+  return [...done, ...asked.where((o) => !done.any((x) => sameOffer(x, o)))];
+});
+
 /// AI 记住的（SE5a，ai-memory.tsx useRemembered）：一个列表，等我点头的在前；「话题和任务」最下面那一行的数字也用它。
 final rememberedProvider = AsyncNotifierProvider.autoDispose<RememberedNotifier, RememberedList>(
   RememberedNotifier.new,

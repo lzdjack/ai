@@ -102,7 +102,7 @@ export function changeTicketProject(
 }
 
 /** 人嘴里的地方是哪个：名字一样的，没有就找唯一一个包含它的；只在他看得到的里面找 */
-async function placeNamed(tx: Tx, userId: string, name: string) {
+export async function placeNamed(tx: Tx, userId: string, name: string) {
   const rows = await tx
     .select({ id: projects.id, name: projects.name })
     .from(projects)

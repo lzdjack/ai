@@ -2018,6 +2018,32 @@
   align-items: center;
   justify-content: center;
 }
+.aic-share-h {
+  padding-bottom: 10px;
+}
+.aic-share-row,
+.aic-share-more {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.aic-share-row {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+.aic-share-row > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aic-share-row > .rv-plain {
+  flex: none;
+}
+.aic-share-more {
+  text-align: left;
+}
+.aic-offer-done > svg {
+  flex: none;
+  color: var(--ink-green);
+}
 .aic-taught-old {
   align-items: flex-start;
   line-height: 1.5;

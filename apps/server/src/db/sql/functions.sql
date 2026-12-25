@@ -315,6 +315,17 @@ $$;
 revoke all on function app_settle_notices(text, uuid, text[], text) from public;
 grant execute on function app_settle_notices(text, uuid, text[], text) to cc_app;
 
+-- 本人记下的一条已经是全队的了：同意的常常是别人，而个人的记忆只有本人读得到，所以在这里跨过去删掉（06 §16.20.1 第 20 条）
+create or replace function app_memory_shared(p_lesson uuid) returns void
+language sql volatile security definer set search_path = public, pg_temp as $$
+  update memory_items
+     set status = 'deleted', deleted_at = now(), rev = rev + 1, updated_at = now()
+   where workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+     and lesson_id = p_lesson and deleted_at is null
+$$;
+revoke all on function app_memory_shared(uuid) from public;
+grant execute on function app_memory_shared(uuid) to cc_app;
+
 -- ---------- 同域同事自动加入 (M3o, 06 §10.1) ----------
 
 -- At sign-up (or asking again): a person whose address is proven joins the workspace that verified

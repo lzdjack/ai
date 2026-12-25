@@ -213,6 +213,11 @@ export const ConfigSchema = Type.Object({
   CC_LEARNING_MIN_SAME: Type.Integer({ minimum: 2, maximum: 20, default: 2 }),
   CC_LEARNING_QUIET_DAYS: Type.Integer({ minimum: 0, maximum: 365, default: 30 }),
   CC_LEARNING_DAILY_TOKENS: Type.Integer({ minimum: 0, default: 100_000 }),
+  // 主对话里问的一句（06 §16.20.1 第 20、27 条）：AI 替本人记下、全队也用得上的，攒几件或最早一件满几天就问要不要
+  // 告诉全队；一个项目记到几件就问要不要整理成一份 Skill
+  CC_LEARNING_SHARE_AFTER_ITEMS: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),
+  CC_LEARNING_SHARE_AFTER_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 7 }),
+  CC_LEARNING_SKILL_AFTER_ITEMS: Type.Integer({ minimum: 2, maximum: 50, default: 30 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址
   CC_AUTH_SECRET: Secret,

@@ -3100,6 +3100,98 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/offers": {
+      "get": {
+        "operationId": "getWorkspacesAiOffers",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiOfferList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/offers/answer": {
+      "post": {
+        "operationId": "postWorkspacesAiOffersAnswer",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerAiOfferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnsweredAiOffer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/proactive": {
       "get": {
         "operationId": "getWorkspacesAiProactive",
@@ -6348,6 +6440,57 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreatedLesson"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/lessons/from-memories": {
+      "post": {
+        "operationId": "postWorkspacesLessonsFromMemories",
+        "tags": [
+          "lessons"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareMemoriesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedMemories"
                 }
               }
             }
@@ -18563,6 +18706,157 @@
           }
         }
       },
+      "AiOffer": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiOfferShare"
+          },
+          {
+            "$ref": "#/components/schemas/AiOfferSkill"
+          },
+          {
+            "$ref": "#/components/schemas/AiOfferTogether"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "share": "#/components/schemas/AiOfferShare",
+            "skill": "#/components/schemas/AiOfferSkill",
+            "together": "#/components/schemas/AiOfferTogether"
+          }
+        }
+      },
+      "AiOfferList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiOffer"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiOfferShare": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "at",
+          "items"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "share"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareOfferItem"
+            }
+          }
+        }
+      },
+      "AiOfferSkill": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "at",
+          "project",
+          "count"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "project": {
+            "$ref": "#/components/schemas/PolicyProject"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "AiOfferTogether": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "at",
+          "repo",
+          "other",
+          "project",
+          "tickets"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "together"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/PolicyProject"
+          },
+          "other": {
+            "$ref": "#/components/schemas/PolicyProject"
+          },
+          "project": {
+            "$ref": "#/components/schemas/PolicyProject"
+          },
+          "tickets": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "AiOpenTurnState": {
         "enum": [
           "running",
@@ -19811,7 +20105,8 @@
           "rev",
           "name",
           "description",
-          "body"
+          "body",
+          "lesson_ids"
         ],
         "properties": {
           "skill_id": {
@@ -19831,6 +20126,13 @@
           },
           "body": {
             "type": "string"
+          },
+          "lesson_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -20378,6 +20680,24 @@
           }
         }
       },
+      "AnswerAiOfferRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "yes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "yes": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "AnswerInfoRequestRequest": {
         "type": "object",
         "required": [
@@ -20420,6 +20740,25 @@
           }
         },
         "additionalProperties": false
+      },
+      "AnsweredAiOffer": {
+        "type": "object",
+        "required": [
+          "skill_id",
+          "session_id"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
       },
       "ApiError": {
         "type": "object",
@@ -32142,6 +32481,14 @@
           },
           "rev": {
             "type": "integer"
+          },
+          "lesson_ids": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         },
         "additionalProperties": false
@@ -33049,6 +33396,136 @@
         },
         "additionalProperties": false
       },
+      "ShareMemoriesRequest": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ShareMemory"
+            }
+          },
+          "declined": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShareMemory": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "rev"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShareOfferItem": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "rev",
+          "text",
+          "place"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SharedMemories": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedMemory"
+            }
+          }
+        }
+      },
+      "SharedMemory": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "state",
+          "deciders",
+          "refused"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "pending",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "deciders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "refused": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
       "SkillDetail": {
         "type": "object",
         "required": [
@@ -33186,7 +33663,8 @@
           "description",
           "body",
           "saved_at",
-          "saved_by"
+          "saved_by",
+          "lesson_ids"
         ],
         "properties": {
           "name": {
@@ -33204,6 +33682,12 @@
           "saved_by": {
             "type": "string",
             "nullable": true
+          },
+          "lesson_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

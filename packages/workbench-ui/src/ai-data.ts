@@ -14,7 +14,10 @@ import type {
   AiFeedList,
   AiFeedQuery,
   AiItem,
+  AiOfferList,
   AiProactiveConfig,
+  AnsweredAiOffer,
+  AnswerAiOfferRequest,
   AiReceipt,
   AiRef,
   AiRoutine,
@@ -32,6 +35,8 @@ import type {
   RememberedQuery,
   RunAiProactiveResponse,
   SaveAiMemoryRequest,
+  SharedMemories,
+  ShareMemoriesRequest,
   UpdateLessonRequest,
   UpdateAiProactiveConfigRequest,
   AiRoutineList,
@@ -97,6 +102,10 @@ export interface AiCalls {
   editMemory(id: string, body: SaveAiMemoryRequest): Promise<AiMemory>;
   confirmMemory(id: string): Promise<AiMemory>;
   deleteMemory(id: string): Promise<unknown>;
+  /** 主对话里 AI 主动问的一句（SE9b）；告诉全队的「好」走 shareMemories */
+  offers(): Promise<AiOfferList>;
+  answerOffer(body: AnswerAiOfferRequest): Promise<AnsweredAiOffer>;
+  shareMemories(body: ShareMemoriesRequest): Promise<SharedMemories>;
   /** 「动态」收件箱与主动检查（AC7d） */
   feed(q?: AiFeedQuery): Promise<AiFeedList>;
   readFeedItem(id: string): Promise<AiFeedItem>;
