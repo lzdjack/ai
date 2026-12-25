@@ -733,6 +733,8 @@ function attachOf(r: Row, names: Awaited<ReturnType<typeof namesOf>>): RequestVi
   if (!a) return null;
   const repo = a.path.split('/').pop()!;
   if (r.reason === 'not_connected') return { repo, state: 'ask', granted_by: null };
+  if (r.status === 'waiting' && r.reason === 'failed' && a.no_build)
+    return { repo, state: 'no_build', granted_by: null };
   // moved somewhere else since: that place was connected before
   return r.status === 'ticketed' && a.project_id === r.place?.project_id
     ? { repo, state: 'added', granted_by: names.get(a.granted_by ?? '') ?? null }

@@ -105,6 +105,7 @@ export async function goOnAttaching(
 ): Promise<RequestRow> {
   const attach = { ...r.place!.attach!, ...(by ? { accepted_by: by } : {}) };
   delete attach.tries;
+  delete attach.no_build;
   const row = await saveRequest(tx, ctx, r.id, {
     status: 'finding',
     reason: null,
@@ -325,7 +326,8 @@ async function failed(tx: Tx, ctx: ActorCtx, lease: Lease, e: unknown) {
   const hopeless = e instanceof ApiFailure && e.code === 'repo.not_probed';
   const wait = hopeless ? undefined : RETRY_MS[tries];
   if (wait === undefined) {
-    await waitFor(tx, ctx, r, 'failed');
+    const attach = { ...r.place.attach, ...(hopeless ? { no_build: true } : {}) };
+    await waitFor(tx, ctx, { ...r, place: { ...r.place, attach } }, 'failed');
     return;
   }
   await record(tx, ctx, r.id, { tries: tries + 1 });

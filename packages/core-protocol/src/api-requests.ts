@@ -201,12 +201,15 @@ export const RequestHandedTo = Type.Object({
   name: Type.String(),
   at: Nullable(Type.String()),
 });
-export const RequestAttachState = Type.Enum(['ask', 'added']);
+export const RequestAttachState = Type.Enum(['ask', 'added', 'no_build']);
 /** The repository its code is in was not connected (第 40 条); told only to those who manage projects. */
 export const RequestAttach = Type.Object({
   /** its name on the platform */
   repo: Type.String(),
-  /** ask: 「要加进来吗？」 is waiting for them; added: it was connected on the way */
+  /**
+   * ask: 「要加进来吗？」 is waiting for them; added: it was connected on the way; no_build: it is connected, and
+   * its build command has to be filled in before the ticket can be made
+   */
   state: RequestAttachState,
   /** added without asking: whose grant it went by */
   granted_by: Nullable(RequestHelper),

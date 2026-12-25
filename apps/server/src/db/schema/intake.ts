@@ -73,6 +73,8 @@ export interface StoredAttach {
   granted_by?: string;
   /** failures in a row */
   tries?: number;
+  /** it is connected, and nobody knows how to build it: stopped until a person fills that in */
+  no_build?: boolean;
   /** what the search found, for the ticket to be made of */
   found: {
     sure: boolean;

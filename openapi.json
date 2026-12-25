@@ -29216,7 +29216,8 @@
       "RequestAttachState": {
         "enum": [
           "ask",
-          "added"
+          "added",
+          "no_build"
         ],
         "type": "string"
       },

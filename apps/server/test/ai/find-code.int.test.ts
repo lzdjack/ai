@@ -1533,6 +1533,7 @@ describe('没接进来的仓库（第 15 项）', () => {
       await attach();
     }
     expect(await rowOf(id)).toMatchObject({ status: 'waiting', reason: 'failed', step: 'repo' });
+    expect(await get('wang', id)).toMatchObject({ attach: null });
     onAsk.clear();
     asked.length = 0;
     const { rev } = await get('wang', id);
@@ -1551,6 +1552,11 @@ describe('没接进来的仓库（第 15 项）', () => {
     expect(await attach()).toEqual([]);
     expect(await rowOf(id)).toMatchObject({ status: 'waiting', reason: 'failed', step: 'ticket' });
     expect(await counts('web')).toEqual({ ...ONE, tickets: 0 });
+    // 说清差的是什么，不和「AI 出了点问题」混在一起
+    expect(await get('wang', id)).toMatchObject({
+      attach: { state: 'no_build', granted_by: null },
+      can: { attach: false, restart: true },
+    });
     await su.query(
       `update repo_targets set manual_overrides = '{"build_command": "make"}'
         where repo_id in (select id from repos where connector_id = $1 and deleted_at is null)
@@ -1559,7 +1565,8 @@ describe('没接进来的仓库（第 15 项）', () => {
     );
     asked.length = 0;
     const { rev: now } = await get('wang', id);
-    await call('wang', 'POST', `/requests/${id}/restart`, { rev: now });
+    const again = await call('wang', 'POST', `/requests/${id}/restart`, { rev: now });
+    expect(again.body).toMatchObject({ status: 'finding', attach: null });
     await attach();
     expect(asked).toEqual([]);
     expect(await get('wang', id)).toMatchObject({ status: 'ticketed' });

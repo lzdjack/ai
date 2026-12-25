@@ -604,6 +604,10 @@ export function AskBlock(p: {
         </button>
       ) : null}
     </Warn>
+  ) : r.attach?.state === 'no_build' ? (
+    <Warn icon={WarnIcon}>
+      <WithRepo say="request.attach.no_build" repo={r.attach.repo} />
+    </Warn>
   ) : r.reason === 'failed' || r.reason === 'skipped_transient' ? (
     <Warn icon={WarnIcon}>{t(`request.wait.${r.reason}`)}</Warn>
   ) : (
@@ -827,7 +831,13 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
         : {
             dot: 'ask',
             title: t('request.rail.find'),
-            sub: t(r.can.attach ? 'request.rail.attach' : 'request.rail.not_found'),
+            sub: t(
+              r.can.attach
+                ? 'request.rail.attach'
+                : r.attach?.state === 'no_build'
+                  ? 'request.rail.no_build'
+                  : 'request.rail.not_found',
+            ),
           },
     {
       dot: over ? 'done' : s === 'needs_help' ? 'ask' : r.ticket ? 'now' : 'next',
