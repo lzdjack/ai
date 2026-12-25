@@ -1,5 +1,7 @@
 // AI 的业务工具都以会话主人的身份跑（docs/06 §16.16）：看见的、能做的和他在页面上一样多。
+import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
+import { aiSessions } from '../db/schema/index.ts';
 import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
@@ -66,6 +68,17 @@ export const acting = <T>(
     requestId: call.idempotencyKey,
   });
 };
+
+/** 发起调用的会话是哪种、属于哪个任务 */
+export async function sessionOf(d: WorkToolDeps, who: AiToolWho) {
+  const [s] = await inRead(ctxOf(d, who), (tx) =>
+    tx
+      .select({ kind: aiSessions.kind, taskId: aiSessions.taskId })
+      .from(aiSessions)
+      .where(eq(aiSessions.id, who.sessionId)),
+  );
+  return s ?? null;
+}
 
 /** 名字对上的、本人看得见的那张单 */
 export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string) {
