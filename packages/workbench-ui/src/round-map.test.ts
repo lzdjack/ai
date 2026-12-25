@@ -2,11 +2,19 @@ import type { RoundImage, RoundRecord, StepLogSection } from '@cloudcraft/core-p
 import { createTranslate } from '@cloudcraft/ui-kit';
 import { describe, expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json';
-import { deliveryRejected, helpReasonText, reasonText } from '@cloudcraft/core-protocol';
 import {
+  deliveryRejected,
+  helpReasonText,
+  PAGE_UNPROVEN,
+  reasonText,
+} from '@cloudcraft/core-protocol';
+import {
+  canAskPage,
   imagePairs,
   keyLines,
+  noPageLine,
   openingStep,
+  posterOf,
   relatedEvidence,
   verifyRows,
   VIDEOS,
@@ -117,6 +125,68 @@ describe('证据与日志的内容', () => {
     ]);
     expect(rows[1]!.plan).toBe('「成员」上出现「张三」');
     expect(rows[1]!.actual).toBe('修前：实际是「加载中」；修后：符合');
+  });
+
+  it('没在页面上跑成：多一行灰色的「没跑成」写原因，跑过的步骤照列；浏览器没打开过就只剩这一行', () => {
+    const plan = { click: { text: '保存' } } as const;
+    const ran = { ok: true, error: null, actual: null, start_ms: null, end_ms: null };
+    const rows = (code: 'before_broke' | 'no_browser' | 'ai_skipped', before: typeof ran | null) =>
+      verifyRows(
+        record({
+          browser:
+            code === 'ai_skipped'
+              ? null
+              : { repo: 'web', env_url: 'http://x', steps: [{ plan, before, after: before }] },
+          no_page: { code, note: code === 'ai_skipped' ? '错在接口里' : null },
+          repos: [{ repo: 'web' } as never],
+          retest_planned: true,
+        }),
+        t,
+        true,
+      ).map((x) => [x.key, x.actual, x.verdict]);
+    const later = ['retest', '审核通过、发到测试环境后再做', 'later'];
+    expect(rows('before_broke', ran)).toEqual([
+      ['step-0', '修前：已执行；修后：已执行', 'pass'],
+      ['page', '修之前那一遍没走到要看的地方', 'unproven'],
+      later,
+    ]);
+    expect(rows('no_browser', null)).toEqual([
+      ['page', '这台执行器打不开浏览器', 'unproven'],
+      later,
+    ]);
+    // the card and the delivery say why the AI left it out: no run to put in the table
+    expect(rows('ai_skipped', null)).toEqual([later]);
+  });
+
+  it('每种没在页面上验的原因都有话说；打回能补上的才让人打回', () => {
+    const codes = [...PAGE_UNPROVEN, 'ai_skipped' as const];
+    for (const code of codes)
+      expect(noPageLine({ code, note: '错在接口里' }, t)).not.toContain('wb.no_page');
+    expect(noPageLine({ code: 'env', note: null }, t)).toBe(
+      '在页面上复现 · 测试环境打不开 · 没跑成',
+    );
+    expect(noPageLine({ code: 'ai_skipped', note: '错在接口里' }, t)).toBe(
+      '没在页面上验：错在接口里',
+    );
+    expect(codes.filter((code) => canAskPage({ code, note: null }))).toEqual([
+      'not_before',
+      'before_broke',
+      'after_broke',
+      'ai_skipped',
+    ]);
+    expect(canAskPage(null)).toBe(false);
+  });
+
+  it('录屏的封面用同一侧最后一张还在的截图', () => {
+    const shots = [
+      image('base-failed'),
+      image('head-list'),
+      image('head-final'),
+      { ...image('head-gone'), purged: true },
+    ];
+    expect(posterOf(shots, 'before')).toBe('base-failed');
+    expect(posterOf(shots, 'after')).toBe('head-final');
+    expect(posterOf([], 'after')).toBeNull();
   });
 
   it('检查写明在哪份代码上跑的：改之前、撤掉修复后、修复后、现有代码', () => {

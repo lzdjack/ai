@@ -391,6 +391,26 @@ String checkLabel(L l, String key) => switch (key) {
   _ => key,
 };
 
+/// Why the page shows nothing about the fix, in the reviewer's words (06 §16.21 第 22 条).
+String noPageText(L l, NoPage x) => switch (x.code) {
+  NoPageCode.noBrowser => l.wbNoPageNoBrowser,
+  NoPageCode.account => l.wbNoPageAccount,
+  NoPageCode.baseBuild => l.wbNoPageBaseBuild,
+  NoPageCode.signIn => l.wbNoPageSignIn,
+  NoPageCode.env => l.wbNoPageEnv,
+  NoPageCode.lost => l.wbNoPageLost,
+  NoPageCode.assets => l.wbNoPageAssets,
+  NoPageCode.notBefore => l.wbNoPageNotBefore,
+  NoPageCode.beforeBroke => l.wbNoPageBeforeBroke,
+  NoPageCode.afterBroke => l.wbNoPageAfterBroke,
+  NoPageCode.aiSkipped => l.wbNoPageAiSkipped(x.note ?? ''),
+  NoPageCode.$unknown => l.rvEvTestedNone,
+};
+
+/// The same as one line among the checks of a delivery.
+String noPageLine(L l, NoPage x) =>
+    x.code == NoPageCode.aiSkipped ? noPageText(l, x) : l.wbNoPageLine(noPageText(l, x));
+
 /// What did not hold, in words: 「类型检查没过」.
 String failedCheckLabel(L l, String key) => switch (key) {
   'repro_fails_before' => l.wbCheckFailedReproFailsBefore,

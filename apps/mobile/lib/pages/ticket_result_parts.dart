@@ -17,7 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart' show aicError;
-import 'review_dock.dart' show FailedChecks;
+import 'review_dock.dart' show FailedChecks, NoPageLine;
 
 /// Two of the acceptance check's runs say one thing to the reviewer (ticket-map.ts ACCEPTANCE_RUNS).
 const _acceptanceRuns = {'acceptance_fails_before', 'acceptance_passes_after'};
@@ -397,6 +397,7 @@ class ResultCard extends ConsumerWidget {
           first: first,
           children: [
             for (final x in resultChecks(l, round)) _Checked(x),
+            if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
             if (failed.isNotEmpty) ...[
               const SizedBox(height: 8),
               FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),

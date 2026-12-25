@@ -119,6 +119,8 @@ export interface DeliveryVM {
   verifiedOn: string;
   /** the checks that held */
   checks: { label: string }[];
+  /** it could have been shown on a page and was not: why, as one more line under them */
+  noPage?: string;
   /** the ones that did not, let through for the reviewer to decide */
   failed?: FailedCheckVM[];
   files: { count: number; add: number; del: number };

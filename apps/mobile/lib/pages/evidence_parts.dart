@@ -126,6 +126,7 @@ class _Evidence extends ConsumerWidget {
       for (final x in r.videos)
         _VideoCard(
           video: x,
+          poster: posterOf(r.images, x.side),
           seen: v.seen.contains('evidence:${videoName(x.side)}'),
           onMark: (s) => mark(videoName(x.side), s),
           onPlay: play(x.side) ?? () {},
@@ -141,11 +142,10 @@ class _Evidence extends ConsumerWidget {
     ];
     final x = r.retest;
     final review = reviewable(d);
-    // a repository checked on a page that this round checked with tests alone: the reviewer can ask for the page
-    final pageable = r.browserRepos.any((n) => r.repos.any((x) => x.repo == n));
     final act = x?.outcome == Outcome.pending
         ? _Act.retest(url: x!.entryUrl)
-        : x == null && r.browser == null && pageable && review?.roundNo == r.roundNo
+        // a page repro that the Bot can still bring
+        : x == null && canAskPage(r.noPage) && review?.roundNo == r.roundNo
         ? _Act.ask(onTap: () => showRejectSheet(context, id, review!, words: l.rvEvTestedAskDraft))
         : null;
     int count(Verdict v) => rows.where((x) => x.verdict == v).length;
@@ -153,6 +153,7 @@ class _Evidence extends ConsumerWidget {
       l.mEvSummary(rows.length, count(Verdict.pass)),
       for (final (n, say) in [
         (count(Verdict.fail) + count(Verdict.untested), l.rvEvSummaryBad),
+        (count(Verdict.unproven), l.rvEvSummaryUnproven),
         (count(Verdict.later), l.rvEvSummaryLater),
         (count(Verdict.waiting), l.rvEvSummaryWaiting),
       ])
@@ -430,9 +431,21 @@ class _ImageCard extends StatelessWidget {
   }
 }
 
+/// Under white text on a page's picture, light or dark: `.wb-shot-tag`.
+const _onPage = Color(0xCC111114);
+
 class _VideoCard extends StatelessWidget {
-  const _VideoCard({required this.video, required this.seen, required this.onMark, required this.onPlay});
+  const _VideoCard({
+    required this.video,
+    required this.poster,
+    required this.seen,
+    required this.onMark,
+    required this.onPlay,
+  });
   final RoundVideo video;
+
+  /// the evidence id of what it came to; null: no screenshot of that side
+  final String? poster;
   final bool seen;
   final ValueChanged<bool> onMark;
   final VoidCallback onPlay;
@@ -447,43 +460,59 @@ class _VideoCard extends StatelessWidget {
     final gone = x.purged
         ? l.rvEvVideoGonePurged
         : x.videoId == null
-        ? l.rvEvVideoGoneLost
+        ? switch (x.noVideo) {
+            RoundVideoNoVideo.noEncoder => l.rvPvNoVideoNoEncoder,
+            RoundVideoNoVideo.encodeFailed => l.rvPvNoVideoEncodeFailed,
+            _ => l.rvEvVideoGoneLost,
+          }
         : null;
     return _Card(
       thumb: gone != null
           ? _Gone(icon: CupertinoIcons.play_fill, title: gone)
           : GestureDetector(
               onTap: onPlay,
-              child: Container(
-                color: c.terminalBg,
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(color: c.btnPriBg, shape: BoxShape.circle),
-                      child: const Icon(CupertinoIcons.play_fill, size: 13, color: Color(0xFFFFFFFF)),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (poster case final p?) EvidenceImage(p) else ColoredBox(color: c.terminalBg),
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: after ? c.btnOkBg : _onPage,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        l.rvEvVideoTag(side, clock(x.durationMs)),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFFFFFFF)),
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      l.rvEvVideoTag(side, clock(x.durationMs)),
-                      style: TextStyle(fontSize: 11, color: c.terminalText),
+                  ),
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(color: _onPage, shape: BoxShape.circle),
+                      child: const Icon(CupertinoIcons.play_fill, size: 11, color: Color(0xFFFFFFFF)),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
       tag: CcTag(side, tone: after ? CcTagTone.green : CcTagTone.orange),
       label: l.rvEvVideo,
+      ring: after && !seen && gone == null,
       seen: gone == null ? seen : null,
       onMark: onMark,
     );
   }
 }
 
-/// What stands in for page screenshots when the round has none (定稿图 `移动端-证据-没在页面上验过`): checked by tests,
+/// What stands beside or in place of page screenshots (定稿图 `移动端-证据-没在页面上验过`): not shown on a page and why,
 /// waiting for the retest in the test environment, or retested there.
 class _VerifyCard extends StatelessWidget {
   const _VerifyCard({required this.r});
@@ -492,7 +521,7 @@ class _VerifyCard extends StatelessWidget {
   static bool shows(RoundRecord r) =>
       r.retest?.outcome == Outcome.pending ||
       r.retest?.outcome == Outcome.passed ||
-      (r.browser == null && r.repos.isNotEmpty);
+      (!shownOnPage(r) && r.repos.isNotEmpty);
 
   @override
   Widget build(BuildContext context) {
@@ -526,19 +555,16 @@ class _VerifyCard extends StatelessWidget {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: ink == c.inkGreen && edge == c.hair ? c.text : ink,
-              ),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: edge == c.hair ? c.text : ink),
             ),
             if (sub.isNotEmpty) ...[
               const SizedBox(height: 3),
               Text(
                 sub,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: c.text2),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: c.text2, height: 1.3),
               ),
             ],
           ],
@@ -579,22 +605,32 @@ class _VerifyCard extends StatelessWidget {
       );
     }
     final pageable = r.browserRepos.any((n) => r.repos.any((x) => x.repo == n));
+    final noPage = r.noPage;
+    final tested = noPage == null || provenByTests(r);
+    final title = tested ? l.rvEvTestedTitle : l.rvEvTestedNone;
     final rejected = x?.outcome == Outcome.rejected;
     return _Card(
       thumb: box(
         bg: c.well,
         edge: c.hair,
-        icon: CupertinoIcons.checkmark_alt,
-        ink: c.inkGreen,
-        title: l.rvEvTestedTitle,
-        sub: pageable ? l.mEvTestedRound : l.rvEvTestedNoPage,
+        icon: tested ? CupertinoIcons.checkmark_alt : CupertinoIcons.desktopcomputer,
+        ink: tested ? c.inkGreen : c.text3,
+        title: title,
+        sub: noPage == null
+            ? (pageable ? l.mEvTestedRound : l.rvEvTestedNoPage)
+            : !tested && noPage.code == NoPageCode.aiSkipped
+            ? noPage.note ??
+                  '' // the title says the rest
+            : noPageText(l, noPage),
       ),
       tag: rejected
           ? CcTag(l.rvEvRetestTagRejected, tone: CcTagTone.red)
           : r.retestPlanned
           ? CcTag(l.rvEvTagLater, tone: CcTagTone.blue)
-          : CcTag(l.mEvTestedTag, tone: CcTagTone.green),
-      label: rejected ? (x!.comment ?? '') : (r.retestPlanned ? l.mEvLaterLabel : l.rvEvTestedTitle),
+          : tested
+          ? CcTag(l.mEvTestedTag, tone: CcTagTone.green)
+          : CcTag(noPage.code == NoPageCode.aiSkipped ? l.rvEvVerdictUntested : l.rvEvVerdictUnproven),
+      label: rejected ? (x!.comment ?? '') : (r.retestPlanned ? l.mEvLaterLabel : title),
     );
   }
 }
@@ -710,6 +746,7 @@ class _VerifyLine extends StatelessWidget {
       Verdict.pass => (c.btnOkBg, const Color(0xFFFFFFFF), '✓'),
       Verdict.fail => (c.btnDangerBg, const Color(0xFFFFFFFF), '!'),
       Verdict.untested => (tint(c.orange, .18), c.inkOrange, '!'),
+      Verdict.unproven => (c.fill, c.text2, '–'),
       Verdict.later || Verdict.waiting => (c.btnPriBg, const Color(0xFFFFFFFF), ''),
     };
     // the retest row always says what happened there (who passed it, or with what)
@@ -719,6 +756,7 @@ class _VerifyLine extends StatelessWidget {
       LogEvidence() => l.rvEvSeeLog,
       ReleaseEvidence() => l.rvEvSeeRelease,
       null when x.verdict == Verdict.later => l.rvEvVerdictLater,
+      null when x.verdict == Verdict.unproven => l.rvEvVerdictUnproven,
       VideoEvidence(:final from, :final to) => l.rvEvSeeVideo(clock(from), clock(to < from + 1000 ? from + 1000 : to)),
       ImageEvidence(:final label) => shotLost ? l.rvEvShotLost : l.rvEvSeeShot(label),
       null => null,

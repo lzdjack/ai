@@ -23,6 +23,7 @@ import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/tickets.dart' show lastNight;
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/pages/change_page.dart' show ChangePage;
+import 'package:cloudcraft/pages/evidence_parts.dart' show EvidenceImage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
 import 'package:cloudcraft/pages/night_parts.dart';
 import 'package:cloudcraft/pages/shell_page.dart' show shellTabProvider;
@@ -595,6 +596,9 @@ class TicketServer implements HttpClientAdapter {
 
   /// the round's record carries the browser repro and its shots; the snapshot holds whole files
   var evidence = false;
+
+  /// what a ticket's round record says instead, by ticket
+  final records = <String, Map<String, Object?>>{};
   var fullFiles = false;
 
   /// the reviewer's marks, `file:<repo>/<path>` and `evidence:<name>`
@@ -840,7 +844,7 @@ class TicketServer implements HttpClientAdapter {
       final rest = m.group(2) ?? '';
       if (o.method == 'GET' && rest.isEmpty) return _json(200, d);
       if (o.method == 'GET' && rest == '/rounds/1') {
-        return _json(200, _record(d, seen, evidence: evidence, stopped: d['id'] == '6'));
+        return _json(200, {..._record(d, seen, evidence: evidence, stopped: d['id'] == '6'), ...?records[d['id']]});
       }
       if (o.method == 'PUT' && rest == '/rounds/1/marks') {
         posts.add((rest, body));
@@ -1540,6 +1544,91 @@ void main() {
     expect(said, contains('换行'));
     expect(said, contains('什么都不写'));
   });
+
+  testWidgets(
+    'not shown on a page: the reason stands with the checks and in the evidence, asked for only where it helps',
+    (tester) async {
+      const why = '错在接口里，页面上看不出来';
+      Map<String, Object?> round(Map<String, Object?> noPage) => _round(
+        status: 'delivered',
+        delivery: _delivery('L1', [('tests', true)])
+          ..['repro'] = {'tests': <Object>[], 'browser': false, 'no_page': noPage},
+      );
+      const skipped = {'code': 'ai_skipped', 'note': why};
+      const notBefore = {'code': 'not_before', 'note': null};
+      const env = {'code': 'env', 'note': null};
+      final server = TicketServer()
+        ..put(_detail('10', '导出缺一列', 'in_review', round(skipped)))
+        ..put(_detail('11', '列表多一行', 'in_review', round(notBefore)))
+        ..put(_detail('12', '弹窗关不掉', 'in_review', round(env)))
+        ..evidence = true;
+      server.records['10'] = {'retest_planned': false, 'browser': null, 'images': <Object>[], 'no_page': skipped};
+      server.records['11'] = {
+        'no_page': notBefore,
+        'tests': [
+          {'path': 'demo-web/a.test.ts', 'before': 1, 'after': 0},
+        ],
+        'videos': [
+          for (final (side, id) in [('before', 'vid1'), ('after', null)])
+            {
+              'side': side,
+              'video_id': id,
+              'replay_id': null,
+              'trace_id': null,
+              'duration_ms': 8000,
+              'no_video': id == null ? 'encode_failed' : null,
+              'purged': false,
+              'trace_purged': false,
+            },
+        ],
+      };
+      server.records['12'] = {'browser': null, 'images': <Object>[], 'no_page': env};
+      final l = await _start(tester, server);
+
+      // the AI left it out and nothing else proved the fix: no test is claimed, its words are said, it can be asked for
+      await _open(tester, '导出缺一列');
+      expect(find.text(l.wbNoPageAiSkipped(why)), findsOneWidget);
+      await _pickMenu(tester, l.mTkMenuEvidence);
+      expect(find.text(l.rvEvTestedNone), findsWidgets);
+      expect(find.text(l.rvEvTestedTitle), findsNothing);
+      expect(find.text(why), findsOneWidget);
+      expect(find.text(l.mEvAskGo), findsOneWidget);
+      expect(find.text(l.wbNoPagePlan), findsNothing);
+      expect(find.text(l.rvEvVerdictUntested), findsOneWidget);
+      await _back(tester);
+
+      // it ran and showed nothing: the pictures stay, a gray row says so, a recording that was not made says why
+      await _open(tester, '列表多一行');
+      expect(find.text(l.wbNoPageLine(l.wbNoPageNotBefore)), findsOneWidget);
+      await _pickMenu(tester, l.mTkMenuEvidence);
+      expect(find.text(l.rvEvTestedTitle), findsOneWidget);
+      expect(find.text(l.rvPvNoVideoEncodeFailed), findsOneWidget);
+      expect(find.text(l.rvEvVideoTag(l.rvEvTagBefore, '0:08')), findsOneWidget);
+      // the shot before the fix and the cover of its recording
+      expect(find.byWidgetPredicate((w) => w is EvidenceImage && w.evidenceId == 'img1'), findsNWidgets(2));
+      expect(find.text(l.wbNoPagePlan), findsOneWidget);
+      expect(find.text(l.rvEvVerdictUnproven), findsOneWidget);
+      await tester.ensureVisible(find.text(l.mEvAskGo));
+      await _settle(tester);
+      await tester.tap(find.text(l.mEvAskGo));
+      await _settle(tester);
+      expect(
+        tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text,
+        l.rvEvTestedAskDraft,
+      );
+      await tester.tapAt(const Offset(20, 20));
+      await _settle(tester);
+      await _back(tester);
+
+      // the environment did not open: sending the round back would not help
+      await tester.ensureVisible(find.text('弹窗关不掉'));
+      await _settle(tester);
+      await _open(tester, '弹窗关不掉');
+      await _pickMenu(tester, l.mTkMenuEvidence);
+      expect(find.text(l.wbNoPageEnv), findsNWidgets(2));
+      expect(find.text(l.mEvAskGo), findsNothing);
+    },
+  );
 
   testWidgets('a stop on the phone: what is missing is said once, and the round goes on from there', (tester) async {
     final server = TicketServer()

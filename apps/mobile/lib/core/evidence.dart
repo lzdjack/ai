@@ -78,8 +78,23 @@ String stepText(BrowserStepSealed s, L l) => switch (s) {
   }(s.inValue != null ? _locator(s.inValue!, l) : l.rvStepPage, s.expectText),
 };
 
-/// later: done after the review, in the test environment; waiting: sent there, not retested yet
-enum Verdict { pass, fail, untested, later, waiting }
+/// unproven: the page repro ran or tried to, and says nothing about the fix (06 §16.21); later: done after the
+/// review, in the test environment; waiting: sent there, not retested yet
+enum Verdict { pass, fail, untested, unproven, later, waiting }
+
+/// Sending the round back can bring a page repro: the rest is the machine's or the environment's.
+bool canAskPage(NoPage? x) =>
+    const {NoPageCode.aiSkipped, NoPageCode.notBefore, NoPageCode.beforeBroke, NoPageCode.afterBroke}.contains(x?.code);
+
+/// The page showed the bug before the fix, and what became of it after.
+bool shownOnPage(RoundRecord r) => r.browser != null && r.noPage == null;
+
+/// Repro tests or the ticket's acceptance check ran against the fix.
+bool provenByTests(RoundRecord r) => r.tests.isNotEmpty || r.checks.any((c) => c.key.startsWith('acceptance_'));
+
+/// What a side's recording shows until it plays: the last screenshot of that side.
+String? posterOf(List<RoundImage> images, RoundVideoSide side) =>
+    images.where((x) => x.side.json == side.json && x.evidenceId != null && !x.purged).lastOrNull?.evidenceId;
 
 sealed class RowEvidence {
   const RowEvidence();
@@ -142,7 +157,7 @@ String _ranOn(String key, L l) => key.endsWith('_fails_before')
     : l.rvEvCheckRan;
 
 /// The verification table: each step of the browser repro, each repro test, the other checks, then the retest in
-/// the test environment. [latest]: the round is the ticket's last one, so a round checked by tests alone still has
+/// the test environment. [latest]: the round is the ticket's last one, so a round not shown on a page still has
 /// that retest ahead of it, when its workflow has one.
 List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
   final rows = <VerifyRow>[];
@@ -168,7 +183,11 @@ List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
     return null;
   }
 
-  for (final (i, s) in (r.browser?.steps ?? const <RoundBrowserStep>[]).indexed) {
+  // a browser that never opened has nothing to say step by step: the row under them says why
+  final noPage = r.noPage;
+  final steps = r.browser?.steps ?? const <RoundBrowserStep>[];
+  final opened = noPage == null || steps.any((s) => s.before != null || s.after != null);
+  for (final (i, s) in (opened ? steps : const <RoundBrowserStep>[]).indexed) {
     final plan = s.plan;
     final shot = plan is BrowserStepSealedBrowserStepScreenshot ? plan.screenshot : null;
     final expect = plan is BrowserStepSealedBrowserStepExpectText;
@@ -186,6 +205,9 @@ List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
         evidence: shot != null ? ImageEvidence('head-$shot', shot) : stretch(s),
       ),
     );
+  }
+  if (noPage != null && noPage.code != NoPageCode.aiSkipped) {
+    rows.add(VerifyRow(key: 'page', plan: l.wbNoPagePlan, actual: noPageText(l, noPage), verdict: Verdict.unproven));
   }
   // the tests of a conclusion without a change run once, on the current code: the check row says it
   final concluded = r.checks.any((c) => c.key == 'diagnosis_tests');
@@ -240,7 +262,7 @@ List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
         evidence: const ReleaseEvidence(),
       ),
     );
-  } else if (latest && r.retestPlanned && r.browser == null && r.repos.isNotEmpty) {
+  } else if (latest && r.retestPlanned && !shownOnPage(r) && r.repos.isNotEmpty) {
     rows.add(VerifyRow(key: 'retest', plan: l.rvEvRetestPlan, actual: l.rvEvRetestLater, verdict: Verdict.later));
   }
   return rows;

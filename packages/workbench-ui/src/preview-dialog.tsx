@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { fileSymbols, fullLines, type DiffLine } from './diff-map.ts';
 import {
   clock,
+  posterOf,
   imageLabel,
   imagePairs,
   relatedEvidence,
@@ -491,7 +492,10 @@ function Player(p: {
   const r = p.record;
   const live = (v: RoundVideo) => !v.purged && v.video_id !== null;
   const urls = useFiles(
-    r.videos.map((v) => (live(v) ? v.video_id : null)),
+    [
+      ...r.videos.map((v) => (live(v) ? v.video_id : null)),
+      ...r.videos.map((v) => (live(v) ? posterOf(r.images, v.side) : null)),
+    ],
     p.calls.image,
   );
   const readReplay = useCallback(
@@ -557,6 +561,7 @@ function Player(p: {
           const after = side === 'after';
           const u = v ? urls[v.video_id ?? ''] : undefined;
           const src = u && u !== 'loading' && u !== 'failed' ? u : null;
+          const cover = urls[posterOf(r.images, side) ?? ''];
           const rp = v?.replay_id ? replays[v.replay_id] : undefined;
           const steps = rp && typeof rp === 'object' ? rp.steps : [];
           const hits = steps.filter((s) => s.box && s.start_ms <= p.now && p.now <= s.end_ms + 800);
@@ -570,7 +575,9 @@ function Player(p: {
             : v.purged
               ? 'rv.ev.video_gone.purged'
               : !v.video_id
-                ? 'rv.ev.video_gone.lost'
+                ? v.no_video
+                  ? `rv.pv.no_video.${v.no_video}`
+                  : 'rv.ev.video_gone.lost'
                 : u === 'failed'
                   ? 'rv.ev.video_gone.failed'
                   : null;
@@ -610,11 +617,13 @@ function Player(p: {
                           els.current[side] = el;
                         }}
                         src={src}
+                        poster={cover === 'loading' || cover === 'failed' ? undefined : cover}
                         muted
                         playsInline
                         preload="auto"
                         onLoadedMetadata={(e) => {
-                          e.currentTarget.currentTime = at.current / 1000;
+                          // going to a time takes the cover away: at the start it stays
+                          if (at.current) e.currentTarget.currentTime = at.current / 1000;
                         }}
                       />
                     ) : null}
@@ -672,41 +681,43 @@ function Player(p: {
           );
         })}
       </div>
-      <div className="row g12 rv-player">
-        <button
-          type="button"
-          className="rv-player-btn"
-          aria-label={t(playing ? 'rv.pv.pause' : 'rv.pv.play')}
-          onClick={play}
-        >
-          {playing ? <PauseIcon width={14} height={14} /> : <PlayIcon width={14} height={14} />}
-        </button>
-        <span className="mono f14 w7 num">{clock(p.now)}</span>
-        <input
-          type="range"
-          className="grow rv-seek"
-          min={0}
-          max={total}
-          step={100}
-          value={Math.min(p.now, total)}
-          aria-label={t('rv.pv.seek')}
-          style={{ '--p': `${pct}%` } as CSSProperties}
-          onChange={(e) => seek(Number(e.currentTarget.value))}
-        />
-        <span className="mono f13 t3 num">{clock(total)}</span>
-        <button
-          type="button"
-          className="mono f12 w7 rv-rate"
-          aria-label={t('rv.pv.rate')}
-          onClick={() => {
-            const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length]!;
-            setRate(next);
-            each((v) => (v.playbackRate = next));
-          }}
-        >
-          {rate.toFixed(1)}x
-        </button>
-      </div>
+      {r.videos.some(live) ? (
+        <div className="row g12 rv-player">
+          <button
+            type="button"
+            className="rv-player-btn"
+            aria-label={t(playing ? 'rv.pv.pause' : 'rv.pv.play')}
+            onClick={play}
+          >
+            {playing ? <PauseIcon width={14} height={14} /> : <PlayIcon width={14} height={14} />}
+          </button>
+          <span className="mono f14 w7 num">{clock(p.now)}</span>
+          <input
+            type="range"
+            className="grow rv-seek"
+            min={0}
+            max={total}
+            step={100}
+            value={Math.min(p.now, total)}
+            aria-label={t('rv.pv.seek')}
+            style={{ '--p': `${pct}%` } as CSSProperties}
+            onChange={(e) => seek(Number(e.currentTarget.value))}
+          />
+          <span className="mono f13 t3 num">{clock(total)}</span>
+          <button
+            type="button"
+            className="mono f12 w7 rv-rate"
+            aria-label={t('rv.pv.rate')}
+            onClick={() => {
+              const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length]!;
+              setRate(next);
+              each((v) => (v.playbackRate = next));
+            }}
+          >
+            {rate.toFixed(1)}x
+          </button>
+        </div>
+      ) : null}
     </>
   );
 }

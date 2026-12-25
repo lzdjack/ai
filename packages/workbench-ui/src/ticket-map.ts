@@ -13,7 +13,7 @@ import type {
 import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
-import { clock } from './round-map.ts';
+import { clock, noPageLine, provenByTests } from './round-map.ts';
 import type {
   DeliveryVM,
   DoubtVM,
@@ -378,11 +378,12 @@ function deliveryVM(
     verifiedOn: t(
       c.repro.browser
         ? 'wb.delivery.verified_browser'
-        : human && !c.repro.tests.length
+        : (human || c.repro.no_page) && !provenByTests(c, c.repro.tests)
           ? 'wb.delivery.verified_human'
           : 'wb.delivery.verified_tests',
     ),
     ...checksOf(c, t),
+    ...(c.repro.no_page ? { noPage: noPageLine(c.repro.no_page, t) } : {}),
     files,
     mr: c.repos.map((r) => `${r.branch} · ${r.head_sha.slice(0, 7)}`).join(t('ob.list_sep')),
     // the Skills the round's AI steps used (cards delivered before P8d have none), then the risk

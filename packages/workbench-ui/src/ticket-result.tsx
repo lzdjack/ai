@@ -284,6 +284,12 @@ export function ResultCard({
               <span>{c}</span>
             </span>
           ))}
+          {d.noPage ? (
+            <span className="row g6 f12 wb-no-page">
+              <span className="ck">–</span>
+              <span>{d.noPage}</span>
+            </span>
+          ) : null}
         </div>
         {shots}
         {d.failed ? (

@@ -304,6 +304,39 @@ class CheckLine extends StatelessWidget {
   }
 }
 
+/// One more line under the checks: why nothing was shown on a page (06 §16.21 第 21 条), in gray.
+class NoPageLine extends StatelessWidget {
+  const NoPageLine(this.text, {super.key, this.size = 13});
+  final String text;
+
+  /// the text of the checks above it
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(CupertinoIcons.minus_circle, size: size + 1, color: c.text3),
+          ),
+          SizedBox(width: size > 13 ? 11 : 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: size, color: c.text2, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The checks that did not hold, let through by a template that only reminds (定稿图 `移动端-审核通过-检查没过`): which,
 /// in which repo and what the log says; under them [note] and the ways on.
 class FailedChecks extends StatelessWidget {
