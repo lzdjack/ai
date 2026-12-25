@@ -30537,7 +30537,8 @@
               "id",
               "no",
               "title",
-              "status"
+              "status",
+              "mine"
             ],
             "properties": {
               "id": {
@@ -30560,6 +30561,9 @@
                   "done"
                 ],
                 "type": "string"
+              },
+              "mine": {
+                "type": "boolean"
               }
             },
             "nullable": true
@@ -36130,12 +36134,17 @@
             "type": "object",
             "required": [
               "at",
+              "started_at",
               "project_id",
               "files",
               "decided"
             ],
             "properties": {
               "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "started_at": {
                 "type": "string",
                 "format": "date-time"
               },

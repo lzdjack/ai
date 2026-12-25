@@ -13,6 +13,7 @@ import 'package:cloudcraft/core/live.dart';
 import 'package:cloudcraft/core/local_store.dart';
 import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/outbox.dart';
+import 'package:cloudcraft/core/release.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/ticket.dart';
 import 'package:cloudcraft/core/tickets.dart';
@@ -364,6 +365,37 @@ void main() {
     expect(await shown(), isEmpty);
     expect(app.read(currentPluginPageProvider), isNull);
     // the tests share the database in memory
+    await kept.clear('ws1');
+    app.dispose();
+  });
+
+  test('a step of the flow reached on the server: the release list and that delivery are read again', () async {
+    final server = _Server();
+    final stream = _Stream();
+    final kept = LocalStore(inMemoryDatabasePath);
+    final keychain = MemoryTokenStore();
+    await keychain.write('r0');
+    final app = await _open(server, stream, kept, keychain);
+    app.listen(liveProvider, (_, _) {});
+    app.listen(releasesProvider, (_, _) {}, onError: (_, _) {});
+    app.listen(deliveryProvider('1'), (_, _) {}, onError: (_, _) {});
+    await _until('the stream opened', () => stream.urls.isNotEmpty);
+    await stream.say('hello', {'workspace_id': 'ws1', 'seq': 1});
+    int reads(String path) => server.calls.where((c) => c == 'GET /v1/workspaces/ws1/$path').length;
+    await _settle();
+    final lists = reads('releases');
+    final deliveries = reads('tickets/1/delivery');
+
+    await stream.say('change', {
+      'seq': 2,
+      'entity': 'node_run',
+      'entity_id': 'n1',
+      'op': 'upsert',
+      'rev': 2,
+      'row': {'ticket_id': '1', 'status': 'waiting_human'},
+    });
+    await _until('the release list read again', () => reads('releases') > lists);
+    await _until('the delivery read again', () => reads('tickets/1/delivery') > deliveries);
     await kept.clear('ws1');
     app.dispose();
   });

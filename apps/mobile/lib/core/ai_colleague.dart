@@ -154,10 +154,11 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
   final out = [...items];
   for (final x in more) {
     final i = at[x.id];
-    if (i == null) {
-      out.add(x);
-    } else {
+    if (i != null) {
       out[i] = x;
+    } else if (items.isEmpty || x.id > items.first.id) {
+      // earlier than what was read: read when paging back
+      out.add(x);
     }
   }
   return out;
@@ -866,8 +867,25 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
   Future<RememberedList> build() async {
     final ws = ref.watch(authProvider.select((a) => a.workspaceId));
     if (ws == null) throw ApiFailure('auth.signed_out', '');
-    return _page(ws, null, ref.watch(rememberedQueryProvider));
+    // 刚教的、在电脑上教的：会话列表重读时跟着重读，已经翻到第几条就还是几条
+    ref.watch(aiSessionsProvider);
+    final q = ref.watch(rememberedQueryProvider);
+    final shown = state.value?.items.length ?? 0;
+    var all = await _page(ws, null, q);
+    while (all.nextCursor != null && all.items.length < shown) {
+      all = _joined(all, await _page(ws, all.nextCursor, q));
+    }
+    return all;
   }
+
+  RememberedList _joined(RememberedList now, RememberedList next) => RememberedList(
+    items: [...now.items, ...next.items],
+    nextCursor: next.nextCursor,
+    hasMore: next.hasMore,
+    total: next.total,
+    toDecide: next.toDecide,
+    taught: next.taught,
+  );
 
   Future<RememberedList> _page(String ws, String? cursor, String q) async {
     try {
@@ -887,16 +905,7 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
     if (now == null || cursor == null) return;
     final next = await _page(ref.read(authProvider).workspaceId!, cursor, ref.read(rememberedQueryProvider));
     if (!ref.mounted || !identical(state.value, now)) return;
-    state = AsyncData(
-      RememberedList(
-        items: [...now.items, ...next.items],
-        nextCursor: next.nextCursor,
-        hasMore: next.hasMore,
-        total: next.total,
-        toDecide: next.toDecide,
-        taught: next.taught,
-      ),
-    );
+    state = AsyncData(_joined(now, next));
   }
 }
 

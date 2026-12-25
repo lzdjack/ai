@@ -746,7 +746,8 @@ async function runProbe(
 /**
  * The project of a writable repo this one is linked with (it links to that repo, or that repo links
  * to it: `link:../<name>`): they only build together, so a repo made writable joins it instead of a
- * project of its own.
+ * project of its own. Not a project that has a repo of this name already: that one is what the link
+ * means, and the two would be checked out into one folder.
  */
 async function linkedProject(
   tx: Tx,
@@ -764,8 +765,11 @@ async function linkedProject(
     .innerJoin(repos, eq(repos.id, repoTargets.repoId))
     .where(and(isNull(repoTargets.deletedAt), isNull(repos.deletedAt)))
     .orderBy(asc(repoTargets.createdAt));
+  const full = new Set(
+    rows.filter((x) => x.path.split('/').pop() === name).map((x) => x.projectId),
+  );
   const hit = rows.find((x) => {
-    if (x.path === repo.path) return false;
+    if (full.has(x.projectId)) return false;
     const other = x.path.split('/').pop()!;
     const deps = (x.meta as { link_deps?: string[] } | null)?.link_deps ?? [];
     return linkDeps.includes(other) || deps.includes(name);

@@ -82,7 +82,7 @@ String _status(L l, TicketSummary x, {bool human = false}) {
   if (human) return l.wbStatusHuman(r);
   return switch (x.status) {
     TicketSummaryStatus.needsHelp => l.wbStatusNeedsHelp(r),
-    TicketSummaryStatus.inReview => l.wbStatusInReview,
+    TicketSummaryStatus.inReview => x.isAssignee ? l.wbStatusInReview : l.wbStatusInReviewOther,
     TicketSummaryStatus.fixing => l.wbStatusFixing(r),
     TicketSummaryStatus.pending => l.wbStatusPending,
     TicketSummaryStatus.rework => l.wbStatusRework(r),
@@ -99,7 +99,7 @@ bool haltedRow(TicketSummary x) =>
 typedef LastNight = ({List<TicketSummary> fixed, List<TicketSummary> stopped, DateTime at});
 
 /// What was done since last evening and still waits for the caller (01 §10.22 手机): fixed between 18:00 the day
-/// before and 8:00 today, or stopped since; null: nothing.
+/// before and 8:00 today and not only begun this morning (after 6:00), or stopped since; null: nothing.
 LastNight? lastNight(List<TicketSummary> items, DateTime now) {
   final day = DateTime(now.year, now.month, now.day);
   final (from, to) = (day.subtract(const Duration(hours: 6)), day.add(const Duration(hours: 8)));
@@ -107,7 +107,10 @@ LastNight? lastNight(List<TicketSummary> items, DateTime now) {
   final mine = items.where((x) => x.isAssignee);
   final fixed = [
     for (final x in mine)
-      if (x.finished != null && within(x.finished!.at.toLocal())) x,
+      if (x.finished != null &&
+          within(x.finished!.at.toLocal()) &&
+          x.finished!.startedAt.toLocal().isBefore(day.add(const Duration(hours: 6))))
+        x,
   ];
   final stopped = [
     for (final x in mine)

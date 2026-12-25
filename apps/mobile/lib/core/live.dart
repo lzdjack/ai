@@ -21,6 +21,7 @@ import 'e2e.dart';
 import 'local_store.dart';
 import 'notices.dart';
 import 'plugins.dart';
+import 'release.dart';
 import 'request.dart';
 import 'session.dart';
 import 'ticket.dart';
@@ -158,6 +159,9 @@ class _Link {
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
         ref.invalidate(ticketTriageProvider(id));
+        // where its release stands moves with it: whose turn it is shows on 发布, the ticket and 等你决定
+        ref.invalidate(releasesProvider);
+        ref.invalidate(deliveryProvider(id));
         // what was said about it goes on with it
         ref.invalidate(requestProvider);
       case 'ticket_request':
@@ -191,6 +195,8 @@ class _Link {
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
+    ref.invalidate(releasesProvider);
+    ref.invalidate(deliveryProvider);
     ref.invalidate(openRequestsProvider);
     ref.invalidate(requestProvider);
     ref.invalidate(pluginPagesProvider);

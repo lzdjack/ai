@@ -93,7 +93,7 @@ class _Server implements HttpClientAdapter {
             'can': {'answer': false, 'restart': false, 'move': true, 'attach': false},
             'candidate_project_ids': <Object>[],
             'uncovered': <Object>[],
-            'ticket': {'id': 'w1', 'no': 'M-1', 'title': 'x', 'status': 'fixing'},
+            'ticket': {'id': 'w1', 'no': 'M-1', 'title': 'x', 'status': 'fixing', 'mine': true},
             'created_by': 'u1',
             'created_at': '2026-12-23T08:00:00Z',
             'rev': 1,

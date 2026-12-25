@@ -519,6 +519,7 @@ export const TicketSummary = Type.Object({
   finished: Nullable(
     Type.Object({
       at: Type.String({ format: 'date-time' }),
+      started_at: Type.String({ format: 'date-time' }),
       project_id: Type.String(),
       files: Type.Integer(),
       decided: Type.Integer(),

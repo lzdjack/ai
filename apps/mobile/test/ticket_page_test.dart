@@ -1004,7 +1004,8 @@ void main() {
     expect(server.posts.last.$2, containsPair('decision', 'approve'));
     expect(server.posts.last.$2, containsPair('delivery_digest', 'digest-1'));
     expect(server.posts.last.$2, containsPair('review_rev', 3));
-    expect(find.text(l.wbStatusApproved(1)), findsOneWidget);
+    // its test release went through by itself: the next step is the caller's, said where the status stands
+    expect(find.text('${l.relListRetestYou} ›'), findsOneWidget);
     expect(find.text(l.mTkReject), findsNothing);
     await _back(tester);
 
@@ -1564,13 +1565,14 @@ void main() {
       ..._summary(server.tickets[id]!),
       'finished': {
         'at': DateTime(now.year, now.month, now.day - back, hour).toUtc().toIso8601String(),
+        'started_at': DateTime(now.year, now.month, now.day - back, hour - 1).toUtc().toIso8601String(),
         'project_id': 'p1',
         'files': 1,
         'decided': decided,
       },
     };
     final items = [
-      for (final x in [row('1', 2, decided: 2), row('2', 23, back: 1), row('3', 12, back: 1), row('5', 9)])
+      for (final x in [row('1', 2, decided: 2), row('2', 23, back: 1), row('3', 12, back: 1), row('4', 7), row('5', 9)])
         TicketSummary.fromJson(jsonDecode(jsonEncode(x)) as Map<String, Object?>),
     ];
     final night = lastNight(items, now)!;

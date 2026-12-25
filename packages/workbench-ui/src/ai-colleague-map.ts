@@ -3,10 +3,12 @@
 import type {
   AiItem,
   AiSessionSummary,
+  ReleaseList,
   RequestView,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { waitingText } from './release-list.tsx';
 import { shortTime } from './ticket-map.ts';
 
 /** 工单在界面上的名字：采集来的用原平台编号 */
@@ -60,7 +62,7 @@ export function answerEnds(items: AiItem[]): Map<number, AnswerEnd> {
 /** 等你决定的一件事 */
 export interface DecisionVM {
   key: string;
-  kind: 'card' | 'review' | 'asking' | 'place' | 'attach';
+  kind: 'card' | 'review' | 'release' | 'asking' | 'place' | 'attach';
   title: string;
   sub: string;
   /** 卡：在哪个会话；其余：哪张单 */
@@ -73,6 +75,8 @@ export function decisionsOf(
   t: Translate,
   /** 我说的、还没找到代码的 */
   reports: RequestView[] = [],
+  /** 发布列表：审核之后轮到我的（复测、合并、审批、发正式），是不是轮到我由后端算 */
+  releases: ReleaseList | null = null,
 ): DecisionVM[] {
   const cards = sessions
     .filter((s) => s.pending_cards > 0)
@@ -91,6 +95,15 @@ export function decisionsOf(
       title: t('aic.decide.review', { no: ticketNo(x) }),
       sub: t('aic.decide.round', { n: x.current_round, title: x.title }),
       target: x.id,
+    }));
+  const delivery = (releases?.items ?? [])
+    .filter((x) => x.group === 'waiting')
+    .map<DecisionVM>((x) => ({
+      key: `release:${x.key}`,
+      kind: 'release',
+      title: `${x.ticket_no} · ${waitingText(x, t)}`,
+      sub: x.ticket_title,
+      target: x.ticket_id,
     }));
   const asking = tickets
     .filter((x) => x.is_assignee && x.question_open && x.status === 'fixing')
@@ -114,7 +127,7 @@ export function decisionsOf(
     sub: x.title,
     target: x.id,
   }));
-  return [...cards, ...reviews, ...asking, ...places];
+  return [...cards, ...reviews, ...delivery, ...asking, ...places];
 }
 
 /** 一句现成的话：`ask` 直接发出去，`fill` 放进输入框等补完 */

@@ -13,7 +13,7 @@ import '../l10n/app_localizations.dart';
 import 'onboarding.dart' show writableProjects;
 import 'session.dart';
 import 'ticket.dart';
-import 'tickets.dart' show shortTime;
+import 'tickets.dart' show shortTime, ticketsProvider;
 
 enum StepTone { ok, run, err, wait, you }
 
@@ -1820,6 +1820,18 @@ class ReleasesNotifier extends AsyncNotifier<ReleaseList> {
     await future.catchError((Object _) => const ReleaseList(items: [], nextCursor: null, hasMore: false, people: {}));
   }
 }
+
+/// The release row of an approved ticket whose next step (retest, merge, approval, release) waits on the caller:
+/// it opens on 发布, and its header says so.
+final waitingReleaseProvider = Provider.family<ReleaseRow?, String>((ref, id) {
+  final approved = (ref.watch(ticketsProvider).value ?? const []).any(
+    (x) => x.id == id && x.status == TicketSummaryStatus.approved,
+  );
+  if (!approved) return null;
+  return (ref.watch(releasesProvider).value?.items ?? const <ReleaseRow>[])
+      .where((x) => x.ticketId == id && x.group == ReleaseRowGroup.waiting)
+      .firstOrNull;
+});
 
 /// Releases waiting on the caller: the tab bar's badge on 发布.
 final releaseWaitingProvider = Provider<int>(

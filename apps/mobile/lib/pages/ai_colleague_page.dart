@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
 import '../core/computer.dart' show computersProvider, myComputer;
+import '../core/release.dart' show releaseWaitingProvider;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show lastNight, shortTime, ticketsProvider;
@@ -32,8 +33,10 @@ import 'ticket_page.dart';
 String _ticketNo(TicketSummary x) => x.source?.externalKey ?? x.no;
 
 /// How many things wait for the caller (ai-colleague-map.ts decisionsOf): sessions with cards, rounds to review,
-/// the task doing a round's AI step asking its owner.
-int _decisions(List<AiSessionSummary> sessions, List<TicketSummary> tickets) =>
+/// what waits after the review ([releases]: retest, merge, approval, release), the task doing a round's AI step
+/// asking its owner.
+int _decisions(List<AiSessionSummary> sessions, List<TicketSummary> tickets, int releases) =>
+    releases +
     sessions.where((s) => s.pendingCards > 0).length +
     tickets.where((x) => x.isAssignee && x.status == TicketSummaryStatus.inReview).length +
     tickets.where((x) => x.isAssignee && x.questionOpen && x.status == TicketSummaryStatus.fixing).length;
@@ -108,7 +111,7 @@ class AiColleagueTab extends ConsumerWidget {
     final all = sessions.value ?? const <AiSessionSummary>[];
     final main = all.where((s) => s.kind == AiSessionSummaryKind.main).firstOrNull;
     final tickets = ref.watch(ticketsProvider).value ?? const <TicketSummary>[];
-    final waiting = _decisions(all, tickets);
+    final waiting = _decisions(all, tickets, ref.watch(releaseWaitingProvider));
     final feedUnread = ref.watch(aiFeedProvider(Filter.all)).value?.unreadCount ?? 0;
     final v = main == null ? null : ref.watch(aiSessionProvider(main.id));
     // 第一次打开 (定稿图 `移动端-空状态` screen 3): nothing said yet and no 定时, whose result cards land in the feed

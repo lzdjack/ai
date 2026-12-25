@@ -258,7 +258,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                     tone: statusOf(d, l).orange ? CcTagTone.orange : CcTagTone.blue,
                   )
                 else
-                  _Header(d: d),
+                  _Header(d: d, onRelease: () => setState(() => _tab = 4)),
                 if (!plain)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -506,8 +506,9 @@ class _FixingState extends State<_Fixing> {
 
 /// `.thead`: where the ticket came from, its title, priority and status.
 class _Header extends ConsumerWidget {
-  const _Header({required this.d});
+  const _Header({required this.d, required this.onRelease});
   final TicketDetail d;
+  final VoidCallback onRelease;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -518,6 +519,7 @@ class _Header extends ConsumerWidget {
     final l = L.of(context);
     final c = context.cc;
     final s = statusOf(d, l);
+    final mine = d.status == TicketDetailStatus.approved ? ref.watch(waitingReleaseProvider(d.id)) : null;
     final src = d.source?.connectorId;
     final last = d.rounds.isEmpty ? null : d.rounds.last;
     final queuedNow = queued(d);
@@ -580,16 +582,29 @@ class _Header extends ConsumerWidget {
                   runSpacing: 6,
                   children: [
                     if (d.missingFixer) CcTag(l.mTriageWaitingOwnerShort, tone: CcTagTone.orange),
-                    CcTag(
-                      queuedNow ? l.mTkStatusQueued(d.currentRound) : s.text,
-                      tone: s.blue
-                          ? CcTagTone.blue
-                          : s.orange
-                          ? CcTagTone.orange
-                          : s.green
-                          ? CcTagTone.green
-                          : CcTagTone.neutral,
-                    ),
+                    if (mine != null)
+                      Semantics(
+                        button: true,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onRelease,
+                          child: CcTag(
+                            '${releaseRowVM(mine, const {}, l, DateTime.now()).note} ›',
+                            tone: CcTagTone.orange,
+                          ),
+                        ),
+                      )
+                    else
+                      CcTag(
+                        queuedNow ? l.mTkStatusQueued(d.currentRound) : s.text,
+                        tone: s.blue
+                            ? CcTagTone.blue
+                            : s.orange
+                            ? CcTagTone.orange
+                            : s.green
+                            ? CcTagTone.green
+                            : CcTagTone.neutral,
+                      ),
                     if (queuedNow && last?.cause == 'code_rejected') CcTag(l.mTkReworkTag, tone: CcTagTone.orange),
                     CcTag(project == null ? d.priority : '${d.priority} · $project', tone: CcTagTone.neutral),
                     for (final tag in d.labels.take(3)) CcTag(tag, tone: CcTagTone.neutral),

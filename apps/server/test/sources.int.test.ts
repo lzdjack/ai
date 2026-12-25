@@ -271,6 +271,27 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     const moved = await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: other });
     expect(moved.body.project_id).toBe(other);
     await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: project });
+    // another group's demo-lib: the link means the one already there, and two of one name would be
+    // checked out into one folder, so it gets a project of its own
+    REPOS['31'] = 'other/demo-lib';
+    FILES['31'] = FILES['12']!;
+    try {
+      const again = await call('POST', `${ws()}/repos/batch-attach`, owner, {
+        connector_id: connectorId,
+        remote_ids: ['31'],
+      });
+      const twin = (again.body.items as { id: string }[])[0]!.id;
+      const own = await call('PATCH', `${ws()}/repos/${twin}`, owner, {
+        access_mode: 'read_write',
+      });
+      expect(own.status).toBe(200);
+      expect(own.body.project_id).toBeTruthy();
+      expect(own.body.project_id).not.toBe(project);
+      expect((await call('DELETE', `${ws()}/repos/${twin}`, owner)).status).toBe(200);
+    } finally {
+      delete REPOS['31'];
+      delete FILES['31'];
+    }
 
     const over = await call('PATCH', `${ws()}/repos/${web}`, owner, {
       settings: { build_command: 'pnpm run build:ci' },

@@ -8,6 +8,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
+import { NEW_TICKET_TOOL, workTools } from '../../src/ai/work-tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, type Db } from '../../src/db/client.ts';
@@ -83,6 +84,12 @@ beforeAll(async () => {
         plugins: undefined,
         evidenceDir: os.tmpdir(),
       }),
+      ...workTools({
+        db: workerDb,
+        vault: localVault(workerDb, testSources(), undefined),
+        plugins: undefined,
+        evidenceDir: os.tmpdir(),
+      }).filter((x) => x.name === NEW_TICKET_TOOL),
       ...testTools(workerDb, 'worker', {
         hold: new Promise<void>((r) => (release = r)),
       }),
@@ -215,6 +222,20 @@ describe('AI 同事的任务', () => {
     const d = await settled(taskSession, 'nested');
     expect(d.approvals).toEqual([]);
     expect(lastAsked()).toContain('task.not_here');
+  });
+
+  it('任务会话里不能建单：建了会自己开修，一张接一张停不下来', async () => {
+    const before = await su.query('select count(*)::int as n from ticket_requests');
+    await say(taskSession, {
+      calls: [[{ name: 'new_ticket', args: { text: '顺手发现的另一个问题' } }]],
+      say: 'filed',
+    });
+    const d = await settled(taskSession, 'filed');
+    expect(d.approvals).toEqual([]);
+    expect(lastAsked()).toContain('task.not_here');
+    expect((await su.query('select count(*)::int as n from ticket_requests')).rows).toEqual(
+      before.rows,
+    );
   });
 
   it('状态由系统推算：报步骤、问人、进行中、可能卡住、已停止、接着做', async () => {

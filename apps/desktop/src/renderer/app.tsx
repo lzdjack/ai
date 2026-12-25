@@ -92,7 +92,7 @@ import {
   TopSearch,
   WorkflowEditor,
   groupTickets,
-  ticketReleaseNote,
+  ticketRelease,
   ticketVM,
   type CodePlace,
   type TicketDetailVM,
@@ -982,7 +982,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           : {}),
         issue: fixerIssue,
         ai: topic.model,
-        release: releases ? ticketReleaseNote(releases, detail.id, t) : null,
+        release: releases ? ticketRelease(releases, detail.id, t) : null,
         rolledBack: !!items.find((x) => x.id === detail.id)?.prod_rolled_back,
         triage: triageView,
       })
@@ -1049,6 +1049,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     },
   });
   const onRelease = tab === 'release' && !!release.panel;
+  const waitsOnRelease = (id: string) =>
+    !!releases?.items.some((x) => x.ticket_id === id && x.group === 'waiting');
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
   const openReport = (id: string) => {
     slots.closePage();
@@ -1341,9 +1343,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           me={me.display_name}
           myId={me.id}
           tickets={items}
+          releases={releases}
           sources={Object.values(sourceNames).map((x) => x.name)}
           open={aiOpen}
-          onOpenTicket={(id) => openTicket(id, 'chat')}
+          onOpenTicket={(id, at) => openTicket(id, at ?? 'chat')}
           onChanged={() => {
             void loadList();
             void loadReleases();
@@ -1460,7 +1463,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           setDock('chat');
           const report = reports.some((x) => x.id === id);
           setRequestId(report ? id : null);
-          if (!report) setSelected(id);
+          if (report) return;
+          setSelected(id);
+          // its next step waits for the caller on the release tab: open it there, and only it
+          if (items.some((x) => x.id === id && x.status === 'approved') && waitsOnRelease(id))
+            setTab('release');
+          else if (tab === 'release' && id !== selected) setTab('chat');
         }}
         onNew={() => setDialog('new')}
         filter={
@@ -1609,6 +1617,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                 </>
               }
               waiting={waitingNext}
+              onRelease={() => setTab('release')}
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}

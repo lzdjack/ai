@@ -8,7 +8,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
-import { aiSessions, aiTasks, tickets } from '../db/schema/index.ts';
+import { aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks } from '../repo/ai-task-repo.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
@@ -23,6 +23,7 @@ import {
   ownerOf,
   Refused,
   refusing,
+  sessionOf,
   type WorkToolDeps,
 } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
@@ -35,7 +36,7 @@ import {
   SUBMIT_ACCEPTANCE_TOOL,
   TASK_STEP_TOOL,
 } from './task-brief.ts';
-import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
+import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
 
 /** 开任务：在任务自己的电脑上干活，人这回合说过就直接开（§16.20.1 U4） */
 const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', asked: true };
@@ -43,17 +44,6 @@ const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', asked: t
 const NOTHING: ActionClass = { tier: 'read' };
 /** 请求检查、拆子任务：和在任务电脑上干活同一档，不出卡 */
 const ON_COMPUTER: ActionClass = { tier: 'workspace', capability: 'computer' };
-
-/** 发起调用的会话是哪种、属于哪个任务 */
-async function sessionOf(d: WorkToolDeps, who: AiToolWho) {
-  const [s] = await inRead(ctxOf(d, who), (tx) =>
-    tx
-      .select({ kind: aiSessions.kind, taskId: aiSessions.taskId })
-      .from(aiSessions)
-      .where(eq(aiSessions.id, who.sessionId)),
-  );
-  return s ?? null;
-}
 
 const lines = (o: { maxItems: number }) =>
   opt(arr(str({ minLength: 1, maxLength: 400 }), { maxItems: o.maxItems }));

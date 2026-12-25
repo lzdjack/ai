@@ -34,7 +34,14 @@ import {
   sql,
 } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
-import { projects, requestFiles, ticketRequests, tickets, users } from '../db/schema/index.ts';
+import {
+  projects,
+  requestFiles,
+  ticketAssignees,
+  ticketRequests,
+  tickets,
+  users,
+} from '../db/schema/index.ts';
 import type { StoredPlace } from '../db/schema/intake.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
 import {
@@ -649,6 +656,24 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
         .from(tickets)
         .where(and(inArray(tickets.id, ticketIds), isNull(tickets.deletedAt)))
     : [];
+  const mine = new Set(
+    seenTickets.length
+      ? (
+          await tx
+            .select({ id: ticketAssignees.ticketId })
+            .from(ticketAssignees)
+            .where(
+              and(
+                eq(ticketAssignees.userId, userId),
+                inArray(
+                  ticketAssignees.ticketId,
+                  seenTickets.map((x) => x.id),
+                ),
+              ),
+            )
+        ).map((x) => x.id)
+      : [],
+  );
   const hints = await hintsOf(
     tx,
     rows.filter((r) => r.connectorId && r.status !== 'ticketed' && !handedOver(r, userId)),
@@ -786,7 +811,7 @@ async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]
       },
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],
       uncovered: hint?.uncovered ?? [],
-      ticket: ticket ? ticketView(ticket) : null,
+      ticket: ticket ? { ...ticketView(ticket), mine: mine.has(ticket.id) } : null,
       created_by: r.createdBy,
       created_at: r.createdAt.toISOString(),
       rev: r.rev,
@@ -852,7 +877,9 @@ async function namesOf(tx: Tx, ids: string[]) {
   return new Map(rows.map((u) => [u.user_id, u]));
 }
 
-function ticketView(t: typeof tickets.$inferSelect): NonNullable<RequestView['ticket']> {
+function ticketView(
+  t: typeof tickets.$inferSelect,
+): Omit<NonNullable<RequestView['ticket']>, 'mine'> {
   const { id, no, title, status } = ticketSummary(t);
   return { id, no, title, status: status as NonNullable<RequestView['ticket']>['status'] };
 }

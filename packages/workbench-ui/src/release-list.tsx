@@ -178,24 +178,51 @@ export function releaseRowVM(
   }
 }
 
+/** What waits for the caller on a `waiting` row, in a few words (the AI colleague's 「等你决定」). */
+export function waitingText(x: ReleaseRow, t: Translate): string {
+  switch (x.state) {
+    case 'pending_retest':
+      return t('wb.waiting.retest');
+    case 'merge_review':
+      return t(x.conflict ? 'rel.list.conflict_you' : 'wb.waiting.merge_review');
+    case 'approval':
+      return t('rel.pill.approval_you');
+    case 'release_ready':
+      return t('rel.pill.release_you');
+    default:
+      return t('rel.list.main_request');
+  }
+}
+
 /**
  * Where a ticket's release stands, as its Dock row says it: the newest round, production before test
- * (the 对话 tab's 「发布 · 复测」). null: nothing of it is in the list.
+ * (the 对话 tab's 「发布 · 复测」), whether it waits for the caller, who retests it and the version
+ * its change is live with. null: nothing of it is in the list.
  */
-export function ticketReleaseNote(
+export function ticketRelease(
   list: ReleaseListDTO,
   ticketId: string,
   t: Translate,
   now = new Date(),
-): string | null {
-  const row = list.items
+): { text: string; mine: boolean; tester?: string; prod?: string } | null {
+  const rows = list.items
     .filter((x) => x.ticket_id === ticketId && x.state !== 'cancelled')
     .sort(
       (a, b) =>
         b.round_no - a.round_no ||
         Number(b.stage === 'production') - Number(a.stage === 'production'),
-    )[0];
-  return row ? releaseRowVM(row, list.people, t, now).note : null;
+    );
+  const row = rows[0];
+  if (!row) return null;
+  const live = rows.find((x) => x.stage === 'production' && x.state === 'effective');
+  const tester = row.tester_id && list.people[row.tester_id];
+  const prod = live?.rolled_back ? live.rolled_back.version : live?.version;
+  return {
+    text: releaseRowVM(row, list.people, t, now).note,
+    mine: row.group === 'waiting',
+    ...(tester ? { tester } : {}),
+    ...(prod ? { prod } : {}),
+  };
 }
 
 export function groupReleases(

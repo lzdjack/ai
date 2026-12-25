@@ -207,6 +207,9 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     _ when halted != null => halted.what == null ? l.wbStatusTaskAsking : l.wbStatusMissing(halted.what!),
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
     TicketDetailStatus.needsHelp => l.wbStatusNeedsHelp(round),
+    TicketDetailStatus.inReview when !d.isAssignee && d.assignees.isNotEmpty => l.wbStatusInReviewBy(
+      d.assignees.map((x) => x.displayName).join(l.ikSep),
+    ),
     TicketDetailStatus.inReview => last?.delivery?.diagnosis != null ? l.wbStatusInReviewNoCode : l.wbStatusInReview,
     TicketDetailStatus.rework => l.wbStatusRework(round),
     TicketDetailStatus.approved => l.wbStatusApproved(round),
@@ -216,7 +219,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   return (
     text: text,
     orange: halted != null || d.status == TicketDetailStatus.needsHelp,
-    blue: d.status == TicketDetailStatus.inReview,
+    blue: d.status == TicketDetailStatus.inReview && d.isAssignee,
     green: d.status == TicketDetailStatus.approved || d.status == TicketDetailStatus.done,
   );
 }

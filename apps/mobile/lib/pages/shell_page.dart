@@ -139,9 +139,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     final plugin = ref.watch(currentPluginPageProvider);
     final chosen = ref.watch(shellTabProvider);
     final tab = chosen == CcTab.plugin && plugin == null ? CcTab.chat : chosen;
-    void openTicket(String id) => Navigator.of(context).push(
+    void openTicket(String id, {int tab = 0}) => Navigator.of(context).push(
       CupertinoPageRoute<void>(
-        builder: (_) => TicketPage(id: id, onUnbuilt: _soon),
+        builder: (_) => TicketPage(id: id, onUnbuilt: _soon, tab: tab),
       ),
     );
     return CupertinoPageScaffold(
@@ -157,7 +157,8 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                       ? HomePage(
                           onOpen: _soon,
                           onBell: _bell,
-                          onTicket: openTicket,
+                          // what waits for the caller after the review is answered on 发布
+                          onTicket: (id) => openTicket(id, tab: ref.read(waitingReleaseProvider(id)) == null ? 0 : 4),
                           onRequest: (id) => Navigator.of(context).push(
                             CupertinoPageRoute<void>(
                               builder: (_) => RequestPage(id: id, onUnbuilt: _soon),

@@ -36,6 +36,7 @@ export function TicketRail({
   onStop,
   onRestart,
   onReopen,
+  onRelease,
   cards,
 }: {
   rail: TicketDetailVM['rail'];
@@ -54,6 +55,8 @@ export function TicketRail({
   onRestart?: (() => Promise<void>) | undefined;
   /** 重新开一轮 (opens the dialog) */
   onReopen?: (() => void) | undefined;
+  /** opens the 发布 tab, where what waits for the caller is answered */
+  onRelease?: (() => void) | undefined;
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
@@ -255,6 +258,15 @@ export function TicketRail({
                       <LockIcon width={12} height={12} />
                       {rail.progress.release}
                     </span>
+                  ) : rail.progress.releaseMine && onRelease ? (
+                    <button
+                      type="button"
+                      className="f12 w6"
+                      style={{ color: 'var(--ink-orange)' }}
+                      onClick={onRelease}
+                    >
+                      {rail.progress.release} ›
+                    </button>
                   ) : (
                     <span className="f12 t3">{rail.progress.release}</span>
                   )}
