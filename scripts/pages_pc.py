@@ -901,7 +901,7 @@ def p_reject():
 # =====================================================================
 PUBS = [("进行中", None, [("pub1", "林", "#FFC9A8,#F08F7A", "teal", "TK-20871 → 测试环境", "t", "核对生效中 · 审批 2.18.0-fix.2", "2 分钟", "", 72),
                           ("pub2", "林", "#FFC9A8,#F08F7A", "red", "大包 · 审批分组修复", "t", "部分完成 · B 构建失败", "dot-r", "red", None)]),
-        ("等你确认", None, [("pub3", "王某", "#7FB2FF,#4C7DF0", "orange", "TK-20790 → 正式环境", "t", "测试已通过 · 待合回主分支", "", "orange", None)]),
+        ("等你确认", None, [("pub3", "王某", "#7FB2FF,#4C7DF0", "orange", "TK-20790 → 正式环境", "t", "复测通过 · 等你发布", "", "orange", None)]),
         ("已完成", None, [("pub4", "张某", "#8FD8C9,#3FAE9A", "green", "TK-20811 → 正式环境", "j", "已生效 3.8.1 · 昨天", "", "", None),
                         ("pub5", "林", "#FFC9A8,#F08F7A", "green", "TK-20790 → 测试环境", "t", "已生效 · 王某复测通过", "", "", None)])]
 
@@ -1010,7 +1010,7 @@ def pill_c(c, t):
 
 def p_prod():
     """和「发布到测试」同一套骨架，只是状态不同：还没点发布，第 1 步完成，其余等待。"""
-    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "主分支已合入 · 可以发正式")
+    lst = pub_list("pub3")
     pipe = [("合回主分支", "ok", "林某审核通过"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")]
     ps = "".join(f'<div class="pst{" done" if s=="ok" else ""}"><span class="pdot pd-{s}">{"✓" if s=="ok" else str(i+1)}</span><span class="f13 w6">{n}</span><span class="f11 t3">{t}</span></div>' for i, (n, s, t) in enumerate(pipe))
 
@@ -2700,7 +2700,7 @@ def p_pubbefore():
 
 # ---------- 10 合回主分支 · MR 审核 ----------
 def p_mrmain():
-    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "等你审核 MR · 合回主分支")
+    lst = pub_list("pub3").replace("复测通过 · 等你发布", "等你审核 MR · 合回主分支")
     pipe = _pipe([("合回主分支", "ask", "等你审核 MR !322"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")])
     env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("正式环境","2.17.4","合入后重新打包","未发布","n","在 master 上打包",PROD_G,nxt_mono=False)}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G,True)}</div>'''
     files = [("ApprovalRevoke.tsx", "+12", "−3"), ("useApprovalState.ts", "+5", "−1")]
@@ -2744,7 +2744,7 @@ def p_mrmain():
 
 # ---------- 10a 发正式前 · 负责人审批（流程模板的人工确认步骤） ----------
 def p_approval():
-    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "复测通过 · 等你审批")
+    lst = pub_list("pub3").replace("复测通过 · 等你发布", "复测通过 · 等你审批")
     pipe = _pipe([("合回主分支", "wait", "审批通过后提 MR"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")])
     env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("正式环境","2.17.4","合入后重新打包","未发布","n","审批通过后才开始",PROD_G,nxt_mono=False)}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G,True)}</div>'''
     left = (_crow(CK(), "测试环境复测通过", "王某 · 11:20 ·「撤回后状态正常，列表也刷新了」")
@@ -2756,10 +2756,10 @@ def p_approval():
       <div class="f12 t2" style="margin-top:10px;line-height:1.6">发正式前由负责人确认</div>
       <span class="grow"></span>
       <div class="row g8" style="margin-top:12px"><button class="abtn a-red" style="height:36px;flex:none;padding:0 14px">{I("undo",14)}打回</button><button class="abtn a-pri" style="height:36px;flex:1;justify-content:center;padding:0 10px">{I("check",15,2.6)}通过</button></div>
-      <div class="f12 t3" style="margin-top:8px;line-height:1.5">通过后林某可以合回主分支；打回要写原因，修复人和 Bot 按原因开下一轮</div>
+      <div class="f12 t3" style="margin-top:8px;line-height:1.5">通过后可以发布到正式环境；打回要写原因，修复人和 Bot 按原因开下一轮</div>
     </div>'''
     rows = [("负责人审批", "发正式前由负责人确认 · 有发布权限的人都能审批", "11:20 起", '<span class="tag tg-o">等审批</span>', False),
-            ("合回主分支", 'MR <span class="mono">fix/TK-20790</span> → <span class="mono">master</span> · 林某点了才提', "—", '<span class="tag tg-n">等待</span>', True),
+            ("合回主分支", 'MR <span class="mono">fix/TK-20790</span> → <span class="mono">master</span> · 点发布时一起合', "—", '<span class="tag tg-n">等待</span>', True),
             ("打包上传", '<span class="mono">tita build</span> · 合入后在 master 上重新打包', "—", '<span class="tag tg-n">等待</span>', True),
             ]
     main = f'''<main class="glass pn grow" style="min-width:0">
@@ -2778,7 +2778,7 @@ def p_approval():
         mark = CK() if ok else (CK("orange", "!") if now else EMPTY_CK)
         return f'<div class="row g8 f13" style="padding:5px 0">{mark}<span{"" if ok else (" style=\"color:var(--ink-orange)\"" if now else " class=\"t2\"")}>{t}</span></div>'
     prod = f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
-  {r(True, "代码审核已通过")}{r(True, "测试环境复测通过")}{r(False, "负责人审批 · 等你", True)}{r(False, "合回主分支 · MR 审核通过")}
+  {r(True, "代码审核已通过")}{r(True, "测试环境复测通过")}{r(False, "负责人审批 · 等你", True)}{r(False, "合回主分支 · 点发布时一起合")}
   <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
   <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>'''
     right = aside(
@@ -2928,7 +2928,7 @@ def p_pubpassed():
     subrow = f'''  <div class="row g10"><span class="f16 w7">第 1 轮 → 测试环境</span><span class="f12 t3 grow">发布任务 R-0409 · 已生效 · 王某 11:20 复测通过</span><span class="f12 lnk">历次发布 1 ›</span>
     {pill_c("green", "复测通过")}</div>
 '''
-    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G)}<span style="width:1px;background:var(--hair)"></span>{_env("正式环境","2.17.4","","未发布","n","合回主分支 → 审核 → 重新打包",GRAY_G,True)}</div>'''
+    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G)}<span style="width:1px;background:var(--hair)"></span>{_env("正式环境","2.17.4","","未发布","n","合回主分支 → 重新打包",GRAY_G,True)}</div>'''
     pipe = _pipe([("合入测试分支", "ok", "林某审核通过"), ("打包上传", "ok", "tita build · 58 秒"), ("发布到测试", "ok", "tita release · 5 秒"), ("核对生效", "ok", "提交号对上"), ("通知测试人", "ok", "已通知王某")])
     left = (_crow(CK(), "本单改动已在包里", 'MR <span class="mono">!305</span> · 2 个文件 · <span class="mono">c71a5e0</span>')
             + _crow(CK("orange", "!"), "还带了别人的 1 个提交", "TK-20802 列表排序 · 合回时再比一次", "查看 ›"))
@@ -2957,9 +2957,8 @@ def p_pubpassed():
     prod = f'''<div class="card" style="padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 45%,transparent)"><div class="mini">发布到正式环境</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}代码审核已通过</div>
   <div class="row g8 f13" style="padding:5px 0">{CK()}测试环境复测通过</div>
-  <div class="row g8 f13" style="padding:5px 0">{EMPTY_CK}<span class="t2 grow">合回主分支</span><span class="btn2 sm a-pri" style="height:28px;padding:0 12px">合回主分支</span></div>
-  <div class="f12 t3" style="margin:4px 0 0 28px;line-height:1.5">点了才提 MR，等林某审核</div>
-  <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:10px;opacity:.55">{I("rocket",14)}发布到正式环境</button>
+  <div class="row g8 f13" style="padding:5px 0">{EMPTY_CK}<span class="t2 grow">合回主分支 · 点发布时一起合</span></div>
+  <button class="abtn a-pri" style="width:100%;justify-content:center;height:36px;margin-top:8px">{I("rocket",14)}发布到正式环境</button>
   <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>'''
     right = aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini">测试记录</div>
@@ -2967,7 +2966,7 @@ def p_pubpassed():
   <div class="f12 t3" style="margin-top:2px">“撤回后状态正常，列表也刷新了”</div></div>''',
         prod,
         f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
-  <div class="log t2"><div class="ln"><span class="ts">11:20:31</span>王某复测通过 2.18.0-fix.1</div><div class="ln"><span class="ts">11:20:32</span>已通知林某</div><div class="ln"><span class="ts">11:20:32</span>等林某点合回 …</div></div>
+  <div class="log t2"><div class="ln"><span class="ts">11:20:31</span>王某复测通过 2.18.0-fix.1</div><div class="ln"><span class="ts">11:20:32</span>已通知林某</div><div class="ln"><span class="ts">11:20:32</span>等人点发布到正式 …</div></div>
   <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
     return ticket_list("20790") + main + right
 

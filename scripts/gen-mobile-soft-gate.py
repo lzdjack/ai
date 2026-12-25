@@ -84,7 +84,7 @@ def sheet():
   <div class="row g8 f12 t2" style="margin-top:12px;padding:0 2px"><span class="tag tg-o">重点测</span><span class="grow">通过后，复测通知里会写上这一项没过</span></div>
   <div class="row g8" style="margin-top:8px;min-height:var(--m-row-h)"><span class="cbx"></span><span class="f14 w6 grow">我知道有 1 项检查没过，仍然通过</span></div>
   <button class="bigbtn cc-m-btn-locked" style="margin-top:8px">{I("lock",15)}请先勾选上方确认框</button>
-  <div class="f11 t3" style="text-align:center;margin-top:8px">通过后可以发测试</div>
+  <div class="f11 t3" style="text-align:center;margin-top:8px">通过后自动发到测试环境，通知王某复测</div>
 </div>'''
 
 

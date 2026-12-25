@@ -478,7 +478,7 @@ def m_waittest():
 
 
 def m_prod():
-    st = [("ok", "✓", "合回主分支", "林某审核 · MR !322"), ("wait", "2", "打包上传", "tita build"), ("wait", "3", "发布到正式", "tita release · PROD"),
+    st = [("wait", "1", "合回主分支", "点发布时一起合"), ("wait", "2", "打包上传", "tita build"), ("wait", "3", "发布到正式", "tita release · PROD"),
           ("wait", "4", "核对生效", "读 Apollo 提交号"), ("wait", "5", "通知", "林某、王某")]
     inner = f'''{nav("发布", "TK-20790")}
 <div class="pad">
@@ -489,14 +489,14 @@ def m_prod():
     <div class="row g8" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--hair)"><span class="f12 t2" style="flex:none">测试环境 2.18.0-fix.1</span><span class="f12 grow ell" style="text-align:right;color:var(--ink-green)">✓ 复测通过</span></div>
   </div>
   {_msteps(st)}
-  <div class="sec2" style="margin-top:10px">和测试时比<em>master@9b1d3f2</em></div>
+  <div class="sec2" style="margin-top:10px">和测试时比<em>测过的 a3f9c21</em></div>
   <div class="grp glass">
     <div class="ir" style="font-size:13.5px">{_mck("green","✓")}<span class="grow ell"><b class="w6">本单改动和测试时一样</b> <span class="t3 f12">2 个文件</span></span></div>
     <div class="ir" style="font-size:13.5px">{_mck("orange","!")}<span class="grow ell"><b class="w6">还会带上别人的 1 个提交</b></span><span class="lnk f13">查看</span></div>
   </div>
 </div>
 <div class="dock2 glass">
-  <div class="row g8 f12 t3" style="padding:0 4px"><span class="grow">三项前置都齐了 · 正式发布人：任何人</span><span>可回滚</span></div>
+  <div class="row g8 f12 t3" style="padding:0 4px"><span class="grow">前置都齐了 · 合回主分支 · 点发布时一起合</span><span>可回滚</span></div>
   <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff;height:var(--m-btn-h);border-radius:15px">{I("rocket",15)}发布到正式环境</button>
 </div>'''
     return phone(inner)
@@ -847,7 +847,7 @@ def m_approve():
   <div class="row g8 f12 t2" style="margin-top:10px;padding:0 2px"><span class="tag tg-o">重点测</span><span class="grow">通过后，发测试时交给测试人</span></div>
   <div class="row g8" style="margin-top:10px;min-height:var(--m-row-h)"><span class="cbx"></span><span class="f14 w6 grow">我知道有 1 项没测</span><span class="f11 t3">不勾不能通过</span></div>
   <button class="bigbtn cc-m-btn-locked" style="margin-top:10px">{I("lock",15)}请先勾选上方确认框</button>
-  <div class="f11 t3" style="text-align:center;margin-top:8px">通过后可以发测试，同时生成「待原平台确认」</div>
+  <div class="f11 t3" style="text-align:center;margin-top:8px">通过后自动发到测试环境，通知王某复测</div>
 </div>'''
     return phone(bg, sheet)
 
@@ -1171,7 +1171,7 @@ def m_ap_mine():
   {_msteps(_AP_STEPS)}
 </div>
 <div class="dock2 glass">
-  <div class="f12 t3" style="padding:0 4px;line-height:1.5">通过后林某可以合回主分支；打回要写原因</div>
+  <div class="f12 t3" style="padding:0 4px;line-height:1.5">通过后可以发布到正式环境；打回要写原因</div>
   <div class="row g12"><button class="abtn a-red" style="flex:1;height:44px;justify-content:center;border-radius:14px">{I("undo",15)}打回</button><button class="abtn a-pri" style="flex:1.6;height:44px;justify-content:center;border-radius:14px">{I("check",16,2.6)}通过</button></div>
 </div>'''
     return phone(inner)
@@ -2120,7 +2120,7 @@ BOARDS = {
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
     "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
-    "release": ("移动端 · 发布", [(m_tkrelease, "工单 · 发布", "工单里的第 5 个标签，同一份发布详情"), (m_waittest, "等复测", "测试人本人看到通过 / 打回"), (m_prod, "发布到正式", "三项前置齐了才能点")]),
+    "release": ("移动端 · 发布", [(m_tkrelease, "工单 · 发布", "工单里的第 5 个标签，同一份发布详情"), (m_waittest, "等复测", "测试人本人看到通过 / 打回"), (m_prod, "发布到正式", "点一次，合回主分支一起做")]),
     "approval": ("移动端 · 发布 · 负责人审批", [(m_ap_list, "发布列表", "这张单在「等你确认」里，写着等你审批"), (m_ap_mine, "等你审批", "打回和通过在底栏，不用往下翻"), (m_ap_other, "等别人审批", "没有审批权限的人只能看，看得到之前打回的原因")]),
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),
     "notify": ("移动端 · 通知", [(m_lock, "锁屏推送", "说清哪张单、什么事，点开直达"), (m_notify, "通知设置", "核心发布失败锁定，插件告警随装随锁"), (m_dnd, "免打扰与设备", "免打扰、设备、点开去哪")]),
