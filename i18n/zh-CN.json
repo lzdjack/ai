@@ -5597,7 +5597,6 @@
   "m.login.server_down": "连不上服务，请检查网络后重试",
   "m.home.search": "搜索工单、MR、发布",
   "m.home.card.waiting_you": "等你决定",
-  "m.home.card.bot_asking": "Bot 在问你",
   "m.home.card.bot_fixing": "修复中",
   "m.home.all": "全部 {count}",
   "m.home.retry": "重新加载",

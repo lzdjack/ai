@@ -5597,7 +5597,6 @@
   "m.login.server_down": "Can't reach the server. Check your network and try again",
   "m.home.search": "Search tickets, MRs, releases",
   "m.home.card.waiting_you": "Your call",
-  "m.home.card.bot_asking": "Bot asking",
   "m.home.card.bot_fixing": "Fixing",
   "m.home.all": "All {count}",
   "m.home.retry": "Reload",
