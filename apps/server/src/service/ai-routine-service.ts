@@ -49,7 +49,7 @@ import { inWorkspace } from './iam-service.ts';
 import { ensureBuiltinSkills } from './skill-service.ts';
 import { notify, prefsOf } from './notify-service.ts';
 import { ticketsNamed } from './assistant-tools.ts';
-import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention.ts';
+import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 
 export const ROUTINE = 'routine';
 

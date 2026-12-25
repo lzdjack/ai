@@ -5,7 +5,7 @@ import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
-import type { AttentionSettings } from '../service/attention.ts';
+import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
 import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
