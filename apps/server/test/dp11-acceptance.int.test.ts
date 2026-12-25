@@ -47,11 +47,11 @@ const fake: CodeSourceConnector = {
   listRepos: async () => ({ items: [], has_more: false }),
   getRepo: async (_c, _k, id) => ({
     remote_id: id,
-    path: 'demo/demo-web',
-    name: 'demo-web',
+    path: `demo/${id === '22' ? 'demo-app' : 'demo-web'}`,
+    name: id === '22' ? 'demo-app' : 'demo-web',
     description: null,
     default_branch: 'main',
-    clone_url: 'http://git.test/demo/demo-web.git',
+    clone_url: `http://git.test/demo/${id}.git`,
     web_url: null,
   }),
   readFile: async (_c, _k, _id, p) =>
@@ -162,14 +162,14 @@ beforeAll(async () => {
   expect(conn.status).toBe(201);
   const att = await call('POST', `${ws()}/repos/batch-attach`, {
     connector_id: conn.body.id,
-    remote_ids: ['21'],
+    remote_ids: ['21', '22'],
   });
   expect(att.status).toBe(201);
-  const repoId = (att.body.items as { id: string }[])[0]!.id;
-  await call('PATCH', `${ws()}/repos/${repoId}`, {
-    access_mode: 'read_write',
-    project_id: A.projectId,
-  });
+  for (const { id } of att.body.items as { id: string }[])
+    await call('PATCH', `${ws()}/repos/${id}`, {
+      access_mode: 'read_write',
+      project_id: A.projectId,
+    });
 
   // 登记修单执行器
   const { token } = await withWorkspaceTx(
@@ -206,7 +206,8 @@ describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条
     const no = created.no as string;
     const flowId = created.flow_id as string;
     const head = sha();
-    const ACCEPT = 'demo-web/src/export/header.test.ts';
+    // in a repo the fix leaves as it was (it links the one that is fixed): its runs are evidence all the same
+    const ACCEPT = 'demo-app/src/export/header.test.ts';
 
     const fixDelivery = { root_cause: '漏写表头', summary: '补上表头', verification: '单测通过' };
     const fixChanges = [
@@ -246,9 +247,9 @@ describe('DP11a 工单详情带验收检查与确认门禁（06 §17.1 第 2 条
       },
       acceptance_id: (verify.config.acceptance as AcceptanceHandover).id,
       results: {
-        'base-accept-demo-web': 1,
-        'head-accept-demo-web': 0,
-        'reverse-accept-demo-web': 1,
+        'base-accept-demo-app': 1,
+        'head-accept-demo-app': 0,
+        'reverse-accept-demo-app': 1,
       },
       pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
     });

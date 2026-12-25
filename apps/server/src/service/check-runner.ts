@@ -45,8 +45,8 @@ export interface CheckRun {
   repos: { repo: string; base_sha: string; head_sha: string }[];
   specs: RepoSpec[];
   reproTests: string[];
-  /** 盲写的验收检查（§16.12 第 2 步）；这张单没有的为空 */
-  acceptance: { id: string; tests: string[] } | null;
+  /** 盲写的验收检查（§16.12 第 2 步）和它在各仓库的提交；这张单没有的为空 */
+  acceptance: { id: string; tests: string[]; heads: Record<string, string> } | null;
   /** 回放写回的：每次运行的退出码（`base-repro-app` → 1），和各项检查对不对 */
   results: Record<string, number>;
   checks: Record<string, boolean>;
@@ -205,8 +205,12 @@ export async function recordVerdict(
     const accept = byRepo(run.acceptance?.tests ?? []);
     const rows = Object.entries(run.results).flatMap(([tag, code]) => {
       const [, kind, repo] = TAG.exec(tag) ?? [];
-      const at = run.repos.find((r) => r.repo === repo);
-      if (!kind || !at) return [];
+      if (!kind || !repo) return [];
+      // 验收检查写在没改动的仓库里（改公共库、检查在用它的项目）：修前修后都是检查自己的提交
+      const own = kind.endsWith('-accept') ? run.acceptance?.heads[repo] : undefined;
+      const at =
+        run.repos.find((r) => r.repo === repo) ?? (own && { base_sha: own, head_sha: own });
+      if (!at) return [];
       return [
         {
           workspaceId,
@@ -219,8 +223,8 @@ export async function recordVerdict(
           command: commandOf(
             kind,
             run.specs.find((s) => s.name === repo),
-            repro.get(repo!) ?? [],
-            accept.get(repo!) ?? [],
+            repro.get(repo) ?? [],
+            accept.get(repo) ?? [],
           ),
           exitCode: code,
           logRef: run.logId ? `${run.logId}#${kind}-${repo}` : null,

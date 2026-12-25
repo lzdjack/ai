@@ -98,7 +98,38 @@ function flow(id: string, check: Record<string, string>, fix: Record<string, str
   );
 }
 
-const replay = (id: string) =>
+/**
+ * The same flow with an app next to demo that reads demo's a.txt, as an app does a library it links:
+ * the check is in the app, which the fix leaves as it was.
+ */
+function flowInApp(id: string, fix: Record<string, string>) {
+  flow(id, { 'accept/a.test.ts': CHECK }, fix);
+  const appOrigin = path.join(root, `app-${id}.git`);
+  const dir = path.join(root, `flow-${id}`, 'work', 'app');
+  fs.mkdirSync(appOrigin);
+  git(appOrigin, 'init', '-q', '--bare');
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'remote', 'add', 'origin', appOrigin);
+  write(dir, { 'app.txt': 'app\n' });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'app');
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const { branch } = acceptance[id]!;
+  git(dir, 'checkout', '-qb', branch);
+  write(dir, { 'accept/app.test.ts': CHECK.replace('a.txt', '../demo/a.txt') });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'acceptance check');
+  acceptance[id] = {
+    ...acceptance[id]!,
+    heads: { app: git(dir, 'rev-parse', 'HEAD') },
+    tests: ['app/accept/app.test.ts'],
+  };
+  git(dir, 'push', '-q', 'origin', branch);
+  git(dir, 'checkout', '-q', 'main');
+}
+
+const replay = (id: string, repos = [spec]) =>
   replayStep({
     sandbox: processSandbox({
       root: path.join(root, 'runs'),
@@ -120,7 +151,7 @@ const replay = (id: string) =>
         acceptance: acceptance[id],
         task_delivery: handed[id],
       },
-      repos: [spec],
+      repos,
     } as unknown as StepAssignment,
     new AbortController().signal,
   );
@@ -129,6 +160,9 @@ const FIXED = '0f0f0f0f-0000-4000-8000-000000000021';
 const NOT_FIXED = '0f0f0f0f-0000-4000-8000-000000000022';
 const WEAK = '0f0f0f0f-0000-4000-8000-000000000023';
 const WROTE_CODE = '0f0f0f0f-0000-4000-8000-000000000024';
+const IN_APP = '0f0f0f0f-0000-4000-8000-000000000025';
+const IN_APP_NOT_FIXED = '0f0f0f0f-0000-4000-8000-000000000026';
+const both = [spec, { ...spec, id: 'a', name: 'app' }];
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-accept-'));
@@ -142,6 +176,8 @@ beforeAll(() => {
   flow(WEAK, { 'accept/a.test.ts': 'true\n' }, { 'a.txt': 'fixed\n' });
   // the blind task changed the code, too
   flow(WROTE_CODE, { 'accept/a.test.ts': CHECK, 'a.txt': 'fixed\n' }, { 'a.txt': 'fixed\n' });
+  flowInApp(IN_APP, { 'a.txt': 'fixed\n' });
+  flowInApp(IN_APP_NOT_FIXED, { 'a.txt': 'old\n', 'b.txt': 'x\n' });
   workspaces = new Workspaces({
     sandbox: {} as never,
     root,
@@ -186,6 +222,30 @@ it('验收检查改之前失败、改之后通过、撤掉修复重新失败；�
       },
     },
   });
+});
+
+it('验收检查写在修复没改的仓库里（改公共库、检查在用它的项目）：照样三处各跑一次，没过时有日志', async () => {
+  const fixed = await replay(IN_APP, both);
+  expect(fixed).toMatchObject({
+    outcome: 'done',
+    output: {
+      verdict: {
+        acceptance_fails_before: true,
+        acceptance_passes_after: true,
+        acceptance_fails_reversed: true,
+      },
+      results: { 'base-accept-app': 1, 'head-accept-app': 0, 'reverse-accept-app': 1 },
+    },
+  });
+  // the app is as it was, without the check's files
+  const appDir = path.join(root, `flow-${IN_APP}`, 'work', 'app');
+  expect(fs.existsSync(path.join(appDir, 'accept'))).toBe(false);
+  expect(git(appDir, 'status', '--porcelain')).toBe('');
+
+  const notFixed = await replay(IN_APP_NOT_FIXED, both);
+  expect(notFixed).toMatchObject({ outcome: 'failed', error: 'replay failed: head-accept-app' });
+  const section = notFixed.log!.find((l) => l.kind === 'head-accept' && l.repo === 'app');
+  expect(JSON.stringify(section)).toContain(EXPECTED);
 });
 
 it('检查自己靠不住的交给人，不退回给 AI：改之前就通过、写检查的分支改了代码', async () => {
