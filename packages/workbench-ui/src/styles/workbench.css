@@ -1268,6 +1268,7 @@
   background: var(--fill);
 }
 .wb-choice.is-flat .wb-choice-head {
+  align-items: center;
   padding: 10px 12px;
 }
 .wb-choice-head {
