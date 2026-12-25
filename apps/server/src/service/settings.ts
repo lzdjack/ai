@@ -83,6 +83,11 @@ export function sourceSettings(c: Config): SourceSettings {
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
     marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
+    repoGroups: {
+      maxPages: c.CC_REPO_GROUPS_MAX_PAGES,
+      atOnce: c.CC_REPO_GROUPS_CONCURRENCY,
+      waitMs: c.CC_REPO_GROUPS_WAIT_SECONDS * 1000,
+    },
     codeSearch: {
       dir: path.join(c.CC_DATA_DIR, 'code-cache'),
       waitMs: c.CC_CODE_SEARCH_WAIT_SECONDS * 1000,

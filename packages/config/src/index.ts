@@ -335,6 +335,10 @@ export const ConfigSchema = Type.Object({
   // 搜代码（06 §16.20.1 第 34 条）：一个仓库最多等几秒；专用缓存每几分钟更新一次
   CC_CODE_SEARCH_WAIT_SECONDS: Type.Integer({ minimum: 1, maximum: 60, default: 10 }),
   CC_CODE_REFRESH_MINUTES: Type.Integer({ minimum: 1, maximum: 1440, default: 10 }),
+  // 读平台上的分组（06 §16.20.1 第 39 条）：最多读几页（每页 100 个仓库）、同时读几页、整个读取最多等几秒
+  CC_REPO_GROUPS_MAX_PAGES: Type.Integer({ minimum: 1, maximum: 1000, default: 50 }),
+  CC_REPO_GROUPS_CONCURRENCY: Type.Integer({ minimum: 1, maximum: 20, default: 5 }),
+  CC_REPO_GROUPS_WAIT_SECONDS: Type.Integer({ minimum: 1, maximum: 300, default: 30 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
   // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）

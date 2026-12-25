@@ -1,5 +1,5 @@
 {
-  "id": "79f7120b-ec44-432a-9c9b-b043b06484e0",
+  "id": "84173f66-25c2-4b08-96ec-b6201bfea3f5",
   "prevId": "05491668-115e-42ff-a031-228c23a85ebe",
   "version": "7",
   "dialect": "postgresql",
@@ -5740,6 +5740,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'queue'"
+        },
+        "ai_access": {
+          "name": "ai_access",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"mode\":\"attached\",\"groups\":[]}'::jsonb"
         },
         "rev": {
           "name": "rev",
@@ -13755,152 +13762,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.skill_stage_bindings": {
-      "name": "skill_stage_bindings",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deleted_by": {
-          "name": "deleted_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "delete_reason": {
-          "name": "delete_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "delete_batch_id": {
-          "name": "delete_batch_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stage": {
-          "name": "stage",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "skill_id": {
-          "name": "skill_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_no": {
-          "name": "version_no",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rev": {
-          "name": "rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "skill_stage_bindings_stage_key": {
-          "name": "skill_stage_bindings_stage_key",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "stage",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "deleted_at is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "skill_stage_bindings_workspace_id_workspaces_id_fk": {
-          "name": "skill_stage_bindings_workspace_id_workspaces_id_fk",
-          "tableFrom": "skill_stage_bindings",
-          "tableTo": "workspaces",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "skill_stage_bindings_deleted_by_users_id_fk": {
-          "name": "skill_stage_bindings_deleted_by_users_id_fk",
-          "tableFrom": "skill_stage_bindings",
-          "tableTo": "users",
-          "columnsFrom": ["deleted_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "skill_stage_bindings_skill_fk": {
-          "name": "skill_stage_bindings_skill_fk",
-          "tableFrom": "skill_stage_bindings",
-          "tableTo": "skills",
-          "columnsFrom": ["workspace_id", "skill_id"],
-          "columnsTo": ["workspace_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "skill_stage_bindings_ws_id_key": {
-          "name": "skill_stage_bindings_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": ["workspace_id", "id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.skill_versions": {
       "name": "skill_versions",
       "schema": "",
@@ -14100,6 +13961,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "description": {
           "name": "description",
           "type": "text",
@@ -14269,6 +14136,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "skills_kind_check": {
+          "name": "skills_kind_check",
+          "value": "kind in ('coding', 'verify', 'card', 'layout', 'triage')"
+        },
         "skills_load_mode_check": {
           "name": "skills_load_mode_check",
           "value": "load_mode in ('always_on', 'on_demand')"

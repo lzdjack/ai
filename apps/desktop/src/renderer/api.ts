@@ -95,6 +95,8 @@ import type {
   RoleRow,
   WorkspaceDetail,
   SourceFieldList,
+  RepoGroupList,
+  SaveAiAccessResponse,
   SaveTicketFieldsResponse,
   TicketFieldFilters,
   AdminHandoff,
@@ -568,6 +570,9 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     sourceFields: (id) => call<SourceFieldList>('GET', `${w}/connectors/${id}/source-fields`),
     saveTicketFields: (id, body) =>
       call<SaveTicketFieldsResponse>('PUT', `${w}/connectors/${id}/ticket-fields`, body),
+    repoGroups: (id) => call<RepoGroupList>('GET', `${w}/connectors/${id}/repo-groups`),
+    saveAiAccess: (id, body) =>
+      call<SaveAiAccessResponse>('PUT', `${w}/connectors/${id}/ai-access`, body),
     mayManageConnectors: () =>
       call<WorkspaceDetail>('GET', w).then((d) =>
         grants(new Set(d.permissions), 'core:connectors:manage'),

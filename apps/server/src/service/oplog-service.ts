@@ -31,6 +31,7 @@ import {
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import {
+  MANAGER_FIELDS,
   PROCESS_TYPES,
   RESTORE_FIELDS,
   SOFT_DELETABLE,
@@ -574,12 +575,21 @@ async function pluginOf(tx: Tx, type: string, row: Row | null): Promise<string |
   return ((await rowOf(tx, 'connectors', id))?.pluginId as string) ?? null;
 }
 
+/** Those of `fields` the reader may not see the values of: they cannot manage the row. */
+async function withheld(tx: Tx, userId: string | null | undefined, type: string, fields: string[]) {
+  const kept = fields.filter((f) => MANAGER_FIELDS[type]?.includes(f));
+  if (!kept.length || (userId && grants(await permissionsOf(tx, userId), manageOf(type))))
+    return [];
+  return kept;
+}
+
 async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> {
   const { ev, a } = p;
   const changes: RestorePreview['changes'] = [];
   const steps: RestoreStep[] = [];
   const warnings: RestorePreview['warnings'] = [];
   let conflict = false;
+  let hidden = false;
   if (a.current) {
     const props = propsOf(TABLES[ev.entityType]!);
     const snap = (r: Row, f: string) => asJson(r[props.get(f)!]);
@@ -595,13 +605,14 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
         steps.push({ code: 'disabled_until_checked' });
     } else {
       const before = (ev.beforeSnapshot ?? {}) as Row;
-      for (const f of fieldsOf(ev))
+      const fields = fieldsOf(ev);
+      const kept = await withheld(tx, ctx.actorUserId, ev.entityType, fields);
+      hidden = kept.length > 0;
+      for (const f of fields.filter((x) => !kept.includes(x)))
         changes.push({ field: f, restored: before[f] ?? null, current: snap(a.current, f) });
-      steps.push(
-        ev.revertMode === 'version_pointer'
-          ? { code: 'switch_version' }
-          : { code: 'write_back', data: { n: changes.length } },
-      );
+      if (ev.revertMode === 'version_pointer') steps.push({ code: 'switch_version' });
+      else if (changes.length || !hidden)
+        steps.push({ code: 'write_back', data: { n: changes.length } });
       if (await laterOf(tx, ev, ['update', 'version_switch', 'revert_patch']))
         warnings.push('later_changes');
     }
@@ -625,6 +636,7 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
   return {
     event: itemOf(ev, p.actor, a, await batchSize(tx, ev), (await stepsOf(tx, [ev])).get(ev.id)),
     changes,
+    hidden,
     names: await namesIn(tx, changes),
     plugin_id: await pluginOf(tx, ev.entityType, a.current),
     steps,
