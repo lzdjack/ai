@@ -20,6 +20,7 @@ import {
   SideCard,
   type ReleaseActions,
   type ReleaseVM,
+  type useAlways,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, deliveryCalls } from './api.ts';
@@ -56,6 +57,10 @@ export function useReleaseTab(o: {
   onOpenExecutors?: (() => void) | null;
   /** 去设置 ›: opens Settings → Projects on this project */
   onOpenProject?: ((projectId: string) => void) | null;
+  /** the name of the ticket's project */
+  place: string;
+  /** 复测打回时勾了「以后都这样」 */
+  onAlways: ReturnType<typeof useAlways>['remember'];
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -242,6 +247,7 @@ export function useReleaseTab(o: {
           round={round}
           sha={sha?.slice(0, 7) ?? ''}
           restart={view.restart}
+          {...(reject.kind === 'test' ? { place: o.place } : {})}
           onClose={() => setReject(null)}
           onSubmit={async (v) => {
             const from = v.restart_from ? { restart_from: v.restart_from } : {};
@@ -261,6 +267,8 @@ export function useReleaseTab(o: {
                 comment: v.comment,
                 ...from,
               });
+            if (v.always)
+              o.onAlways({ text: v.comment, projectId: o.detail!.project_id, ticketId: id });
             setReject(null);
             await load();
             o.onChanged();

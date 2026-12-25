@@ -62,21 +62,32 @@ export function FileMark({ status, size }: { status: 'A' | 'M' | 'D'; size?: num
   );
 }
 
-export function Checkbox(p: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Checkbox(p: {
+  on: boolean;
+  disabled?: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  const flip = () => {
+    if (!p.disabled) p.onChange(!p.on);
+  };
   return (
     <span
       role="checkbox"
       aria-checked={p.on}
-      tabIndex={0}
-      className="row g6 rv-check"
-      onClick={() => p.onChange(!p.on)}
+      aria-disabled={p.disabled}
+      tabIndex={p.disabled ? -1 : 0}
+      className={`row g6 rv-check${p.disabled ? ' is-disabled' : ''}`}
+      onClick={flip}
       onKeyDown={(e) => {
         if (e.key !== ' ' && e.key !== 'Enter') return;
         e.preventDefault();
-        p.onChange(!p.on);
+        flip();
       }}
     >
-      <span className={`cc-checkbox${p.on ? ' is-checked' : ''}`}>
+      <span
+        className={`cc-checkbox${p.on ? ' is-checked' : ''}${p.disabled ? ' is-disabled' : ''}`}
+      >
         {p.on ? <CheckIcon width={12} height={12} /> : null}
       </span>
       <span className="f12 t2">{p.label}</span>

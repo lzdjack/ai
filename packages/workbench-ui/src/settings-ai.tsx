@@ -30,7 +30,7 @@ import {
 import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
 import { useAiVision } from './settings-ai-vision.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
-import { TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
+import { LearnCard, TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -42,6 +42,7 @@ const FIELD: Record<string, string> = {
   browser_repro: 'repro',
   limits: 'limits',
   vision_models: 'vision',
+  learn_from_feedback: 'learn',
 };
 
 export function SettingsAi(p: {
@@ -53,6 +54,8 @@ export function SettingsAi(p: {
   onBlockedClosed?: () => void;
   /** 团队同事卡片里的「去 Skills ›」与右栏「最近分诊的」点开工单 */
   onOpenSkills?: () => void;
+  /** 「看 AI 记住的 ›」 */
+  onRemembered?: () => void;
   onOpenTicket?: (ticketId: string) => void;
 }) {
   const t = useT();
@@ -358,6 +361,14 @@ export function SettingsAi(p: {
             <AiGuardCards g={guard} />
             <AiEgressCards g={egress} />
             <TeamAgentCards ta={teamAgent} platform={platform} onOpenSkills={p.onOpenSkills} />
+            {teamAgent.view ? (
+              <LearnCard
+                on={ai.learn_from_feedback}
+                disabled={!edit || busy}
+                onChange={(learn_from_feedback) => void save({ learn_from_feedback })}
+                onRemembered={p.onRemembered}
+              />
+            ) : null}
           </div>
         </ScrollArea>
       </main>

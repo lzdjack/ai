@@ -506,6 +506,44 @@ export function TeamAgentCards(p: {
   );
 }
 
+/** 越用越准（06 §16.20.1 第 26 条）：从打回里自己学的开关，管空间的人才能动 */
+export function LearnCard(p: {
+  on: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+  onRemembered?: (() => void) | undefined;
+}) {
+  const t = useT();
+  return (
+    <Card style={{ padding: '12px 16px 4px' }}>
+      <div className="row g8" style={{ marginBottom: 2 }}>
+        <span className="wb-sec grow">{t('ta.learn.title')}</span>
+        {p.onRemembered ? (
+          <button type="button" className="ob-lnk f12 row g4" onClick={p.onRemembered}>
+            {t('ta.learn.see')}
+            <ChevronRightIcon width={11} height={11} />
+          </button>
+        ) : null}
+      </div>
+      <div className="ta-row">
+        <div className="col g2 grow" style={{ minWidth: 0 }}>
+          <span className="f13 w6">{t('ta.learn.on')}</span>
+          <span className="f12 t3">{t('ta.learn.sub')}</span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={p.on}
+          aria-label={t('ta.learn.on')}
+          disabled={p.disabled}
+          className={`cc-switch${p.on ? ' on' : ''}`}
+          onClick={() => p.onChange(!p.on)}
+        />
+      </div>
+    </Card>
+  );
+}
+
 /** 全局 AI 页右栏：团队同事本周统计与最近分诊 */
 export function TeamAgentRail(p: {
   ta: TeamAgentState;

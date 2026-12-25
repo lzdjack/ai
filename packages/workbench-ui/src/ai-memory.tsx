@@ -204,7 +204,8 @@ function metaOf(r: RememberedRow, me: string, t: Translate): string {
     return parts.join(' · ');
   }
   const refs = r.from.ticket_refs;
-  if (r.from.kind === 'review' && refs.length)
+  // 打回时勾了「以后都这样」的有教的人；AI 自己学到的没有
+  if (r.from.kind === 'feedback' && refs.length)
     parts.push(t('remembered.learned', { n: refs.length }));
   else if (r.by) {
     const by =
@@ -433,7 +434,7 @@ function Row(p: {
               ? `${r.scope_text} · ${t('remembered.changed_by', { who: clash.who })}`
               : metaOf(r, p.me, t)}
           </span>
-          {r.status === 'pending' && r.from.kind === 'review' && r.from.ticket_refs.length ? (
+          {r.status === 'pending' && r.from.kind === 'feedback' && r.from.ticket_refs.length ? (
             <span className="f12 t2 mono">
               {r.from.ticket_refs.join(t('remembered.names_sep'))}
             </span>
