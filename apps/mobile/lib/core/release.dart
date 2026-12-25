@@ -569,6 +569,7 @@ ReleaseVM releaseVM(
       sub = switch (tone) {
         StepTone.ok => l.relSubReviewed(plain(mr?.reviewerId)),
         StepTone.you => l.relSubWaitingReviewBranch(d.can.reviewMr ? l.relYou : policyText(reviewers, people, l)),
+        _ when !test && once && !mainStarted => l.relSubWithProd,
         _ => reviewers == null ? 'MR' : l.relSubMrBy(policyText(reviewers, people, l)),
       };
     } else if (i == 1) {

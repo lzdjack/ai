@@ -515,8 +515,9 @@ export function releaseVM(
     d.flow?.status === 'running' &&
     inPlan('main_request') &&
     !mainStarted;
-  const awaitingProd =
-    stage === 'production' && d.flow?.status === 'running' && once && !mainStarted;
+  // the click that releases merges it back too: nobody is asked to review it before that
+  const withProd = stage === 'production' && once && !mainStarted;
+  const awaitingProd = withProd && d.flow?.status === 'running';
   const cancelled = d.flow?.status === 'cancelled';
   const mrPrefix = stage === 'test' ? 'test' : 'main';
   const conflictNode = nodesOf([`${mrPrefix}_mr_trial`, `${mrPrefix}_mr_merge`]).find(
@@ -587,9 +588,11 @@ export function releaseVM(
               ? t('rel.sub.trial', {
                   branch: stageBranch(stage),
                 })
-              : reviewers
-                ? t('rel.sub.mr_by', { who: policyText(reviewers, people, t) })
-                : 'MR';
+              : withProd
+                ? t('rel.sub.with_prod')
+                : reviewers
+                  ? t('rel.sub.mr_by', { who: policyText(reviewers, people, t) })
+                  : 'MR';
     else if (i === 1) {
       const b = stepOf('build');
       sub =
@@ -1251,13 +1254,15 @@ export function releaseVM(
             branch: m.target_branch || branch,
             who: policyText(reviewersOf(prefix), people, t),
           })
-      : reviewersOf(prefix)
-        ? t('rel.what.mr_will', {
-            sha: sha7(fix?.head_sha),
-            branch,
-            who: policyText(reviewersOf(prefix), people, t),
-          })
-        : `MR ${sha7(fix?.head_sha)} → ${branch}`;
+      : prefix === 'main' && withProd
+        ? t('rel.what.mr_with_prod', { sha: sha7(fix?.head_sha), branch })
+        : reviewersOf(prefix)
+          ? t('rel.what.mr_will', {
+              sha: sha7(fix?.head_sha),
+              branch,
+              who: policyText(reviewersOf(prefix), people, t),
+            })
+          : `MR ${sha7(fix?.head_sha)} → ${branch}`;
     if (mainConflict) {
       const row = rowOf(conflictNode!.key, label, '');
       row.what = t('rel.what.main_conflict_branch', { branch, n: nextNo });

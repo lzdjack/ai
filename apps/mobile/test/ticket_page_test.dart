@@ -1377,6 +1377,7 @@ void main() {
     expect(find.widgetWithText(CcPrimaryButton, l.relMainRequest), findsNothing);
     expect(find.textContaining(l.mRelGatesOk), findsOneWidget);
     expect(find.textContaining(l.relGateMainWithProd), findsOneWidget);
+    expect(find.text(l.relSubWithProd), findsOneWidget);
     await tester.tap(find.text(l.relGateTitle).last);
     await _settle(tester);
     expect(server.posts.last.$1, '/delivery/production');

@@ -555,5 +555,8 @@ it('复测通过以后只有一个按钮（SE1b）：说明合回主分支一起
     label: 'rel.gate.main_with_prod',
     ok: false,
   });
+  // nobody is asked to review the merge before the click, so no step says it waits for one
+  expect(before.steps[0]!.sub).toBe('rel.sub.with_prod');
+  expect(JSON.stringify(before.table)).toContain('rel.what.mr_with_prod');
   expect(flow('done').rail.gates.find((g) => g.main)!.label).toBe('rel.gate.main_merged');
 });
