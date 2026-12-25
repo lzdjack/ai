@@ -3562,6 +3562,95 @@ describe('无代码结单（M1d，06 §3.1）', () => {
     expect(again[0]!.config.branch).toBe(branch);
     expect(again[0]!.config.fresh).toBeUndefined();
   });
+
+  it('没复现出来问了提单人；下一轮修好交付，或直接结单，补充请求就收掉、通知办结，列表不再写「等你补充」', async () => {
+    const quiet = concluded([]);
+    quiet.fix.diagnosis.category = 'not_reproduced' as never;
+    const teamAgent = (enabled: boolean) =>
+      su.query(
+        `update ai_agent_profiles set settings = jsonb_set(settings, '{enabled}', $2)
+          where workspace_id = $1 and kind = 'team'`,
+        [A.workspaceId, JSON.stringify(enabled)],
+      );
+    const asked = async (title: string) => {
+      const tk = await create(title);
+      await su.query(
+        `insert into triage_results (workspace_id, ticket_id, run_no, trigger, status)
+         values ($1, $2, 1, 'created', 'done')
+         on conflict (ticket_id, run_no) do update set status = 'done'`,
+        [A.workspaceId, tk.id],
+      );
+      await teamAgent(true); // 建完单再开：这里不跑真的分诊
+      await playRound(tk.flow_id, quiet);
+      const d = (await waitStatus(tk.id, 'in_review')) as unknown as Detail;
+      await teamAgent(false);
+      expect(await state(tk.id)).toEqual({ request: 'sent', unread: 1, waiting: true });
+      return { ...tk, card: d.rounds[0]!.delivery };
+    };
+    const state = async (id: string) => {
+      const [r] = (
+        await su.query<{ request: string; unread: number }>(
+          `select (select status from info_requests where ticket_id = $1) as request,
+                  (select count(*)::int from notifications
+                    where ref_id = $1 and event_type = 'info_requested' and read_at is null) as unread`,
+          [id],
+        )
+      ).rows;
+      const items = (await call('GET', `${ws()}/tickets`)).body.items as {
+        id: string;
+        waiting_reporter_me: boolean;
+      }[];
+      return { ...r!, waiting: items.find((x) => x.id === id)!.waiting_reporter_me };
+    };
+    const over = { request: 'cancelled', unread: 0, waiting: false };
+
+    const tk = await asked('sometimes blank');
+    const sent = await review(tk.id, {
+      round_no: 1,
+      delivery_digest: tk.card.delivery_digest,
+      decision: 'reject',
+      comment: '换个账号再试',
+    });
+    // 还在修，提单人这时补上的照样有用
+    expect((await state(tk.id)).request).toBe('sent');
+    const head = sha();
+    await playRound((sent.body as unknown as Detail).rounds[1]!.flow_id, {
+      fix: {
+        delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/a.ts'],
+            added: 1,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: () => {
+        const branch = `fix/main/${tk.no}`;
+        heads.set(`21:${branch}`, head);
+        return {
+          verdict: { repro_fails_before: true, repro_passes_after: true },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    await waitStatus(tk.id, 'in_review');
+    expect(await state(tk.id)).toEqual(over);
+
+    const plain = await asked('cannot see it either');
+    const closed = await review(plain.id, {
+      round_no: 1,
+      delivery_digest: plain.card.delivery_digest,
+      decision: 'approve',
+    });
+    expect(closed.body).toMatchObject({ status: 'done' });
+    expect(await state(plain.id)).toEqual(over);
+  });
 });
 
 describe('验证棘轮（M2i-4，06 §5.7）', () => {

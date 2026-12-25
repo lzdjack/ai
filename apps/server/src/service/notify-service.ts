@@ -415,6 +415,8 @@ const TICKET_ASKS = [
   'release_relay',
   'retest_ready',
 ] as const;
+/** Asked of the reporter: open until answered, or until nothing needs asking (closeInfoRequestsTx) */
+type TicketAsk = (typeof TICKET_ASKS)[number] | 'info_requested';
 
 /**
  * What these notices about a ticket asked for is done, whoever did it: they are read for everyone who
@@ -425,7 +427,7 @@ export async function settleTicketNotices(
   tx: Tx,
   ctx: ActorCtx,
   ticketId: string,
-  o: { events?: readonly (typeof TICKET_ASKS)[number][]; about?: string } = {},
+  o: { events?: readonly TicketAsk[]; about?: string } = {},
 ) {
   await settle(tx, ctx, 'ticket', ticketId, o.events ?? TICKET_ASKS, o.about);
 }

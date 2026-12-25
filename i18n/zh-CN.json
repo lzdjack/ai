@@ -8030,7 +8030,7 @@
   "triage.info.replied_retriaged": "{who} {at} 回复了 · 团队同事已重新分诊",
   "triage.info.replied_retriaged_in_app": "已收到补充 · 团队同事已重新分诊",
   "triage.info.see_new_triage": "看新的分诊",
-  "triage.info.skipped_note": "提单人选择了暂时跳过补充信息",
+  "triage.info.closed_note": "不用再补充信息了",
   "triage.change.title": "改{field}",
   "triage.change.save": "确定修改",
   "triage.change.suggested_tag": "建议",

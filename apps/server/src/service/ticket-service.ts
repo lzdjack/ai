@@ -143,7 +143,7 @@ import {
   roundTask,
 } from './ai-result.ts';
 import { findOwner } from './auto-owner.ts';
-import { askReporterTx } from './info-request-service.ts';
+import { askReporterTx, closeInfoRequestsTx } from './info-request-service.ts';
 import {
   tellAuthorFixed,
   tellRoundDelivered,
@@ -1181,6 +1181,7 @@ export async function cancelTicket(
     row: ticketSummary(closed),
   });
   await settleTicketNotices(tx, ctx, closed.id);
+  await closeInfoRequestsTx(tx, ctx, closed.id);
   return closed;
 }
 
@@ -2328,6 +2329,7 @@ async function closeTicket(
     closedAt: new Date(),
   } as never);
   await settleTicketNotices(tx, ctx, closed.id);
+  await closeInfoRequestsTx(tx, ctx, closed.id);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: closed.id,
@@ -3168,4 +3170,5 @@ async function recordDelivery(
     });
   // could not reproduce it: now the reporter is asked for what the report leaves out (§16.20.1 U6)
   if (p.card.diagnosis?.category === 'not_reproduced') await askReporterTx(tx, ctx, t.id);
+  else await closeInfoRequestsTx(tx, ctx, t.id);
 }

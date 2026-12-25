@@ -8030,7 +8030,7 @@
   "triage.info.replied_retriaged": "{who} replied at {at} · Re-triaged",
   "triage.info.replied_retriaged_in_app": "Details received · Re-triaged",
   "triage.info.see_new_triage": "View new triage",
-  "triage.info.skipped_note": "Reporter skipped the info request",
+  "triage.info.closed_note": "No more information needed",
   "triage.change.title": "Change {field}",
   "triage.change.save": "Save",
   "triage.change.suggested_tag": "Suggested",
