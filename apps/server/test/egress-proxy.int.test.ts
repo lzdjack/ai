@@ -469,6 +469,17 @@ describe('出口代理', () => {
     expect(await from('other.corp.test')).toMatchObject({ status: 200 });
     expect(await from('shop.corp.test')).toMatchObject({ reason: 'egress.not_allowed' });
 
+    // 记录里：给单子干活的电脑写单号，没有来源工单的写主人
+    const log = (await listAiEgressEvents(db, A.userId, ws, { limit: 50 })).items;
+    expect(
+      log.find((e) => e.host === 'shop.corp.test' && e.reason === 'egress.test_env_read_only'),
+    ).toMatchObject({
+      computer_ticket: 'M-1',
+      computer_owner: null,
+    });
+    const own = log.find((e) => e.host === 'shop.corp.test' && !e.computer_ticket);
+    expect(own?.computer_owner).toBeTruthy();
+
     // 管理员写了能改的规则，就按规则
     const v = await getAiEgress(db, A.userId, ws);
     await updateAiEgress(db, masterKey, A.userId, ws, {

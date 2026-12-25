@@ -37,7 +37,6 @@ const PAGE = 30;
 const LOG_DAYS = 30;
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
-const UUID = /^[0-9a-f-]{36}$/i;
 const RESERVED: ReadonlySet<string> = new Set(AI_EGRESS_RESERVED_ENV);
 
 export async function getAiEgress(db: Db, userId: string, ws: string): Promise<AiEgressView> {
@@ -183,32 +182,22 @@ async function toWire(
   rows: (typeof aiEgressEvents.$inferSelect)[],
 ): Promise<AiEgressEvent[]> {
   if (!rows.length) return [];
+  const envIds = [...new Set(rows.map((r) => r.envId))];
   const envs = await tx
-    .select({ id: aiEnvironments.id, key: aiEnvironments.envKey, owner: users.displayName })
+    .select({ id: aiEnvironments.id, owner: users.displayName })
     .from(aiEnvironments)
     .leftJoin(users, eq(users.id, aiEnvironments.ownerUserId))
-    .where(inArray(aiEnvironments.id, [...new Set(rows.map((r) => r.envId))]));
-  const taskOf = (key: string) => {
-    const [kind, id] = key.split(':');
-    return kind !== 'personal' && id && UUID.test(id) ? id : null;
-  };
-  const taskIds = [...new Set(envs.flatMap((x) => taskOf(x.key) ?? []))];
-  const ticketNos = taskIds.length
-    ? await tx
-        .select({ task: aiTasks.id, ext: tickets.externalKey, seq: tickets.seqNo })
-        .from(aiTasks)
-        .innerJoin(
-          tickets,
-          and(eq(aiTasks.workItemKind, 'ticket'), eq(tickets.id, aiTasks.workItemId)),
-        )
-        .where(inArray(aiTasks.id, taskIds))
-    : [];
+    .where(inArray(aiEnvironments.id, envIds));
+  const ticketNos = await tx
+    .select({ env: aiTasks.envId, ext: tickets.externalKey, seq: tickets.seqNo })
+    .from(aiTasks)
+    .innerJoin(tickets, eq(tickets.id, aiTasks.workItemId))
+    .where(inArray(aiTasks.envId, envIds));
   const [st] = await tx.select({ egress: aiSettings.egress }).from(aiSettings);
   const envOfRule = new Map((st?.egress?.rules ?? []).map((r) => [r.id, r.secret_env]));
   return rows.map((e): AiEgressEvent => {
     const env = envs.find((x) => x.id === e.envId);
-    const task = env ? taskOf(env.key) : null;
-    const t = task ? ticketNos.find((x) => x.task === task) : undefined;
+    const t = ticketNos.find((x) => x.env === e.envId);
     const ticket = t ? t.ext || ticketNo(t.seq) || null : null;
     return {
       id: e.id,
