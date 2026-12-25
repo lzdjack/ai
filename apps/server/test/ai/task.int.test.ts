@@ -272,11 +272,14 @@ describe('AI 同事的任务', () => {
       const x = await read(taskSession);
       return x.turn?.state === 'running' && x.session.task?.state === 'running' && x;
     });
-    await su.query(
-      `update ai_tasks set last_activity_at = now() - interval '11 minutes' where session_id = $1`,
-      [taskSession],
-    );
-    expect((await read(taskSession)).session.task?.state).toBe('stuck');
+    // 工具真正开始时系统还会记一次活动，可能正好盖掉这里改旧的时间：盖掉了就再改一次
+    await until('stuck', async () => {
+      await su.query(
+        `update ai_tasks set last_activity_at = now() - interval '11 minutes' where session_id = $1`,
+        [taskSession],
+      );
+      return (await read(taskSession)).session.task?.state === 'stuck';
+    });
 
     // 停止：已停止，记下几点停的；接着做又回到在跑
     await command({ type: 'stop', session_id: taskSession, turn_id: d.turn!.id });
