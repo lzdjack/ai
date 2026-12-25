@@ -313,6 +313,42 @@ describe('AI 能看哪些代码（SE7a）', () => {
     );
   });
 
+  it('换过平台地址以后，换之前的分组授权从操作记录恢复不回来；没换过的照样能恢复', async () => {
+    const pick = async (...g: Array<[string, 'look' | 'fix']>) => {
+      const r = await save(code, groups(...g), (await rowOf(code)).rev);
+      expect(r.status).toBe(200);
+      return (await changes())[0]!;
+    };
+    const restore = async (id: string) => {
+      const p = await ok<RestorePreview>('GET', `/operation-logs/${id}/restore-preview`);
+      const r = await call('POST', `/operation-logs/${id}/restore`, {
+        state_digest: p.state_digest,
+      });
+      return { block: p.event.block, status: r.status, code: r.body.code };
+    };
+    const refused = { block: 'settings_changed', status: 409, code: 'oplog.not_restorable' };
+    await pick(['web', 'look'], ['hr', 'fix']);
+    const narrowed = await pick(['web', 'look']);
+    expect(narrowed.restorable).toBe(true);
+
+    const moved = await call('PATCH', `/connectors/${code}`, {
+      config: { base_url: 'https://b.test' },
+    });
+    expect(moved.status).toBe(200);
+    const move = (await changes())[0]!;
+    expect(move).toMatchObject({ restorable: false, block: 'settings_changed' });
+    // the move itself, and what was granted before it
+    expect(await restore(move.id)).toEqual(refused);
+    expect(await restore(narrowed.id)).toEqual(refused);
+    expect((await rowOf(code)).ai_access).toEqual(ATTACHED);
+
+    // granted on the new platform: restorable among themselves
+    await pick(['web', 'fix']);
+    const again = await pick(['hr', 'look']);
+    expect(await restore(again.id)).toMatchObject({ block: null, status: 200 });
+    expect((await rowOf(code)).ai_access).toEqual(groups(['web', 'fix']));
+  });
+
   it('只读到配置的页数；整个读取超过时限就报错，不一直等', async () => {
     const url = `/connectors/${code}/repo-groups`;
     sources.repoGroups = { maxPages: 1, atOnce: 5, waitMs: 5000 };

@@ -3462,6 +3462,7 @@
   "ol.block.expired": "Retention expired · Can't restore",
   "ol.block.version_missing": "The previous version is gone",
   "ol.block.no_change": "No change · No need to restore",
+  "ol.block.settings_changed": "Connector settings changed since. The old access can’t be restored. Choose again.",
   "ol.state.ok": "Can restore",
   "ol.state.no": "Can't restore",
   "ol.state.done": "Restored",

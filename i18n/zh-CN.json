@@ -3462,6 +3462,7 @@
   "ol.block.expired": "已超过保留期，不能恢复",
   "ol.block.version_missing": "原来的版本已经不在了",
   "ol.block.no_change": "和现在一样，不需要恢复",
+  "ol.block.settings_changed": "连接器的设置改过了，旧的授权不能恢复，要用就重新选",
   "ol.state.ok": "可以恢复",
   "ol.state.no": "不能恢复",
   "ol.state.done": "已恢复",
