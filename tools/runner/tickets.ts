@@ -20,7 +20,7 @@ import { bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
-import { confirmAcceptance, startDrillAi } from './drill-model.ts';
+import { acceptanceVersion, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const argv = process.argv.slice(2);
@@ -164,12 +164,12 @@ await withSim(c, async (simBase) => {
       );
     if (card2.repos.some((r) => !card.repos.some((c) => c.branch === r.branch)))
       fail('第 2 轮换了分支');
-    await confirmAcceptance(h.acceptanceOf, call, ws, ticket.id as string);
     const passed = await call('POST', `${ws}/tickets/${ticket.id}/review`, {
       decision: 'approve',
       round_no: 2,
       delivery_digest: card2.delivery_digest,
       review_rev: round2.review_rev,
+      acceptance_version: await acceptanceVersion(h.acceptanceOf, ticket.id as string),
     });
     if (passed.status !== 'approved') fail(`审核通过后状态是 ${passed.status}`);
     ok.push(`✓ 打回 → 第 2 轮在同一 fix/ 分支上带着意见修完 → 审核通过（${sec(Date.now() - t1)}）`);

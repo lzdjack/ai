@@ -16,7 +16,7 @@ import { BUGS_DIR, drillTexts, bugSaid, loadBugs, withSim } from '../fixtures/li
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
-import { confirmAcceptance, startDrillAi } from './drill-model.ts';
+import { acceptanceVersion, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const c = loadConfig();
@@ -238,13 +238,13 @@ await withSim(c, async (simBase) => {
       '按最高风险审核',
     );
     // 盲写的验收检查要先有人确认（AC6-5）
-    await confirmAcceptance(h.acceptanceOf, call, ws, t.id);
     d = await read(t.id);
     const ok = await call('POST', `${ws}/tickets/${t.id}/review`, {
       decision: 'approve',
       round_no: 2,
       delivery_digest: card.delivery_digest,
       review_rev: d.rounds[1]!.review_rev,
+      acceptance_version: await acceptanceVersion(h.acceptanceOf, t.id),
     });
     check(ok.status === 'approved', '复核还没回来，审核照常通过');
     d = await until(t.id, '复核超时', (x) => x.rounds[1]!.second_review?.status !== 'pending');

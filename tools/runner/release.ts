@@ -3,10 +3,10 @@
 //   2. 张三配好自己的账号：模拟 GitLab 个人令牌（合 MR）、模拟 Apollo 账号（发布）
 //   3. AI 步是任务会话，默认接本机假模型（drill-model.ts，打参考修复，不调模型）；真实执行器：Bot 执行器（准备、
 //      回放、构建沙箱打包）+ 发布执行器（合 MR、上传、发布、核对）
-//   4. 建单 → 交付 → 确认验收检查 → 审核通过 → 发布到测试环境：MR 合入测试分支 → 测试分支最新提交打包 → 上传 → 发布
+//   4. 建单 → 交付 → 确认验收检查 → 审核通过 → 自动发布到测试环境：MR 合入测试分支 → 测试分支最新提交打包 → 上传 → 发布
 //      （注入「发布做到一半中断」：Apollo 已生效但执行器拿不到结果 → 这一步失败 → 点重试，先回读，对上就不再发）
 //      → 核对 → 通知测试人；测试环境站点的版本和提交号变成这次的
-//   5. 复测通过 → 合回主分支（MR → main）→ 发布到正式环境：主分支重新打包 → 上传 → 发布时杀掉发布执行器
+//   5. 复测通过 → 点一次发布到正式环境：合回主分支（MR → main）→ 主分支重新打包 → 上传 → 发布时杀掉发布执行器
 //      → 租约过期标「执行中断」→ 重启执行器、点重试 → 核对 → 正式环境站点显示新版本
 // 需要 Docker 和 pnpm dev:up。
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ import { bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { apolloBaseline, ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { DRILL_NAMESPACE } from './drill-db.ts';
-import { confirmAcceptance, startDrillAi } from './drill-model.ts';
+import { acceptanceVersion, startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const argv = process.argv.slice(2);
@@ -154,12 +154,21 @@ await withSim(c, async (simBase) => {
       20 * 60_000,
     );
     const r1 = (detail.rounds as Json[])[0]!;
-    await confirmAcceptance(h.acceptanceOf, call, ws, ticket.id as string);
+    // the release to test starts by itself once it is approved: its Apollo publish is interrupted
+    await fault({
+      module: 'apollo',
+      kind: 'publish_interrupt',
+      path: '/envs/TEST/',
+      method: 'POST',
+      times: 1,
+    });
+    const t1 = Date.now();
     await call('POST', `${ws}/tickets/${ticket.id}/review`, {
       decision: 'approve',
       round_no: 1,
       delivery_digest: (r1.delivery as Json).delivery_digest,
       review_rev: r1.review_rev,
+      acceptance_version: await acceptanceVersion(h.acceptanceOf, ticket.id as string),
     });
     console.log(`  ${sec(Date.now() - t0)} 后交付并审核通过`);
 
@@ -182,25 +191,13 @@ await withSim(c, async (simBase) => {
         commit: string | null;
       };
 
-    // 5 → 8 release to test, with an interrupted Apollo publish on the way
-    await fault({
-      module: 'apollo',
-      kind: 'publish_interrupt',
-      path: '/envs/TEST/',
-      method: 'POST',
-      times: 1,
-    });
-    const t1 = Date.now();
-    const started = await call('POST', `${ws}/tickets/${ticket.id}/delivery/test`, { round_no: 1 });
-    console.log(`\n▶ 发布到测试环境：${started.release_no}`);
-    let v = await waitNode('test_mr_review', 'waiting_human');
+    // 5 → 8 release to test: nobody clicks, and who approved does not review the same change again
+    let v = await waitNode('test_release', 'failed');
     const mr = v.merge_requests[0]!;
-    console.log(`  MR !${mr.external_iid} ${mr.source_branch} → ${mr.target_branch}，等审核`);
-    await call('POST', `${ws}/tickets/${ticket.id}/delivery/merge-review`, {
-      decision: 'approve',
-      expected_head_sha: mr.head_sha,
-    });
-    v = await waitNode('test_release', 'failed');
+    console.log(`\n▶ 通过后自动发布到测试环境：${v.release_tasks[0]!.no}`);
+    console.log(
+      `  MR !${mr.external_iid} ${mr.source_branch} → ${mr.target_branch}，差异没变，直接合`,
+    );
     const cut = v.nodes.find((n) => n.key === 'test_release')!;
     console.log(`  ✗ 发布到测试这一步失败（注入的中断）：${cut.error?.slice(0, 80)}`);
     const afterCut = await live('test');
@@ -227,24 +224,16 @@ await withSim(c, async (simBase) => {
     );
     ok.push('✓ 发布做到一半中断：点重试先回读，Apollo 已生效就不再发布（只发布了 1 次）');
 
-    // 9 retest, 10 merge back
+    // 9 retest
     await call('POST', `${ws}/tickets/${ticket.id}/delivery/retest`, {
       decision: 'pass',
       release_task_id: testTask.id,
     });
-    await waitNode('main_request', 'waiting_human');
-    await call('POST', `${ws}/tickets/${ticket.id}/delivery/main`);
-    v = await waitNode('main_mr_review', 'waiting_human');
-    const mainMr = v.merge_requests.find((m) => m.direction === 'to_main')!;
-    console.log(`\n▶ 复测通过 → 合回主分支：MR !${mainMr.external_iid} → ${mainMr.target_branch}`);
-    await call('POST', `${ws}/tickets/${ticket.id}/delivery/merge-review`, {
-      decision: 'approve',
-      expected_head_sha: mainMr.head_sha,
-    });
     v = await waitNode('prod_request', 'waiting_human');
-    console.log(`  发正式三项前置：${JSON.stringify(v.prod_gates)}`);
+    if (v.merge_requests.some((m) => m.direction === 'to_main')) fail('没点发正式就提了合主分支');
+    console.log(`\n▶ 复测通过，等人点发正式：${JSON.stringify(v.prod_gates)}`);
 
-    // 11 → 12 production, with the release executor killed while Apollo hangs
+    // 10 → 12 one click: merged back, built, released, with the release executor killed while Apollo hangs
     await fault({
       module: 'apollo',
       kind: 'timeout',
