@@ -635,6 +635,8 @@ export function requestCalls(ws: string) {
       call<RequestView>('POST', `${w}/requests/${r.id}/answer`, { ...to, rev: r.rev }),
     notHere: (r: RequestView, to: { place?: string; text?: string }) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/not-here`, { ...to, rev: r.rev }),
+    attachRepo: (r: RequestView, accept: boolean) =>
+      call<RequestView>('POST', `${w}/requests/${r.id}/attach-repo`, { accept, rev: r.rev }),
     restart: (r: RequestView) =>
       call<RequestView>('POST', `${w}/requests/${r.id}/restart`, { rev: r.rev }),
     handOver: (r: RequestView) =>

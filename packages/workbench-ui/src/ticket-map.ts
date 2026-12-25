@@ -90,6 +90,7 @@ function reportNote(x: RequestView, w: WaitingReports, t: Translate) {
   if (x.status === 'finding') return t('request.row.finding');
   if (x.reason === 'handed_over' && x.created_by)
     return t('request.row.asked', { name: w.nameOf(x.created_by) });
+  if (x.can.attach) return t('request.row.attach');
   return t(
     x.reason === 'quota' || x.reason === 'no_model' ? 'request.row.pick' : 'request.row.waiting',
   );

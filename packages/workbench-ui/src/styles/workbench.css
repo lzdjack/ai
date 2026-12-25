@@ -1454,6 +1454,12 @@
 .rq-card {
   padding: 14px 16px;
 }
+.rq-attach {
+  border-color: color-mix(in srgb, var(--purple) 38%, var(--stroke));
+}
+.rq-repo {
+  font-size: 0.94em;
+}
 .rq-why {
   line-height: 1.6;
 }

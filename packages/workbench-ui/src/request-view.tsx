@@ -3,6 +3,7 @@
 // The report's own page, the top of its ticket and the card in the conversation are made of these.
 import type { ChangeData, RequestEvidence, RequestView } from '@cloudcraft/core-protocol';
 import {
+  BranchIcon,
   CheckBoldIcon,
   ClockIcon,
   Pick,
@@ -28,6 +29,8 @@ export interface RequestCalls {
   ofTicket(ticketId: string): Promise<RequestView | null>;
   answer(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
   notHere(r: RequestView, to: { place?: string; text?: string }): Promise<RequestView>;
+  /** connect the repository its code is in, or 「不是这个」 */
+  attachRepo(r: RequestView, accept: boolean): Promise<RequestView>;
   restart(r: RequestView): Promise<RequestView>;
   handOver(r: RequestView): Promise<RequestView>;
 }
@@ -350,6 +353,75 @@ export const placesFor = <T extends { id: string }>(r: RequestView, places: T[])
   return [...places].sort((a, b) => named(a) - named(b));
 };
 
+// ---------- 代码还没接进来（第 40 条） ----------
+
+/** a sentence with the repository's name in it, set as code */
+function WithRepo({ say, repo }: { say: string; repo: string }) {
+  const t = useT();
+  const [before, after] = t(say, { repo: '\n' }).split('\n');
+  return (
+    <>
+      {before}
+      <span className="mono rq-repo">{repo}</span>
+      {after}
+    </>
+  );
+}
+
+/** 授权过的不问，接好了说一声 */
+function Added({ r, me }: { r: RequestView; me: string }) {
+  const t = useT();
+  if (r.attach?.state !== 'added') return null;
+  const by = r.attach.granted_by;
+  return (
+    <Done
+      title={<WithRepo say="request.attach.added" repo={r.attach.repo} />}
+      sub={
+        by
+          ? t(by.user_id === me ? 'request.attach.by_me' : 'request.attach.by', { name: by.name })
+          : undefined
+      }
+    />
+  );
+}
+
+/** 只授权了看的，问能管项目的人 */
+function AttachCard(p: { repo: string; busy: boolean; onAnswer: (accept: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="card col g10 rq-card rq-attach">
+      <div className="row g8">
+        <span className="wb-icbox is-purple" style={{ width: 26, height: 26, borderRadius: 8 }}>
+          <BranchIcon width={13} height={13} />
+        </span>
+        <span className="f14 w7 grow">
+          <WithRepo say="request.attach.ask" repo={p.repo} />
+        </span>
+      </div>
+      <div className="f12 t2 rq-why">{t('request.attach.ask.sub')}</div>
+      <div className="row g8 rq-foot">
+        <span className="grow" />
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          disabled={p.busy}
+          onClick={() => p.onAnswer(false)}
+        >
+          {t('request.attach.no')}
+        </button>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={p.busy}
+          onClick={() => p.onAnswer(true)}
+        >
+          {t('request.attach.yes')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- 找到了、拿不准、换了地方 ----------
 
 /** 单子开头：AI 在哪找到的，不对就说一声；人指定的、只有一处的没有这一段 */
@@ -376,6 +448,7 @@ export function FoundBlock(p: {
     });
   return (
     <div className="col g10 rq-block">
+      <Added r={r} me={w.me} />
       {r.moved ? (
         <Done
           title={t(r.moved.by === 'ai' ? 'request.found.moved_ai' : 'request.found.moved', {
@@ -484,6 +557,17 @@ export function AskBlock(p: {
     });
   const answer = (to: { place?: string; text?: string }) => next(() => w.calls.answer(r, to));
   if (r.progress) return <Progress r={r} />;
+  if (r.can.attach && r.attach)
+    return (
+      <div className="col g10 rq-block">
+        <AttachCard
+          repo={r.attach.repo}
+          busy={busy}
+          onAnswer={(accept) => next(() => w.calls.attachRepo(r, accept))}
+        />
+        {error ? <div className="wb-err">{error}</div> : null}
+      </div>
+    );
   const places = placesFor(r, w.places);
   const offered = (r.question?.candidates ?? []).filter((c) => w.placeName(c.project_id));
   // asked for the first time: what fits a little, each with its reason; then anything else
@@ -642,6 +726,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
         <Finding r={r} />
       ) : found ? (
         <>
+          <Added r={r} me={w.me} />
           {r.moved ? (
             <Done
               title={t(r.moved.by === 'ai' ? 'request.found.moved_ai' : 'request.found.moved', {
@@ -725,7 +810,11 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
         }
       : r.status === 'finding'
         ? { dot: 'now', title: t('request.rail.finding'), sub: t('request.finding.start') }
-        : { dot: 'ask', title: t('request.rail.find'), sub: t('request.rail.not_found') },
+        : {
+            dot: 'ask',
+            title: t('request.rail.find'),
+            sub: t(r.can.attach ? 'request.rail.attach' : 'request.rail.not_found'),
+          },
     {
       dot: over ? 'done' : s === 'needs_help' ? 'ask' : r.ticket ? 'now' : 'next',
       title: t(over ? 'request.rail.fixed' : 'request.rail.fix'),
