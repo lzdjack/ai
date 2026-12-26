@@ -1435,8 +1435,8 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
-def p_settings(removed=False, keep_on=False, merge_only=False):
-    """merge_only：项目流程只合回主分支（DP13d），「发布配置」是「不用填」的正常状态，开工条件都齐。keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
+def p_settings(removed=False, keep_on=False, merge_only=False, logs=""):
+    """logs：「验证」里多一行服务器日志（SE10），"on" 有两份打开着、"off" 一份都没加；不给就不画，免得把下面的「发布配置」挤出画面。merge_only：项目流程只合回主分支（DP13d），「发布配置」是「不用填」的正常状态，开工条件都齐。keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
     nav = SET_NAV
     nv = "".join(f'<div class="sn{" on" if n=="项目" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in nav)
     def pj(name, st, c, on=False):
@@ -1473,6 +1473,7 @@ def p_settings(removed=False, keep_on=False, merge_only=False):
         item("ok", "环境", "项目管理员", '测试 <span class="mono">test.tita.work/okr</span> · 联调 · 正式 <span class="mono">www.tita.com/okr</span>，都能打开', done("10:25 实测通过")),
         item("ok", "环境账号", "项目管理员", '测试环境 6 个账号能登录', done("10:26 实测通过")) if merge_only else
         item("no", "环境账号", "项目管理员", '测试环境 5 个账号能登录　<b style="color:var(--ink-red)">OKR 管理员：没有账号</b>，复现大部分 OKR Bug 要用它', todo("填写账号")),
+        *([item("ok", "服务器日志", "项目管理员", '打开了 2 份，正式环境的没打开' if logs == "on" else '没加 · 加了以后，AI 修单时能自己去看服务器报了什么', done("2 份能查" if logs == "on" else "没加"), req=False, tag="可选")] if logs else []),
     ])
     g3 = "".join([
         item("ok", "工单来源", "管理员", 'Jira OKR「AI修复」→ 测试环境；Tita「AI干活」→ 正式环境（连接器可配）', done("2 分钟前收单")),
@@ -4572,7 +4573,7 @@ PAGES = {
     "skills": ("Skills", "sk", p_skills()),
     "skhistory": ("Skills · 版本历史", "sk", p_skhistory()),
     "skimport": ("Skills · 导入", "sk", p_skimport()),
-    "settings": ("设置 · 项目", "set", p_settings()),
+    "settings": ("设置 · 项目", "set", p_settings(logs="off")),
     "retention": ("设置 · 项目 · 截图和录像保留", "set", p_retention()),
     "retention-on": ("设置 · 项目 · 截图和录像保留", "set", p_retention(on=True)),
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
