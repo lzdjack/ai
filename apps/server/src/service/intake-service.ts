@@ -50,7 +50,7 @@ import {
   maskSecrets,
   withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import {
   withAllProjects,
@@ -418,7 +418,10 @@ export async function remoteProjects(
   }
 }
 
-/** 立即采集 / 立即重试: the queued collection becomes due now. */
+/**
+ * 立即采集 / 立即重试: the queued collection becomes due now. One that is running may have read the platform
+ * already: it is followed by another at once (`askedMeanwhile`).
+ */
 export function collectNow(
   db: Db,
   s: SourceSettings,
@@ -429,18 +432,19 @@ export function collectNow(
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:connectors:manage');
     await sourceConnector(tx, s, connectorId);
-    const moved = await tx
-      .update(workItems)
-      .set({ runAfter: sql`now()`, updatedAt: sql`now()` })
-      .where(
-        and(eq(workItems.singletonKey, singletonOf(connectorId)), eq(workItems.status, 'queued')),
-      )
-      .returning({ id: workItems.id });
-    if (!moved.length)
-      await enqueueWork(tx, ctx, {
+    // in one statement: a pull that ends meanwhile has either seen this or queued the next one, moved here
+    await tx
+      .insert(workItems)
+      .values({
+        workspaceId: ctx.workspaceId,
         kind: INTAKE_COLLECT,
         singletonKey: singletonOf(connectorId),
         payload: { connector_id: connectorId },
+      })
+      .onConflictDoUpdate({
+        target: [workItems.workspaceId, workItems.singletonKey],
+        targetWhere: sql`status in ('queued', 'leased')`,
+        set: { runAfter: sql`now()`, updatedAt: sql`now()` },
       });
     return { ok: true };
   });
@@ -671,19 +675,30 @@ interface Plan {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The connector's next pull, at the shortest poll interval of its triggers. */
+/** Whether 立即采集 was asked for after this pull began: only that makes a running item due again. */
+async function askedMeanwhile(tx: Tx, lease: Lease, runId: string) {
+  const rows = await tx
+    .select({ id: workItems.id })
+    .from(workItems)
+    .innerJoin(collectRuns, eq(collectRuns.id, runId))
+    .where(and(eq(workItems.id, lease.workItemId), gt(workItems.runAfter, collectRuns.startedAt)));
+  return rows.length > 0;
+}
+
+/** The connector's next pull, at the shortest poll interval of its triggers, or `now`. */
 function enqueueNext(
   tx: Tx,
   ctx: ActorCtx,
   connectorId: string,
   ts: { pollIntervalSec: number }[],
+  now = false,
 ) {
   const interval = Math.min(...ts.map((t) => t.pollIntervalSec));
   return enqueueWork(tx, ctx, {
     kind: INTAKE_COLLECT,
     singletonKey: singletonOf(connectorId),
     payload: { connector_id: connectorId },
-    runAfter: new Date(Date.now() + interval * 1000),
+    runAfter: now ? undefined : new Date(Date.now() + interval * 1000),
   });
 }
 
@@ -877,7 +892,9 @@ async function pull(db: Db, lease: Lease, plan: Plan, gate?: SameGate): Promise<
     // a project that got ready since: its waiting tickets start now (06 §4.5)
     await startWaitingRounds(tx, ctx);
     await completeWork(tx, lease);
-    await enqueueNext(tx, ctx, plan.connectorId, plan.triggers);
+    // read after the item is closed: from there on 立即采集 waits for the next one and moves that
+    const now = await askedMeanwhile(tx, lease, plan.runId);
+    await enqueueNext(tx, ctx, plan.connectorId, plan.triggers, now);
     await publish(tx, ctx, {
       entity: 'collect_run',
       entityId: plan.runId,
