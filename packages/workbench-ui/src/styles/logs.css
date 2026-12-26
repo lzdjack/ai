@@ -1,0 +1,267 @@
+/* 查服务器日志（01 §10.25；定稿图 PC-设置-项目-服务器日志 及其加一份、各种状态，PC-工单-查了服务器日志）。
+   数值取自 scripts/gen-server-logs.py。 */
+
+/* —— 设置里的两个抽屉 —— */
+.set-dic.is-logs {
+  background: linear-gradient(155deg, #7d8ca3, #46536a);
+}
+.set-dic.is-logs.is-lg {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.lg-src {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--glass-2);
+}
+.lg-src-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.lg-src-act {
+  flex: none;
+  align-self: center;
+}
+.lg-src .cc-switch {
+  flex: none;
+}
+.lg-src .cc-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.lg-lnk {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.lg-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 11%, transparent);
+}
+.lg-note.is-blue {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
+}
+.lg-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.lg-small {
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.lg-empty {
+  align-items: center;
+  text-align: center;
+  padding: 8px 10px;
+}
+.lg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+}
+.lg-chip .mono {
+  font-size: 0.95em;
+}
+.lg-chip input {
+  width: 96px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+}
+.lg-chip:focus-within {
+  border-color: var(--focus-ring);
+}
+.lg-chip.is-bad {
+  border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}
+.lg-x {
+  display: flex;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.lg-asked {
+  min-height: 30px;
+}
+.lg-asked + .lg-asked,
+.lg-word + .lg-word {
+  border-top: 1px solid var(--hair);
+}
+.lg-asked > :nth-child(1) {
+  width: 38px;
+  flex: none;
+}
+.lg-asked > :nth-child(2) {
+  width: 46px;
+  flex: none;
+}
+.lg-asked > :nth-child(3) {
+  width: 56px;
+  flex: none;
+}
+.lg-asked > :last-child {
+  flex: none;
+}
+.lg-pick {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-ctl);
+  border-radius: 13px;
+  background: var(--glass-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lg-pick.is-on {
+  padding: 9.5px 11.5px;
+  border: 1.5px solid var(--btn-pri-bg);
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+}
+.lg-pick .cc-radio {
+  margin-top: 1px;
+}
+.lg-tone {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.lg-tone::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--orange);
+}
+.lg-tone.is-green {
+  color: var(--ink-green);
+}
+.lg-tone.is-green::before {
+  background: var(--green);
+}
+.lg-tone.is-red {
+  color: var(--ink-red);
+}
+.lg-tone.is-red::before {
+  background: var(--red);
+}
+.lg-tone.is-orange {
+  color: var(--ink-orange);
+}
+.lg-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.lg-last {
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--well);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.lg-spin {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.lg-spin .cc-spinner {
+  flex: none;
+}
+.lg-undo .ol-undo {
+  margin: 0;
+  padding: 10px 14px;
+}
+.lg-undo .ol-undo-dot {
+  display: none;
+}
+
+/* —— 对话里的一行、右栏 —— */
+.lg-card {
+  padding: 11px 14px;
+}
+.lg-ic {
+  flex: none;
+  color: var(--text-2);
+}
+.lg-meta {
+  margin: 3px 0 0 23px;
+}
+.lg-raw {
+  margin-top: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.lg-line {
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lg-line.is-more {
+  padding-left: 16px;
+}
+.lg-red {
+  color: var(--ink-red);
+}
+.lg-green {
+  color: var(--ink-green);
+}
+.lg-orange {
+  color: var(--ink-orange);
+}
+.lg-foot {
+  margin-top: 8px;
+}
+.lg-word {
+  min-height: 30px;
+}
+.wb-res-nolog {
+  margin-top: 8px;
+}
+
+/* under the last look in the conversation whose text the reader may not open */
+.lg-shut {
+  margin-top: 8px;
+}

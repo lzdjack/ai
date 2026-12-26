@@ -1128,29 +1128,29 @@ void main() {
     double top(Finder f) => tester.getTopLeft(f).dy;
     // every page read, each in its round, the first one first
     final steps = find.text(l.wbStepFix);
-    expect(top(find.text(l.logsLookQuery('上一轮搜的'))), lessThan(top(steps.first)));
-    expect(top(find.text('还是转')), lessThan(top(find.text(l.logsLookQuery('/attendance/patch')))));
-    expect(top(find.text(l.logsLookQuery('/attendance/patch'))), lessThan(top(find.text(l.logsLookQuery('没有这句')))));
-    final offline = find.text(l.logsLookFailed(l.logsLookWhyOffline('Windows 笔记本')));
+    expect(top(find.text(l.logsSearched('上一轮搜的'))), lessThan(top(steps.first)));
+    expect(top(find.text('还是转')), lessThan(top(find.text(l.logsSearched('/attendance/patch')))));
+    expect(top(find.text(l.logsSearched('/attendance/patch'))), lessThan(top(find.text(l.logsSearched('没有这句')))));
+    final offline = find.text(l.logsNotLookedWhy(l.logsWhyOffline('Windows 笔记本')));
     expect(top(offline), lessThan(top(steps.last)));
-    expect(find.text(l.logsLookGoOn), findsOneWidget);
+    expect(find.text(l.logsGoOn), findsOneWidget);
     // read to the end, stopped before the end, only the latest: three different things
-    expect(find.textContaining('\n${l.logsLookNone}'), findsOneWidget);
-    expect(find.textContaining('\n${l.logsLookNonePartial}'), findsOneWidget);
-    expect(find.textContaining('\n${l.logsLookRecent(100)}'), findsOneWidget);
-    expect(find.text(l.logsLookRaw), findsNWidgets(2));
-    expect(find.text(l.logsLookHidden), findsNothing);
+    expect(find.textContaining('\n${l.logsNone}'), findsOneWidget);
+    expect(find.textContaining('\n${l.logsNoneUnfinished}'), findsOneWidget);
+    expect(find.textContaining('\n${l.logsFoundLatest(100)}'), findsOneWidget);
+    expect(find.text(l.logsRawOpen), findsNWidgets(2));
+    expect(find.text(l.mLogsHidden), findsNothing);
 
     // what the server says of one that is gone
-    await tester.tap(find.text(l.logsLookRaw).first);
+    await tester.tap(find.text(l.logsRawOpen).first);
     await _settle(tester);
     expect(find.text('这条查日志的记录已经不在了'), findsOneWidget);
     await tester.tapAt(const Offset(200, 60));
     await _settle(tester);
 
-    await tester.tap(find.text(l.logsLookRaw).last);
+    await tester.tap(find.text(l.logsRawOpen).last);
     await _settle(tester);
-    expect(find.text(l.logsLookFound(2)), findsOneWidget);
+    expect(find.text(l.logsFound(2)), findsOneWidget);
     expect(find.text('${l.mLogsMasked}${l.mLogsManagers}'), findsOneWidget);
     // the earliest first, its own stamp not said twice, the stack without its indent
     final error = find.textContaining('ERROR 补卡失败', findRichText: true);
@@ -1166,9 +1166,9 @@ void main() {
     // 工单信息: every one, in one line each
     await tester.tap(find.text('补卡提交后一直转圈').last);
     await _settle(tester);
-    expect(find.text(l.logsLookRail), findsOneWidget);
-    expect(find.text(l.logsLookCount(2)), findsOneWidget);
-    expect(find.text(l.logsLookNone), findsOneWidget);
+    expect(find.text(l.logsRailWords), findsOneWidget);
+    expect(find.text(l.logsN(2)), findsOneWidget);
+    expect(find.text(l.logsNone), findsOneWidget);
     expect(offline, findsOneWidget);
     await _back(tester);
 
@@ -1176,9 +1176,9 @@ void main() {
     server.lookups['20'] = [_lookup('b', 'b', 'found', ago: 6, found: 1), _lookup('a', 'a', 'found', ago: 7, found: 2)];
     ProviderScope.containerOf(tester.element(find.byType(CcApp))).invalidate(ticketLookupsProvider('20'));
     await _settle(tester);
-    expect(find.text(l.logsLookQuery('a')), findsOneWidget);
-    expect(find.text(l.logsLookRaw), findsNothing);
-    expect(find.text(l.logsLookHidden), findsOneWidget);
+    expect(find.text(l.logsSearched('a')), findsOneWidget);
+    expect(find.text(l.logsRawOpen), findsNothing);
+    expect(find.text(l.mLogsHidden), findsOneWidget);
   });
 
   testWidgets('the result says so when no log could be read, and only then; a topic\'s own look is said there', (
@@ -1219,19 +1219,19 @@ void main() {
     final l = await _start(tester, server);
     tester.view.physicalSize = const Size(402 * 3, 1600 * 3);
     await _settle(tester);
-    final unseen = find.textContaining(l.logsLookNotSeen(''));
+    final unseen = find.textContaining(l.logsNeverLooked(''));
 
     await _open(tester, '两次都没连上');
-    expect(find.text(l.logsLookNotSeen(l.logsLookWhyTimeout('Windows 笔记本'))), findsOneWidget);
+    expect(find.text(l.logsNeverLooked(l.logsWhyTimeout('Windows 笔记本'))), findsOneWidget);
     await _back(tester);
     await _open(tester, '第二次读到了');
-    expect(find.text(l.logsLookQuery('d')), findsOneWidget);
+    expect(find.text(l.logsSearched('d')), findsOneWidget);
     expect(unseen, findsNothing);
     await _back(tester);
 
     await _open(tester, '切换分组时取消旧请求');
     // said once, where it was looked up: after the words before it, before those after
-    final look = find.text(l.logsLookQuery('话题里搜的'));
+    final look = find.text(l.logsSearched('话题里搜的'));
     expect(look, findsOneWidget);
     expect(tester.getTopLeft(find.text('先看看日志。')).dy, lessThan(tester.getTopLeft(look).dy));
     expect(tester.getTopLeft(look).dy, lessThan(tester.getTopLeft(find.text('日历服务没回应。')).dy));

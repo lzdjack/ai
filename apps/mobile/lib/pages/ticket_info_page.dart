@@ -111,14 +111,12 @@ class TicketInfoPage extends ConsumerWidget {
                   ),
                 ],
                 _Group(
-                  title: l.logsLookRail,
+                  title: l.logsRailWords,
                   rows: [
                     for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
                       _Row(
                         x.query,
-                        x.outcome == LogLookupOutcome.found && !x.truncated
-                            ? l.logsLookCount(x.found)
-                            : lookupResult(l, x),
+                        x.outcome == LogLookupOutcome.found && !x.truncated ? l.logsN(x.found) : lookupResult(l, x),
                         dim: x.outcome != LogLookupOutcome.found,
                         onTap: x.outcome == LogLookupOutcome.found && x.canSeeRaw
                             ? () => unawaited(showLookupEntries(context, x))

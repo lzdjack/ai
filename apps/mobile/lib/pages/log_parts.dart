@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show toBeginningOfSentenceCase;
 
 import '../api/export.dart';
 import '../core/logs.dart';
@@ -32,9 +33,9 @@ class LookupRow extends StatelessWidget {
     final read = lookupRead(x);
     final raw = x.outcome == LogLookupOutcome.found && x.canSeeRaw;
     final sub = [
-      if (!read && !goesOn) l.logsLookQuery(x.query),
-      if (read || !goesOn) lookupWhere(l, x) else l.logsLookGoOn,
-      if (read) lookupResult(l, x),
+      if (!read && !goesOn) l.logsSearched(x.query),
+      if (read || !goesOn) lookupWhere(l, x) else l.logsGoOn,
+      if (read) toBeginningOfSentenceCase(lookupResult(l, x)),
     ].join('\n');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
@@ -56,7 +57,7 @@ class LookupRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  read ? l.logsLookQuery(x.query) : lookupResult(l, x),
+                  read ? l.logsSearched(x.query) : lookupResult(l, x),
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: c.text, height: 1.45),
                 ),
                 const SizedBox(height: 3),
@@ -75,7 +76,7 @@ class LookupRow extends StatelessWidget {
                   constraints: const BoxConstraints(minHeight: CcSize.mTouch),
                   alignment: Alignment.topRight,
                   child: Text(
-                    l.logsLookRaw,
+                    l.logsRawOpen,
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.inkBlue, height: 1.5),
                   ),
                 ),
@@ -95,7 +96,7 @@ class LookupHiddenNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: Text(L.of(context).logsLookHidden, style: TextStyle(fontSize: 12, color: context.cc.text3, height: 1.55)),
+    child: Text(L.of(context).mLogsHidden, style: TextStyle(fontSize: 12, color: context.cc.text3, height: 1.55)),
   );
 }
 

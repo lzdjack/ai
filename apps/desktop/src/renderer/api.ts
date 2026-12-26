@@ -5,6 +5,10 @@
 import { grants } from '@cloudcraft/core-protocol';
 import type {
   AiTaskDetail,
+  LogCheck,
+  LogLookupEntries,
+  LogLookupList,
+  LogSourceList,
   ReleaseRunnerKeyList,
   DomainJoin,
   RegisterResult,
@@ -1034,6 +1038,11 @@ export function ticketCalls(ws: string) {
     fieldFilters: () =>
       call<TicketFieldFilters>('GET', `${w}/tickets/field-filters`).then((r) => r.items),
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
+    /** the AI's looks into the server logs for it, the newest hundred (06 §16.23.1) */
+    logLookups: (id: string) =>
+      call<LogLookupList>('GET', `${w}/tickets/${id}/log-lookups?limit=100`).then((r) => r.items),
+    /** 看原文 */
+    logEntries: (id: string) => call<LogLookupEntries>('GET', `${w}/log-lookups/${id}/entries`),
     review: (id: string, body: ReviewRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
     /** 修复完成: closes an approved ticket; confirm_unfinished after the not-live reminder */
@@ -1231,6 +1240,22 @@ export function settingsCalls(ws: string): SettingsCalls {
     releaseSettings: (id) => call<ReleaseSettingsView>('GET', `${w}/projects/${id}/release-config`),
     saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
       call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
+    logSources: (id) => call<LogSourceList>('GET', `${w}/projects/${id}/log-sources`),
+    checkLogSource: (id, body) =>
+      call<LogCheck>('POST', `${w}/projects/${id}/log-sources/check`, body),
+    addLogSource: (id, body) =>
+      call<LogSourceList>('POST', `${w}/projects/${id}/log-sources`, body),
+    updateLogSource: (id, sid, body) =>
+      call<LogSourceList>('PATCH', `${w}/projects/${id}/log-sources/${sid}`, body),
+    deleteLogSource: (id, sid, rev) =>
+      call<DeleteResult>('DELETE', `${w}/projects/${id}/log-sources/${sid}?rev=${rev}`),
+    saveLogSettings: (id, body) =>
+      call<LogSourceList>('PUT', `${w}/projects/${id}/log-settings`, body),
+    logLookups: (id, cursor) =>
+      call<LogLookupList>(
+        'GET',
+        `${w}/projects/${id}/log-lookups?${new URLSearchParams({ limit: '30', ...(cursor ? { cursor } : {}) })}`,
+      ),
     evidenceRetention: (id) =>
       call<EvidenceRetentionView>('GET', `${w}/projects/${id}/evidence-retention`),
     previewEvidenceRetention: (id, q) =>

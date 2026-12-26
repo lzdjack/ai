@@ -89,6 +89,7 @@ import {
   useThisComputer,
   type ThisComputer,
 } from './ai-computer.tsx';
+import { LogLookupCard } from './log-lookups.tsx';
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import {
   TaskBrief,
@@ -381,6 +382,12 @@ function Act(p: { icon: ReactNode; label: string; onClick?: () => void; disabled
 
 function ToolLine({ item }: { item: AiItem }) {
   const t = useT();
+  if (item.log_lookup)
+    return (
+      <div className="aic-log">
+        <LogLookupCard x={item.log_lookup} />
+      </div>
+    );
   const name = item.tool?.name ?? '';
   const failed = item.tool?.failed;
   if (name === 'save_layout' && item.text)
@@ -603,7 +610,8 @@ export function AiConversation(p: AiConversationProps) {
   }, [askedWhy?.id]);
   for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
-    if (task && x.kind === 'tool' && !x.question) {
+    // 搜日志各占一行，不收进去
+    if (task && x.kind === 'tool' && !x.question && !x.log_lookup) {
       if (!x.step) tools.push(x);
       continue;
     }

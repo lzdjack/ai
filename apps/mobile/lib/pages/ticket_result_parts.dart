@@ -375,7 +375,7 @@ class ResultCard extends ConsumerWidget {
         : Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Text(
-              l.logsLookNotSeen(lookupWhy(l, missed)),
+              l.logsNeverLooked(lookupWhy(l, missed)),
               style: TextStyle(fontSize: 13, color: c.text3, height: 1.4),
             ),
           );

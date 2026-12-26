@@ -83,19 +83,19 @@ bool lookupHidden(LogLookup x) => x.outcome == LogLookupOutcome.found && !x.canS
 String lookupWhy(L l, LogLookup x) {
   final place = x.placeName ?? x.sourceName;
   return switch (x.outcome) {
-    LogLookupOutcome.offline => l.logsLookWhyOffline(place),
-    LogLookupOutcome.timeout => l.logsLookWhyTimeout(place),
-    LogLookupOutcome.notAllowed => l.logsLookWhyNotAllowed(place),
-    _ => l.logsLookWhyFailed(place),
+    LogLookupOutcome.offline => l.logsWhyOffline(place),
+    LogLookupOutcome.timeout => l.logsWhyTimeout(place),
+    LogLookupOutcome.notAllowed => l.logsWhyNotAllowed(place),
+    _ => l.logsWhyFailed(place),
   };
 }
 
 /// What came of it, in a few words.
 String lookupResult(L l, LogLookup x) => switch (x.outcome) {
-  LogLookupOutcome.found => x.truncated ? l.logsLookRecent(x.found) : l.logsLookFound(x.found),
+  LogLookupOutcome.found => x.truncated ? l.logsFoundLatest(x.found) : l.logsFound(x.found),
   // the time or the size ran out before the end: not the same as 没找到
-  LogLookupOutcome.none => x.truncated ? l.logsLookNonePartial : l.logsLookNone,
-  _ => l.logsLookFailed(lookupWhy(l, x)),
+  LogLookupOutcome.none => x.truncated ? l.logsNoneUnfinished : l.logsNone,
+  _ => l.logsNotLookedWhy(lookupWhy(l, x)),
 };
 
 String _two(int n) => n.toString().padLeft(2, '0');
