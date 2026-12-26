@@ -441,6 +441,10 @@ export const settleRequestNotices = (tx: Tx, ctx: ActorCtx, requestId: string) =
 export const settleModelNotices = (tx: Tx, ctx: ActorCtx) =>
   settle(tx, ctx, 'model', ctx.workspaceId, ['model_no_credit']);
 
+/** 「你教的那句被换掉了」：新的那条撤销了、旧的接着用，这条通知就不用看了 */
+export const settleLessonNotices = (tx: Tx, ctx: ActorCtx, lessonId: string) =>
+  settle(tx, ctx, 'shared_lesson', lessonId, ['lesson_replaced']);
+
 async function settle(
   tx: Tx,
   ctx: ActorCtx,

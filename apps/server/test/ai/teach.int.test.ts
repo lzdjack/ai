@@ -369,7 +369,7 @@ describe('教一次', () => {
     });
     expect(card.lesson).toMatchObject({
       state: 'active',
-      replaced: { text: old.text, by: 'teach' },
+      replaced: { text: old.text, by: 'teach', told: false },
     });
     expect((await lessons()).map((x) => [x.project_id, x.status])).toEqual([
       [approval, 'disabled'],

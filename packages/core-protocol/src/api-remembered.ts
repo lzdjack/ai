@@ -267,7 +267,15 @@ export const TaughtLesson = Type.Object({
   /** 以前就有一模一样的，没有另记 */
   known: Type.Boolean(),
   /** 换掉了哪一条、谁教的、什么时候 */
-  replaced: Nullable(Type.Object({ text: Type.String(), by: Nullable(Type.String()), at: At })),
+  replaced: Nullable(
+    Type.Object({
+      text: Type.String(),
+      by: Nullable(Type.String()),
+      at: At,
+      /** 教那条的是别人、还在团队里：已经发通知告诉他了 */
+      told: Type.Boolean(),
+    }),
+  ),
   deciders: Type.Array(Type.String()),
   can_edit: Type.Boolean(),
   can_undo: Type.Boolean(),

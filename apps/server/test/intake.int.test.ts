@@ -176,6 +176,17 @@ async function status(): Promise<CollectStatus> {
   )!;
 }
 
+/**
+ * Saving a rule pulls by itself: wait until that pull has ended and the next one is a while off. Else 立即采集
+ * can land in it, and one more pull follows right after the one a test looks at.
+ */
+const settled = (connectorId: string) =>
+  vi.waitFor(async () => {
+    const items = (await call('GET', `${ws()}/intake/sources`)).body.items as CollectStatus[];
+    const next = items.find((x) => x.connector_id === connectorId)?.next_run_at;
+    expect(next && Date.parse(next) - Date.now()).toBeGreaterThan(5000);
+  }, 10_000);
+
 /** asks for a pull now and waits until it finished */
 async function collect(): Promise<CollectStatus> {
   const before = (await status()).last_run?.started_at ?? '';
@@ -317,6 +328,7 @@ describe('intake (06 §4)', () => {
       priority_mapping: { default: 'P2', values: { Highest: 'P0' } },
     });
     expect(saved.status).toBe(200);
+    await settled(src);
 
     const mine = report({
       tags: ['a'],
@@ -475,6 +487,7 @@ describe('intake (06 §4)', () => {
       condition: { tag: 'b' },
       retry_count: 1,
     });
+    await settled(src);
     const both = report({ tags: ['a', 'b'] });
     const gone = report({ tags: ['a'], still_in_target: false });
     platform.reports.push(both, gone);
@@ -578,6 +591,7 @@ describe('intake (06 §4)', () => {
       retry_count: 0,
     });
     expect(saved.body).toMatchObject({ project_id: null });
+    await settled(src);
     const lost = report({ tags: ['any'] });
     const known = report({ tags: ['any', 'a'] });
     platform.reports.push(lost, known);
@@ -1045,6 +1059,7 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
       condition: { queue: 'web' },
     });
     expect(trig.status).toBe(200);
+    await settled(id);
     const r = report({ tags: ['web'] });
     pending = [r];
     expect((await pull(id)).last_run).toMatchObject({ ok: true, created: 1 });

@@ -12,7 +12,7 @@ import { projects, sharedLessons, ticketRequests, tickets, users } from '../db/s
 import { placeLessonsOf } from '../repo/lessons-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { canDecide, createLessonTx, decidersOf } from './lesson-service.ts';
+import { canDecide, createLessonTx, decidersOf, tellsReplaced } from './lesson-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { notHereTx } from './request-service.ts';
 import { ticketName } from './ticket-action.ts';
@@ -388,6 +388,7 @@ async function lessonView(
             by: users.displayName,
             at: sharedLessons.createdAt,
             projectId: sharedLessons.projectId,
+            proposedBy: sharedLessons.proposedBy,
           })
           .from(sharedLessons)
           .leftJoin(users, eq(users.id, sharedLessons.proposedBy))
@@ -409,7 +410,12 @@ async function lessonView(
     known: !!r.known,
     replaced:
       old && (!old.projectId || (await canSeeProject(tx, userId, old.projectId)))
-        ? { text: old.text, by: old.by, at: old.at.toISOString() }
+        ? {
+            text: old.text,
+            by: old.by,
+            at: old.at.toISOString(),
+            told: !!(await tellsReplaced(tx, old, l)),
+          }
         : null,
     deciders: waiting && !decides ? (await decidersOf(tx, l.projectId)).map((d) => d.name) : [],
     can_edit: live && mine && state !== 'unsaid',
