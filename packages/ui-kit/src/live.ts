@@ -16,7 +16,10 @@ const RETRY_MAX_MS = 30_000;
  * server, and a change under way during that read (it carries the time it began).
  */
 const SLACK_MS = 15_000;
-/** Opening took longer than this: too little of the slack is left, everything is read again. */
+/**
+ * Opening took longer than this: too little of the slack is left, everything is read again. Until then a
+ * first connection still being made is not taken for one that is down.
+ */
 const OPEN_MAX_MS = 10_000;
 
 export interface Live<C> {
@@ -110,6 +113,8 @@ export function createLive<C extends { seq: number }>() {
     let socket: WebSocket | null = null;
     let closed = false;
     let online = false;
+    // the first connection is being made: it goes on from what was just read
+    let opening = first;
     let quiet = 0;
     let wait = 1000;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -117,6 +122,9 @@ export function createLive<C extends { seq: number }>() {
     const all = () => {
       quiet = 0;
       for (const w of watchers) void w.run();
+    };
+    const unread = () => {
+      for (const w of watchers) if (w.failed()) void w.run();
     };
     const later = () => {
       if (closed) return;
@@ -150,23 +158,26 @@ export function createLive<C extends { seq: number }>() {
             send = say;
             const goesOn = recent !== null && Date.now() - asked <= OPEN_MAX_MS;
             if (!goesOn) all();
-            else for (const w of watchers) if (w.failed()) void w.run();
+            else unread();
             for (const c of channels) c.hello(say, goesOn ? recent : null);
           } else if (m.op === 'resync_required') all();
           else for (const c of channels) c.message(m);
         };
         ws.onclose = () => {
           online = false;
+          opening = false;
           send = null;
           later();
         };
       } catch {
+        opening = false;
         later();
       }
     };
     const timer = setInterval(() => {
       quiet += OFFLINE_MS;
-      if (!online || quiet >= SAFETY_MS) all();
+      if (!online && opening && Date.now() - started <= OPEN_MAX_MS) unread();
+      else if (!online || quiet >= SAFETY_MS) all();
     }, OFFLINE_MS);
     void dial();
     return () => {

@@ -73,6 +73,35 @@ describe('change stream', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it('a first connection slow to open is not one that is down: nothing is read twice', async () => {
+    const { read } = page({ ticketMs: 2000 });
+    const s = await socket();
+    await vi.advanceTimersByTimeAsync(7500);
+    s.say('hello', { head: 5 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('while it is slow to open, only what failed is asked for again', async () => {
+    const { live, read } = page();
+    const failing = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue(null);
+    live.follow(failing, () => false);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('a first connection that never opens, or fails: the screens ask on a timer', async () => {
+    const stuck = page();
+    await vi.advanceTimersByTimeAsync(12_500);
+    expect(stuck.read).toHaveBeenCalledTimes(2);
+
+    const refused = page();
+    (await socket(2)).close();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(refused.read).toHaveBeenCalledTimes(2);
+  });
+
   it('a change from while it was being opened is read for, but not told as news', async () => {
     const { live, read } = page();
     const news = vi.fn();
