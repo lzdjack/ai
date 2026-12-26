@@ -320,6 +320,7 @@ RENDERS = [
     ("v5/pc-connectors.html", "", "pages/PC-设置-连接器"),
     ("v5/pc-notify.html", "", "pages/PC-设置-通知"),
     ("v5/pc-project-workflow.html", "", "pages/PC-设置-项目-流程模板"),
+    ("v5/pc-project-workflow-fixed.html", "", "pages/PC-设置-项目-流程模板-AI修复系统固定做的"),
     ("v5/pc-project-workflow-acceptance.html", "", "pages/PC-设置-项目-流程模板-写验收测试"),
     ("v5/pc-workflow-retest-states.html", "", "pages/PC-设置-项目-流程模板-复测由谁来做", 1440, 800),
     ("v5/pc-evidence.html", "", "pages/PC-证据"),

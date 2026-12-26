@@ -22,6 +22,8 @@ import {
   aiSessionViews,
   aiSettings,
   aiTasks,
+  flowInstances,
+  nodeRuns,
   projects,
   repos,
   repoTargets,
@@ -41,6 +43,7 @@ import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { openLogs } from './log-search.ts';
+import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 import { joinsSame } from './ai-settings-service.ts';
@@ -139,6 +142,22 @@ async function logsOf(tx: Tx, userId: string, t: typeof tickets.$inferSelect | n
 }
 
 /**
+ * 不是流程步骤的任务照什么干活：子任务用拆它的那一步在画布上的说明（那一步没写就没有），对话里开的用出厂的那份。
+ * 任务单上写出来，打开任务就看得到。
+ */
+async function howOf(tx: Tx, parent: typeof aiTasks.$inferSelect | null) {
+  if (!parent?.nodeRunId) return { how: tr('workflow.node.fix.instructions') };
+  const [run] = await tx
+    .select({ nodeKey: nodeRuns.nodeKey, plan: flowInstances.plan })
+    .from(nodeRuns)
+    .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
+    .where(eq(nodeRuns.id, parent.nodeRunId));
+  const step = (run?.plan as Plan | undefined)?.nodes.find((n) => n.key === run!.nodeKey);
+  const how = step?.config?.instructions as string | undefined;
+  return how ? { how } : {};
+}
+
+/**
  * 开一个任务：建任务行和它的会话，把系统拼装的任务单作为第一条输入交给 worker。同一张单同时只有一个在做的顶层
  * 改代码任务（单一写者，D6）；子任务挂在父任务下面，不占这个名额。以负责人的身份在他的事务里写。
  */
@@ -215,6 +234,7 @@ export async function createTask(
   const brief: AiTaskBrief = {
     title: n.title,
     goal: n.goal,
+    ...(n.node ? {} : await howOf(tx, parent ?? null)),
     work_item: t
       ? {
           id: t.id,

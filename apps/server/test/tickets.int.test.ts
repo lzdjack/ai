@@ -1153,16 +1153,15 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       ).steps.find((x) => x.key === 'acceptance')!.attempts[0]!.output;
     await playRound(flow, play());
     const d = await waitStatus(id, 'in_review');
-    // the template's own words reach the task that writes the tests, and only that one
-    const step = (
-      (await call('GET', `${ws()}/projects/${A.projectId}/workflow`)).body.graph as {
-        nodes: { key: string; skill_bindings: { node_instructions: string } }[];
-      }
-    ).nodes.find((n) => n.key === 'acceptance')!;
-    const words = step.skill_bindings.node_instructions;
-    expect(words).toContain('测不了');
-    expect((await nodeMaterial(flow, 'acceptance')).instructions).toBe(words);
-    expect((await nodeMaterial(flow)).instructions).toBeUndefined();
+    // each AI step's own words reach the task that does it, letter for letter, and only that one
+    const { nodes } = (await call('GET', `${ws()}/projects/${A.projectId}/workflow`)).body
+      .graph as { nodes: { key: string; skill_bindings: { node_instructions: string } }[] };
+    const words = (key: string) =>
+      nodes.find((n) => n.key === key)!.skill_bindings.node_instructions;
+    expect(words('acceptance')).toContain('测不了');
+    expect(words('fix')).toContain('停下来问人');
+    expect((await nodeMaterial(flow, 'acceptance')).instructions).toBe(words('acceptance'));
+    expect((await nodeMaterial(flow)).instructions).toBe(words('fix'));
     expect(await said(1)).toBe('测不了：颜色要人看');
 
     const back = await call('POST', `${ws()}/tickets/${id}/review`, {
@@ -1864,10 +1863,12 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     expect(w2.draft).toBeNull();
     expect(w2.tickets_on_older).toBeGreaterThanOrEqual(1);
 
-    // T1's round 1 still runs v1: no extra instructions
+    // T1's round 1 still runs v1, with the words it had then
     const seen1 = await playRound(t1.flow_id as string, deliver(branch1));
     expect(seen1.map((s) => s.node_key)).toEqual(['prepare', 'verify']);
-    expect((await nodeMaterial(t1.flow_id as string)).instructions).toBeUndefined();
+    const v1Words = w1.graph.nodes.find((x) => x.key === 'fix')!.skill_bindings.node_instructions;
+    expect(v1Words).not.toBe('先写复现测试再改代码');
+    expect((await nodeMaterial(t1.flow_id as string)).instructions).toBe(v1Words);
     const d = await waitStatus(id1, 'in_review');
     const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
 

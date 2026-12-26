@@ -1,6 +1,7 @@
 // 流程画布上的节点设置编进本轮计划（06 §5.1）：能用的工具、和上一步的关系、要跑的检查。
 import { validateWorkflow, type WorkflowGraph } from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
+import { tr } from './i18n.ts';
 import { compileRound, restartChoices, type RoundFacts } from './workflow-compile.ts';
 import { presetGraph } from './workflow-presets.ts';
 
@@ -95,6 +96,17 @@ describe('节点设置编进计划', () => {
     expect(restartChoices(g, 'code_review').nodes.find((n) => n.key === step.key)!.selectable).toBe(
       false,
     );
+  });
+
+  it('AI 修复：出厂就写着怎么做，改了照改的，清空就什么都不给', () => {
+    const g = structuredClone(presetGraph('standard_frontend')) as WorkflowGraph;
+    const step = g.nodes.find((n) => n.key === 'fix')!;
+    expect(step.skill_bindings.node_instructions).toBe(tr('workflow.node.fix.instructions'));
+    expect(config(g, 'fix')).toMatchObject({ instructions: tr('workflow.node.fix.instructions') });
+    step.skill_bindings.node_instructions = '改接口先问人';
+    expect(config(g, 'fix')).toMatchObject({ instructions: '改接口先问人' });
+    step.skill_bindings.node_instructions = ' ';
+    expect(config(g, 'fix')).not.toHaveProperty('instructions');
   });
 
   it('写验收测试可以不要；只能有一步、排在 AI 修复前面，打回和没过都不能回到它', () => {
