@@ -10,6 +10,7 @@ User=cc
 WorkingDirectory=/opt/cloudcraft/app
 Environment=CC_DATA_DIR=/opt/cloudcraft/data
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/local/bin/node --import tsx tools/ops/restore-drill.ts --deploy
+# 经 env 启动：红帽系上 Node 的程序放在 /usr/local/lib 下，systemd 直接起会被 SELinux 拦住、一启动就崩
+ExecStart=/usr/bin/env node --import tsx tools/ops/restore-drill.ts --deploy
 TimeoutStartSec=2h
 Nice=10
