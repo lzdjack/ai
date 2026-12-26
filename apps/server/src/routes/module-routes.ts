@@ -48,6 +48,7 @@ import * as cfg from '../service/plugin-settings-service.ts';
 import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { sendPluginApp } from './plugin-app-answer.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Workspace = Type.Object({ ws: uuid });
@@ -323,9 +324,9 @@ export function moduleRoutes(
   app.get(
     '/v1/workspaces/:ws/modules/:id/views/:view/app',
     { schema: { params: View, querystring: PluginAppQuery, response: { 200: PluginAppResource } } },
-    async (req) => {
+    async (req, reply) => {
       const x = req.params as Static<typeof View>;
-      return view.pluginApp(
+      const app = await view.pluginApp(
         db,
         s,
         plugins,
@@ -336,6 +337,7 @@ export function moduleRoutes(
         x.view,
         req.query as PluginAppQuery,
       );
+      return sendPluginApp(req, reply, app);
     },
   );
   app.post(

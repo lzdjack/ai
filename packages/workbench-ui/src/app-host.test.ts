@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 /** an iframe whose page answers only when the test says so */
-function setup(load?: () => Promise<never>) {
+function setup(load?: () => Promise<never>, wait?: Promise<void>) {
   const sent: { method?: string; id?: number }[] = [];
   const frame = { postMessage: (m: never) => sent.push(m) };
   const states: AppHostState[] = [];
@@ -28,17 +28,20 @@ function setup(load?: () => Promise<never>) {
     );
     await vi.advanceTimersByTimeAsync(0);
   };
+  const iframe = {
+    src: '',
+    contentWindow: frame,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+  };
   const host = openAppHost({
-    iframe: {
-      contentWindow: frame,
-      getBoundingClientRect: () => ({ width: 800, height: 600 }),
-    } as unknown as HTMLIFrameElement,
+    iframe: iframe as unknown as HTMLIFrameElement,
     sandboxUrl: `${SANDBOX}/`,
     platform: 'desktop',
     load:
       load ??
-      (() =>
-        Promise.resolve({
+      (async () => {
+        await wait;
+        return {
           html: '<p></p>',
           context: {
             view: { module_id: 'm', view_id: 'v', title: 't', icon: null },
@@ -48,7 +51,8 @@ function setup(load?: () => Promise<never>) {
             has_settings: false,
             skin: null,
           } as never,
-        })),
+        };
+      }),
     look: () => ({ dark: false, skin: null }),
     locale: () => 'zh-CN',
     focus: () => null,
@@ -74,7 +78,7 @@ function setup(load?: () => Promise<never>) {
     });
     await say({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
   };
-  return { host, states, answer };
+  return { host, states, answer, iframe, sent };
 }
 
 it('一直没有回应：到时间就报超时，之后才打开的照样显示', async () => {
@@ -98,4 +102,23 @@ it('按时打开、打开前关掉、读取失败：都不再报超时', async (
   expect(opened.states).toEqual(['ready']);
   expect(closed.states).toEqual([]);
   expect(failed.states).toEqual([{ error: 'fetch failed' }]);
+});
+
+it('中转页和界面同时加载：中转页先好了就等界面，界面到了再装进去', async () => {
+  let arrive = () => {};
+  const { answer, iframe, sent, states } = setup(
+    undefined,
+    new Promise<void>((resolve) => (arrive = resolve)),
+  );
+  // asked for at once, not after the interface
+  expect(iframe.src).toBe(`${SANDBOX}/`);
+  const handed = () =>
+    sent.filter((m) => m.method === 'ui/notifications/sandbox-resource-ready').length;
+  await answer();
+  expect([handed(), states]).toEqual([0, []]);
+  arrive();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(handed()).toBe(1);
+  await answer();
+  expect(states).toEqual(['ready']);
 });

@@ -172,9 +172,10 @@ export function openAppHost(o: AppHostOptions): { update(): void; close(): void 
 
   void (async () => {
     try {
+      // the sandbox page comes from another origin: a connection of its own, made while the interface loads
+      iframe.src = o.sandboxUrl;
       const { html, context } = await o.load();
       ctx = context;
-      iframe.src = o.sandboxUrl;
       await ready;
       if (gone) return;
       bridge = open(contextOf());

@@ -1,7 +1,8 @@
 // The built pages cc-app serves itself (admin-web.ts, desktop-web.ts), compressed: nothing in front of
 // it does that (docs/07 §4.7). The build leaves a .br and a .gz beside each text file
 // (tools/web/precompress.mjs) and @fastify/static picks one by Accept-Encoding, the plain file when
-// there is none. Only files go through here: API answers and /v1/ws are never compressed.
+// there is none. Only files go through here: API answers and /v1/ws are not compressed,
+// but for a plugin's own interface (plugin-app-answer.ts).
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply } from 'fastify';

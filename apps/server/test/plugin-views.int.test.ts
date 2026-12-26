@@ -14,6 +14,7 @@ import type {
 import { eq } from 'drizzle-orm';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSandboxApp } from '../src/app-sandbox.ts';
@@ -253,6 +254,32 @@ describe('plugin views, settings and confirmation cards', () => {
     const res = got.body as PluginAppResource;
     expect(res).toMatchObject({ uri: 'ui://test-plugin/app', prefers_border: false });
     expect(res.html).toContain('test app');
+    // sent compressed, once; asked again it is not sent, but the caller is still checked
+    const again = (who: Who, headers: Record<string, string>) =>
+      server.inject({
+        method: 'GET',
+        url: `/v1/workspaces/${A.workspaceId}/modules/${ID}/views/app/app?ticket_id=${ticketId}`,
+        headers: { authorization: `Bearer ${token[who]}`, ...headers },
+      });
+    const plain = await again('ops', {});
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.headers).toMatchObject({
+      'cache-control': 'private, no-cache',
+      vary: 'accept-encoding',
+    });
+    for (const [accept, coding, open] of [
+      ['gzip, deflate, br, zstd', 'br', zlib.brotliDecompressSync],
+      ['br;q=0, gzip', 'gzip', zlib.gunzipSync],
+    ] as const) {
+      const r = await again('ops', { 'accept-encoding': accept });
+      expect([r.headers['content-encoding'], r.headers.etag]).toEqual([coding, plain.headers.etag]);
+      expect(JSON.parse(open(r.rawPayload).toString())).toEqual(res);
+    }
+    const held = { 'if-none-match': String(plain.headers.etag) };
+    const same = await again('ops', held);
+    expect([same.statusCode, same.body]).toEqual([304, '']);
+    expect((await again('ops', { 'if-none-match': 'W/"older"' })).statusCode).toBe(200);
+    expect((await again('member', held)).statusCode).toBe(403);
     // behind the view's key, as its card would be
     expect((await app('member', 'app')).body).toMatchObject({
       code: 'auth.forbidden',
