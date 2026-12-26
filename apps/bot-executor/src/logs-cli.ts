@@ -4,7 +4,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LOG_ROOTS_FILE, logRoots, MAX_ROOTS, refusal, saveLogRoots } from './runner/log-roots.ts';
+import {
+  LOG_ROOTS_FILE,
+  logRoots,
+  MAX_ROOTS,
+  ownFolders,
+  refusal,
+  saveLogRoots,
+} from './runner/log-roots.ts';
 
 // what it prints, from the same dictionaries as the clients: English when the shell's language is
 const book = JSON.parse(
@@ -73,7 +80,7 @@ if (what === 'list') {
         user,
       });
     }
-    const no = refusal(at, [dir, dataDir]);
+    const no = refusal(at, ownFolders(dir, dataDir));
     if (no) stop(`ex.logs.never_${no}`, { folder: at });
     if (!roots.includes(at) && roots.length >= MAX_ROOTS)
       stop('ex.logs.too_many', { n: String(MAX_ROOTS) });

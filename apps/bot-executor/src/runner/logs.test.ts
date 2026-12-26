@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type { RunnerLogCheck, RunnerLogSearch } from '@cloudcraft/core-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { logRoots, refusal, saveLogRoots } from './log-roots.ts';
+import { logRoots, ownFolders, refusal, saveLogRoots } from './log-roots.ts';
 import { logReader } from './logs.ts';
 
 const MB = 1024 * 1024;
@@ -167,7 +167,10 @@ describe('① 只读允许过的文件夹', () => {
     expect(refusal(own, [own])).toBe('own');
     expect(refusal(base, [own])).toBe('own');
     expect(refusal(path.join(own, 'x'), [own])).toBe('own');
-    expect(refusal(logs, [own])).toBeNull();
+    // Linux 装成服务时，令牌在 /etc/cloudcraft-runner 的配置文件里
+    for (const f of ['/etc', '/etc/cloudcraft-runner'])
+      expect(refusal(f, ownFolders(own, own))).toBe('own');
+    expect(refusal(logs, ownFolders(own, own))).toBeNull();
   });
 
   it('没有文件和读不了分开说', async () => {

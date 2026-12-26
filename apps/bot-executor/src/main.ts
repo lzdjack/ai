@@ -25,7 +25,7 @@ import { runnerComputers, type RunnerComputers } from './runner/computers.ts';
 import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
-import { logCommand, logRoots } from './runner/log-roots.ts';
+import { logCommand, logRoots, ownFolders } from './runner/log-roots.ts';
 import { LOG_WAIT_MS, logReader } from './runner/logs.ts';
 import { defaultComputerSlots, defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
@@ -158,7 +158,7 @@ const sealedRepos = { ...kernelGit(), ...keptCode(codeCache(path.join(dir, 'code
 // server logs the AI may look in (06 §16.23.1): only in folders allowed on this computer
 const answerLogs = logReader({
   roots: () => logRoots(dir),
-  never: [dir, env.CC_DATA_DIR],
+  never: ownFolders(dir, env.CC_DATA_DIR),
   maxBytes: env.CC_RUNNER_LOG_MAX_MB * 1024 * 1024,
   waitMs: LOG_WAIT_MS,
 });

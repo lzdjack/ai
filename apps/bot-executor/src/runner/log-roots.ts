@@ -25,6 +25,11 @@ export const realOf = (p: string) => {
 export const within = (p: string, folder: string) =>
   p === folder || p.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
 
+/** where a Linux install keeps the executor's environment, its token in it (runner-install/install.sh) */
+const CONFIG = '/etc/cloudcraft-runner';
+/** The executor's own directories: no log is there, its keys are. */
+export const ownFolders = (dir: string, dataDir: string) => [dir, dataDir, CONFIG];
+
 /** Why a folder is never allowed, as the word its message goes by; null: it may be. */
 export function refusal(folder: string, own: string[]): 'root' | 'home' | 'own' | null {
   if (path.dirname(folder) === folder) return 'root';
