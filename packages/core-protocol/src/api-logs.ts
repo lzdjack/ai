@@ -134,6 +134,14 @@ export const DeleteLogSourceQuery = Type.Object(
 );
 export type DeleteLogSourceQuery = Static<typeof DeleteLogSourceQuery>;
 
+/** The last time the AI looked in a log, on the log's own row. */
+export const LogLastLookup = Type.Object({
+  at: Type.String(),
+  outcome: Type.Enum([...LOG_LOOKUP_OUTCOMES]),
+  found: Type.Integer({ minimum: 0 }),
+});
+export type LogLastLookup = Static<typeof LogLastLookup>;
+
 export const LogSourceRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -157,13 +165,7 @@ export const LogSourceRow = Type.Object({
     Type.Object({ at: Type.String(), timed: Type.Boolean(), line: Nullable(Type.String()) }),
   ),
   /** the last time the AI looked in it */
-  last_lookup: Nullable(
-    Type.Object({
-      at: Type.String(),
-      outcome: Type.Enum([...LOG_LOOKUP_OUTCOMES]),
-      found: Type.Integer({ minimum: 0 }),
-    }),
-  ),
+  last_lookup: Nullable(LogLastLookup),
   rev: Type.Integer(),
 });
 export type LogSourceRow = Static<typeof LogSourceRow>;

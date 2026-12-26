@@ -26004,6 +26004,34 @@
           }
         }
       },
+      "LogLastLookup": {
+        "type": "object",
+        "required": [
+          "at",
+          "outcome",
+          "found"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "found",
+              "none",
+              "offline",
+              "timeout",
+              "failed",
+              "not_allowed"
+            ],
+            "type": "string"
+          },
+          "found": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "LogLocation": {
         "type": "object",
         "required": [
@@ -26398,32 +26426,11 @@
             "nullable": true
           },
           "last_lookup": {
-            "type": "object",
-            "required": [
-              "at",
-              "outcome",
-              "found"
-            ],
-            "properties": {
-              "at": {
-                "type": "string"
-              },
-              "outcome": {
-                "enum": [
-                  "found",
-                  "none",
-                  "offline",
-                  "timeout",
-                  "failed",
-                  "not_allowed"
-                ],
-                "type": "string"
-              },
-              "found": {
-                "type": "integer",
-                "minimum": 0
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LogLastLookup"
               }
-            },
+            ],
             "nullable": true
           },
           "rev": {
