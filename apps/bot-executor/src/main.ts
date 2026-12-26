@@ -10,6 +10,7 @@ import {
   EVIDENCE_TYPES,
   KERNEL_GIT,
   KERNEL_LOCAL,
+  KERNEL_LOGS,
   STEP_LOG_NAME,
   type StepAssignment,
   type UploadEvidenceRequest,
@@ -24,6 +25,8 @@ import { runnerComputers, type RunnerComputers } from './runner/computers.ts';
 import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
+import { logCommand, logRoots } from './runner/log-roots.ts';
+import { LOG_WAIT_MS, logReader } from './runner/logs.ts';
 import { defaultComputerSlots, defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
 import { useServerNetwork } from './runner/network.ts';
@@ -82,6 +85,8 @@ const Env = Type.Object({
   CC_RUNNER_TRANSCODE_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
   /** share of memory in use above which no new round is taken (where the system tells it) */
   CC_RUNNER_MEMORY_PAUSE: Type.Number({ exclusiveMinimum: 0, maximum: 1, default: 0.85 }),
+  /** 查一次日志最多读多少 MB（06 §16.23.1 第 13 条）；到了就停，返回已经找到的 */
+  CC_RUNNER_LOG_MAX_MB: Type.Integer({ minimum: 64, maximum: 4096, default: 512 }),
   /**
    * 团队执行器开 AI 同事电脑用的 Docker 运行时（06 §16.8 AC8c）：auto 默认优先 KVM+kata，否则 gVisor；
    * 都没有时本机不能开电脑，runc 要显式配置
@@ -150,6 +155,13 @@ const localAllowed = () => allowedFolders(dir);
 const localRepos = localFolders({ allowed: localAllowed });
 // 数据加密: searched here too, on copies in this executor's own folder (06 §16.20.1 第 34 条)
 const sealedRepos = { ...kernelGit(), ...keptCode(codeCache(path.join(dir, 'code-cache'))) };
+// server logs the AI may look in (06 §16.23.1): only in folders allowed on this computer
+const answerLogs = logReader({
+  roots: () => logRoots(dir),
+  never: [dir, env.CC_DATA_DIR],
+  maxBytes: env.CC_RUNNER_LOG_MAX_MB * 1024 * 1024,
+  waitMs: LOG_WAIT_MS,
+});
 allowLocalClones(localAllowed);
 trustServerCa(env.CC_RUNNER_SERVER, env.CC_RUNNER_CA_FILE);
 
@@ -190,6 +202,14 @@ const transport = runnerTransport(env.CC_RUNNER_SERVER, {
               c.body,
               async (b) => (await opener!.unseal(b.credential ?? {})) as Record<string, unknown>,
             );
+      return {
+        status: a.status,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify(a.body)),
+      };
+    }
+    if (c.moduleId === KERNEL_LOGS) {
+      const a = await answerLogs(c.path, c.body);
       return {
         status: a.status,
         headers: { 'content-type': 'application/json' },
@@ -452,6 +472,7 @@ const machine = hostInfo({
   slots: slots.limits.fix,
   isolation: sandbox.isolation,
   computers: () => computersAt.report(),
+  logs: { roots: () => logRoots(dir), command: logCommand(dir, env.CC_DATA_DIR) },
 });
 const loop = startRunnerLoop({
   transport,

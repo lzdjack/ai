@@ -263,17 +263,20 @@ export type LogLookupEntries = Static<typeof LogLookupEntries>;
 // ---------- files on an executor's computer ----------
 
 /** What both calls down the tunnel say (KERNEL_LOGS): `/check` and `/search`. */
-export interface RunnerLogPlace {
-  paths: string[];
-  timezone: string | null;
-  mask_fields: string[];
-}
-export interface RunnerLogSearch extends RunnerLogPlace {
-  query: string;
-  from: string | null;
-  to: string | null;
-  limit: number;
-}
+export const RunnerLogPlace = Type.Object({
+  paths: Type.Array(LogPath, { minItems: 1, maxItems: 10 }),
+  timezone: Timezone,
+  mask_fields: LogSettings.properties.mask_fields,
+});
+export type RunnerLogPlace = Static<typeof RunnerLogPlace>;
+export const RunnerLogSearch = Type.Object({
+  ...RunnerLogPlace.properties,
+  query: Type.String({ minLength: 1, maxLength: 200 }),
+  from: Nullable(Type.String()),
+  to: Nullable(Type.String()),
+  limit: Type.Integer({ minimum: 1, maximum: 500 }),
+});
+export type RunnerLogSearch = Static<typeof RunnerLogSearch>;
 export const RunnerLogCheck = Type.Object({
   paths: Type.Array(
     Type.Object({

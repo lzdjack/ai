@@ -36,10 +36,10 @@ const real = (p: string) => {
   }
 };
 
-/** What the desktop allowed, as real paths of folders that are still there. */
-export function allowedFolders(runnerDir: string): string[] {
+/** What was allowed on this computer, as real paths of folders that are still there. */
+export function allowedFolders(runnerDir: string, list = LOCAL_FOLDERS_FILE): string[] {
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(runnerDir, LOCAL_FOLDERS_FILE), 'utf8')) as {
+    const j = JSON.parse(fs.readFileSync(path.join(runnerDir, list), 'utf8')) as {
       roots?: unknown;
     };
     return Array.isArray(j.roots)
@@ -50,9 +50,9 @@ export function allowedFolders(runnerDir: string): string[] {
   }
 }
 
-export function allowFolders(runnerDir: string, roots: string[]) {
+export function allowFolders(runnerDir: string, roots: string[], list = LOCAL_FOLDERS_FILE) {
   fs.mkdirSync(runnerDir, { recursive: true, mode: 0o700 });
-  const file = path.join(runnerDir, LOCAL_FOLDERS_FILE);
+  const file = path.join(runnerDir, list);
   fs.writeFileSync(`${file}.tmp`, JSON.stringify({ roots }, null, 2), { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
 }

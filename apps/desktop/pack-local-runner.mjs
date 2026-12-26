@@ -62,9 +62,10 @@ function leaveOutOfDependencies(modules) {
     if (!fs.existsSync(path.join(bin, f))) fs.rmSync(path.join(bin, f));
 }
 
-/** the executors' package and the directories they read beside their sources */
+/** the executors' package and what they read beside their sources */
 const EXECUTOR = '@cloudcraft/bot-executor';
-const BESIDE = ['infra/sandbox'];
+// the words are for what is run by hand on that computer (fingerprint.ts, logs-cli.ts)
+const BESIDE = ['infra/sandbox', 'i18n/zh-CN.json', 'i18n/en-US.json'];
 
 /** per system: where each tool is published, how its archive is laid out, its directories on PATH */
 function toolsFor(platform, arch) {

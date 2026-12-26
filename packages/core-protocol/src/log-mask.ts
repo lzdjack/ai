@@ -23,6 +23,15 @@ const SECRETS = [
   'private_key',
 ];
 
+/** colours and control characters: they would cut a name from its value, and a database takes no NUL */
+// eslint-disable-next-line no-control-regex -- terminal colour codes are control characters
+const COLOUR = new RegExp('\\u001b\\[[0-9;?]*[ -/]*[@-~]', 'g');
+// eslint-disable-next-line no-control-regex -- control characters are what it takes out
+const CONTROL = new RegExp('[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]', 'g');
+
+/** half a character, as a cut leaves it */
+const HALF = /\p{Cs}/gu;
+
 const PRIVATE_KEY =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)/g;
 /** a line that is nothing but encoded data, as the lines inside a private key are */
@@ -101,7 +110,12 @@ function maskNames(text: string, names: readonly string[], restOfLine: boolean):
 
 /** `fields`: more names whose values are masked (LogSettings.mask_fields). */
 export function maskLog(text: string, fields: readonly string[]): string {
-  let t = text.replace(PRIVATE_KEY, SECRET_MASK).replace(ENCODED, SECRET_MASK);
+  let t = text
+    .replace(HALF, '')
+    .replace(COLOUR, '')
+    .replace(CONTROL, '')
+    .replace(PRIVATE_KEY, SECRET_MASK)
+    .replace(ENCODED, SECRET_MASK);
   t = maskNames(t, HEADERS, true);
   t = maskNames(t, [...SECRETS, ...fields], false);
   t = t
@@ -112,6 +126,20 @@ export function maskLog(text: string, fields: readonly string[]): string {
     .replace(ID_CARD, (m, b: string, n: string) => (idCard(n) ? b + SECRET_MASK : m))
     .replace(PHONE, '$1$2****$3');
   return maskSecrets(t).text;
+}
+
+/** A record longer than this is cut (第 12 条). */
+export const LOG_ENTRY_CHARS = 4000;
+
+/** Cut to `LOG_ENTRY_CHARS`, `keep` — what it was found with — left in. */
+export function cutLog(text: string, keep = ''): string {
+  if (text.length <= LOG_ENTRY_CHARS) return text;
+  const at = keep ? text.indexOf(keep) + keep.length : 0;
+  if (at < LOG_ENTRY_CHARS) return `${text.slice(0, LOG_ENTRY_CHARS - 1)}…`.replace(HALF, '');
+  // its head says when and what, the rest is what stands around the words
+  const head = text.slice(0, 400);
+  const from = Math.max(400, at - 1000);
+  return `${head}…${text.slice(from, from + LOG_ENTRY_CHARS - 402)}…`.replace(HALF, '');
 }
 
 /** One record found with `query`, masked; null when only what is masked of it matched. */

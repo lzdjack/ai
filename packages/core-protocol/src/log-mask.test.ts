@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maskLog, maskedHit } from './log-mask.ts';
+import { cutLog, maskLog, maskedHit } from './log-mask.ts';
 
 const KEY = `-----BEGIN RSA PRIVATE KEY-----
 MIIEowIBAAKCAQEA1c7+9z5Pad7OejecsQ0buOz1yJ6n0mH3qYkT2sY8h0Pz0a1B
@@ -70,6 +70,19 @@ describe('日志打码（06 §16.23.1 第 20 条）：每种一正一反', () =>
     expect(once).toBe(want);
     // 执行器打过一遍、服务端再打一遍，结果不变
     expect(maskLog(once, fields)).toBe(want);
+  });
+
+  it('颜色码和控制字符先去掉，不会把名字和值隔开', () => {
+    expect(maskLog('\u001b[31mpass\u001b[0mword=abc123 ok\u0000', [])).toBe('password=******** ok');
+  });
+
+  it('太长的截断，搜的字留着', () => {
+    const long = `2026-10-10 13:55:36 ERROR ${'a'.repeat(6000)}补卡失败${'b'.repeat(6000)}`;
+    const cut = cutLog(long, '补卡失败');
+    expect(cut.length).toBeLessThanOrEqual(4000);
+    expect(cut).toMatch(/^2026-10-10 13:55:36 ERROR/);
+    expect(cut).toContain('补卡失败');
+    expect(cutLog('短的', '短')).toBe('短的');
   });
 
   it('搜的字只命中被盖住的部分时这条不给', () => {

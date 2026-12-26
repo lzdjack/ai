@@ -5,7 +5,8 @@
 //
 // A package is the executors with their production dependencies and the tools their steps call
 // (Node.js, pnpm, Git, ripgrep: apps/desktop/pack-local-runner.mjs, the desktop client's), and `run`,
-// which starts one of them: `run bot` or `run release`. Packages go into the server's
+// which starts one of them: `run bot` or `run release`; `run logs …` is which folders of the computer the
+// AI may read logs from (docs/06 §16.23.1 第 8 条). Packages go into the server's
 // CC_RUNNER_BUNDLE_DIR (default <data dir>/runner-bundles), served under /runner/bundle/:
 // <system>-<arch>.tar.gz, and image-linux-<arch>.tar.gz (`docker save`, gzip) for --image. A copy of
 // the server only needs that directory; nothing else of the repository.
@@ -39,6 +40,7 @@ const version = packedVersion(root);
 const ENTRY = {
   bot: 'apps/bot-executor/src/main.ts',
   release: 'apps/bot-executor/src/release/main.ts',
+  logs: 'apps/bot-executor/src/logs-cli.ts',
 };
 
 fs.mkdirSync(bundleDir, { recursive: true });
@@ -90,22 +92,24 @@ for (const target of targets) {
   fs.rmSync(work, { recursive: true, force: true });
 }
 
-/** `run bot|release`: the executor with the package's tools first on PATH, from its own directory */
+/** `run bot|release|logs`: the executor with the package's tools first on PATH, from its own directory */
 function run(onPath) {
   const PATH = onPath.map((d) => `$dir/tools/${d}`).join(':');
   return `#!/bin/sh
-# starts one of the executors of this package: run bot | run release (tools/runner/pack.mjs)
+# starts one of the executors of this package: run bot | run release (tools/runner/pack.mjs);
+# which folders the AI may read logs from: run logs allow <folder> | run logs list | run logs remove <folder>
 set -eu
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 case "\${1:-}" in
   bot) entry=${ENTRY.bot} ;;
   release) entry=${ENTRY.release} ;;
-  *) echo "usage: $0 bot|release" >&2; exit 2 ;;
+  logs) entry=${ENTRY.logs} ;;
+  *) echo "usage: $0 bot|release|logs" >&2; exit 2 ;;
 esac
 PATH="${PATH}:$PATH"
 export PATH
 cd "$dir/executor"
-exec "$dir/tools/node/bin/node" --import tsx "$dir/executor/$entry"
+exec "$dir/tools/node/bin/node" --import tsx "$dir/executor/$entry" "$@"
 `;
 }
 
