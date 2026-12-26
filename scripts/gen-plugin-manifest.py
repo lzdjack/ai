@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""插件清单设计图（M2w-2，`06` §12.7 第 2、7、8 条），三张：
+"""插件清单设计图（M2w-2，`06` §12.7 第 2、7、8 条；第 4 张 M2v-4 补，§12.6 第 4 条），四张：
 1. 登记表单改成清单编辑器：没为云匠写清单的普通 MCP 服务生成草稿清单，工具一律当会改东西，市场里标「未声明清单」。
 2. 安装时逐项同意密钥：每个密钥写明用途，勾了才发给开发者的服务；密钥只发给存入时的服务地址。
 3. 刷新出新版本要复核：新要的数据、事件、密钥、能力，和改标只读的，管理员同意才生效；其余随新版本生效。
+4. 接入表单里写「别的团队怎么用」：能不能用我们的服务，能不能照部署说明自己部署。
 复用 gen-plugin-dist.py 的按来源市场、抽屉和样式，shell_pc.py 的外壳。
 用法：python3 scripts/gen-plugin-manifest.py
 """
@@ -170,6 +171,60 @@ def p_review():
     return page("插件市场 · 新版本复核 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + left_review + main_review + right_review + dr)
 
 
-for name, fn in (("pc-manifest-draft", p_draft), ("pc-manifest-secrets", p_secrets), ("pc-manifest-review", p_review)):
+# ---------- 4. 别的团队怎么用：作者填由谁运行和部署说明 ----------
+HCSS = '''<style>
+.hs-row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.hs-row+.hs-row,.hs-box+.hs-row{border-top:1px solid var(--hair)}
+.hs-box{display:flex;flex-direction:column;gap:12px;padding:14px;border-radius:14px;background:var(--fill);margin-bottom:4px}
+.hs-box .flab{margin:0 0 7px}
+.hs-env{display:flex;align-items:center;gap:8px}
+.hs-env+.hs-env{margin-top:8px}
+.hs-env .cc-iconbtn{flex:none}
+.hs-x{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;color:var(--text-3);flex:none}
+</style>'''
+
+
+def way(title, desc, on):
+    return (f'<div class="hs-row"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">{title}</span>'
+            f'<span class="f12 t3" style="line-height:1.5">{desc}</span></div><span class="cc-switch{" on" if on else ""}" style="flex:none"></span></div>')
+
+
+def env(name, desc, secret):
+    return (f'<div class="hs-env"><div class="inbox mono" style="width:176px;flex:none">{name}</div><div class="inbox grow" style="min-width:0"><span class="ell">{desc}</span></div>'
+            f'<span class="row g6 f12" style="flex:none"><span class="cc-checkbox{" is-checked" if secret else ""}">{I("check",12,3) if secret else ""}</span>密文</span>'
+            f'<span class="hs-x">{I("x",13,2.2)}</span></div>')
+
+
+def p_others():
+    icon = f'<span class="mk-ic" style="width:20px;height:20px;border-radius:6px;background:{GR["purple"]}">{I("list",12,2.2,"color:#fff")}</span><span style="margin-left:8px">审批</span>'
+    body = f'''<div class="row g10"><div class="cc-seg cc-seg-sm" style="width:200px;display:flex"><span class="on" style="flex:1">填表</span><span style="flex:1">清单原文</span></div>
+    <span class="f12 t3 grow" style="text-align:right">表单只帮你写清单，两边改的是同一份</span></div>
+  <div class="row">{field("服务地址","https://mcp.company.com/approval",True)}</div>
+  <div class="cc-banner cc-banner-ok">{I("check",15,2.6,"flex:none")}<span class="grow">连上了 · 清单「研发审批系统」1.2.0 · 2 项能力</span><span class="lnk w6 f12" style="flex:none">重新连</span></div>
+  <div class="row g12">{field("名称","研发审批系统")}{field("图标与颜色",icon)}</div>
+  <div class="flab">它能做的事<span>共 2 项，随插件一起生效</span></div>
+  <div><div class="mf-tool"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">查审批单</span><span class="f12 t3 ell">按单号查状态和审批人</span></div><span class="tag tg-g">只读</span></div>
+  <div class="mf-tool"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">提交审批</span><span class="f12 t3 ell">从工单里发起一张审批单</span></div><span class="tag tg-o">会改东西 · 每次要人确认</span></div></div>
+  <div class="flab">别的团队怎么用<span>发布到公共目录后，对方安装时从开着的里面选</span></div>
+  <div>{way("用我们的服务", "装上就能用。调用时的内容会经过你们的服务器，对方安装前会看到提示", True)}
+  {way("自己部署一份", "照下面的部署说明，在对方自己的服务器或执行器上跑，数据不经过你们", True)}
+  <div class="hs-box">
+    <div class="row g12" style="align-items:flex-start"><div class="grow" style="min-width:0"><div class="flab">用什么启动<span>镜像名、npm: 开头的包名，或 https 下载地址</span></div><div class="inbox"><span class="mono grow ell">ghcr.io/company/approval-mcp:1.2.0</span><span class="tag tg-n">镜像</span></div></div>
+    <div style="width:104px;flex:none"><div class="flab">端口</div><div class="inbox mono">8080</div></div></div>
+    <div class="f12 t3" style="line-height:1.5;margin-top:-5px">写了端口，对方才能选「跑在我们的执行器上」。以后改了启动方式，装了的空间升级后才换成新的。</div>
+    <div><div class="flab">启动要填的<span>对方部署时自己填，这里只写名字和用途</span></div>
+      {env("APPROVAL_URL", "你们审批系统的地址", False)}{env("APPROVAL_TOKEN", "能查单和发起审批的令牌", True)}
+      <div class="row" style="margin-top:9px"><span class="cc-chip">{I("plus",12,2.4)}加一项</span></div></div>
+    <div><div class="flab">服务要连外面的<span>跑在执行器上时只放这些地址，别处都拦下</span></div>
+      <div class="row g6" style="flex-wrap:wrap"><span class="cc-chip mono">open.feishu.cn{I("x",11,2.4,"margin-left:4px;color:var(--text-3)")}</span><span class="cc-chip">{I("plus",12,2.4)}加一个地址</span></div></div>
+    <div><div class="flab">还要说明的<span>可以不填，装的人都看得到，别写密码</span></div><div class="tarea" style="min-height:58px">审批系统要 3.2 以上版本；第一次启动会建表，约 1 分钟。</div></div>
+  </div></div>
+  <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("shield",14,2.3,"margin-top:2px;flex:none")}<span class="f12" style="line-height:1.6">每次调用都带一张签名的临时凭据，用完作废。AI 只能用清单里标了只读的能力，会改东西的先出确认卡。</span></div>'''
+    foot = f'<span class="f12 t3 grow">接入后在「本空间」里，可放进流程节点和工单按钮</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接入</button>'
+    dr = PD.drawer("link", GR["purple"], "接入 MCP 服务", "把公司已有的系统接进来，按钮、流程和 AI 都能用", body, foot, w=640)
+    return page("插件市场 · 接入 MCP · 别的团队怎么用 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + HCSS + '<style>.root{height:1300px}</style>' + PD.left + PD.main + PD.right + dr)
+
+
+for name, fn in (("pc-manifest-draft", p_draft), ("pc-manifest-secrets", p_secrets), ("pc-manifest-review", p_review), ("pc-manifest-others", p_others)):
     (OUT / f"{name}.html").write_text(fn(), encoding="utf-8")
     print("ok:", name)

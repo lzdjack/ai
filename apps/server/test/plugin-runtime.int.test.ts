@@ -179,6 +179,18 @@ describe('由谁运行（M2v-4）', () => {
     expect((await row('a', self.id)).service).toBeNull();
   });
 
+  it('只让别人自己部署的，内网 http 地址也能连上看能力；给别人用的要 https', async () => {
+    const probe = (hosted: boolean) =>
+      call('a', 'POST', '/own-plugins/mcp/probe', {
+        url: 'http://10.0.0.9:9/mcp',
+        who: 'none',
+        how: 'token',
+        hosted,
+      });
+    expect((await probe(true)).body.code).toBe('custom.https_required');
+    expect((await probe(false)).body.code).not.toBe('custom.https_required');
+  });
+
   it('别的空间在市场里看到「数据会经过开发者的服务器」和部署说明', async () => {
     expect((await row('b', self.id)).service).toEqual({
       hosted: true,

@@ -750,74 +750,93 @@ const HOST_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
  */
 function HostsField(p: { s: Service; value: ServiceChoice; onChange: (v: ServiceChoice) => void }) {
   const t = useT();
-  const [adding, setAdding] = useState<string | null>(null);
   const c = p.value;
   if (c.runBy !== 'executor') return null;
-  const author = p.s.deploy?.hosts ?? [];
-  const add = () => {
-    const h = (adding ?? '')
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/.*$/, '');
-    if (h && HOST_RE.test(h) && !author.includes(h) && !c.hosts.includes(h))
-      p.onChange({ ...c, hosts: [...c.hosts, h] });
-    setAdding(null);
-  };
   return (
     <div className="col g10">
       <div className="row">
         <span className="mk-sec grow">{t('mk.svc.hosts_title')}</span>
         <span className="f12 t3">{t('mk.svc.hosts_sub')}</span>
       </div>
-      <div className="row g6" style={{ flexWrap: 'wrap' }}>
-        {author.map((h) => (
-          <span key={h} className="cc-chip mono">
-            <LockIcon width={11} height={11} />
-            {h}
-          </span>
-        ))}
-        {c.hosts.map((h) => (
-          <span key={h} className="cc-chip mono is-selected">
-            {h}
-            <span className="f11 mk-host-mine">{t('mk.svc.hosts_mine')}</span>
-            <button
-              type="button"
-              className="mk-host-x"
-              aria-label={t('mk.svc.hosts_remove', { host: h })}
-              onClick={() => p.onChange({ ...c, hosts: c.hosts.filter((x) => x !== h) })}
-            >
-              <CloseIcon width={11} height={11} />
-            </button>
-          </span>
-        ))}
-        {adding === null ? (
-          <button type="button" className="cc-chip" onClick={() => setAdding('')}>
-            <PlusIcon width={12} height={12} />
-            {t('mk.svc.hosts_add')}
-          </button>
-        ) : (
-          <label className="ob-dinp mk-host-in">
-            <input
-              autoFocus
-              className="mono"
-              value={adding}
-              placeholder={t('mk.svc.hosts_ph')}
-              aria-label={t('mk.svc.hosts_add')}
-              onChange={(e) => setAdding(e.target.value)}
-              onBlur={add}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') add();
-                if (e.key === 'Escape') setAdding(null);
-              }}
-            />
-          </label>
-        )}
-      </div>
+      <HostChips
+        locked={p.s.deploy?.hosts ?? []}
+        mine={t('mk.svc.hosts_mine')}
+        value={c.hosts}
+        onChange={(hosts) => p.onChange({ ...c, hosts })}
+      />
       <div className="row g6 f12 t3" style={{ alignItems: 'flex-start', lineHeight: 1.55 }}>
         <ShieldIcon width={12} height={12} style={{ flex: 'none', marginTop: 3 }} />
         <span>{t('mk.svc.hosts_note')}</span>
       </div>
+    </div>
+  );
+}
+
+/** Addresses a service may connect to: the locked ones of somebody else, and one's own. */
+export function HostChips(p: {
+  locked?: string[];
+  /** said on one's own, beside locked ones */
+  mine?: string;
+  value: string[];
+  onChange: (hosts: string[]) => void;
+}) {
+  const t = useT();
+  const [adding, setAdding] = useState<string | null>(null);
+  const locked = p.locked ?? [];
+  const add = () => {
+    const h = (adding ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '');
+    if (h && HOST_RE.test(h) && !locked.includes(h) && !p.value.includes(h))
+      p.onChange([...p.value, h]);
+    setAdding(null);
+  };
+  return (
+    <div className="row g6" style={{ flexWrap: 'wrap' }}>
+      {locked.map((h) => (
+        <span key={h} className="cc-chip mono">
+          <LockIcon width={11} height={11} />
+          {h}
+        </span>
+      ))}
+      {p.value.map((h) => (
+        <span key={h} className={`cc-chip mono${p.mine ? ' is-selected' : ''}`}>
+          {h}
+          {p.mine ? <span className="f11 mk-host-mine">{p.mine}</span> : null}
+          <button
+            type="button"
+            className="mk-host-x"
+            aria-label={t('mk.svc.hosts_remove', { host: h })}
+            onClick={() => p.onChange(p.value.filter((x) => x !== h))}
+          >
+            <CloseIcon width={11} height={11} />
+          </button>
+        </span>
+      ))}
+      {adding === null ? (
+        <button type="button" className="cc-chip" onClick={() => setAdding('')}>
+          <PlusIcon width={12} height={12} />
+          {t('mk.svc.hosts_add')}
+        </button>
+      ) : (
+        <label className="ob-dinp mk-host-in">
+          <input
+            autoFocus
+            className="mono"
+            value={adding}
+            placeholder={t('mk.svc.hosts_ph')}
+            aria-label={t('mk.svc.hosts_add')}
+            onChange={(e) => setAdding(e.target.value)}
+            onBlur={add}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') add();
+              if (e.key === 'Escape') setAdding(null);
+            }}
+          />
+        </label>
+      )}
     </div>
   );
 }

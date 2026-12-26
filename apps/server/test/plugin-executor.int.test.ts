@@ -408,9 +408,42 @@ describe('插件跑在安装方执行器（M3t）', () => {
     expect(next.deploy).toBeDefined();
     expect((await row(plugin.id)).service?.executor?.state).toBe('starting');
 
+    // the author changes how it starts: a new version, and what runs here stays till this workspace
+    // upgrades; other words in the notes are no new version
+    const running: RunnerPluginState[] = [
+      { module_id: plugin.id, revision: next.revision, state: 'running' },
+    ];
+    const save = async (deploy: object) =>
+      ok<CustomPlugin>('a', 'PUT', `/own-plugins/mcp/${plugin.id}`, {
+        url: theirs.url,
+        who: 'shared',
+        how: 'token',
+        name: '看板',
+        look: 'service',
+        place: 'ticket',
+        deploy,
+        rev: (await ok<CustomPlugin>('a', 'GET', `/own-plugins/${plugin.id}`)).rev,
+      });
+    const notes = plugin.mcp!.deploy!;
+    const { version } = await row(plugin.id);
+    await save({ ...notes, notes: '第一次启动会建表' });
+    expect(await row(plugin.id)).toMatchObject({ version, installed_version: version });
+    await save({ ...notes, run: 'ghcr.io/dev-tools/board:2.0' });
+    const old = await row(plugin.id);
+    expect(old.installed_version).toBe(version);
+    expect(old.version).not.toBe(version);
+    expect((await ex.heartbeat(running)).plugins).toEqual([
+      { module_id: plugin.id, revision: next.revision },
+    ]);
+    expect((await row(plugin.id)).service?.executor?.state).toBe('running');
+    await ok('b', 'POST', `/modules/${plugin.id}/upgrade?rev=${old.rev}`);
+    const upgraded = (await ex.heartbeat(running)).plugins![0]!;
+    expect(upgraded.revision).not.toBe(next.revision);
+    expect(upgraded.deploy).toMatchObject({ run: 'ghcr.io/dev-tools/board:2.0', port: deadPort });
+
     // the executor stops: calls fail and nothing reaches the service; once its heartbeat is old it
     // is shown offline and calls are refused at once
-    await ex.heartbeat([{ module_id: plugin.id, revision: next.revision, state: 'running' }]);
+    await ex.heartbeat([{ module_id: plugin.id, revision: upgraded.revision, state: 'running' }]);
     ex.stop();
     await ex.closed;
     const before = callsTo(onExecutor);
