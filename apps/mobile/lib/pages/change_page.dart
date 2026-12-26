@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/ai_text.dart';
 import '../core/change.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -672,7 +673,11 @@ class _LineCardState extends ConsumerState<_LineCard> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (a.answer.isNotEmpty) Text(a.answer, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.5)),
+          if (a.answer.isNotEmpty)
+            Text.rich(
+              TextSpan(children: aiTextSpans(a.answer)),
+              style: TextStyle(fontSize: 13.5, color: c.text, height: 1.5),
+            ),
           if (failed != null) Text(aicEndReason(l, failed), style: TextStyle(fontSize: 13, color: c.inkRed)),
           if (failed != null && last && !busy) ...[
             const SizedBox(height: 8),

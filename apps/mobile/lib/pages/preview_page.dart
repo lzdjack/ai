@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/ai_text.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/session.dart';
@@ -261,7 +262,7 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                   text: '${l.mPvAiNote(picked.newNo ?? picked.oldNo!)}　',
                   style: TextStyle(fontWeight: FontWeight.w700, color: c.inkPurple),
                 ),
-                TextSpan(text: answer),
+                ...aiTextSpans(answer),
               ],
             ),
           ),

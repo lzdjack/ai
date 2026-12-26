@@ -3,6 +3,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 
 import '../core/ai_colleague.dart';
+import '../core/ai_text.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 
@@ -75,8 +76,8 @@ class TopicAnswerBubble extends StatelessWidget {
                             ),
                           ],
                         )
-                      : Text(
-                          a.text,
+                      : Text.rich(
+                          TextSpan(children: aiTextSpans(a.text)),
                           style: TextStyle(
                             fontSize: 14.5,
                             color: a.state == TopicAnswerState.failed ? c.inkRed : c.text,

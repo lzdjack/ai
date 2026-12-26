@@ -21,6 +21,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { AiCard, decidedNote } from './ai-cards.tsx';
+import { AiText } from './ai-text.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { FailedChecks } from './review-parts.tsx';
 import { LogLookupCard } from './log-lookups.tsx';
@@ -458,7 +459,7 @@ function AiAnswer({ item }: { item: Extract<FlowItemVM, { kind: 'ai' }> }) {
             <span className="f13 t3">{t('wb.ai.thinking')}</span>
           ) : (
             <div className={`f13 wb-ai-text${item.state === 'failed' ? ' is-failed' : ''}`}>
-              {item.text}
+              <AiText text={item.text} />
             </div>
           )}
           {item.state === 'pending' ? null : (
