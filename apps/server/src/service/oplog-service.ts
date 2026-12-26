@@ -108,6 +108,7 @@ const PARENTS: Record<string, (r: Row) => Array<[string, unknown]>> = {
   ],
   environments: (r) => [['projects', r.projectId]],
   env_accounts: (r) => [['environments', r.environmentId]],
+  log_sources: (r) => [['environments', r.environmentId]],
   triggers: (r) => [
     ['connectors', r.connectorId],
     ['projects', r.projectId],
@@ -553,12 +554,13 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
  * What else changes when a deleted row comes back: a connector whose secret is not clean stays
  * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed; a
  * repository takes what the workspace locked meanwhile; a request waits again; a lesson waits for
- * approval again when its place filled up meanwhile.
+ * approval again when its place filled up meanwhile; a server log is off until someone turns it on.
  */
 async function undeletePatch(tx: Tx, type: string, secret: string | null, row: Row): Promise<Row> {
   if (type === 'shared_lessons') return restoredLesson(tx, row as Lesson);
   if (type === 'connectors' && secret && secret !== 'clean') return { status: 'disabled' };
   if (type === 'triggers') return { collectSince: sql`now()` };
+  if (type === 'log_sources') return { enabled: false };
   if (type === 'repo_targets') return await lockedPolicies(tx);
   // taken off the list by hand: it waits for a person again
   if (type === 'ticket_requests')

@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import { ApiFailure } from './errors.ts';
-import type { Vault, VaultCodeAsk, VaultPluginCall } from './vault.ts';
+import type { Vault, VaultCodeAsk, VaultLogAsk, VaultPluginCall } from './vault.ts';
 
 const MAX_BODY = 1024 * 1024;
 /** a plugin call has its own limit at the vault; this only catches a vault that stopped answering */
@@ -14,6 +14,8 @@ const GUIDES_MS = 60_000;
 const CODE_MS = 30_000;
 /** a platform's whole list of repositories, as long as it is waited for (ai-access-service.ts), and a little */
 const PLACES_MS = 60_000;
+/** a service's log is waited for 25 seconds (log-search.ts) */
+const LOG_MS = 40_000;
 
 type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
 
@@ -33,6 +35,7 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
       };
       let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string } & {
         ask?: VaultCodeAsk;
+        log?: VaultLogAsk;
         query?: string;
         limit?: number;
         path?: string;
@@ -61,11 +64,17 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                   ? () => v.readPlace(body.ask!, body.path!, body.from ?? 1, body.to ?? 1)
                   : req.method === 'POST' && req.url === '/remote-places' && body.ask
                     ? () => v.remotePlaces(body.ask!)
-                    : null;
+                    : req.method === 'POST' && req.url === '/search-log' && body.log
+                      ? () => v.searchLog(body.log!, left.signal)
+                      : null;
+      // the turn was stopped: whoever is asked for it is left too
+      const left = new AbortController();
+      res.on('close', () => left.abort());
       if (!run) return send(404);
       run().then(
         (ok) => send(200, { ok }),
         (e: unknown) => {
+          if (left.signal.aborted) return;
           if (e instanceof ApiFailure)
             return send(200, { failure: { status: e.status, code: e.code, data: e.data } });
           console.error('cc-vault', e);
@@ -84,12 +93,15 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
 
 /** The vault as a turn worker reaches it. */
 export function vaultClient(socketPath: string): Vault {
-  const call = <T>(path: string, body: unknown, timeoutMs: number) =>
+  const call = <T>(path: string, body: unknown, timeoutMs: number, signal?: AbortSignal) =>
     new Promise<T>((resolve, reject) => {
       const away = () => reject(new ApiFailure(503, 'capability.unavailable'));
-      const req = http.request({ socketPath, method: 'POST', path, timeout: timeoutMs }, (res) => {
+      const at = { socketPath, method: 'POST', path, timeout: timeoutMs, signal };
+      const req = http.request(at, (res) => {
         let text = '';
-        res.on('data', (d: Buffer) => (text += d.toString()));
+        // a character may be cut in two between two pieces
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (text += d));
         res.on('error', away);
         res.on('end', () => {
           if (res.statusCode !== 200) return reject(new Error(`vault ${path}: ${res.statusCode}`));
@@ -110,6 +122,7 @@ export function vaultClient(socketPath: string): Vault {
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
     remotePlaces: (ask) => call('/remote-places', { ask }, PLACES_MS),
     searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
+    searchLog: (log, signal) => call('/search-log', { log }, LOG_MS, signal),
     readPlace: (ask, path, from, to) => call('/read-place', { ask, path, from, to }, CODE_MS),
   };
 }

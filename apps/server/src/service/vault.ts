@@ -19,6 +19,14 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { ApiFailure } from './errors.ts';
 import { taskGitAccess } from './git-proxy.ts';
 import { inWorkspace } from './iam-service.ts';
+import {
+  logServiceOf,
+  nobodyLooked,
+  openLogs,
+  searchService,
+  type LogAsk,
+  type Looked,
+} from './log-search.ts';
 import { remotePlaces, type RemoteList } from './remote-places.ts';
 import { preparedBranch } from './runner-service.ts';
 import {
@@ -96,6 +104,14 @@ export interface VaultSession {
   session: { id: string; token: number };
 }
 
+/** One of the logs a service has (06 §16.23.1 第 6 条), by the row that says where it is. */
+export interface VaultLogAsk extends LogAsk {
+  ws: string;
+  userId: string;
+  project_id: string;
+  source_id: string;
+}
+
 export interface Vault {
   /**
    * The repositories not attached yet that this session's person may look in (第 39 条). Someone who does not
@@ -114,6 +130,11 @@ export interface Vault {
   ): Promise<CodeSearch | 'names_only' | null>;
   readPlace(a: VaultCodeAsk, path: string, from: number, to: number): Promise<CodeRead | null>;
   pluginCall(c: VaultPluginCall): Promise<VaultPluginOutcome>;
+  /**
+   * Looks in a service's log; whether it is turned on and this person sees its project is asked again here;
+   * null: not any more. `signal`: nobody waits for it now, the service is left at once.
+   */
+  searchLog(a: VaultLogAsk, signal?: AbortSignal): Promise<Looked | null>;
   /** the guides kept in the repositories of the projects this person manages */
   repoGuides(ws: string, userId: string): Promise<RepoFile[]>;
   /** an open task of this person's, its repositories and branch; null: no such task or no repository */
@@ -219,6 +240,25 @@ export function localVault(
           ? { result: out.result!, error: null }
           : { result: null, error: out.error };
       return scrub(outcome, job.secrets);
+    },
+    async searchLog({ ws, userId, project_id, source_id, ...ask }, signal) {
+      const at = await inWorkspace(db, userId, ws, async (tx) => {
+        const { logs, fields } = await openLogs(tx, userId, project_id);
+        const s = logs.find((x) => x.s.id === source_id && x.s.kind === 'service')?.s;
+        if (!s) return null;
+        try {
+          const svc = await logServiceOf(tx, sources.masterKey, ws, s.moduleId!);
+          return { svc, source: s.remoteSource!, fields };
+        } catch (e) {
+          // turned off, removed or not filling the slot any more
+          if (e instanceof ApiFailure) return { gone: true as const };
+          throw e;
+        }
+      });
+      if (!at) return null;
+      if ('gone' in at) return nobodyLooked('failed');
+      const r = await searchService(at.svc, at.source, ask, at.fields, signal);
+      return scrub(r, at.svc.reach.token ? [at.svc.reach.token] : []);
     },
     repoGuides: (ws, userId) => repoGuides(db, sources, userId, ws),
     taskGit: (ws, userId, taskId) =>

@@ -22,6 +22,7 @@ import {
   filesFrom,
   mobileHostRoutes,
 } from './routes/desktop-web.ts';
+import { logRoutes } from './routes/log-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { requestRoutes } from './routes/request-routes.ts';
@@ -199,6 +200,7 @@ export function buildApp(o: {
   const waker = aiWaker(o.db);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy, o.same);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
+  logRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);

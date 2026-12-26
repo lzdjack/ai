@@ -55,6 +55,15 @@ describe('凭据宿主', () => {
           : null,
       readPlace: async () => ({ looked: false, reason: 'timeout' }),
       remotePlaces: async () => ({ items: [], complete: false }),
+      // answers only once the one asking has left
+      searchLog: (a, signal) =>
+        new Promise((resolve) => {
+          seen.push(a);
+          signal!.addEventListener('abort', () => {
+            seen.push('left');
+            resolve(null);
+          });
+        }),
     };
     server = await serveVault(at, v);
     const client = vaultClient(at);
@@ -84,6 +93,15 @@ describe('凭据宿主', () => {
     await expect(
       client.pluginCall({ ...call, target: { moduleId: 'm', tool: 'gone' } }),
     ).rejects.toMatchObject({ status: 403, code: 'capability.not_found' });
+
+    // 停止回合：不等它了，凭据宿主那边也不再等
+    const stop = new AbortController();
+    const log = { ws: 'w', userId: 'u', project_id: 'p', source_id: 's', query: 'x' };
+    const asked = client.searchLog({ ...log, from: null, to: null, limit: 1 }, stop.signal);
+    await expect.poll(() => seen.at(-1)).toMatchObject(log);
+    stop.abort();
+    await expect(asked).rejects.toThrow();
+    await expect.poll(() => seen.at(-1)).toBe('left');
 
     server.close();
     server = undefined;
