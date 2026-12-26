@@ -576,8 +576,14 @@ export function computerWorkspace(o: {
     const made = fs.mkdirSync(path.dirname(file), { recursive: true });
     for (let d = path.dirname(file); made && under(d, made); d = path.dirname(d)) owned(d);
     const tmp = `${file}.cc-tmp`;
-    fs.writeFileSync(tmp, next);
+    // one left by a write cut short may be read only
+    fs.rmSync(tmp, { force: true });
+    // the new file takes the old one's place, and with it its permissions (a script stays executable)
+    const mode = old && !WINDOWS ? fs.statSync(file).mode & 0o777 : undefined;
+    fs.writeFileSync(tmp, next, { mode });
     owned(tmp);
+    // the mode a file is made with goes through the umask
+    if (mode !== undefined) fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, file);
     put(rec, { after: result.sha256, result });
     return result;
