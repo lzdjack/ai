@@ -70,6 +70,10 @@ const FILE_LIMIT = 512 * 1024 * 1024;
 /** a failed service is started again after this, doubling up to RETRY_MAX_MS */
 const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
+/** why a service failed is at most this long (RunnerPluginState.error) */
+const ERROR_LIMIT = 300;
+/** what a service wrote just before it exited may take this long to arrive */
+const LAST_WORDS_MS = 1000;
 /** the relay's port for the service's proxy, on its internal network (another when the service has it) */
 const PROXY_PORT = 3128;
 /** where the relay sees the directory holding the socket to its egress, and the socket's name */
@@ -147,8 +151,8 @@ export function pluginHost(o: PluginHostOptions) {
     if (r.stopping || r.state === 'failed') return;
     r.state = 'failed';
     r.failures += 1;
-    const said = lastLine(r.tail);
-    r.error = `${why}${said ? `: ${said}` : ''}`.slice(0, 300);
+    const said = lastLines(r.tail, ERROR_LIMIT - why.length - 2);
+    r.error = `${why}${said ? `: ${said}` : ''}`.slice(0, ERROR_LIMIT);
     r.retryAt = Date.now() + Math.min(RETRY_MS * 2 ** (r.failures - 1), RETRY_MAX_MS);
     o.log(`plugin ${r.moduleId}: ${r.error}`);
     void halt(r);
@@ -219,7 +223,15 @@ export function pluginHost(o: PluginHostOptions) {
     child.stdout?.on('data', keep);
     child.stderr?.on('data', keep);
     child.once('error', (e) => fail(r, e.message));
-    child.once('exit', (code, signal) => fail(r, `exited (${code ?? signal})`));
+    child.once('exit', (code, signal) => {
+      const gone = () => {
+        clearTimeout(t);
+        if (r.child === child) fail(r, `exited (${code ?? signal})`);
+      };
+      // closed once all it wrote is read; a process it left behind may keep that from happening
+      const t = setTimeout(gone, LAST_WORDS_MS);
+      child.once('close', gone);
+    });
     const end = Date.now() + READY_MS;
     while (r.child === child && !r.stopping) {
       if (await answers(r.port)) {
@@ -701,14 +713,28 @@ const portFree = (port: number) =>
   });
 
 /** One docker command; failing, with the last thing it said. */
-/** the last line worth showing of what a process said (docker ends with a pointer to its help) */
-const lastLine = (text: string) =>
-  text
-    .trim()
+/**
+ * Lines that end what a failed process said and never say why: docker's pointer to its help, npm's
+ * notices, its bare codes and its pointer to its log, node's stack and version.
+ */
+const NOT_WHY =
+  /--help|^npm (notice|error|ERR!)( \S+)?$|^npm notice |A complete log of this run|^at .+:\d+\)?$|^Node\.js v|^\^+$/;
+
+/** the last lines worth showing of what a process said, as many as fit */
+const lastLines = (text: string, limit: number) => {
+  const lines = text
     .split('\n')
-    .filter((l) => l.trim() && !/--help/.test(l))
-    .at(-1)
-    ?.trim() ?? '';
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const why = lines.filter((l) => !NOT_WHY.test(l));
+  let said = '';
+  // nothing but such lines: better than nothing
+  for (const l of (why.length ? why : lines).reverse()) {
+    if (said && l.length + 3 + said.length > limit) break;
+    said = said ? `${l} | ${said}` : l;
+  }
+  return said;
+};
 
 async function download(url: string, file: string) {
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(READY_MS) });
