@@ -82,6 +82,8 @@ interface Usage {
 let mode: Mode = 'answers';
 let now: SameCase | null = null;
 let used: Usage = { requests: 0, input: 0, output: 0 };
+/** 这一组的请求各是什么结果、多久：没交上来时看得出是模型服务没回，还是它自己没答 */
+let trail: string[] = [];
 /** 和比较无关的请求：没放行，只数一数 */
 let others = 0;
 /** 一个汉字算 1 个 token，别的 4 个字符算 1 个：真实的分词一般比这少，估多不估少 */
@@ -148,9 +150,17 @@ const relay = http.createServer((req, res) => {
 });
 async function forward(url: string, body: string, res: http.ServerResponse) {
   if (used.requests > picked.length * CALLS_PER_CASE) return void res.writeHead(429).end();
+  // 那边不等了，这边也断开：不白花钱，也不拖着进程不退
+  const cut = new AbortController();
+  res.on('close', () => cut.abort());
+  const t0 = Date.now();
+  const mine = trail;
+  const i = mine.push('还没回') - 1;
+  const note = (what: string) => (mine[i] = `${what} ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
   try {
     const up = await fetch(`${c.CC_LLM_BASE_URL!.replace(/\/+$/, '')}${url}`, {
       method: 'POST',
+      signal: cut.signal,
       headers: { authorization: `Bearer ${c.CC_LLM_API_KEY}`, 'content-type': 'application/json' },
       body,
     });
@@ -159,7 +169,9 @@ async function forward(url: string, body: string, res: http.ServerResponse) {
     });
     for await (const chunk of up.body ?? []) res.write(chunk);
     res.end();
+    note(String(up.status));
   } catch {
+    note('断了');
     res.destroy();
   }
 }
@@ -280,6 +292,7 @@ interface Result {
   why: string;
   evidence: string;
   sec: number;
+  trail: string[];
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -301,6 +314,7 @@ async function run(as: Mode): Promise<{ results: Result[]; used: Usage }> {
   const results: Result[] = [];
   for (const { x, projectId, first } of seeded) {
     now = x;
+    trail = [];
     const t0 = Date.now();
     const asked = await post(projectId, x.say.replaceAll('{1}', first.no));
     if (asked.status !== 'finding') throw new Error(`${x.id} 没有去比：${asked.status}`);
@@ -347,6 +361,7 @@ async function run(as: Mode): Promise<{ results: Result[]; used: Usage }> {
       why: gave?.same?.why ?? gave?.maybe?.[0]?.why ?? '',
       evidence: r.joined?.evidence.map((e) => `「${e.text}」`).join('') ?? '',
       sec,
+      trail,
     });
     if (as === 'model') printOne(results.at(-1)!);
   }
@@ -367,7 +382,9 @@ const OUTCOME: Record<Outcome, string> = {
 };
 const SAID = { same: '同一个', maybe: '可能', no: '不是' };
 /** 该怎样：真是同一个的，有依据就合、没依据就提示；看着像的单独建单 */
-function good({ x, outcome }: Result): boolean {
+function good({ x, outcome, said }: Result): boolean {
+  // 没等到答复的照常建单，算不出它分不分得清
+  if (!said) return false;
   if (!x.same) return outcome === 'apart';
   return outcome === (provable(x) ? 'joined' : 'maybe');
 }
@@ -377,9 +394,10 @@ const provable = (x: SameCase) =>
 
 const printOne = (r: Result) =>
   console.log(
-    `  ${good(r) ? '✓' : '✗'} ${r.x.id} ${r.x.about}：模型说${r.said ? SAID[r.said] : '（没交上来）'}，${OUTCOME[r.outcome]}${r.evidence}${r.why ? `；理由：${r.why}` : ''}（${r.sec.toFixed(1)} 秒）`,
+    `  ${good(r) ? '✓' : r.said ? '✗' : '？'} ${r.x.id} ${r.x.about}：模型说${r.said ? SAID[r.said] : '（没交上来）'}，${OUTCOME[r.outcome]}${r.evidence}${r.why ? `；理由：${r.why}` : ''}（${r.sec.toFixed(1)} 秒）${r.said ? '' : `；请求：${r.trail.join('，') || '没有'}`}`,
   );
-function summary(as: Mode, results: Result[]) {
+function summary(as: Mode, all: Result[]) {
+  const results = all.filter((r) => r.said);
   const [yesOnes, noOnes] = [results.filter((r) => r.x.same), results.filter((r) => !r.x.same)];
   const n = (rs: Result[], o: Outcome) => rs.filter((r) => r.outcome === o).length;
   console.log(`\n${MODE_TEXT[as]}`);
@@ -391,8 +409,9 @@ function summary(as: Mode, results: Result[]) {
     console.log(
       `  只是看着像的 ${noOnes.length} 组：单独建单 ${n(noOnes, 'apart')}，多提示一句 ${n(noOnes, 'maybe')}，错合 ${n(noOnes, 'wrong')}`,
     );
-  const late = results.filter((r) => !r.said).length;
-  if (late) console.log(`  模型没交上来 ${late} 组，照常建单`);
+  const late = all.filter((r) => !r.said).map((r) => r.x.id);
+  if (late.length)
+    console.log(`  没等到模型答复 ${late.length} 组，照常建单，不算在上面：${late.join('、')}`);
 }
 const wan = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : String(n));
 const usageText = (u: Usage) =>
