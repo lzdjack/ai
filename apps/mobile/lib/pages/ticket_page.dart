@@ -13,6 +13,7 @@ import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
+import '../core/logs.dart';
 import '../core/outbox.dart';
 import '../core/release.dart';
 import '../core/request.dart';
@@ -33,6 +34,7 @@ import 'attachment_parts.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart';
 import 'layout_page.dart';
+import 'log_parts.dart';
 import 'release_page.dart';
 import 'request_page.dart';
 import 'request_parts.dart';
@@ -241,7 +243,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final card = d.rounds.isEmpty
         ? null
         : d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
-    final flow = flowOf(d, l, DateTime.now());
+    // what the caller's own topic looked up is said there
+    final own = {for (final x in asked.whereType<TopicLookup>()) x.x.id};
+    final lookups = ref.watch(ticketLookupsProvider(widget.id)).value ?? const <LogLookup>[];
+    final flow = flowOf(d, l, DateTime.now(), [
+      for (final x in lookups)
+        if (!own.contains(x.id)) x,
+    ]);
     // what it came to, or what it stopped for, before the conversation (01 §10.22)
     final result = resultRound(d);
     final halted = haltedOf(d, l);
@@ -414,6 +422,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         ? () => setState(() => _tab = 3)
                                         : null,
                                   ),
+                                  FlowLookup() => _Looked(x.x, hidden: x.hidden, goesOn: true),
                                   FlowQueued() => _QueuedCard(x),
                                 },
                                 if (i == opening) ...[
@@ -441,6 +450,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                           ),
                                   ),
                                   TopicAnswer() => TopicAnswerBubble(x),
+                                  TopicLookup() => _Looked(x.x, hidden: x.hidden),
                                   TopicCard(:final card) => Padding(
                                     padding: const EdgeInsets.only(left: 30, bottom: 10),
                                     child: AicCard(key: ValueKey(card.id), card: card, sessionId: topic!),
@@ -510,6 +520,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
     ref.invalidate(ticketTriageProvider(widget.id));
     ref.invalidate(reportsProvider(widget.id));
+    ref.invalidate(ticketLookupsProvider(widget.id), asReload: true);
     await _n.reload();
   }
 }
@@ -748,6 +759,26 @@ class _WithdrawState extends State<_Withdraw> {
       ],
     );
   }
+}
+
+/// One look at a server's log, and under the last in a row whether the reader may see what was found.
+class _Looked extends StatelessWidget {
+  const _Looked(this.x, {required this.hidden, this.goesOn = false});
+  final LogLookup x;
+  final bool hidden;
+  final bool goesOn;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LookupRow(x, goesOn: goesOn),
+        if (hidden) ...[const SizedBox(height: 10), const LookupHiddenNote()],
+      ],
+    ),
+  );
 }
 
 /// `.bub.me`: what a person said, at the right.

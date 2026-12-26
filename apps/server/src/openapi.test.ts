@@ -65,6 +65,10 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/evidence/{id}',
   'PUT /v1/workspaces/{ws}/tickets/{id}/rounds/{no}/marks',
   'POST /v1/workspaces/{ws}/tickets/{id}/send-to-pc',
+  // 查服务器日志（SE10c）
+  'GET /v1/workspaces/{ws}/tickets/{tid}/log-lookups',
+  'GET /v1/workspaces/{ws}/log-lookups/{id}/entries',
+  'GET /v1/workspaces/{ws}/projects/{id}/log-sources',
   // 本单 AI 与逐行提问（M3c-3）
   // 发布
   'GET /v1/workspaces/{ws}/releases',
