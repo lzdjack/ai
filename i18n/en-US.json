@@ -1553,7 +1553,7 @@
   "logs.unfinished": "Not finished",
   "logs.not_looked": "Not searched",
   "logs.not_looked_why": "Not searched: {why}",
-  "logs.go_on": "The fix goes on from the code, and the result will say the logs were not seen",
+  "logs.go_on": "The fix goes on from the code",
   "logs.searched": "Searched the logs for “{query}”",
   "logs.somewhere": "It",
   "logs.why.offline": "{place} is not connected",

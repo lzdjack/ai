@@ -20,7 +20,8 @@ type Msg = {
   content?: string | { type: string; text?: string }[] | null;
   tool_calls?: { function: { name: string } }[];
 };
-type Step = { tool: string; args: Record<string, unknown> } | { text: string; delayMs?: number };
+export type Step =
+  { tool: string; args: Record<string, unknown> } | { text: string; delayMs?: number };
 
 /**
  * A drill's own script in place of the bank's (ratchet:try): read at every request, so the drill
@@ -34,6 +35,8 @@ export interface DrillPlay {
   change?: () => { patches: Record<string, string>; repro_tests: string[] };
   /** the second look at deliveries (06 §5.7 item 6): its answer, after delayMs */
   review?: (body: string) => { text: string; delayMs?: number };
+  /** what the code task does before it changes anything, in a ticket's first round (logs:try) */
+  before?: (x: DrillSubject) => Step[];
 }
 
 const textOf = (m: Msg) =>
@@ -151,6 +154,7 @@ function fixSteps(x: DrillSubject, again: boolean, play: DrillPlay): Step[] {
       { text: '演练：按意见补了一个提交，请求检查了。' },
     ];
   return [
+    ...(again ? [] : (play.before?.(x) ?? [])),
     ...patches.map(([repo, diff]): Step => ({
       tool: 'computer_write_file',
       args: { path: `${repo}/.cc-drill.patch`, content: diff },
