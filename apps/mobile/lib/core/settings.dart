@@ -45,7 +45,10 @@ final runnersProvider = FutureProvider.autoDispose<List<RunnerSummary>>(
 /// One project's rule on a ticket platform, in the words of 「各项目收哪些单」 (packages/workbench-ui/src
 /// intake-sources.tsx `ruleLine`).
 class IntakeRule {
-  const IntakeRule({required this.lists, required this.fields});
+  const IntakeRule({required this.projectId, required this.lists, required this.fields});
+
+  /// null: no project was chosen, AI finds the code itself
+  final String? projectId;
 
   /// the condition in the plugin's own field order: chosen projects, and states a report must enter
   final List<(bool quoted, List<String> values)> lists;
@@ -97,6 +100,7 @@ final intakeRulesProvider = FutureProvider.autoDispose<Map<String, List<IntakeRu
         s.connectorId: [
           for (final t in lists[i].items)
             IntakeRule(
+              projectId: t.projectId,
               lists: conditionParts(
                 plugins.where((p) => p['id'] == s.pluginId).firstOrNull?['trigger_schema'],
                 t.condition,
@@ -113,6 +117,59 @@ final intakeRulesProvider = FutureProvider.autoDispose<Map<String, List<IntakeRu
     };
   });
 });
+
+/// Who may manage connectors: an owner holds core:* (the same rule as grants() in
+/// packages/core-protocol/src/permissions.ts).
+bool mayManageConnectors(List<String> permissions) =>
+    permissions.contains('core:connectors:manage') || permissions.contains('core:*');
+
+final mayManageConnectorsProvider = FutureProvider.autoDispose<bool>(
+  (ref) async => mayManageConnectors((await _get(ref, (api, ws) => api.workspaces.getWorkspaces(ws: ws))).permissions),
+);
+
+/// The address a connector's settings hold, without its scheme (packages/workbench-ui/src/settings-parts.tsx
+/// `addressOf`).
+String? addressOf(Map<String, dynamic> config) => config.values
+    .whereType<String>()
+    .where((v) => v.startsWith(RegExp('https?://')))
+    .firstOrNull
+    ?.replaceFirst(RegExp('^https?://'), '');
+
+final projectsProvider = FutureProvider.autoDispose<List<ProjectRow>>(
+  (ref) async => (await _get(ref, (api, ws) => api.projects.getWorkspacesProjects(ws: ws))).items,
+);
+
+/// A project with what it still needs before Bot can start (PC 设置 → 项目).
+class ProjectView {
+  const ProjectView({required this.row, required this.readiness, required this.repos});
+  final ProjectRow row;
+  final ProjectReadiness readiness;
+  final List<RepoRow> repos;
+
+  List<ProjectReadinessItem> get missing => readiness.items.where((i) => i.requiredValue && !i.ok).toList();
+
+  /// nothing filled in yet: said as 未开始, not as a number of missing items
+  bool get untouched =>
+      missing.isNotEmpty &&
+      repos.isEmpty &&
+      !readiness.items.any((i) => i.key == ProjectReadinessItemKey.testEnv && i.ok);
+}
+
+final projectViewsProvider = FutureProvider.autoDispose<List<ProjectView>>(
+  (ref) => _get(ref, (api, ws) async {
+    final (projects, repos) = await (
+      api.projects.getWorkspacesProjects(ws: ws),
+      api.repos.getWorkspacesRepos(ws: ws),
+    ).wait;
+    final ready = await projects.items
+        .map((p) => api.projects.getWorkspacesProjectsByIdReadiness(ws: ws, id: p.id))
+        .wait;
+    return [
+      for (final (i, p) in projects.items.indexed)
+        ProjectView(row: p, readiness: ready[i], repos: repos.items.where((r) => r.projectId == p.id).toList()),
+    ];
+  }),
+);
 
 enum SourceState { ok, failed, stale, never }
 

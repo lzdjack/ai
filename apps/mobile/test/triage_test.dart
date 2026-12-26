@@ -705,7 +705,7 @@ void main() {
     addTearDown(t.view.reset);
 
     final server = _TriageServer();
-    await t.pumpWidget(_wrap(SettingsPage(onUnbuilt: () {}), server: server));
+    await t.pumpWidget(_wrap(const SettingsPage(), server: server));
     await t.pumpAndSettle();
 
     // 设置页有「团队同事」入口
@@ -738,7 +738,7 @@ void main() {
     addTearDown(t.view.reset);
 
     final server = _TriageServer();
-    await t.pumpWidget(_wrap(SettingsPage(onUnbuilt: () {}), server: server));
+    await t.pumpWidget(_wrap(const SettingsPage(), server: server));
     await t.pumpAndSettle();
     await t.tap(find.text('团队同事'));
     await t.pumpAndSettle();

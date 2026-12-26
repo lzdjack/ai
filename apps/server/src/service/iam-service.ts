@@ -310,11 +310,11 @@ export function createInvitation(
     const token = randomToken(32);
     const code = newShortCode();
     const ttl = req.ttl_hours ?? 24;
-    if (req.email)
+    if (req.email) {
       // a resend replaces the pending invitation for the same address
-      await tx
-        .update(workspaceInvitations)
-        .set({ revokedAt: sql`now()`, rev: sql`${workspaceInvitations.rev} + 1` })
+      const pending = await tx
+        .select({ id: workspaceInvitations.id })
+        .from(workspaceInvitations)
         .where(
           and(
             sql`lower(${workspaceInvitations.invitedEmail}) = lower(${req.email})`,
@@ -322,6 +322,9 @@ export function createInvitation(
             isNull(workspaceInvitations.revokedAt),
           ),
         );
+      for (const p of pending)
+        await updateRow(tx, ctx, workspaceInvitations, p.id, { revokedAt: new Date() });
+    }
     const row = await insertRow(tx, ctx, workspaceInvitations, {
       invitedEmail: req.email ?? null,
       tokenHash: invitationHash(token),

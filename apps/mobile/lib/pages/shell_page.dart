@@ -166,7 +166,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                           ),
                           onAvatar: () =>
                               Navigator.of(context)
-                                  .push(CupertinoPageRoute<void>(builder: (_) => SettingsPage(onUnbuilt: _soon))),
+                                  .push(CupertinoPageRoute<void>(builder: (_) => const SettingsPage())),
                         )
                       : tab == CcTab.ai
                       ? AiColleagueTab(onUnbuilt: _soon)

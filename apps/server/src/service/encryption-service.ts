@@ -25,7 +25,7 @@ import {
   type SealedSecretList,
   type WorkspaceKey,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
@@ -541,19 +541,36 @@ export function disableEncryption(
 /** The key replaced or turned off: its copies go with it. */
 async function retire(tx: Tx, ctx: ActorCtx, keyId: string) {
   await updateRow(tx, ctx, recoveryKeys, keyId, { retiredAt: new Date() });
-  await tx
-    .delete(workspaceRecoveryEscrows)
-    .where(eq(workspaceRecoveryEscrows.recoveryKeyId, keyId));
-  await tx
-    .update(runnerKeys)
-    .set({
+  await dropEscrows(tx, ctx, eq(workspaceRecoveryEscrows.recoveryKeyId, keyId));
+  const given = await tx
+    .select({ id: runnerKeys.id })
+    .from(runnerKeys)
+    .where(eq(runnerKeys.workspaceKeyId, keyId));
+  for (const k of given)
+    await updateRow(tx, ctx, runnerKeys, k.id, {
       workspaceKeyId: null,
       workspaceKeyEnvelope: null,
       workspaceKeyVouch: null,
       workspaceKeyGrantedBy: null,
       workspaceKeyGrantedAt: null,
-    })
-    .where(eq(runnerKeys.workspaceKeyId, keyId));
+    });
+}
+
+/** Holders' copies are deleted for good; the record keeps whose they were, never the copy. */
+async function dropEscrows(tx: Tx, ctx: ActorCtx, where: SQL) {
+  const gone = await tx.delete(workspaceRecoveryEscrows).where(where).returning({
+    id: workspaceRecoveryEscrows.id,
+    user_id: workspaceRecoveryEscrows.holderUserId,
+    recovery_key_id: workspaceRecoveryEscrows.recoveryKeyId,
+  });
+  for (const { id, ...before } of gone)
+    await recordEvent(tx, ctx, {
+      action: 'bind_change',
+      entityType: 'workspace_recovery_escrows',
+      entityId: id,
+      before,
+      after: null,
+    });
 }
 
 // ---------- holders ----------
@@ -610,7 +627,7 @@ export function removeHolder(db: Db, userId: string, ws: string, holderId: strin
     );
     if (e.encryptedPrivateKey && ready.length <= 1)
       throw new ApiFailure(409, 'encryption.last_holder');
-    await tx.delete(workspaceRecoveryEscrows).where(eq(workspaceRecoveryEscrows.id, e.id));
+    await dropEscrows(tx, ctx, eq(workspaceRecoveryEscrows.id, e.id));
     await audit(tx, ctx, key.id, 'remove_holder', { holder_user_id: holderId });
     return statusIn(tx, userId);
   });

@@ -48,7 +48,7 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
       openRemembered(context, L.of(context).aicTitle);
     // 分诊连续失败：在设置里，退回来也是设置
     case ('team_agent', _):
-      push(SettingsPage(onUnbuilt: onUnbuilt));
+      push(const SettingsPage());
       push(const TeamAgentPage());
     default:
       final by = a.plugin;
