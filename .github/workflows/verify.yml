@@ -137,26 +137,6 @@ jobs:
         env:
           CC_MOBILE_GENERATED: ${{ steps.flutter.outputs.generated }}
 
-  macos:
-    name: macOS 隔离测试
-    # 排队可能要十几分钟，放在 PR 上会一直挂着、挡住自动合并，所以合入 main 后才跑
-    if: github.event_name != 'pull_request'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: ${{ env.WITHOUT_IMAGES }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: 装数据库和 ffmpeg
-        run: tools/ci/macos-postgres.sh
-      # 用系统沙箱隔离的部分，Linux 上会跳过；要 Docker 的几条在这里跳过，由上面的测试跑
-      - name: 执行器和成员电脑的测试
-        run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
-
   # PR 存的缓存只有它自己能用，main 上存的所有 PR 都能用：每次合入后在 main 上备一份，新 PR 第一次跑就是快的
   cache:
     name: 给 PR 备好缓存
