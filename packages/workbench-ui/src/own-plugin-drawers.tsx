@@ -43,6 +43,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Drawer } from './onboarding-drawers.tsx';
 import { errText } from './onboarding-parts.tsx';
+import { OthersFields, othersBody, othersOf, othersProblem } from './plugin-others.tsx';
 import { Pick } from './settings-parts.tsx';
 
 export interface OwnPluginCalls {
@@ -385,6 +386,8 @@ function McpDrawer(p: DrawerProps) {
   const [apps, setApps] = useState<ReadonlyMap<string, McpAppChoice>>(
     new Map((was?.apps ?? []).map((a) => [a.uri, a])),
   );
+  /** whose service other workspaces use, and the notes to run their own */
+  const [others, setOthers] = useState(() => othersOf(was));
   const [probing, setProbing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -401,6 +404,7 @@ function McpDrawer(p: DrawerProps) {
     url: url.trim(),
     who,
     how: who === 'person' ? how : ('token' as const),
+    hosted: others.hosted,
     ...(asks && token.trim() ? { token: token.trim() } : {}),
   };
   const filled = /^https?:\/\/\S+$/.test(reach.url) && (!asks || !!token.trim() || kept);
@@ -439,8 +443,8 @@ function McpDrawer(p: DrawerProps) {
   useEffect(() => {
     if (opened.current || !p.own?.mcp) return;
     opened.current = true;
-    const { url, who, how } = p.own.mcp;
-    void probe({ url, who, how, id: p.own.id, name: p.own.name, place: p.own.place });
+    const { url, who, how, hosted } = p.own.mcp;
+    void probe({ url, who, how, hosted, id: p.own.id, name: p.own.name, place: p.own.place });
   }, [p.own, probe]);
 
   const save = () => {
@@ -450,6 +454,7 @@ function McpDrawer(p: DrawerProps) {
     calls
       .saveMcp(own?.id ?? null, {
         ...reach,
+        ...othersBody(others),
         name: shownName.trim(),
         look,
         place,
@@ -493,7 +498,9 @@ function McpDrawer(p: DrawerProps) {
         <Footer
           note={t(draft ? 'own.mcp.foot_draft' : 'own.mcp.foot')}
           action={t(gotKey ? 'own.mcp.done' : own ? 'own.close_edit' : 'own.mcp.submit')}
-          disabled={!gotKey && (busy || !offers || !offers.length || !shownName.trim())}
+          disabled={
+            !gotKey && (busy || !offers?.length || !shownName.trim() || !!othersProblem(others, t))
+          }
           onClose={gotKey ? () => p.onSaved(own) : p.onClose}
           onSubmit={gotKey ? () => p.onSaved(own) : save}
         />
@@ -818,6 +825,7 @@ function McpDrawer(p: DrawerProps) {
               )}
             </div>
           ) : null}
+          <OthersFields value={others} onChange={setOthers} />
           <div className="row g8 f12 t2 own-note">
             <ShieldIcon width={14} height={14} />
             <span>{t(declared ? 'own.mf.note' : note)}</span>
