@@ -61,6 +61,8 @@ export class ComputerError extends Error {
 export interface ComputerLimits {
   /** most of a file or of a run's output one call returns */
   readBytes: number;
+  /** most a run may print: past it the run is ended, so it cannot fill the disk */
+  outputBytes: number;
   /** most a process.read waits for new output */
   readWaitMs: number;
   /** what searching looks at, and how much it returns */
@@ -74,6 +76,7 @@ export interface ComputerLimits {
 
 export const COMPUTER_LIMITS: ComputerLimits = {
   readBytes: 256 * 1024,
+  outputBytes: 256 * 1024 * 1024,
   readWaitMs: 30_000,
   searchFiles: 20_000,
   searchFileBytes: 1024 * 1024,
@@ -360,6 +363,7 @@ export function computerWorkspace(o: {
         ? { ...windowsArgv(key, p.command, cwd, b), cwd: o.dir }
         : { argv, cwd, env: envOf(runDir, tmp) }),
       timeout_ms: p.timeout_ms,
+      output_bytes: limits.outputBytes,
       ...(o.runAs ? { uid: o.runAs.uid, gid: o.runAs.gid } : {}),
     });
     try {

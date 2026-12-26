@@ -189,3 +189,21 @@ it('编号已经是别的程序的了：不给它发信号，这个运行算没�
     other.kill('SIGKILL');
   }
 });
+
+it('输出超过上限就结束这条命令，末尾写明原因', async () => {
+  const ws = workspace({ outputBytes: 1024 * 1024 });
+  const loop = (what: string) => `while :; do echo ${what}; done`;
+  await ws.handle('process.start', {
+    call_id: 'loud',
+    command: `${loop('one')} & ${loop('two')}`,
+    timeout_ms: 60_000,
+  });
+  const r = await follow(ws, 'loud');
+  expect(r.exited).toEqual({ code: null, signal: 'SIGKILL', timed_out: false });
+  expect(r.out.trimEnd().split('\n').at(-1)).toBe('Stopped: it printed more than 1 MB.');
+  // and nothing of it goes on printing
+  const log = path.join(path.dirname(await recordOf()), 'out.log');
+  const size = fs.statSync(log).size;
+  await new Promise((done) => setTimeout(done, 500));
+  expect(fs.statSync(log).size).toBe(size);
+});
