@@ -1870,7 +1870,7 @@ revoke all on function sys_purge_log_lookups(int) from public;
 grant execute on function sys_purge_log_lookups(int) to cc_app;
 
 -- 那一次搜到的、给模型看过的文字（打过码）。会话只有主人自己读得到，能看原文的人不一定是主人；调用的一方先按
--- raw_viewers 查过权限（service/log-source-service.ts 的 lookupEntries，全仓库只有它用）
+-- raw_viewers 查过权限（service/log-lookup-service.ts 的 lookupEntries，全仓库只有它用）
 create or replace function app_log_lookup_result(p_lookup uuid)
 returns text language sql stable security definer set search_path = public, pg_temp as $$
   select e.record->'model'->0->'content'->0->>'text'
@@ -1883,3 +1883,5 @@ returns text language sql stable security definer set search_path = public, pg_t
     and e.record->'model'->0->'details'->'log_lookup'->>'id' = l.id::text
   limit 1
 $$;
+revoke all on function app_log_lookup_result(uuid) from public;
+grant execute on function app_log_lookup_result(uuid) to cc_app;
