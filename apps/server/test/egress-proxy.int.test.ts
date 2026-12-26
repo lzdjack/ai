@@ -25,15 +25,23 @@ import type { ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
 
+/** 公共包源在这个测试里解析到的地址：公网的，真去连的时候也接到本机（不连外网） */
+const registry = vi.hoisted(() => ({ ip: '93.184.216.34' }));
 /** `*.corp.test` 在内网 DNS 里是 10.9.8.7；真去连的时候接到本机的上游 */
 vi.mock('@cloudcraft/egress-net', async (importOriginal) => {
   const real = await importOriginal<typeof import('@cloudcraft/egress-net')>();
   return {
     ...real,
     resolveHost: async (host: string) =>
-      host.endsWith('.corp.test') ? ['10.9.8.7'] : real.resolveHost(host),
+      host.endsWith('.corp.test')
+        ? ['10.9.8.7']
+        : host === 'registry.npmjs.org'
+          ? [registry.ip]
+          : real.resolveHost(host),
     pinnedLookup: (ips: string[]) =>
-      real.pinnedLookup(ips.map((ip) => (ip === '10.9.8.7' ? '127.0.0.1' : ip))),
+      real.pinnedLookup(
+        ips.map((ip) => (ip === '10.9.8.7' || ip === '93.184.216.34' ? '127.0.0.1' : ip)),
+      ),
   };
 });
 
@@ -503,6 +511,69 @@ describe('出口代理', () => {
     expect(await post('/api/orders')).toMatchObject({ status: 200, body: 'POST /api/orders' });
     expect(await post('/app/')).toMatchObject({ reason: 'egress.test_env_read_only' });
     site.close();
+  });
+
+  it('任务电脑能从仓库用的公共包源下载依赖，不用写规则；不能上传，别的包源、没有仓库的任务、内网地址不放', async () => {
+    const ws = A.workspaceId;
+    const one = async (sql: string, v: unknown[]) =>
+      (await su.query<{ id: string }>(`${sql} returning id`, v)).rows[0]!.id;
+    const repo = async (path: string, detected: object | null, manual: object = {}) => {
+      const id = await one(
+        `insert into repos (workspace_id, path, clone_url, default_branch)
+         values ($1, $2, 'https://git.corp.test/' || $2 || '.git', 'main')`,
+        [ws, path],
+      );
+      await su.query(
+        `insert into repo_targets (workspace_id, project_id, repo_id, auto_detected_meta, manual_overrides)
+         values ($1, $2, $3, $4, $5)`,
+        [ws, A.projectId, id, detected, manual],
+      );
+      return id;
+    };
+    const computer = async (key: string, repos: string[]) => {
+      const env = await one(
+        `insert into ai_environments (workspace_id, env_key, owner_user_id, kind, provider, isolation_level, state)
+         values ($1, $2, $3, 'task', 'docker', 'container', 'online')`,
+        [ws, key, A.userId],
+      );
+      await su.query(
+        `insert into ai_tasks (workspace_id, work_item_kind, kind, owner_user_id, env_id, repos)
+         values ($1, 'none', 'code', $2, $3, $4)`,
+        [ws, A.userId, env, repos],
+      );
+      return egressRelayToken(masterKey, { ws, u: A.userId, env, kind: 'task' });
+    };
+    const get = (token: string, host = 'registry.npmjs.org', method = 'GET', port = 443) =>
+      viaHttps('task', host, port, { path: '/react', method, token });
+
+    const pnpm = await computer('task:pnpm', [await repo('pkg/pnpm', { package_manager: 'pnpm' })]);
+    // 放行了才会去连上游；本机 443 上没有服务，所以是连不上，不是拦下
+    expect(await get(pnpm)).toMatchObject({ status: 502, reason: 'egress.upstream_failed' });
+    for (const method of ['PUT', 'POST'])
+      expect(await get(pnpm, 'registry.npmjs.org', method)).toMatchObject({
+        status: 403,
+        reason: 'egress.read_only',
+      });
+    expect(await get(pnpm, 'registry.npmjs.org', 'GET', 8443)).toMatchObject({
+      reason: 'egress.not_allowed',
+    });
+    expect(await get(pnpm, 'registry.yarnpkg.com')).toMatchObject({ reason: 'egress.not_allowed' });
+    // 包源的名字指到内网或本机：不放
+    for (const ip of ['10.1.2.3', '127.0.0.1']) {
+      registry.ip = ip;
+      expect(await get(pnpm), ip).toMatchObject({ reason: 'egress.private_address' });
+    }
+    registry.ip = '93.184.216.34';
+    // 没有仓库、仓库还没探测出包管理器：不放；人改过的按改过的
+    expect(await get(await computer('task:norepo', []))).toMatchObject({
+      reason: 'egress.not_allowed',
+    });
+    const none = await repo('pkg/none', { package_manager: null });
+    expect(await get(await computer('task:none', [none]))).toMatchObject({
+      reason: 'egress.not_allowed',
+    });
+    const fixed = await repo('pkg/fixed', { package_manager: null }, { package_manager: 'npm' });
+    expect(await get(await computer('task:fixed', [fixed]))).toMatchObject({ status: 502 });
   });
 
   it('个人电脑往代码仓库网站写：默认拦下；本人确认打开后放行、每次记一条，开关进安全审计；记录按种类筛', async () => {

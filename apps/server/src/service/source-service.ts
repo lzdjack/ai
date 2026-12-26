@@ -598,7 +598,9 @@ function detectedOf(meta: unknown): RepoSettings {
   return d;
 }
 
-export function effective(t: typeof repoTargets.$inferSelect | undefined): RepoSettings | null {
+export function effective(
+  t: Pick<typeof repoTargets.$inferSelect, 'autoDetectedMeta' | 'manualOverrides'> | undefined,
+): RepoSettings | null {
   if (!t?.autoDetectedMeta) return null;
   return { ...detectedOf(t.autoDetectedMeta), ...(t.manualOverrides as Partial<RepoSettings>) };
 }
