@@ -71,6 +71,7 @@ GENERATORS = [
     ("gen-phase2.py",),
     ("gen-flow.py",),
     ("gen-clipboard-invite.py",),   # 依赖 pc-ai.html
+    ("gen-mobile-settings-pages.py",),  # 依赖 shell_m（手机设置里只看的四页，01 §10.14）
     ("gen-mobile-language.py",),    # 依赖 shell_m（手机上换界面语言，01 §10.14）
     ("gen-learning.py",),           # 依赖 shell_pc、pages_pc、se_parts（教它一次、AI 记住的）
     ("gen-search.py",),             # 依赖 shell_pc、pages_pc（TS1 顶栏搜索）
@@ -350,6 +351,8 @@ RENDERS = [
     ("v5/m-code-ask2.html", "", "pages/移动端-代码改动-问AI的其他状态", 1440, 1000),
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-language.html", "", "pages/移动端-界面语言", 1880, 1000),
+    ("v5/m-set-sources.html", "", "pages/移动端-设置-来源采集和连接器", 1430, 1000),
+    ("v5/m-set-projects-ai.html", "", "pages/移动端-设置-项目和全局AI", 1430, 1000),
     ("v5/m-skill-import.html", "", "pages/移动端-Skills-导入", 2320, 1000),
     ("v5/m-teach.html", "", "pages/移动端-AI同事-教它一次", 2756, 1000),
     ("v5/m-result-once.html", "", "pages/移动端-工单-一次看完结果", 1440, 1000),
