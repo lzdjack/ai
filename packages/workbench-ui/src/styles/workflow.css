@@ -227,8 +227,9 @@ html.dark .wf-node {
   pointer-events: none;
 }
 
-/* insert menu */
+/* insert menu: the edge label layer ignores the mouse, so each control in it has to opt back in */
 .wf-add {
+  pointer-events: all;
   max-height: 320px;
   overflow-y: auto;
   scrollbar-width: none;
