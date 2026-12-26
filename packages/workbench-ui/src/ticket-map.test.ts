@@ -139,6 +139,26 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
     lookups: [look('during', '2026-11-29T01:05:00Z', { outcome: 'none' })] as never,
   });
   expect(seen.result?.noLogs).toBeUndefined();
+  // the fixer's own topic has them all: said there, not again, and still counted in the result
+  const topic = (x: unknown) =>
+    ({
+      detail: {
+        session: {},
+        items: [{ id: 'i', kind: 'tool', log_lookup: x }],
+        approvals: [],
+        queued: [],
+      },
+      streaming: null,
+      sent: [],
+    }) as never;
+  const own = (over = {}) => {
+    const x = look('own', '2026-11-29T01:05:00Z', over);
+    const o = { projectName: 'p', env: null, images: {}, t };
+    return ticketVM(detail({}), { ...o, lookups: [x] as never, ai: topic(x) });
+  };
+  expect(own().flow.filter((f) => f.kind === 'log')).toHaveLength(1);
+  expect(own().result?.noLogs).toBe('logs.never_looked');
+  expect(own({ outcome: 'none' }).result?.noLogs).toBeUndefined();
   expect(vm(detail({})).rail.logs).toBeUndefined();
 });
 

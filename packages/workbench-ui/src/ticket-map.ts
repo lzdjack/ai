@@ -791,9 +791,9 @@ export function ticketVM(
   const { t } = o;
   // those in the caller's own topic stand there, among what was said
   const inTopic = new Set(o.ai?.detail?.items.map((x) => x.log_lookup?.id));
-  const lookups = (o.lookups ?? [])
-    .filter((x) => !inTopic.has(x.id))
-    .sort((a, b) => a.at.localeCompare(b.at));
+  const lookups = [...(o.lookups ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+  const lines = (xs: LogLookup[]) =>
+    xs.filter((x) => !inTopic.has(x.id)).map((x) => ({ kind: 'log' as const, x }));
   const nofixer = d.missing_fixer && d.status !== 'done';
   const owner = o.issue?.external_id
     ? { name: o.issue.external_display ?? o.issue.external_id, id: o.issue.external_id }
@@ -900,7 +900,7 @@ export function ticketVM(
         (!d.rounds[i + 1] || Date.parse(x.at) < Date.parse(d.rounds[i + 1]!.started_at)),
     );
     const [during, after] = splitAt(looks, r.delivery?.delivered_at ?? null);
-    flow.push(...during.map((x) => ({ kind: 'log' as const, x })));
+    flow.push(...lines(during));
     const running = r === last && r.status === 'fixing' && !delivered;
     if (!running) flow.push(...supplementFlow(r, t));
     const halted = r.executor === 'bot' && r.status === 'stopped' && !delivered;
@@ -1008,7 +1008,7 @@ export function ticketVM(
       ...(second ? { second: { state: second.state, count: second.doubts.length } } : {}),
     });
     if (running) flow.push(...supplementFlow(r, t));
-    flow.push(...after.map((x) => ({ kind: 'log' as const, x })));
+    flow.push(...lines(after));
     // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
     for (const a of r.auto_retries)
       flow.push({
