@@ -17294,7 +17294,8 @@
                 "files",
                 "plugin",
                 "memory",
-                "history"
+                "history",
+                "logs"
               ],
               "type": "string"
             }
@@ -18776,6 +18777,9 @@
           },
           "taught": {
             "$ref": "#/components/schemas/AiTaught"
+          },
+          "log_lookup": {
+            "$ref": "#/components/schemas/LogLookup"
           },
           "end": {
             "type": "object",
@@ -20440,6 +20444,24 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "logs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "environment"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                }
+              }
             }
           },
           "parent_task_id": {
@@ -25286,6 +25308,91 @@
           "rev": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "LogLookup": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "ticket_id",
+          "ticket_no",
+          "source_name",
+          "environment_name",
+          "env_tier",
+          "place_name",
+          "query",
+          "time_from",
+          "time_to",
+          "first_at",
+          "found",
+          "truncated",
+          "outcome",
+          "can_see_raw"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "env_tier": {
+            "type": "string",
+            "nullable": true
+          },
+          "place_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "query": {
+            "type": "string"
+          },
+          "time_from": {
+            "type": "string",
+            "nullable": true
+          },
+          "time_to": {
+            "type": "string",
+            "nullable": true
+          },
+          "first_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "found": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "enum": [
+              "found",
+              "none",
+              "offline",
+              "timeout",
+              "failed",
+              "not_allowed"
+            ],
+            "type": "string"
+          },
+          "can_see_raw": {
+            "type": "boolean"
           }
         }
       },
@@ -32386,6 +32493,18 @@
           },
           "computers": {
             "$ref": "#/components/schemas/RunnerHostComputers"
+          },
+          "log_roots": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "log_command": {
+            "type": "string",
+            "maxLength": 500
           }
         }
       },

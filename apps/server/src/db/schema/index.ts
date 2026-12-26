@@ -6,6 +6,7 @@ export * from './runner.ts';
 export * from './iam.ts';
 export * from './sources.ts';
 export * from './tickets.ts';
+export * from './logs.ts';
 export * from './delivery.ts';
 export * from './intake.ts';
 export * from './workflow.ts';

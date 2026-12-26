@@ -160,6 +160,7 @@ if (role === 'sys' || role === 'all')
       dir: path.join(c.CC_DATA_DIR, 'evidence'),
       traceDays: c.CC_TRACE_KEEP_DAYS,
       draftDays: c.CC_LAYOUT_DRAFT_KEEP_DAYS,
+      lookupDays: c.CC_OPLOG_KEEP_DAYS,
     },
     domains: {
       dnsServers: accountSettings(c).dnsServers,
