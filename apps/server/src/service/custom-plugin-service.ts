@@ -19,6 +19,7 @@ import {
   type CustomKind,
   type CustomPlace,
   type CustomPlugin,
+  type McpDeploy,
   type McpOffer,
   type PluginManifest,
   type ProbeMcpRequest,
@@ -564,10 +565,32 @@ export async function probeMcp(
   return { ...offer, declared: false, manifest };
 }
 
+/** What an executor starts after the notes (06 §12.6 第 4 条); how they are worded is not part of it. */
+const startedBy = (d: McpDeploy) =>
+  JSON.stringify([
+    d.run,
+    d.port ?? null,
+    d.hosts ?? [],
+    d.env.map((e) => [e.name, e.secret ?? false]),
+  ]);
+
+/**
+ * The notes would start something else than the ones already given out. Executors of other workspaces
+ * run after those, so the change comes with a new version, which they upgrade to themselves.
+ */
+function startsElse(was: CustomEntity | null, deploy: McpDeploy | null | undefined) {
+  const before = was && mcpOf(was).deploy;
+  return !!before && (!deploy || startedBy(before) !== startedBy(deploy));
+}
+
 /** The next version of a draft: the same when nothing it says changed. */
-function draftVersion(was: CustomEntity | null, next: (v: string) => PluginManifest) {
+function draftVersion(
+  was: CustomEntity | null,
+  changed: boolean,
+  next: (v: string) => PluginManifest,
+) {
   const before = was && (was.manifestJson as PluginManifest).version;
-  if (before && JSON.stringify(next(before)) === JSON.stringify(was.manifestJson))
+  if (before && !changed && JSON.stringify(next(before)) === JSON.stringify(was.manifestJson))
     return next(before);
   return next(before ? `1.0.${Number(before.split('.')[2]) + 1}` : '1.0.0');
 }
@@ -605,6 +628,8 @@ export async function saveMcp(
         manifestHash(before) !== manifestHash(d.manifest)
       )
         throw new ApiFailure(409, 'custom.same_version', { version: before.version });
+      if (before && before.version === d.manifest.version && startsElse(was, req.deploy))
+        throw new ApiFailure(409, 'custom.deploy_same_version', { version: before.version });
       made = {
         id: d.manifest.id,
         manifest: d.manifest,
@@ -632,7 +657,7 @@ export async function saveMcp(
       made = {
         id: moduleId,
         spec,
-        manifest: draftVersion(was, (v) =>
+        manifest: draftVersion(was, startsElse(was, req.deploy), (v) =>
           mcpManifest(moduleId, req.name.trim(), v, spec, req.place),
         ),
       };

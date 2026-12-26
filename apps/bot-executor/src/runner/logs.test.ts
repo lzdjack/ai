@@ -305,11 +305,18 @@ describe('④ 上限', () => {
   beforeEach(() => saveLogRoots(own, [logs]));
   const line = (i: number, w = 'boom') =>
     `${new Date(Date.UTC(2026, 9, 10) + i * 1000).toISOString()} ${w} ${i}`;
-  const opened = () => {
+  const opened = (readMs = 0) => {
     const open = fsp.open.bind(fsp);
     const handles: fsp.FileHandle[] = [];
     vi.spyOn(fsp, 'open').mockImplementation(async (...a) => {
       const h = await open(...a);
+      if (readMs) {
+        const read = h.read.bind(h) as (...r: unknown[]) => Promise<unknown>;
+        h.read = (async (...r: unknown[]) => {
+          await new Promise((done) => setTimeout(done, readMs));
+          return read(...r);
+        }) as unknown as typeof h.read;
+      }
       handles.push(h);
       return h;
     });
@@ -397,9 +404,10 @@ describe('④ 上限', () => {
   });
 
   it('到时间：停下、说只查了一部分，打开的文件都关掉', async () => {
-    const hs = opened();
+    // 读得慢：找到文件用不了这么久，近 30 段每段等 100 毫秒，怎么也读不完
+    const hs = opened(100);
     put('a.log', `${line(1)}\n${`${'z'.repeat(99)}\n`.repeat(300_000)}`);
-    const r = await find(path.join(logs, 'a.log'), 'boom', {}, { waitMs: 5 });
+    const r = await find(path.join(logs, 'a.log'), 'boom', {}, { waitMs: 1_000 });
     expect(r).toEqual({ items: [], truncated: true });
     closed(hs);
   });

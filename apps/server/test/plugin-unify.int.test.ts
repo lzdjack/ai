@@ -338,4 +338,32 @@ describe('登记的插件和官方插件同一套运行逻辑（M2w-1）', () =>
     expect(after).toMatchObject({ region: '华东' });
     expect(after).not.toHaveProperty('api_key');
   });
+
+  it('启动方式改了，清单的版本号没调高：不收（装了的空间照旧版本跑）', async () => {
+    const save = async (deploy: object | null) => {
+      const { rev } = await ok<CustomPlugin>('GET', `/own-plugins/${plugin.id}`);
+      return call('PUT', `/own-plugins/mcp/${plugin.id}`, {
+        url: `${address()}?v=2`,
+        who: 'shared',
+        how: 'token',
+        token: KEY,
+        name: '团队笔记',
+        look: 'service',
+        place: 'ticket',
+        deploy,
+        rev,
+      });
+    };
+    const notes = { run: 'ghcr.io/team/notes:1.0', port: 8080, env: [] };
+    // the first notes change nothing anybody runs, nor do other words about them
+    expect((await save(notes)).status).toBe(200);
+    expect((await save({ ...notes, notes: '第一次启动会建表' })).status).toBe(200);
+    for (const other of [{ ...notes, run: 'ghcr.io/team/notes:2.0' }, null])
+      expect(await save(other)).toMatchObject({
+        status: 409,
+        body: { code: 'custom.deploy_same_version' },
+      });
+    const kept = await ok<CustomPlugin>('GET', `/own-plugins/${plugin.id}`);
+    expect(kept.mcp!.deploy!.run).toBe(notes.run);
+  });
 });

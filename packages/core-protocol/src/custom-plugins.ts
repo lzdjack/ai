@@ -183,6 +183,8 @@ export const ProbeMcpRequest = Type.Object(
     name: Type.Optional(Type.String({ maxLength: 40 })),
     look: Type.Optional(Type.Enum(MCP_LOOKS)),
     place: Type.Optional(Place),
+    /** as SaveMcpRequest has it: a service nobody else uses may be plain http */
+    hosted: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
