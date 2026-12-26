@@ -15,10 +15,14 @@ import '../core/plugins.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
+import '../pages/account_page.dart';
 
 /// The link an interface opens its 「插件设置」 with, and the workbench pages it may send the viewer to
 /// (`APP_SETTINGS_LINK`, `APP_PLACE_LINKS` in packages/slot-contract).
 bool _isAppLink(String url) => url.startsWith('cloudcraft://');
+
+/// 设置 → 我的账号, which the phone has too; the other places are on the computer only
+const _accountsLink = 'cloudcraft://settings/accounts';
 
 class PluginWebView extends ConsumerStatefulWidget {
   const PluginWebView({super.key, required this.page, required this.opening, required this.onUnbuilt, this.focus});
@@ -144,7 +148,11 @@ class _PluginWebViewState extends ConsumerState<PluginWebView> {
         if (mounted) await _js('ccAppHost.reply($id, ${jsonEncode(reply)})');
       case 'link':
         final url = m['url'] as String;
-        if (_isAppLink(url)) {
+        if (url == _accountsLink) {
+          if (mounted) {
+            await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const AccountPage()));
+          }
+        } else if (_isAppLink(url)) {
           widget.onUnbuilt();
         } else if (RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
           await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);

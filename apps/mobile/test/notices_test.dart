@@ -8,7 +8,10 @@ import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/ai_colleague_page.dart';
+import 'package:cloudcraft/pages/ai_memory_page.dart';
+import 'package:cloudcraft/pages/settings_page.dart';
 import 'package:cloudcraft/pages/shell_page.dart';
+import 'package:cloudcraft/pages/team_agent_page.dart';
 import 'package:cloudcraft/pages/ticket_page.dart';
 import 'package:cloudcraft/ui/tab_bar.dart';
 import 'package:cloudcraft/ui/widgets.dart';
@@ -67,7 +70,7 @@ class NoticeServer extends FakeServer {
   final items = [
     _notice('n1', 'delivery_failed', '发布失败', kind: 'release_failed', ref: 'ticket', refId: '3', severity: 'critical'),
     _notice('n2', 'ai_card', 'AI 同事等你确认', kind: 'ai_approval', ref: 'ai_session', refId: 's2', actionable: true),
-    _notice('n3', 'round_needs_help', 'Bot 在问你', kind: 'bot_asks', ref: 'ticket', refId: '2', count: 3),
+    _notice('n3', 'round_needs_help', 'M-2 停下了', kind: 'bot_asks', ref: 'ticket', refId: '2', count: 3),
     _notice(
       'n4',
       'ext:acme.rollback:confirm',
@@ -251,5 +254,30 @@ void main() {
     await tapped('s1');
     expect(find.byType(AiTopicPage), findsNothing);
     expect(container(tester).read(shellTabProvider), CcTab.ai);
+  });
+
+  testWidgets('你教的那句被换掉了: opens 「AI 记住的」 over the AI tab; 团队同事 opens its settings', (tester) async {
+    await start(tester);
+    Future<void> tapped(String ref) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'cc/push',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('tapped', {'ref_type': ref, 'ref_id': 'x1', 'workspace_id': 'ws1', 'kind': 'team_agent'}),
+        ),
+        (_) {},
+      );
+      await _settle(tester);
+    }
+
+    await tapped('shared_lesson');
+    expect(find.byType(AiMemoryPage), findsOneWidget);
+    expect(container(tester).read(shellTabProvider), CcTab.ai);
+
+    await tapped('team_agent');
+    expect(find.byType(AiMemoryPage), findsNothing);
+    expect(find.byType(TeamAgentPage), findsOneWidget);
+    Navigator.of(tester.element(find.byType(TeamAgentPage))).pop();
+    await _settle(tester);
+    expect(find.byType(SettingsPage), findsOneWidget);
   });
 }

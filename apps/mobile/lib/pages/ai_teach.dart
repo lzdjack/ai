@@ -527,6 +527,10 @@ class _AicTaughtState extends ConsumerState<AicTaught> {
                 const SizedBox(height: 5),
                 Text(l.teachLessonUnsaidWhere, style: TextStyle(fontSize: 12, color: c.text3)),
               ],
+              if (swapped != null && swapped.told && swapped.by != null) ...[
+                const SizedBox(height: 5),
+                Text(l.teachTold(swapped.by!), style: TextStyle(fontSize: 12, color: c.text3)),
+              ],
               if (unsaid || lesson!.canEdit || lesson.canUndo)
                 Row(
                   spacing: 12,

@@ -323,7 +323,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                       onChanged: (v) => switch (v) {
                         0 || 2 || 3 || 4 => setState(() => _tab = v),
                         1 when card != null => _openChange(),
-                        _ => widget.onUnbuilt(),
+                        _ => showNote(context, l.aicTaskChangesNone),
                       },
                     ),
                   ),
