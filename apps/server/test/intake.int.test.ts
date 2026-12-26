@@ -72,12 +72,15 @@ const platform: {
   reports: Report[];
   fail: string | null;
   calls: number;
+  /** a pull that has read the reports answers only once this resolves */
+  answer: Promise<void> | null;
   /** where a report stands now when it is not open (M2k-1) */
   states: Map<string, 'recalled' | 'closed'>;
 } = {
   reports: [],
   fail: null,
   calls: 0,
+  answer: null,
   states: new Map(),
 };
 const source: TicketSourceConnector = {
@@ -103,6 +106,7 @@ const source: TicketSourceConnector = {
           .map((c) => c.id),
       }))
       .filter((i) => i.matched.length);
+    await platform.answer;
     return { items: items.slice(0, q.limit), total: items.length };
   },
   states: async (_c, _k, ids) =>
@@ -661,6 +665,32 @@ describe('intake (06 §4)', () => {
     expect(s.last_run?.ok).toBe(true);
     expect(s.stale).toBe(false);
     expect(await ticketsOf(meanwhile.external_id)).toHaveLength(1);
+  });
+
+  it('asked for a pull while one is running: pulls once more right after it, then at the usual interval', async () => {
+    await collect();
+    let answer = () => {};
+    platform.answer = new Promise((r) => (answer = r));
+    const calls = platform.calls;
+    const ask = () => call('POST', `${ws()}/connectors/${src}/collect`);
+    await ask();
+    await vi.waitFor(() => expect(platform.calls).toBe(calls + 1), 5000);
+
+    // the running pull has read the platform already: this one is not in what it brings
+    const late = report({ tags: ['a'] });
+    platform.reports.push(late);
+    expect((await ask()).status).toBe(200);
+    expect((await ask()).status).toBe(200);
+    platform.answer = null;
+    answer();
+
+    await vi.waitFor(async () => expect(await ticketsOf(late.external_id)).toHaveLength(1), 5000);
+    // one more, however often it was asked for
+    await vi.waitFor(async () => {
+      const next = (await status()).next_run_at;
+      expect(next && Date.parse(next) - Date.now()).toBeGreaterThan(30_000);
+    }, 5000);
+    expect(platform.calls).toBe(calls + 2);
   });
 
   it('warns when the report is closed or withdrawn, locks releases, lets a fixer decide (M2k-1)', async () => {
