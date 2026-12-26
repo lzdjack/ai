@@ -217,7 +217,7 @@ export function listRequests(
           q.ticket_id
             ? and(isNull(ticketRequests.deletedAt), ofTicket(q.ticket_id))
             : await readable(tx, userId),
-          q.status ? await inStatus(tx, userId, q.status) : undefined,
+          q.status ? await inStatuses(tx, userId, q.status) : undefined,
           q.cursor
             ? sql`(${ticketRequests.createdAt}, ${ticketRequests.id}) <
                   (select c.created_at, c.id from ticket_requests c where c.id = ${q.cursor}::uuid)`
@@ -234,6 +234,13 @@ export function listRequests(
       has_more: more,
     };
   });
+}
+
+/** in any of these at one moment: one that moves on between two of them is not missed */
+async function inStatuses(tx: Tx, userId: string, statuses: RequestStatus[]) {
+  const each = [];
+  for (const s of new Set(statuses)) each.push(await inStatus(tx, userId, s));
+  return or(...each);
 }
 
 /** by status as the reader is told it: one that someone else looks into only waits, until that is over */

@@ -193,7 +193,12 @@ export type DeleteRequestQuery = Static<typeof DeleteRequestQuery>;
 
 export const RequestListQuery = Type.Object({
   /** as its reader is told: one that someone else looks into waits, until it is fixed or dropped */
-  status: Type.Optional(Type.Enum([...REQUEST_STATUSES])),
+  status: Type.Optional(
+    Type.Array(Type.Enum([...REQUEST_STATUSES]), {
+      minItems: 1,
+      maxItems: REQUEST_STATUSES.length,
+    }),
+  ),
   /** those a ticket came from, whoever said it first and the others; whoever reads the ticket reads them */
   ticket_id: Type.Optional(Uuid),
   /** the last row of the page before */

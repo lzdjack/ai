@@ -12167,15 +12167,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "finding",
-                "asking",
-                "waiting",
-                "ticketed",
-                "joined",
-                "archived"
-              ],
-              "type": "string"
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 6,
+              "items": {
+                "enum": [
+                  "finding",
+                  "asking",
+                  "waiting",
+                  "ticketed",
+                  "joined",
+                  "archived"
+                ],
+                "type": "string"
+              }
             }
           },
           {
