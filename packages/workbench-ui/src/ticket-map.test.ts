@@ -93,6 +93,55 @@ it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布�
   expect(again.extraTabs).toHaveLength(1);
 });
 
+it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面；话题里已经有的不重复', () => {
+  const look = (id: string, at: string, over = {}) => ({
+    id,
+    at,
+    query: id,
+    outcome: 'offline',
+    found: 0,
+    truncated: false,
+    place_name: 'pc',
+    ...over,
+  });
+  const lookups = [
+    look('later', '2026-11-29T01:20:00Z'),
+    look('during', '2026-11-29T01:05:00Z'),
+    look('mine', '2026-11-29T01:21:00Z'),
+  ] as never;
+  const ai = {
+    detail: {
+      session: {},
+      items: [{ id: 'i', kind: 'tool', log_lookup: look('mine', '2026-11-29T01:21:00Z') }],
+      approvals: [],
+      queued: [],
+    },
+    streaming: null,
+    sent: [],
+  } as never;
+  const x = ticketVM(detail({}), { projectName: 'p', env: null, images: {}, t, lookups, ai });
+  const order = x.flow.map((f) => (f.kind === 'log' ? f.x.id : f.kind));
+  expect(order.filter((k) => ['during', 'later', 'mine'].includes(k))).toEqual([
+    'during',
+    'later',
+    'mine',
+  ]);
+  expect(order.indexOf('during')).toBeLessThan(order.indexOf('bot'));
+  expect(order.indexOf('later')).toBeGreaterThan(order.indexOf('bot'));
+  expect(x.result?.noLogs).toBe('logs.never_looked');
+  expect(x.rail.logs).toMatchObject({ cause: 'r', from: null });
+  // one that did look, even finding nothing: the result does not say the logs were not seen
+  const seen = ticketVM(detail({}), {
+    projectName: 'p',
+    env: null,
+    images: {},
+    t,
+    lookups: [look('during', '2026-11-29T01:05:00Z', { outcome: 'none' })] as never,
+  });
+  expect(seen.result?.noLogs).toBeUndefined();
+  expect(vm(detail({})).rail.logs).toBeUndefined();
+});
+
 it('确认结单后：详情和列表都写「无需改代码，已结单」，和普通的修复完成分得开', () => {
   const x = vm(detail({ status: 'done', close_reason: 'no_code_fix' }));
   expect(x.state.text).toBe('wb.status.done_no_code');

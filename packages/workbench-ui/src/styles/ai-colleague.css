@@ -1285,6 +1285,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.aic-log {
+  margin-left: 30px;
+}
 .aic-did {
   padding: 4px 0;
   border-radius: 14px;

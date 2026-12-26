@@ -6,6 +6,7 @@ import type {
   AiApprovalCard,
   DeliveryDecision,
   LaterAction,
+  LogLookup,
 } from '@cloudcraft/core-protocol';
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
@@ -179,6 +180,12 @@ export type FlowItemVM =
       /** 独立复核 as the last step: its state, and how many doubts */
       second?: { state: SecondReviewVM['state']; count: number };
     }
+  /** the AI looked into a server log (06 §16.23.1) */
+  | {
+      kind: 'log';
+      x: LogLookup;
+      /** the last one the reader may not open: says so once */ shut?: true;
+    }
   /** the ticket AI's answer; pending while it is on its way */
   | {
       kind: 'ai';
@@ -262,6 +269,8 @@ export interface ResultVM {
   canAct: boolean;
   /** how many people said it, when several did */
   people?: number;
+  /** 没看到服务器日志：Windows 笔记本没连上: it wanted to look into the logs and never could */
+  noLogs?: string;
   /** 做完以后又有人提: what this result does not answer */
   late: { name: string; text: string }[];
 }
@@ -315,6 +324,15 @@ export interface TicketDetailVM {
     running: boolean;
   };
   rail: {
+    /** the server logs the AI looked into; left out: it never did (01 §10.25) */
+    logs?: {
+      /** what this round came to, and the place in the code it names */
+      cause: string | null;
+      code: string | null;
+      /** 测试环境日志 · 今天 14:01; null: nothing was found in any */
+      from: string | null;
+      words: { query: string; result: string }[];
+    };
     /** 这一轮的验收检查：只看。待审核时内容在结果卡里，不再出这张 */
     acceptance?: AcceptanceCheckView;
     /** in review: how it got here and what comes next, in place of the timeline and the progress */

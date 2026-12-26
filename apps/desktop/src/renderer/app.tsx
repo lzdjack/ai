@@ -8,6 +8,8 @@ import type {
   IdentityIssueRow,
   CollectStatus,
   IdentityRow,
+  LogLookup,
+  LogSettings,
   Me,
   Notification as Notice,
   NotificationItem,
@@ -111,6 +113,7 @@ import {
   type SourceNames,
   type TicketTab,
   type WizardStep,
+  LogRawContext,
   SealedContext,
   SmallDialog,
   type TakeoverCalls,
@@ -118,7 +121,15 @@ import {
   FileViewer,
   type OpenFile,
 } from '@cloudcraft/workbench-ui';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import {
   ApiError,
   aiCalls,
@@ -205,6 +216,8 @@ function Shell(p: {
   account?: ReactNode;
   /** 数据加密 is on: the forms seal what is typed (not in the demo) */
   sealed?: boolean;
+  /** 看原文 of the AI's looks into the server logs (not in the demo) */
+  logRaw?: ComponentProps<typeof LogRawContext.Provider>['value'];
   children: ReactNode;
 }) {
   const t = useT();
@@ -240,7 +253,7 @@ function Shell(p: {
           />
         }
       >
-        {p.children}
+        <LogRawContext.Provider value={p.logRaw ?? null}>{p.children}</LogRawContext.Provider>
       </AppShell>
     </SealedContext.Provider>
   );
@@ -361,6 +374,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   /** the open ticket, when it could not be read */
   const [lost, setLost] = useState<string | null>(null);
+  /** the AI's looks into the server logs for the open ticket, and who may read what it found */
+  const [lookups, setLookups] = useState<LogLookup[]>([]);
+  const [rawViewers, setRawViewers] = useState<LogSettings['raw_viewers']>();
   const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
   const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
   const [allMembers, setAllMembers] = useState<{ id: string; name: string }[]>([]);
@@ -562,12 +578,18 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   );
   const loadDetail = useCallback(
     (id: string) =>
-      Promise.all([calls.detail(id), triageApi.get(id).catch(() => null)])
-        .then(([d, tv]) => {
+      Promise.all([
+        calls.detail(id),
+        triageApi.get(id).catch(() => null),
+        calls.logLookups(id).catch(() => null),
+      ])
+        .then(([d, tv, looks]) => {
           if (d.id !== openId.current) return;
           setLost(null);
           setDetail(d);
           setTriageView(tv);
+          // not read this time: what was read of the same ticket stays
+          setLookups((was) => looks ?? was.filter((x) => x.ticket_id === d.id));
         })
         .catch((e: unknown) => {
           // put with another ticket since: that one opens, and says why (06 §16.22)
@@ -715,10 +737,38 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     if (!selected) {
       setDetail(null);
       setTriageView(null);
+      setLookups([]);
       return;
     }
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
+  // the AI looked into a log while the caller talked with it: the rail counts that one too
+  const lastLook = topic.model.detail?.items.findLast((x) => x.log_lookup)?.log_lookup?.id;
+  useEffect(() => {
+    if (!selected || !lastLook) return;
+    calls.logLookups(selected).then(
+      (xs) => selected === openId.current && setLookups(xs),
+      () => undefined,
+    );
+  }, [calls, selected, lastLook]);
+  // who else may read what was found: said under the raw lines, for who sees them
+  const rawIn = detail && lookups.some((x) => x.can_see_raw) ? detail.project_id : null;
+  useEffect(() => {
+    setRawViewers(undefined);
+    if (!rawIn) return;
+    let live = true;
+    settings.logSources(rawIn).then(
+      (d) => live && setRawViewers(d.settings.raw_viewers),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [settings, rawIn]);
+  const logRaw = useMemo(
+    () => ({ entries: calls.logEntries, viewers: rawViewers }),
+    [calls, rawViewers],
+  );
   const complete = async (confirmed: boolean) => {
     if (!detail) return;
     setDetail(await calls.complete(detail.id, confirmed ? { confirm_unfinished: true } : {}));
@@ -1063,6 +1113,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         triage: triageView,
         reports: said,
         me: me.id,
+        lookups: lookups.filter((x) => x.ticket_id === detail.id),
       })
     : null;
   const waiting = items.filter(
@@ -1242,6 +1293,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const shell = {
     me,
     sealed,
+    logRaw,
     search: <TopSearch search={search} onOpen={openFound} />,
     bell: (
       <NotifyBell

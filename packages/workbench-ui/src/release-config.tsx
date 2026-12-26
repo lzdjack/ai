@@ -6,9 +6,16 @@
 // connector drawer, release category).
 import { KERNEL_COMMAND } from '@cloudcraft/core-protocol';
 import type {
+  CheckLogSourceRequest,
   CodeService,
   CodeSourceCheck,
+  CreateLogSourceRequest,
+  DeleteResult,
+  LogCheck,
+  LogLookupList,
+  LogSourceList,
   RepoRow,
+  SaveLogSettingsRequest,
   SetCodeSourceRequest,
   ActorPolicyView,
   ConnectorRow,
@@ -25,6 +32,7 @@ import type {
   RemoteBranch,
   SaveEvidenceRetentionRequest,
   SaveProjectNoOwnerPolicyRequest,
+  UpdateLogSourceRequest,
   WorkflowGraph,
   WorkflowPreset,
   WorkflowTemplateView,
@@ -57,6 +65,18 @@ export interface SettingsCalls extends OnboardingCalls {
     projectId: string,
     body: SaveEvidenceRetentionRequest,
   ): Promise<EvidenceRetentionView>;
+  /** 服务器日志 (06 §16.23.1) */
+  logSources(projectId: string): Promise<LogSourceList>;
+  checkLogSource(projectId: string, body: CheckLogSourceRequest): Promise<LogCheck>;
+  addLogSource(projectId: string, body: CreateLogSourceRequest): Promise<LogSourceList>;
+  updateLogSource(
+    projectId: string,
+    id: string,
+    body: UpdateLogSourceRequest,
+  ): Promise<LogSourceList>;
+  deleteLogSource(projectId: string, id: string, rev: number): Promise<DeleteResult>;
+  saveLogSettings(projectId: string, body: SaveLogSettingsRequest): Promise<LogSourceList>;
+  logLookups(projectId: string, cursor?: string): Promise<LogLookupList>;
   /** people of the workspace, for "指定的人"; empty when the caller may not list members */
   members(): Promise<{ id: string; name: string }[]>;
   /** 设置 → 项目 → 流程模板 (P8c, 06 §5.1a) */

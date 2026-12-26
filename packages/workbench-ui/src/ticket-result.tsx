@@ -254,6 +254,7 @@ export function ResultCard({
       <>
         {late}
         {diagnosis}
+        {r.noLogs ? <div className="f12 t3">{r.noLogs}</div> : null}
         {r.decisions.length || r.later.length ? (
           <div className="card wb-res is-asides">{asides}</div>
         ) : null}
@@ -329,6 +330,7 @@ export function ResultCard({
             </div>
           </FailedChecks>
         ) : null}
+        {r.noLogs ? <div className="f12 t3 wb-res-nolog">{r.noLogs}</div> : null}
         {doubts ? <DoubtBox s={doubts} calls={second} /> : null}
       </Section>
       {asides}
