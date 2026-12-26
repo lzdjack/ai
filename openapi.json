@@ -29472,6 +29472,9 @@
               "ticket"
             ],
             "type": "string"
+          },
+          "hosted": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

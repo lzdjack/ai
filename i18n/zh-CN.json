@@ -6382,6 +6382,7 @@
   "error.custom.no_view_tool": "清单里有卡片，但服务上没有画卡片的工具",
   "error.custom.slot_missing": "清单里的连接器类型缺少服务上的工具：{names}",
   "error.custom.same_version": "清单内容变了，版本号还是 {version}。请开发者把版本号调高",
+  "error.custom.deploy_same_version": "启动方式变了，版本号还是 {version}。请开发者把清单的版本号调高，装了的空间升级后才换成新的",
   "error.custom.draft_no_scopes": "没有提供清单的服务不能读云匠的数据",
   "error.module.review_required": "新版本有要你同意的变化，先在「复核新版本」里看过再升级",
   "error.module.secret_not_declared": "插件没有要这些密钥：{names}",
