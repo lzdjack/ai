@@ -13,6 +13,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
+import { LogRailCards } from './log-lookups.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { ReopenCard } from './round-reopen.tsx';
 import { shortTime } from './ticket-map.ts';
@@ -98,6 +99,7 @@ export function TicketRail({
               ) : null}
             </>
           ) : null}
+          {rail.logs ? <LogRailCards logs={rail.logs} /> : null}
           {rail.acceptance ? <AcceptanceCard check={rail.acceptance} /> : null}
           {rail.completion && onComplete ? (
             <CompleteCard facts={rail.completion} onComplete={onComplete} />

@@ -665,6 +665,11 @@ class CcFilterIcon extends _LineIcon {
   const CcFilterIcon({super.key, super.size, super.color}) : super('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>');
 }
 
+/// A server's log: ui-kit's `TerminalIcon`.
+class CcTerminalIcon extends _LineIcon {
+  const CcTerminalIcon({super.key, super.size, super.color}) : super('<path d="M4 17l6-5-6-5M12 19h8"/>');
+}
+
 /// The branch of a repository: ui-kit's `BranchIcon`.
 class CcBranchIcon extends _LineIcon {
   const CcBranchIcon({super.key, super.size, super.color})

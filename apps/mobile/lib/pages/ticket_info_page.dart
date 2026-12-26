@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart';
+import '../core/logs.dart';
 import '../core/market.dart' show seenAt;
 import '../core/release.dart' show deliveryProvider;
 import '../core/settings.dart' show connectorsProvider, platformNamesProvider;
@@ -17,6 +18,7 @@ import '../core/tickets.dart' show shortTime;
 import '../core/triage.dart' show triageProjectsProvider;
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
+import 'log_parts.dart' show showLookupEntries;
 
 class TicketInfoPage extends ConsumerWidget {
   const TicketInfoPage({super.key, required this.id});
@@ -108,6 +110,20 @@ class TicketInfoPage extends ConsumerWidget {
                     ),
                   ),
                 ],
+                _Group(
+                  title: l.logsRailWords,
+                  rows: [
+                    for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
+                      _Row(
+                        x.query,
+                        x.outcome == LogLookupOutcome.found && !x.truncated ? l.logsN(x.found) : lookupResult(l, x),
+                        dim: x.outcome != LogLookupOutcome.found,
+                        onTap: x.outcome == LogLookupOutcome.found && x.canSeeRaw
+                            ? () => unawaited(showLookupEntries(context, x))
+                            : null,
+                      ),
+                  ],
+                ),
                 _Group(
                   title: l.mTiFrom,
                   rows: src == null

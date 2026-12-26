@@ -1,6 +1,7 @@
 # Dart client from the repo's openapi.json (06 §1.3): `pnpm mobile:gen` runs this, then build_runner.
 swagger_parser:
-  schema_path: ../../openapi.json
+  # openapi.json with clashing names told apart (tools/mobile/gen.ts nameClashing)
+  schema_path: .dart_tool/openapi.json
   output_directory: lib/api
   name: cc
   language: dart

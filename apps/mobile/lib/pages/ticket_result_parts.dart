@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart' show AiRefused;
+import '../core/logs.dart';
 import '../core/presence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -367,6 +368,17 @@ class ResultCard extends ConsumerWidget {
     final changes = ref.watch(resultChangesProvider(d.id));
     final files = changeOf(card).files;
     final say = TextStyle(fontSize: 14.5, color: c.text, height: 1.55);
+    // it looked at the servers' logs and never got to read one (01 §10.25)
+    final missed = lookupNotSeen(d, round, ref.watch(ticketLookupsProvider(d.id)).value ?? const []);
+    final unseen = missed == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              l.logsNeverLooked(lookupWhy(l, missed)),
+              style: TextStyle(fontSize: 13, color: c.text3, height: 1.4),
+            ),
+          );
     final sections = <Widget Function(bool first)>[
       if (!noCode) ...[
         (first) => _Section(
@@ -398,6 +410,7 @@ class ResultCard extends ConsumerWidget {
           children: [
             for (final x in resultChecks(l, round)) _Checked(x),
             if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
+            ?unseen,
             if (failed.isNotEmpty) ...[
               const SizedBox(height: 8),
               FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
@@ -426,8 +439,10 @@ class ResultCard extends ConsumerWidget {
           children: [for (final a in round.later) _Later(key: ValueKey(a.id), id: d.id, a: a)],
         ),
     ];
-    if (sections.isEmpty) return const SizedBox.shrink();
-    return _Panel(children: [for (final (i, s) in sections.indexed) s(i == 0)]);
+    // nothing was changed or checked: under the panel's other lines, if any
+    final alone = noCode ? unseen : null;
+    if (sections.isEmpty && alone == null) return const SizedBox.shrink();
+    return _Panel(children: [for (final (i, s) in sections.indexed) s(i == 0), ?alone]);
   }
 }
 

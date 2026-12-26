@@ -100,7 +100,7 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
             body: body,
             loadMode: CreateSkillRequestLoadMode.onDemand,
             draft: true,
-            origin: const Origin(via: Via.online),
+            origin: const CreateSkillRequestOrigin(via: CreateSkillRequestOriginVia.online),
           ),
         ),
       );

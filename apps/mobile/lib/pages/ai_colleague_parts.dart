@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/logs.dart' show lookupHidden;
 import '../core/presence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -22,6 +23,7 @@ import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
+import 'log_parts.dart';
 import 'night_parts.dart';
 import 'request_parts.dart';
 import 'ticket_page.dart';
@@ -986,6 +988,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           ),
         ],
       ),
+      AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
       AiItemKind.tool => Row(
         children: [
           Icon(
@@ -1127,7 +1130,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     for (final (i, x) in items.indexed) {
       body.addAll(settledUntil(x.at));
       if (x.kind == AiItemKind.material) continue;
-      if (t != null && x.kind == AiItemKind.tool && x.question == null && x.requestId == null) {
+      if (t != null && x.kind == AiItemKind.tool && x.question == null && x.requestId == null && x.logLookup == null) {
         if (x.step == null) tools.add(x);
         continue;
       }
@@ -1219,6 +1222,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         body.add(AicTaskStopped(item: x, items: items.take(i).toList(), task: t!));
       } else {
         body.add(one(x));
+        bool hidden(AiItem? y) => y?.logLookup != null && lookupHidden(y!.logLookup!);
+        if (hidden(x) && !hidden(items.elementAtOrNull(i + 1))) body.add(const LookupHiddenNote());
       }
     }
     flush();

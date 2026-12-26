@@ -4,6 +4,7 @@ import type {
   DeliveryCard,
   EnvironmentRow,
   IdentityIssueRow,
+  LogLookup,
   RequestView,
   TicketDetail,
   TicketStatus,
@@ -13,6 +14,7 @@ import type {
 import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
+import { codePlace, lookupRail, noLogs } from './log-map.ts';
 import { clock, noPageLine, provenByTests, videoName } from './round-map.ts';
 import type {
   DeliveryVM,
@@ -647,7 +649,10 @@ function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
       });
     } else if (x.kind === 'assistant' && x.text) say(x.text, x.at, 'committed');
     else if (x.kind === 'turn_end' && x.end) say(t(`aic.end.${x.end.reason}`), x.at, 'failed');
-    else if (x.kind === 'segment' || x.kind === 'compaction') answer = null;
+    else if (x.kind === 'tool' && x.log_lookup) {
+      answer = null;
+      out.push({ kind: 'log', x: x.log_lookup });
+    } else if (x.kind === 'segment' || x.kind === 'compaction') answer = null;
   }
   if (d.turn) out.push({ kind: 'ai', state: 'pending', text: m.streaming?.text ?? '', at: '' });
   for (const c of d.approvals) out.push({ kind: 'ai_card', card: c });
@@ -748,6 +753,12 @@ function usedVM(
   };
 }
 
+/** in order of time: those up to a moment, and those after it; null: all of them */
+const splitAt = (xs: LogLookup[], at: string | null): [LogLookup[], LogLookup[]] => {
+  const n = at === null ? -1 : xs.findIndex((x) => Date.parse(x.at) > Date.parse(at));
+  return n < 0 ? [xs, []] : [xs.slice(0, n), xs.slice(n)];
+};
+
 export function ticketVM(
   d: TicketDetail,
   o: {
@@ -773,9 +784,16 @@ export function ticketVM(
     reports?: RequestView[];
     /** the caller */
     me?: string;
+    /** the AI's looks into the server logs, whoever's conversation they were made in */
+    lookups?: LogLookup[];
   },
 ): TicketDetailVM {
   const { t } = o;
+  // those in the caller's own topic stand there, among what was said
+  const inTopic = new Set(o.ai?.detail?.items.map((x) => x.log_lookup?.id));
+  const lookups = (o.lookups ?? [])
+    .filter((x) => !inTopic.has(x.id))
+    .sort((a, b) => a.at.localeCompare(b.at));
   const nofixer = d.missing_fixer && d.status !== 'done';
   const owner = o.issue?.external_id
     ? { name: o.issue.external_display ?? o.issue.external_id, id: o.issue.external_id }
@@ -875,6 +893,14 @@ export function ticketVM(
           : {}),
       });
     const delivered = !!r.delivery;
+    // what it looked for in the logs comes before what the round came to, and what was asked after it below
+    const looks = lookups.filter(
+      (x) =>
+        (i === 0 || Date.parse(x.at) >= Date.parse(r.started_at)) &&
+        (!d.rounds[i + 1] || Date.parse(x.at) < Date.parse(d.rounds[i + 1]!.started_at)),
+    );
+    const [during, after] = splitAt(looks, r.delivery?.delivered_at ?? null);
+    flow.push(...during.map((x) => ({ kind: 'log' as const, x })));
     const running = r === last && r.status === 'fixing' && !delivered;
     if (!running) flow.push(...supplementFlow(r, t));
     const halted = r.executor === 'bot' && r.status === 'stopped' && !delivered;
@@ -900,7 +926,11 @@ export function ticketVM(
           second,
         )
       : undefined;
-    if (delivery && waits) result = resultVM(d, r, delivery, reviewable, t, o.reports ?? []);
+    if (delivery && waits) {
+      result = resultVM(d, r, delivery, reviewable, t, o.reports ?? []);
+      const blind = noLogs(during, t);
+      if (blind) result.noLogs = blind;
+    }
     const working = running && r.executor === 'bot' && bar.length > 0;
     // the Bot has not begun, or its steps are not known yet: nothing is done
     const queued = r.executor === 'bot' && r.status === 'queued' && !delivered;
@@ -978,6 +1008,7 @@ export function ticketVM(
       ...(second ? { second: { state: second.state, count: second.doubts.length } } : {}),
     });
     if (running) flow.push(...supplementFlow(r, t));
+    flow.push(...after.map((x) => ({ kind: 'log' as const, x })));
     // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
     for (const a of r.auto_retries)
       flow.push({
@@ -1278,6 +1309,10 @@ export function ticketVM(
   const waitingReporterMe = (o.triage?.info_requests ?? []).some(
     (ir) => ir.channel === 'in_app' && ir.status === 'sent' && ir.can_answer,
   );
+  const shut = flow.findLast((x) => x.kind === 'log' && x.x.found > 0 && !x.x.can_see_raw);
+  if (shut?.kind === 'log') shut.shut = true;
+  const rail = lookupRail(o.lookups ?? [], t);
+  const cause = card?.root_cause || null;
   const r1Queue = d.rounds[0]?.status === 'queued' ? (d.rounds[0].queue_reason ?? null) : null;
 
   return {
@@ -1364,6 +1399,7 @@ export function ticketVM(
       running: !!o.ai?.detail?.turn,
     },
     rail: {
+      ...(rail ? { logs: { ...rail, cause, code: cause && codePlace(cause) } } : {}),
       ...(last?.acceptance && !result ? { acceptance: last.acceptance } : {}),
       ...(result && last
         ? {

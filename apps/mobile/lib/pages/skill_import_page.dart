@@ -164,9 +164,13 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
               description: _desc.text,
               body: _masked.text,
               origin: switch (_via) {
-                _Via.file => Origin(via: Via.file, fileName: _file!.name),
-                _Via.link => Origin(via: Via.link, fileName: _linked!.file.fileName, url: _linked!.url),
-                _Via.paste => const Origin(via: Via.paste),
+                _Via.file => CreateSkillRequestOrigin(via: CreateSkillRequestOriginVia.file, fileName: _file!.name),
+                _Via.link => CreateSkillRequestOrigin(
+                  via: CreateSkillRequestOriginVia.link,
+                  fileName: _linked!.file.fileName,
+                  url: _linked!.url,
+                ),
+                _Via.paste => const CreateSkillRequestOrigin(via: CreateSkillRequestOriginVia.paste),
               },
             );
       if (!mounted) return;

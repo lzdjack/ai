@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'logs.dart' show lookupHidden;
 import 'push.dart' show newUuid;
 import 'session.dart';
 import 'tickets.dart' show shortTime;
@@ -716,8 +717,15 @@ final class TopicCard extends TopicEntry {
   final AiApprovalCard card;
 }
 
+/// A server's log it looked at; [hidden]: the last in a row, and the reader may not see what one of them found.
+final class TopicLookup extends TopicEntry {
+  TopicLookup(this.x, {required this.hidden});
+  final LogLookup x;
+  bool hidden;
+}
+
 /// The caller's work-item topic as the end of the ticket's conversation (ticket-map.ts topicFlow): what was asked,
-/// one answer per question (its steps are the AI 同事 page's to show), the answer on its way, cards and what waits
+/// one answer per question (of its steps only the logs it looked at, the others are the AI 同事 page's to show), the answer on its way, cards and what waits
 /// to be read.
 List<TopicEntry> topicFlow(AiSessionView v, L l) {
   final d = v.detail;
@@ -743,6 +751,12 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
         out.add(TopicAsked(x.text, l.wbAiAskedNote(x.at == null ? '' : shortTime(x.at!, l, now))));
       case AiItemKind.assistant when x.text.isNotEmpty:
         say(x.text, x.at, TopicAnswerState.committed);
+      case AiItemKind.tool when x.logLookup != null:
+        final look = x.logLookup!;
+        final before = out.lastOrNull;
+        answer = null;
+        out.add(TopicLookup(look, hidden: lookupHidden(look) || (before is TopicLookup && before.hidden)));
+        if (before is TopicLookup) before.hidden = false;
       case AiItemKind.turnEnd when x.end != null:
         say(aicEndReason(l, x.end!.reason), x.at, TopicAnswerState.failed);
       case AiItemKind.segment || AiItemKind.compaction:

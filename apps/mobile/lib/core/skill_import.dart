@@ -166,7 +166,7 @@ class SkillImport {
     required String name,
     required String description,
     required String body,
-    required Origin origin,
+    required CreateSkillRequestOrigin origin,
   }) async {
     final desc = description.trim();
     final d = await _call(

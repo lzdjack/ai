@@ -11,6 +11,7 @@ import '../l10n/app_localizations.dart';
 import 'ai_colleague.dart' show tellSession;
 import 'evidence.dart' show reasonText;
 import 'local_store.dart';
+import 'logs.dart' show lookupHidden, lookupRound;
 import 'session.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
 
@@ -508,6 +509,15 @@ class FlowBot extends FlowItem {
   final String? response;
 }
 
+/// A server's log the AI looked at in this round.
+class FlowLookup extends FlowItem {
+  const FlowLookup(this.x, {this.hidden = false});
+  final LogLookup x;
+
+  /// the last in a row, and the reader may not see what one of them found
+  final bool hidden;
+}
+
 /// 排队中: the round has not started.
 class FlowQueued extends FlowItem {
   const FlowQueued({required this.round});
@@ -524,9 +534,16 @@ String _stepTitle(L l, Steps2 s) =>
     };
 
 /// The conversation: each round's start, the reason it was sent back with, its steps and
-/// delivery, and how it ended.
-List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
+/// delivery, and how it ended. [lookups], the first one first: before the steps of the round they were made in, those
+/// made once it was delivered after them.
+List<FlowItem> flowOf(TicketDetail d, L l, DateTime now, [List<LogLookup> lookups = const []]) {
   final out = <FlowItem>[];
+  void looked(List<LogLookup> xs) {
+    for (final x in xs) {
+      out.add(FlowLookup(x, hidden: x == xs.last && xs.any(lookupHidden)));
+    }
+  }
+
   String at(String iso) => shortTime(iso, l, now);
   for (final (i, r) in d.rounds.indexed) {
     final prev = i > 0 ? d.rounds[i - 1] : null;
@@ -557,6 +574,10 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
         ),
       );
     }
+    final its = lookups.where((x) => lookupRound(d, x) == i);
+    final end = r.delivery == null ? null : DateTime.parse(r.delivery!.deliveredAt);
+    bool after(LogLookup x) => end != null && DateTime.parse(x.at).isAfter(end);
+    looked(its.where((x) => !after(x)).toList());
     if (r.status == TicketRoundStatus.queued) {
       out.add(FlowQueued(round: r.roundNo));
       continue;
@@ -578,6 +599,7 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
             : null,
       ),
     );
+    looked(its.where(after).toList());
     if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
       out.add(FlowDivider(l.wbFlowRoundStopped(r.roundNo)));
     } else if (r == d.rounds.last && unpaidOf(d)) {

@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import 'package:cloudcraft/app.dart';
 import 'package:cloudcraft/core/ai_colleague.dart' show aiSessionProvider;
 import 'package:cloudcraft/core/attachments.dart';
+import 'package:cloudcraft/core/logs.dart' show ticketLookupsProvider;
 import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/api/export.dart' show TicketSummary;
 import 'package:cloudcraft/core/session.dart';
@@ -669,6 +670,13 @@ class TicketServer implements HttpClientAdapter {
 
   final clients = <Object?>{};
 
+  /// what the AI searched the servers' logs for, by ticket, the newest first; read one a page
+  final lookups = <String, List<Map<String, Object?>>>{};
+
+  /// what each found, the newest first
+  final entries = <String, List<Map<String, Object?>>>{};
+  var rawViewers = 'managers';
+
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     final route = '${o.method} ${o.path}';
@@ -808,6 +816,53 @@ class TicketServer implements HttpClientAdapter {
           Headers.contentTypeHeader: ['image/png'],
         },
       );
+    }
+    if (o.method == 'GET' && m?[2] == '/log-lookups') {
+      final all = lookups[m![1]] ?? const [];
+      final from = int.parse(o.queryParameters['cursor'] as String? ?? '0');
+      final more = from + 1 < all.length;
+      return _json(200, {
+        'items': all.skip(from).take(1).toList(),
+        'next_cursor': more ? '${from + 1}' : null,
+        'has_more': more,
+      });
+    }
+    if (RegExp(r'^GET /v1/workspaces/ws1/log-lookups/(\w+)/entries$').firstMatch(route) case final x?) {
+      return entries[x[1]] == null
+          ? _json(404, {'code': 'log_lookup.not_found', 'message': '这条查日志的记录已经不在了'})
+          : _json(200, {'items': entries[x[1]], 'truncated': false});
+    }
+    if (route == 'GET /v1/workspaces/ws1/projects/p1/log-sources') {
+      return _json(200, {
+        'items': [
+          {
+            'id': 'ls1',
+            'name': '考勤接口',
+            'environment_id': 'e1',
+            'environment_name': '测试环境',
+            'env_tier': 'test',
+            'kind': 'files',
+            'enabled': true,
+            'timezone': null,
+            'place': {'name': 'Windows 笔记本', 'online': true, 'paths': 1},
+            'location': {
+              'kind': 'files',
+              'runner_id': 'r1',
+              'paths': ['/data/logs/a.log'],
+            },
+            'last_check': {'at': '2026-12-25T06:00:00.000Z', 'timed': true, 'line': 'x'},
+            'last_lookup': null,
+            'rev': 1,
+          },
+        ],
+        'settings': {'raw_viewers': rawViewers, 'mask_fields': <Object>[]},
+        'rev': 1,
+        'can_manage': false,
+        'managers': <Object>[],
+        'runners': <Object>[],
+        'services': <Object>[],
+        'recent_lookups': 0,
+      });
     }
     if (route == 'GET /v1/workspaces/ws1/ai/sessions') {
       return _json(200, {
@@ -997,7 +1052,191 @@ Future<void> _back(WidgetTester tester) async {
   await _settle(tester);
 }
 
+String _ago(int minutes) => DateTime.now().subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
+
+Map<String, Object?> _lookup(
+  String id,
+  String query,
+  String outcome, {
+  int ago = 5,
+  int found = 0,
+  bool truncated = false,
+  bool raw = false,
+}) => {
+  'id': id,
+  'at': _ago(ago),
+  'ticket_id': '20',
+  'ticket_no': 'M-20',
+  'source_name': '考勤接口',
+  'environment_name': '测试环境',
+  'env_tier': 'test_gate',
+  'place_name': 'Windows 笔记本',
+  'query': query,
+  'time_from': _ago(60),
+  'time_to': null,
+  'first_at': null,
+  'found': found,
+  'truncated': truncated,
+  'outcome': outcome,
+  'can_see_raw': raw,
+};
+
 void main() {
+  testWidgets('what the AI looked up in the logs (SE10c): in its round, 看原文 for who may, never 没找到 for not read', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    server.put({
+      ..._detail('20', '补卡提交后一直转圈', 'fixing', _round(status: 'fixing')),
+      'current_round': 2,
+      'rounds': [
+        {
+          ..._round(
+            status: 'delivered',
+            delivery: {..._delivery('L1', const []), 'delivered_at': _ago(80)},
+            review: {
+              'result': 'rejected',
+              'reviewer_id': 'u1',
+              'reject_category': null,
+              'location': null,
+              'comment': '还是转',
+              'at': _ago(70),
+              'attachments': <Object>[],
+            },
+          ),
+          'started_at': _ago(120),
+        },
+        {..._round(status: 'fixing'), 'round_no': 2, 'cause': 'code_rejected', 'started_at': _ago(65)},
+      ],
+    });
+    server.lookups['20'] = [
+      _lookup('d', 'calendar-service', 'offline', ago: 4),
+      _lookup('c', '补卡失败', 'none', ago: 5, truncated: true),
+      _lookup('b', '没有这句', 'none', ago: 6),
+      _lookup('a', '/attendance/patch', 'found', ago: 7, found: 2, raw: true),
+      _lookup('z', '上一轮搜的', 'found', ago: 100, found: 100, truncated: true, raw: true),
+    ];
+    server.entries['a'] = [
+      {'at': null, 'text': 'WARN POST /attendance/patch 4980ms'},
+      {'at': _ago(9), 'text': '2026-12-25 14:01:07,120 ERROR 补卡失败\nTimeoutException: 5000ms\n\tat PatchService.submit'},
+    ];
+    final l = await _start(tester, server);
+    tester.view.physicalSize = const Size(402 * 3, 1600 * 3);
+    await _settle(tester);
+    await _open(tester, '补卡提交后一直转圈');
+
+    double top(Finder f) => tester.getTopLeft(f).dy;
+    // every page read, each in its round, the first one first
+    final steps = find.text(l.wbStepFix);
+    expect(top(find.text(l.logsSearched('上一轮搜的'))), lessThan(top(steps.first)));
+    expect(top(find.text('还是转')), lessThan(top(find.text(l.logsSearched('/attendance/patch')))));
+    expect(top(find.text(l.logsSearched('/attendance/patch'))), lessThan(top(find.text(l.logsSearched('没有这句')))));
+    final offline = find.text(l.logsNotLookedWhy(l.logsWhyOffline('Windows 笔记本')));
+    expect(top(offline), lessThan(top(steps.last)));
+    expect(find.text(l.logsGoOn), findsOneWidget);
+    // read to the end, stopped before the end, only the latest: three different things
+    expect(find.textContaining('\n${l.logsNone}'), findsOneWidget);
+    expect(find.textContaining('\n${l.logsNoneUnfinished}'), findsOneWidget);
+    expect(find.textContaining('\n${l.logsFoundLatest(100)}'), findsOneWidget);
+    expect(find.text(l.logsRawOpen), findsNWidgets(2));
+    expect(find.text(l.mLogsHidden), findsNothing);
+
+    // what the server says of one that is gone
+    await tester.tap(find.text(l.logsRawOpen).first);
+    await _settle(tester);
+    expect(find.text('这条查日志的记录已经不在了'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 60));
+    await _settle(tester);
+
+    await tester.tap(find.text(l.logsRawOpen).last);
+    await _settle(tester);
+    expect(find.text(l.logsFound(2)), findsOneWidget);
+    expect(find.text('${l.mLogsMasked}${l.mLogsManagers}'), findsOneWidget);
+    // the earliest first, its own stamp not said twice, the stack without its indent
+    final error = find.textContaining('ERROR 补卡失败', findRichText: true);
+    expect(top(error), lessThan(top(find.textContaining('WARN POST', findRichText: true))));
+    final said = tester.widget<RichText>(error.last).text.toPlainText();
+    expect(
+      said,
+      matches(RegExp(r'^(\d\d-\d\d )?\d\d:\d\d:\d\d ERROR 补卡失败\nTimeoutException: 5000ms\nat PatchService')),
+    );
+    await tester.tapAt(const Offset(200, 60));
+    await _settle(tester);
+
+    // 工单信息: every one, in one line each
+    await tester.tap(find.text('补卡提交后一直转圈').last);
+    await _settle(tester);
+    expect(find.text(l.logsRailWords), findsOneWidget);
+    expect(find.text(l.logsN(2)), findsOneWidget);
+    expect(find.text(l.logsNone), findsOneWidget);
+    expect(offline, findsOneWidget);
+    await _back(tester);
+
+    // someone who may not read it: no way in, said once under those in a row
+    server.lookups['20'] = [_lookup('b', 'b', 'found', ago: 6, found: 1), _lookup('a', 'a', 'found', ago: 7, found: 2)];
+    ProviderScope.containerOf(tester.element(find.byType(CcApp))).invalidate(ticketLookupsProvider('20'));
+    await _settle(tester);
+    expect(find.text(l.logsSearched('a')), findsOneWidget);
+    expect(find.text(l.logsRawOpen), findsNothing);
+    expect(find.text(l.mLogsHidden), findsOneWidget);
+  });
+
+  testWidgets('the result says so when no log could be read, and only then; a topic\'s own look is said there', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    final started = {'started_at': _ago(30)};
+    Map<String, Object?> done(String id, String title) => {
+      ..._detail(id, title, 'in_review', {
+        ..._round(status: 'delivered', delivery: _delivery('L1', const [])),
+        ...started,
+      }),
+    };
+    server
+      ..put(done('20', '两次都没连上'))
+      ..put(done('21', '第二次读到了'))
+      ..put({
+        ..._detail('5', '切换分组时取消旧请求', 'fixing', {..._round(status: 'fixing'), ...started}),
+      });
+    server.lookups['20'] = [_lookup('b', 'b', 'timeout', ago: 5), _lookup('a', 'a', 'offline', ago: 6)];
+    server.lookups['21'] = [_lookup('d', 'd', 'none', ago: 5), _lookup('c', 'c', 'offline', ago: 6)];
+    final own = _lookup('e', '话题里搜的', 'found', found: 3, raw: true);
+    server.lookups['5'] = [own];
+    server.topic.addAll([
+      {'id': 1, 'seq': 1, 'kind': 'user', 'text': '服务器报了什么？', 'at': _now},
+      {'id': 2, 'seq': 2, 'kind': 'assistant', 'text': '先看看日志。', 'at': _now},
+      {
+        'id': 3,
+        'seq': 3,
+        'kind': 'tool',
+        'text': '',
+        'at': _now,
+        'tool': {'name': 'search_logs', 'failed': false},
+        'log_lookup': own,
+      },
+      {'id': 4, 'seq': 4, 'kind': 'assistant', 'text': '日历服务没回应。', 'at': _now},
+    ]);
+    final l = await _start(tester, server);
+    tester.view.physicalSize = const Size(402 * 3, 1600 * 3);
+    await _settle(tester);
+    final unseen = find.textContaining(l.logsNeverLooked(''));
+
+    await _open(tester, '两次都没连上');
+    expect(find.text(l.logsNeverLooked(l.logsWhyTimeout('Windows 笔记本'))), findsOneWidget);
+    await _back(tester);
+    await _open(tester, '第二次读到了');
+    expect(find.text(l.logsSearched('d')), findsOneWidget);
+    expect(unseen, findsNothing);
+    await _back(tester);
+
+    await _open(tester, '切换分组时取消旧请求');
+    // said once, where it was looked up: after the words before it, before those after
+    final look = find.text(l.logsSearched('话题里搜的'));
+    expect(look, findsOneWidget);
+    expect(tester.getTopLeft(find.text('先看看日志。')).dy, lessThan(tester.getTopLeft(look).dy));
+    expect(tester.getTopLeft(look).dy, lessThan(tester.getTopLeft(find.text('日历服务没回应。')).dy));
+  });
+
   testWidgets('reviewing and answering on the phone', (tester) async {
     final server = TicketServer();
     final l = await _start(tester, server);

@@ -52,6 +52,7 @@ export * from './ai-data.ts';
 export * from './ai-colleague.tsx';
 export type { ThisComputer } from './ai-computer.tsx';
 export * from './ai-cards.tsx';
+export * from './log-lookups.tsx';
 export * from './ai-colleague-map.ts';
 export * from './plugin-slots.tsx';
 export * from './plugin-app-frame.tsx';

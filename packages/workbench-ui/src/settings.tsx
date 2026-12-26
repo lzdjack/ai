@@ -14,6 +14,7 @@ import type {
   ReleaseSettingsView,
   RepoRow,
   WorkflowTemplateView,
+  LogSourceList,
 } from '@cloudcraft/core-protocol';
 import {
   BellIcon,
@@ -30,6 +31,7 @@ import {
   UsersIcon,
   WarnIcon,
   useT,
+  type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
@@ -42,6 +44,7 @@ import { CodeSourceDrawer } from './code-source.tsx';
 import { EvidenceRetentionDrawer } from './evidence-retention.tsx';
 import { ProjectNoOwnerDrawer } from './project-no-owner.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
+import { ServerLogsDrawer } from './server-logs.tsx';
 import { UndoBar, useOpLog } from './oplog.tsx';
 import { Dialog } from './review-dialogs.tsx';
 
@@ -96,6 +99,9 @@ export function SettingsProjects(p: {
   const [codeDrawer, setCodeDrawer] = useState(false);
   const [keep, setKeep] = useState<EvidenceRetentionView | null>(null);
   const [keepDrawer, setKeepDrawer] = useState(false);
+  const [logs, setLogs] = useState<LogSourceList | null>(null);
+  const [logsFailed, setLogsFailed] = useState(false);
+  const [logsDrawer, setLogsDrawer] = useState(false);
   const [noOwner, setNoOwner] = useState<ProjectNoOwnerPolicyView | null>(null);
   const [noOwnerDrawer, setNoOwnerDrawer] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -156,11 +162,14 @@ export function SettingsProjects(p: {
     setFlow(null);
     setKeep(null);
     setNoOwner(null);
+    setLogs(null);
+    setLogsFailed(false);
     if (!selected) return;
     calls.envAccounts(selected).then(setAccounts, () => setAccounts([]));
     calls.workflow(selected).then(setFlow, () => setFlow(null));
     calls.evidenceRetention(selected).then(setKeep, () => setKeep(null));
     calls.noOwnerPolicy(selected).then(setNoOwner, () => setNoOwner(null));
+    calls.logSources(selected).then(setLogs, () => setLogsFailed(true));
     loadRelease(selected).catch((e: Error) => setError(e.message));
   }, [calls, selected, loadRelease, reloads]);
 
@@ -540,6 +549,34 @@ export function SettingsProjects(p: {
                     : todo(t('set.acc.fill'), () => wizard(2))
                 }
               />
+              <Row
+                st="ok"
+                title={t('logs.title')}
+                tag={t('set.optional')}
+                who={t('set.who.pm')}
+                detail={logs ? logsDetail(logs, t) : logsFailed ? t('logs.row.failed') : ''}
+                right={
+                  logs || logsFailed ? (
+                    <>
+                      <span className="f12 t3">
+                        {!logs
+                          ? ''
+                          : logs.items.length
+                            ? t('logs.row.right', { n: logsOn(logs).length })
+                            : t('logs.row.right_none')}
+                      </span>
+                      <button
+                        type="button"
+                        className="ob-lnk f12"
+                        style={{ marginLeft: 12 }}
+                        onClick={() => setLogsDrawer(true)}
+                      >
+                        {t(!logs ? 'logs.again' : logs.can_manage ? 'set.edit' : 'logs.view')}
+                      </button>
+                    </>
+                  ) : null
+                }
+              />
             </Group>
 
             <Group title={t('set.g.deliver')}>
@@ -742,6 +779,18 @@ export function SettingsProjects(p: {
           }}
         />
       ) : null}
+      {logsDrawer ? (
+        <ServerLogsDrawer
+          calls={calls}
+          projectId={project.id}
+          projectName={project.name}
+          environments={facts.envs}
+          data={logs}
+          onData={setLogs}
+          onClose={() => setLogsDrawer(false)}
+          onMarket={p.onMarket}
+        />
+      ) : null}
       {noOwnerDrawer && noOwner ? (
         <ProjectNoOwnerDrawer
           calls={calls}
@@ -875,6 +924,18 @@ function Group(p: { title: string; sub?: string; children: ReactNode }) {
       {p.children}
     </div>
   );
+}
+
+const logsOn = (d: LogSourceList) => d.items.filter((r) => r.enabled);
+/** 打开了 2 份，正式环境的没打开 */
+function logsDetail(d: LogSourceList, t: Translate) {
+  if (!d.items.length) return t('logs.row.none');
+  const n = logsOn(d).length;
+  if (!n) return t('logs.row.all_off', { n: d.items.length });
+  const prod = d.items.filter((r) => r.env_tier === 'production');
+  return t(prod.length && !prod.some((r) => r.enabled) ? 'logs.row.on_no_prod' : 'logs.row.on', {
+    n,
+  });
 }
 
 function Row(p: {

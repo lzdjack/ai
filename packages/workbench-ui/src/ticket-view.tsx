@@ -23,6 +23,7 @@ import {
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { FailedChecks } from './review-parts.tsx';
+import { LogLookupCard } from './log-lookups.tsx';
 import { HaltedCard, ResultBar, ResultCard, type Changes } from './ticket-result.tsx';
 import type { OpenFile } from './ticket-files.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
@@ -476,6 +477,13 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
   if (item.kind === 'divider')
     return (
       <div className={`wb-divider${item.tone === 'orange' ? ' is-orange' : ''}`}>{item.text}</div>
+    );
+  if (item.kind === 'log')
+    return (
+      <div style={{ marginLeft: 40 }}>
+        <LogLookupCard x={item.x} />
+        {item.shut ? <div className="lg-small lg-shut">{t('logs.raw.not_you')}</div> : null}
+      </div>
     );
   if (item.kind === 'ai') return <AiAnswer item={item} />;
   if (item.kind === 'ai_card')
