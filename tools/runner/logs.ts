@@ -1,9 +1,11 @@
-// pnpm logs:try [--keep] —— AI 修单时查服务器日志（docs/06 §16.23）的演练：从在那台电脑上放行，到人看得到原文。假模型，不花钱。
+// pnpm logs:try [--keep] [--model [B009 B004 B010]] —— AI 修单时查服务器日志（docs/06 §16.23）的演练：从在那台电脑上放行，到人看得到原文。假模型，不花钱。
 // 两台执行器：一台修单，一台放着日志（中途停掉，修单的那台照常）。
 //   1. 放着日志的那台上照网页给的那句命令放行一个文件夹；网页上试一下、加一份测试环境的、打开（加好时是关着的）
 //   2. 提一张写着时间的单：AI 在那段时间里搜到报错（前一天的同一句不算），再搜一句没有的，照常修好、进待审核
 //   3. 查到的原文管理员看得到、打过码；同项目的普通成员看不到，工单的接口里也没有
 //   4. 停掉放日志的那台再提一张：记「没连上」，不写成没找到，照常修好、进待审核
+// --model：AI 步用 .env 里的真实模型（花钱，跑之前先问用户），三张单，只看它自己怎么挑时间和关键字：
+//   写了今天几点的、只说「昨天下午三点多」的、日志那台停了的。逐张打印查了什么、哪段时间、查没查到、用量
 // --keep：走完不收拾，打印地址，电脑端和手机端接上来看同两张单，按 Ctrl+C 收拾。需要 Docker 和 pnpm dev:up。
 import { execSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,7 +22,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, insertRow, schema, signAccessToken } from '@cloudcraft/server';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { bugSaid, loadBugs, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
@@ -30,12 +32,19 @@ import { startDrillAi } from './drill-model.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const keep = process.argv.includes('--keep');
+const useModel = process.argv.includes('--model');
+/** 只跑这几张（真实模型） */
+const only = process.argv.filter((a) => /^B\d+$/.test(a));
 const c = loadConfig();
+if (useModel && (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY))
+  fail('--model 需要先在 .env 里填好模型接入');
 const bugs = loadBugs();
 const bugOf = (id: string) => bugs.find((b) => b.id === id) ?? fail(`题库里没有 ${id}`);
 /** 查得到日志的一张、那台停了的一张 */
 const seen = bugOf('B009');
 const unseen = bugOf('B010');
+/** 真实模型才跑：时间只说了个大概 */
+const vague = bugOf('B004');
 
 /** 日志里的报错：提单前 20 分钟一次，前一天同一时刻也有一次 */
 const WORDS = 'GET /api/approvals/A999';
@@ -47,6 +56,13 @@ const two = (n: number) => String(n).padStart(2, '0');
 /** 那台电脑的本地时间，不带时区：最常见的写法 */
 const stamp = (d: Date) =>
   `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+/** 提单人说的时间按他账号的时区（演示账号是北京时间），和放日志的电脑不一定是同一个 */
+const saidAt = (d: Date) => new Date(d.getTime() + 8 * 60 * MIN).toISOString();
+/** 昨天下午三点多撤回别人的单：服务端照收了 */
+const VAGUE_WORDS = '/api/approvals/A002/withdraw';
+const vagueAt = new Date(
+  `${saidAt(new Date(errorAt.getTime() - 24 * 60 * MIN)).slice(0, 10)}T15:23:41+08:00`,
+);
 const LOG = [
   `${stamp(new Date(errorAt.getTime() - 24 * 60 * MIN))} ERROR ${WORDS} failed the day before`,
   `${stamp(new Date(errorAt.getTime() - MIN))} INFO  GET /api/approvals 200 12ms`,
@@ -54,6 +70,9 @@ const LOG = [
   `${CAUSE}`,
   '    at findApproval (src/server/approvals.ts:42:11)',
   `${stamp(new Date(errorAt.getTime() + MIN))} INFO  GET /api/approvals 200 9ms`,
+  ...(useModel
+    ? [`${stamp(vagueAt)} WARN  POST ${VAGUE_WORDS} 200 user=张三 applicant=李四 not the applicant`]
+    : []),
 ].join('\n');
 
 function must(ok: unknown, what: string): asserts ok {
@@ -78,7 +97,7 @@ await withSim(c, async (simBase) => {
   const search = (query: string) => ({ tool: 'search_logs', args: { query, ...span } });
   const ai = await startDrillAi(c, {
     bugs,
-    model: false,
+    model: useModel,
     dir: scratch,
     play: {
       before: (x) =>
@@ -92,8 +111,9 @@ await withSim(c, async (simBase) => {
   });
   const ws = `/v1/workspaces/${h.team.ws}`;
   const as = (userId: string) => {
-    const authorization = `Bearer ${signAccessToken(accountSettings(c), userId)}`;
     const ask = async (method: string, p: string, body?: unknown) => {
+      // 每次现签：真实模型修一张单比凭据的有效期长
+      const authorization = `Bearer ${signAccessToken(accountSettings(c), userId)}`;
       const res = await fetch(`${h.server}${p}`, {
         method,
         headers: { authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -143,7 +163,19 @@ await withSim(c, async (simBase) => {
     const lookups = await boss.call<LogLookupList>('GET', `${ws}/tickets/${ticket.id}/log-lookups`);
     console.log(`  ${sec(Date.now() - t0)} 后进入待我审核`);
     for (const x of lookups.items)
-      console.log(`  · 搜「${x.query}」→ ${x.outcome} ${x.found} 条（${x.source_name}）`);
+      console.log(
+        `  · 搜「${x.query}」${stamp(new Date(x.time_from!))}～${stamp(new Date(x.time_to!))} → ${x.outcome} ${x.found} 条（${x.source_name}）`,
+      );
+    if (useModel) {
+      const used = await h.asOwner((tx) =>
+        tx.execute<Record<string, unknown>>(sql`
+          select model, requests, failed, input::float8 as input, output::float8 as output,
+                 cache_read::float8 as cache_read
+            from app_ai_step_usage(${ticket.id}::uuid, ${new Date(t0 - MIN).toISOString()}::timestamptz)`),
+      );
+      console.log(`  用量 ${JSON.stringify(used.rows[0])}`);
+      console.log(`  根因：${d.rounds[0]?.delivery?.root_cause}`);
+    }
     return { ...ticket, lookups: lookups.items };
   };
 
@@ -234,8 +266,54 @@ await withSim(c, async (simBase) => {
 
     h.startExecutor({ CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('修单的电脑') });
 
+    if (useModel) {
+      /** 查到的那条在不在它挑的时间段里、报错的那次有没有查出来 */
+      const judge = (what: string, x: Awaited<ReturnType<typeof fixed>>, at: Date) => {
+        const covering = x.lookups.filter(
+          (l) => Date.parse(l.time_from!) <= at.getTime() && at.getTime() <= Date.parse(l.time_to!),
+        );
+        const covers = covering.length > 0;
+        const hit = covering.some(
+          (l) => l.outcome === 'found' && l.first_at && Date.parse(l.first_at) <= at.getTime(),
+        );
+        ok.push(
+          `${what} ${x.no}：查了 ${x.lookups.length} 次，时间${covers ? '挑对' : '没挑对'}，报错${hit ? '查到' : '没查到'}，修好进待审核`,
+        );
+      };
+      /** 一张没修成也接着看下一张 */
+      const attempt = async (what: string, bug: typeof seen, run: () => Promise<void>) => {
+        if (only.length && !only.includes(bug.id)) return;
+        try {
+          await run();
+        } catch (e) {
+          process.exitCode = 1;
+          ok.push(`${what}：没走完，${(e as Error).message}`);
+        }
+      };
+      await attempt('写了几点的', seen, async () =>
+        judge(
+          '写了几点的',
+          await fixed(seen, project, `今天 ${saidAt(errorAt).slice(11, 16)} 点开链接出的错。`),
+          errorAt,
+        ),
+      );
+      await attempt('说个大概的', vague, async () =>
+        judge('说个大概的', await fixed(vague, project, '昨天下午三点多碰到的。'), vagueAt),
+      );
+      await stop(logRunner);
+      await waitFor('放日志的那台显示没连上', async () => !(await runnerIn())?.online, 3 * MIN);
+      await attempt('日志那台停了的', unseen, async () => {
+        const x = await fixed(unseen, project, '今天刚发现的。');
+        ok.push(
+          `日志那台停了的 ${x.no}：查了 ${x.lookups.length} 次（${x.lookups.map((l) => l.outcome).join('、') || '没查'}），修好进待审核`,
+        );
+      });
+      console.log(`\n${ok.map((x) => `· ${x}`).join('\n')}`);
+      return;
+    }
+
     // 查得到的那张
-    const a = await fixed(seen, project, `今天 ${stamp(errorAt).slice(11, 16)} 点开链接出的错。`);
+    const a = await fixed(seen, project, `今天 ${saidAt(errorAt).slice(11, 16)} 点开链接出的错。`);
     const hit = a.lookups.find((x) => x.outcome === 'found');
     must(hit?.found === 1, `应该只查到那段时间的 1 条：${JSON.stringify(a.lookups)}`);
     must(
