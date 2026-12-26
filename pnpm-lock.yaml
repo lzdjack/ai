@@ -357,6 +357,9 @@ importers:
       '@kubernetes/client-node':
         specifier: 2.0.2
         version: 2.0.2(bare-buffer@3.7.4)(supports-color@7.2.0)
+      '@modelcontextprotocol/client':
+        specifier: 2.4.0
+        version: 2.4.0
       '@node-saml/node-saml':
         specifier: 5.2.0
         version: 5.2.0

@@ -2,6 +2,7 @@
 // initialize, then tools/list or tools/call — with the credential of the person it is for in that one
 // exchange. Nothing is kept open and no session outlives it; what the service answers is data of a
 // stranger and is cut to size.
+import { ReadableStream } from 'node:stream/web';
 import {
   CAPABILITY_META,
   CONNECTOR_META,
@@ -13,12 +14,17 @@ import {
   hasSealed,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
-import { fetch, Response } from 'undici';
+import {
+  Client,
+  ProtocolError,
+  StreamableHTTPClientTransport,
+  type StandardSchemaV1,
+} from '@modelcontextprotocol/client';
+import { fetch } from 'undici';
 import { ApiFailure } from './errors.ts';
 import { isRefused, outboundDispatcher, urlAllowed } from './outbound.ts';
 import { relayCall } from './runner-relay.ts';
 
-const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
 
 export interface McpTarget {
@@ -86,63 +92,23 @@ export class McpError extends Error {
 /** Addresses the core may call a service at (outbound.ts): a name is judged again once resolved. */
 export const mcpUrlAllowed = urlAllowed;
 
-interface Reply {
-  id?: unknown;
-  result?: unknown;
-  error?: { code?: number; message?: string };
-}
+/** Results are the stranger's JSON as it came: what is kept of them is decided below. */
+const asIs: StandardSchemaV1<unknown, unknown> = {
+  '~standard': { version: 1, vendor: 'cloudcraft', validate: (value) => ({ value }) },
+};
 
-/** The whole body, or an error once it is larger than it may be. */
-async function bodyOf(res: Response): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const c of res.body ?? []) {
-    size += c.byteLength;
-    if (size > MAX_BODY) throw new McpError('too_large', 'the answer is too large');
-    chunks.push(c);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
+/** The service answered with an error: what it said is for people. */
+const refusal = (e: unknown): never => {
+  throw e instanceof ProtocolError ? new McpError('refused', e.message, e.message) : e;
+};
 
-/** The reply to request `id`: a JSON body, or the event of a stream that carries it. */
-async function replyOf(res: Response, id: number): Promise<Reply> {
-  const type = res.headers.get('content-type') ?? '';
-  const mine = (s: string): Reply | null => {
-    try {
-      const v = JSON.parse(s) as Reply | Reply[];
-      return (Array.isArray(v) ? v : [v]).find((x) => x?.id === id) ?? null;
-    } catch {
-      return null;
-    }
-  };
-  if (type.includes('text/event-stream')) {
-    // the stream may stay open after the reply: read until it is there
-    let text = '';
-    let size = 0;
-    const dec = new TextDecoder();
-    for await (const c of res.body ?? []) {
-      size += c.byteLength;
-      if (size > MAX_BODY) throw new McpError('too_large', 'the answer is too large');
-      text += dec.decode(c, { stream: true });
-      const events = text.split(/\r?\n\r?\n/);
-      text = events.pop()!;
-      for (const e of events) {
-        const data = e
-          .split(/\r?\n/)
-          .filter((l) => l.startsWith('data:'))
-          .map((l) => l.slice(5).trimStart())
-          .join('\n');
-        const hit = data && mine(data);
-        if (hit) return hit;
-      }
-    }
-  } else {
-    const hit = mine(await bodyOf(res));
-    if (hit) return hit;
-  }
-  throw new McpError('not_mcp', `no MCP answer (${res.status} ${type || 'no type'})`);
-}
+type Ask = (method: string, params: object) => Promise<unknown>;
 
+/**
+ * One exchange with a service through the official MCP client. The client speaks the protocol; what a
+ * request may reach, with whose credential and how much of an answer is read is decided in `send`,
+ * which every request of the client goes through.
+ */
 async function exchange<T>(
   target: McpTarget,
   timeoutMs: number,
@@ -157,98 +123,116 @@ async function exchange<T>(
   const leave = () => stop.abort();
   signal?.addEventListener('abort', leave, { once: true });
   if (signal?.aborted) leave();
-  let session: string | null = null;
-  let n = 0;
-  const post = async (body: object) => {
-    const headers = {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': PROTOCOL,
-      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-      ...(session ? { 'mcp-session-id': session } : {}),
-    };
-    const res = target.runner
-      ? await relayed(
-          { ...target, runner: target.runner },
-          'POST',
-          headers,
-          JSON.stringify(body),
-          stop.signal,
-        )
-      : await fetch(target.url, {
-          method: 'POST',
-          dispatcher: outboundDispatcher,
-          // a redirect could carry the credential somewhere else
-          redirect: 'error',
-          signal: stop.signal,
-          headers,
-          body: JSON.stringify(body),
-        });
-    if (res.status === 401 || res.status === 403) {
-      await res.body?.cancel();
-      throw new McpError('sign_in', `signed in: ${res.status}`);
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw new McpError('not_mcp', `HTTP ${res.status}`);
-    }
-    return res;
+  /** what went wrong on the way; the client only passes some of it on, so it ends the exchange itself */
+  let failed: unknown;
+  const fail = (e: unknown) => {
+    if (failed === undefined && !stop.signal.aborted) failed = e;
+    stop.abort();
+    return e;
   };
-  const ask = async (method: string, params: object) => {
-    const id = ++n;
-    const res = await post({ jsonrpc: '2.0', id, method, params });
-    session ??= res.headers.get('mcp-session-id');
-    const r = await replyOf(res, id);
-    stop.signal.throwIfAborted();
-    if (r.error)
-      throw new McpError('refused', r.error.message ?? `error ${r.error.code}`, r.error.message);
-    return r.result;
+
+  const send = async (_url: string | URL, init: RequestInit = {}) => {
+    const method = init.method === 'DELETE' ? 'DELETE' : 'POST';
+    // the client also asks for a stream of what the service says by itself: nothing here listens to it
+    if (init.method === 'GET') return new Response(null, { status: 405 });
+    const headers = Object.fromEntries(new Headers(init.headers));
+    if (target.token) headers.authorization = `Bearer ${target.token}`;
+    const body = typeof init.body === 'string' ? init.body : null;
+    const asked = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
+    // the end of the session is said after the exchange, whatever stopped it
+    const until = method === 'DELETE' ? AbortSignal.timeout(2000) : stop.signal;
+    try {
+      const res = target.runner
+        ? await relayed({ ...target, runner: target.runner }, method, headers, body, until)
+        : await fetch(target.url, {
+            method,
+            dispatcher: outboundDispatcher,
+            // a redirect could carry the credential somewhere else
+            redirect: 'error',
+            signal: until,
+            headers,
+            body,
+          });
+      if (!res.ok) {
+        await res.body?.cancel();
+        if (res.status === 401 || res.status === 403)
+          throw new McpError('sign_in', `signed in: ${res.status}`);
+        throw new McpError('not_mcp', `HTTP ${res.status}`);
+      }
+      const id = asked.method ? asked.id : undefined;
+      const read = ReadableStream.from(upTo(res.body ?? [], id)) as unknown as BodyInit;
+      // these two may not have a body at all
+      return new Response(res.status === 204 || res.status === 205 ? null : read, {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+      });
+    } catch (e) {
+      throw method === 'DELETE' ? e : fail(e);
+    }
   };
+  /** the requests that got their reply */
+  const answered = new Set<unknown>();
+  /**
+   * The body as it comes, ended with an error once it is larger than it may be. One that ends without
+   * the reply to request `id` ends the exchange too: the client would wait for it until the time is up.
+   */
+  async function* upTo(body: AsyncIterable<Uint8Array> | Uint8Array[], id: unknown) {
+    let size = 0;
+    try {
+      for await (const c of body) {
+        size += c.byteLength;
+        if (size > MAX_BODY) throw new McpError('too_large', 'the answer is too large');
+        yield c;
+      }
+    } catch (e) {
+      throw fail(e);
+    }
+    // once the client has read what came
+    if (id !== undefined)
+      setImmediate(() => answered.has(id) || fail(new McpError('not_mcp', 'no MCP answer')));
+  }
+
+  const transport = new StreamableHTTPClientTransport(new URL(target.url), {
+    fetch: send,
+    // an answer cut off is not asked for again: the exchange is short and the caller tries again
+    reconnectionOptions: {
+      maxRetries: 0,
+      initialReconnectionDelay: 0,
+      maxReconnectionDelay: 0,
+      reconnectionDelayGrowFactor: 1,
+    },
+  });
+  transport.onmessage = (m) => {
+    if ('id' in m && !('method' in m)) answered.add(m.id);
+  };
+  const client = new Client({ name: 'cloudcraft', version: '1.0.0' });
+  // `stop` ends it in time; the client's own limit would only end it earlier
+  const wait = { signal: stop.signal, timeout: timeoutMs + 1000 };
   try {
-    await ask('initialize', {
-      protocolVersion: PROTOCOL,
-      capabilities: {},
-      clientInfo: { name: 'cloudcraft', version: '1.0.0' },
-    });
-    const res = await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    await res.body?.cancel();
-    return await fn(ask);
+    await client.connect(transport, wait).catch(refusal);
+    return await fn((method, params) =>
+      client
+        .request({ method, params: params as Record<string, unknown> }, asIs, wait)
+        .catch(refusal),
+    );
   } catch (e) {
-    if (e instanceof McpError) throw e;
-    if (isRefused(e)) throw new McpError('refused', 'this address is not allowed');
-    if (stop.signal.aborted) throw new McpError('timeout', `no answer within ${timeoutMs} ms`);
-    throw new McpError('unreachable', e instanceof Error ? e.message : String(e));
+    const why = failed ?? e;
+    if (why instanceof McpError) throw why;
+    if (isRefused(why)) throw new McpError('refused', 'this address is not allowed');
+    if (failed === undefined && stop.signal.aborted)
+      throw new McpError('timeout', `no answer within ${timeoutMs} ms`);
+    const detail = why instanceof Error ? why.message : String(why);
+    throw new McpError(failed === undefined ? 'not_mcp' : 'unreachable', detail);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', leave);
     stop.abort();
     // the session ends with the exchange; a service that does not know how is left alone
-    const end = {
-      'mcp-session-id': session ?? '',
-      'mcp-protocol-version': PROTOCOL,
-      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-    };
-    if (session)
-      void (
-        target.runner
-          ? relayed(
-              { ...target, runner: target.runner },
-              'DELETE',
-              end,
-              null,
-              AbortSignal.timeout(2000),
-            )
-          : fetch(target.url, {
-              method: 'DELETE',
-              dispatcher: outboundDispatcher,
-              redirect: 'error',
-              signal: AbortSignal.timeout(2000),
-              headers: end,
-            })
-      ).then(
-        (r) => r.body?.cancel(),
-        () => undefined,
-      );
+    void transport
+      .terminateSession()
+      .catch(() => undefined)
+      .then(() => client.close())
+      .catch(() => undefined);
   }
 }
 
@@ -317,8 +301,6 @@ export function toolsOf(raws: unknown[], out: RemoteTool[] = []): RemoteTool[] {
   }
   return out;
 }
-
-type Ask = (method: string, params: object) => Promise<unknown>;
 
 async function listTools(ask: Ask): Promise<RemoteTool[]> {
   const out: RemoteTool[] = [];
