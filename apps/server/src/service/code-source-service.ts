@@ -3,6 +3,7 @@
 // called for it. A repository gets a connector of its own for that (`kernel.git`), changed in place
 // afterwards; a repository that came through another connector is moved onto one.
 import {
+  CODE_SLOTS,
   KERNEL_GIT,
   REQUIRED_CODE_SLOT,
   type CodeService,
@@ -13,12 +14,10 @@ import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { connectors, repos } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
-import { filledSlots } from './code-slots.ts';
-import { installedRows } from './custom-plugins.ts';
+import { servicesFilling } from './code-slots.ts';
 import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
-import { manifestOf, moduleRows } from './module-keys.ts';
 import {
   createConnector,
   need,
@@ -32,22 +31,9 @@ import {
 export function listCodeServices(db: Db, userId: string, ws: string) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
-    const enabled = new Map(
-      (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => [m.moduleId, m]),
+    const items: CodeService[] = (await servicesFilling(tx, CODE_SLOTS, REQUIRED_CODE_SLOT)).map(
+      (x) => ({ module_id: x.moduleId, name: x.name, who: x.who, slots: x.slots }),
     );
-    const items: CodeService[] = [];
-    for (const r of await installedRows(tx)) {
-      const m = enabled.get(r.moduleId);
-      if (!m || r.kind !== 'mcp') continue;
-      const f = await filledSlots(tx, r.moduleId);
-      if (!f || f.spec.who === 'person' || !f.tools.has(REQUIRED_CODE_SLOT)) continue;
-      items.push({
-        module_id: r.moduleId,
-        name: manifestOf(m).name,
-        who: f.spec.who,
-        slots: [...f.tools.keys()],
-      });
-    }
     return { items, next_cursor: null, has_more: false };
   });
 }
