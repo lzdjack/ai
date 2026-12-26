@@ -326,6 +326,7 @@ html.dark .wf-node {
   z-index: 5;
 }
 .wf-canvas .react-flow__minimap {
+  box-sizing: content-box;
   margin: 0;
   right: 14px;
   bottom: 14px;
@@ -409,6 +410,14 @@ html.dark .wf-node {
   border-radius: 12px;
   background: var(--well);
   border: 1px solid var(--hair);
+}
+.wf-fixed {
+  margin: 0;
+  padding: 8px 10px 8px 24px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  line-height: 1.6;
 }
 .wf-skill {
   min-height: 26px;

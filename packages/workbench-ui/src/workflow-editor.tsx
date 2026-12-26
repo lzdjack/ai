@@ -52,6 +52,7 @@ import {
   CloseIcon,
   CopyIcon,
   ExpandIcon,
+  FlagIcon,
   HistoryIcon,
   LayersIcon,
   LockIcon,
@@ -70,6 +71,7 @@ import { ago } from './intake-parts.tsx';
 import { NodeCard } from './workflow-node.tsx';
 import { NodePanel } from './workflow-panel.tsx';
 import {
+  canInsertAcceptance,
   backEdges,
   chainOrder,
   changeCount,
@@ -89,6 +91,8 @@ interface CanvasCtx {
   hoverEdge: string | null;
   openEdge: string | null;
   setOpenEdge: (id: string | null) => void;
+  /** 「写验收测试」 may be put in front of this step */
+  canAcceptance: (to: string) => boolean;
   insert: (from: string, to: string, kind: InsertKind, step?: WorkflowPluginStep) => void;
   /** steps enabled plugins offer (06 §12.2) */
   pluginSteps: WorkflowPluginStep[];
@@ -148,9 +152,11 @@ function StepCard(p: NodeProps<StepNode>) {
     <div className={`wf-node${d.on ? ' on' : ''}${d.issue ? ' has-issue' : ''}`}>
       <NodeToolbar isVisible={d.on && c.editable} position={Position.Top} align="start" offset={8}>
         <div className="wf-tb nodrag">
-          <button type="button" title={t('wfe.tb.copy')} onClick={() => c.copy(d.node.key)}>
-            <CopyIcon width={14} height={14} />
-          </button>
+          {d.node.node_kind === 'acceptance_test' ? null : (
+            <button type="button" title={t('wfe.tb.copy')} onClick={() => c.copy(d.node.key)}>
+              <CopyIcon width={14} height={14} />
+            </button>
+          )}
           <button
             type="button"
             className="is-danger"
@@ -179,6 +185,7 @@ function StepCard(p: NodeProps<StepNode>) {
 }
 
 const INSERTS: { kind: InsertKind; cls: string; Icon: typeof SparkleIcon; key: string }[] = [
+  { kind: 'acceptance_test', cls: 'k-ai', Icon: FlagIcon, key: 'acceptance' },
   { kind: 'ai_agent', cls: 'k-ai', Icon: SparkleIcon, key: 'ai' },
   { kind: 'deterministic_verify', cls: 'k-ver', Icon: ShieldIcon, key: 'verify' },
   { kind: 'human_gate', cls: 'k-rev', Icon: ReviewIcon, key: 'gate' },
@@ -217,6 +224,7 @@ function LinkEdge(p: EdgeProps<Edge<LinkData, 'link'>>) {
                   key={x.kind}
                   type="button"
                   className="wf-add-item"
+                  disabled={x.kind === 'acceptance_test' && !c.canAcceptance(d.to)}
                   onClick={() => c.insert(d.from, d.to, x.kind)}
                 >
                   <span
@@ -403,11 +411,7 @@ function Controls(p: { locked: boolean; onLock: () => void; editable: boolean })
         <button type="button" title={t('wfe.ctl.zoom_out')} onClick={() => rf.zoomOut()}>
           <MinusIcon width={14} height={14} />
         </button>
-        <button
-          type="button"
-          title={t('wfe.ctl.fit')}
-          onClick={() => void rf.fitView({ padding: 0.12, maxZoom: 1 })}
-        >
+        <button type="button" title={t('wfe.ctl.fit')} onClick={() => void rf.fitView(FIT)}>
           <ExpandIcon width={13} height={13} />
         </button>
         {p.editable ? (
@@ -457,6 +461,12 @@ function HeadPop(p: {
     </div>
   );
 }
+
+/** Room at the top for the legend and the selected node's tools, which float over the canvas. */
+const FIT = {
+  padding: { top: '92px', right: '64px', bottom: '24px', left: '64px' },
+  maxZoom: 1,
+} as const;
 
 export interface WorkflowEditorProps {
   calls: SettingsCalls;
@@ -610,7 +620,7 @@ function Editor(p: WorkflowEditorProps) {
     const key = viewing ?? view?.current.id;
     if (!flow || fitted.current === key) return;
     fitted.current = key;
-    requestAnimationFrame(() => void rf.fitView({ padding: 0.12, maxZoom: 1 }));
+    requestAnimationFrame(() => void rf.fitView(FIT));
   }, [flow, view, viewing, rf]);
 
   const ctx = useMemo<CanvasCtx>(
@@ -621,6 +631,7 @@ function Editor(p: WorkflowEditorProps) {
       setOpenEdge,
       canRemove: (graph?.nodes.length ?? 0) > 1,
       pluginSteps: view?.plugin_steps ?? [],
+      canAcceptance: (to) => !!graph && canInsertAcceptance(graph, to),
       insert: (from, to, kind, step) => {
         if (!graph) return;
         const r = step
@@ -628,7 +639,15 @@ function Editor(p: WorkflowEditorProps) {
               plugin_id: step.plugin_id,
               step_id: step.step_id,
             })
-          : insertNode(graph, from, to, kind, t(`wfe.new.${kind}`));
+          : insertNode(
+              graph,
+              from,
+              to,
+              kind,
+              t(`wfe.new.${kind}`),
+              {},
+              kind === 'acceptance_test' ? t('workflow.node.acceptance.instructions') : '',
+            );
         setOpenEdge(null);
         setSel(r.key);
         edit(r.graph);
@@ -900,7 +919,7 @@ function Editor(p: WorkflowEditorProps) {
                     className="wf-lnk"
                     onClick={() => {
                       edit(layout(graph));
-                      requestAnimationFrame(() => void rf.fitView({ padding: 0.12, maxZoom: 1 }));
+                      requestAnimationFrame(() => void rf.fitView(FIT));
                     }}
                   >
                     <LayersIcon width={13} height={13} />

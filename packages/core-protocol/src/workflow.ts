@@ -7,6 +7,7 @@ import { SkillMount } from './skills.ts';
 
 export const WORKFLOW_NODE_KINDS = [
   'host_prepare',
+  'acceptance_test',
   'ai_agent',
   'deterministic_verify',
   'human_gate',
@@ -15,6 +16,14 @@ export const WORKFLOW_NODE_KINDS = [
   'plugin_step',
 ] as const;
 export type WorkflowNodeKind = (typeof WORKFLOW_NODE_KINDS)[number];
+
+/**
+ * Steps a task of the AI colleague's does (06 §16.2 D6): `acceptance_test` writes the ticket's tests
+ * before anyone changes the code (06 §16.12 第 2 步), `ai_agent` changes it.
+ */
+export const AI_TASK_NODE_KINDS = ['acceptance_test', 'ai_agent'] as const;
+export const isAiTaskNode = (kind: string | null | undefined): boolean =>
+  (AI_TASK_NODE_KINDS as readonly string[]).includes(kind ?? '');
 
 export const WORKFLOW_PHASES = ['execution', 'delivery'] as const;
 export const WORKFLOW_EDGE_KINDS = ['next', 'on_fail', 'rework'] as const;
@@ -83,7 +92,8 @@ export const WorkflowNode = Type.Object(
     ]),
     fanout_mode: Type.Union([Type.Literal('per_ticket'), Type.Literal('per_repo')]),
     /**
-     * By kind — ai_agent: require_repro, allowed_tools; deterministic_verify: checks,
+     * By kind — acceptance_test: model (left out: the one the round uses); ai_agent: page_repro
+     * (hand in the steps that show the bug on a page), allowed_tools; deterministic_verify: checks,
      * gate (hard / soft); human_gate: gate (code_review / approval); release_deploy: stage
      * (test / production), retest, merge_main, auto_start (test: passing the review starts the
      * delivery, see stepByStep; default true), upgrade_review (`mr` / `code_review`: where a
@@ -237,8 +247,22 @@ export function validateWorkflow(
   for (const n of [chain[review]!, ...delivery])
     if (n.phase !== 'delivery') issues.push({ code: 'phase_order', node_key: n.key });
   for (const n of exec)
-    if (!['host_prepare', 'ai_agent', 'deterministic_verify', 'plugin_step'].includes(n.node_kind))
+    if (
+      ![
+        'host_prepare',
+        'acceptance_test',
+        'ai_agent',
+        'deterministic_verify',
+        'plugin_step',
+      ].includes(n.node_kind)
+    )
       issues.push({ code: 'kind_not_in_execution', node_key: n.key });
+  // the acceptance tests are written once, by someone who cannot see the change: before any AI step
+  const writes = exec.filter((n) => n.node_kind === 'acceptance_test');
+  if (writes.length > 1) issues.push({ code: 'acceptance_twice', node_key: writes[1]!.key });
+  const firstAi = exec.findIndex((n) => n.node_kind === 'ai_agent');
+  if (writes[0] && firstAi >= 0 && exec.indexOf(writes[0]) > firstAi)
+    issues.push({ code: 'acceptance_after_fix', node_key: writes[0].key });
   // an AI step ends by submitting what it did; no other finishing tool exists yet. One that may not
   // change code works on what a step before it changed: first in line it could deliver nothing
   let edited = false;
@@ -268,6 +292,8 @@ export function validateWorkflow(
   // where going back starts by default (06 §5.1a): a failed check goes back to an AI step before
   // it, a code review to the execution segment; a retest may also rerun a delivery step before it
   const r = g.retry_routing;
+  for (const v of new Set([r.on_review_reject, r.on_human_takeover_submit, r.on_retest_fail]))
+    if (writes.some((n) => n.key === v)) issues.push({ code: 'routing_acceptance', node_key: v! });
   if (r.on_gate_fail !== null && !ais.some((n) => n.key === r.on_gate_fail))
     issues.push({ code: 'routing_not_ai', node_key: r.on_gate_fail });
   for (const v of [r.on_review_reject, r.on_human_takeover_submit])

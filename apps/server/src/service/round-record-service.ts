@@ -30,8 +30,10 @@ import {
 } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import type { AcceptanceOutcome } from './ai-node-service.ts';
 import { retestPlanned } from './delivery-stages.ts';
 import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 
 type Evidence = typeof evidences.$inferSelect;
@@ -354,7 +356,9 @@ export function roundRecord(
                 output:
                   n.node_kind === 'plugin_step'
                     ? ((r.structuredOutput as { text?: string } | null)?.text ?? null)
-                    : null,
+                    : n.node_kind === 'acceptance_test'
+                      ? acceptanceText(r.structuredOutput)
+                      : null,
                 images: ofRun(r.id, 'screenshot').map(image),
               })),
             };
@@ -364,6 +368,19 @@ export function roundRecord(
     },
     SNAPSHOT_READ,
   );
+}
+
+/** what the step that writes the acceptance tests came to: the tests, or why there are none */
+function acceptanceText(output: unknown): string | null {
+  const a = (output as { acceptance?: AcceptanceOutcome } | null)?.acceptance;
+  if (!a) return null;
+  if ('skipped' in a) return tr('ticket.acceptance.step.code_changed');
+  if ('cannot' in a)
+    return tr('ticket.acceptance.step.cannot', { why: redact(a.cannot) as string });
+  return tr(a.kept ? 'ticket.acceptance.step.kept' : 'ticket.acceptance.step.written', {
+    n: a.tests.length,
+    tests: a.tests.join(tr('ob.list_sep')),
+  });
 }
 
 /** Ticks or unticks something the caller has looked at. */

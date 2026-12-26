@@ -209,7 +209,8 @@ export const RoundLogAttempt = Type.Object({
   /** why it did not run: a condition, or kept from an earlier round (round:<no>) */
   skip_reason: Nullable(Type.String()),
   log_id: Nullable(Type.String()),
-  /** what a plugin step said back (06 §12.2); it has no log of its own */
+  /** what a plugin step said back (06 §12.2), or what the step that writes the acceptance tests came
+   * to: neither has a log of its own */
   output: Nullable(Type.String()),
   /** screenshots taken in this attempt */
   images: Type.Array(RoundImage),

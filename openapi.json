@@ -39928,6 +39928,7 @@
           "node_kind": {
             "enum": [
               "host_prepare",
+              "acceptance_test",
               "ai_agent",
               "deterministic_verify",
               "human_gate",

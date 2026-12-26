@@ -342,7 +342,7 @@ describe('修单交页面复现（06 §16.21，AC12b）', () => {
     const web = (p: Plan) => p.repos!.find((r) => r.name === 'demo-web')!;
     const without: [string, (p: Plan) => void][] = [
       ['这一步不改代码', (p) => (fixOf(p).read_only = true)],
-      ['这一步不要求复现', (p) => (fixOf(p).require_repro = false)],
+      ['这一步不要求复现', (p) => (fixOf(p).page_repro = false)],
       ['工作空间关了页面复现', (p) => (fixOf(p).browser_repro = false)],
       ['没有检查步骤会回放页面', (p) => (fixOf(p).browser_replay = false)],
       ['没有环境地址', (p) => delete fixOf(p).browser],

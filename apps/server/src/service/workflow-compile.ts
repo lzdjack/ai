@@ -4,6 +4,7 @@
 import {
   type BotEnvAccount,
   VERIFY_CHECKS,
+  isAiTaskNode,
   isCodeReview,
   isTestRelease,
   runWhenMatches,
@@ -135,7 +136,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
       // a step that fails holds the round for a person (「补充后让 Bot 重试」, 06 §3.1), after it was
       // run again by itself when it could not be run (06 §5.8)
       ...(n.node_kind === 'host_prepare' ||
-      n.node_kind === 'ai_agent' ||
+      isAiTaskNode(n.node_kind) ||
       n.node_kind === 'deterministic_verify' ||
       n.node_kind === 'plugin_step'
         ? { hold_on_fail: true, auto_retry: f.autoRetry }
@@ -148,6 +149,25 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
           kind: 'auto',
           config: { branch: f.branch, ...(f.fresh ? { fresh: true } : {}) },
         };
+      case 'acceptance_test': {
+        const instructions = n.skill_bindings.node_instructions.trim();
+        const skills = f.skills[n.key];
+        const model = String(n.config.model ?? '').trim();
+        return {
+          ...base,
+          kind: 'auto',
+          config: {
+            branch: f.branch,
+            material: f.material,
+            ...(instructions ? { instructions } : {}),
+            ...f.ai,
+            // its own model instead of the one the round's route chose, thinking and all
+            ...(model ? { model, thinking: 'default', route: null } : {}),
+            ...(skills && (skills.rules.length || skills.catalog.length) ? { skills } : {}),
+            ...(f.lessons?.length ? { lessons: f.lessons } : {}),
+          },
+        };
+      }
       case 'ai_agent': {
         const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
         const instructions = n.skill_bindings.node_instructions.trim();
@@ -164,7 +184,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             branch: f.branch,
             material: f.material,
             ...(before ? { continue_from: before.key } : {}),
-            require_repro: n.config.require_repro !== false,
+            page_repro: n.config.page_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
             ...(tools.includes('edit_code') ? {} : { read_only: true }),
             ...(replays ? {} : { browser_replay: false }),
@@ -213,7 +233,8 @@ export type RestartAt = 'code_review' | 'merge_review' | 'retest' | 'approval';
 
 /**
  * The "all nodes" dropdown when sending back (06 §5.1a, 01 PC-打回原因): every node of the
- * version, 1 → N. Any execution step may be picked (the next round starts from it); after a
+ * version, 1 → N. Any execution step may be picked (the next round starts from it) but the one that
+ * writes the acceptance tests: they are written once, before the change, and every round uses them; after a
  * retest or an approval also the test release that ran before it (rerun in place, no new round).
  * Preselected: retry_routing, or the first AI step when that cannot be picked here.
  */
@@ -233,7 +254,7 @@ export function restartChoices(
     node_kind: n.node_kind,
     selectable:
       (review < 0 || i < review) && n.phase === 'execution'
-        ? true
+        ? n.node_kind !== 'acceptance_test'
         : inPlace && isTestRelease(n) && rerunnable.has(n.key),
   }));
   const want = inPlace ? g.retry_routing.on_retest_fail : g.retry_routing.on_review_reject;

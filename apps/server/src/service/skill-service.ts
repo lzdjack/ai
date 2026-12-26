@@ -36,6 +36,7 @@ import {
   type WorkflowGraph,
   type WorkflowIssue,
   type WorkflowNode,
+  isAiTaskNode,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull, max, or, sql } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
@@ -389,7 +390,7 @@ export async function roundSkills(
       : new Map<string, Date>();
   const byNode: Record<string, NodeSkills> = {};
   const snapshot: SkillsSnapshot = {};
-  for (const n of g.nodes.filter((x) => x.node_kind === 'ai_agent')) {
+  for (const n of g.nodes.filter((x) => isAiTaskNode(x.node_kind))) {
     const s = assembleStep(pool, n, lastUsed);
     byNode[n.key] = s.plan;
     snapshot[n.key] = s.snapshot;

@@ -388,6 +388,7 @@ export function humanPlan(plan: Plan, branch: string, at: string, delivery: Huma
     switch (n.node_kind) {
       case 'host_prepare':
         return { ...rest, config: { branch, human: true } };
+      case 'acceptance_test':
       case 'ai_agent':
         return passed;
       case 'deterministic_verify': {

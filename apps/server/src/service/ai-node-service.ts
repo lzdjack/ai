@@ -14,7 +14,7 @@ import {
   type TaskDelivery,
   type TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withLeaseTx,
@@ -98,6 +98,8 @@ interface Payload {
 
 /** 节点交给任务的事：开任务或接着做，用负责人的身份 */
 interface Job {
+  /** 哪种节点：写验收测试，还是改代码 */
+  step: 'acceptance_test' | 'ai_agent';
   ws: string;
   owner: string;
   flowId: string;
@@ -171,7 +173,6 @@ function guideOf(c: Record<string, unknown>) {
     ...(c.lessons ? { lessons: { note: LESSONS_NOTE, items: textsOf(c.lessons) } } : {}),
     // 打回前证实过的复现测试，不能改弱（§5.7 第 3 项）
     ...(c.ratchet ? { protected_tests: c.ratchet } : {}),
-    ...(c.require_repro === false ? { require_repro: false } : {}),
     ...(c.read_only ? { read_only: true } : {}),
     ...(browser || c.env_accounts
       ? {
@@ -192,7 +193,7 @@ function pageReproOf(
   config: Record<string, unknown>,
   plan: Plan,
 ): { repos: string[]; needs_account: boolean } | null {
-  if (config.read_only || config.require_repro === false) return null;
+  if (config.read_only || config.page_repro === false) return null;
   if (config.browser_repro === false || config.browser_replay === false) return null;
   const env = config.browser as { env_url?: string; read_only?: boolean } | undefined;
   if (!env?.env_url) return null;
@@ -209,8 +210,18 @@ function pageReproOf(
 }
 
 async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
-  const config = plan.nodes.find((n) => n.key === nodeKey)?.config ?? {};
-  const notes = await retryNotesFor(tx, flowId, nodeKey);
+  const node = plan.nodes.find((n) => n.key === nodeKey);
+  const config = node?.config ?? {};
+  const notes = await retryNotesFor(tx, flowId, nodeKey, plan);
+  // 写验收测试的看不到改动：检查没过的原因、回放截图这些说的都是改动，不给
+  if (node?.node_kind === 'acceptance_test') {
+    const said = await supplementsFor(tx, flowId);
+    return {
+      ...guideOf(config),
+      ...(notes.length ? { retry_notes: notes } : {}),
+      ...(said.length ? { supplements: said } : {}),
+    };
+  }
   const check = await lastRejection(tx, flowId);
   const stuck = check ? await stuckLessons(tx, flowId, check) : [];
   const supplements = await supplementsFor(tx, flowId);
@@ -258,15 +269,18 @@ async function stuckLessons(
 const STUCK_LESSONS = 3;
 
 /**
- * 「补充后让 Bot 重试」时人写给这一步的话（06 §3.1）：这一步上次为什么停下、人补了什么
+ * 「补充后让 Bot 重试」时人写给这一步的话（06 §3.1）：这一步上次为什么停下、人补了什么。写验收测试那一步停下时补的，
+ * 说的是这张单，后面改代码的也要看到；反过来不给，写测试的看不到后面怎么修
  */
-async function retryNotesFor(tx: Tx, flowId: string, nodeKey: string) {
+async function retryNotesFor(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
+  const from = new Set([nodeKey]);
+  for (const n of plan.nodes) if (n.node_kind === 'acceptance_test') from.add(n.key);
   const [round] = await tx
     .select({ notes: rounds.retryNotes })
     .from(rounds)
     .where(eq(rounds.flowInstanceId, flowId));
   return ((round?.notes ?? []) as { node_key: string; reason: string; note: string }[])
-    .filter((n) => n.node_key === nodeKey)
+    .filter((n) => from.has(n.node_key))
     .map((n) => ({ stopped: n.reason, note: n.note }));
 }
 
@@ -323,16 +337,29 @@ async function finishNode(
       nodeKey: nodeRuns.nodeKey,
       startedAt: nodeRuns.startedAt,
       createdAt: nodeRuns.createdAt,
+      plan: flowInstances.plan,
     })
     .from(nodeRuns)
+    .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
     .where(eq(nodeRuns.id, runId));
   const [round] = await tx
     .select({ ticketId: rounds.ticketId, snapshot: rounds.skillsSnapshot })
     .from(rounds)
     .where(eq(rounds.flowInstanceId, flowId));
   const step =
-    run && round ? await aiStepUsage(tx, round.ticketId, run.startedAt ?? run.createdAt) : null;
-  const skills = run ? (round?.snapshot as SkillsSnapshot | null)?.[run.nodeKey] : undefined;
+    run && round
+      ? await aiStepUsage(
+          tx,
+          round.ticketId,
+          taskKindOf(run.plan as Plan, run.nodeKey),
+          run.startedAt ?? run.createdAt,
+        )
+      : null;
+  // 沿用已有测试、代码已改过：这一步没开任务，也就没用到 Skills
+  const wrote = o.output?.acceptance as AcceptanceOutcome | undefined;
+  const idle = !!wrote && ('kept' in wrote || 'skipped' in wrote);
+  const skills =
+    run && !idle ? (round?.snapshot as SkillsSnapshot | null)?.[run.nodeKey] : undefined;
   const read = new Set(step?.skillsRead ?? []);
   const used = usedSkills(
     skills,
@@ -357,8 +384,14 @@ async function finishNode(
   await roundStepFinished(tx, ctx, flowId, runId, outcome);
 }
 
-/** 这次材料作为一条消息交给接着做的任务 */
-function materialText(roundNo: number, again: boolean, material: Record<string, unknown>) {
+/** 做这个节点的是哪种任务 */
+const taskKindOf = (plan: Plan, nodeKey: string): 'code' | 'acceptance' =>
+  plan.nodes.find((n) => n.key === nodeKey)?.node_kind === 'acceptance_test'
+    ? 'acceptance'
+    : 'code';
+
+/** 这一步的材料：新开的任务跟着任务单一起给，接着做的作为一条消息 */
+function materialText({ roundNo, material }: Job, again: boolean) {
   const head = again
     ? `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`
     : `This task does round ${roundNo} of this ticket's workflow.`;
@@ -367,20 +400,26 @@ function materialText(roundNo: number, again: boolean, material: Record<string, 
     : head;
 }
 
+/** 写验收测试这一步的结果，记在节点上，修复日志里显示：写了哪些测试，或者为什么没写 */
+export type AcceptanceOutcome =
+  | { tests: string[]; kept?: true }
+  | { cannot: string }
+  /** 代码已经改过，看不到改动的测试写不成了 */
+  | { skipped: 'code_changed' };
+
 /**
- * 改代码之前先盲写验收检查（§16.12 第 2 步）：这张单还没有验收检查时，开一个看不到改动的任务，只在这一轮的分支
- * （还没改过）上写检查；它交上来（或说写不了）以后，节点再开改代码的任务。返回 true：这一步在等它。
- * 节点配了不要复现（require_repro: false）或只读的不写。
+ * 「写验收测试」这一步（§16.12 第 2 步）：开一个看不到改动的任务，只在这一轮的分支（还没改过）上写测试，写法是节点上
+ * 配的那段话。测试一张单一份，各轮共用：写过的沿用；代码已经改过的不再写。返回结果就是这一步已经有结论，不用开任务。
  */
-async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
-  if (j.material.require_repro === false || j.material.read_only) return false;
+async function openAcceptance(tx: Tx, j: Job): Promise<AcceptanceOutcome | null> {
   const [written] = await tx
-    .select({ id: acceptanceChecks.id })
+    .select({ tests: acceptanceChecks.tests })
     .from(acceptanceChecks)
     .where(and(eq(acceptanceChecks.workItemId, j.ticket.id), isNull(acceptanceChecks.deletedAt)))
     .limit(1);
-  if (written) return false;
-  // 这张单另有人在做改代码任务：写了验收检查也开不了改代码的任务，不先写，照常交给人（单一写者，D6）
+  if (written) return { tests: written.tests, kept: true };
+  if (await codeChanged(tx, j)) return { skipped: 'code_changed' };
+  // 这张单另有人在做改代码任务：写了测试，下一步也开不了改代码的任务，不先写，交给人（单一写者，D6）
   const [writer] = await tx
     .select({ id: aiTasks.id })
     .from(aiTasks)
@@ -394,47 +433,46 @@ async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
     )
     .limit(1);
   if (writer) throw new ApiFailure(409, 'task.single_writer');
-  const [last] = await tx
-    .select()
+  const [writing] = await tx
+    .select({ id: aiTasks.id, nodeRunId: aiTasks.nodeRunId })
     .from(aiTasks)
     .where(
       and(
         eq(aiTasks.workItemId, j.ticket.id),
         eq(aiTasks.kind, 'acceptance'),
+        eq(aiTasks.status, 'active'),
         isNull(aiTasks.deletedAt),
       ),
     )
-    .orderBy(desc(aiTasks.createdAt))
     .limit(1);
-  // 写完了但说写不了：不再写，改代码
-  if (last?.status === 'done') return false;
-  if (last?.status === 'active') {
-    // 还在写：写完时叫醒的是这一步
-    if (last.nodeRunId !== j.runId)
+  if (writing) {
+    // 还在写：写完时结束的是这一步
+    if (writing.nodeRunId !== j.runId)
       await tx
         .update(aiTasks)
         .set({ workflowInstanceId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo })
-        .where(eq(aiTasks.id, last.id));
-    return true;
+        .where(eq(aiTasks.id, writing.id));
+    return null;
   }
-  await createTask(
-    tx,
-    { userId: j.owner, workspaceId: j.ws },
-    {
-      title: j.ticket.title,
-      goal: await goalOf(tx, j.ticket),
-      ticket: j.ticket,
-      acceptance: [],
-      constraints: [],
-      repoPaths: [],
-      paths: [],
-      aiNotes: null,
-      parentTaskId: null,
-      node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.branch },
-      kind: 'acceptance',
-    },
-  );
-  return true;
+  await openNew(tx, j, 'acceptance');
+  return null;
+}
+
+/** 这张单的代码改过没有：工作流的改代码任务开过，或者以前有一轮交付过（人接手改的也算） */
+async function codeChanged(tx: Tx, j: Job): Promise<boolean> {
+  if (await codeTaskOf(tx, j.ticket.id)) return true;
+  const [delivered] = await tx
+    .select({ id: rounds.id })
+    .from(rounds)
+    .where(
+      and(
+        eq(rounds.ticketId, j.ticket.id),
+        lt(rounds.roundNo, j.roundNo),
+        isNotNull(rounds.deliveryPayload),
+      ),
+    )
+    .limit(1);
+  return !!delivered;
 }
 
 /** 任务单上的目标：描述（没写就是标题）、附件名、后来别人说的同一个问题；复现步骤任务单另有一栏 */
@@ -445,50 +483,38 @@ const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
  */
 async function openTask(tx: Tx, j: Job) {
-  const [kept] = await tx
-    .select()
-    .from(aiTasks)
-    .where(
-      and(
-        eq(aiTasks.workItemId, j.ticket.id),
-        eq(aiTasks.kind, 'code'),
-        isNull(aiTasks.parentTaskId),
-        isNotNull(aiTasks.workflowInstanceId),
-        isNull(aiTasks.deletedAt),
-      ),
+  const kept = await codeTaskOf(tx, j.ticket.id);
+  if (!kept?.sessionId) return openNew(tx, j, 'code');
+  if (kept.nodeRunId === j.runId) return;
+  // 这张单另有一个在做的改代码任务（单一写者，D6）：这一步停下交给人
+  await tx
+    .transaction((sp) =>
+      sp
+        .update(aiTasks)
+        .set({
+          status: 'active',
+          workflowInstanceId: j.flowId,
+          nodeRunId: j.runId,
+          roundNo: j.roundNo,
+          branch: j.branch,
+          lastActivityAt: sql`now()`,
+        })
+        .where(eq(aiTasks.id, kept.id)),
     )
-    .orderBy(desc(aiTasks.createdAt))
-    .limit(1);
-  if (kept?.sessionId) {
-    if (kept.nodeRunId === j.runId) return;
-    // 这张单另有一个在做的改代码任务（单一写者，D6）：这一步停下交给人
-    await tx
-      .transaction((sp) =>
-        sp
-          .update(aiTasks)
-          .set({
-            status: 'active',
-            workflowInstanceId: j.flowId,
-            nodeRunId: j.runId,
-            roundNo: j.roundNo,
-            branch: j.branch,
-            lastActivityAt: sql`now()`,
-          })
-          .where(eq(aiTasks.id, kept.id)),
-      )
-      .catch((e: unknown) => {
-        if (pgCode(e) === '23505') throw new ApiFailure(409, 'task.single_writer');
-        throw e;
-      });
-    await postAiInbox(tx, {
-      sessionId: kept.sessionId,
-      kind: 'material',
-      clientMsgId: `node:${j.runId}`,
-      payload: { text: materialText(j.roundNo, true, j.material), round_no: j.roundNo },
+    .catch((e: unknown) => {
+      if (pgCode(e) === '23505') throw new ApiFailure(409, 'task.single_writer');
+      throw e;
     });
-    return;
-  }
-  if (await blindFirst(tx, j)) return;
+  await postAiInbox(tx, {
+    sessionId: kept.sessionId,
+    kind: 'material',
+    clientMsgId: `node:${j.runId}`,
+    payload: { text: materialText(j, true), round_no: j.roundNo },
+  });
+}
+
+/** 给这一步新开一个任务：任务单由工单拼，这一步的材料跟着任务单一起给 */
+const openNew = async (tx: Tx, j: Job, kind: 'code' | 'acceptance') => {
   await createTask(
     tx,
     { userId: j.owner, workspaceId: j.ws },
@@ -503,18 +529,19 @@ async function openTask(tx: Tx, j: Job) {
       aiNotes: null,
       parentTaskId: null,
       node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.branch },
+      kind,
       ...(Object.keys(j.material).length
         ? {
             material: {
               clientMsgId: `node:${j.runId}`,
-              text: materialText(j.roundNo, false, j.material),
+              text: materialText(j, false),
               round_no: j.roundNo,
             },
           }
         : {}),
     },
   );
-}
+};
 
 /** 这张单做过工作流 AI 步的改代码任务（最近的一个） */
 async function codeTaskOf(tx: Tx, ticketId: string) {
@@ -788,6 +815,7 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   return {
     kind: 'open',
     job: {
+      step: taskKindOf(plan, run.nodeKey) === 'acceptance' ? 'acceptance_test' : 'ai_agent',
       ws: lease.workspaceId,
       owner,
       flowId: flow.id,
@@ -860,6 +888,7 @@ async function runOne(db: Db, lease: Lease) {
   });
   if (!step) return;
   let refused: string | null = null;
+  let settled: AcceptanceOutcome | null = null;
   const opens = step.kind === 'open' || step.kind === 'port';
   if (step.kind === 'limit') return stepOverLimit(db, lease, step);
   if (step.kind === 'resume') return resumeStep(db, lease, step);
@@ -879,16 +908,15 @@ async function runOne(db: Db, lease: Lease) {
       db,
       opens ? step.job.owner : step.owner,
       opens ? step.job.ws : step.ws,
-      (tx) =>
-        step.kind === 'open'
-          ? openTask(tx, step.job)
-          : step.kind === 'port'
-            ? openPort(tx, step.job)
-            : step.kind === 'stop'
-              ? stopTask(tx, step.runId)
-              : step.kind === 'account'
-                ? tellAccount(tx, step)
-                : postNote(tx, step).then(() => undefined),
+      async (tx) => {
+        if (step.kind === 'open' && step.job.step === 'acceptance_test')
+          settled = await openAcceptance(tx, step.job);
+        else if (step.kind === 'open') await openTask(tx, step.job);
+        else if (step.kind === 'port') await openPort(tx, step.job);
+        else if (step.kind === 'stop') await stopTask(tx, step.runId);
+        else if (step.kind === 'account') await tellAccount(tx, step);
+        else if (step.kind === 'note') await postNote(tx, step);
+      },
       undefined,
       { clientSource: 'system_sync' },
     );
@@ -900,6 +928,10 @@ async function runOne(db: Db, lease: Lease) {
   await withLeaseTx(db, lease, async (tx, ctx) => {
     if (refused && step.kind === 'open')
       await finishNode(tx, ctx, step.job.flowId, step.job.runId, 'failed', { error: refused });
+    if (settled && step.kind === 'open')
+      await finishNode(tx, ctx, step.job.flowId, step.job.runId, 'done', {
+        output: { acceptance: settled },
+      });
     if (refused && step.kind === 'port')
       await portFailed(tx, ctx, step.job.flowId, step.job.runId, refused);
     if (step.kind === 'note') await noteRead(tx, ctx, step);
@@ -1094,7 +1126,8 @@ export async function sessionStep(
   const max = (config.limits as { max_requests?: number } | undefined)?.max_requests;
   const used =
     max && row.status === 'running' && row.ticketId
-      ? ((await aiStepUsage(tx, row.ticketId, row.since))?.usage.requests ?? 0)
+      ? ((await aiStepUsage(tx, row.ticketId, taskKindOf(row.plan as Plan, row.key), row.since))
+          ?.usage.requests ?? 0)
       : 0;
   const over = !!max && used >= max;
   if (over)
@@ -1149,8 +1182,9 @@ export type AcceptanceSubmission =
   { tests: string[]; expected_failure: string } | { cannot: string };
 
 /**
- * 盲写任务交出验收检查（§16.12 第 2 步）：提交号取 Git 代理记下的这个任务的推送；记下检查，任务做完，节点接着开
- * 改代码的任务。写不了的也算做完，不记检查，改代码照常开始，判定会交给人。以负责人的身份在他的事务里做。
+ * 写验收测试的任务交出测试（§16.12 第 2 步）：提交号取 Git 代理记下的这个任务的推送；记下检查，任务和这一步都做完，
+ * 流程走到下一步。测不了的也算做完，不记检查、把原因记在节点上，改代码照常开始，判定会交给人。以负责人的身份在他的
+ * 事务里做。
  */
 export async function submitAcceptance(
   tx: Tx,
@@ -1173,7 +1207,13 @@ export async function submitAcceptance(
     .from(flowInstances)
     .where(eq(flowInstances.id, t.workflowInstanceId));
   const plan = (flow?.plan ?? {}) as Plan;
+  const [run] = await tx
+    .select({ status: nodeRuns.status })
+    .from(nodeRuns)
+    .where(eq(nodeRuns.id, t.nodeRunId));
+  if (run?.status !== 'running') throw new ApiFailure(409, 'task.node_not_running');
   let heads: Record<string, string> = {};
+  let outcome: AcceptanceOutcome = { cannot: 'cannot' in a ? a.cannot : '' };
   if ('tests' in a) {
     heads = await pushedHeads(tx, taskId, t.branch, plan);
     const names = (plan.repos ?? []).map((r) => r.name);
@@ -1182,6 +1222,7 @@ export async function submitAcceptance(
     if (off) throw new ApiFailure(422, 'task.acceptance_repo', { test: off });
     const unpushed = tests.find((x) => !heads[x.split('/')[0]!]);
     if (unpushed) throw new ApiFailure(409, 'task.nothing_pushed');
+    outcome = { tests };
     const [item] = await tx
       .select({ kind: tickets.kind })
       .from(tickets)
@@ -1205,11 +1246,8 @@ export async function submitAcceptance(
     .update(aiTasks)
     .set({ status: 'done', lastActivityAt: sql`now()` })
     .where(eq(aiTasks.id, taskId));
-  // 节点接着开改代码的任务（stepOf → openTask）
-  await enqueueWork(tx, ctx, {
-    kind: AI_TASK_STEP,
-    singletonKey: `acceptance:${taskId}`,
-    payload: { flow_instance_id: t.workflowInstanceId, node_run_id: t.nodeRunId },
+  await finishNode(tx, ctx, t.workflowInstanceId, t.nodeRunId, 'done', {
+    output: { acceptance: outcome },
   });
   return { heads };
 }
