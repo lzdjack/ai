@@ -38,6 +38,7 @@ import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
+import { uiSource } from './request-source.ts';
 
 /** A user's transaction in a workspace; not being a member reads as "no such workspace". */
 export async function inWorkspace<T>(
@@ -50,7 +51,7 @@ export async function inWorkspace<T>(
   via: { clientSource?: ClientSource; requestId?: string } = {},
 ): Promise<T> {
   return membersOnly(
-    withWorkspaceTx(db, { userId, workspaceId, clientSource: 'pc_ui', ...via }, fn, config),
+    withWorkspaceTx(db, { userId, workspaceId, clientSource: uiSource(), ...via }, fn, config),
   );
 }
 async function membersOnly<T>(run: Promise<T>): Promise<T> {
@@ -195,7 +196,7 @@ export async function createOrgWorkspace(
 ) {
   try {
     return await db.orm.transaction(async (tx) => {
-      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, 'pc_ui');
+      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, uiSource());
       return { id: ctx.workspaceId };
     });
   } catch (e) {
@@ -420,7 +421,7 @@ export async function acceptInvitation(
   try {
     return await db.orm.transaction(async (tx) => {
       const wsId = await acceptRow(tx, userId, invitationHash(input));
-      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: 'pc_ui' };
+      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: uiSource() };
       const [member] = await tx
         .select()
         .from(workspaceMembers)

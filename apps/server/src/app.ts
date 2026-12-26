@@ -59,6 +59,7 @@ import type { RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
 import type { RoutineSettings } from './service/ai-routine-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
+import { trackSource } from './service/request-source.ts';
 import { sameGate } from './service/same-judge.ts';
 import type { SameSettings } from './service/same-settings.ts';
 
@@ -134,6 +135,8 @@ export function buildApp(o: {
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
   });
+
+  trackSource(app);
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
     const send = (status: number, body: ApiError) => reply.status(status).send(body);
