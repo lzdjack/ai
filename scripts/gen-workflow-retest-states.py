@@ -32,7 +32,7 @@ CSS = '''.root{height:800px;padding:22px 28px;box-sizing:border-box}
 
 def ibox(s, r, ic):
     return (f'<span class="ic-box" style="width:{s}px;height:{s}px;border-radius:{r}px;'
-            f'background:linear-gradient(155deg,#5AA0FF,#1F6FFF);flex:none">{I("git", ic, 2.2)}</span>')
+            f'background:linear-gradient(155deg,#6AA0FF,#1F6FFF);flex:none">{I("git", ic, 2.2)}</span>')
 
 
 def tg(cls, t):
@@ -43,7 +43,7 @@ def card(retest_tag):
     tags = tg("tg-n", "逐仓库") + (tg("tg-o", retest_tag) if retest_tag else "")
     return f'''<div class="wnd">
   <div class="row g8">{ibox(28, 8, 14)}<span class="f11 w7" style="color:var(--ink-blue)">发布</span><span class="grow"></span>
-    <span class="row g4 f11 t3"><i class="dot"></i>交付</span><span class="f11 w7 t3 mono" style="margin-left:4px">#5</span></div>
+    <span class="row g4 f11 t3"><i class="dot"></i>交付</span><span class="f11 w7 t3 mono" style="margin-left:4px">#6</span></div>
   <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">发测试与复测</span><span class="f12 t3 ell">合入测试分支 → 发测试 → 复测</span></div>
   <div class="row g4">{tags}</div>
   <span class="fh" style="left:-6px"></span><span class="fh" style="right:-6px"></span>
@@ -63,11 +63,11 @@ def panel(retest, other):
         rows += switch("由另一位测试复测", "提单人和修复人不能复测", other)
         rows += f'''<div class="cc-field">
     <div class="cc-field-hd"><span>复测没过默认回到</span><span class="cc-field-hint">打回时还能临时改选</span></div>
-    <span class="cc-select cc-select-sm" style="width:100%"><span class="cc-sel-val">#2 · AI 修复</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd", 11)}</span></span>
+    <span class="cc-select cc-select-sm" style="width:100%"><span class="cc-sel-val">#3 · AI 修复</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd", 11)}</span></span>
   </div>'''
     return f'''<aside class="glass pn side">
   <div class="row g10">{ibox(38, 11, 18)}
-    <div class="col grow" style="min-width:0"><span class="f16 w7 ell">#5 · 发测试与复测</span><span class="f12 t3">发布</span></div>
+    <div class="col grow" style="min-width:0"><span class="f16 w7 ell">#6 · 发测试与复测</span><span class="f12 t3">发布</span></div>
     <span class="cc-select cc-select-xs" style="width:92px"><i class="dot"></i><span class="cc-sel-val">交付</span><span class="cc-sel-caret">{I("chevd", 11)}</span></span>
   </div>
   {rows}
