@@ -6,6 +6,11 @@ import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
 import pg from 'pg';
 import { COMPOSE_FILE, ROOT, composeEnv } from '../dev/lib.ts';
+import { keptBackups, stampTime, type Retention } from './retention.ts';
+
+/** `--deploy`：备份单机部署（prod:up 起的那套容器），不带就是开发环境的 */
+export const DEPLOY = process.argv.includes('--deploy');
+const composeFile = DEPLOY ? path.join(ROOT, 'infra', 'deploy', 'compose.yaml') : COMPOSE_FILE;
 
 /** 跟着数据库一起备份的文件目录：证据截图、打包产物、附件 */
 export const FILE_DIRS = ['evidence', 'artifacts', 'storage'];
@@ -17,6 +22,8 @@ export interface Manifest {
   database: string;
   /** 和导出用的是同一个快照：恢复后逐表对数 */
   row_counts: Record<string, number>;
+  /** db.dump 的 sha256：拉到另一台机器以后核对 */
+  dump_sha256: string;
   /** 相对 files/ 的路径 → sha256 */
   files: Record<string, string>;
   /** 密钥备份在哪（单独的目录，不和数据库放一起） */
@@ -68,7 +75,7 @@ export function listBackups(root: string): string[] {
   if (!fs.existsSync(root)) return [];
   return fs
     .readdirSync(root)
-    .filter((d) => fs.existsSync(path.join(root, d, 'manifest.json')))
+    .filter((d) => stampTime(d) !== null && fs.existsSync(path.join(root, d, 'manifest.json')))
     .sort()
     .map((d) => path.join(root, d));
 }
@@ -97,7 +104,7 @@ export function inContainer(
   try {
     const r = spawnSync(
       'docker',
-      ['compose', '-f', COMPOSE_FILE, 'exec', '-T', 'postgres', ...args],
+      ['compose', '-f', composeFile, 'exec', '-T', 'postgres', ...args],
       { cwd: ROOT, env: composeEnv(c), stdio: [inFd, outFd, 'pipe'], encoding: 'utf8' },
     );
     return { ok: r.status === 0, err: (r.stderr ?? '').trim() };
@@ -148,10 +155,17 @@ export function copyIncremental(src: string, dest: string, prev?: string): Recor
   return out;
 }
 
-/** 只留最近 keep 份 */
-export function prune(root: string, keep: number): string[] {
-  const all = fs.existsSync(root) ? fs.readdirSync(root).sort() : [];
-  const gone = all.slice(0, Math.max(0, all.length - keep));
+export const retention = (c: Config): Retention => ({
+  hours: c.CC_BACKUP_KEEP_HOURS,
+  days: c.CC_BACKUP_KEEP_DAYS,
+  months: c.CC_BACKUP_KEEP_MONTHS,
+});
+
+/** 按保留规则清掉旧的（retention.ts）；名字不是备份时间的目录不碰 */
+export function prune(root: string, keep: Retention): string[] {
+  const all = fs.existsSync(root) ? fs.readdirSync(root).filter((d) => stampTime(d) !== null) : [];
+  const kept = keptBackups(all, keep);
+  const gone = all.filter((d) => !kept.has(d));
   for (const d of gone) fs.rmSync(path.join(root, d), { recursive: true, force: true });
   return gone;
 }

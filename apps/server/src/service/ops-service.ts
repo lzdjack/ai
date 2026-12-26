@@ -2,6 +2,7 @@
 // config, the cc-sys watch that tells workspace admins when one goes past its threshold.
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import type { OpsMetric, OpsMetrics } from '@cloudcraft/core-protocol';
 import { grants } from '@cloudcraft/core-protocol';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
@@ -33,7 +34,19 @@ export interface OpsSettings {
   streamLagMaxSeconds: number;
   diskFreeMin: number;
   memoryFreeMin: number;
+  /** where the backups are and how old the last one may get; an unset age is not checked */
+  backup?: {
+    dir: string;
+    maxHours?: number | undefined;
+    copyMaxHours?: number | undefined;
+    drillMaxDays?: number | undefined;
+  };
 }
+
+/** The other machine's copy of the newest backup was checked (infra/backup/serve.sh touches it). */
+export const COPIED_FILE = '.copied';
+/** A restore drill passed (tools/ops/restore-drill.ts writes it). */
+export const DRILLED_FILE = '.drilled';
 
 export const OPS_DEFAULTS: Omit<OpsSettings, 'dataDir'> = {
   watchMinutes: 5,
@@ -149,6 +162,49 @@ export function opsMetrics(
   });
 }
 
+// ---------- backups ----------
+
+const HOUR = 3600_000;
+
+const changedAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
+
+function lastBackupAt(dir: string): number | null {
+  if (!fs.existsSync(dir)) return null;
+  // a name starting with a dot is a half-written backup or one of the marks
+  const at = fs
+    .readdirSync(dir)
+    .filter((d) => !d.startsWith('.'))
+    .flatMap((d) => changedAt(path.join(dir, d, 'manifest.json')) ?? []);
+  return at.length ? Math.max(...at) : null;
+}
+
+interface Overdue {
+  key: 'backup_age' | 'backup_copy_age' | 'backup_drill_age';
+  /** null: it has never happened */
+  hours: number | null;
+  max: number;
+}
+
+/** What the backups of this deployment are late with (docs/06 §13.5). */
+export function overdueBackups(s: OpsSettings, now = Date.now()): Overdue[] {
+  const b = s.backup;
+  if (!b) return [];
+  const late = (key: Overdue['key'], max: number | undefined, at: () => number | null) => {
+    if (max === undefined) return [];
+    const last = at();
+    const hours = last === null ? null : (now - last) / HOUR;
+    return hours === null || hours > max ? [{ key, hours, max }] : [];
+  };
+  const days = b.drillMaxDays;
+  return [
+    ...late('backup_age', b.maxHours, () => lastBackupAt(b.dir)),
+    ...late('backup_copy_age', b.copyMaxHours, () => changedAt(path.join(b.dir, COPIED_FILE))),
+    ...late('backup_drill_age', days === undefined ? undefined : days * 24, () =>
+      changedAt(path.join(b.dir, DRILLED_FILE)),
+    ),
+  ];
+}
+
 // ---------- the watch (cc-sys) ----------
 
 /** One watch item per workspace that has none queued (sys_ensure_workspace_item, a definer function). */
@@ -158,7 +214,8 @@ export async function ensureOpsWatch(db: Db) {
 
 /**
  * Measures each due workspace, tells its admins about every metric past its threshold (at most once
- * an hour per metric: the dedupe key carries the hour) and queues the next look.
+ * an hour per metric: the dedupe key carries the hour) and about late backups (once a day), and queues
+ * the next look.
  */
 export async function runOpsWatch(db: Db, s: OpsSettings, owner: string) {
   const leases = await claimWork(db, { kinds: [OPS_WATCH], limit: 20, owner, leaseSeconds: 60 });
@@ -169,6 +226,8 @@ async function watchOne(db: Db, s: OpsSettings, lease: Lease) {
   await withLeaseTx(db, lease, async (tx, ctx) => {
     const over = (await measure(tx, s)).filter((m) => m.over);
     if (over.length) await alert(tx, ctx, over);
+    const late = overdueBackups(s);
+    if (late.length) await alertBackups(tx, ctx, late);
     await completeWork(tx, lease, 'done');
     await enqueueWork(tx, ctx, {
       kind: OPS_WATCH,
@@ -199,5 +258,26 @@ async function alert(tx: Tx, ctx: ActorCtx, over: OpsMetric[]) {
           value: shown(m),
           threshold: shown({ ...m, value: m.threshold }),
         }),
+      });
+}
+
+const span = (hours: number) =>
+  hours >= 48
+    ? tr('ops.unit.days', { n: Math.floor(hours / 24) })
+    : tr('ops.unit.hours', { n: Math.max(1, Math.floor(hours)) });
+
+async function alertBackups(tx: Tx, ctx: ActorCtx, late: Overdue[]) {
+  const day = new Date().toISOString().slice(0, 10);
+  const admins = await membersWith(tx, MANAGE);
+  for (const o of late)
+    for (const u of admins)
+      await notify(tx, ctx, u, {
+        eventType: 'ops.alert',
+        dedupeKey: `ops:${o.key}:${day}`,
+        title: tr(`ops.alert.${o.key}`),
+        body:
+          o.hours === null
+            ? tr('ops.alert.backup_never', { threshold: span(o.max) })
+            : tr('ops.alert.backup_body', { value: span(o.hours), threshold: span(o.max) }),
       });
 }

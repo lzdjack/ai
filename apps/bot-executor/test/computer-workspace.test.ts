@@ -67,6 +67,8 @@ it.skipIf(windows)('改过、重写过的文件权限不变，新文件照旧', 
 /** a run's output as it is read piece by piece, and how many reads that took */
 async function follow(ws: Workspace, call_id: string) {
   const pieces: string[] = [];
+  // reads in a row that moved nothing on: how many it takes in all depends on how fast the run prints
+  let stuck = 0;
   for (let offset = 0; ;) {
     const r = (await ws.handle('process.read', {
       call_id,
@@ -74,9 +76,10 @@ async function follow(ws: Workspace, call_id: string) {
       wait_ms: 10_000,
     })) as ProcessReadResult;
     pieces.push(r.data);
+    stuck = r.offset > offset ? 0 : stuck + 1;
     offset = r.offset;
     if (r.exited) return { exited: r.exited, out: pieces.join(''), reads: pieces.length };
-    if (pieces.length > 1_000) throw new Error('reading gets nowhere');
+    if (stuck > 20) throw new Error('reading gets nowhere');
   }
 }
 
