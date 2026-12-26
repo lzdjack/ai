@@ -393,11 +393,16 @@ describe('修单交页面复现（06 §16.21，AC12b）', () => {
         browser_repro: {
           repo: 'demo-web',
           account: ROLE,
-          steps: [{ screenshot: 'list' }, { click: { text: 'Sort', css: 'th' } }],
+          steps: [
+            { screenshot: 'list' },
+            { click: { text: 'Sort', css: 'th' } },
+            { click: { xpath: '//th' } },
+          ],
         },
       },
       'task.page_repro_bad',
       '- step 2: a locator needs exactly one',
+      '- step 3: click ',
       '- step 1: the first step must be goto',
       '- steps: at least one expect_text',
     );
