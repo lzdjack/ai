@@ -377,20 +377,22 @@ describe('④ 上限', () => {
     expect(performance.now() - t).toBeLessThan(500);
   });
 
-  it('文件夹里文件特别多：看有哪些文件时到时间也停', async () => {
+  it('文件夹里文件特别多：看有哪些文件时到时间也停，说没查成，不说没找到', async () => {
     for (let i = 0; i < 300; i++) put(`n${i}.log`, `${line(i)}\n`);
     const realpath = fsp.realpath.bind(fsp) as (p: string) => Promise<string>;
     const slow = vi.spyOn(fsp, 'realpath').mockImplementation((async (p: string) => {
       await new Promise((r) => setTimeout(r, 5));
       return realpath(p);
     }) as unknown as typeof fsp.realpath);
-    const paths = [path.join(logs, '*.log')];
-    expect(await find(paths, 'boom', {}, { waitMs: 50 })).toEqual({ items: [], truncated: true });
-    const a = await reader({ waitMs: 50 })(
-      '/check',
-      Buffer.from(JSON.stringify({ paths, timezone: null, mask_fields: [] })),
-    );
-    expect(a.status).toBe(504);
+    const place = { paths: [path.join(logs, '*.log')], timezone: null, mask_fields: [] };
+    const words = { query: 'boom', from: null, to: null, limit: 100 };
+    for (const [method, ask] of [
+      ['/search', { ...place, ...words }],
+      ['/check', place],
+    ] as const) {
+      const a = await reader({ waitMs: 50 })(method, Buffer.from(JSON.stringify(ask)));
+      expect(a.status).toBe(504);
+    }
     expect(slow.mock.calls.length).toBeLessThan(100);
   });
 

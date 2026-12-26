@@ -251,12 +251,7 @@ export function logReader(o: LogReaderOptions) {
     const to = a.to ? Date.parse(a.to) : null;
     const query = Buffer.from(a.query);
     const at: Found[] = [];
-    try {
-      for (const p of a.paths) at.push(await filesAt(p, roots, signal));
-    } catch (e) {
-      if (e instanceof Late) return { items: [], truncated: true };
-      throw e;
-    }
+    for (const p of a.paths) at.push(await filesAt(p, roots, signal));
     const all = [...new Map(at.flatMap((x) => x.files).map((f) => [f.real, f])).values()].sort(
       (x, y) => y.mtime - x.mtime,
     );
@@ -362,7 +357,11 @@ export function logReader(o: LogReaderOptions) {
         await file.h.close();
       }
     }
-    if (files.length && !opened && !truncated) return { problem: 'not_readable' };
+    if (files.length && !opened) {
+      // no file was looked in: that is no answer, never that there is nothing
+      if (signal.aborted) throw new Late();
+      if (!truncated) return { problem: 'not_readable' };
+    }
     sort();
     if (found.length > a.limit) truncated = true;
     const items: LogEntry[] = [];
