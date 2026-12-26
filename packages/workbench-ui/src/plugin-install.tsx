@@ -706,37 +706,111 @@ function EnvFields(p: {
         <span className="f12 t3">{t(keep ? 'mk.svc.env_keep_sub' : 'mk.svc.env_sub')}</span>
       </div>
       {env.map((e) => (
-        <div key={e.name}>
-          <div className="ob-flab">
-            {e.description || e.name}
-            {keep ? null : <i className="cc-field-req">*</i>}
-            <span className="mono">{e.name}</span>
-            {e.secret ? (
-              <span className="cc-tag cc-tag-n">
-                <LockIcon width={11} height={11} />
-                {t('mk.cfg.secret')}
-              </span>
-            ) : null}
-          </div>
-          <label className="ob-dinp">
-            <input
-              className="mono"
-              type={e.secret ? 'password' : 'text'}
-              autoComplete="off"
-              aria-label={e.description || e.name}
-              placeholder={keep ? t('mk.svc.env_keep') : undefined}
-              value={c.env[e.name] ?? ''}
-              onChange={(ev) => p.onChange({ ...c, env: { ...c.env, [e.name]: ev.target.value } })}
-            />
-          </label>
-        </div>
+        <EnvInput
+          key={e.name}
+          e={e}
+          keep={keep}
+          value={c.env[e.name] ?? ''}
+          onChange={(v) => p.onChange({ ...c, env: { ...c.env, [e.name]: v } })}
+        />
       ))}
-      {env.some((e) => e.secret) ? (
-        <div className="row g6 f12 t3" style={{ alignItems: 'flex-start', lineHeight: 1.55 }}>
-          <LockIcon width={12} height={12} style={{ flex: 'none', marginTop: 3 }} />
-          <span>{t('mk.svc.env_sealed', { name: name || t('mk.svc.exec_this') })}</span>
-        </div>
-      ) : null}
+      <EnvSealed env={env} name={name} />
+    </div>
+  );
+}
+
+/** One variable: what it is for, its name, and the box; keep: blank leaves the value there is. */
+function EnvInput(p: {
+  e: { name: string; description: string; secret?: boolean };
+  keep?: boolean;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const t = useT();
+  const { e } = p;
+  return (
+    <div>
+      <div className="ob-flab">
+        {e.description || e.name}
+        {p.keep ? null : <i className="cc-field-req">*</i>}
+        <span className="mono">{e.name}</span>
+        {e.secret ? (
+          <span className="cc-tag cc-tag-n">
+            <LockIcon width={11} height={11} />
+            {t('mk.cfg.secret')}
+          </span>
+        ) : null}
+      </div>
+      <label className="ob-dinp">
+        <input
+          className="mono"
+          type={e.secret ? 'password' : 'text'}
+          autoComplete="off"
+          aria-label={e.description || e.name}
+          placeholder={p.keep ? t('mk.svc.env_keep') : undefined}
+          value={p.value}
+          onChange={(ev) => p.onChange(ev.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+
+function EnvSealed(p: { env: { secret?: boolean }[]; name: string }) {
+  const t = useT();
+  if (!p.env.some((e) => e.secret)) return null;
+  return (
+    <div className="row g6 f12 t3" style={{ alignItems: 'flex-start', lineHeight: 1.55 }}>
+      <LockIcon width={12} height={12} style={{ flex: 'none', marginTop: 3 }} />
+      <span>{t('mk.svc.env_sealed', { name: p.name || t('mk.svc.exec_this') })}</span>
+    </div>
+  );
+}
+
+/** How many variables the version on offer adds, for the executor here to start it with. */
+export const addedEnv = (m: ModuleRow) => m.service?.upgrade_env?.filter((e) => e.added) ?? [];
+
+/**
+ * What has to be filled in to upgrade: the variables the new version adds. With 数据加密 on the values
+ * kept cannot be opened to add to them, so every one is asked for again.
+ */
+export function useUpgradeEnv(m: ModuleRow) {
+  const sealed = useSealed();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const fields = sealed ? (m.service?.upgrade_env ?? []) : addedEnv(m);
+  const blank = fields.filter((e) => !values[e.name]?.trim());
+  return {
+    fields,
+    sealed,
+    values,
+    setValues,
+    blank,
+    body: fields.length
+      ? { deploy_env: Object.fromEntries(fields.map((e) => [e.name, values[e.name] ?? ''])) }
+      : {},
+  };
+}
+
+/** 新版本启动要填的 (定稿图 `PC-插件市场-新版本要填启动变量`). */
+export function UpgradeEnvFields(p: { m: ModuleRow; env: ReturnType<typeof useUpgradeEnv> }) {
+  const t = useT();
+  const { fields, sealed, values, setValues } = p.env;
+  if (!fields.length) return null;
+  return (
+    <div className="col g12">
+      <div className="row g10">
+        <span className="mk-sec grow">{t('mk.rv.env')}</span>
+        <span className="f12 t3">{t(sealed ? 'mk.rv.env_all' : 'mk.rv.env_sub')}</span>
+      </div>
+      {fields.map((e) => (
+        <EnvInput
+          key={e.name}
+          e={e}
+          value={values[e.name] ?? ''}
+          onChange={(v) => setValues({ ...values, [e.name]: v })}
+        />
+      ))}
+      <EnvSealed env={fields} name={p.m.service?.executor?.name ?? ''} />
     </div>
   );
 }

@@ -68,6 +68,8 @@ export interface SourceSettings extends ConnectorSources {
   presetMarket?: string | null;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
+  /** the longest one plugin call may take on this deployment: a workspace's 调用上限 only shortens it */
+  callTimeoutMs?: number;
   /** hours between two reads of an external market (default 24, 06 §12.6 第 2 条) */
   marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */

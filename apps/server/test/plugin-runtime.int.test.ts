@@ -133,7 +133,7 @@ beforeAll(async () => {
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
-    sources: testSources(),
+    sources: { ...testSources(), callTimeoutMs: plugins.stepTimeoutMs },
     plugins,
   });
   await server.listen({ host: '127.0.0.1', port: 0 });
@@ -199,6 +199,7 @@ describe('由谁运行（M2v-4）', () => {
       service_url: null,
       executor: null,
       deploy_hosts: [],
+      upgrade_env: null,
     });
     expect((await row('b', hosted.id)).service).toMatchObject({ hosted: true, deploy: null });
   });
@@ -286,6 +287,12 @@ describe('由谁运行（M2v-4）', () => {
         call_limits: { timeout_seconds: 1, concurrency: 1, per_minute: 100 },
         rev: r.rev,
       });
+      // no longer than the server lets any call take
+      expect(
+        await call('b', 'PUT', `/modules/${self.id}/runtime`, {
+          call_limits: { timeout_seconds: 600, concurrency: 1, per_minute: 100 },
+        }),
+      ).toMatchObject({ status: 400, body: { code: 'module.timeout_over_server' } });
       hang = true;
       const started = Date.now();
       const stuck = press(self.id);
