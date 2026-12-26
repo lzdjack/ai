@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { remove } from '@cloudcraft/kernel-git/files';
+import ignore, { type Ignore } from 'ignore';
 import type {
   BrowserActParams,
   BrowserOpenParams,
@@ -80,7 +81,7 @@ export const COMPUTER_LIMITS: ComputerLimits = {
   keepCount: 4_096,
 };
 
-/** folders searching and listing never go into */
+/** folders searching never goes into, whatever git ignores */
 const SKIP = new Set(['.git', 'node_modules']);
 const WINDOWS = process.platform === 'win32';
 const WRAPPER = path.join(import.meta.dirname, 'wrapper.ts');
@@ -506,6 +507,33 @@ export function computerWorkspace(o: {
     return { entries };
   }
 
+  /** the .gitignore files above a place, the outermost first */
+  type Rules = { dir: string; rules: Ignore }[];
+
+  /**
+   * the rules inside `dir`, given those above it. Read here and not asked of git: a repository's own
+   * settings can make git run a program, and searching is not in the sandbox
+   */
+  function rulesIn(dir: string, above: Rules): Rules {
+    // a repository inside another one has only its own
+    const from = fs.existsSync(path.join(dir, '.git')) ? [] : above;
+    const file = path.join(dir, '.gitignore');
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    // like git, not through a link: that could lead out of the working folder
+    if (!st?.isFile() || st.size > limits.searchFileBytes) return from;
+    const rules = ignore({ ignorecase: false }).add(fs.readFileSync(file, 'utf8'));
+    return [...from, { dir, rules }];
+  }
+  /** the innermost file that says something about it decides */
+  function ignored(full: string, isDir: boolean, rules: Rules): boolean {
+    for (const r of rules.toReversed()) {
+      const rel = path.relative(r.dir, full).split(path.sep).join('/');
+      const said = r.rules.test(isDir ? `${rel}/` : rel);
+      if (said.ignored || said.unignored) return said.ignored;
+    }
+    return false;
+  }
+
   function search(
     p: { pattern: string; path?: string; regex?: boolean },
     b: Base,
@@ -523,12 +551,14 @@ export function computerWorkspace(o: {
     }
     const hits: FsSearchHit[] = [];
     let files = 0;
-    const walk = (dir: string): boolean => {
+    const walk = (dir: string, above: Rules): boolean => {
+      const rules = rulesIn(dir, above);
       for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
         if (SKIP.has(d.name)) continue;
         const full = path.join(dir, d.name);
+        if (ignored(full, d.isDirectory(), rules)) continue;
         if (d.isDirectory()) {
-          if (!walk(full)) return false;
+          if (!walk(full, rules)) return false;
           continue;
         }
         if (!d.isFile()) continue;
@@ -545,7 +575,16 @@ export function computerWorkspace(o: {
       }
       return true;
     };
-    const complete = walk(resolve(p.path, b));
+    const from = resolve(p.path, b);
+    // a folder asked for by name is searched even when ignored: then the rules that say so do not count
+    let above: Rules = [];
+    let dir = b.dir;
+    for (const name of path.relative(b.dir, from).split(path.sep).filter(Boolean)) {
+      above = rulesIn(dir, above);
+      dir = path.join(dir, name);
+      if (ignored(dir, true, above)) above = [];
+    }
+    const complete = walk(from, above);
     return { hits, more: !complete };
   }
 

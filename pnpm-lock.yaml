@@ -242,6 +242,9 @@ importers:
       '@cloudcraft/kernel-git':
         specifier: workspace:*
         version: link:../../packages/kernel-git
+      ignore:
+        specifier: 7.0.17
+        version: 7.0.17
       koffi:
         specifier: 3.5.1
         version: 3.5.1

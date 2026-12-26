@@ -106,3 +106,42 @@ it('分段读不会切开一个字；不是文字的内容、停在半个字上�
   file('whole', 'ab中');
   expect(await r('whole')).toMatchObject({ content: 'ab中', truncated: false });
 });
+
+it('搜索跳过 git 忽略的，直接指定被忽略的目录时照样搜', async () => {
+  const ws = workspace();
+  const found = async (dir?: string) => {
+    const r = (await ws.handle('fs.search', {
+      pattern: 'needle',
+      ...(dir ? { path: dir } : {}),
+    })) as { hits: { path: string }[] };
+    return r.hits.map((h) => h.path).sort();
+  };
+  file('app/.git/config', 'needle');
+  file('app/.gitignore', 'dist/\n*.log\n/only-here\n');
+  file('app/src/a.ts', 'needle');
+  file('app/src/a.log', 'needle');
+  file('app/dist/a.js', 'needle');
+  file('app/dist/deep/b.js', 'needle');
+  file('app/only-here', 'needle');
+  file('app/src/only-here', 'needle');
+  // a folder's own rules add to those above it, and may take one back
+  file('app/web/.gitignore', '!keep.log\ngen\n');
+  file('app/web/keep.log', 'needle');
+  file('app/web/gen/c.ts', 'needle');
+  file('app/src/gen/c.ts', 'needle');
+  // another repository inside has rules of its own only
+  file('app/lib/.git/config', '');
+  file('app/lib/x.log', 'needle');
+  const all = [
+    'app/lib/x.log',
+    'app/src/a.ts',
+    'app/src/gen/c.ts',
+    'app/src/only-here',
+    'app/web/keep.log',
+  ];
+  expect(await found()).toEqual(all);
+  expect(await found('app')).toEqual(all);
+  expect(await found('app/web')).toEqual(['app/web/keep.log']);
+  expect(await found('app/dist')).toEqual(['app/dist/a.js', 'app/dist/deep/b.js']);
+  expect(await found('app/dist/deep')).toEqual(['app/dist/deep/b.js']);
+});
