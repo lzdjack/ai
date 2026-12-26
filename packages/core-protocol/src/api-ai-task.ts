@@ -37,6 +37,8 @@ export const AiTaskBrief = Type.Object({
       kind: Type.Enum(['requirement', 'bug']),
     }),
   ),
+  /** 怎么干活：不是流程步骤的任务才有。子任务用拆它的那一步的说明，对话里开的用出厂的那份 */
+  how: Type.Optional(Type.String()),
   /** Bug 的复现步骤，从单子上抄 */
   repro: Nullable(Type.String()),
   /** 验收标准：一条一行 */

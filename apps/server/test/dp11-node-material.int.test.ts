@@ -24,6 +24,7 @@ import {
   type Notifications,
 } from '../src/realtime/notifications.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { createTask } from '../src/service/ai-task-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { localVault } from '../src/service/vault.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
@@ -320,6 +321,41 @@ describe('DP11c 工作流材料落为 material 项且不进工单对话（06 §1
     expect(brief).toBeGreaterThanOrEqual(0);
     expect(material).toBeGreaterThan(brief);
     expect(sessionDetail!.items.filter((x) => x.kind === 'assistant')).toHaveLength(1);
+
+    // 拆出来的子任务照这一步在画布上的说明做，那一步清空了就没有
+    const split = async (instructions: string | null) => {
+      await su.query(
+        `update flow_instances set plan = jsonb_set(plan, '{nodes}', (
+           select jsonb_agg(case when n->>'key' <> 'fix' then n
+             else jsonb_set(n, '{config}', (n->'config') - 'instructions' || $2::jsonb) end order by i)
+           from jsonb_array_elements(plan->'nodes') with ordinality x(n, i))) where id = $1`,
+        [flowId, JSON.stringify(instructions ? { instructions } : {})],
+      );
+      const { rows } = await su.query<{ id: string }>(
+        `select id from ai_tasks where session_id = $1`,
+        [task.session_id],
+      );
+      const { sessionId } = await withWorkspaceTx(db, A, (tx) =>
+        createTask(tx, A, {
+          title: '子任务',
+          goal: '改接口',
+          ticket: null,
+          acceptance: [],
+          constraints: [],
+          repoPaths: [],
+          paths: ['demo/web/api'],
+          aiNotes: null,
+          parentTaskId: rows[0]!.id,
+        }),
+      );
+      const posted = await su.query<{ how: string | null }>(
+        `select payload->'brief'->>'how' as how from ai_inbox where session_id = $1`,
+        [sessionId],
+      );
+      return posted.rows[0]!.how;
+    };
+    expect(await split('改接口先问人')).toBe('改接口先问人');
+    expect(await split(null)).toBeNull();
 
     // 3. 工单详情接口也不混入工作流材料
     const ticketDetail = (await call('GET', `${ws()}/tickets/${ticketId}`))

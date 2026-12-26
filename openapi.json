@@ -20937,6 +20937,9 @@
             },
             "nullable": true
           },
+          "how": {
+            "type": "string"
+          },
           "repro": {
             "type": "string",
             "nullable": true
@@ -39973,7 +39976,7 @@
               },
               "node_instructions": {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 4000
               }
             },
             "additionalProperties": false

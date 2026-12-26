@@ -25,6 +25,14 @@ export const AI_TASK_NODE_KINDS = ['acceptance_test', 'ai_agent'] as const;
 export const isAiTaskNode = (kind: string | null | undefined): boolean =>
   (AI_TASK_NODE_KINDS as readonly string[]).includes(kind ?? '');
 
+/** The text a new step of this kind starts with, as a dictionary key; null: nothing is told to it. */
+export const instructionsKey = (kind: string): string | null =>
+  kind === 'acceptance_test'
+    ? 'workflow.node.acceptance.instructions'
+    : kind === 'ai_agent'
+      ? 'workflow.node.fix.instructions'
+      : null;
+
 export const WORKFLOW_PHASES = ['execution', 'delivery'] as const;
 export const WORKFLOW_EDGE_KINDS = ['next', 'on_fail', 'rework'] as const;
 export const WORKFLOW_PRESETS = [
@@ -42,6 +50,9 @@ export type WorkflowPreset = (typeof WORKFLOW_PRESETS)[number];
  * the host undoes whatever the step changed; `submit_delivery`: the host tool that ends the step.
  */
 export const AI_STEP_TOOLS = ['browser', 'edit_code', 'submit_delivery'] as const;
+
+/** The longest text a step's instructions may have. */
+export const NODE_INSTRUCTIONS_MAX = 4000;
 
 /** Checks a machine-check node runs (06 §5.1 deterministic_verify). */
 export const VERIFY_CHECKS = ['build', 'typecheck', 'unit', 'replay'] as const;
@@ -104,7 +115,7 @@ export const WorkflowNode = Type.Object(
       {
         /** P3 of 06 §5.9: loaded in this step only */
         skills: Type.Array(SkillMount, { maxItems: 20 }),
-        node_instructions: Type.String({ maxLength: 2000 }),
+        node_instructions: Type.String({ maxLength: NODE_INSTRUCTIONS_MAX }),
       },
       { additionalProperties: false },
     ),

@@ -4,6 +4,7 @@
 // Titles are data once a project uses a preset (people rename them), so they are written in the
 // workspace's language when the preset is copied.
 import {
+  instructionsKey,
   snakePosition,
   type WorkflowEdge,
   type WorkflowGraph,
@@ -17,6 +18,7 @@ type NodeSpec = Pick<WorkflowNode, 'key' | 'phase' | 'node_kind'> &
 
 function node(s: NodeSpec, i: number): WorkflowNode {
   const text = s.text ?? s.key;
+  const how = instructionsKey(s.node_kind);
   return {
     key: s.key,
     title: s.title ?? tr(`workflow.node.${text}.title`),
@@ -28,9 +30,8 @@ function node(s: NodeSpec, i: number): WorkflowNode {
     config: s.config ?? {},
     skill_bindings: s.skill_bindings ?? {
       skills: [],
-      // how the tests are to be written: the step's own text, for the team to read and change
-      node_instructions:
-        s.node_kind === 'acceptance_test' ? tr('workflow.node.acceptance.instructions') : '',
+      // how an AI step is to work: the step's own text, for the team to read and change
+      node_instructions: how ? tr(how) : '',
     },
     // steps with outside effects run once and wait for a person (06 §2.4 retry_policy)
     retry_policy: s.retry_policy ?? { max_attempts: 1 },

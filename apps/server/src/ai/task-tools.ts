@@ -157,9 +157,9 @@ async function tellStopped(d: WorkToolDeps, call: AiToolCall, taskId: string, mi
 const askPerson = (d: WorkToolDeps) =>
   defineAiTool({
     name: ASK_PERSON_TOOL,
-    version: '2',
+    version: '3',
     description:
-      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge at all. blocked: you truly cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
+      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge yourself, unless the instructions of this step tell you to ask people about it. blocked: you cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else, or something those instructions leave to people). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
     parameters: obj({
       question: str({ minLength: 1, maxLength: 1000 }),
       why: opt(str({ maxLength: 1000 })),

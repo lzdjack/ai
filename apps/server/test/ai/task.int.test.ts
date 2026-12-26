@@ -33,6 +33,7 @@ import {
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import { readAiTask } from '../../src/service/ai-task-service.ts';
+import { tr } from '../../src/service/i18n.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources, type Space } from '../fixtures.ts';
@@ -422,6 +423,8 @@ describe('AI 同事的任务', () => {
     const child = await settled(detail.subtasks[0]!.session_id, SUMMARY);
     expect(child.items[0]!.brief).toMatchObject({
       paths: ['demo/web/api'],
+      // 对话里开的任务、它拆出来的：照出厂的说明，任务单上看得到
+      how: tr('workflow.node.fix.instructions'),
       parent_task_id: detail.task.id,
       work_item: { no: 'M-7' },
       repos: [{ path: 'demo/web' }],

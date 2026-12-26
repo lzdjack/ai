@@ -34,6 +34,7 @@ import {
 import {
   WORKFLOW_NODE_SIZE,
   WORKFLOW_PRESETS,
+  instructionsKey,
   pluginStepKey,
   validateWorkflow,
   type ProjectSkillView,
@@ -634,20 +635,13 @@ function Editor(p: WorkflowEditorProps) {
       canAcceptance: (to) => !!graph && canInsertAcceptance(graph, to),
       insert: (from, to, kind, step) => {
         if (!graph) return;
+        const how = instructionsKey(kind);
         const r = step
           ? insertNode(graph, from, to, kind, step.title, {
               plugin_id: step.plugin_id,
               step_id: step.step_id,
             })
-          : insertNode(
-              graph,
-              from,
-              to,
-              kind,
-              t(`wfe.new.${kind}`),
-              {},
-              kind === 'acceptance_test' ? t('workflow.node.acceptance.instructions') : '',
-            );
+          : insertNode(graph, from, to, kind, t(`wfe.new.${kind}`), {}, how ? t(how) : '');
         setOpenEdge(null);
         setSel(r.key);
         edit(r.graph);
