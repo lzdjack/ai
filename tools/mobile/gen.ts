@@ -23,6 +23,38 @@ function sh(cmd: string, args: string[]) {
   return r.stdout;
 }
 
+type Json = Record<string, unknown>;
+const pascal = (s: string) =>
+  s.replace(/(^|[^A-Za-z0-9]+)([A-Za-z0-9])/g, (_, __, c: string) => c.toUpperCase());
+
+/** swagger_parser names an inline type after its field alone. When an object and a set of choices share the field's
+ *  name, one can come out as the other: `LogSourceRow.place` was read as the choices of a plugin page's `place`, and
+ *  the whole answer failed (SE10c). Such an object gets a name with its owner's in front, `LogSourceRowPlace`. */
+function nameClashing(api: { components: { schemas: Record<string, Json> } }) {
+  const { schemas } = api.components;
+  const choices = new Set<string>();
+  const objects: { holder: Json; key: string; name: string; type: string }[] = [];
+  const walk = (s: Json, owner: string, field: string | null) => {
+    if (field && s.enum) choices.add(field);
+    for (const [k, v] of Object.entries((s.properties ?? {}) as Record<string, Json>)) {
+      const name = pascal(k);
+      if (v.properties)
+        objects.push({ holder: s.properties as Json, key: k, name, type: owner + name });
+      walk(v, owner + name, name);
+    }
+    if (s.items) walk(s.items as Json, owner, field);
+  };
+  for (const [name, s] of Object.entries(schemas)) walk(s, name, null);
+  const hit = objects.filter((o) => choices.has(o.name) && !schemas[o.type]);
+  for (const o of hit) {
+    const { nullable, ...rest } = o.holder[o.key] as Json;
+    schemas[o.type] = rest;
+    const ref = { $ref: `#/components/schemas/${o.type}` };
+    o.holder[o.key] = nullable ? { allOf: [ref], nullable } : ref;
+  }
+  return hit.map((o) => o.type);
+}
+
 /** swagger_parser names an untagged union's class `<Name>Sealed` but leaves the references as `<Name>`
  *  (02「接口描述 openapi.json」): point those files at the sealed class. */
 function fixSealedRefs(dir: string) {
@@ -146,6 +178,12 @@ for (const dir of ['lib/gen', 'lib/l10n'])
   fs.rmSync(path.join(APP, dir), { recursive: true, force: true });
 for (const f of fs.globSync('lib/api/**/*.dart', { cwd: APP }))
   if (!f.endsWith('.g.dart')) fs.rmSync(path.join(APP, f));
+const api = JSON.parse(fs.readFileSync(path.join(ROOT, 'openapi.json'), 'utf8')) as Parameters<
+  typeof nameClashing
+>[0];
+const renamed = nameClashing(api);
+fs.mkdirSync(path.join(APP, '.dart_tool'), { recursive: true });
+fs.writeFileSync(path.join(APP, '.dart_tool/openapi.json'), JSON.stringify(api));
 sh('dart', ['run', 'swagger_parser']);
 const sealed = fixSealedRefs(path.join(APP, 'lib/api/models'));
 const sealedKeys = fixSealedKeys(path.join(APP, 'lib/api/models'));
@@ -162,5 +200,5 @@ for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])
   fs.copyFileSync(path.join(ROOT, 'packages/ui-kit/src/assets', f), path.join(APP, 'assets', f));
 sh('dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
 console.log(
-  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处、字段名 ${sealedKeys} 处、可重复的查询参数 ${queries} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
+  `手机端生成完成：接口客户端（重名的类型改名 ${renamed.length} 个、修正联合类型引用 ${sealed} 处、字段名 ${sealedKeys} 处、可重复的查询参数 ${queries} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
 );

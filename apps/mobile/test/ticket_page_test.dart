@@ -834,7 +834,27 @@ class TicketServer implements HttpClientAdapter {
     }
     if (route == 'GET /v1/workspaces/ws1/projects/p1/log-sources') {
       return _json(200, {
-        'items': <Object>[],
+        'items': [
+          {
+            'id': 'ls1',
+            'name': '考勤接口',
+            'environment_id': 'e1',
+            'environment_name': '测试环境',
+            'env_tier': 'test',
+            'kind': 'files',
+            'enabled': true,
+            'timezone': null,
+            'place': {'name': 'Windows 笔记本', 'online': true, 'paths': 1},
+            'location': {
+              'kind': 'files',
+              'runner_id': 'r1',
+              'paths': ['/data/logs/a.log'],
+            },
+            'last_check': {'at': '2026-12-25T06:00:00.000Z', 'timed': true, 'line': 'x'},
+            'last_lookup': null,
+            'rev': 1,
+          },
+        ],
         'settings': {'raw_viewers': rawViewers, 'mask_fields': <Object>[]},
         'rev': 1,
         'can_manage': false,
