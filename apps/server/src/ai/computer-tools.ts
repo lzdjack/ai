@@ -38,7 +38,7 @@ import { relayFrame } from '../service/runner-relay.ts';
 import { COMPUTER_SERVER } from '@cloudcraft/docker-sandbox';
 import type { Vault } from '../service/vault.ts';
 import { folderPushPolicy, recordFolderPush } from '../service/git-proxy.ts';
-import { checkoutNote, checkoutScript, holdingOf } from './task-workspace.ts';
+import { checkoutNote, checkoutScript, depsNote, depsScript, holdingOf } from './task-workspace.ts';
 import { ownerOf, Refused } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
@@ -60,6 +60,8 @@ export const COMPUTER_TOOL_DEFAULTS: ComputerToolSettings = {
 
 /** 检出任务的仓库最多等多久（第一次要整个克隆下来） */
 const CHECKOUT_MS = 10 * 60_000;
+/** 检出后装依赖最多等多久；到点停下，AI 接着干 */
+const DEPS_MS = 5 * 60_000;
 /** 回合停下时先让命令自己结束，过了这么久还在就强行结束 */
 const KILL_AFTER_MS = 3_000;
 
@@ -185,15 +187,27 @@ export function computerLink(
     const { userId, ws } = ownerOf(call);
     const g = await vault!.taskGit(ws, userId, taskId);
     if (!g) return;
-    const runId = `checkout:${call.idempotencyKey}`;
-    await send(call, 'process.start', {
-      call_id: runId,
-      command: checkoutScript(g, COMPUTER_SERVER),
-      timeout_ms: CHECKOUT_MS,
-    });
+    const r = await finished(call, 'checkout', checkoutScript(g, COMPUTER_SERVER), CHECKOUT_MS);
+    if (r.code !== 0)
+      throw new ComputerRefused(`task.checkout_failed ${r.code === null ? 'timed out' : r.out}`);
+    // 直接用成员这台电脑的（没有隔离）：每条命令都要问本人，系统也不替他装
+    const direct = (await mine(call))?.isolation === 'host';
+    const deps = direct ? null : await finished(call, 'deps', depsScript(g), DEPS_MS);
+    checkedOut.set(
+      call,
+      [checkoutNote(g), deps ? depsNote(deps.out, deps.code !== null) : '']
+        .filter(Boolean)
+        .join('\n'),
+    );
+  }
+
+  /** 系统自己在电脑里跑一段脚本，等它结束；到点没结束 code 是 null */
+  async function finished(call: AiToolCall, what: string, command: string, timeoutMs: number) {
+    const runId = `${what}:${call.idempotencyKey}`;
+    await send(call, 'process.start', { call_id: runId, command, timeout_ms: timeoutMs });
     let offset = 0;
     let out = '';
-    const until = Date.now() + CHECKOUT_MS;
+    const until = Date.now() + timeoutMs;
     for (;;) {
       const r = await send<ProcessReadResult>(
         call,
@@ -203,12 +217,8 @@ export function computerLink(
       );
       out = (out + r.data).slice(-4_000);
       offset = r.offset;
-      if (r.exited) {
-        if (r.exited.code !== 0) throw new ComputerRefused(`task.checkout_failed ${out.trim()}`);
-        checkedOut.set(call, checkoutNote(g));
-        return;
-      }
-      if (Date.now() >= until) throw new ComputerRefused('task.checkout_failed timed out');
+      if (r.exited) return { code: r.exited.timed_out ? null : r.exited.code, out: out.trim() };
+      if (Date.now() >= until) return { code: null, out: out.trim() };
     }
   }
   const env = async (who: AiToolWho) => (who.userId ? ((await mine(who))?.id ?? null) : null);

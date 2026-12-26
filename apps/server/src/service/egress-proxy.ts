@@ -20,7 +20,7 @@ import {
   type AiEgressOutcome,
 } from '@cloudcraft/core-protocol';
 import { addressKind, pinnedLookup, resolveHost } from '@cloudcraft/egress-net';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { codeHostWriteOn } from '../ai/guard.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { withWorkspaceTx } from '../db/client.ts';
@@ -41,6 +41,7 @@ import type { EgressCa } from './egress-tls.ts';
 import type { ServerComputerKind } from '@cloudcraft/docker-sandbox';
 import { credentialOf } from './secrets.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
+import { effective } from './source-service.ts';
 
 const RELAY_LABEL = 'egress-relay';
 const PLACEHOLDER_LABEL = 'egress-placeholder';
@@ -123,8 +124,8 @@ interface Rule {
   port: number | null;
   pathPrefix: string;
   write: boolean;
-  /** 不是人写的规则：任务所属项目登记的测试环境，自动只读放行 */
-  testEnv?: true;
+  /** 不是人写的规则，自动只读放行：任务所属项目登记的测试环境；任务的仓库装依赖用的公共包源 */
+  auto?: 'test_env' | 'packages';
 }
 
 interface Policy {
@@ -195,7 +196,9 @@ export async function loadEgressPolicy(
           };
         }),
         // 排在后面：人写的规则先对上
-        ...(kind === 'task' ? await testEnvRules(tx, id.env) : []),
+        ...(kind === 'task'
+          ? [...(await testEnvRules(tx, id.env)), ...(await packageRules(tx, id.env))]
+          : []),
       ],
       secrets,
       codeHosts,
@@ -246,10 +249,43 @@ async function testEnvRules(tx: Orm, envId: string): Promise<Rule[]> {
         // 页面的脚本、图片、接口不一定在入口地址下面，整站都能读
         pathPrefix: '/',
         write: false,
-        testEnv: true as const,
+        auto: 'test_env' as const,
       },
     ];
   });
+}
+
+/** 各包管理器默认从哪下载；公司自己的包源不在这里，要连就写规则 */
+const PACKAGE_HOSTS = {
+  pnpm: ['registry.npmjs.org'],
+  npm: ['registry.npmjs.org'],
+  yarn: ['registry.yarnpkg.com', 'registry.npmjs.org'],
+} as const;
+
+/** 这台电脑的任务装依赖要连的公共包源（用户定，2026-12-26）：只看任务的仓库用的包管理器，只能下载 */
+async function packageRules(tx: Orm, envId: string): Promise<Rule[]> {
+  const targets = await tx
+    .select({
+      repoId: repoTargets.repoId,
+      autoDetectedMeta: repoTargets.autoDetectedMeta,
+      manualOverrides: repoTargets.manualOverrides,
+    })
+    .from(aiTasks)
+    .innerJoin(repoTargets, eq(repoTargets.repoId, sql`any(${aiTasks.repos})`))
+    .where(and(eq(aiTasks.envId, envId), isNull(repoTargets.deletedAt)));
+  const hosts = new Map<string, string>();
+  for (const t of targets) {
+    const pm = effective(t)?.package_manager;
+    for (const host of pm ? PACKAGE_HOSTS[pm] : []) hosts.set(host, t.repoId);
+  }
+  return [...hosts].map(([host, id]) => ({
+    id,
+    host,
+    port: 443,
+    pathPrefix: '/',
+    write: false,
+    auto: 'packages' as const,
+  }));
 }
 
 /** 空间接入的代码仓库所在的网站 */
@@ -408,9 +444,11 @@ export async function startEgressProxy(o: {
     for (const ip of ips) {
       const k = addressKind(ip);
       if (k === 'never') throw new Blocked('egress.metadata_address');
-      if (!ruled && k !== 'public') throw new Blocked('egress.private_address');
+      // 公共包源只该在公网上
+      const open = ruled && !rules.every((r) => r.auto === 'packages');
+      if (!open && k !== 'public') throw new Blocked('egress.private_address');
       // 登记环境的人不一定管得了出网：回环是服务端这台机器自己的服务，只认管理员写的规则
-      if (k === 'loopback' && ruled && rules.every((r) => r.testEnv))
+      if (k === 'loopback' && ruled && rules.every((r) => r.auto))
         throw new Blocked('egress.private_address');
     }
     return ips;
@@ -435,7 +473,9 @@ export async function startEgressProxy(o: {
         codeHostWrite = true;
       }
     } else if (!rule.write && !SAFE.has(method))
-      throw new Blocked(rule.testEnv ? 'egress.test_env_read_only' : 'egress.read_only');
+      throw new Blocked(
+        rule.auto === 'test_env' ? 'egress.test_env_read_only' : 'egress.read_only',
+      );
     if ((path + search).includes(PLACEHOLDER_PREFIX)) throw new Blocked('egress.secret_in_url');
     const used = { rule: null as string | null };
     const out: http.OutgoingHttpHeaders = {};
