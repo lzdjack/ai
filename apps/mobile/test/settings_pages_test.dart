@@ -174,6 +174,55 @@ class _Server implements HttpClientAdapter {
       'stats': {'runners_online': 2, 'requests': 318, 'failed': 0, 'avg_ms': 2300},
       'changes': <Object>[],
     },
+    'GET $_ws/ai-roles' => _page([
+      {
+        'role': 'colleague',
+        'name': 'AI 同事',
+        'description': '和人对话、做任务时',
+        'skill': {
+          'stage': 'colleague',
+          'skill_id': 's1',
+          'skill_name': 'AI 同事（团队版）',
+          'version_no': 2,
+          'follows_latest': true,
+          'builtin': false,
+          'fallback': false,
+          'can_edit': true,
+        },
+        'body': '先说结论',
+        'can_write': true,
+        'groups': [
+          {
+            'key': 'colleague',
+            'title': null,
+            'rules': [
+              {'key': 'release', 'label': '不能审核、合入、发布', 'text': 'You cannot approve'},
+            ],
+            'tools': [
+              {'name': 'find_tickets', 'label': '查工单', 'text': 'Searches'},
+            ],
+          },
+        ],
+      },
+      {
+        'role': 'reviewer',
+        'name': '自动审查',
+        'description': '先看该不该放行',
+        'skill': null,
+        'body': null,
+        'can_write': false,
+        'groups': [
+          {
+            'key': 'reviewer',
+            'title': null,
+            'rules': [
+              {'key': 'format', 'label': '只回答放不放行', 'text': 'Answer'},
+            ],
+            'tools': <Object>[],
+          },
+        ],
+      },
+    ]),
     _ => null,
   };
 
@@ -359,6 +408,18 @@ void main() {
     expect(find.text('要人点'), findsNWidgets(2));
     expect(find.text('318 次'), findsOneWidget);
     expect(find.text('2.3 秒'), findsOneWidget);
+    await t.drag(find.byType(ListView).last, const Offset(0, -900));
+    await t.pumpAndSettle();
     expect(find.text('连接、上限和提示词，到电脑上改。'), findsOneWidget);
+
+    // 给 AI 的说明：改过的写着「改过」，点开看怎么做、固定的规则和工具；自动审查全是固定的
+    expect(find.text('改过'), findsOneWidget);
+    expect(find.text('固定'), findsOneWidget);
+    await _tap(t, 'AI 同事');
+    expect(find.text('先说结论'), findsOneWidget);
+    expect(find.text('照「AI 同事（团队版）」第 2 版'), findsOneWidget);
+    expect(find.text('不能审核、合入、发布'), findsOneWidget);
+    expect(find.text('查工单'), findsOneWidget);
+    expect(find.text('You cannot approve'), findsNothing);
   });
 }

@@ -41,6 +41,11 @@ String skillPlaces(SkillListItem s, L l) {
       switch (x) {
         'triage' => l.skUseStageTriage,
         'layout' => l.skUseStageLayout,
+        'colleague' => l.skUseStageColleague,
+        'routine' => l.skUseStageRoutine,
+        'same' => l.skUseStageSame,
+        'second_review' => l.skUseStageSecondReview,
+        'learning' => l.skUseStageLearning,
         _ => x,
       },
     if (u.workflows > 0) l.skUseWorkflows(u.workflows),

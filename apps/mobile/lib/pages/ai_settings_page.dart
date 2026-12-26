@@ -1,14 +1,16 @@
 // 设置 → 全局 AI (定稿图 `移动端-设置-项目和全局AI` screen 3): whether the model answers, what Bot may do, the
-// limits and today's numbers. Read only: they are changed on the computer (packages/workbench-ui/src/settings-ai.tsx).
+// limits, today's numbers and what each AI is told (ai_role_page.dart). Read only: they are changed on the computer (packages/workbench-ui/src/settings-ai.tsx).
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/lessons.dart';
+import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
+import 'ai_role_page.dart';
 
 class AiSettingsPage extends ConsumerWidget {
   const AiSettingsPage({super.key});
@@ -17,6 +19,7 @@ class AiSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = L.of(context);
     final c = context.cc;
+    final roles = ref.watch(aiRolesProvider);
     return CcReadPage<AiSettingsView>(
       back: l.setTitle,
       title: l.setNavAi,
@@ -75,6 +78,22 @@ class AiSettingsPage extends ConsumerWidget {
               CcKv(l.aiActProduction, l.mSetByHand, tone: c.text3),
             ],
           ),
+          CcSection(l.airTitle),
+          if (roles.value case final all?)
+            CcCard(
+              children: [
+                for (final r in all)
+                  CcTwoLines(
+                    title: r.name,
+                    sub: r.description,
+                    trailing: AiRoleTag(r),
+                    onTap: () =>
+                        Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => AiRolePage(r.role))),
+                  ),
+              ],
+            )
+          else if (roles.hasError)
+            CcErrorText(ApiFailure.from(roles.error!).message),
           CcSection(l.aiLim),
           CcCard(
             children: [
