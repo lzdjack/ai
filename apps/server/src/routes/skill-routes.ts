@@ -4,6 +4,8 @@ import {
   ImportSkillLinkRequest,
   SaveSkillDraftRequest,
   SetProjectSkillRequest,
+  AiRoleList,
+  SaveStageBodyRequest,
   SetSkillStageRequest,
   SkillRolloutRequest,
   SkillVersionRequest,
@@ -19,10 +21,13 @@ import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
+import type { AiTool } from '../ai/tools.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
-import { listSkillStages, setSkillStage } from '../service/skill-stages.ts';
+import { localeOf } from '../service/i18n.ts';
+import { listAiRoles } from '../service/ai-roles-service.ts';
+import { listSkillStages, saveStageBody, setSkillStage } from '../service/skill-stages.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -33,7 +38,13 @@ const ProjectSkill = Type.Object({ ws: uuid, id: uuid, sid: uuid });
 const Stage = Type.Object({ ws: uuid, stage: Type.String({ maxLength: 60 }) });
 type P = Partial<Static<typeof ProjectSkill>> & { ws: string };
 
-export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
+export function skillRoutes(
+  app: FastifyInstance,
+  db: Db,
+  a: AccountSettings,
+  s: SourceSettings,
+  aiTools: readonly AiTool[],
+) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -73,6 +84,20 @@ export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s:
       const { ws, stage } = req.params as Static<typeof Stage>;
       return setSkillStage(db, user(req), ws, stage, req.body as never);
     },
+  );
+  app.put(
+    '/v1/workspaces/:ws/skill-stages/:stage/body',
+    { schema: { params: Stage, body: SaveStageBodyRequest, response: { 200: SkillStageView } } },
+    async (req) => {
+      const { ws, stage } = req.params as Static<typeof Stage>;
+      return saveStageBody(db, user(req), ws, stage, req.body as never);
+    },
+  );
+  app.get(
+    '/v1/workspaces/:ws/ai-roles',
+    { schema: { params: Workspace, response: { 200: AiRoleList } } },
+    async (req) =>
+      listAiRoles(db, aiTools, user(req), p(req).ws, localeOf(req.headers['accept-language'])),
   );
   app.post(
     '/v1/workspaces/:ws/skills/read-link',

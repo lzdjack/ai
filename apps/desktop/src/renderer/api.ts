@@ -135,6 +135,7 @@ import type {
   SkillDetail,
   SkillLinkFile,
   SkillList,
+  AiRoleList,
   SkillStageList,
   SkillStageView,
   CodeService,
@@ -837,6 +838,9 @@ export function platformCalls(ws: string): PlatformCalls {
     skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
     requestStats: (days) => call<RequestStats>('GET', `${w}/requests/stats?days=${days}`),
+    aiRoles: () => call<AiRoleList>('GET', `${w}/ai-roles`).then((r) => r.items),
+    saveStageBody: (stage, body) =>
+      call<SkillStageView>('PUT', `${w}/skill-stages/${encodeURIComponent(stage)}/body`, body),
     skillStages: () => call<SkillStageList>('GET', `${w}/skill-stages`).then((r) => r.items),
     setSkillStage: (stage, body) =>
       call<SkillStageView>('PUT', `${w}/skill-stages/${encodeURIComponent(stage)}`, body),

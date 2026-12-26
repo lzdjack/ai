@@ -155,8 +155,18 @@ const BUILTINS: {
     text: 'intake_triage',
     loadMode: 'on_demand',
     defaultOn: false,
-    version: 3,
+    version: 4,
   },
+  // 下面几份是各个 AI 岗位「怎么做」的默认写法（06 §16.26），固定规则在 ai/role-rules.ts
+  ...(['colleague', 'routine', 'same_problem', 'second_review', 'learning'] as const).map(
+    (text) => ({
+      key: text.replaceAll('_', '-'),
+      text,
+      loadMode: 'on_demand' as const,
+      defaultOn: false,
+      version: 1,
+    }),
+  ),
 ];
 
 async function officialSkills(tx: Tx) {
@@ -764,7 +774,7 @@ const summaryOf = (body: string, summary?: string) =>
   (summary?.trim() || body.trim().split('\n')[0]!).slice(0, 120);
 
 /** A key not taken yet in the same scope: `base`, then `base-2`, `base-3` … */
-async function freeKey(tx: Tx, base: string, projectId: string | null) {
+export async function freeKey(tx: Tx, base: string, projectId: string | null) {
   const taken = new Set(
     (
       await tx
@@ -820,7 +830,7 @@ export async function createSkillFromLessons(
   });
 }
 
-async function createSkillTx(
+export async function createSkillTx(
   tx: Tx,
   ctx: ActorCtx,
   userId: string,
@@ -1002,14 +1012,21 @@ export function addSkillVersion(
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await mustManage(tx, userId);
-    const s = await editable(tx, skillId);
-    await newVersion(tx, ctx, s, req);
-    const next =
-      s.status === 'active'
-        ? await updateRow(tx, ctx, skills, s.id, { publishedAt: sql`now()` })
-        : s;
-    return detail(tx, ctx, userId, next);
+    return detail(tx, ctx, userId, (await addVersionTx(tx, ctx, skillId, req)).skill);
   });
+}
+
+export async function addVersionTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  skillId: string,
+  req: SkillVersionRequest,
+) {
+  const s = await editable(tx, skillId);
+  const version = await newVersion(tx, ctx, s, req);
+  const skill =
+    s.status === 'active' ? await updateRow(tx, ctx, skills, s.id, { publishedAt: sql`now()` }) : s;
+  return { skill, version };
 }
 
 async function upsertProjectSkill(

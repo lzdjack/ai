@@ -960,3 +960,57 @@
   color: var(--ink-red);
   font-weight: 600;
 }
+
+/* 全局 AI ·「给 AI 的说明」（06 §16.26） */
+.air-row {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.air-cell {
+  min-width: 0;
+}
+.air-go {
+  flex: none;
+  min-width: 58px;
+  text-align: right;
+}
+.air-hint {
+  line-height: 1.6;
+}
+.air-text,
+.air-list {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.air-text {
+  white-space: pre-wrap;
+}
+.air-list {
+  padding-left: 30px;
+}
+.air-list li + li {
+  margin-top: 4px;
+}
+.air-area {
+  line-height: 1.7;
+}
+.air-raw {
+  margin: 2px 0 6px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.air-tools.is-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 20px;
+}
+.air-tool {
+  padding: 5px 0;
+  min-width: 0;
+}

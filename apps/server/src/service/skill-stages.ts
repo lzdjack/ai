@@ -2,17 +2,25 @@
 // 存在 skill_stage_bindings，取用只有 resolveStageSkill 一个入口。
 import {
   grants,
+  type SaveStageBodyRequest,
   type SetSkillStageRequest,
   type SkillStageList,
   type SkillStageView,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { skills, skillStageBindings, skillVersions } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { ensureBuiltinSkills } from './skill-service.ts';
+import { tr } from './i18n.ts';
+import {
+  addVersionTx,
+  canManageSkills,
+  createSkillTx,
+  ensureBuiltinSkills,
+  freeKey,
+} from './skill-service.ts';
 
 export interface SkillStage {
   stage: string;
@@ -25,6 +33,11 @@ export interface SkillStage {
 export const SKILL_STAGES = [
   { stage: 'triage', builtinKey: 'intake-triage', permission: 'core:team_agent:manage' },
   { stage: 'layout', builtinKey: 'layout', permission: 'core:layouts:manage' },
+  { stage: 'colleague', builtinKey: 'colleague', permission: 'core:workspace:manage' },
+  { stage: 'routine', builtinKey: 'routine', permission: 'core:workspace:manage' },
+  { stage: 'same', builtinKey: 'same-problem', permission: 'core:team_agent:manage' },
+  { stage: 'second_review', builtinKey: 'second-review', permission: 'core:workspace:manage' },
+  { stage: 'learning', builtinKey: 'learning', permission: 'core:workspace:manage' },
 ] as const satisfies readonly SkillStage[];
 
 export type SkillStageKey = (typeof SKILL_STAGES)[number]['stage'];
@@ -135,6 +148,19 @@ async function view(
   };
 }
 
+/** 每个环节现在照的那份，连正文；`can_write`：能直接改正文（换得了，也改得了 Skill） */
+export async function stageTexts(tx: Tx, ctx: ActorCtx, userId: string) {
+  const perms = await permissionsOf(tx, userId);
+  const manage = await canManageSkills(tx, userId);
+  const out = new Map<string, { view: SkillStageView; body: string; canWrite: boolean }>();
+  for (const s of SKILL_STAGES) {
+    const { skill } = await resolve(tx, ctx, s);
+    const v = await view(tx, ctx, s, perms);
+    out.set(s.stage, { view: v, body: skill.body, canWrite: v.can_edit && manage });
+  }
+  return out;
+}
+
 export function listSkillStages(db: Db, userId: string, ws: string): Promise<SkillStageList> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const perms = await permissionsOf(tx, userId);
@@ -160,17 +186,78 @@ export function setSkillStage(
       throw new ApiFailure(403, 'auth.forbidden', { permission: s.permission });
     if (req.skill_id && !(await published(tx, eq(skills.id, req.skill_id), req.version_no)))
       throw new ApiFailure(409, 'skill.stage_unavailable');
-    // 两个人同时第一次选：后一个等前一个写完再改那一行
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:skill_stage'), hashtext(${`${ws}:${stage}`}))`,
+    await lockStage(tx, ws, stage);
+    await bind(tx, ctx, stage, req.skill_id, req.skill_id ? req.version_no : null);
+    return view(tx, ctx, s, perms);
+  });
+}
+
+/** 两个人同时改一个环节：后一个等前一个写完 */
+const lockStage = (tx: Tx, ws: string, stage: string) =>
+  tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:skill_stage'), hashtext(${`${ws}:${stage}`}))`,
+  );
+
+async function bind(
+  tx: Tx,
+  ctx: ActorCtx,
+  stage: string,
+  skillId: string | null,
+  versionNo: number | null,
+) {
+  const b = await bindingOf(tx, stage);
+  if (b) await updateRow(tx, ctx, skillStageBindings, b.id, { skillId, versionNo });
+  else await insertRow(tx, ctx, skillStageBindings, { stage, skillId, versionNo });
+}
+
+/**
+ * 直接改这个环节的做法（06 §16.26）：照的是平台内置的，就写进团队自己的那份（没有就建一份）并换成照它；已经是团队自己的，
+ * 出一个新版。内置那份不动，「恢复默认」就是换回去。
+ */
+export function saveStageBody(
+  db: Db,
+  userId: string,
+  ws: string,
+  stage: string,
+  req: SaveStageBodyRequest,
+): Promise<SkillStageView> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const s = SKILL_STAGES.find((x) => x.stage === stage);
+    if (!s) throw new ApiFailure(404, 'skill.stage_unknown');
+    const perms = await permissionsOf(tx, userId);
+    if (!grants(perms, s.permission))
+      throw new ApiFailure(403, 'auth.forbidden', { permission: s.permission });
+    if (!(await canManageSkills(tx, userId)))
+      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
+    await lockStage(tx, ws, stage);
+    const { skill: now, followsLatest } = await resolve(tx, ctx, s);
+    if (now.id !== req.base_skill_id || now.version !== req.base_version_no)
+      throw new ApiFailure(409, 'common.rev_conflict');
+    const [row] = await tx.select().from(skills).where(eq(skills.id, now.id));
+    if (row!.provenance !== 'official') {
+      const { version } = await addVersionTx(tx, ctx, now.id, { body: req.body });
+      if (!followsLatest) await bind(tx, ctx, stage, now.id, version.versionNo);
+      return view(tx, ctx, s, perms);
+    }
+    const key = `${s.builtinKey}-team`;
+    const own = await published(
+      tx,
+      and(eq(skills.skillKey, key), ne(skills.provenance, 'official')),
+      null,
     );
-    const values = {
-      skillId: req.skill_id,
-      versionNo: req.skill_id ? req.version_no : null,
-    };
-    const b = await bindingOf(tx, stage);
-    if (b) await updateRow(tx, ctx, skillStageBindings, b.id, values);
-    else await insertRow(tx, ctx, skillStageBindings, { stage, ...values });
+    if (own) await addVersionTx(tx, ctx, own.id, { body: req.body });
+    const skillId =
+      own?.id ??
+      (
+        await createSkillTx(tx, ctx, userId, {
+          skill_key: await freeKey(tx, key, null),
+          name: tr('skill.team_name', { name: row!.name }),
+          description: row!.description,
+          body: req.body,
+          load_mode: 'on_demand',
+        })
+      ).id;
+    await bind(tx, ctx, stage, skillId, null);
     return view(tx, ctx, s, perms);
   });
 }

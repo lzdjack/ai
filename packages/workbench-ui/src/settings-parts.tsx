@@ -37,6 +37,8 @@ import type {
   RunnerConnectCheck,
   RunnerConnectInfo,
   SaveEngineRouteRequest,
+  AiRoleView,
+  SaveStageBodyRequest,
   SetSkillStageRequest,
   SkillDetail,
   SkillListItem,
@@ -105,6 +107,9 @@ export interface PlatformCalls {
   /** 团队同事设置与统计（AC9d，设置 → 全局 AI） */
   teamAgent(): Promise<TeamAgentView>;
   skillStages(): Promise<SkillStageView[]>;
+  /** 每个 AI 岗位收到的全部说明，和直接改它的「怎么做」（06 §16.26） */
+  aiRoles(): Promise<AiRoleView[]>;
+  saveStageBody(stage: string, body: SaveStageBodyRequest): Promise<SkillStageView>;
   setSkillStage(stage: string, body: SetSkillStageRequest): Promise<SkillStageView>;
   saveTeamAgent(body: UpdateTeamAgentRequest): Promise<TeamAgentView>;
   /** 「照哪份 Skill」里能选的：空间里的 Skill，和一份的全部版本 */
