@@ -655,6 +655,8 @@ export interface AiWatch {
   op: 'ai.watch';
   /** 会话列表的事件收到第几号；不带就从现在起 */
   user_seq?: number;
+  /** 刚打开页面时用，不知道收到第几号：最近这么多毫秒里的会话列表事件补发一遍 */
+  recent_ms?: number;
   sessions: {
     session_id: string;
     last_seq: number;

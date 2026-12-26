@@ -9,7 +9,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { BookIcon, CheckBoldIcon, CheckIcon, ClockIcon, WarnIcon, useT } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AiCalls } from './ai-data.ts';
+import { useMoved, type AiCalls } from './ai-data.ts';
 import { EditText, failureOf, namesOf } from './ai-memory.tsx';
 
 export interface OfferWorld {
@@ -39,7 +39,8 @@ export function useAiOffers(calls: AiCalls, sessions: unknown, onRemembered: boo
       ),
     [calls],
   );
-  useEffect(() => void reload(), [reload, sessions, onRemembered]);
+  useEffect(() => void reload(), [reload]);
+  useMoved(reload, sessions, onRemembered);
   const keep = useCallback((o: AiOffer) => setDone((xs) => [...xs, o]), []);
   const items = useMemo(
     () => [...done, ...asked.filter((o) => !done.some((x) => sameOffer(x, o)))],

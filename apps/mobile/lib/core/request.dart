@@ -221,22 +221,22 @@ class OpenRequestsNotifier extends AsyncNotifier<List<RequestView>> {
     if (ws == null) return const [];
     final api = ref.read(apiProvider).requests;
     final kept = ref.read(localStoreProvider);
-    Future<List<RequestView>> all(Status status) async {
-      final out = <RequestView>[];
+    try {
+      // by id: one may move to another page while the pages are read
+      final by = <String, RequestView>{};
       String? cursor;
       do {
-        final page = await api.getWorkspacesRequests(ws: ws, status: status, limit: 100, cursor: cursor);
-        out.addAll(page.items);
+        final page = await api.getWorkspacesRequests(
+          ws: ws,
+          status: const [Status.asking, Status.waiting, Status.finding],
+          limit: 100,
+          cursor: cursor,
+        );
+        for (final x in page.items) {
+          by[x.id] = x;
+        }
         cursor = page.hasMore ? page.nextCursor : null;
       } while (cursor != null);
-      return out;
-    }
-
-    try {
-      final by = {
-        for (final part in await Future.wait([Status.asking, Status.waiting, Status.finding].map(all)))
-          for (final x in part) x.id: x,
-      };
       final items = [...by.values];
       await kept.write(ws, _kept, items);
       return items;

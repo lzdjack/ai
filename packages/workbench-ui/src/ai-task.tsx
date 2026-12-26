@@ -26,8 +26,8 @@ import {
   useT,
   type Translate,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useState, type ReactNode } from 'react';
-import { taskOverAt, type AiCalls, type ChangeFate } from './ai-data.ts';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { newestRead, taskOverAt, useMoved, type AiCalls, type ChangeFate } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
 import { lookOf } from './ai-computer.tsx';
 import { ticketNo } from './ai-colleague-map.ts';
@@ -541,20 +541,25 @@ export function TaskStopped(p: { item: AiItem; items: AiItem[]; task: AiTaskSumm
 
 // ---------- 右栏 ----------
 
-/** 任务详情右栏要的那份：会话、回合、条目数变了就重读 */
-export function useAiTask(calls: AiCalls, sessionId: string | null, key: string) {
+/** 任务详情右栏要的那份：会话、回合、条目数变了就重读；key 在会话读到以前为空 */
+export function useAiTask(calls: AiCalls, sessionId: string | null, key: string | null) {
   const [got, setGot] = useState<{ id: string; detail: AiTaskDetail } | null>(null);
-  useEffect(() => {
-    if (!sessionId) return setGot(null);
-    let live = true;
-    calls.task(sessionId).then(
-      (detail) => live && setGot({ id: sessionId, detail }),
-      () => live && setGot(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [calls, sessionId, key]);
+  const read = useMemo(
+    () =>
+      newestRead(
+        async () =>
+          sessionId
+            ? calls.task(sessionId).then(
+                (detail) => ({ id: sessionId, detail }),
+                () => null,
+              )
+            : null,
+        setGot,
+      ),
+    [calls, sessionId],
+  );
+  useEffect(() => void read(), [read]);
+  useMoved(read, key);
   // 换到别的任务时，上一个任务的还没换掉：不拿出来
   return got && got.id === sessionId ? got.detail : null;
 }

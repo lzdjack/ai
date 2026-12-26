@@ -54,6 +54,7 @@ import { RunnerSetup, runnerLeftForLater } from './runner-setup.tsx';
 import { listenForSso, ssoCalls, ssoCameBack } from './sso.ts';
 
 const laterKey = (ws: string) => `cc.onboarding.later.${ws}`;
+const setUpKey = (ws: string) => `cc.onboarding.done.${ws}`;
 const currentKey = (user: string) => `cc.ws.current.${user}`;
 /** how long 「欢迎回来」 stays up after a single sign-on before the workbench opens (design 单点登录 4) */
 const SSO_WELCOME_MS = 1200;
@@ -65,6 +66,24 @@ function leftForLater(ws: string) {
     return false;
   }
 }
+
+/** the space had repositories when this device last looked: the workbench opens without waiting */
+function wasSetUp(ws: string) {
+  try {
+    return localStorage.getItem(setUpKey(ws)) === '1';
+  } catch {
+    return false;
+  }
+}
+function noteSetUp(ws: string, done: boolean) {
+  try {
+    if (done) localStorage.setItem(setUpKey(ws), '1');
+    else localStorage.removeItem(setUpKey(ws));
+  } catch {
+    // storage blocked: the next start waits for the answer again
+  }
+}
+const askedToSetUp = () => new URLSearchParams(location.search).get('onboard') === '1';
 
 /** the workspace on screen: the one picked last on this device while the user is still in it */
 function currentWorkspace(me: Me, picked: string | null): string | undefined {
@@ -145,15 +164,19 @@ export function Root() {
   const calls = useMemo(() => (ws ? onboardingCalls(ws) : null), [ws]);
   useEffect(() => {
     if (!ws || !calls) return;
-    if (new URLSearchParams(location.search).get('onboard') === '1') return setWizard(true);
+    if (askedToSetUp()) return setWizard(true);
     if (leftForLater(ws)) return setWizard(false);
     // the wizard sets up connectors for everyone: only someone who may add them gets it (06 §12.4)
     Promise.all([calls.repos(), orgCalls(ws).workspace()]).then(
-      ([rs, d]) =>
-        setWizard(rs.length === 0 && grants(new Set(d.permissions), 'core:connectors:manage')),
+      ([rs, d]) => {
+        noteSetUp(ws, rs.length > 0);
+        setWizard(rs.length === 0 && grants(new Set(d.permissions), 'core:connectors:manage'));
+      },
       () => setWizard(false),
     );
   }, [ws, calls]);
+  // set up before: the workbench opens at once, the look above goes on behind it
+  const wizardShown = wizard ?? (ws && wasSetUp(ws) && !askedToSetUp() ? false : null);
 
   const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
   // 本机代码目录 (M3k): folders on this computer, for a personal space whose executors run here
@@ -512,8 +535,9 @@ export function Root() {
     />
   ) : null;
 
-  if (ws && runnerStage === 'unknown') return card;
   const lr = host.localRunner;
+  // a client that runs no executors has nothing to wait for
+  if (ws && runnerStage === 'unknown' && lr.available && wsKind === 'personal') return card;
   if (ws && lr.available && (runnerStage === 'select' || runnerStage === 'init'))
     return (
       <>
@@ -530,7 +554,7 @@ export function Root() {
         {card}
       </>
     );
-  if (ws && wizard === null) return card;
+  if (ws && wizardShown === null) return card;
   const leaveWizard = (to: AppEntry | undefined) => {
     if (to) setEntry(to);
     setReopen(null);
@@ -541,7 +565,7 @@ export function Root() {
     }
     setWizard(false);
   };
-  if (ws && calls && wizard)
+  if (ws && calls && wizardShown)
     return (
       <>
         <Sealed ws={ws}>

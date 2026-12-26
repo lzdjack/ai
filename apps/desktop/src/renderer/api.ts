@@ -311,18 +311,41 @@ function failure(r: { status: number; statusText: string }, text: string): ApiEr
   );
 }
 
+interface Answer {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  text: string;
+}
+/**
+ * Parts of a page that appear together and read the same thing make one request, each parsing the
+ * answer for itself. Only within one tick: a read made later must see what happened in between.
+ */
+const asking = new Map<string, Promise<Answer>>();
+function together(path: string, ask: () => Promise<Answer>): Promise<Answer> {
+  const there = asking.get(path);
+  if (there) return there;
+  if (!asking.size) queueMicrotask(() => asking.clear());
+  const mine = ask();
+  asking.set(path, mine);
+  return mine;
+}
+
 export async function call<T>(
   method: string,
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
 ): Promise<T> {
-  let r = await raw(method, path, body, true, headers);
-  if (r.status === 401 && session && (await refresh()))
-    r = await raw(method, path, body, true, headers);
-  const text = await r.text();
-  const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  if (!r.ok) throw failure(r, text);
+  const ask = async () => {
+    let r = await raw(method, path, body, true, headers);
+    if (r.status === 401 && session && (await refresh()))
+      r = await raw(method, path, body, true, headers);
+    return { ok: r.ok, status: r.status, statusText: r.statusText, text: await r.text() };
+  };
+  const r = await (method === 'GET' && !headers ? together(path, ask) : ask());
+  const json = r.text ? (JSON.parse(r.text) as Record<string, unknown>) : {};
+  if (!r.ok) throw failure(r, r.text);
   return json as T;
 }
 
@@ -618,17 +641,15 @@ export function requestCalls(ws: string) {
     /** every report with no ticket yet, or whose author sees none: being looked for, or asked about */
     open: async () => {
       const all: RequestView[] = [];
-      for (const status of ['asking', 'waiting', 'finding'] as const)
-        for (let cursor: string | null = ''; cursor !== null;) {
-          const page: RequestList = await call<RequestList>(
-            'GET',
-            `${w}/requests?status=${status}&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
-          );
-          all.push(...page.items);
-          cursor = page.has_more ? page.next_cursor : null;
-        }
-      // one that moved on between two of the lists is in both
-      return [...new Map(all.map((x) => [x.id, x])).values()];
+      for (let cursor: string | null = ''; cursor !== null;) {
+        const page: RequestList = await call<RequestList>(
+          'GET',
+          `${w}/requests?status=asking&status=waiting&status=finding&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
+        );
+        all.push(...page.items);
+        cursor = page.has_more ? page.next_cursor : null;
+      }
+      return all;
     },
     get: (id: string) => call<RequestView>('GET', `${w}/requests/${id}`),
     reportsOf: (ticketId: string) =>

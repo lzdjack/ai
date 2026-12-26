@@ -1,6 +1,6 @@
 import type { AiTaskResult, AiTaskSummary } from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
-import { changeFate, newestRead, taskOverAt } from './ai-data.ts';
+import { changeFate, moved, newestRead, taskOverAt } from './ai-data.ts';
 
 /** 每次读都由测试决定什么时候回来 */
 function setup() {
@@ -44,6 +44,27 @@ describe('会话列表重读（newestRead）', () => {
     replies[1]!('第二次');
     await second;
     expect(list).toEqual(['第一次', '第二次']);
+  });
+});
+
+describe('跟着重读（moved）', () => {
+  it('第一次读到不算变，之后换了才算', () => {
+    const first = ['一'];
+    expect(moved([null], [first])).toBe(false);
+    expect(moved([first], [first])).toBe(false);
+    expect(moved([first], [['一', '二']])).toBe(true);
+  });
+
+  it('变回空、再读到，都不算变', () => {
+    expect(moved(['甲'], [null])).toBe(false);
+    expect(moved([null], ['乙'])).toBe(false);
+  });
+
+  it('几样里有一样换了就算；开关来回都算', () => {
+    const list = ['一'];
+    expect(moved([list, false], [list, true])).toBe(true);
+    expect(moved([list, true], [list, false])).toBe(true);
+    expect(moved([null, false], [list, false])).toBe(false);
   });
 });
 

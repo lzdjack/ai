@@ -5,7 +5,7 @@
 // 文字，客户端重连时同一次生成就从它说的位置接着发，换了尝试或纪元先发快照。进程是在生成中途才起来的，前面那段
 // 没收到，就不发快照，等这一轮答完由会话事件给出全文。
 import type { AiWatch, AiWsEvent } from '@cloudcraft/core-protocol';
-import { and, asc, eq, gt, inArray, isNull, max } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, max, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { aiSessions, userChanges } from '../db/schema/index.ts';
 import { asReader } from '../ai/read.ts';
@@ -18,6 +18,8 @@ import type { Notifications } from './notifications.ts';
 
 /** 落后超过这么多条就让客户端重新读整个会话 */
 export const AI_RESYNC_ENTRIES = 2000;
+/** 刚打开的页面最多补这么久以前的会话列表事件 */
+const RECENT_MAX_MS = 60_000;
 
 export interface AiSocket {
   send(data: string): void;
@@ -217,13 +219,28 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
     /** 客户端发来 ai.watch：登记它在看的会话，补上缺的 */
     async watch(c: AiConn, m: AiWatch) {
       if (!c.ai) {
-        const [top] = await asReader(db, c, (r) =>
+        const recent = Math.min(Math.max(Number(m.recent_ms) || 0, 0), RECENT_MAX_MS);
+        const [at] = await asReader(db, c, (r) =>
           r.orm
-            .select({ seq: max(userChanges.userSeq) })
+            .select({
+              top: max(userChanges.userSeq),
+              before: recent
+                ? sql<number | null>`min(${userChanges.userSeq}) filter (
+                    where ${userChanges.createdAt} >= now() - ${recent} * interval '1 millisecond') - 1`.mapWith(
+                    Number,
+                  )
+                : sql<null>`null`,
+            })
             .from(userChanges)
             .where(eq(userChanges.userId, c.userId)),
         );
-        c.ai = { sessions: new Map(), userLast: top?.seq ?? 0, pumping: Promise.resolve() };
+        const top = at?.top ?? 0;
+        c.ai = {
+          sessions: new Map(),
+          userLast: at?.before ?? top,
+          pumping: Promise.resolve(),
+        };
+        if (c.ai.userLast < top) pumpUser(c);
       }
       if (m.user_seq !== undefined && m.user_seq < c.ai.userLast) {
         c.ai.userLast = m.user_seq;

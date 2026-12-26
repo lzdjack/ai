@@ -295,6 +295,23 @@ describe('说一句（06 §16.20.1 第 29～32 条）', () => {
     expect(await waiting('ab')).toEqual([drop.id]);
   });
 
+  it('几种状态一次问全：两种都在，别的不混进来；写错的状态不收', async () => {
+    const both = await unplaced('owner', { text: '列表里的头像都裂了' });
+    const found = (await say('owner', { text: '首页的公告关不掉' })).body as RequestView;
+    expect(found.status).toBe('finding');
+    const ids = async (q: string) =>
+      ((await call('owner', 'GET', `/requests?limit=100&${q}`)).body.items as RequestView[]).map(
+        (r) => r.id,
+      );
+    const open = await ids('status=asking&status=waiting&status=finding');
+    expect(open).toEqual(expect.arrayContaining([both.id, found.id]));
+    expect(new Set(open).size).toBe(open.length);
+    expect(await ids('status=waiting&status=asking')).not.toContain(found.id);
+    expect(await ids('status=ticketed&status=archived')).not.toContain(both.id);
+    expect((await call('owner', 'GET', '/requests?status=waiting&status=nope')).status).toBe(400);
+    await settle();
+  });
+
   it('只看得到一个地方、空间里还有别处：不直接建到那里，先等着，也不透露别处；说了在哪才建', async () => {
     const r = await unplaced('solo', { text: '工资条金额不对' });
     for (const hidden of [projectB, projectC, 'B 项目', '机密项目'])

@@ -126,13 +126,13 @@ async function signUp(name: string): Promise<User> {
 }
 
 /** A client connection: what it got, in order; the code it was closed with comes last. */
-async function open(u: User, since?: number) {
+async function open(u: User, since?: number, recent?: number) {
   const tk = await call('POST', '/v1/ws-ticket', { workspace_id: u.workspaceId }, u.token);
   expect(tk.status).toBe(200);
   return () => {
     const got: (Json | number)[] = [];
     const ws = new WebSocket(
-      `${base.replace('http', 'ws')}/v1/ws?ticket=${tk.body.ticket}${since === undefined ? '' : `&since=${since}`}`,
+      `${base.replace('http', 'ws')}/v1/ws?ticket=${tk.body.ticket}${since === undefined ? '' : `&since=${since}`}${recent === undefined ? '' : `&recent=${recent}`}`,
     );
     ws.onmessage = (m) => got.push(JSON.parse(String(m.data)) as Json);
     ws.onclose = (e) => got.push(e.code);
@@ -285,6 +285,35 @@ describe('长连接建立途中', () => {
     expect(brief(c)).toEqual(['resync_required 0', `hello ${top}`, `change ${top + 1}`]);
     c.close();
     witness.close();
+  });
+
+  it('刚打开的页面按时间补：只补最近的，hello 说清哪些是连上以前的', async () => {
+    const u = await signUp('fresh');
+    // 一分多钟以前的不补，哪怕编号紧挨着
+    await su.query(
+      `update change_stream set created_at = now() - interval '70 seconds' where workspace_id = $1`,
+      [u.workspaceId],
+    );
+    const old = await latest(u);
+    await change(u);
+    await change(u);
+    await until(async () => (await latest(u)) === old + 2, 'numbered');
+
+    const c = (await open(u, undefined, 30_000))();
+    await until(has(c, `change ${old + 2}`), 'the changes');
+    expect(brief(c)).toEqual([`hello ${old}`, `change ${old + 1}`, `change ${old + 2}`]);
+    expect((c.got[0] as { data: Json }).data.head).toBe(old + 2);
+    c.close();
+
+    // 最近没有变过：什么都不补
+    await su.query(
+      `update change_stream set created_at = now() - interval '70 seconds' where workspace_id = $1`,
+      [u.workspaceId],
+    );
+    const q = (await open(u, undefined, 30_000))();
+    await until(has(q, `hello ${old + 2}`), 'hello');
+    expect(brief(q)).toEqual([`hello ${old + 2}`]);
+    q.close();
   });
 
   it('途中客户端自己断开：不留下登记，之后的变更不再替它查', async () => {

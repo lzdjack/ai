@@ -389,6 +389,30 @@ describe('推送', () => {
         )!;
         return { turn_state, pending_cards };
       };
+      // 刚打开的页面：连上以前那一小段的事件补上；不说补多久就从现在起
+      const lateGot: string[] = [];
+      const late = (recent_ms?: number) => {
+        lateGot.length = 0;
+        const conn: AiConn = {
+          userId: A.userId,
+          workspaceId: A.workspaceId,
+          socket: {
+            send: (x) => {
+              const e = JSON.parse(x) as AiWsEvent;
+              if (e.op === 'ai.user' && e.data.ref_id === s.id) lateGot.push(e.data.kind);
+            },
+          },
+        };
+        return stream
+          .watch(conn, { op: 'ai.watch', sessions: [], ...(recent_ms ? { recent_ms } : {}) })
+          .then(() => conn.ai!.pumping);
+      };
+      await until('created numbered', async () => got.some((x) => x.ref === s.id));
+      await late(30_000);
+      expect(lateGot).toContain('session_created');
+      await late();
+      expect(lateGot).toEqual([]);
+
       const answering = { turn_state: 'running', pending_cards: 0 };
       const waiting = { turn_state: 'waiting', pending_cards: 1 };
       const done = { turn_state: 'idle', pending_cards: 0 };
