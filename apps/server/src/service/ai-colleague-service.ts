@@ -41,6 +41,7 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
+import { fillLookups } from './log-source-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { tr } from './i18n.ts';
@@ -415,6 +416,7 @@ export async function readAiSession(
       limit: q.limit ?? 200,
     });
     await fillTaught(r.orm, who.userId, t);
+    await fillLookups(r.orm, who.userId, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {

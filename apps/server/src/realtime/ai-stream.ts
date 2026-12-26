@@ -11,6 +11,7 @@ import { aiSessions, userChanges } from '../db/schema/index.ts';
 import { asReader } from '../ai/read.ts';
 import { AI_DELTA_CHANNEL, onAiChanged } from '../ai/wake.ts';
 import { liveState } from '../service/ai-colleague-service.ts';
+import { fillLookups } from '../service/log-source-service.ts';
 import { fillTaught } from '../service/teach-service.ts';
 import { transcript } from '../ai/read.ts';
 import type { Notifications } from './notifications.ts';
@@ -91,6 +92,7 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
           limit: AI_RESYNC_ENTRIES,
         });
         await fillTaught(r.orm, c.userId, t);
+        await fillLookups(r.orm, c.userId, t);
         return { t, live: await liveState(r, sessionId) };
       });
       if (!out) {

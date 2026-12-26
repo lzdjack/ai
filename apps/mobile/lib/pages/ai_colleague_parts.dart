@@ -722,6 +722,7 @@ String? decidedNote(AiApprovalOutcome out, L l) {
 String aicToolLabel(L l, String name, {String? about}) => switch (name) {
   _ when about != null => l.aicToolSaw(about),
   'view_attachment' => l.aicToolViewAttachment,
+  'search_logs' => l.aicToolSearchLogs,
   'find_tickets' => l.aicToolFindTickets,
   'read_ticket' => l.aicToolReadTicket,
   'list_releases' => l.aicToolListReleases,
