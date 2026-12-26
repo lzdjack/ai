@@ -11,6 +11,7 @@ import { defineAiTool, type AiTool } from './tools.ts';
 
 const topicTool = defineAiTool({
   name: TOPIC_TOOL,
+  notInTasks: true,
   version: '1',
   description:
     'Mark that the conversation moves to a different subject, or back to an earlier one. The person sees a divider with the title. Reuse the earlier title when the subject comes back. Do not call it for follow-ups on the same subject.',

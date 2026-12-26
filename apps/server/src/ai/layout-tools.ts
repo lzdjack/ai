@@ -11,6 +11,7 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
   return [
     defineAiTool({
       name: 'draft_layout',
+      notInTasks: true,
       version: '1',
       description: describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS }),
       parameters: obj({ slot: oneOf(UI_SLOTS), spec: unknown(), note: str({ maxLength: 80 }) }),
@@ -46,6 +47,7 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
     }),
     defineAiTool({
       name: 'save_layout',
+      notInTasks: true,
       version: '1',
       description:
         'Request confirmation to save a reviewed draft. Only after the person explicitly chooses Save.',

@@ -63,6 +63,7 @@ import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
 import {
+  forTask,
   forTriage,
   haltCall,
   toolGate,
@@ -187,6 +188,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     const tools = triage
       ? d.tools.filter((t) => forTriage(t, triage))
       : [...coreTools(inTx), ...d.tools.filter((t) => !t.triageOnly)];
+    const registrations = tools.map((t) => toolRegistration(t, toolDeps));
+    const notInTasks = registrations.filter((_, i) => !forTask(tools[i]!));
     const registry = createRegistry();
     registry.install(
       defineExtension({
@@ -205,7 +208,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
             { tag: false },
           ),
         ],
-        tools: tools.map((t) => toolRegistration(t, toolDeps)),
+        tools: registrations,
         hooks: [
           toolGate(tools, toolDeps),
           background,
@@ -283,7 +286,12 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
                 : s.findMaxModelCalls
               : s.triageMaxModelCalls;
         const agent = await conversation.agent(ctx);
-        if (agent.maxTurns !== maxTurns) await conversation.configure({ maxTurns }, ctx);
+        // 同一个进程里各种会话共用一套工具，看得到哪些按会话定；和存着的一样就不写，工具列表不变才吃得到提示缓存
+        const remove = session.kind === 'task' ? notInTasks : [];
+        const offered = new Set(agent.tools.map((t) => t.name));
+        const sameTools = registrations.every((t) => offered.has(t.name) !== remove.includes(t));
+        if (agent.maxTurns !== maxTurns || !sameTools)
+          await conversation.configure({ maxTurns, modelTools: { remove } }, ctx);
         const view = new SessionView({
           harness,
           lease,

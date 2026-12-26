@@ -36,6 +36,7 @@ export const why = (e: ApiFailure) =>
 const teach = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'teach',
+    notInTasks: true,
     version: '1',
     description: `Do what the person just corrected you on, and write it down for the whole team. When the person corrects you, or says "always", "from now on" or "remember", you must handle it in this same turn, with this tool or another; never only promise it. Which one:
 - about this person alone (their work, how they like things): remember;

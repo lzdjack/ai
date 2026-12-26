@@ -50,6 +50,7 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     parameters: l.parameters as never,
     effect: 'read',
     taints: l.taints,
+    notInTasks: l.notInTasks,
     describe: () => l.name,
     async run(a, call) {
       const r = await runLookup(ctxOf(d, call), l, a as Record<string, unknown>);
@@ -66,6 +67,7 @@ const IN_CLOUDCRAFT: ActionClass = { tier: 'workspace', asked: true };
 const sendBack = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'send_back',
+    notInTasks: true,
     version: '1',
     description:
       "Send a delivered fix back with the person's review comment, so the Bot works on the ticket again. Only for a ticket in review that this person reviews; round is the current round that read_ticket shows. Use it when the person asks for it. It does not run if the ticket has moved on since.",
@@ -101,6 +103,7 @@ const sendBack = (d: WorkToolDeps) =>
 const tellBot = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'tell_bot',
+    notInTasks: true,
     version: '1',
     description:
       "Pass an instruction to the Bot working on a ticket, in the person's words: while it fixes, it reads it as an addition; when it has delivered, the delivery goes back with it; when it has stopped, it tries again with it. Only for a ticket this person fixes; round is the current round that read_ticket shows. Use it when the person asks for it.",
@@ -139,6 +142,7 @@ const tellBot = (d: WorkToolDeps) =>
 const newTicket = (d: WorkToolDeps) =>
   defineAiTool({
     name: NEW_TICKET_TOOL,
+    notInTasks: true,
     version: '1',
     description:
       'Report a bug or a change the person wants made, in their own words. The system finds out where the code is, makes the ticket and starts on it by itself; never ask the person where the code is or which project it belongs to. Use it when they describe something broken or missing and there is no ticket for it yet. One problem per call. The card under your answer follows it from here: say in one sentence that it is being looked into, and do not promise more. Only from the main conversation or a topic: in a task, write another problem you come across into what you hand in.',
