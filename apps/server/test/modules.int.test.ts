@@ -331,7 +331,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
   it('upgraded: added and raised keys wait for a review, dropped keys lose their grants', async () => {
     await offer('next.ts');
     expect(await module('owner')).toMatchObject({ installed_version: '1.0.0', upgradable: true });
-    await ok('owner', 'POST', `/modules/${ID}/upgrade`);
+    await ok('owner', 'POST', `/modules/${ID}/upgrade`, {});
     const m = await module('owner');
     expect([m.installed_version, m.upgradable]).toEqual(['1.1.0', false]);
     expect(Object.fromEntries(m.permissions.map((p) => [p.key, p.pending]))).toEqual({
@@ -361,11 +361,11 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     // back to the earlier manifest: it brings an event, secrets and a theme again, which the admin
     // agrees to first (06 §12.7 第 2 条); agreed, the key it dropped is approved and held by nobody
     await offer('index.ts');
-    expect(await call('owner', 'POST', `/modules/${ID}/upgrade`)).toMatchObject({
+    expect(await call('owner', 'POST', `/modules/${ID}/upgrade`, {})).toMatchObject({
       status: 409,
       body: { code: 'module.review_required' },
     });
-    await ok('owner', 'POST', `/modules/${ID}/upgrade?approve=true`);
+    await ok('owner', 'POST', `/modules/${ID}/upgrade`, { approve: true });
     const back = await module('owner');
     expect(back.permissions.find((p) => p.key === DEPLOY)?.pending).toBe(false);
     expect(await scopes()).toEqual({

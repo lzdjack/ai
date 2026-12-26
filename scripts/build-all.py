@@ -255,6 +255,8 @@ RENDERS = [
     ("v5/pc-manifest-secrets.html", "", "pages/PC-插件市场-安装同意密钥"),
     ("v5/pc-manifest-review.html", "", "pages/PC-插件市场-新版本复核"),
     ("v5/pc-manifest-others.html", "", "pages/PC-插件市场-接入MCP-别的团队怎么用", 1440, 1300),
+    ("v5/pc-manifest-env.html", "", "pages/PC-插件市场-新版本要填启动变量"),
+    ("v5/pc-market-limits.html", "", "pages/PC-插件市场-调用上限"),
     ("v5/pc-plugin-settings.html", "", "pages/PC-插件设置抽屉"),
     ("v5/pc-plugin-tabs-more.html", "", "pages/PC-工单-插件标签更多"),
     ("v5/onboard-pc-0-ai.html", "", "pages/PC-步骤器-0-连接AI"),

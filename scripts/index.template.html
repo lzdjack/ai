@@ -742,14 +742,14 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（193 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（195 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含新建 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>193</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>195</em></button>
       <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>64</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
-      <button class="chip-btn" data-cat="market">插件市场 <em>20</em></button>
+      <button class="chip-btn" data-cat="market">插件市场 <em>22</em></button>
       <button class="chip-btn" data-cat="settings">设置 <em>83</em></button>
       <button class="chip-btn" data-cat="state">排队与边界状态 <em>6</em></button>
     </div>
@@ -868,6 +868,8 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="market"><img class="img-l" src="reference/images/pages/PC-插件市场-新版本复核-亮色.png" alt="插件 · 新版本复核 亮色"><img class="img-d" src="reference/images/pages/PC-插件市场-新版本复核-暗色.png" alt="插件 · 新版本复核 暗色"><figcaption><b>[M2 · 插件清单] 插件 · 新版本复核</b> · 服务的清单变了先标「待复核」，复核前照旧按旧版本跑；新要的数据、密钥、新能力和「改成只读」逐项列出，同意才生效</figcaption></figure>
       <figure data-cat="market"><img class="img-l" src="reference/images/pages/PC-插件市场-安装-我的执行器-亮色.png" alt="安装插件 · 跑在我们的执行器上 亮色"><img class="img-d" src="reference/images/pages/PC-插件市场-安装-我的执行器-暗色.png" alt="安装插件 · 跑在我们的执行器上 暗色"><figcaption><b>[M3 · 插件跑在执行器上] 安装插件 · 跑在我们的执行器上</b> · 选一个执行器，由它照作者的部署说明起服务，数据不出自己的机器；启动要填的值逐项列出，密钥加密后只交给这台执行器；「服务要连外面的」列出作者在部署说明里写的地址（带锁），安装的人能加上自己部署的服务地址，服务只能连这些地址（AC4d-3c）</figcaption></figure>
       <figure data-cat="market"><img class="img-l" src="reference/images/pages/PC-插件市场-执行器上的服务状态-亮色.png" alt="插件详情 · 服务没起来 亮色"><img class="img-d" src="reference/images/pages/PC-插件市场-执行器上的服务状态-暗色.png" alt="插件详情 · 服务没起来 暗色"><figcaption><b>[M3 · 插件跑在执行器上] 插件详情 · 服务没起来</b> · 写出执行器报上来的原因，给「改启动要填的值」「换一台执行器」；启动中、执行器离线在同一位置换提示</figcaption></figure>
+      <figure data-cat="market"><img class="img-l" src="reference/images/pages/PC-插件市场-新版本要填启动变量-亮色.png" alt="插件 · 新版本要填启动变量 亮色"><img class="img-d" src="reference/images/pages/PC-插件市场-新版本要填启动变量-暗色.png" alt="插件 · 新版本要填启动变量 暗色"><figcaption><b>[M2v-4 · 由谁运行] 插件 · 新版本要填启动变量</b> · 跑在自己执行器上的插件，新版本启动多要几项时，在同一个抽屉里填完才能升；原来填过的接着用，没升级前照旧按旧版本跑</figcaption></figure>
+      <figure data-cat="market"><img class="img-l" src="reference/images/pages/PC-插件市场-调用上限-亮色.png" alt="插件 · 调用上限 亮色"><img class="img-d" src="reference/images/pages/PC-插件市场-调用上限-暗色.png" alt="插件 · 调用上限 暗色"><figcaption><b>[M2v-4 · 调用上限] 插件 · 调用上限</b> · 详情右栏列出每次最多等多久、同时最多几个、每分钟最多几次，能管插件的人点「改」；「恢复推荐值」一键改回，到了上限只影响这个插件</figcaption></figure>
       <!-- 设置 -->
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-连接器-亮色.png" alt="设置 · 连接器 亮色"><img class="img-d" src="reference/images/pages/PC-设置-连接器-暗色.png" alt="设置 · 连接器 暗色"><figcaption><b>设置 · 连接器（跳过向导补配 &amp; 鉴权总览）</b> · 按 <code>code_source / ticket_source / release / notify</code> 自动归类，统一管外部平台令牌、本机代码目录与过期续期</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-亮色.png" alt="设置 · 项目 亮色"><img class="img-d" src="reference/images/pages/PC-设置-暗色.png" alt="设置 · 项目 暗色"><figcaption><b>设置 · 项目（即开工准备）</b> · 代码来源与读写权限（可修改 / 仅查看）、AI 推测分支构建、环境账号实测，与步骤器同源</figcaption></figure>

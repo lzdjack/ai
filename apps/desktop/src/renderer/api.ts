@@ -937,13 +937,8 @@ export function marketCalls(ws: string): MarketCalls {
       call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
     setRuntime: async (id, body) =>
       call<ModuleRow>('PUT', `${of(id)}/runtime`, await sealedDeployEnv(ws, id, body)),
-    upgrade: (id, rev, approve) => {
-      const q = new URLSearchParams({
-        ...(rev === null ? {} : { rev: String(rev) }),
-        ...(approve ? { approve: 'true' } : {}),
-      }).toString();
-      return call<ModuleRow>('POST', `${of(id)}/upgrade${q ? `?${q}` : ''}`);
-    },
+    upgrade: async (id, body) =>
+      call<ModuleRow>('POST', `${of(id)}/upgrade`, await sealedDeployEnv(ws, id, body)),
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
     setAiTools: (id, body) => call<ModuleRow>('PUT', `${of(id)}/ai-tools`, body),
     setNoConfirm: (id, body) => call<ModuleRow>('PUT', `${of(id)}/no-confirm`, body),

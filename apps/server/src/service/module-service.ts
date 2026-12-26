@@ -14,6 +14,7 @@ import {
   secretFieldsOf,
   settingFilled,
   SEALED,
+  isSealed,
   type AddModuleRecordRequest,
   type CredentialEnvelope,
   type ApproveModulePermissionsRequest,
@@ -39,6 +40,7 @@ import {
   type SetModuleStateRequest,
   type SetModuleRuntimeRequest,
   type RunBy,
+  type UpgradeModuleRequest,
   CALL_LIMIT_DEFAULTS,
   executorDeployable,
 } from '@cloudcraft/core-protocol';
@@ -92,7 +94,7 @@ import { recordPage, wireRecord } from './module-records.ts';
 import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
 import { mcpUrlAllowed } from './mcp-client.ts';
-import { secretColumns } from './secrets.ts';
+import { credentialOf, secretColumns } from './secrets.ts';
 import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
@@ -352,7 +354,7 @@ function toWire(
     },
     service:
       p && remoteElsewhere(p, v.workspaceId)
-        ? serviceOf(p, installed ? m.row : null, gate(perms, MANAGE).allowed, executors)
+        ? serviceOf(m, p, installed ? m.row : null, gate(perms, MANAGE).allowed, executors)
         : null,
     call_limits: installed && m.row ? (m.row.callLimits ?? CALL_LIMIT_DEFAULTS) : null,
     rev: m.row?.rev ?? null,
@@ -375,8 +377,28 @@ export async function reviewOn(tx: Tx, s: SourceSettings, id: string) {
 const remoteElsewhere = (p: CustomEntity, ws: string) =>
   p.kind === 'mcp' && (p.workspaceId !== ws || !!p.marketId);
 
+/** The version whose deployment notes hold here: the one installed, else the one on offer. */
+const deployOf = (m: Module) => {
+  const p = installedHere(m) ? (m.here ?? m.pkg) : m.pkg;
+  return p?.kind === 'mcp' ? (mcpOf(p).deploy ?? null) : null;
+};
+
+/** What the version on offer is started with by an executor here, each marked if new; null: nothing new. */
+function upgradeEnvOf(m: Module) {
+  if (m.row?.runBy !== 'executor' || !upgradable(m) || m.pkg?.kind !== 'mcp') return null;
+  const had = new Set((deployOf(m)?.env ?? []).map((e) => e.name));
+  const env = (mcpOf(m.pkg).deploy?.env ?? []).map((e) => ({
+    name: e.name,
+    description: e.description,
+    secret: !!e.secret,
+    added: !had.has(e.name),
+  }));
+  return env.some((e) => e.added) ? env : null;
+}
+
 /** The workspace's own address is for those who manage plugins. */
 function serviceOf(
+  m: Module,
   p: CustomEntity,
   row: ModuleEntity | null,
   manager: boolean,
@@ -385,12 +407,13 @@ function serviceOf(
   const spec = mcpOf(p);
   return {
     hosted: spec.hosted ?? true,
-    deploy: spec.deploy ?? null,
+    deploy: deployOf(m),
     run_by: row ? (row.runBy as RunBy) : null,
     service_url: manager ? (row?.serviceUrl ?? null) : null,
     executor:
       row?.runBy === 'executor' && row.runnerId ? executors(row.runnerId, p.moduleId) : null,
     deploy_hosts: row?.runBy === 'executor' ? row.deployHosts : [],
+    upgrade_env: upgradeEnvOf(m),
   };
 }
 
@@ -444,9 +467,10 @@ async function serviceChoice(
     if (spec.hosted === false) throw new ApiFailure(409, 'module.not_hosted');
     return { runBy, ...none };
   }
-  if (!spec.deploy) throw new ApiFailure(409, 'module.no_deploy');
+  const deploy = deployOf(m);
+  if (!deploy) throw new ApiFailure(409, 'module.no_deploy');
   if (runBy === 'executor') {
-    if (!executorDeployable(spec.deploy)) throw new ApiFailure(409, 'module.no_executor_deploy');
+    if (!executorDeployable(deploy)) throw new ApiFailure(409, 'module.no_executor_deploy');
     if (!runnerId) throw new ApiFailure(400, 'module.runner_required');
     const [r] = await tx
       .select({ id: runners.id })
@@ -479,41 +503,85 @@ async function deployEnvOf(
   m: Module,
   choice: ServiceChoice,
   values: Record<string, string> | undefined,
-  /** 数据加密 on: `{ env }` sealed on the client; its names are checked there */
   sealedEnv?: CredentialEnvelope,
 ): Promise<string | null> {
   const was = m.row?.deploySecretId ?? null;
-  const drop = async () => {
-    if (was) await softDelete(tx, ctx, secretItems, was);
-  };
   if (choice.runBy !== 'executor') {
-    await drop();
+    if (was) await softDelete(tx, ctx, secretItems, was);
     return null;
   }
-  const names = (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name);
-  if (sealedEnv) {
-    if (values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
-    const cols = await secretColumns(tx, s.masterKey, { [SEALED]: sealedEnv });
-    await drop();
-    return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...cols }))
-      .id;
+  const names = (deployOf(m)?.env ?? []).map((e) => e.name);
+  if (!sealedEnv && values === undefined && m.row?.runBy === 'executor' && (was || !names.length))
+    return was;
+  return storeEnv(tx, ctx, s, was, names, values, sealedEnv);
+}
+
+/**
+ * The environment after an upgrade (06 §12.6 第 4 条): the values kept plus those of the variables the new
+ * version adds, every one of which has to be given; what it no longer lists is dropped. Kept values
+ * sealed on a client (数据加密) cannot be added to here: then all of them come sealed anew.
+ */
+async function upgradedEnv(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  m: Module,
+  req: UpgradeModuleRequest,
+): Promise<string | null> {
+  const was = m.row!.deploySecretId;
+  const { deploy_env: values, sealed_deploy_env: sealedEnv } = req;
+  const given = values !== undefined || sealedEnv !== undefined;
+  if (m.row!.runBy !== 'executor' || m.pkg?.kind !== 'mcp') {
+    if (given) throw new ApiFailure(400, 'module.deploy_env_not_run');
+    return was;
   }
-  if (values === undefined && m.row?.runBy === 'executor' && (was || !names.length)) return was;
+  if (!given && !upgradeEnvOf(m)) return was;
+  const names = (mcpOf(m.pkg).deploy?.env ?? []).map((e) => e.name);
+  const [secret] = was ? await tx.select().from(secretItems).where(eq(secretItems.id, was)) : [];
+  const old = secret && !sealedEnv ? credentialOf(s.masterKey, secret) : null;
+  const kept = Object.entries(
+    old && !isSealed(old) ? ((old.env ?? {}) as Record<string, string>) : {},
+  ).filter(([k]) => names.includes(k));
+  return storeEnv(
+    tx,
+    ctx,
+    s,
+    was,
+    names,
+    sealedEnv ? values : { ...Object.fromEntries(kept), ...values },
+    sealedEnv,
+  );
+}
+
+/** Stores the values of the variables named, all of them and no others, in place of the secret `was`. */
+async function storeEnv(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  was: string | null,
+  names: string[],
+  values: Record<string, string> | undefined,
+  /** 数据加密 on: `{ env }` sealed on the client; its names are checked there */
+  sealedEnv?: CredentialEnvelope,
+): Promise<string | null> {
+  if (sealedEnv && values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
   const given = values ?? {};
-  const strays = Object.keys(given).filter((k) => !names.includes(k));
-  if (strays.length)
-    throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
-  const missing = names.filter((n) => !given[n]);
-  if (missing.length)
-    throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
-  await drop();
-  if (!names.length) return null;
-  const sealed = await secretColumns(tx, s.masterKey, { env: given });
-  const secret = await insertRow(tx, ctx, secretItems, {
-    credentialClass: 'workspace_secret',
-    ...sealed,
-  });
-  return secret.id;
+  if (!sealedEnv) {
+    const strays = Object.keys(given).filter((k) => !names.includes(k));
+    if (strays.length)
+      throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
+    const missing = names.filter((n) => !given[n]);
+    if (missing.length)
+      throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
+  }
+  const cols =
+    sealedEnv || names.length
+      ? await secretColumns(tx, s.masterKey, sealedEnv ? { [SEALED]: sealedEnv } : { env: given })
+      : null;
+  if (was) await softDelete(tx, ctx, secretItems, was);
+  if (!cols) return null;
+  return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...cols }))
+    .id;
 }
 
 /** One plugin as its manager sees it, in the caller's transaction. */
@@ -1084,6 +1152,10 @@ export function setModuleRuntime(
       req.deploy_hosts ?? (service.runBy === 'executor' ? m.row.deployHosts : []),
     );
     const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
+    // a longer one would be cut to it without a word (timeoutOf)
+    const most = Math.floor((s.callTimeoutMs ?? Infinity) / 1000);
+    if (req.call_limits && req.call_limits.timeout_seconds > most)
+      throw new ApiFailure(400, 'module.timeout_over_server', { n: most });
     const row = await updateRow(
       tx,
       ctx,
@@ -1233,9 +1305,8 @@ export const upgradeModule = (
   userId: string,
   ws: string,
   id: string,
-  rev?: number,
-  approve = false,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev, approve));
+  req: UpgradeModuleRequest,
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(s, id, req));
 
 /** The same in the caller's transaction. */
 export const upgradeIn = (
@@ -1244,7 +1315,7 @@ export const upgradeIn = (
   s: SourceSettings,
   userId: string,
   id: string,
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(id));
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(s, id));
 
 /**
  * What only waits after an upgrade (pendingKeys, scopes to approve); anything else a version brings that
@@ -1253,8 +1324,9 @@ export const upgradeIn = (
 const WAITS = new Set(['permission', 'host_scope', 'capability']);
 
 const upgrading =
-  (id: string, rev?: number, approve = false): Write =>
+  (s: SourceSettings, id: string, req: UpgradeModuleRequest = {}): Write =>
   async (tx, ctx, m) => {
+    const { rev, approve = false } = req;
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     const manifest = offered(m);
     const sha = manifestHash(manifest);
@@ -1270,6 +1342,7 @@ const upgrading =
       [...manifestKeys(manifestOf(m.row)).keys()].filter((k) => !next.has(k)),
     );
     const { snapshot, holders } = await takeGrants(tx, ctx, id, sha, dropped);
+    const deploySecretId = await upgradedEnv(tx, ctx, s, m, req);
     const row = await updateRow(
       tx,
       ctx,
@@ -1279,6 +1352,7 @@ const upgrading =
         version: manifest.version,
         manifestJson: manifest,
         manifestSha256: sha,
+        deploySecretId,
         noConfirm: noConfirmAfter(m.row, manifest),
         // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
         // 同意并升级: every key of the new version as it is
