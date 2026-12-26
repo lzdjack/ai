@@ -2,11 +2,12 @@
 // executor's restart). The executor starts this detached, with the run's folder as its argument; it
 // starts the command in a process group of its own with its output going straight to out.log, kills
 // the group when the time is up (on Windows the command is the sandbox's launcher, whose end is the
-// end of everything below it, sandbox/windows-launch.ts), and writes exit.json last. Node builtins only: it runs without the
-// executor's loader.
+// end of everything below it, sandbox/windows-launch.ts), and writes exit.json last. Node builtins only,
+// also in what it imports: it runs without the executor's loader.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { processMark } from '../sandbox/process-mark.ts';
 
 interface Spec {
   argv: string[];
@@ -52,6 +53,7 @@ if (child.pid)
   put('pid.json', {
     pid: child.pid,
     watcher: process.pid,
+    mark: processMark(process.pid),
     life: process.env.CC_COMPUTER_LIFE ?? '',
   });
 const timer = setTimeout(() => {

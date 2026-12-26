@@ -1,11 +1,11 @@
 // What an executor that died left on this machine (docs/06 §5.3a): its containers or processes, round
 // networks and work directories. Each carries the process that owns it; only those whose owner is gone are cleared,
 // so other running executors keep theirs. Things without an owner are left alone.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { remove } from '@cloudcraft/kernel-git/files';
+import { psStarted } from './process-mark.ts';
 import type { Sandbox } from './sandbox.ts';
 import { processStarted } from './windows-api.ts';
 
@@ -25,11 +25,7 @@ export interface Owner {
 /** When a process of this machine started; null when that cannot be told. */
 function startedAt(pid: number): number | null {
   if (process.platform === 'win32') return processStarted(pid);
-  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    encoding: 'utf8',
-    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-  });
-  const at = r.status === 0 ? Date.parse(`${r.stdout.trim()} UTC`) : NaN;
+  const at = Date.parse(`${psStarted(pid) ?? ''} UTC`);
   return Number.isNaN(at) ? null : at;
 }
 

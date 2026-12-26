@@ -44,6 +44,7 @@ import {
   seatbeltProfile,
   windowsRun,
 } from '../sandbox/process.ts';
+import { processMark } from '../sandbox/process-mark.ts';
 import { deleteContainer, processStarted } from '../sandbox/windows-api.ts';
 import { RELAY_PORT, forScript } from '../sandbox/windows.ts';
 import type { ComputerEgress } from './egress.ts';
@@ -378,13 +379,19 @@ export function computerWorkspace(o: {
     return { started: true };
   }
 
-  /** how a run ended; also when whatever watched it is gone (killed, or never got to start it) */
-  function exitOf(runDir: string): ProcessReadResult['exited'] {
+  /**
+   * how a run ended; also when whatever watched it is gone (killed, or never got to start it).
+   * `whose`: also make sure the watcher's pid is still the watcher's (asking the system takes a moment)
+   */
+  function exitOf(runDir: string, whose = true): ProcessReadResult['exited'] {
     const exited = readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json'));
     if (exited) return exited;
-    const started = readJson<{ pid: number; watcher: number; life?: string }>(
-      path.join(runDir, 'pid.json'),
-    );
+    const started = readJson<{
+      pid: number;
+      watcher: number;
+      mark?: string | null;
+      life?: string;
+    }>(path.join(runDir, 'pid.json'));
     const pid = (started?.life ?? '') === life ? started?.watcher : undefined;
     const lost = { code: null, signal: null, timed_out: false };
     if (started && !pid) return lost;
@@ -393,21 +400,29 @@ export function computerWorkspace(o: {
       return age > 30_000 ? lost : undefined;
     }
     // the watcher writes exit.json before it ends: the run itself may be gone a moment earlier
-    if (alive(pid, path.join(runDir, 'pid.json'))) return undefined;
+    if (alive(pid) && (!whose || same(pid, started?.mark, path.join(runDir, 'pid.json'))))
+      return undefined;
     // the watcher is gone; one last look, it may have written it just now
     return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
   }
 
-  /** whether the process that wrote `record` is; Windows soon gives a pid to another one */
-  function alive(pid: number, record: string): boolean {
+  function alive(pid: number): boolean {
     try {
       process.kill(pid, 0);
+      return true;
     } catch {
       return false;
     }
-    if (!WINDOWS) return true;
-    const started = processStarted(pid);
-    return started === null || started <= fs.statSync(record).mtimeMs + 2_000;
+  }
+
+  /** whether `pid` still is the process that wrote `record`, as far as that can be told */
+  function same(pid: number, mark: string | null | undefined, record: string): boolean {
+    if (WINDOWS) {
+      const started = processStarted(pid);
+      return started === null || started <= fs.statSync(record).mtimeMs + 2_000;
+    }
+    const now = mark ? processMark(pid) : null;
+    return now === null || now === mark;
   }
 
   async function read(p: ProcessReadParams): Promise<ProcessReadResult> {
@@ -416,8 +431,8 @@ export function computerWorkspace(o: {
     const log = path.join(runDir, 'out.log');
     const from = p.after_offset ?? 0;
     const until = Date.now() + Math.min(p.wait_ms ?? 0, limits.readWaitMs);
-    for (;;) {
-      const exited = exitOf(runDir);
+    for (let first = true; ; first = false) {
+      const exited = exitOf(runDir, first);
       const size = fs.existsSync(log) ? fs.statSync(log).size : 0;
       const n = Math.max(0, Math.min(size - from, limits.readBytes));
       const buf = Buffer.alloc(n);

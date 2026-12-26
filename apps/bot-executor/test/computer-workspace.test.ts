@@ -1,6 +1,7 @@
 // What the AI's file calls and runs keep to on any computer (docs/06 §16.25.1 PI0): what a file is
 // besides its text, whole characters, what git ignores, whose process a record means, how much a run
 // may print. Runs without a sandbox, so on every system.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,4 +145,47 @@ it('搜索跳过 git 忽略的，直接指定被忽略的目录时照样搜', as
   expect(await found('app/web')).toEqual(['app/web/keep.log']);
   expect(await found('app/dist')).toEqual(['app/dist/a.js', 'app/dist/deep/b.js']);
   expect(await found('app/dist/deep')).toEqual(['app/dist/deep/b.js']);
+});
+
+/** waits for the run's record and returns it */
+async function recordOf() {
+  for (let i = 0; i < 100; i++) {
+    for (const run of fs.readdirSync(path.join(base, 'me', 'runs'))) {
+      const record = path.join(base, 'me', 'runs', run, 'pid.json');
+      if (fs.existsSync(record)) return record;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('the run never started');
+}
+
+it('编号已经是别的程序的了：不给它发信号，这个运行算没了', async () => {
+  const ws = workspace();
+  await ws.handle('process.start', { call_id: 'run', command: 'sleep 60', timeout_ms: 60_000 });
+  const record = await recordOf();
+  const { atimeMs, mtimeMs } = fs.statSync(record);
+  const was = JSON.parse(fs.readFileSync(record, 'utf8')) as { pid: number; watcher: number };
+  // its watcher dies without a word, and the system gives the number to a program started later
+  process.kill(was.watcher, 'SIGKILL');
+  process.kill(windows ? was.pid : -was.pid, 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 3_000));
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  const ended = new Promise((r) => other.once('exit', () => r('ended')));
+  try {
+    fs.writeFileSync(record, JSON.stringify({ ...was, pid: other.pid, watcher: other.pid }));
+    fs.utimesSync(record, atimeMs / 1000, mtimeMs / 1000);
+    expect(await ws.handle('process.signal', { call_id: 'run', signal: 'KILL' })).toEqual({
+      sent: false,
+    });
+    const still = new Promise((r) => setTimeout(() => r('still there'), 500));
+    expect(await Promise.race([ended, still])).toBe('still there');
+    expect(await ws.handle('process.read', { call_id: 'run' })).toMatchObject({
+      exited: { code: null, signal: null, timed_out: false },
+    });
+  } finally {
+    other.kill('SIGKILL');
+  }
 });
