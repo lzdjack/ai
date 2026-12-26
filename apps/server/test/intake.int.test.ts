@@ -317,6 +317,8 @@ describe('intake (06 §4)', () => {
       priority_mapping: { default: 'P2', values: { Highest: 'P0' } },
     });
     expect(saved.status).toBe(200);
+    // saving pulls by itself: let that end, else 立即采集 lands in it and pulls once more right after
+    await vi.waitFor(async () => expect((await status()).last_run?.finished_at).toBeTruthy(), 5000);
 
     const mine = report({
       tags: ['a'],
