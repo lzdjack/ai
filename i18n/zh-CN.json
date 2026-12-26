@@ -1553,7 +1553,7 @@
   "logs.unfinished": "没搜完",
   "logs.not_looked": "没查成",
   "logs.not_looked_why": "没查成：{why}",
-  "logs.go_on": "按代码接着修，结果里会写明没看过日志",
+  "logs.go_on": "按代码接着修",
   "logs.searched": "在日志里搜「{query}」",
   "logs.somewhere": "那边",
   "logs.why.offline": "{place}没连上",

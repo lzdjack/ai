@@ -55,7 +55,7 @@ it('找到、只看了最近的、没找到、没搜完、没查成，各说各�
     expect(foundShort(x, t)).toBe('没查成');
     const vm = lookupVM(x, t, now);
     expect(vm.title).toMatch(/^没查成：Windows 笔记本/);
-    expect(vm.meta).toBe('按代码接着修，结果里会写明没看过日志');
+    expect(vm.meta).toBe('按代码接着修');
     expect(vm.raw).toBe(false);
     expect(
       lastLookText({ at: x.at, outcome, found: 0 }, 'Windows 笔记本', false, t, now),

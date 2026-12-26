@@ -45,7 +45,7 @@ d2 = phone(head() + feed(ASK + HIT("看原文"), 176, 40, False), sheet("找到 
            + entry(f"14:01:07 {ERR} POST /attendance/patch 500", True) + entry(f"14:01:07 {ERR} 补卡失败，请稍后重试 user=138****2210<br>TimeoutException: calendar-service 5000ms<br>at PatchService.submit(PatchService.java:88)")
            + entry('14:06:32 <b style="color:var(--ink-orange)">WARN</b> POST /attendance/patch 4980ms') + '</div><div class="f12 t3" style="padding:6px 0 4px;line-height:1.55">手机号这类已经打码。只有项目管理员能看原文。</div>'))
 d3 = phone(head() + feed(ASK + HIT("") + '<div class="f12 t3" style="padding:0 6px;line-height:1.55">原文只有项目管理员能看。</div>' + WHY + spin("正在修", "正在改接口"), 176, 40, False))
-d4 = phone(head() + feed(ASK + box("没查成：Windows 笔记本没连上", "按代码接着修，结果里会写明没看过日志", c="orange") + ai("看不到日志，先按代码查。补卡接口报错以后，页面没有收起转圈。") + spin("正在修", "正在改页面"), 176, 40, False))
+d4 = phone(head() + feed(ASK + box("没查成：Windows 笔记本没连上", "按代码接着修", c="orange") + ai("看不到日志，先按代码查。补卡接口报错以后，页面没有收起转圈。") + spin("正在修", "正在改页面"), 176, 40, False))
 
 
 board("m-server-logs", "移动端 · 查了服务器日志", [(d1, "AI 去看了日志", "搜了什么、哪段时间、找到几条"), (d2, "看原文", "只有项目管理员点得开"), (d3, "不能看原文的人", "原因照常看得到"), (d4, "没查成", "接着修，不停下来问")], 1880)
