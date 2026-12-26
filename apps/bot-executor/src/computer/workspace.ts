@@ -89,6 +89,17 @@ const sha256 = (b: string | Buffer) => crypto.createHash('sha256').update(b).dig
 const keyOf = (callId: string) => sha256(callId).slice(0, 32);
 const under = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
 
+/** how much of `b` is whole characters: less than all of it when it ends inside a UTF-8 one */
+function wholeChars(b: Buffer): number {
+  for (let back = 1; back <= Math.min(3, b.length); back++) {
+    const c = b[b.length - back]!;
+    if ((c & 0xc0) === 0x80) continue;
+    const needs = c >= 0xf0 && c < 0xf8 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+    return c < 0xf8 && needs > back ? b.length - back : b.length;
+  }
+  return b.length;
+}
+
 function put(file: string, data: unknown) {
   const fd = fs.openSync(`${file}.tmp`, 'w', 0o600);
   fs.writeSync(fd, JSON.stringify(data));
@@ -407,22 +418,23 @@ export function computerWorkspace(o: {
     for (;;) {
       const exited = exitOf(runDir);
       const size = fs.existsSync(log) ? fs.statSync(log).size : 0;
-      if (size > from || exited || Date.now() >= until) {
-        const n = Math.max(0, Math.min(size - from, limits.readBytes));
-        const buf = Buffer.alloc(n);
-        if (n) {
-          const fd = fs.openSync(log, 'r');
-          fs.readSync(fd, buf, 0, n, from);
-          fs.closeSync(fd);
-        }
-        const more = from + n < size;
+      const n = Math.max(0, Math.min(size - from, limits.readBytes));
+      const buf = Buffer.alloc(n);
+      if (n) {
+        const fd = fs.openSync(log, 'r');
+        fs.readSync(fd, buf, 0, n, from);
+        fs.closeSync(fd);
+      }
+      const more = from + n < size;
+      // a character cut in two waits for its other half, unless none is coming
+      const take = exited && !more ? n : wholeChars(buf);
+      if (take || exited || Date.now() >= until)
         return {
-          offset: from + n,
-          data: buf.toString('utf8'),
+          offset: from + take,
+          data: buf.toString('utf8', 0, take),
           more,
           ...(exited && !more ? { exited } : {}),
         };
-      }
       await new Promise((r) => setTimeout(r, 200));
     }
   }
@@ -461,8 +473,9 @@ export function computerWorkspace(o: {
       throw new ComputerError('bad_request', `${p.path} is not a file`);
     const all = fs.readFileSync(file);
     const truncated = all.length > limits.readBytes;
+    const part = all.subarray(0, limits.readBytes);
     return {
-      content: all.subarray(0, limits.readBytes).toString('utf8'),
+      content: part.toString('utf8', 0, truncated ? wholeChars(part) : part.length),
       sha256: sha256(all),
       size: all.length,
       truncated,

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { ProcessReadResult } from '@cloudcraft/core-protocol/computer';
 import { remove } from '@cloudcraft/kernel-git/files';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
@@ -60,4 +61,48 @@ it.skipIf(windows)('改过、重写过的文件权限不变，新文件照旧', 
   await ws.handle('fs.write', { call_id: 'n', path: 'new.txt', content: 'x' });
   fs.writeFileSync(at('plain'), '');
   expect(mode('new.txt')).toBe(mode('plain'));
+});
+
+/** a run's output as it is read piece by piece, and how many reads that took */
+async function follow(ws: Workspace, call_id: string) {
+  const pieces: string[] = [];
+  for (let offset = 0; ;) {
+    const r = (await ws.handle('process.read', {
+      call_id,
+      after_offset: offset,
+      wait_ms: 10_000,
+    })) as ProcessReadResult;
+    pieces.push(r.data);
+    offset = r.offset;
+    if (r.exited) return { exited: r.exited, out: pieces.join(''), reads: pieces.length };
+    if (pieces.length > 1_000) throw new Error('reading gets nowhere');
+  }
+}
+
+it('分段读不会切开一个字；不是文字的内容、停在半个字上的输出也读得完', async () => {
+  const ws = workspace({ readBytes: 7 });
+  const run = (call_id: string, command: string) =>
+    ws
+      .handle('process.start', { call_id, command, timeout_ms: 20_000 })
+      .then(() => follow(ws, call_id));
+  const text = '中文输出abc，表情🙂也完整🙂🙂。\n'.repeat(5);
+  file('text', text);
+  expect((await run('text', 'cat text')).out).toBe(text);
+
+  // half a character so far: waited for, not handed out, and not asked for over and over
+  const slow = await run('slow', `printf 'a\\344\\275'; sleep 1; printf '\\240b'`);
+  expect(slow.out).toBe('a你b');
+  expect(slow.reads).toBeLessThan(6);
+
+  const half = await run('half', `printf 'a\\344\\275'; exit 3`);
+  expect(half).toMatchObject({ out: 'a\ufffd', exited: { code: 3 } });
+  const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => 255 - i));
+  file('bytes', bytes);
+  expect((await run('bytes', 'cat bytes')).out).toContain('~}|{');
+
+  const r = (cut: string) => ws.handle('fs.read', { path: cut });
+  file('cut', '中文字');
+  expect(await r('cut')).toMatchObject({ content: '中文', size: 9, truncated: true });
+  file('whole', 'ab中');
+  expect(await r('whole')).toMatchObject({ content: 'ab中', truncated: false });
 });
