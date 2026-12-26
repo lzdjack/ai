@@ -41,7 +41,7 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
-import { fillLookups } from './log-source-service.ts';
+import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { tr } from './i18n.ts';

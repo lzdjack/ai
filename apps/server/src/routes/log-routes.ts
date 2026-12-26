@@ -19,6 +19,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
+import * as lookups from '../service/log-lookup-service.ts';
 import * as logs from '../service/log-source-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
@@ -106,19 +107,19 @@ export function logRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: S
     `${PROJECT}/log-lookups`,
     { schema: { params: Item, querystring: LogLookupQuery, response: { 200: LogLookupList } } },
     async (req) =>
-      logs.projectLookups(db, user(req), p(req).ws, p(req).id, req.query as LogLookupQuery),
+      lookups.projectLookups(db, user(req), p(req).ws, p(req).id, req.query as LogLookupQuery),
   );
   app.get(
     '/v1/workspaces/:ws/tickets/:tid/log-lookups',
     { schema: { params: OfTicket, querystring: LogLookupQuery, response: { 200: LogLookupList } } },
     async (req) => {
       const { ws, tid } = req.params as Static<typeof OfTicket>;
-      return logs.ticketLookups(db, user(req), ws, tid, req.query as LogLookupQuery);
+      return lookups.ticketLookups(db, user(req), ws, tid, req.query as LogLookupQuery);
     },
   );
   app.get(
     '/v1/workspaces/:ws/log-lookups/:id/entries',
     { schema: { params: Item, response: { 200: LogLookupEntries } } },
-    async (req) => logs.lookupEntries(db, user(req), p(req).ws, p(req).id),
+    async (req) => lookups.lookupEntries(db, user(req), p(req).ws, p(req).id),
   );
 }

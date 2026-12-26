@@ -11,7 +11,7 @@ import { aiSessions, userChanges } from '../db/schema/index.ts';
 import { asReader } from '../ai/read.ts';
 import { AI_DELTA_CHANNEL, onAiChanged } from '../ai/wake.ts';
 import { liveState } from '../service/ai-colleague-service.ts';
-import { fillLookups } from '../service/log-source-service.ts';
+import { fillLookups } from '../service/log-lookup-service.ts';
 import { fillTaught } from '../service/teach-service.ts';
 import { transcript } from '../ai/read.ts';
 import type { Notifications } from './notifications.ts';
