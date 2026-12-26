@@ -2,6 +2,9 @@
 // runs, is restarted, and the ticket's flow carries on from the next node without anything failing;
 // health numbers with thresholds, and the cc-sys watch that tells admins once an hour per metric.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   RUNNER_PATHS,
   type HeartbeatResponse,
@@ -313,5 +316,58 @@ describe('运维底线（Q1）', () => {
     await ensureOpsWatch(db);
     await runOpsWatch(db, OPS, 'test');
     expect(await alerts()).toHaveLength(first.length);
+  });
+
+  it('备份过期提醒：没填就不查；没成功过、太久没成功都提醒，一天一次；都正常就不提醒', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-backups-'));
+    const watch = async (backup: OpsSettings['backup']) => {
+      await asUser((tx) => tx.delete(notifications).where(eq(notifications.userId, A.userId)));
+      for (let i = 0; i < 2; i += 1) {
+        await ensureOpsWatch(db);
+        await asUser((tx) =>
+          tx
+            .update(workItems)
+            .set({ runAfter: sql`now()` })
+            .where(eq(workItems.kind, OPS_WATCH)),
+        );
+        await runOpsWatch(db, { ...OPS, queueMax: 1000, backup }, 'test');
+      }
+      const rows = await asUser((tx) =>
+        tx.select().from(notifications).where(eq(notifications.eventType, 'ops.alert')),
+      );
+      return rows.map((n) => `${n.dedupeKey!.split(':')[1]} ${n.body}`).sort();
+    };
+    const limits = { dir, maxHours: 3, copyMaxHours: 24, drillMaxDays: 8 };
+    try {
+      expect(await watch({ dir })).toEqual([]);
+      expect(await watch(limits)).toEqual([
+        'backup_age 还没有成功过，超过 3 小时就提醒。',
+        'backup_copy_age 还没有成功过，超过 24 小时就提醒。',
+        'backup_drill_age 还没有成功过，超过 8 天就提醒。',
+      ]);
+
+      const put = (file: string, hoursAgo: number) => {
+        const f = path.join(dir, file);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, '');
+        const at = new Date(Date.now() - hoursAgo * 3600_000);
+        fs.utimesSync(f, at, at);
+      };
+      put('2026-12-26T12-00-00-000Z/manifest.json', 5);
+      // a half-written one does not count
+      put('.2026-12-26T17-00-00-000Z.part/manifest.json', 0);
+      put('.copied', 72);
+      put('.drilled', 24);
+      expect(await watch(limits)).toEqual([
+        'backup_age 上一次成功是 5 小时前，超过 3 小时就提醒。',
+        'backup_copy_age 上一次成功是 3 天前，超过 24 小时就提醒。',
+      ]);
+
+      put('2026-12-26T17-00-00-000Z/manifest.json', 0);
+      put('.copied', 1);
+      expect(await watch(limits)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

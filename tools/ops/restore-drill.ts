@@ -1,4 +1,5 @@
-// pnpm ops:restore-drill [备份目录] [--keep] —— 恢复演练（docs/06 §13.5）：把一份备份恢复到旁边的
+// pnpm ops:restore-drill [备份目录] [--keep] [--keys=<密钥目录>]（单机部署用 pnpm prod:restore-drill）——
+// 恢复演练（docs/06 §13.5）：把一份备份恢复到旁边的
 // 演练库和临时目录，不碰正在用的库，然后对账：
 //   1. 每张表的行数和备份时同一快照里数的一致；
 //   2. 每个文件的 sha256 和备份清单一致，每条证据记录的截图都在；
@@ -8,13 +9,15 @@
 //   6. 外部副作用不会重复执行：已完成的副作用都有唯一键，恢复后再跑会被认出来跳过；没投递的消息、
 //      没到期的租约列出来，恢复后由投递和租约回收接手，不重新做已经做完的事。
 // 演练库不接任何后台任务和执行器。不带参数用最近一份备份；没有备份就先备份一份。默认演练完删掉演练库。
+// 备份是从别的机器拉来的时候，用 --keys 指单独保管的密钥放在哪。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { evidenceFileName } from '@cloudcraft/core-protocol';
-import { openSecret } from '@cloudcraft/server';
+import { DRILLED_FILE, openSecret } from '@cloudcraft/server';
 import { ROOT, loadConfigOrExit } from '../dev/lib.ts';
 import {
+  DEPLOY,
   backupRoot,
   inContainer,
   listBackups,
@@ -28,15 +31,17 @@ import {
 const c = loadConfigOrExit();
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
+const keysArg = args.find((a) => a.startsWith('--keys='))?.slice('--keys='.length);
 let dir = args.find((a) => !a.startsWith('--'));
 if (!dir) {
   dir = listBackups(backupRoot(c)).at(-1);
   if (!dir) {
     console.log('· 还没有备份，先备份一份');
-    const r = spawnSync(process.execPath, ['--import', 'tsx', 'tools/ops/backup.ts'], {
-      cwd: ROOT,
-      stdio: 'inherit',
-    });
+    const r = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'tools/ops/backup.ts', ...(DEPLOY ? ['--deploy'] : [])],
+      { cwd: ROOT, stdio: 'inherit' },
+    );
     if (r.status !== 0) process.exit(1);
     dir = listBackups(backupRoot(c)).at(-1)!;
   }
@@ -56,6 +61,12 @@ const check = (ok: boolean, good: string, bad: string) => {
     problems.push(bad);
   }
 };
+
+check(
+  sha256File(path.join(dir, 'db.dump')) === manifest.dump_sha256,
+  '数据库导出文件和备份时一致',
+  '数据库导出文件坏了或被改过',
+);
 
 // ---------- 恢复数据库 ----------
 const admin = superClient(c, 'postgres');
@@ -117,8 +128,8 @@ try {
   );
 
   // 3. 凭据用单独备份的密钥解得开
-  const keyFile = path.join(manifest.keys_dir, 'keys', 'master.key');
-  if (!fs.existsSync(keyFile)) problems.push(`密钥备份不在：${manifest.keys_dir}`);
+  const keyFile = path.join(keysArg ?? path.join(manifest.keys_dir, 'keys'), 'master.key');
+  if (!fs.existsSync(keyFile)) problems.push(`密钥备份不在：${path.dirname(keyFile)}`);
   else {
     const masterKey = Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64');
     const secrets = await q.query<{ ciphertext: string; wrapped_dek: string }>(
@@ -197,4 +208,8 @@ if (problems.length) {
   console.error(`✗ 恢复演练没通过（${secs} 秒），${problems.length} 项要处理`);
   process.exit(1);
 }
+// 巡检看这个文件的时间：太久没通过就提醒（apps/server/src/service/ops-service.ts）
+const root = backupRoot(c);
+if (path.dirname(path.resolve(dir)) === path.resolve(root))
+  fs.writeFileSync(path.join(root, DRILLED_FILE), `${path.basename(dir)}\n`, { mode: 0o600 });
 console.log(`✓ 恢复演练通过（${secs} 秒）`);

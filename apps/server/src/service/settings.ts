@@ -176,6 +176,12 @@ export function opsSettings(c: Config): OpsSettings {
     streamLagMaxSeconds: c.CC_OPS_STREAM_LAG_MAX_SECONDS,
     diskFreeMin: c.CC_OPS_DISK_FREE_MIN,
     memoryFreeMin: c.CC_OPS_MEMORY_FREE_MIN,
+    backup: {
+      dir: c.CC_BACKUP_DIR ?? path.join(c.CC_DATA_DIR, 'backups'),
+      maxHours: c.CC_OPS_BACKUP_MAX_HOURS,
+      copyMaxHours: c.CC_OPS_BACKUP_COPY_MAX_HOURS,
+      drillMaxDays: c.CC_OPS_BACKUP_DRILL_MAX_DAYS,
+    },
   };
 }
 
