@@ -273,7 +273,10 @@ export const RunnerHostComputers = Type.Object({
 });
 export type RunnerHostComputers = Static<typeof RunnerHostComputers>;
 
-/** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
+/**
+ * What the executor's machine is and how busy it is (设置 → 执行器); never an account, and no path but the
+ * folders somebody on that machine let logs be read from.
+ */
 export const RunnerHost = Type.Object({
   os: Type.String({ maxLength: 40 }),
   arch: Type.String({ maxLength: 20 }),
@@ -293,6 +296,10 @@ export const RunnerHost = Type.Object({
   plugins: Type.Optional(Type.Array(RunnerPluginState, { maxItems: 50 })),
   /** AI 同事电脑在这台机器上的能力与默认容量（AC8c） */
   computers: Type.Optional(RunnerHostComputers),
+  /** folders logs may be read from, allowed on that computer alone (06 §16.23.1 第 8、9 条) */
+  log_roots: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 20 })),
+  /** what to run on that computer to allow a folder; the folder itself is left to put in */
+  log_command: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type RunnerHost = Static<typeof RunnerHost>;
 

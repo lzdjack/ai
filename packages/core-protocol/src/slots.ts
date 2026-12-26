@@ -65,6 +65,16 @@ export type CodeSlot = (typeof CODE_SLOTS)[number];
 /** A service a repository can be bound to must give the Bot a way to the code. */
 export const REQUIRED_CODE_SLOT: CodeSlot = 'code.git_access@1';
 
+/** Looking in a server's log (06 §16.23.1 第 5、6 条): a service's own logs, no code involved. */
+export const LOG_SLOTS = ['logs.search@1'] as const;
+export type LogSlot = (typeof LOG_SLOTS)[number];
+
+/**
+ * Log files on an executor's computer (06 §16.23.1 第 7 条): the calls down its tunnel go by this name.
+ * It is no connector: a log is added in the project's settings, never as a connection.
+ */
+export const KERNEL_LOGS = 'kernel.logs';
+
 export type GitAccess = SlotResult<'code.git_access@1'>;
 
 // ---------- the kernel connectors' settings ----------

@@ -30,10 +30,11 @@ export const SKILL_ALWAYS_ON_CAP = 1500;
 
 /** What a masked secret becomes. */
 export const SECRET_MASK = '********';
+// no run of characters can be shared out between two parts in many ways: a log's line may be long
 const SECRET_VALUE =
-  /((?:密码|口令|password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*(?:是|为)?\s*[:：=]\s*)(\S+)/gi;
+  /((?:密码|口令|password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*(?:(?:是|为)\s*)?[:：=]\s*)(\S+)/gi;
 const ACCOUNT_PAIR =
-  /((?:测试账号|账号|帐号|账户|account|用户名|username|login)\s*[:：]?\s*[\w.@+-]+\s*(?:\/|:|：)\s*)(\S+)/gi;
+  /((?:测试账号|账号|帐号|账户|account|用户名|username|login)\s*(?:[:：]\s*)?[\w.@+-]{1,200}\s*(?:\/|:|：)\s*)(\S+)/gi;
 
 /**
  * Lines that look like an account's password or a key (01 §13.2): the value becomes ********, so

@@ -40,6 +40,7 @@ import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { openLogs } from './log-search.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 import { joinsSame } from './ai-settings-service.ts';
@@ -128,6 +129,14 @@ async function reposOf(
  * 代码平台上只许 Bot 推 `fix/*` 时也推得上去
  */
 export const taskBranch = (taskId: string) => `fix/ai-${taskId.slice(0, 8)}`;
+
+/** 这张单的项目里打开着的服务器日志（§16.23.1 第 15 条）；一份都没有就不提 */
+async function logsOf(tx: Tx, userId: string, t: typeof tickets.$inferSelect | null) {
+  const { logs } = t ? await openLogs(tx, userId, t.projectId) : { logs: [] };
+  return logs.length
+    ? { logs: logs.map((x) => ({ name: x.s.name, environment: x.environmentName })) }
+    : {};
+}
 
 /**
  * 开一个任务：建任务行和它的会话，把系统拼装的任务单作为第一条输入交给 worker。同一张单同时只有一个在做的顶层
@@ -226,6 +235,7 @@ export async function createTask(
     paths: n.paths,
     ai_notes: n.aiNotes,
     leads: workItemId ? await leadsOf(tx, workItemId) : [],
+    ...(await logsOf(tx, who.userId, t)),
     parent_task_id: parent?.id ?? null,
     ...(n.node && n.kind !== 'acceptance' ? { workflow_round: n.node.roundNo } : {}),
     ...(n.kind === 'acceptance' ? { writes_acceptance: true as const } : {}),

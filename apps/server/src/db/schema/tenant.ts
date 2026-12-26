@@ -5,7 +5,12 @@
 //   FK workspace_id → workspaces, composite FK (workspace_id, project_id) → projects,
 // and register the table in TENANT_TABLES, from which the RLS policies, FORCE RLS, grants and
 // audit probes are generated (security.ts). Tables not made here must be listed in GLOBAL_TABLES.
-import { AI_INSTRUCTIONS_MAX, PROJECT_NO_OWNER_POLICIES } from '@cloudcraft/core-protocol';
+import {
+  AI_INSTRUCTIONS_MAX,
+  DEFAULT_LOG_SETTINGS,
+  PROJECT_NO_OWNER_POLICIES,
+  type LogSettings,
+} from '@cloudcraft/core-protocol';
 import { sql, type BuildExtraConfigColumns } from 'drizzle-orm';
 import {
   boolean,
@@ -275,6 +280,8 @@ export const projects = workspaceTable(
     noOwnerPolicy: text().notNull().default('auto'),
     /** no_owner_policy = 'fallback' 时必填，必须是项目成员 */
     fallbackOwnerUserId: uuid().references(() => users.id),
+    /** 服务器日志谁能看原文、另外打码哪些字段（06 §16.23.1 第 2 条） */
+    logSettings: jsonb().$type<LogSettings>().notNull().default(DEFAULT_LOG_SETTINGS),
   },
   (t) => [
     enumCheck('projects_evidence_keep_from_check', 'evidence_keep_from', [

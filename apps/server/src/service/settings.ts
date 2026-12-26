@@ -8,6 +8,7 @@ import { llmProxySocket, type Config } from '@cloudcraft/config';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
+import type { LogLookupSettings } from '../ai/log-tools.ts';
 import type { ServerComputers } from './computer-service.ts';
 import {
   dockerIsolation,
@@ -262,6 +263,13 @@ export const findCodeSettings = (c: Config): FindCodeSettings => ({
   maxRunning: c.CC_AI_FIND_MAX_RUNNING,
   maxResubmit: c.CC_TRIAGE_MAX_RESUBMIT,
   same: sameSettings(c),
+});
+
+/** AI 查服务器日志的上限（06 §16.23.1 第 16、17 条）。 */
+export const logLookupSettings = (c: Config): LogLookupSettings => ({
+  maxHours: c.CC_LOG_LOOKUP_MAX_HOURS,
+  perRound: c.CC_LOG_LOOKUPS_PER_ROUND,
+  maxItems: c.CC_LOG_LOOKUP_MAX_ITEMS,
 });
 
 /** 同一个问题只修一遍的上限（06 §16.22 第 45 条）。 */

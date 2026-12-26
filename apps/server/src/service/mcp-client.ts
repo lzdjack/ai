@@ -147,12 +147,16 @@ async function exchange<T>(
   target: McpTarget,
   timeoutMs: number,
   fn: (ask: Ask) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   // an executor's loopback is never called from here: the executor does (M3t)
   if (!target.runner && !mcpUrlAllowed(target.url))
     throw new McpError('refused', 'this address is not allowed');
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs);
+  const leave = () => stop.abort();
+  signal?.addEventListener('abort', leave, { once: true });
+  if (signal?.aborted) leave();
   let session: string | null = null;
   let n = 0;
   const post = async (body: object) => {
@@ -216,6 +220,7 @@ async function exchange<T>(
     throw new McpError('unreachable', e instanceof Error ? e.message : String(e));
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', leave);
     stop.abort();
     // the session ends with the exchange; a service that does not know how is left alone
     const end = {
@@ -418,7 +423,8 @@ export function mcpResource(
 
 /**
  * One call. Only text comes back to people and models; anything else is left out. `structuredLimit`:
- * how large the JSON answer may be (a connector's slot answers a page of reports).
+ * how large the JSON answer may be (a connector's slot answers a page of reports). `signal`: whoever asked
+ * no longer waits for it.
  */
 export function mcpCall(
   target: McpTarget,
@@ -428,41 +434,47 @@ export function mcpCall(
   meta?: Record<string, unknown>,
   structuredLimit = 60_000,
   expect?: ToolExpect,
+  signal?: AbortSignal,
 ): Promise<McpToolResult> {
   // 数据加密 (M3r): a sealed secret is opened only by an executor holding the workspace key; a service
   // anywhere else would get nothing it can use, so the plugin is paused rather than called
   if (!target.runner && (hasSealed(args) || hasSealed(meta)))
     return Promise.reject(new ApiFailure(409, 'encryption.plugin_paused'));
-  return exchange(target, timeoutMs, async (ask) => {
-    // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
-    if (expect) check(await listTools(ask), name, expect);
-    const r = (await ask('tools/call', {
-      name,
-      arguments: args,
-      ...(meta ? { _meta: meta } : {}),
-    })) as {
-      content?: unknown;
-      structuredContent?: unknown;
-      isError?: unknown;
-    } | null;
-    if (!r || typeof r !== 'object') throw new McpError('not_mcp', 'no result');
-    const content = (Array.isArray(r.content) ? (r.content as Record<string, unknown>[]) : [])
-      .flatMap((c) => {
-        const res = c?.resource as { text?: unknown } | undefined;
-        const text = c?.type === 'text' ? c.text : c?.type === 'resource' ? res?.text : undefined;
-        return typeof text === 'string'
-          ? [{ type: 'text' as const, text: text.slice(0, 20_000) }]
-          : [];
-      })
-      .slice(0, 20);
-    const data = r.structuredContent;
-    const plain = !!data && typeof data === 'object' && !Array.isArray(data);
-    return {
-      content,
-      ...(plain && JSON.stringify(data).length <= structuredLimit
-        ? { structuredContent: data as Record<string, unknown> }
-        : {}),
-      ...(r.isError === true ? { isError: true } : {}),
-    };
-  });
+  return exchange(
+    target,
+    timeoutMs,
+    async (ask) => {
+      // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
+      if (expect) check(await listTools(ask), name, expect);
+      const r = (await ask('tools/call', {
+        name,
+        arguments: args,
+        ...(meta ? { _meta: meta } : {}),
+      })) as {
+        content?: unknown;
+        structuredContent?: unknown;
+        isError?: unknown;
+      } | null;
+      if (!r || typeof r !== 'object') throw new McpError('not_mcp', 'no result');
+      const content = (Array.isArray(r.content) ? (r.content as Record<string, unknown>[]) : [])
+        .flatMap((c) => {
+          const res = c?.resource as { text?: unknown } | undefined;
+          const text = c?.type === 'text' ? c.text : c?.type === 'resource' ? res?.text : undefined;
+          return typeof text === 'string'
+            ? [{ type: 'text' as const, text: text.slice(0, 20_000) }]
+            : [];
+        })
+        .slice(0, 20);
+      const data = r.structuredContent;
+      const plain = !!data && typeof data === 'object' && !Array.isArray(data);
+      return {
+        content,
+        ...(plain && JSON.stringify(data).length <= structuredLimit
+          ? { structuredContent: data as Record<string, unknown> }
+          : {}),
+        ...(r.isError === true ? { isError: true } : {}),
+      };
+    },
+    signal,
+  );
 }

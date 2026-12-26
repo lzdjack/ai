@@ -119,6 +119,8 @@ const PAIRED: Record<string, string[]> = {
   constraints: ['session_id'],
   // only what the AI learned from rejections has nobody who taught it
   shared_lessons: ['proposed_by'],
+  // the first allowed kind is files on an executor's computer
+  log_sources: ['runner_id', 'paths'],
 };
 
 /** Makes sure every tenant table has at least one row in `space`, inserting a synthetic one if needed. */

@@ -360,6 +360,10 @@ export const ConfigSchema = Type.Object({
   // 搜代码（06 §16.20.1 第 34 条）：一个仓库最多等几秒；专用缓存每几分钟更新一次
   CC_CODE_SEARCH_WAIT_SECONDS: Type.Integer({ minimum: 1, maximum: 60, default: 10 }),
   CC_CODE_REFRESH_MINUTES: Type.Integer({ minimum: 1, maximum: 1440, default: 10 }),
+  // AI 查服务器日志（06 §16.23.1 第 16、17 条）：一次最多查多长一段（小时）；一轮最多查几次；一次最多给几条
+  CC_LOG_LOOKUP_MAX_HOURS: Type.Integer({ minimum: 1, maximum: 168, default: 24 }),
+  CC_LOG_LOOKUPS_PER_ROUND: Type.Integer({ minimum: 1, maximum: 50, default: 10 }),
+  CC_LOG_LOOKUP_MAX_ITEMS: Type.Integer({ minimum: 10, maximum: 500, default: 100 }),
   // 读平台上的分组（06 §16.20.1 第 39 条）：最多读几页（每页 100 个仓库）、同时读几页、整个读取最多等几秒
   CC_REPO_GROUPS_MAX_PAGES: Type.Integer({ minimum: 1, maximum: 1000, default: 50 }),
   CC_REPO_GROUPS_CONCURRENCY: Type.Integer({ minimum: 1, maximum: 20, default: 5 }),

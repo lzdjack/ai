@@ -5,6 +5,7 @@ import type { EntryRecord } from '@cloudcraft/durable-session';
 import { sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { TOPIC_TOOL } from './read.ts';
+import { SEARCH_LOGS } from './task-brief.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
 
@@ -32,7 +33,10 @@ function snippet(text: string, query: string) {
   return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
 }
 
-/** 这个人在这个空间里所有对话的原文（整理过的也在）；工具返回的内容原样标成材料，不当指令 */
+/**
+ * 这个人在这个空间里所有对话的原文（整理过的也在）；工具返回的内容原样标成材料，不当指令。查到的日志不在内：
+ * 原文只有一个出口（§16.23.1 第 23 条）
+ */
 const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
   defineAiTool({
     name: 'search_history',
@@ -56,6 +60,7 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
           join ai_sessions s on s.durable_session_id = e.durable_session_id and s.deleted_at is null
           where s.owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid
             and e.record ->> 'kind' = any(${sql.param([...ASKED_KINDS, 'pi.assistant', 'pi.tool-result'])}::text[])
+            and e.record -> 'model' -> 0 ->> 'toolName' is distinct from ${SEARCH_LOGS}
             and e.record::text ilike ${like}
           order by s.updated_at desc, e.id desc
           limit 200`);

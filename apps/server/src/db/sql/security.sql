@@ -560,6 +560,30 @@ drop trigger if exists cc_visible_to_creator on info_requests;
 drop trigger if exists cc_audit_probe on info_requests;
 create trigger cc_audit_probe after insert or update or delete on info_requests for each row execute function cc_audit_probe('workspace_id');
 
+-- log_lookups (project, append-only, definer)
+alter table log_lookups enable row level security;
+alter table log_lookups force row level security;
+drop policy if exists cc_tenant on log_lookups;
+create policy cc_tenant on log_lookups using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on log_lookups;
+create policy cc_definer on log_lookups to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on log_lookups;
+revoke update, delete, truncate on log_lookups from cc_app;
+create trigger cc_append_only before update or delete on log_lookups for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on log_lookups;
+drop trigger if exists cc_audit_probe on log_lookups;
+
+-- log_sources (project, audit)
+alter table log_sources enable row level security;
+alter table log_sources force row level security;
+drop policy if exists cc_tenant on log_sources;
+create policy cc_tenant on log_sources using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on log_sources;
+drop trigger if exists cc_append_only on log_sources;
+drop trigger if exists cc_visible_to_creator on log_sources;
+drop trigger if exists cc_audit_probe on log_sources;
+create trigger cc_audit_probe after insert or update or delete on log_sources for each row execute function cc_audit_probe('workspace_id');
+
 -- memory_items (mixed, definer)
 alter table memory_items enable row level security;
 alter table memory_items force row level security;

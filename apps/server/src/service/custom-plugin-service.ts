@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import {
   CUSTOM_PREFIX,
   CODE_SLOTS,
+  LOG_SLOTS,
   connectorTypesOf,
   isCertifiedId,
   isSlot,
@@ -470,8 +471,8 @@ export function declaredSpecOf(
     if (!view) throw new ApiFailure(409, 'custom.no_view_tool');
     out.push({ ...view, remote: view.name });
   }
-  // the tools filling the slots of its connector types (06 §12.7 第 6 条) and the code slots a
-  // repository can be bound to (§12.5 第 2 节): marks on tools, no capability is made of them
+  // the tools filling the slots of its connector types (06 §12.7 第 6 条), the code slots a repository
+  // can be bound to (§12.5 第 2 节) and a project's server logs (§16.23.1 第 6 条): marks on tools, no capability is made of them
   const types = connectorTypesOf(m);
   for (const t of types) {
     const gap = missingSlots(t, tools);
@@ -487,7 +488,9 @@ export function declaredSpecOf(
     if (
       t.slot &&
       isSlot(t.slot) &&
-      (t.connector ? ids.has(t.connector) : (CODE_SLOTS as readonly string[]).includes(t.slot)) &&
+      (t.connector
+        ? ids.has(t.connector)
+        : ([...CODE_SLOTS, ...LOG_SLOTS] as readonly string[]).includes(t.slot)) &&
       !out.some((x) => x.remote === t.name)
     )
       out.push({ ...t, remote: t.name, view: false, event: false });

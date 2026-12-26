@@ -1860,3 +1860,28 @@ returns void language sql security definer set search_path = public, pg_temp as 
 $$;
 revoke all on function sys_purge_layout_drafts(int) from public;
 grant execute on function sys_purge_layout_drafts(int) to cc_app;
+
+-- 在服务器日志里搜过什么（06 §16.23.1 第 22 条）只增不改，和操作记录留一样久。不向清理进程返回任何内容。
+create or replace function sys_purge_log_lookups(p_days int)
+returns void language sql security definer set search_path = public, pg_temp as $$
+  delete from log_lookups where created_at < now() - make_interval(days => greatest(p_days, 1));
+$$;
+revoke all on function sys_purge_log_lookups(int) from public;
+grant execute on function sys_purge_log_lookups(int) to cc_app;
+
+-- 那一次搜到的、给模型看过的文字（打过码）。会话只有主人自己读得到，能看原文的人不一定是主人；调用的一方先按
+-- raw_viewers 查过权限（service/log-lookup-service.ts 的 lookupEntries，全仓库只有它用）
+create or replace function app_log_lookup_result(p_lookup uuid)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select e.record->'model'->0->'content'->0->>'text'
+  from log_lookups l
+  join ai_sessions s on s.workspace_id = l.workspace_id and s.id = l.session_id
+  join ai_record_entries e on e.workspace_id = l.workspace_id and e.durable_session_id = s.durable_session_id
+  where l.id = p_lookup and l.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+    and l.project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))
+    and e.record->>'kind' = 'pi.tool-result'
+    and e.record->'model'->0->'details'->'log_lookup'->>'id' = l.id::text
+  limit 1
+$$;
+revoke all on function app_log_lookup_result(uuid) from public;
+grant execute on function app_log_lookup_result(uuid) to cc_app;

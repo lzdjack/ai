@@ -39,6 +39,7 @@ import {
   AiTaskStepT,
   AiTaskSummary,
 } from './api-ai-task.ts';
+import { LogLookup } from './api-logs.ts';
 import { AiTaught } from './api-remembered.ts';
 import { ReviewLocation } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
@@ -233,6 +234,8 @@ export const AiItem = Type.Object({
   request_id: Type.Optional(uuid),
   /** tool：教一次的结果（§16.20.1 第 21 条），每次读按本人此刻的权限补 */
   taught: Type.Optional(AiTaught),
+  /** tool：在服务器日志里搜了一次（§16.23.1 第 23 条）：搜了什么、几条，每次读按本人此刻的权限补；没有原文 */
+  log_lookup: Type.Optional(LogLookup),
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({

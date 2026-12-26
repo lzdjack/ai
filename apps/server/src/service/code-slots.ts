@@ -19,14 +19,15 @@ import {
   type MergeRequestInfo,
   type RemoteBranch,
   type RemoteRepo,
+  type ServiceSlot,
 } from '@cloudcraft/core-protocol';
 import Value from 'typebox/value';
 import type { Tx } from '../db/client.ts';
-import { installedRow, mcpOf, reachOf } from './custom-plugins.ts';
+import { installedRow, installedRows, mcpOf, reachOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { mcpCall, McpError, type McpTarget } from './mcp-client.ts';
-import { moduleRows } from './module-keys.ts';
+import { manifestOf, moduleRows } from './module-keys.ts';
 import { settingsFor } from './plugin-settings-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 
@@ -40,13 +41,16 @@ const REFUSALS: MergeRefusal[] = [
   'other',
 ];
 
-/** A service a repository is bound to, ready to be called (outside any write transaction). */
-export interface SlotService {
+/** A service filling slots, ready to be called (outside any write transaction). */
+export interface FilledService<S extends ServiceSlot> {
   moduleId: string;
-  repo: string;
   /** the slots it fills, with the tool's name at the service */
-  tools: Map<CodeSlot, string>;
+  tools: Map<S, string>;
   reach: McpTarget;
+}
+/** The one a repository is bound to. */
+export interface SlotService extends FilledService<CodeSlot> {
+  repo: string;
 }
 
 export interface ServiceBinding {
@@ -59,54 +63,117 @@ export const bindingOf = (config: Record<string, unknown>): ServiceBinding | nul
   return b && typeof b.module_id === 'string' && typeof b.repo === 'string' ? b : null;
 };
 
-/** The slots a plugin of the workspace's own fills, by its ticked tools; null: not such a plugin. */
-export async function filledSlots(tx: Tx, moduleId: string) {
+/** Which of `slots` a plugin of the workspace's own fills, by its ticked tools; null: not such a plugin. */
+export async function filledSlots<S extends ServiceSlot>(
+  tx: Tx,
+  moduleId: string,
+  slots: readonly S[],
+) {
   const row = await installedRow(tx, moduleId);
   if (!row || row.kind !== 'mcp') return null;
   const spec = mcpOf(row);
-  const tools = new Map<CodeSlot, string>();
-  // a code slot of one of its connector types is that type's, not the binding's
+  const tools = new Map<S, string>();
+  // a slot of one of its connector types is that type's, not this service's
   for (const t of spec.tools)
-    if (!t.connector && isSlot(t.slot) && (CODE_SLOTS as readonly string[]).includes(t.slot))
-      tools.set(t.slot as CodeSlot, t.remote);
+    if (!t.connector && isSlot(t.slot) && (slots as readonly string[]).includes(t.slot))
+      tools.set(t.slot as S, t.remote);
   return { spec, tools };
 }
 
-/** Everything needed to call the bound service; 409 when it can no longer be. */
-export async function slotServiceOf(
+/** The services of the workspace that fill `needed`, reached with one account for all, enabled now. */
+export async function servicesFilling<S extends ServiceSlot>(
+  tx: Tx,
+  slots: readonly S[],
+  needed: S,
+) {
+  const enabled = new Map(
+    (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => [m.moduleId, m]),
+  );
+  const out: { moduleId: string; name: string; who: 'none' | 'shared'; slots: S[] }[] = [];
+  for (const r of await installedRows(tx)) {
+    const m = enabled.get(r.moduleId);
+    if (!m || r.kind !== 'mcp') continue;
+    const f = await filledSlots(tx, r.moduleId, slots);
+    if (!f || f.spec.who === 'person' || !f.tools.has(needed)) continue;
+    out.push({
+      moduleId: r.moduleId,
+      name: manifestOf(m).name,
+      who: f.spec.who,
+      slots: [...f.tools.keys()],
+    });
+  }
+  return out;
+}
+
+/** Everything needed to call a service that fills `needed`; 409 when it can no longer be. */
+export async function serviceOf<S extends ServiceSlot>(
+  tx: Tx,
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  slots: readonly S[],
+  needed: S,
+): Promise<FilledService<S>> {
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  if (!m || m.status === 'uninstalled')
+    throw new ApiFailure(409, 'code_slot.service_gone', { module_id: moduleId });
+  if (m.status !== 'enabled') throw new ApiFailure(409, 'module.disabled');
+  const f = await filledSlots(tx, moduleId, slots);
+  if (!f) throw new ApiFailure(409, 'code_slot.service_gone', { module_id: moduleId });
+  if (f.spec.who === 'person') throw new ApiFailure(409, 'code_slot.personal_service');
+  if (!f.tools.has(needed))
+    throw new ApiFailure(
+      409,
+      needed === REQUIRED_CODE_SLOT ? 'code_slot.no_git_access' : 'code_slot.not_filled',
+      { slot: needed },
+    );
+  const settings = await settingsFor(tx, masterKey, m, null, null);
+  const reach = await reachOf(tx, masterKey, workspaceId, moduleId, f.spec, settings, null);
+  return { moduleId, tools: f.tools, reach };
+}
+
+/** The service a repository is bound to. */
+export const slotServiceOf = async (
   tx: Tx,
   masterKey: Buffer,
   workspaceId: string,
   b: ServiceBinding,
-): Promise<SlotService> {
-  const m = (await moduleRows(tx)).find((x) => x.moduleId === b.module_id);
-  if (!m || m.status === 'uninstalled')
-    throw new ApiFailure(409, 'code_slot.service_gone', { module_id: b.module_id });
-  if (m.status !== 'enabled') throw new ApiFailure(409, 'module.disabled');
-  const f = await filledSlots(tx, b.module_id);
-  if (!f) throw new ApiFailure(409, 'code_slot.service_gone', { module_id: b.module_id });
-  if (f.spec.who === 'person') throw new ApiFailure(409, 'code_slot.personal_service');
-  if (!f.tools.has(REQUIRED_CODE_SLOT))
-    throw new ApiFailure(409, 'code_slot.no_git_access', { slot: REQUIRED_CODE_SLOT });
-  const settings = await settingsFor(tx, masterKey, m, null, null);
-  const reach = await reachOf(tx, masterKey, workspaceId, b.module_id, f.spec, settings, null);
-  return { moduleId: b.module_id, repo: b.repo, tools: f.tools, reach };
-}
+): Promise<SlotService> => ({
+  ...(await serviceOf(tx, masterKey, workspaceId, b.module_id, CODE_SLOTS, REQUIRED_CODE_SLOT)),
+  repo: b.repo,
+});
 
-/** One slot called on the service; its answer checked against the slot's contract. */
-export async function callSlot<T>(
-  svc: SlotService,
-  slot: CodeSlot,
+/**
+ * One slot called on the service; its answer checked against the slot's contract. A service that did
+ * not answer: `error_kind` of the failure says how (McpError).
+ */
+export async function callSlot<T, S extends ServiceSlot = CodeSlot>(
+  svc: FilledService<S> & { repo?: string },
+  slot: S,
   args: Record<string, unknown>,
+  o: { timeoutMs?: number; maxChars?: number; signal?: AbortSignal } = {},
 ): Promise<T> {
   const remote = svc.tools.get(slot);
   if (!remote) throw new ApiFailure(409, 'code_slot.not_filled', { slot });
   let r;
   try {
-    r = await mcpCall(svc.reach, SLOT_TIMEOUT_MS, remote, { repo: svc.repo, ...args });
+    r = await mcpCall(
+      svc.reach,
+      o.timeoutMs ?? SLOT_TIMEOUT_MS,
+      remote,
+      { ...(svc.repo === undefined ? {} : { repo: svc.repo }), ...args },
+      undefined,
+      o.maxChars,
+      undefined,
+      o.signal,
+    );
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
-    throw new ApiFailure(502, 'code_slot.failed', { slot, error: tr(`mcp.err.${e.code}`) });
+    throw new ApiFailure(502, 'code_slot.failed', {
+      slot,
+      error: tr(`mcp.err.${e.code}`),
+      error_kind: e.code,
+    });
   }
   if (r.isError) {
     const why = r.structuredContent?.[MERGE_REFUSAL_FIELD] as MergeRefusal | undefined;

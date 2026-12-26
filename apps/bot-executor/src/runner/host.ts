@@ -1,5 +1,6 @@
 // What the executor tells about its machine with each heartbeat (docs/06 §5.3a; 设置 → 执行器): system,
-// size, how busy it is and the version it runs. No paths, no accounts.
+// size, how busy it is and the version it runs. No accounts, and no paths but the folders somebody there let
+// logs be read from.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +51,8 @@ export function hostInfo(o: {
   isolation: IsolationTier | null;
   /** AI 同事电脑在这台机器上的能力与默认容量（AC8c） */
   computers?: () => RunnerHostComputers | undefined;
+  /** folders logs may be read from, and what to run here to allow one (log-roots.ts) */
+  logs?: { roots(): string[]; command: string };
 }): () => RunnerHost {
   const cpus = os.cpus().length;
   return () => {
@@ -66,6 +69,16 @@ export function hostInfo(o: {
       isolation: o.isolation,
       version,
       ...(computers ? { computers } : {}),
+      ...(o.logs
+        ? {
+            // never more than the heartbeat takes
+            log_roots: o.logs
+              .roots()
+              .filter((r) => r.length <= 500)
+              .slice(0, 20),
+            ...(o.logs.command.length <= 500 ? { log_command: o.logs.command } : {}),
+          }
+        : {}),
     };
   };
 }

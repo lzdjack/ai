@@ -53,6 +53,8 @@ interface CaseResult {
   botEnv: string | null;
   shimExists: boolean;
   runscExists: boolean;
+  /** 装好以后跑一次 cloudcraft-runner logs allow 说的话 */
+  cli: string | null;
 }
 
 /** 在真实 Linux 沙箱容器里完全离线跑一遍 install.sh */
@@ -63,7 +65,7 @@ async function runInstallCase(image: string, opt: CaseOptions): Promise<CaseResu
   const script = `
 set -eu
 mkdir -p /tmp/pkg /tmp/srv/runner/bundle /tmp/fakebin /etc/docker
-printf '#!/bin/sh\\necho runner-run\\n' > /tmp/pkg/run
+printf '#!/bin/sh\\necho "runner-run $(id -un) $CC_RUNNER_DIR $*"\\n' > /tmp/pkg/run
 chmod +x /tmp/pkg/run
 ARCH="$(uname -m)"
 case "$ARCH" in x86_64|amd64) PARCH=x64; KARCH=amd64; GARCH=x86_64 ;; *) PARCH=arm64; KARCH=arm64; GARCH=aarch64 ;; esac
@@ -187,6 +189,9 @@ else
   PATH="/tmp/fakebin:$PATH" sh /install.sh fake-token --server http://127.0.0.1:18999 --role ${role} > /tmp/out.log 2>&1 || CODE=$?
 fi
 
+# 在这台电脑上让 AI 读日志的命令（SE10a）：以执行器的用户、带着它的环境跑
+[ ! -x /usr/local/bin/cloudcraft-runner ] || /usr/local/bin/cloudcraft-runner logs allow "/data/my logs" > /tmp/cli.log 2>&1 || true
+
 node -e '
   const fs = require("fs");
   const read = (p) => fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
@@ -199,6 +204,7 @@ node -e '
     botEnv: read("/etc/cloudcraft-runner/${role}.env"),
     shimExists: fs.existsSync("/opt/kata/runtime-rs/bin/containerd-shim-kata-v2"),
     runscExists: fs.existsSync("/usr/local/bin/runsc"),
+    cli: read("/tmp/cli.log"),
   }));
 ' "$CODE"
 `;
@@ -247,6 +253,9 @@ describe('执行器安装脚本自动装隔离运行环境（AC8b）', () => {
       });
       expect(r.backupJson).toBe('{"registry-mirrors":["https://mirror.example.test"]}\n');
       expect(r.botEnv).not.toContain('CC_COMPUTER_DOCKER_RUNTIME');
+      expect(r.cli).toBe(
+        'runner-run cloudcraft-runner /var/lib/cloudcraft-runner/bot logs allow /data/my logs\n',
+      );
     }, 120_000);
 
     it('无 /dev/kvm 时安装 gVisor、合并备份 daemon.json、重启 Docker 并打印 gVisor 隔离', async () => {

@@ -17,6 +17,7 @@ import { workTools } from './ai/work-tools.ts';
 import { taskTools } from './ai/task-tools.ts';
 import { memoryTools } from './ai/memory-tools.ts';
 import { teachTools } from './ai/teach-tools.ts';
+import { logTools } from './ai/log-tools.ts';
 import { recallTools } from './ai/recall-tools.ts';
 import { routineTools } from './ai/routine-tools.ts';
 import { findCodeTools } from './ai/find-code-tools.ts';
@@ -49,6 +50,7 @@ import {
   secondReviewSettings,
   sourceSettings,
   findCodeSettings,
+  logLookupSettings,
   sameSettings,
   triageSettings,
 } from './service/settings.ts';
@@ -160,6 +162,7 @@ if (role === 'sys' || role === 'all')
       dir: path.join(c.CC_DATA_DIR, 'evidence'),
       traceDays: c.CC_TRACE_KEEP_DAYS,
       draftDays: c.CC_LAYOUT_DRAFT_KEEP_DAYS,
+      lookupDays: c.CC_OPLOG_KEEP_DAYS,
     },
     domains: {
       dnsServers: accountSettings(c).dnsServers,
@@ -229,6 +232,7 @@ if (role === 'ai-worker' || role === 'all') {
     ...memoryTools(workDeps),
     ...teachTools(workDeps),
     ...recallTools(workDeps, c.CC_AI_TASK_RECALL_MAX),
+    ...logTools(workDeps, logLookupSettings(c)),
     ...computer.tools,
     ...findCodeTools({
       db,

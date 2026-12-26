@@ -3,7 +3,7 @@
 // 两部分：一个 Git 服务器（裸仓 + git http-backend，按 Basic 令牌放行），和一个 MCP 服务——它的工具用
 // `_meta["cloudcraft/slot"]` 说明自己补的是云匠的哪个能力槽：code.git_access@1 给一个临时令牌，
 // code.list_branches@1 列分支；另有一个普通工具 ping，用来看能力槽工具不进按钮。
-// 给了 `search` 时再补 code.search@1（自己搜代码）。
+// 给了 `search` 时再补 code.search@1（自己搜代码），给了 `logs` 时再补 logs.search@1（搜服务器日志）。
 // 合并、开合并请求没提供，由云匠内置的 Git 补上。
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -169,6 +169,24 @@ const SEARCH_TOOL = {
   _meta: { 'cloudcraft/slot': 'code.search@1' },
 };
 
+const LOGS_TOOL = {
+  name: 'search_logs',
+  description: '在一份日志里找包含这段字的记录，新的在前',
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      source: { type: 'string' },
+      query: { type: 'string' },
+      from: { type: ['string', 'null'] },
+      to: { type: ['string', 'null'] },
+      limit: { type: 'integer' },
+    },
+    required: ['source', 'query', 'limit'],
+  },
+  _meta: { 'cloudcraft/slot': 'logs.search@1' },
+};
+
 export interface McpCodeService {
   url: string;
   /** 每次调用：工具名和参数 */
@@ -182,8 +200,10 @@ export async function startMcpCodeService(o: {
   git: GitHttpServer;
   /** 补 code.search@1：找到的行；抛错就是这次搜不了 */
   search?: (args: Record<string, unknown>) => unknown[] | Promise<unknown[]>;
+  /** 补 logs.search@1：整个回答；抛错就是这次查不了 */
+  logs?: (args: Record<string, unknown>) => unknown;
 }): Promise<McpCodeService> {
-  const tools = [...TOOLS, ...(o.search ? [SEARCH_TOOL] : [])];
+  const tools = [...TOOLS, ...(o.search ? [SEARCH_TOOL] : []), ...(o.logs ? [LOGS_TOOL] : [])];
   const sessions = new Set<string>();
   const svc: McpCodeService = {
     url: '',
@@ -210,9 +230,9 @@ export async function startMcpCodeService(o: {
         .map((b) => ({ ...b, default: b.name === 'master', protected: b.name === 'master' }));
       return json({ items });
     }
-    if (name === 'search_code')
+    if (name === 'search_code' || name === 'search_logs')
       try {
-        return json({ items: await o.search!(args) });
+        return json(name === 'search_logs' ? await o.logs!(args) : { items: await o.search!(args) });
       } catch (e) {
         return { isError: true, content: [{ type: 'text', text: (e as Error).message }] };
       }

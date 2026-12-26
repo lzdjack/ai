@@ -11,6 +11,7 @@ export const SOFT_DELETABLE = [
   'release_configs',
   'environments',
   'env_accounts',
+  'log_sources',
   'connectors',
   'triggers',
   'ticket_requests',

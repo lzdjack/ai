@@ -17,7 +17,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '2.4.0';
+export const CONTRACT_VERSION = '2.5.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -450,6 +450,31 @@ export const SLOT_SCHEMAS = {
     Type.Object({
       method: Type.Union([Type.Literal('rollback'), Type.Literal('republish')]),
       command: Type.String(),
+    }),
+  ],
+  /**
+   * records of a log that contain `query` as it is written, no pattern (optional, since 2.5.0), newest
+   * first. An item is one whole record, the stack below it included. `source` is the name the log goes by
+   * in the service; `from` and `to` are ISO times, null for no bound. `truncated`: there are more than
+   * were given back. A log that could not be read is an error, never an empty list.
+   */
+  'logs.search@1': [
+    Type.Object({
+      source: Type.String({ minLength: 1, maxLength: 200 }),
+      query: Type.String({ minLength: 1, maxLength: 200 }),
+      from: Nullable(Type.String()),
+      to: Nullable(Type.String()),
+      limit: Type.Integer({ minimum: 1, maximum: 500 }),
+    }),
+    Type.Object({
+      items: Type.Array(
+        Type.Object({
+          /** when it was written, ISO; null when the record does not say */
+          at: Nullable(Type.String()),
+          text: Type.String(),
+        }),
+      ),
+      truncated: Type.Boolean(),
     }),
   ],
 } as const satisfies Record<string, readonly [TSchema, TSchema]>;

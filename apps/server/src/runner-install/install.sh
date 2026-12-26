@@ -468,6 +468,20 @@ UNIT
   systemctl enable "$SERVICE" >/dev/null 2>&1
   # 重装时换了令牌、证书或代理：重启才用上新的
   systemctl restart "$SERVICE"
+  if [ "$ROLE" = bot ]; then
+    # 在这台电脑上让 AI 读哪些文件夹里的日志（06 §16.23.1 第 8 条）：以执行器自己的用户跑，读不读得到当场就知道
+    mkdir -p /usr/local/bin
+    cat > /usr/local/bin/cloudcraft-runner <<CMD
+#!/bin/sh
+# 云匠执行器在这台电脑上的命令：sudo cloudcraft-runner logs allow <文件夹> | logs list | logs remove <文件夹>
+set -eu
+[ "\$(id -u)" = 0 ] || { echo "要用 sudo 运行" >&2; exit 1; }
+while IFS= read -r l || [ -n "\$l" ]; do case "\$l" in ''|'#'*) ;; *) export "\$l" ;; esac; done < "$ENV_FILE"
+cd /
+exec runuser -u $RUN_USER -- "$HOME_DIR/app/run" "\$@"
+CMD
+    chmod 755 /usr/local/bin/cloudcraft-runner
+  fi
   say "已装成系统服务 $SERVICE，开机自启。看日志：journalctl -u $SERVICE -n 50"
 else
   # env 文件一行一个「名=值」、值不加引号（systemd 和 docker --env-file 都这么读）；路径里有空格
