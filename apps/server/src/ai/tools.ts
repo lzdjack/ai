@@ -105,6 +105,8 @@ export interface AiTool {
   needsSaid?: boolean;
   /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
   routineOnly?: boolean;
+  /** 任务会话用不到：不给模型看，省掉每次请求都带的说明（§16.24）。只管看不看得到，权限照旧由各工具自己查 */
+  notInTasks?: true;
   /**
    * 只在团队同事的回合里用，别的会话里拦下：true 是给单子分诊（06 §16.18.5），'request' 是给还没有单子的
    * 一句话找代码（§16.20.1 第 33 条）
@@ -161,6 +163,10 @@ export const forTriage = (
   s.aboutKind !== 'request'
     ? t.triageOnly === true
     : t.triageOnly === 'request' && (s.comparing ? !!t.comparing : t.comparing !== 'only');
+
+/** 任务会话里给模型看的（§16.24）：交定时结果的也不给 */
+export const forTask = (t: Pick<AiTool, 'notInTasks' | 'routineOnly'>) =>
+  !t.notInTasks && !t.routineOnly;
 
 /** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
 export const MOBILE_ARGS_MAX = 16_000;

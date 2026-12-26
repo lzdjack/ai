@@ -6,6 +6,7 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
+  getCurrentTools,
 } from '@cloudcraft/durable-session/testing';
 import type { AiEffectClass } from '@cloudcraft/core-protocol';
 import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
@@ -55,8 +56,8 @@ function scriptOf(text: string): string | undefined {
   return line?.slice(JOB.length);
 }
 
-/** 每次请求收到的对话，测试看模型到底读到了什么 */
-export const asked: { text: string; messages: string[] }[] = [];
+/** 每次请求收到的对话和工具，测试看模型到底读到了什么 */
+export const asked: { text: string; messages: string[]; tools: string[] }[] = [];
 const step: Step = (context) => {
   faux.appendResponses([step]);
   const at = context.messages.findLastIndex(
@@ -68,6 +69,7 @@ const step: Step = (context) => {
   asked.push({
     text: textOf(context.messages[at]!),
     messages: context.messages.map((m) => `${m.role}: ${textOf(m)}`),
+    tools: getCurrentTools(context.messages).map((x) => x.name),
   });
   const done = context.messages
     .slice(at)

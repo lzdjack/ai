@@ -251,7 +251,9 @@ export function backgroundHook(
   space: { db: Db; ws: string; layout: boolean },
 ) {
   async function skillFor(who: AiToolSession): Promise<StageSkill | undefined> {
-    if (!space.layout || !who.ownerUserId || who.kind === 'routine_run') return;
+    // 任务会话里没有 draft_layout（§16.24）
+    if (!space.layout || !who.ownerUserId || who.kind === 'routine_run' || who.kind === 'task')
+      return;
     return inWorkspace(space.db, who.ownerUserId, space.ws, (tx, ctx) =>
       resolveStageSkill(tx, ctx, 'layout'),
     );

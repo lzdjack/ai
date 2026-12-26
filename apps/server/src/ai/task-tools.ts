@@ -54,6 +54,7 @@ const lines = (o: { maxItems: number }) =>
 const startTask = (d: WorkToolDeps) =>
   defineAiTool({
     name: START_TASK_TOOL,
+    notInTasks: true,
     version: '1',
     description:
       "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. Only from the main conversation or a topic, when the person asks for it.",
@@ -299,9 +300,9 @@ async function handedIn(d: WorkToolDeps, call: AiToolCall, taskId: string) {
 const requestCheckTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: REQUEST_CHECK_TOOL,
-    version: '3',
+    version: '4',
     description:
-      "Only in a task that does a workflow's AI step: hand your change to the system's checks. First commit it and push it to the task branch; the system takes the commits it saw pushed, not what you say here. After this the task is closed for changes: the system checks it, and a person reviews it or sends it back to you. Say what caused it, what you changed, how you tried it, and which tests show the bug (repo/path, e.g. web/src/sort.test.ts). In claims, write your explanation for the reviewer one finding per sentence, each with the system checks that will show it: before (the check fails on the code before the change), after (it passes on your change), reversed (it fails again with your change taken back out), tests (the existing tests), build, typecheck. The system matches each sentence to the results of those checks on your commit; a sentence with no check, or whose check does not hold, is shown as not verified. When no code has to change, give no_code instead of changing code: push only new test files that assert the expected behavior (they must pass on the code as it is), list them in repro_tests, and say in summary why nothing has to change. When this step's material has browser_repro and your change is in one of its repos, also give exactly one of browser_repro (steps that show the bug on the page) and no_browser_repro (why it is not checked on a page).",
+      "Only in a task that does a workflow's AI step: hand your change to the system's checks; this closes the task. First push it to the task branch: only pushed commits count. repro_tests: the tests that show the bug, as repo/path. claims: what you tell the reviewer, one finding per sentence, with the checks that show it: before (fails on the old code), after (passes on your change), reversed (fails with your change taken out), tests (existing ones), build, typecheck; one whose checks do not hold shows as not verified. no_code: when no code has to change: push only new test files that assert the expected behavior and pass as it is, list them in repro_tests, say why in summary. With browser_repro in this step's material, give exactly one of browser_repro and no_browser_repro.",
     parameters: obj({
       root_cause: str({ minLength: 1, maxLength: 4000 }),
       summary: str({ minLength: 1, maxLength: 4000 }),
@@ -318,17 +319,17 @@ const requestCheckTool = (d: WorkToolDeps) =>
         obj({
           category: oneOf(DIAGNOSIS_CATEGORIES, {
             description:
-              'data: wrong business data; config: wrong environment or settings; third_party: another system; by_design: the code does what was asked for; not_reproduced: you followed the report and could not make it happen.',
+              'by_design: it does what was asked for; not_reproduced: you followed the report and it did not happen',
           }),
           attempts: arr(str({ minLength: 4, maxLength: 1000 }), {
             minItems: 1,
             maxItems: 20,
-            description: 'Each step of the report you followed and what you saw.',
+            description: 'each step you took and what you saw',
           }),
           next_step: opt(
             str({
               maxLength: 1000,
-              description: 'What people should do now, e.g. which record or setting to correct.',
+              description: 'what people should do',
             }),
           ),
         }),
@@ -337,15 +338,14 @@ const requestCheckTool = (d: WorkToolDeps) =>
         unsafe<TaskPageReproArgs>({
           ...TaskPageReproArgs,
           description:
-            'The system runs the same steps on the build before your change and on the build with it: before, they must stop on an expect_text; after, all must pass. Start with goto (a path of the environment, e.g. /#/list) and put a screenshot before and after what there is to see. The environment is shared and not reset between the two runs, so do not assert totals, page counts or which row is first: search or filter down to one certain row, then assert on it. expect_text finds the text anywhere on the page and matches part of it ("#1" is also in "#19"), so say where with in, or use mode equals. A locator is exactly one of role (with name), text, label, css.',
+            'Steps that show the bug on the page: without your change they must stop on an expect_text, with it all pass. Screenshot before and after what there is to see. The environment is shared, never reset: assert on one certain row you filtered down to, not on totals, page counts or which row is first. expect_text matches part of any text on the page (#1 is in #19): narrow it with in, or mode equals. A locator is one of role + name, text, label, css; nth is from 0.',
         }),
       ),
       no_browser_repro: opt(
         str({
           minLength: 1,
           maxLength: 300,
-          description:
-            "Why the change is not checked on a page. The reviewer reads it: one plain sentence in the ticket's language.",
+          description: "one plain sentence for the reviewer, in the ticket's language",
         }),
       ),
     }),
