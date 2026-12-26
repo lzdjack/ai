@@ -6,9 +6,19 @@ import os from 'node:os';
 import type { AiCommand, AiSessionDetail } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { WorkToolDeps } from '../../src/ai/as-owner.ts';
+import { computerTools } from '../../src/ai/computer-tools.ts';
+import { coreTools } from '../../src/ai/core-tools.ts';
+import { layoutTools } from '../../src/ai/layout-tools.ts';
+import { logTools } from '../../src/ai/log-tools.ts';
+import { memoryTools } from '../../src/ai/memory-tools.ts';
+import { recallTools } from '../../src/ai/recall-tools.ts';
+import { routineTools } from '../../src/ai/routine-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
-import { NEW_TICKET_TOOL, workTools } from '../../src/ai/work-tools.ts';
+import { teachTools } from '../../src/ai/teach-tools.ts';
+import { forTask, type AiTool } from '../../src/ai/tools.ts';
+import { workTools } from '../../src/ai/work-tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, type Db } from '../../src/db/client.ts';
@@ -40,6 +50,38 @@ let worker: AiWorker;
 let workerDb: Db;
 let notes: Notifications;
 const errors: unknown[] = [];
+
+/** 个人 AI 同事的整套工具，和 main.ts 装的一样（pi-durable 之外的 start_topic 由 drive.ts 自己加） */
+const everyTool = (d: WorkToolDeps): AiTool[] => [
+  ...workTools(d),
+  ...layoutTools(d, 2000),
+  ...taskTools(d),
+  ...routineTools(d, () => []),
+  ...memoryTools(d),
+  ...teachTools(d),
+  ...recallTools(d, 0),
+  ...logTools(d, { maxHours: 1, perRound: 1, maxItems: 1 }),
+  ...computerTools(d.db),
+];
+/** 任务会话不给的（§16.24.1 第 3 条） */
+const HIDDEN = [
+  'start_topic',
+  'start_task',
+  'create_routine',
+  'post_result',
+  'draft_layout',
+  'save_layout',
+  'teach',
+  'suggest_skill',
+  'setup_status',
+  'ticket_stats',
+  'list_releases',
+  'intake_status',
+  'find_attention',
+  'send_back',
+  'tell_bot',
+  'new_ticket',
+];
 const ticketId = crypto.randomUUID();
 let release: () => void = () => {};
 
@@ -72,24 +114,21 @@ beforeAll(async () => {
   ]);
   workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
   notes = notifications(workerDb);
-  worker = await startAiWorker({
+  worker = await start();
+});
+const start = () =>
+  startAiWorker({
     db: workerDb,
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200 },
     name: 'worker',
     notifications: notes,
     tools: [
-      ...taskTools({
+      ...everyTool({
         db: workerDb,
         vault: localVault(workerDb, testSources(), undefined),
         plugins: undefined,
         evidenceDir: os.tmpdir(),
       }),
-      ...workTools({
-        db: workerDb,
-        vault: localVault(workerDb, testSources(), undefined),
-        plugins: undefined,
-        evidenceDir: os.tmpdir(),
-      }).filter((x) => x.name === NEW_TICKET_TOOL),
       ...testTools(workerDb, 'worker', {
         hold: new Promise<void>((r) => (release = r)),
       }),
@@ -98,7 +137,6 @@ beforeAll(async () => {
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });
-});
 afterEach(() => {
   expect(errors.splice(0).slice(0, 3)).toEqual([]);
 });
@@ -217,25 +255,72 @@ describe('AI 同事的任务', () => {
     expect(tasks).toHaveLength(1);
   });
 
-  it('任务会话里不能再开任务：直接退回、不出卡', async () => {
-    await say(taskSession, { ...startTask({ title: 'Nested', goal: 'no' }), say: 'nested' });
-    const d = await settled(taskSession, 'nested');
-    expect(d.approvals).toEqual([]);
-    expect(lastAsked()).toContain('task.not_here');
-  });
+  it('任务会话看不到用不到的 16 个工具（§16.24），主对话一个不少；模型照样去调也做不成', async () => {
+    const offered = async (id: string, said: string) => {
+      await say(id, { calls: [], say: said });
+      await settled(id, said);
+      return asked.at(-1)!.tools;
+    };
+    const m = await main();
+    const all = await offered(m, 'main tools');
+    expect(all).toEqual(expect.arrayContaining(HIDDEN));
 
-  it('任务会话里不能建单：建了会自己开修，一张接一张停不下来', async () => {
     const before = await su.query('select count(*)::int as n from ticket_requests');
     await say(taskSession, {
-      calls: [[{ name: 'new_ticket', args: { text: '顺手发现的另一个问题' } }]],
-      say: 'filed',
+      calls: [
+        [{ name: 'start_task', args: { title: 'Nested', goal: 'no' } }],
+        // 建了会自己开修，一张接一张停不下来
+        [{ name: 'new_ticket', args: { text: '顺手发现的另一个问题' } }],
+      ],
+      say: 'tried',
     });
-    const d = await settled(taskSession, 'filed');
+    const d = await settled(taskSession, 'tried');
     expect(d.approvals).toEqual([]);
-    expect(lastAsked()).toContain('task.not_here');
+    expect(lastAsked()).toContain('Tool start_task is not available');
+    expect(lastAsked()).toContain('Tool new_ticket is not available');
+    expect((await listAiSessions(db, A)).items.filter((x) => x.kind === 'task')).toHaveLength(1);
     expect((await su.query('select count(*)::int as n from ticket_requests')).rows).toEqual(
       before.rows,
     );
+    const inTask = all.filter((x) => !HIDDEN.includes(x));
+    expect(asked.at(-1)!.tools).toEqual(inTask);
+    // 两种会话互不影响
+    expect(await offered(m, 'main again')).toEqual(all);
+
+    // 换一个进程接着：列表一样，也没有重写过
+    const stored = async () =>
+      (
+        await su.query(
+          `select r.document_id, r.seq, r.content::text from ai_record_document_revisions r
+           join ai_sessions s on s.durable_session_id = r.durable_session_id
+           where s.id = $1 and r.content::text like '%modelTools%' order by r.seq`,
+          [taskSession],
+        )
+      ).rows;
+    const kept = await stored();
+    expect(kept.length).toBeGreaterThan(0);
+    await worker.stop(1000);
+    worker = await start();
+    expect(await offered(taskSession, 'reopened')).toEqual(inTask);
+    expect(await stored()).toEqual(kept);
+  });
+
+  it('工具说明有长度上限（§16.24.1 第 6 条）：超了先改那一条，再加长', () => {
+    const size = (x: AiTool) =>
+      x.name.length + x.description.length + JSON.stringify(x.parameters).length;
+    const tools = [
+      ...coreTools(() => Promise.reject(new Error('not run'))),
+      ...everyTool({ plugins: {} } as WorkToolDeps),
+    ];
+    expect(tools.filter((x) => size(x) > 4096).map((x) => `${x.name} ${size(x)}`)).toEqual([]);
+    const inTask = tools.filter(forTask);
+    expect(
+      tools
+        .filter((x) => !forTask(x))
+        .map((x) => x.name)
+        .sort(),
+    ).toEqual([...HIDDEN].sort());
+    expect(inTask.reduce((n, x) => n + size(x), 0)).toBeLessThanOrEqual(26_000);
   });
 
   it('状态由系统推算：报步骤、问人、进行中、可能卡住、已停止、接着做', async () => {

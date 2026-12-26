@@ -98,6 +98,8 @@ export interface Lookup<T extends TObject = TObject> {
   parameters: T;
   /** 返回别人写的内容（报告、日志）：读过以后这一回合对外写要问人（§16.11） */
   taints?: AiTaintSource;
+  /** 任务会话用不到（§16.24） */
+  notInTasks?: true;
   data?(c: LookupCtx, args: Static<T>, opts?: DataOptions): Promise<LookupData>;
   run(c: LookupCtx, args: Static<T>): Promise<string>;
 }
@@ -223,6 +225,7 @@ async function ticketFilters(
 }
 const ticketStats = query<typeof TicketStats>({
   name: 'ticket_stats',
+  notInTasks: true,
   taints: 'ticket',
   description:
     'Group visible tickets by project, status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
@@ -316,6 +319,7 @@ const readTicket = lookup<typeof ReadTicket>({
 
 const listReleases = query<typeof ListReleases>({
   name: 'list_releases',
+  notInTasks: true,
   description:
     'Lists the releases this person can see (a ticket round going to the test or production environment, or only merged into main when its workflow ends there) and where each stands.',
   parameters: ListReleases,
@@ -354,6 +358,7 @@ const listReleases = query<typeof ListReleases>({
 
 const intakeStatus = lookup<typeof IntakeStatus>({
   name: 'intake_status',
+  notInTasks: true,
   taints: 'ticket',
   description:
     'Tells how collecting tickets from the connected sources and team intake triage are going: last run, errors, latest reports, and visible triage counts (triaged, low confidence, failed, waiting on reporter).',
@@ -525,6 +530,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
 
 const findAttention = lookup<typeof FindAttention>({
   name: 'find_attention',
+  notInTasks: true,
   taints: 'ticket',
   description:
     'Finds what needs this person now: reviews waiting too long, fixes stuck or asking for help, releases not retested or failed, and (for managers) collecting or runners in trouble. Each finding has its numbers and items with refs.',

@@ -137,6 +137,19 @@ export const BROWSER_STEP_FORMS = [
 ].join('; ');
 
 /**
+ * A locator in that tool, without the words: it stands in every step four times over. Lengths, unknown
+ * fields and "exactly one of" are left to browserReproErrors, which names the step.
+ */
+const StepLocator = Type.Object({
+  role: Type.Optional(Type.String()),
+  name: Type.Optional(Type.String()),
+  text: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  css: Type.Optional(Type.String()),
+  nth: Type.Optional(Type.Integer()),
+});
+
+/**
  * How the tool takes a TaskPageRepro. Of a union the model would hear about one form's missing fields
  * only, and some gateways flatten unions on the way; so a step is one flat object here, and
  * browserReproErrors says which form it breaks.
@@ -144,25 +157,25 @@ export const BROWSER_STEP_FORMS = [
 export const TaskPageReproArgs = Type.Object(
   {
     repo: BrowserRepro.properties.repo,
-    account: BrowserRepro.properties.account,
+    // which accounts there are, and whether one is needed, is said when it is handed in wrong
+    account: Type.Optional(Type.String({ maxLength: 40 })),
     steps: Type.Array(
       Type.Object(
         {
-          goto: Type.Optional(
-            Type.String({ description: 'path on the test environment, e.g. /#/list' }),
-          ),
-          click: Type.Optional(BrowserLocator),
-          fill: Type.Optional(BrowserLocator),
-          select: Type.Optional(BrowserLocator),
-          value: Type.Optional(Type.String({ description: 'with fill or select' })),
-          expect_text: Type.Optional(Type.String({ description: 'the text to find' })),
-          in: Type.Optional(BrowserLocator),
-          mode: Type.Optional(Type.String({ description: 'contains, not_contains or equals' })),
-          screenshot: Type.Optional(
-            Type.String({ description: 'name of the shot: a-z, 0-9 and - only' }),
-          ),
+          goto: Type.Optional(Type.String()),
+          click: Type.Optional(StepLocator),
+          fill: Type.Optional(StepLocator),
+          select: Type.Optional(StepLocator),
+          value: Type.Optional(Type.String()),
+          expect_text: Type.Optional(Type.String()),
+          in: Type.Optional(StepLocator),
+          mode: Type.Optional(Type.String()),
+          screenshot: Type.Optional(Type.String()),
         },
-        { description: `One step, in exactly one of these forms: ${BROWSER_STEP_FORMS}` },
+        {
+          description:
+            'one of: goto (a path, e.g. /#/list); click; fill + value; select + value; expect_text, optionally + in, + mode (contains, not_contains, equals); screenshot (a name)',
+        },
       ),
       { minItems: 2, maxItems: 40 },
     ),

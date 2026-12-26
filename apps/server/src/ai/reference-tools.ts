@@ -439,6 +439,7 @@ const readSkill = (d: WorkToolDeps) =>
 const suggestSkill = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'suggest_skill',
+    notInTasks: true,
     version: '2',
     description:
       'Shows the person a new text for a Skill as a card with the difference; nothing is stored until they take it on the page. Read it with read_skill first and pass its rev. body is the whole rule as Markdown without line numbers: a "# title", one line on when it applies, then "##" sections with numbered, checkable statements. When they ask for a change, leave every other line exactly as it is. Write only what the person asked for or what you read; never invent commands, paths or conventions; never write passwords, tokens or account names. name and description only when they should change. lesson_ids: when you wrote it from what the team taught (project_rules), the ids of the ones whose content is really in this text; once the Skill is in use there, those are no longer kept apart, so leave out any you dropped. After it, answer in one or two sentences without repeating the text.',
@@ -538,6 +539,7 @@ const readRepoGuides = (d: WorkToolDeps) =>
 const setupStatus = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'setup_status',
+    notInTasks: true,
     version: '1',
     description:
       'Tells how far setting up this workspace is: connectors, repositories the Bot may change or only read, which are not probed yet, test environments and how many accounts each has, and whether an AI model is connected.',
