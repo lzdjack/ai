@@ -218,9 +218,9 @@ async function planned(
 const searchPluginTools = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'search_tools',
-    version: '1',
+    version: '2',
     description:
-      'Finds tools of the installed plugins this person may use, by words in their name or description, with what each takes. Call it when the other tools cannot answer; then call one with plugin_read when it runs at once, else with plugin_act.',
+      'Finds tools of the installed plugins this person may use, by words in their name or description, with what each takes. Call it when the other tools cannot answer; then call one with plugin_read when it runs at once, else with plugin_act. One already found above, with what it takes still there, is called without searching again.',
     parameters: obj({
       text: str({
         minLength: 1,

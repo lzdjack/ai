@@ -10,6 +10,7 @@ export {
 } from './service/settings.ts';
 export { signAccessToken } from './service/auth-crypto.ts';
 export { modelProxy } from './service/model-proxy.ts';
+export { DRILLED_FILE } from './service/ops-service.ts';
 export { openSecret } from './service/secrets.ts';
 export { presetKey } from './service/custom-plugins.ts';
 export { syncPresetMarket } from './service/preset-market-service.ts';

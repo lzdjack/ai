@@ -5,7 +5,7 @@ import { Type, type Static } from 'typebox';
 import { AI_ENV_KINDS } from './ai-colleague.ts';
 
 /** 网关和执行器都认的协议版本；握手时取两边都支持的最高一个 */
-export const COMPUTER_PROTOCOL = { min: 1, max: 1 } as const;
+export const COMPUTER_PROTOCOL = { min: 2, max: 2 } as const;
 
 export const COMPUTER_PATHS = {
   /** 执行器拿一次性登记码换电脑身份 */
@@ -302,12 +302,23 @@ export interface FsEntry {
   kind: 'file' | 'dir' | 'link' | 'other';
   size: number;
 }
+/** 读文件：从第几行读（从 1 数，不写就从头）、最多几行；一次给不完的只给前面的整行 */
+export interface FsReadParams {
+  path: string;
+  from_line?: number;
+  max_lines?: number;
+}
 export interface FsReadResult {
   content: string;
+  /** 整个文件的 */
   sha256: string;
   size: number;
-  /** 文件比上限长，只给了前面一段 */
-  truncated: boolean;
+  /** 文件一共几行（末尾的换行不多算一行） */
+  lines: number;
+  /** 给到第几行；比 `lines` 小就是后面还有 */
+  last_line: number;
+  /** 最后给的那行太长，只给了开头 */
+  cut: boolean;
 }
 export interface FsSearchHit {
   path: string;
@@ -321,12 +332,11 @@ export interface FsWriteParams {
   content: string;
   expected_sha256?: string;
 }
-/** 改文件：`old` 在文件里必须正好出现一次 */
+/** 改文件：每个 `old` 在改之前的文件里必须正好出现一次、互不重叠；有一处不行就都不改 */
 export interface FsEditParams {
   call_id: string;
   path: string;
-  old: string;
-  new: string;
+  edits: { old: string; new: string }[];
 }
 export interface FsWriteResult {
   sha256: string;

@@ -976,7 +976,11 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
         const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
         let result: unknown;
         if (m.method === 'initialize')
-          result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'hd' } };
+          result = {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            serverInfo: { name: 'hd', version: '1' },
+          };
         else if (m.method === 'tools/list') result = { tools };
         else if (m.method === 'resources/read')
           result =

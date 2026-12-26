@@ -23,6 +23,7 @@ import type {
   ComputerMethod,
   FsEditParams,
   FsEntry,
+  FsReadParams,
   FsReadResult,
   FsSearchHit,
   FsWriteParams,
@@ -486,19 +487,33 @@ export function computerWorkspace(o: {
     return { sent };
   }
 
-  function readFile(p: { path: string }, b: Base): FsReadResult {
+  function readFile(p: FsReadParams, b: Base): FsReadResult {
     const file = resolve(p.path, b);
     if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
     if (!fs.statSync(file).isFile())
       throw new ComputerError('bad_request', `${p.path} is not a file`);
     const all = fs.readFileSync(file);
-    const truncated = all.length > limits.readBytes;
-    const part = all.subarray(0, limits.readBytes);
+    // where each line starts, and the end; a line feed at the end starts no line
+    const starts = [0];
+    for (let i = all.indexOf(10); i >= 0; i = all.indexOf(10, i + 1)) starts.push(i + 1);
+    if (starts.at(-1) !== all.length) starts.push(all.length);
+    const lines = starts.length - 1;
+    const first = p.from_line ?? 1;
+    if (first > Math.max(lines, 1))
+      throw new ComputerError('bad_request', `${p.path} has only ${lines} lines`);
+    const from = starts[first - 1]!;
+    let last = Math.min(lines, first - 1 + (p.max_lines ?? lines));
+    // whole lines that fit; of a first one that does not, its start
+    while (last > first && starts[last]! - from > limits.readBytes) last--;
+    const part = all.subarray(from, Math.min(starts[last]!, from + limits.readBytes));
+    const cut = from + part.length < starts[last]!;
     return {
-      content: part.toString('utf8', 0, truncated ? wholeChars(part) : part.length),
+      content: part.toString('utf8', 0, cut ? wholeChars(part) : part.length),
       sha256: sha256(all),
       size: all.length,
-      truncated,
+      lines,
+      last_line: last,
+      cut,
     };
   }
 
@@ -675,16 +690,34 @@ export function computerWorkspace(o: {
     const rec = readJson<CallRecord>(path.join(calls, `${keyOf(p.call_id)}.json`));
     if (rec?.result) return rec.result;
     if (!fs.existsSync(file)) throw new ComputerError('not_found', `${p.path} does not exist`);
-    const text = fs.readFileSync(file, 'utf8');
-    const at = text.indexOf(p.old);
+    // bytes, not text: what is not UTF-8 elsewhere in the file stays as it is
+    const all = fs.readFileSync(file);
     // already done by this call before a restart: the file is what the edit made of it
-    if (rec && sha256(text) === rec.after)
-      return recorded(p.call_id, file, Buffer.from(text), () => {});
-    if (at < 0) throw new ComputerError('not_found', 'the text to replace is not in the file');
-    if (text.indexOf(p.old, at + 1) >= 0)
-      throw new ComputerError('not_unique', 'the text to replace is in the file more than once');
-    const next = text.slice(0, at) + p.new + text.slice(at + p.old.length);
-    return recorded(p.call_id, file, Buffer.from(next), () => {});
+    if (rec && sha256(all) === rec.after) return recorded(p.call_id, file, all, () => {});
+    // every one is looked for in the file as it was, so their order does not matter
+    const found = p.edits.map((e, i) => {
+      const which = p.edits.length > 1 ? `edit ${i + 1}: ` : '';
+      const old = Buffer.from(e.old);
+      const at = all.indexOf(old);
+      if (at < 0)
+        throw new ComputerError('not_found', `${which}the text to replace is not in the file`);
+      if (all.indexOf(old, at + 1) >= 0)
+        throw new ComputerError(
+          'not_unique',
+          `${which}the text to replace is in the file more than once`,
+        );
+      return { at, end: at + old.length, next: Buffer.from(e.new) };
+    });
+    found.sort((x, y) => x.at - y.at);
+    const parts: Buffer[] = [];
+    let done = 0;
+    for (const f of found) {
+      if (f.at < done)
+        throw new ComputerError('bad_request', 'two edits overlap; make them one edit');
+      parts.push(all.subarray(done, f.at), f.next);
+      done = f.end;
+    }
+    return recorded(p.call_id, file, Buffer.concat([...parts, all.subarray(done)]), () => {});
   }
 
   /**
@@ -726,7 +759,7 @@ export function computerWorkspace(o: {
         case 'process.signal':
           return signal(params as unknown as ProcessSignalParams);
         case 'fs.read':
-          return readFile(params as { path: string }, b);
+          return readFile(params as unknown as FsReadParams, b);
         case 'fs.list':
           return list(params as { path?: string }, b);
         case 'fs.search':

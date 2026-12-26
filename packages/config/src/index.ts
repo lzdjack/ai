@@ -315,10 +315,13 @@ export const ConfigSchema = Type.Object({
   // 证据（06 §2.10）：录屏没按预期时留的 trace.zip 只留几天（里面有页面快照，比截图和录屏敏感）
   CC_TRACE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 7 }),
   // 备份（06 §13.5）：数据库和文件放 CC_BACKUP_DIR，密钥单独放 CC_BACKUP_KEYS_DIR（不和数据库放一起）；
-  // 不填时都在数据目录下。各留最近几份
+  // 不填时都在数据目录下
   CC_BACKUP_DIR: Type.Optional(Type.String({ minLength: 1 })),
   CC_BACKUP_KEYS_DIR: Type.Optional(Type.String({ minLength: 1 })),
-  CC_BACKUP_KEEP: Type.Integer({ minimum: 1, default: 7 }),
+  // 旧备份怎么留：最近几小时的都留，再往前每天留最后一份、每月留最后一份
+  CC_BACKUP_KEEP_HOURS: Type.Integer({ minimum: 1, default: 48 }),
+  CC_BACKUP_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
+  CC_BACKUP_KEEP_MONTHS: Type.Integer({ minimum: 0, default: 12 }),
   // 运维告警（06 §13.5）：多久检查一次，各项超过多少就发给空间管理员；比例项至少要有几个样本才判断。
   // 采集静默的阈值跟着每个采集规则自己的「静默多久提醒」走，不在这里
   CC_OPS_WATCH_MINUTES: Type.Integer({ minimum: 1, default: 5 }),
@@ -331,6 +334,11 @@ export const ConfigSchema = Type.Object({
   CC_OPS_STREAM_LAG_MAX_SECONDS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPS_DISK_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.1 }),
   CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
+  // 备份过期提醒：装了定时备份的部署才填，不填不检查。多久没有新备份、多久没被另一台机器拉走、
+  // 多久没有通过一次恢复演练，就提醒空间管理员（同一项一天一次）
+  CC_OPS_BACKUP_MAX_HOURS: Type.Optional(Type.Integer({ minimum: 1 })),
+  CC_OPS_BACKUP_COPY_MAX_HOURS: Type.Optional(Type.Integer({ minimum: 1 })),
+  CC_OPS_BACKUP_DRILL_MAX_DAYS: Type.Optional(Type.Integer({ minimum: 1 })),
   // 手机锁屏推送（06 §3.7、§13.6 第 4 项）：APNs / FCM 的地址，不填就不推。本机都指向 sim 的模拟推送服务
   // （http://127.0.0.1:<CC_SIM_PORT>，FCM 再加 /v1/projects/<项目>）。正式环境的令牌只放 .env
   // 苹果正式地址 https://api.push.apple.com，开发签名的 App 用 https://api.sandbox.push.apple.com

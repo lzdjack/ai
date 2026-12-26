@@ -306,7 +306,12 @@ describe('成员自己的电脑', () => {
     expect(read).toContain('one two');
     const sha = /sha256 ([0-9a-f]{64})/.exec(read)![1]!;
     expect(
-      text(await useA('computer_edit_file', { path: 'src/a.txt', old: 'two', new: 'three' })),
+      text(
+        await useA('computer_edit_file', {
+          path: 'src/a.txt',
+          edits: [{ old: 'two', new: 'three' }],
+        }),
+      ),
     ).toContain('Edited');
     expect(fs.readFileSync(path.join(a.root, 'src/a.txt'), 'utf8')).toBe('one three\n');
     // 读过以后被改了：按旧的 sha 写不进去

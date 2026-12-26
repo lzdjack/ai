@@ -1,0 +1,13 @@
+# 另一台机器：把服务器的备份拉过来（docs/07 §4.7）。cloudcraft-backup 是 ~/.ssh/config 里的主机名
+[Unit]
+Description=CloudCraft backup copy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cc
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/node /home/cc/cloudcraft-backup/pull.ts cloudcraft-backup /home/cc/cloudcraft-backup/copies
+TimeoutStartSec=1h
+Nice=10
