@@ -3,9 +3,11 @@
 // switching on and off, upgrading and uninstalling need `core:plugins:manage` (the row's `manage`
 // gate); everybody else reads. What a plugin shows elsewhere follows by itself (aboutModules).
 import {
+  CALL_LIMIT_DEFAULTS,
   CUSTOM_KINDS,
   type AddMarketRequest,
   type ApproveModulePermissionsRequest,
+  type CallLimits,
   type CustomKind,
   type HostScope,
   type InstallModuleRequest,
@@ -385,6 +387,7 @@ export function PluginMarket(p: {
           <Rail
             m={open}
             onReview={() => setAct({ kind: 'review', id: open.id })}
+            onLimits={() => setAct({ kind: 'limits', id: open.id })}
             onMake={canMake ? (kind) => setMaking({ kind, id: null }) : undefined}
           />
         </>
@@ -1173,7 +1176,130 @@ function SourceCard(p: { m: ModuleRow }) {
   );
 }
 
-function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKind) => void }) {
+const LIMITS = [
+  ['timeout_seconds', 600],
+  ['concurrency', 50],
+  ['per_minute', 6000],
+] as const;
+
+/** 调用上限 (定稿图 `PC-插件市场-调用上限`): how long, how many at once and how many a minute its calls may be. */
+function LimitsCard(p: { m: ModuleRow; onEdit: () => void }) {
+  const t = useT();
+  const limits = p.m.call_limits;
+  // only tools are called: an engine or a theme has none
+  if (!limits || !(p.m.contributes.capabilities ?? []).some((c) => c.kind !== 'event')) return null;
+  return (
+    <div className="card mk-rcard">
+      <div className="row">
+        <div className="wb-mini grow">{t('mk.lim.title')}</div>
+        {p.m.manage.allowed ? (
+          <button type="button" className="f12 w6 wb-link rv-plain" onClick={p.onEdit}>
+            {t('mk.lim.edit')}
+          </button>
+        ) : null}
+      </div>
+      {LIMITS.map(([k]) => (
+        <div key={k} className="wb-kv">
+          <span className="t2">{t(`mk.lim.${k}`)}</span>
+          <span className="f12 w6">{`${limits[k]} ${t(`mk.lim.${k}_unit`)}`}</span>
+        </div>
+      ))}
+      <div className="f12 t3 mk-foot">{t('mk.lim.foot')}</div>
+    </div>
+  );
+}
+
+function LimitsDialog(p: {
+  m: ModuleRow;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  /** null: what is recommended, whatever that becomes */
+  onSubmit: (limits: CallLimits | null) => void;
+}) {
+  const t = useT();
+  const texts = (l: CallLimits) =>
+    Object.fromEntries(LIMITS.map(([k]) => [k, String(l[k])])) as Record<keyof CallLimits, string>;
+  const [text, setText] = useState(() => texts(p.m.call_limits ?? CALL_LIMIT_DEFAULTS));
+  const wrong = LIMITS.find(([k, max]) => !(Number(text[k]) >= 1 && Number(text[k]) <= max));
+  const same = LIMITS.every(([k]) => Number(text[k]) === CALL_LIMIT_DEFAULTS[k]);
+  return (
+    <Dialog
+      width={460}
+      title={t('mk.lim.dlg', { name: p.m.name })}
+      sub={t('mk.lim.dlg_sub')}
+      onClose={p.onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="f12 w6 wb-link rv-plain"
+            disabled={same}
+            onClick={() => setText(texts(CALL_LIMIT_DEFAULTS))}
+          >
+            {t('mk.lim.reset')}
+          </button>
+          <span className="grow" />
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
+            {t('mk.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-pri"
+            disabled={p.busy || !!wrong}
+            onClick={() =>
+              p.onSubmit(
+                same
+                  ? null
+                  : {
+                      timeout_seconds: Number(text.timeout_seconds),
+                      concurrency: Number(text.concurrency),
+                      per_minute: Number(text.per_minute),
+                    },
+              )
+            }
+          >
+            {t('mk.lim.save')}
+          </button>
+        </>
+      }
+    >
+      <div className="col g16" style={{ marginTop: 16 }}>
+        {LIMITS.map(([k, max]) => (
+          <div key={k} className="row g12">
+            <span className="col grow" style={{ gap: 2, minWidth: 0 }}>
+              <span className="f13 w6">{t(`mk.lim.${k}`)}</span>
+              {wrong?.[0] === k ? (
+                <span className="f12 mk-exec-bad">{t('mk.lim.range', { max })}</span>
+              ) : (
+                <span className="f12 t3">{t(`mk.lim.${k}_sub`)}</span>
+              )}
+            </span>
+            <label className="ob-dinp mk-lim-in">
+              <input
+                inputMode="numeric"
+                aria-label={t(`mk.lim.${k}`)}
+                value={text[k]}
+                onChange={(e) =>
+                  setText({ ...text, [k]: e.target.value.replace(/\D/g, '').slice(0, 4) })
+                }
+              />
+              <span className="f12 t3">{t(`mk.lim.${k}_unit`)}</span>
+            </label>
+          </div>
+        ))}
+      </div>
+      {p.error ? <div className="wb-err">{p.error}</div> : null}
+    </Dialog>
+  );
+}
+
+function Rail(p: {
+  m: ModuleRow;
+  onReview: () => void;
+  onLimits: () => void;
+  onMake?: (kind: CustomKind) => void;
+}) {
   const t = useT();
   const { m } = p;
   const events = (m.contributes.capabilities ?? []).filter((c) => c.kind === 'event');
@@ -1186,6 +1312,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
           <NewTools m={m} />
           <ChangedTools m={m} />
           <SourceCard m={m} />
+          <LimitsCard m={m} onEdit={p.onLimits} />
           <div className="card mk-rcard">
             <div className="wb-mini">{t('mk.perm')}</div>
             {m.host_scopes.map((x) => (
@@ -1281,7 +1408,9 @@ type Act =
   | 'delete'
   /** 改运行方式, or 换一台执行器 (move) */
   | 'runtime'
-  | 'move';
+  | 'move'
+  /** 调用上限 */
+  | 'limits';
 
 function ActDialog(p: {
   kind: Act;
@@ -1340,6 +1469,18 @@ function ActDialog(p: {
           loadExecutors={calls.executors}
           onClose={p.onClose}
           onSubmit={(body) => run(() => calls.setRuntime(m.id, { ...body, ...rev }), p.onDone)}
+        />
+      );
+    case 'limits':
+      return (
+        <LimitsDialog
+          m={m}
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={(call_limits) =>
+            run(() => calls.setRuntime(m.id, { call_limits, ...rev }), p.onDone)
+          }
         />
       );
     case 'policy':

@@ -1152,6 +1152,10 @@ export function setModuleRuntime(
       req.deploy_hosts ?? (service.runBy === 'executor' ? m.row.deployHosts : []),
     );
     const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
+    // a longer one would be cut to it without a word (timeoutOf)
+    const most = Math.floor((s.callTimeoutMs ?? Infinity) / 1000);
+    if (req.call_limits && req.call_limits.timeout_seconds > most)
+      throw new ApiFailure(400, 'module.timeout_over_server', { n: most });
     const row = await updateRow(
       tx,
       ctx,
