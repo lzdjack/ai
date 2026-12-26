@@ -162,7 +162,7 @@ const answer: Responder = (context) => {
             { stopReason: 'toolUse' },
           );
   // 先盲写验收检查的那个任务：这里都写不了
-  if (text.includes('writes the acceptance check'))
+  if (text.includes('writes the acceptance tests'))
     return say(
       text.includes('no acceptance check for this ticket')
         ? 'No check.'

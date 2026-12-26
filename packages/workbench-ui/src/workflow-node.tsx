@@ -3,6 +3,7 @@
 import type { ComponentType, SVGProps } from 'react';
 import {
   BoxIcon,
+  FlagIcon,
   GitIcon,
   MergeIcon,
   ReviewIcon,
@@ -27,6 +28,8 @@ export function kindLook(n: WorkflowNode): KindLook {
   switch (n.node_kind) {
     case 'host_prepare':
       return { cls: 'k-sys', Icon: ServerIcon, ink: 'var(--text-2)' };
+    case 'acceptance_test':
+      return { cls: 'k-ai', Icon: FlagIcon, ink: 'var(--ink-purple)' };
     case 'ai_agent':
       return { cls: 'k-ai', Icon: SparkleIcon, ink: 'var(--ink-purple)' };
     case 'deterministic_verify':
@@ -58,13 +61,18 @@ export function KindIcon(p: { node: WorkflowNode; size: number; radius: number; 
   );
 }
 
+/** An AI step that can hand in how the bug shows on a page: it has the browser and changes code. */
+export function handsInPage(n: WorkflowNode): boolean {
+  const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
+  return n.node_kind === 'ai_agent' && tools.includes('browser') && tools.includes('edit_code');
+}
+
 /** Tags on the card, read off what the step is set to do. */
 export function cardTags(n: WorkflowNode): { tone: 'n' | 'o' | 'r'; key: string }[] {
   const c = n.config;
   const tags: { tone: 'n' | 'o' | 'r'; key: string }[] = [];
   if (n.fanout_mode === 'per_repo') tags.push({ tone: 'n', key: 'wfe.tag.per_repo' });
-  if (n.node_kind === 'ai_agent' && c.require_repro !== false)
-    tags.push({ tone: 'n', key: 'wfe.tag.repro' });
+  if (handsInPage(n) && c.page_repro !== false) tags.push({ tone: 'n', key: 'wfe.tag.repro' });
   if (n.run_when) tags.push({ tone: 'n', key: 'wfe.tag.conditional' });
   if (n.node_kind === 'deterministic_verify' && c.gate === 'soft')
     tags.push({ tone: 'o', key: 'wfe.tag.soft' });

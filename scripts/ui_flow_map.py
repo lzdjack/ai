@@ -1135,9 +1135,17 @@ JOURNEYS = [
                         "reference/images/pages/PC-设置-项目-流程模板",
                         pins=[
                             pin(9.0, 8.6, 5.4, 2.4, "g_set_proj:0", "‹ 项目 · OKR 返回开工条件", "info"),
-                            pin(60.1, 10.1, 6.3, 3.4, "g_set_proj:2", "历史版本（操作记录）", "info"),
+                            pin(60.1, 10.1, 6.3, 3.4, "g_set_proj:3", "历史版本（操作记录）", "info"),
                         ] + _pc_dock_pins("set"),
                         note="全宽编辑器：一块块节点卡片自由摆放、拖动与缩放，不画阶段区域框（阶段是节点属性）；点连线上的 ＋ 选类型插入节点；右栏为选中节点挂 Skills、补充要求与工具范围，发布后下一轮生效。",
+                    ),
+                    variant(
+                        "②a 流程模板 · 写验收测试",
+                        "reference/images/pages/PC-设置-项目-流程模板-写验收测试",
+                        pins=[
+                            pin(9.0, 8.6, 5.4, 2.4, "g_set_proj:0", "‹ 项目 · OKR 返回开工条件", "info"),
+                        ] + _pc_dock_pins("set"),
+                        note="改代码之前先写好怎么算修好：说明能改、能恢复默认，可以挂 Skills、换模型，也可以整步删掉；系统固定的几条在面板上写明。",
                     ),
                     variant(
                         "③ 操作记录与数据恢复（三轨分治 + state_digest）",

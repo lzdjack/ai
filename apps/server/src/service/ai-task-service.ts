@@ -67,7 +67,7 @@ export interface NewTask {
    */
   node?: { flowId: string; nodeRunId: string; roundNo: number; branch: string };
   /**
-   * 盲写验收检查（§16.12 第 2 步）：在自己的分支上只写检查，分支从这一轮的分支（还没改过）开；默认改代码
+   * 「写验收测试」这一步（§16.12 第 2 步）：在自己的分支上只写测试，分支从这一轮的分支（还没改过）开；默认改代码
    */
   kind?: 'code' | 'acceptance';
   /** 工作流材料：和任务单一起进第一个回合（drive.ts），另起一个回合时 AI 会没看到材料就先做完 */

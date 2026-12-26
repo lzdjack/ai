@@ -13,10 +13,12 @@ import {
 } from '@cloudcraft/core-protocol';
 
 /** Kinds the ＋ on an edge can insert; plugin steps come with installed plugins. */
-export type InsertKind = 'ai_agent' | 'deterministic_verify' | 'human_gate' | 'plugin_step';
+export type InsertKind =
+  'acceptance_test' | 'ai_agent' | 'deterministic_verify' | 'human_gate' | 'plugin_step';
 
 const KEY_PREFIX: Record<WorkflowNodeKind, string> = {
   host_prepare: 'prepare',
+  acceptance_test: 'acceptance',
   ai_agent: 'ai',
   deterministic_verify: 'check',
   human_gate: 'gate',
@@ -38,9 +40,11 @@ export const chainOrder = (g: WorkflowGraph): WorkflowNode[] => workflowChain(g)
 
 function defaults(kind: InsertKind): Pick<WorkflowNode, 'config' | 'stage_mode' | 'retry_policy'> {
   switch (kind) {
+    case 'acceptance_test':
+      return { config: {}, stage_mode: null, retry_policy: { max_attempts: 3 } };
     case 'ai_agent':
       return {
-        config: { require_repro: true, allowed_tools: [...AI_STEP_TOOLS] },
+        config: { page_repro: true, allowed_tools: [...AI_STEP_TOOLS] },
         stage_mode: 'ai_phase',
         retry_policy: { max_attempts: 3 },
       };
@@ -66,6 +70,8 @@ export function insertNode(
   title: string,
   /** a plugin step: which plugin's tool (plugin_id, step_id) */
   config: Record<string, unknown> = {},
+  /** the instructions it starts with, to be changed on the panel */
+  instructions = '',
 ): { graph: WorkflowGraph; key: string } {
   const before = g.nodes.find((n) => n.key === from)!;
   const key = freeKey(g, kind);
@@ -76,7 +82,7 @@ export function insertNode(
     phase: before.phase,
     node_kind: kind,
     fanout_mode: 'per_ticket',
-    skill_bindings: { skills: [], node_instructions: '' },
+    skill_bindings: { skills: [], node_instructions: instructions },
     run_when: null,
     position: before.position,
     ...defaults(kind),
@@ -93,6 +99,18 @@ export function insertNode(
     ],
   };
   return { graph: layout(graph), key };
+}
+
+/**
+ * Whether 「写验收测试」 may go in front of `to`: a template has one, before the first AI step that
+ * changes code (validateWorkflow says the same on save).
+ */
+export function canInsertAcceptance(g: WorkflowGraph, to: string): boolean {
+  if (g.nodes.some((n) => n.node_kind === 'acceptance_test')) return false;
+  const chain = chainOrder(g);
+  const at = chain.findIndex((n) => n.key === to);
+  const end = chain.findIndex((n) => n.node_kind === 'ai_agent');
+  return at >= 0 && at <= end;
 }
 
 /** A copy of a step right after it, without the back edges that point at the original. */

@@ -129,7 +129,7 @@ html.dark .cc-menu-item.is-selected .cc-tag-b,html.dark .cc-menu-item[aria-selec
 .cc-textarea{
   width:100%;min-height:76px;padding:10px var(--sp-3);border-radius:var(--r-md);
   background:var(--well);border:1px solid var(--hair);
-  font-size:var(--fs-md);line-height:1.6;color:var(--text);resize:vertical;
+  font-size:var(--fs-md);line-height:1.6;color:var(--text);resize:vertical;scrollbar-width:none;
   transition:border-color var(--dur-fast) var(--ease-std),box-shadow var(--dur-fast) var(--ease-std),background var(--dur-fast) var(--ease-std);
 }
 .cc-input:hover:not(.is-disabled),.cc-search:hover:not(.is-disabled),.cc-textarea:hover:not(.is-disabled){border-color:var(--border-ctl-hover)}

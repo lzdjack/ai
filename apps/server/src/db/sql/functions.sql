@@ -831,16 +831,17 @@ $$;
 
 -- 工作流 AI 步的用量（AC6-7a，§2.4「运行情况」、Token 费用插件按单明细）：这张单的任务会话从这一步开始以来的模型回答
 -- 合计，和这一步按需读过的 Skill。会话只有主人看得见，结束这一步的不一定是主人（执行器租约、检查运行器），所以
--- 经这里只读合计，读不到说了什么
+-- 经这里只读合计，读不到说了什么。写验收测试和改代码是两步，各算各的：前一步的会话交完还会收个尾
 drop function if exists app_ai_step_usage(uuid, timestamptz);
-create function app_ai_step_usage(p_ticket uuid, p_since timestamptz)
+drop function if exists app_ai_step_usage(uuid, text, timestamptz);
+create function app_ai_step_usage(p_ticket uuid, p_kind text, p_since timestamptz)
 returns table (requests int, failed int, input bigint, output bigint, cache_read bigint, model text,
   skills_read text[])
 language sql stable security definer set search_path = public, pg_temp as $$
   select u.requests, u.failed, u.input, u.output, u.cache_read, u.model, u.skills_read
   from app_ai_usage(array(
     select s.id from ai_sessions s
-    join ai_tasks t on t.id = s.task_id and t.workflow_instance_id is not null
+    join ai_tasks t on t.id = s.task_id and t.workflow_instance_id is not null and t.kind = p_kind
     where s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
       and s.kind = 'task' and s.work_item_id = p_ticket
   ), p_since) u
@@ -1172,7 +1173,7 @@ revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
 revoke all on function app_ai_usage(uuid[], timestamptz) from public;
-revoke all on function app_ai_step_usage(uuid, timestamptz) from public;
+revoke all on function app_ai_step_usage(uuid, text, timestamptz) from public;
 revoke all on function app_skill_schedules() from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
@@ -1196,7 +1197,7 @@ revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
 grant execute on function app_ai_usage(uuid[], timestamptz) to cc_app;
-grant execute on function app_ai_step_usage(uuid, timestamptz) to cc_app;
+grant execute on function app_ai_step_usage(uuid, text, timestamptz) to cc_app;
 grant execute on function app_skill_schedules() to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;

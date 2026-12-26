@@ -30,7 +30,7 @@ export function briefText(b: AiTaskBrief): string {
       ? `This task does the AI step of round ${b.workflow_round} of the ticket's workflow. Work on the task branch; when the change is committed and pushed there, call ${REQUEST_CHECK_TOOL}.`
       : '',
     b.writes_acceptance
-      ? `This task writes the acceptance check for the ticket before anyone changes the code: you see only the code as it is now. Add new test files that check what the ticket asks for, on this task's own branch; change no other file. They must fail on this code for the reason the ticket gives, and pass once the ticket is done right, however it is done: test behavior, not one way of doing it. Run them to see them fail, commit, push, then call ${SUBMIT_ACCEPTANCE_TOOL}. If no test can check this ticket, call it with cannot and say why.`
+      ? `This task writes the acceptance tests for the ticket before anyone changes the code; it does not fix it. How to write them, and when to say it cannot be tested, is in the workflow step's instructions, given to you after this brief. The system itself checks only this: the tests are new files on this task's own branch and no other file is changed; they fail on the code as it is now, pass on the change and fail again without it. Commit, push, then call ${SUBMIT_ACCEPTANCE_TOOL} with the tests, or with cannot and why.`
       : '',
     `Goal: ${b.goal}`,
     ...(b.repro ? ['Steps to reproduce, from the ticket:', b.repro] : []),

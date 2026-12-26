@@ -1,0 +1,146 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>项目流程模板 · 云匠</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+</head><body><div class="root">
+<div class="tbar">
+  <div class="br"><span class="lg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7.2L3.6 12 8 16.8"/><path d="M16 7.2l4.4 4.8-4.4 4.8" opacity=".6"/><path d="M9.6 12.3l1.8 1.8 3.2-4"/></svg><svg class="spk" width="11" height="11" viewBox="0 0 24 24" fill="#fff"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="tt"><b>云匠</b><em>CloudCraft</em></span></div>
+  <div class="grow row" style="justify-content:center"><div class="glass tsearch"><i data-i="search" data-s="15"></i><span class="f13 grow">搜索工单、MR、发布记录</span><span class="kbd" style="border-color:var(--hair)">⌘F</span></div></div>
+  <div class="tright">
+    <span class="pill glass tpill"><i data-i="bot" data-s="13"></i>3 个 Bot 在线</span><span class="pill glass tpill"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span>Jira · 2 分钟前</span><span class="pill glass tpill" style="color:var(--ink-orange)"><span class="dot" style="width:7px;height:7px;background:var(--orange)"></span>Tita 采集失败 · 重试中</span>
+    <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
+  </div>
+</div>
+<div class="panels"><style>
+:root{--edge:color-mix(in srgb,var(--text) 38%,transparent)}
+.wfm{width:16px;height:16px;border-radius:50%;background:var(--fill);color:var(--text-2);font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.fc{position:relative;flex:1;min-height:0;border-radius:16px;border:1px solid var(--hair);overflow:hidden;
+  background:radial-gradient(color-mix(in srgb,var(--text) 15%,transparent) 1.1px,transparent 1.2px) 0 0/20px 20px,var(--well)}
+.wnd{position:absolute;display:flex;flex-direction:column;justify-content:space-between;padding:11px 13px 12px;border-radius:16px;
+  background:var(--glass-2);border:1px solid var(--stroke);box-shadow:0 1px 2px rgba(15,30,70,.06),0 8px 20px -10px rgba(15,30,70,.22)}
+html.dark .wnd{box-shadow:0 10px 24px -12px rgba(0,0,0,.7)}
+.wnd.on{border-color:var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo),0 12px 26px -12px rgba(15,30,70,.3)}
+.fh{position:absolute;width:10px;height:10px;border-radius:50%;background:var(--glass-2);border:2px solid var(--edge)}
+.wnd.on .fh{border-color:var(--focus-ring)}
+.ftb{position:absolute;display:flex;align-items:center;gap:2px;padding:4px;border-radius:11px;background:var(--glass-elev);border:1px solid var(--stroke);box-shadow:var(--shadow-ctl)}
+.ftb span{width:26px;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--text-2)}
+.ftb i{width:1px;height:16px;background:var(--hair);margin:0 2px}
+.fplus{position:absolute;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;background:var(--btn-pri-bg);box-shadow:0 0 0 3px var(--focus-halo);z-index:2}
+.fpn{position:absolute;display:flex;align-items:center;gap:6px;border-radius:13px;background:var(--glass-elev);border:1px solid var(--stroke);box-shadow:var(--shadow-ctl);z-index:3}
+.fplus.open{transform:rotate(45deg);box-shadow:0 0 0 4px var(--focus-halo)}
+.fadd{position:absolute;width:208px;padding:6px;border-radius:14px;background:var(--glass-elev);border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);z-index:6;backdrop-filter:blur(24px)}
+.fai{display:flex;align-items:center;gap:10px;height:46px;padding:0 8px;border-radius:10px}
+.fai.on{background:color-mix(in srgb,var(--blue) 10%,transparent)}
+.fctl{position:absolute;display:flex;flex-direction:column;border-radius:11px;overflow:hidden;background:var(--glass-elev);border:1px solid var(--stroke);box-shadow:var(--shadow-ctl);z-index:3}
+.fctl span{width:32px;height:30px;display:flex;align-items:center;justify-content:center;color:var(--text-2)}
+.fctl span+span{border-top:1px solid var(--hair)}
+</style><main class="glass pn grow" style="min-width:0">
+<header class="thead">
+  <div class="row g10">
+    <div class="col grow" style="min-width:0">
+      <div class="row g6 f12 t3"><span class="lnk w6 row g4"><i data-i="chevl" data-s="13" data-w="2.4"></i>项目 · OKR</span><span>/</span><span>流程模板</span></div>
+      <div class="row g10" style="margin-top:3px"><h1>标准前端修 Bug</h1><span class="tag tg-n" style="height:22px;font-size:11.5px;padding:0 7px;white-space:nowrap">v3 在用</span><span class="tag tg-o" style="height:22px;font-size:11.5px;padding:0 7px;white-space:nowrap"><i data-i="edit" data-s="11" data-w="2.4"></i>1 处没发布</span></div>
+    </div>
+    <button class="cc-btn cc-btn-sm cc-btn-glass"><i data-i="refresh" data-s="13" data-w="2.2"></i>换模板</button>
+    <button class="cc-btn cc-btn-sm cc-btn-glass"><i data-i="history" data-s="13" data-w="2.2"></i>历史版本</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="check" data-s="13" data-w="2.6"></i>发布 v4</button>
+  </div>
+</header>
+<div class="col grow" style="padding:12px 16px 16px;min-height:0"><div class="fc">
+  <svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible">
+    <defs>
+      <marker id="fa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="var(--edge)"/></marker>
+      <marker id="fb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="var(--focus-ring)"/></marker>
+      <marker id="fo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="var(--orange)"/></marker>
+    </defs><path d="M306 162.0 L343 162.0" stroke="var(--edge)" stroke-width="1.8" fill="none" marker-end="url(#fa)"/><path d="M586 162.0 L623 162.0" stroke="var(--focus-ring)" stroke-width="2.4" fill="none" marker-end="url(#fb)"/><path d="M745.0 226 L745.0 372" stroke="var(--edge)" stroke-width="1.8" fill="none" marker-end="url(#fa)"/><path d="M624 438.0 L587 438.0" stroke="var(--edge)" stroke-width="1.8" fill="none" marker-end="url(#fa)"/><path d="M344 438.0 L307 438.0" stroke="var(--edge)" stroke-width="1.8" fill="none" marker-end="url(#fa)"/><path d="M185.0 502 L185.0 540" stroke="var(--edge)" stroke-width="1.8" fill="none" marker-end="url(#fa)"/><path d="M814.0 374 L814.0 229" stroke="var(--orange)" stroke-width="1.9" stroke-dasharray="6 4" fill="none" marker-end="url(#fo)"/><path d="M419.0 374 C 419.0 290, 671.4 310, 671.4 229" stroke="var(--orange)" stroke-width="1.9" stroke-dasharray="6 4" fill="none" marker-end="url(#fo)"/><path d="M139.0 374 C 139.0 260, 671.4 330, 671.4 229" stroke="var(--orange)" stroke-width="1.9" stroke-dasharray="6 4" fill="none" marker-end="url(#fo)"/>
+  </svg>
+  <span class="tag tg-o" style="position:absolute;left:774.0px;top:289.0px;height:22px;font-size:11px;background:var(--glass-elev);box-shadow:var(--shadow-ctl)">没过回到 3</span>
+  
+  <div class="wnd" style="left:70px;top:104px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#A3ACBB,#69717F);flex:none"><i data-i="server" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--text-2)">系统</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple)"></i>修复</span><span class="f11 w7 t3 mono" style="margin-left:4px">#1</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">准备环境</span><span class="f12 t3 ell">拉代码 · 装依赖 · 打开测试环境</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-n" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">逐仓库</span></div>
+  <span class="fh" style="right:-6px;top:50%;margin-top:-5px"></span>
+</div><div class="wnd on" style="left:350px;top:104px;width:230px;height:116px"><div class="ftb" style="left:8px;top:-44px"><span><i data-i="play" data-s="14" data-w="2.2"></i></span><span style="color:var(--ink-red)"><i data-i="x" data-s="14" data-w="2.4"></i></span><i></i><span><i data-i="more" data-s="14" data-w="2.2"></i></span></div>
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#C58BFF,#6A3DF0);flex:none"><i data-i="flag" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-purple)">写测试</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple)"></i>修复</span><span class="f11 w7 t3 mono" style="margin-left:4px">#2</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">写验收测试</span><span class="f12 t3 ell">改代码之前，先写好怎么算修好</span></div>
+  <div class="row g4" style="overflow:hidden"></div>
+  <span class="fh" style="left:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="right:-6px;top:50%;margin-top:-5px"></span>
+</div><div class="wnd" style="left:630px;top:104px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#C58BFF,#6A3DF0);flex:none"><i data-i="spark" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-purple)">AI 步骤</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple)"></i>修复</span><span class="f11 w7 t3 mono" style="margin-left:4px">#3</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">AI 修复</span><span class="f12 t3 ell">读单 → 复现 → 定位 → 改码</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-p" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">3 个 Skills</span><span class="tag tg-n" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">交付要附页面复现</span></div>
+  <span class="fh" style="left:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="bottom:-6px;left:50%;margin-left:-5px"></span><span class="fh" style="bottom:-6px;left:18%;margin-left:-5px"></span><span class="fh" style="bottom:-6px;left:80%;margin-left:-5px"></span>
+</div><div class="wnd" style="left:630px;top:380px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#4FD6E6,#16A3C0);flex:none"><i data-i="shield" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-teal)">机器检查</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple)"></i>修复</span><span class="f11 w7 t3 mono" style="margin-left:4px">#4</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">修后检查</span><span class="f12 t3 ell">构建 · 类型检查 · 单测 · 回放</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-n" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">后端仓库跳过回放</span><span class="tag tg-p" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">1 个 Skill</span></div>
+  <span class="fh" style="top:-6px;left:50%;margin-left:-5px"></span><span class="fh" style="left:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="top:-6px;left:80%;margin-left:-5px"></span>
+</div><div class="wnd" style="left:350px;top:380px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#FFC15A,#F08A00);flex:none"><i data-i="review" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-orange)">人工确认</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--blue)"></i>交付</span><span class="f11 w7 t3 mono" style="margin-left:4px">#5</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">代码审查</span><span class="f12 t3 ell">按改动风险分 L0–L2</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-o" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">审核人逐文件看</span></div>
+  <span class="fh" style="right:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="left:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="top:-6px;left:30%;margin-left:-5px"></span>
+</div><div class="wnd" style="left:70px;top:380px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#5AA0FF,#1F6FFF);flex:none"><i data-i="git" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-orange)">人工确认</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--blue)"></i>交付</span><span class="f11 w7 t3 mono" style="margin-left:4px">#6</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">发测试与复测</span><span class="f12 t3 ell">合入测试分支 → 发测试 → 复测</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-n" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">逐仓库</span><span class="tag tg-o" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">提单人复测</span></div>
+  <span class="fh" style="right:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="bottom:-6px;left:50%;margin-left:-5px"></span><span class="fh" style="top:-6px;left:30%;margin-left:-5px"></span>
+</div><div class="wnd" style="left:70px;top:548px;width:230px;height:116px">
+  <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#5EDB7A,#28B04F);flex:none"><i data-i="rocket" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-green)">发布</span><span class="grow"></span>
+    <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--blue)"></i>交付</span><span class="f11 w7 t3 mono" style="margin-left:4px">#7</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">合主干与发正式</span><span class="f12 t3 ell">修复人合主干 · 有权限的人发正式</span></div>
+  <div class="row g4" style="overflow:hidden"><span class="tag tg-r" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">必须真人</span></div>
+  <span class="fh" style="top:-6px;left:50%;margin-left:-5px"></span>
+</div>
+
+  <div class="fpn" style="right:14px;top:14px;padding:6px 12px;gap:14px">
+    <span class="row g6 f11 t3"><svg width="18" height="8"><path d="M1 4H17" stroke="var(--edge)" stroke-width="1.8"/></svg>下一步</span>
+    <span class="row g6 f11 t3"><svg width="18" height="8"><path d="M1 4H17" stroke="var(--orange)" stroke-width="1.9" stroke-dasharray="4 3"/></svg>没过回到</span>
+    <span style="width:1px;height:16px;background:var(--hair)"></span>
+    <span class="row g4 f12 w6 t2"><i data-i="layers" data-s="13" data-w="2.2"></i>自动排版</span>
+  </div>
+
+  <div class="fctl" style="left:14px;bottom:14px">
+    <span><i data-i="plus" data-s="14" data-w="2.4"></i></span><span><b style="font-size:16px;line-height:1">−</b></span><span><i data-i="expand" data-s="13" data-w="2.2"></i></span><span><i data-i="lock" data-s="13" data-w="2.2"></i></span>
+  </div>
+  <span class="f11 t3 mono" style="position:absolute;left:58px;bottom:18px">90%</span>
+  <div class="fpn" style="right:14px;bottom:14px;width:168px;height:104px;padding:7px;display:block">
+    <div style="position:relative;width:100%;height:100%;border-radius:8px;background:var(--well)">
+      <span style="position:absolute;left:12px;top:8px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span><span style="position:absolute;left:57px;top:8px;width:37px;height:13px;border-radius:3px;background:var(--btn-pri-bg)"></span><span style="position:absolute;left:102px;top:8px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span><span style="position:absolute;left:102px;top:40px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span><span style="position:absolute;left:57px;top:40px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span><span style="position:absolute;left:12px;top:40px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span><span style="position:absolute;left:12px;top:59px;width:37px;height:13px;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)"></span>
+      <span style="position:absolute;left:4px;top:4px;right:4px;bottom:4px;border-radius:5px;border:1.5px solid var(--focus-ring);background:color-mix(in srgb,var(--blue) 6%,transparent)"></span>
+    </div>
+  </div>
+</div></div></main><aside class="glass pn" style="width:328px;flex:none;padding:16px;display:flex;flex-direction:column;gap:14px">
+  <div class="row g10">
+    <span class="ic-box" style="width:38px;height:38px;border-radius:11px;background:linear-gradient(155deg,#C58BFF,#6A3DF0);flex:none"><i data-i="flag" data-s="18" data-w="2.2"></i></span>
+    <div class="col grow" style="min-width:0"><span class="f16 w7">#2 · 写验收测试</span><span class="f12 t3">写测试</span></div>
+    <span class="cc-select cc-select-xs" style="width:92px"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple);flex:none"></i><span class="cc-sel-val">修复</span><span class="cc-sel-caret"><i data-i="chevd" data-s="11"></i></span></span>
+  </div>
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>怎么写测试</span><span class="lnk f12 w6">恢复默认</span></div>
+    <div class="cc-input" style="display:block;height:224px;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--text-2);overflow:hidden;-webkit-mask-image:linear-gradient(#000 84%,transparent)">把这张单要的效果写成测试，交给后面修 Bug 的步骤当验收标准。<br>1. 只用项目已经装好的测试工具，照着项目里已有的测试写。不装新的，也不自己模拟框架或搭页面渲染环境。<br>2. 测的是单子说的那个现象：现在的代码跑出来要失败，改对了就通过。不要限定只能用哪一种改法。<br>3. 要在页面上才看得到的问题，现有工具测不了页面时，就测离问题最近、现有工具测得到的那一层，比如算数据的函数、接口。<br>4. 这样还是测不了，或者测试会限定死一种改法，就交「测不了」并写明原因。页面上的效果留给修 Bug 那一步在浏览器里看。<br>5. 一到三条测试就够，跑一遍看到它按预期失败再交。</div>
+  </div>
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>这一步挂的 Skills</span><span class="lnk f12 w6">+ 选 Skill</span></div>
+    <div class="col g4" style="padding:6px 10px;border-radius:12px;background:var(--well);border:1px solid var(--hair)"><div class="row g8 f12" style="min-height:26px"><span class="cbx on"><i data-i="check" data-s="11" data-w="3"></i></span><span class="w6 grow ell">测试写法约定 v1</span><span class="tag tg-n" style="height:18px;font-size:10.5px;padding:0 6px">叠加</span><span class="f11 t3 mono">140t</span></div></div>
+  </div>
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>用哪个模型</span></div>
+    <div class="cc-input" style="font-size:12px;color:var(--text-3)">不填就用这张单修复时的模型</div>
+  </div>
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>系统固定做的</span><span class="cc-field-hint">防止自己出题自己答，改不了</span></div>
+    <ul class="f12 t2" style="margin:0;padding:8px 10px 8px 24px;border-radius:12px;background:var(--well);border:1px solid var(--hair);line-height:1.6"><li>在单独的会话、电脑和分支里写，看不到后面怎么修</li><li>只能新增测试文件，碰了别的文件，这份测试就不用，交给人判断</li><li>测试要在改之前失败、改之后通过、撤掉改动后再失败</li><li>一张单只写一次，后面几轮都用同一份；代码已经改过的单不再写</li><li>测不了就写明原因，接着往下修，结果交给人判断</li></ul>
+  </div>
+</aside></div>
+<nav class="dockv glass" aria-label="主菜单"><span class="dki"><span class="ap ap-ai"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg></span></span><span class="dsep"></span><span class="dki"><span class="ap ap-chat"><svg width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="cb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M15 9.6c3.4 0 6.1 2.2 6.1 4.9 0 1.4-.7 2.6-1.8 3.5l.5 2.5-2.9-1.4c-.6.2-1.2.3-1.9.3-3.4 0-6.1-2.2-6.1-4.9s2.7-4.9 6.1-4.9z" fill="#B9DBFF"/><path d="M9.6 3.2c-4 0-7.2 2.6-7.2 5.8 0 1.7.9 3.2 2.3 4.2l-.6 3 3.5-1.7c.6.2 1.3.2 2 .2 4 0 7.2-2.6 7.2-5.8S13.6 3.2 9.6 3.2z" fill="url(#cb1)"/><circle cx="6.8" cy="9" r="1" fill="#fff"/><circle cx="9.6" cy="9" r="1" fill="#fff"/><circle cx="12.4" cy="9" r="1" fill="#fff"/></svg></span><b>4</b></span><span class="dki"><span class="ap ap-pub"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 2.6l8.4 4.7L12 12 3.6 7.3z" fill="#FFE2A8"/><path d="M3.6 7.3L12 12v9.4l-8.4-4.7z" fill="#fff" opacity=".95"/><path d="M20.4 7.3L12 12v9.4l8.4-4.7z" fill="#fff" opacity=".7"/><path d="M7.8 4.9l8.4 4.7v3.2" stroke="#FF8A00" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg></span><b>1</b></span><span class="dki"><span class="ap ap-rb"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></svg></span></span><span class="dki"><span class="ap ap-sk"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 13.2l8.6-4.4L12 4.4 3.4 8.8z" fill="#fff"/><path d="M3.4 12.6L12 17l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/><path d="M3.4 16.2L12 20.6l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg></span></span><span class="grow"></span><span class="dki"><span class="ap ap-mkt"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2" fill="#fff" opacity=".82"/><path d="M16.9 13.2l1.1 2.7 2.7 1.1-2.7 1.1-1.1 2.7-1.1-2.7-2.7-1.1 2.7-1.1z" fill="#fff"/></svg></span></span><span class="dki on"><span class="ap ap-set"><svg width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="gr1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#D9DCE3"/></linearGradient></defs><path d="M12 1.8l1.6 2.4 2.8-.7.5 2.9 2.8.9-.9 2.8 2.2 1.9-2.2 1.9.9 2.8-2.8.9-.5 2.9-2.8-.7L12 22.2l-1.6-2.4-2.8.7-.5-2.9-2.8-.9.9-2.8-2.2-1.9 2.2-1.9-.9-2.8 2.8-.9.5-2.9 2.8.7z" fill="url(#gr1)"/><circle cx="12" cy="12" r="5.2" fill="#8D919B"/><circle cx="12" cy="12" r="2.6" fill="#E9EBF0"/></svg></span></span></nav>
+
+</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script>
+</body></html>

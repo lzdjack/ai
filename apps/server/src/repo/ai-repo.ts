@@ -91,7 +91,12 @@ export async function assistantUsageSince(tx: Tx, since: string, timezone: strin
  * model of the last one and the Skills it read with read_skill. Through app_ai_step_usage, which reads
  * the sessions' totals only: the step may be finished by someone else than the sessions' owner.
  */
-export async function aiStepUsage(tx: Tx | Orm, ticketId: string, since: Date) {
+export async function aiStepUsage(
+  tx: Tx | Orm,
+  ticketId: string,
+  kind: 'code' | 'acceptance',
+  since: Date,
+) {
   const r = await tx.execute<{
     requests: number;
     failed: number;
@@ -103,7 +108,7 @@ export async function aiStepUsage(tx: Tx | Orm, ticketId: string, since: Date) {
   }>(sql`
     select requests, failed, input::float8 as input, output::float8 as output,
            cache_read::float8 as cache_read, model, skills_read
-      from app_ai_step_usage(${ticketId}::uuid, ${since.toISOString()}::timestamptz)`);
+      from app_ai_step_usage(${ticketId}::uuid, ${kind}, ${since.toISOString()}::timestamptz)`);
   const u = r.rows[0];
   if (!u?.requests) return null;
   return {

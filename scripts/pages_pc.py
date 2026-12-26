@@ -1854,7 +1854,7 @@ def p_aiset():
     {act(CK, "提 MR 到测试分支", "合入仍要审核人通过")}
     {act(NO, "发到测试环境", "默认由有权限的成员在工单里点「发布到测试」")}
     {act(LK, "发到正式环境", "始终要真人发，不能打开")}</div>
-  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">一次修复的上限</span><span class="f12 t3">到了就停下来找人</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">一次修复的上限</span><span class="f12 t3">流程里每个 AI 步骤各算各的，到了就停下来找人</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:6px">{lim("60", "最长时间（分钟）")}{lim("200", "最多请求模型（次）")}{lim("1", "执行失败自动重跑（次）")}</div></div>
   <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">共用修复提示词</span><span class="f12 t3">所有项目、所有单都会带上，什么时候停下来问人也写在这里</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
     <div class="f13 t2" style="margin-top:8px;line-height:1.7">先复现再改；只改和根因有关的代码；改完按工单步骤再走一遍；缺账号、要改接口或数据库先问人。</div></div>

@@ -590,7 +590,7 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     // the round's branch with a suffix: a team that limits branch names to fix/* lets it push too
     expect(blind).toMatchObject({ branch: 'fix/main/M-1-acceptance', status: 'done' });
     // told apart from the fixing task of the same ticket in the task list; the brief keeps the title
-    expect(blind.title).toBe(`写验收检查 · ${blind.payload.brief.title}`);
+    expect(blind.title).toBe(`写验收测试 · ${blind.payload.brief.title}`);
     expect(blind.payload.brief).toMatchObject({
       writes_acceptance: true,
       repro: '1. 打开 /#/approvals',
@@ -1114,6 +1114,75 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       { kind: 'code', n: 1 },
     ]);
   });
+
+  it('写验收测试那一步照节点上的说明做；测不了的原因写进修复日志；代码改过了，下一轮不再写', async () => {
+    const created = await newTicket(db, A, { title: '按钮颜色不对', body: '应该是蓝色' });
+    const id = created.id as string;
+    const no = created.no as string;
+    const flow = created.flow_id as string;
+    const play = () => {
+      const head = sha();
+      return {
+        fix: {
+          acceptance: { cannot: '颜色要人看' },
+          delivery: { root_cause: 'x', summary: 'y', verification: 'z' },
+          changes: [
+            {
+              repo: 'demo-web',
+              base_sha: sha(),
+              head_sha: head,
+              files: ['M src/button.css'],
+              added: 1,
+              deleted: 1,
+            },
+          ],
+        },
+        verify: () => {
+          heads.set(`21:fix/main/${no}`, head);
+          return {
+            verdict: { repro_fails_before: true, repro_passes_after: true },
+            pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
+          };
+        },
+      };
+    };
+    /** what the step says in the round's record, and the plan it ran by */
+    const said = async (round: number) =>
+      (
+        (await call('GET', `${ws()}/tickets/${id}/rounds/${round}`)).body as unknown as RoundRecord
+      ).steps.find((x) => x.key === 'acceptance')!.attempts[0]!.output;
+    await playRound(flow, play());
+    const d = await waitStatus(id, 'in_review');
+    // the template's own words reach the task that writes the tests, and only that one
+    const step = (
+      (await call('GET', `${ws()}/projects/${A.projectId}/workflow`)).body.graph as {
+        nodes: { key: string; skill_bindings: { node_instructions: string } }[];
+      }
+    ).nodes.find((n) => n.key === 'acceptance')!;
+    const words = step.skill_bindings.node_instructions;
+    expect(words).toContain('测不了');
+    expect((await nodeMaterial(flow, 'acceptance')).instructions).toBe(words);
+    expect((await nodeMaterial(flow)).instructions).toBeUndefined();
+    expect(await said(1)).toBe('测不了：颜色要人看');
+
+    const back = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      delivery_digest: (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery.delivery_digest,
+      review_rev: 0,
+      decision: 'reject',
+      comment: '还是不对',
+      // from the start: going back to the fix keeps this step as it was
+      restart_from: 'prepare',
+    });
+    await playRound((back.body.rounds as { flow_id: string }[])[1]!.flow_id, play());
+    await waitStatus(id, 'in_review');
+    expect(await said(2)).toBe('这张单的代码已经改过，没有再写测试');
+    const n = await su.query(
+      `select count(*)::int as n from ai_tasks where work_item_id = $1 and kind = 'acceptance'`,
+      [id],
+    );
+    expect(n.rows[0].n).toBe(1);
+  });
 });
 
 describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险规则', () => {
@@ -1293,6 +1362,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     expect((await evidence(v1!.video_id)).statusCode).toBe(200);
     expect(r1.steps.map((x) => [x.key, x.attempts.length, !!x.attempts[0]?.log_id])).toEqual([
       ['prepare', 1, false],
+      ['acceptance', 1, false],
       ['fix', 1, false],
       ['verify', 1, true],
     ]);
@@ -1727,6 +1797,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     expect(w1.current.version_no).toBe(1);
     expect(w1.graph.nodes.map((n) => n.key)).toEqual([
       'prepare',
+      'acceptance',
       'fix',
       'verify',
       'review',
@@ -1760,7 +1831,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     );
     const saved = (await call('PUT', `${wfUrl()}/draft`, { graph: g2, rev: w1.rev }))
       .body as unknown as Wf;
-    expect(saved.draft?.nodes[1]!.title).toBe('AI 修复（先写测试）');
+    expect(saved.draft?.nodes.find((n) => n.key === 'fix')!.title).toBe('AI 修复（先写测试）');
     expect(saved.draft_issues).toEqual([]);
     expect(saved.current.version_no).toBe(1);
 
@@ -1826,6 +1897,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
       .rows[0].plan as { nodes: { key: string; title: string }[] };
     expect(plan2.nodes.map((n) => [n.key, n.title])).toEqual([
       ['prepare', '准备环境'],
+      ['acceptance', '写验收测试'],
       ['fix', 'AI 修复（先写测试）'],
       ['verify', '修后检查'],
       ['review', '代码审查'],
@@ -1833,7 +1905,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     const detail2 = await call('GET', `${ws()}/tickets/${t2.id as string}`);
     expect(
       (detail2.body.rounds as { steps: { title: string }[] }[])[0]!.steps.map((x) => x.title),
-    ).toEqual(['准备环境', 'AI 修复（先写测试）', '修后检查']);
+    ).toEqual(['准备环境', '写验收测试', 'AI 修复（先写测试）', '修后检查']);
 
     // structure errors block publishing: no code review, an AI step that cannot submit
     const bad = structuredClone(w2.graph);
@@ -2001,9 +2073,9 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     let d = await waitStatus(id, 'in_review');
     // the card lists what the step loaded; the catalog entry was only offered
     expect(cardSkills(d, 0)).toEqual([
-      ['页面交互回归', 1],
       ['接口兼容', 1],
       ['最小改动修复', 1],
+      ['页面交互回归', 1],
     ]);
 
     const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
@@ -2721,6 +2793,7 @@ describe('我来接手（M1b）', () => {
     expect(r.delivery!.by).toBeTruthy();
     expect(r.steps.map((s) => [s.key, s.status])).toEqual([
       ['prepare', 'done'],
+      ['acceptance', 'skipped'],
       ['fix', 'skipped'],
       ['verify', 'done'],
     ]);

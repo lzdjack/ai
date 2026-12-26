@@ -1456,6 +1456,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     const restart = d.restart as { default: string; nodes: { key: string; selectable: boolean }[] };
     expect(restart.nodes.map((n) => n.key)).toEqual([
       'prepare',
+      'acceptance',
       'fix',
       'verify',
       'review',
@@ -1498,6 +1499,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     await finishRound(check, branch, head);
     expect(await stepStatus(r2.flow_id)).toMatchObject({
       prepare: 'done',
+      acceptance: 'skipped_inherited',
       fix: 'skipped_inherited',
       verify: 'done',
     });
