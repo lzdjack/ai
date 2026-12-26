@@ -245,7 +245,7 @@ class _Server implements HttpClientAdapter {
         list([
           if (r != null)
             if (ofTicket == null
-                ? r['ticket'] == null && r['status'] == o.queryParameters['status']
+                ? r['ticket'] == null && o.uri.queryParametersAll['status']!.contains(r['status'])
                 : (r['ticket'] as Map?)?['id'] == ofTicket)
               r,
         ]),
