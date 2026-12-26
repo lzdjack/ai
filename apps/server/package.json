@@ -23,6 +23,7 @@
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.7",
     "@kubernetes/client-node": "2.0.2",
+    "@modelcontextprotocol/client": "2.4.0",
     "@node-saml/node-saml": "5.2.0",
     "@peculiar/x509": "^3.1.0",
     "@xmldom/xmldom": "0.8.15",

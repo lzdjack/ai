@@ -20,7 +20,7 @@ import {
   type GitPushResult,
   type ProcessReadResult,
 } from '@cloudcraft/core-protocol';
-import { bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
+import { arr, bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { aiTasks } from '../db/schema/index.ts';
@@ -494,10 +494,14 @@ export function computerLink(
 
   const readFile = defineAiTool({
     name: 'computer_read_file',
-    version: '1',
+    version: '2',
     description:
-      "Read a file in the working folder of the person's own computer. Returns its sha256 too, for computer_write_file.",
-    parameters: obj({ path: str({ minLength: 1, maxLength: 1000 }) }),
+      "Read a file in the working folder of the person's own computer, whole or max_lines lines from line from_line (the first is 1). Returns the whole file's sha256 too, for computer_write_file.",
+    parameters: obj({
+      path: str({ minLength: 1, maxLength: 1000 }),
+      from_line: opt(int({ minimum: 1 })),
+      max_lines: opt(int({ minimum: 1 })),
+    }),
     effect: 'read',
     taints: 'executor_output',
     classify: classify(false),
@@ -505,8 +509,18 @@ export function computerLink(
     describe: (a) => tr('ai.card.computer_read', { path: a.path }),
     run: (a, call) =>
       refusing(call, async () => {
-        const r = await on<FsReadResult>(call, 'fs.read', { path: a.path });
-        const note = r.truncated ? ` (only the first part of ${r.size} bytes)` : '';
+        const from = a.from_line ?? 1;
+        const r = await on<FsReadResult>(call, 'fs.read', {
+          path: a.path,
+          from_line: from,
+          ...(a.max_lines === undefined ? {} : { max_lines: a.max_lines }),
+        });
+        const notes = [
+          from > 1 || r.last_line < r.lines ? `lines ${from}-${r.last_line} of ${r.lines}` : '',
+          r.cut ? `line ${r.last_line} is too long, only its start is given` : '',
+          r.last_line < r.lines ? `go on with from_line ${r.last_line + 1}` : '',
+        ].filter(Boolean);
+        const note = notes.length ? ` (${notes.join('; ')})` : '';
         return { text: `sha256 ${r.sha256}${note}\n${r.content}` };
       }),
   });
@@ -591,13 +605,15 @@ export function computerLink(
 
   const editFile = defineAiTool({
     name: 'computer_edit_file',
-    version: '1',
+    version: '2',
     description:
-      "Replace a piece of text in a file in the working folder of the person's own computer. old must occur exactly once in the file.",
+      "Replace pieces of text in one file in the working folder of the person's own computer; put all changes to that file in one call. Each old must occur exactly once in the file as it is before the call, and they must not overlap. If one does not fit, nothing is changed.",
     parameters: obj({
       path: str({ minLength: 1, maxLength: 1000 }),
-      old: str({ minLength: 1, maxLength: 100_000 }),
-      new: str({ maxLength: 100_000 }),
+      edits: arr(
+        obj({ old: str({ minLength: 1, maxLength: 100_000 }), new: str({ maxLength: 100_000 }) }),
+        { minItems: 1, maxItems: 50 },
+      ),
     }),
     effect: 'idempotent',
     classify: classify(true),
@@ -608,8 +624,7 @@ export function computerLink(
         const r = await on<FsWriteResult>(call, 'fs.edit', {
           call_id: call.idempotencyKey,
           path: a.path,
-          old: a.old,
-          new: a.new,
+          edits: a.edits,
         });
         return {
           text: `Edited, sha256 ${r.sha256}.`,

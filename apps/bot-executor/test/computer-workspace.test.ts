@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ProcessReadResult } from '@cloudcraft/core-protocol/computer';
+import type { FsReadResult, ProcessReadResult } from '@cloudcraft/core-protocol/computer';
 import { remove } from '@cloudcraft/kernel-git/files';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
@@ -50,7 +50,7 @@ it.skipIf(windows)('改过、重写过的文件权限不变，新文件照旧', 
   const ws = workspace();
   const mode = (rel: string) => fs.statSync(at(rel)).mode & 0o777;
   file('run.sh', '#!/bin/sh\necho one\n', 0o755);
-  await ws.handle('fs.edit', { call_id: 'e', path: 'run.sh', old: 'one', new: 'two' });
+  await ws.handle('fs.edit', { call_id: 'e', path: 'run.sh', edits: [{ old: 'one', new: 'two' }] });
   expect(mode('run.sh')).toBe(0o755);
   await ws.handle('fs.write', { call_id: 'w', path: 'run.sh', content: '#!/bin/sh\necho three\n' });
   expect(mode('run.sh')).toBe(0o755);
@@ -106,9 +106,73 @@ it('分段读不会切开一个字；不是文字的内容、停在半个字上�
 
   const r = (cut: string) => ws.handle('fs.read', { path: cut });
   file('cut', '中文字');
-  expect(await r('cut')).toMatchObject({ content: '中文', size: 9, truncated: true });
+  expect(await r('cut')).toMatchObject({
+    content: '中文',
+    size: 9,
+    lines: 1,
+    last_line: 1,
+    cut: true,
+  });
   file('whole', 'ab中');
-  expect(await r('whole')).toMatchObject({ content: 'ab中', truncated: false });
+  expect(await r('whole')).toMatchObject({ content: 'ab中', lines: 1, last_line: 1, cut: false });
+});
+
+it('从第几行读、最多几行；一次给不完的给到整行为止，接着读能读完', async () => {
+  const ws = workspace({ readBytes: 12 });
+  const read = (p: object) => ws.handle('fs.read', { path: 'f', ...p }) as Promise<FsReadResult>;
+  const text = '第一行\n二\r\n\n第四行\n五';
+  file('f', text);
+  expect(await read({ from_line: 2, max_lines: 2 })).toMatchObject({
+    content: '二\r\n\n',
+    lines: 5,
+    last_line: 3,
+    cut: false,
+  });
+  let all = '';
+  for (let line = 1; line <= 5;) {
+    const r = await read({ from_line: line });
+    all += r.content;
+    line = r.last_line + 1;
+  }
+  expect(all).toBe(text);
+  await expect(read({ from_line: 6 })).rejects.toThrow('only 5 lines');
+  file('f', '');
+  expect(await read({})).toMatchObject({ content: '', lines: 0, last_line: 0, cut: false });
+});
+
+it('一次改多处：都按改之前的内容找，有一处不行就都不改；重发和重启后再来不会改第二次', async () => {
+  const edit = (ws: Workspace, call_id: string, ...edits: [string, string][]) =>
+    ws.handle('fs.edit', {
+      call_id,
+      path: 'f',
+      edits: edits.map(([old, to]) => ({ old, new: to })),
+    });
+  const now = () => fs.readFileSync(at('f'), 'utf8');
+  const ws = workspace();
+  file('f', 'a = 1\nb = 2\nc = 3\n');
+  // the second looks like the first one's result, and they come in another order than in the file
+  const swap: [string, string][] = [
+    ['b = 2', 'a = 1'],
+    ['a = 1', 'b = 2'],
+  ];
+  const first = await edit(ws, 'swap', ...swap);
+  expect(now()).toBe('b = 2\na = 1\nc = 3\n');
+  expect(await edit(ws, 'swap', ...swap)).toEqual(first);
+  expect(await edit(workspace(), 'swap', ...swap)).toEqual(first);
+  expect(now()).toBe('b = 2\na = 1\nc = 3\n');
+
+  await expect(edit(ws, 'gone', ['c = 3', 'c = 4'], ['d', 'e'])).rejects.toThrow('edit 2: ');
+  await expect(edit(ws, 'twice', ['c = 3', 'c = 4'], [' = ', ''])).rejects.toThrow(
+    'more than once',
+  );
+  await expect(edit(ws, 'over', ['c = 3', 'x'], ['= 3\n', 'y'])).rejects.toThrow('overlap');
+  expect(now()).toBe('b = 2\na = 1\nc = 3\n');
+
+  // GBK beside the text that changes
+  const gbk = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]);
+  file('f', Buffer.concat([gbk, Buffer.from(' one')]));
+  await edit(ws, 'gbk', ['one', 'two']);
+  expect(fs.readFileSync(at('f'))).toEqual(Buffer.concat([gbk, Buffer.from(' two')]));
 });
 
 it('搜索跳过 git 忽略的，直接指定被忽略的目录时照样搜', async () => {

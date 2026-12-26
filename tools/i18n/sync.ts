@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
-import { LLM_ENDPOINTS, chatBody, chatText } from '@cloudcraft/llm-gateway';
+import { askOnce } from '@cloudcraft/durable-session';
 import { fakeEnglish, fingerprint, pending, problemOf, prompt, type Book } from './lib.ts';
 
 const DIR = path.resolve(import.meta.dirname, '../../i18n');
@@ -27,32 +27,27 @@ const BATCH = 60;
 async function translate(keys: string[]): Promise<Book> {
   if (fake) return Object.fromEntries(keys.map((k) => [k, fakeEnglish(zh[k]!)]));
   const c = loadConfig();
-  const api = c.CC_LLM_API ?? 'openai-completions';
   const model = c.I18N_LLM_MODEL ?? c.CC_LLM_MODEL;
   if (!c.CC_LLM_BASE_URL || !c.CC_LLM_API_KEY || !model)
     throw new Error('~/.cloudcraft-dev/.env 里没填 CC_LLM_BASE_URL、CC_LLM_API_KEY 或模型');
+  const api = c.CC_LLM_API ?? 'openai-completions';
   const base = c.CC_LLM_BASE_URL.replace(/\/+$/, '');
-  const end = LLM_ENDPOINTS[api];
-  const url = base.endsWith('/v1') && end.startsWith('/v1/') ? base + end.slice(3) : base + end;
   const ask = Object.fromEntries(keys.map((k) => [k, zh[k]!]));
-  const body = chatBody(api, model, {
-    system: prompt(read('glossary.json')),
-    text: JSON.stringify(ask, null, 1),
-    maxTokens: 8000,
-  });
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${c.CC_LLM_API_KEY}`,
-      'x-api-key': c.CC_LLM_API_KEY,
-      'anthropic-version': '2023-06-01',
+  const text = await askOnce(
+    {
+      api,
+      model,
+      // the Anthropic client adds /v1 itself
+      baseUrl: api === 'anthropic-messages' ? base.replace(/\/v1$/, '') : base,
+      apiKey: c.CC_LLM_API_KEY,
     },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(180_000),
-  });
-  if (!r.ok) throw new Error(`模型返回 ${r.status}`);
-  const text = chatText(api, await r.json());
+    {
+      system: prompt(read('glossary.json')),
+      text: JSON.stringify(ask, null, 1),
+      maxTokens: 8000,
+      signal: AbortSignal.timeout(180_000),
+    },
+  );
   const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
   return JSON.parse(json) as Book;
 }

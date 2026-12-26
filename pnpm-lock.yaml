@@ -357,6 +357,9 @@ importers:
       '@kubernetes/client-node':
         specifier: 2.0.2
         version: 2.0.2(bare-buffer@3.7.4)(supports-color@7.2.0)
+      '@modelcontextprotocol/client':
+        specifier: 2.4.0
+        version: 2.4.0
       '@node-saml/node-saml':
         specifier: 5.2.0
         version: 5.2.0
@@ -673,12 +676,12 @@ importers:
       '@cloudcraft/desktop':
         specifier: workspace:*
         version: link:../apps/desktop
+      '@cloudcraft/durable-session':
+        specifier: workspace:*
+        version: link:../packages/durable-session
       '@cloudcraft/kernel-git':
         specifier: workspace:*
         version: link:../packages/kernel-git
-      '@cloudcraft/llm-gateway':
-        specifier: workspace:*
-        version: link:../packages/llm-gateway
       '@cloudcraft/llm-proxy':
         specifier: workspace:*
         version: link:../apps/llm-proxy

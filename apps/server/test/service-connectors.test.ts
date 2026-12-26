@@ -139,7 +139,11 @@ beforeAll(async () => {
       const p = m.params ?? {};
       let result: unknown;
       if (m.method === 'initialize')
-        result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'f' } };
+        result = {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          serverInfo: { name: 'f', version: '1' },
+        };
       else if (m.method === 'tools/list') result = { tools };
       else if (m.method === 'resources/read' && p.uri === PAGE)
         result = {
