@@ -26,6 +26,5 @@
     "tools/**/*.ts",
     "vitest.config.ts"
   ],
-  // pi-durable-proto 是独立的 npm 项目，依赖要在它目录里单独装；扫进来的话，新拉的目录一检查就报找不到包
-  "exclude": ["**/node_modules", "tools/pi-durable-proto"]
+  "exclude": ["**/node_modules"]
 }

@@ -673,12 +673,12 @@ importers:
       '@cloudcraft/desktop':
         specifier: workspace:*
         version: link:../apps/desktop
+      '@cloudcraft/durable-session':
+        specifier: workspace:*
+        version: link:../packages/durable-session
       '@cloudcraft/kernel-git':
         specifier: workspace:*
         version: link:../packages/kernel-git
-      '@cloudcraft/llm-gateway':
-        specifier: workspace:*
-        version: link:../packages/llm-gateway
       '@cloudcraft/llm-proxy':
         specifier: workspace:*
         version: link:../apps/llm-proxy
