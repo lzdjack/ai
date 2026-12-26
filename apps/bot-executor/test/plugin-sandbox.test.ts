@@ -251,6 +251,36 @@ describe.skipIf(!lan)('执行器上的插件服务隔开跑', () => {
     180_000,
   );
 
+  it.runIf(sandboxed)(
+    '起不来时报的是真正的原因，不是最后那行提示',
+    async () => {
+      const pkg = path.join(dir, 'broken');
+      fs.mkdirSync(pkg);
+      fs.writeFileSync(
+        path.join(pkg, 'svc.cjs'),
+        `#!/usr/bin/env node\nthrow new Error('TOKEN is not set');\n`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
+        path.join(pkg, 'package.json'),
+        JSON.stringify({ name: 'cc-broken', version: '1.0.0', bin: { 'cc-broken': 'svc.cjs' } }),
+      );
+      const { h, home } = hostFor('process_sandboxed');
+      fs.mkdirSync(home, { recursive: true });
+      execFileSync('npm', ['pack', '--pack-destination', home], { cwd: pkg, shell: windows });
+      try {
+        h.apply([spec('npm:./cc-broken-1.0.0.tgz', await freePort())]);
+        expect((await until(h, 'failed')).error).toMatch(/^exited \(1\): .*TOKEN is not set/);
+        // npx itself fails
+        h.apply([{ ...spec('npm:./missing-1.0.0.tgz', await freePort()), revision: 'r2' }]);
+        expect((await until(h, 'failed', { revision: 'r2' })).error).toMatch(/ENOENT/);
+      } finally {
+        await h.stop();
+      }
+    },
+    180_000,
+  );
+
   it.runIf(windows)(
     'Windows：下载来的程序和脚本都能起，停了以后进程和 AppContainer 都不留',
     async () => {
