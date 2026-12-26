@@ -1,0 +1,97 @@
+# 用 macOS 系统沙箱隔离的测试，Linux 上会跳过，只有这里测得到（docs/07 §3.3）。不用任何密钥，不调用真实模型。
+# 单独一个工作流：GitHub 的 Mac 常常排不到，约 15 分钟后任务被它取消，不能让主分支的「检查」跟着失败。
+# 这里红了就是测试没过；没排到机器不算失败，最后一项的名字会写明没有测，下面的定时再补跑
+name: macOS 隔离测试
+
+on:
+  push:
+    branches: [main]
+  # 最新的 main 还没测过才真的跑。避开整点，那时候 GitHub 最忙
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  need:
+    name: 要不要跑
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.need.outputs.run }}
+    steps:
+      - id: need
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            api="repos/$GITHUB_REPOSITORY/actions"
+            for id in $(gh api "$api/workflows/macos.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '.workflow_runs[].id'); do
+              [ "$id" != "$GITHUB_RUN_ID" ] || continue
+              # 排到过机器的（不管过没过）和还在排队的都不再跑
+              n=$(gh api "$api/runs/$id/jobs?filter=all&per_page=100" \
+                --jq '[.jobs[] | select(.name == "隔离测试" and (.status != "completed" or (.runner_name // "") != ""))] | length') || n=0 # 查不到就照跑
+              if [ "$n" != 0 ]; then
+                echo "$GITHUB_SHA 测过了或正在排队：运行 $id"
+                run=false
+                break
+              fi
+            done
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: 隔离测试
+    needs: need
+    if: needs.need.outputs.run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    # 没排到机器时 GitHub 也按失败算。这里先不算，由下面的「结果」分清楚
+    continue-on-error: true
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps:
+      - id: started
+        run: echo started=true >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          # 设计图有近 800MB，用不到
+          sparse-checkout: |
+            /*
+            !/reference/images/
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: 装数据库和 ffmpeg
+        run: tools/ci/macos-postgres.sh
+      # 要 Docker 的几条在这里跳过，由「检查」里的测试跑
+      - name: 执行器和成员电脑的测试
+        run: pnpm exec vitest run apps/bot-executor apps/server/test/computer.int.test.ts
+      - id: passed
+        run: echo passed=true >> "$GITHUB_OUTPUT"
+
+  result:
+    name: ${{ needs.tests.outputs.passed && '测试通过' || needs.tests.outputs.started && '测试没过' || '没排到 Mac，没有测' }}
+    needs: [need, tests]
+    if: always() && needs.need.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      STARTED: ${{ needs.tests.outputs.started }}
+      PASSED: ${{ needs.tests.outputs.passed }}
+    steps:
+      - run: |
+          if [ -n "$PASSED" ]; then
+            echo '测试通过'
+          elif [ -n "$STARTED" ]; then
+            echo '::error::测试没过，看「隔离测试」的日志'
+            exit 1
+          else
+            echo '::warning::GitHub 没有空闲的 Mac，这次没有测。定时会补跑最新的 main；等不及就运行 gh workflow run macos.yml'
+          fi

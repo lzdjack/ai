@@ -32,7 +32,7 @@ runs:
         node tools/ci/scope.mjs < ~/changed > ~/scope
         tree=$(git rev-parse 'HEAD^{tree}')
         echo "tree=$tree" >> ~/scope
-        # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍；macOS 那份 PR 上不跑，照跑
+        # 合入后的内容和 PR 上全量测过的一模一样，就不再测一遍
         if [ "$GITHUB_EVENT_NAME" = push ]; then
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=checked-$tree" \
             --jq '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id')

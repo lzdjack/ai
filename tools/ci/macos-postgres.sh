@@ -1,6 +1,6 @@
 #!/bin/bash
 # GitHub 的 macOS 机器上没有 Docker：用 Homebrew 装 PostgreSQL 16 和 pg_bigm，账号由
-# infra/postgres/init 的同一份脚本建。只给 .github/workflows/verify.yml 用，本机用 pnpm dev:up。
+# infra/postgres/init 的同一份脚本建。只给 .github/workflows/macos.yml 用，本机用 pnpm dev:up。
 set -euo pipefail
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo '只在 GitHub Actions 里用；本机用 pnpm dev:up' >&2; exit 1; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
