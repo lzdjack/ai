@@ -36350,7 +36350,8 @@
             "required": [
               "text",
               "by",
-              "at"
+              "at",
+              "told"
             ],
             "properties": {
               "text": {
@@ -36363,6 +36364,9 @@
               "at": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "told": {
+                "type": "boolean"
               }
             },
             "nullable": true

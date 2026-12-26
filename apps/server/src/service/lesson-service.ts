@@ -49,7 +49,8 @@ import { mostSimilar, pickRelevant } from '../repo/relevance.ts';
 import { ApiFailure } from './errors.ts';
 import { tr, type Locale } from './i18n.ts';
 import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
-import { notify } from './notify-service.ts';
+import { notify, settleLessonNotices } from './notify-service.ts';
+import { activeMember } from './org-service.ts';
 import { canSeeProject } from './ticket-owner.ts';
 
 const PROJECT = 'core:projects:manage';
@@ -105,6 +106,44 @@ async function askDeciders(tx: Tx, ctx: ActorCtx, l: Lesson): Promise<string[]> 
     });
   }
   return deciders.map((d) => d.name);
+}
+
+/**
+ * 换掉了别人教的那条，要告诉谁：教它的人还在团队里、还看得到那个地方，而且不是教新的这条的人、也不是点头的人。
+ * 结果卡上的「已经告诉」用的也是它（ai-teach 的 told）
+ */
+export async function tellsReplaced(
+  tx: Tx,
+  old: Pick<Lesson, 'proposedBy' | 'projectId'>,
+  now: Pick<Lesson, 'proposedBy' | 'decidedBy'>,
+): Promise<string | null> {
+  const to = old.proposedBy;
+  if (!to || to === now.proposedBy || to === now.decidedBy || !(await activeMember(tx, to)))
+    return null;
+  return !old.projectId || (await canSeeProject(tx, to, old.projectId)) ? to : null;
+}
+
+/** 新的一条生效，换掉旧的：旧的停用，教它的是别人就告诉他 */
+async function swapOut(tx: Tx, ctx: ActorCtx, old: Lesson, now: Lesson) {
+  await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+  const to = await tellsReplaced(tx, old, now);
+  if (!to) return;
+  const [by] = now.proposedBy
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, now.proposedBy))
+    : [];
+  const seen = !now.projectId || (await canSeeProject(tx, to, now.projectId));
+  await notify(tx, ctx, to, {
+    eventType: 'lesson_replaced',
+    dedupeKey: `lesson_replaced:${old.id}:${now.id}`,
+    refType: 'shared_lesson',
+    refId: now.id,
+    title: by
+      ? tr('notify.lesson_replaced.title', { name: by.name })
+      : tr('notify.lesson_replaced.title_learned'),
+    body: seen
+      ? tr('notify.lesson_replaced.body', { old: old.text, text: now.text })
+      : tr('notify.lesson_replaced.body_old', { old: old.text }),
+  });
 }
 
 async function rowOf(tx: Tx, l: Lesson): Promise<LessonRow> {
@@ -362,7 +401,7 @@ async function propose(
     sourceTrust: trusted ? 'trusted' : 'untrusted',
     replacesId: old?.id ?? null,
   });
-  if (now && old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+  if (now && old) await swapOut(tx, ctx, old, row);
   // 认不定是他说的不去惊动别人，只放在「AI 记住的」最前面
   const deciders = now || !trusted ? [] : await askDeciders(tx, ctx, row);
   return { ...(await rowOf(tx, row)), similar, deciders };
@@ -560,8 +599,10 @@ export async function deleteLesson(
     await softDelete(tx, ctx, sharedLessons, id, { expectedRev: rev });
     const old =
       undo && l.status === 'active' && l.replacesId ? await lessonById(tx, l.replacesId) : null;
-    if (old?.status === 'disabled')
+    if (old?.status === 'disabled') {
       await updateRow(tx, ctx, sharedLessons, old.id, { status: 'active' });
+      await settleLessonNotices(tx, ctx, id);
+    }
   });
 }
 
@@ -603,7 +644,7 @@ export function approveLesson(
       decidedAt: new Date(),
       replacesId: old?.id ?? null,
     });
-    if (old) await updateRow(tx, ctx, sharedLessons, old.id, { status: 'disabled' });
+    if (old) await swapOut(tx, ctx, old, row);
     await dropShared(tx, id);
     return rowOf(tx, row);
   });

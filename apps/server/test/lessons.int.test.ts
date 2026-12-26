@@ -427,6 +427,64 @@ describe('教、点头、改、删（第 6 项）', () => {
     expect(texts(await remembered(lead))).toContain(old.text);
   });
 
+  it('换掉别人教的那句以后告诉他：只告诉还看得到的人，换自己的不发；撤销以后不用看了', async () => {
+    const told = async (userId: string) =>
+      (
+        await su.query<{ title: string; body: string; ref_id: string; read: boolean }>(
+          `select title, body, ref_id, read_at is not null as read from notifications
+            where user_id = $1 and event_type = 'lesson_replaced' order by created_at`,
+          [userId],
+        )
+      ).rows;
+    const nameOf = async (userId: string) =>
+      (await su.query<{ n: string }>('select display_name as n from users where id = $1', [userId]))
+        .rows[0]!.n;
+    const base = { project_id: A.projectId };
+    const old = await taught(veteran, { ...base, text: '日志字段名一律用下划线分词' });
+    expect((await act(lead, old.id, 'approve', { rev: old.rev })).status).toBe(200);
+    expect(await told(veteran)).toEqual([]);
+
+    // 能点头的人直接换：教旧的那个人收到一条，写着以前和现在
+    const next = await taught(lead, {
+      ...base,
+      text: '日志字段名一律用驼峰分词',
+      replaces_id: old.id,
+    });
+    expect(await told(veteran)).toEqual([
+      {
+        title: `${await nameOf(lead)}换掉了你教 AI 的一句`,
+        body: `以前是「${old.text}」，现在是「${next.text}」`,
+        ref_id: next.id,
+        read: false,
+      },
+    ]);
+    // 撤销：旧的接着用，那条通知不用看了
+    expect(
+      (await call('DELETE', `${at(A)}/lessons/${next.id}?rev=${next.rev}&undo=true`, lead)).status,
+    ).toBe(204);
+    expect(texts(await remembered(lead))).toContain(old.text);
+    expect((await told(veteran)).map((x) => x.read)).toEqual([true]);
+
+    // 自己换自己的，点头的是别人：不用告诉自己
+    const own = await taught(veteran, {
+      ...base,
+      text: '日志字段名一律用短横线分词',
+      replaces_id: old.id,
+    });
+    expect((await act(lead, own.id, 'approve', { rev: own.rev })).status).toBe(200);
+    // 等点头的换掉别人的：点头时才告诉
+    const mine = await taught(lead, { ...base, text: '接口超时一律写三十秒' });
+    const his = await taught(veteran, {
+      ...base,
+      text: '接口超时一律写六十秒',
+      replaces_id: mine.id,
+    });
+    expect(await told(lead)).toEqual([]);
+    expect((await act(A.userId, his.id, 'approve', { rev: his.rev })).status).toBe(200);
+    expect((await told(lead)).map((x) => x.ref_id)).toEqual([his.id]);
+    expect(await told(veteran)).toHaveLength(1);
+  });
+
   it('两个人同时改：晚的那个 409，带上刚改的人；同时点头只成一个', async () => {
     const l = await taught(lead, { text: '时间都存 UTC', project_id: A.projectId });
     const edit = (u: string, text: string) =>

@@ -265,7 +265,9 @@ export function TaughtCard(p: {
       ) : null}
       {swapped && (lesson!.can_edit || lesson!.can_undo) ? (
         <div className="row g8 rq-foot">
-          <span className="grow" />
+          <span className="f12 t3 grow">
+            {swapped.told && swapped.by ? t('teach.told', { name: swapped.by }) : null}
+          </span>
           {lesson!.can_edit ? (
             <button
               type="button"
