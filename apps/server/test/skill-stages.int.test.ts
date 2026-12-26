@@ -5,11 +5,13 @@ import os from 'node:os';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { WorkflowGraph } from '@cloudcraft/core-protocol';
+import { shownTools, aiToolSet } from '../src/ai/tool-set.ts';
 import { workTools } from '../src/ai/work-tools.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { skills } from '../src/db/schema/index.ts';
-import { softDelete } from '../src/db/write.ts';
+import { skills, workspaceMembers } from '../src/db/schema/index.ts';
+import { insertRow, softDelete } from '../src/db/write.ts';
 import { createAiTopic } from '../src/service/ai-colleague-service.ts';
+import { listAiRoles } from '../src/service/ai-roles-service.ts';
 import { cardSkill } from '../src/service/ai-routine-service.ts';
 import {
   addSkillVersion,
@@ -25,6 +27,7 @@ import {
 import {
   listSkillStages,
   resolveStageSkill,
+  saveStageBody,
   setSkillStage,
   type SkillStageKey,
 } from '../src/service/skill-stages.ts';
@@ -85,6 +88,17 @@ const resolved = (stage: SkillStageKey) =>
   withWorkspaceTx(db, S, (tx, ctx) => resolveStageSkill(tx, ctx, stage));
 const set = (stage: string, skill_id: string | null, version_no: number | null = null) =>
   setSkillStage(db, S.userId, S.workspaceId, stage, { skill_id, version_no });
+/** 同一个空间里没有任何管理权限的人 */
+const seedMember = async () => {
+  const u = await su.query(
+    "insert into users(email,display_name) values ($1,'李娜') returning id",
+    [`member-${n}@stages.test`],
+  );
+  await withWorkspaceTx(db, S, (tx, ctx) =>
+    insertRow(tx, ctx, workspaceMembers, { userId: u.rows[0].id }),
+  );
+  return u.rows[0].id as string;
+};
 const readSkill = async (skill: string, sessionId: string = crypto.randomUUID()) => {
   const tool = workTools({
     db,
@@ -146,6 +160,11 @@ it('两个环节换一份：跟最新版或固定一版；归档、删除、没�
   expect(await stages()).toEqual([
     ['triage', true],
     ['layout', true],
+    ['colleague', true],
+    ['routine', true],
+    ['same', true],
+    ['second_review', true],
+    ['learning', true],
   ]);
   for (const stage of ['triage', 'layout'] as const) {
     const builtin = await resolved(stage);
@@ -350,4 +369,77 @@ it('最近用过只看「多少天没用过」那段时间：以内的有时间�
   for (const x of recent.items) expect(x).toMatchObject({ stale: false, last_used_at: recent.at });
   const old = await usedAgo(61);
   for (const x of old.items) expect(x).toMatchObject({ stale: true, last_used_at: null });
+});
+
+it('给 AI 的说明：直接改就建一份团队自己的、再改出新版，恢复默认照内置；别人先改过、没权限的不收', async () => {
+  const role = async (userId = S.userId) =>
+    (await listAiRoles(db, [], userId, S.workspaceId)).items.find((x) => x.role === 'colleague')!;
+  const save = (body: string, base: { skill_id: string; version_no: number }, userId = S.userId) =>
+    saveStageBody(db, userId, S.workspaceId, 'colleague', {
+      body,
+      base_skill_id: base.skill_id,
+      base_version_no: base.version_no,
+    });
+  const first = await role();
+  expect(first).toMatchObject({ can_write: true, skill: { builtin: true, version_no: 1 } });
+
+  const own = await save('先说结论', first.skill!);
+  expect(own).toMatchObject({ builtin: false, version_no: 1, follows_latest: true });
+  expect(await role()).toMatchObject({ body: '先说结论', skill: { skill_id: own.skill_id } });
+  expect((await resolved('colleague')).body).toBe('先说结论');
+  // 拿着旧的那一版来存：不收，已经存的不动
+  await expect(save('晚了一步', first.skill!)).rejects.toMatchObject({ status: 409 });
+  expect(await save('再短一点', own)).toMatchObject({ skill_id: own.skill_id, version_no: 2 });
+
+  // 固定在旧版上的，改完固定到新的这一版
+  const pinned = await set('colleague', own.skill_id, 1);
+  expect(await save('第三次', pinned)).toMatchObject({ version_no: 3, follows_latest: false });
+
+  await set('colleague', null);
+  expect(await role()).toMatchObject({ body: first.body, skill: { builtin: true } });
+  // 恢复以后再改：接着用原来那份，不多出一份
+  expect(await save('又改了', (await role()).skill!)).toMatchObject({
+    skill_id: own.skill_id,
+    version_no: 4,
+  });
+
+  const other = await seedMember();
+  expect(await role(other)).toMatchObject({ body: '又改了', can_write: false });
+  await expect(save('我也改', (await role()).skill!, other)).rejects.toMatchObject({ status: 403 });
+  expect((await role()).body).toBe('又改了');
+});
+
+it('给 AI 的说明：每个岗位、每条固定规则、每个工具都有两种语言的说明，工具一个不漏', async () => {
+  const vault = localVault(db, testSources(), undefined);
+  // 这里只读工具的名字和说明，不调用；没用到的依赖给空的
+  const set = aiToolSet({
+    work: { db, vault, plugins: undefined, evidenceDir: os.tmpdir() },
+    layout: { timeoutMs: 1000, viewTimeoutMs: 1000 },
+    taskRecallMax: 5,
+    logs: {} as never,
+    computer: {} as never,
+    vault,
+    findCode: { db } as never,
+    triage: { db } as never,
+  });
+  const seen = new Set<string>();
+  for (const locale of ['zh-CN', 'en-US'] as const)
+    for (const r of (await listAiRoles(db, shownTools(set), S.userId, S.workspaceId, locale))
+      .items) {
+      const labels = [r.name, r.description];
+      for (const g of r.groups) {
+        if (r.groups.length > 1) labels.push(g.title!);
+        for (const x of [...g.rules, ...g.tools]) {
+          labels.push(x.label);
+          expect(x.text).toBeTruthy();
+        }
+        for (const x of g.tools) seen.add(x.name);
+      }
+      // 没有词条时原样返回键名
+      for (const l of labels) {
+        expect(l).not.toMatch(/^air\./);
+        expect(/[一-龥]/.test(l)).toBe(locale === 'zh-CN');
+      }
+    }
+  expect([...new Set(shownTools(set).map((x) => x.name))].filter((x) => !seen.has(x))).toEqual([]);
 });

@@ -23,7 +23,9 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
+import { listAiRoles } from '../../src/service/ai-roles-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import { saveStageBody } from '../../src/service/skill-stages.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources } from '../fixtures.ts';
@@ -144,7 +146,7 @@ async function heard(who: Who, session: string): Promise<string> {
   for (const end = Date.now() + 20_000; ; await wait(30)) {
     const d = await readAiSession(db, who, session, {});
     if (!d.turn && d.items.findLast((x) => x.kind === 'assistant')?.text === said)
-      return asked.at(-1)!.messages.join('\n');
+      return [asked.at(-1)!.system, ...asked.at(-1)!.messages].join('\n');
     if (Date.now() > end) throw new Error(`no answer; errors: ${errors.map(String).join()}`);
   }
 }
@@ -197,6 +199,42 @@ describe('个性化', () => {
 
     await write(A, null);
     expect(await heard(A, topic)).not.toContain('How this person wants you to talk');
+  });
+
+  it('「给 AI 的说明」页面上写的就是模型收到的：固定规则一条不少，改了「怎么做」下一次就照新的', async () => {
+    const page = async (role: string) =>
+      (await listAiRoles(db, [], A.userId, A.workspaceId)).items.find((x) => x.role === role)!;
+    const lines = (r: Awaited<ReturnType<typeof page>>) => [
+      r.body!,
+      // 这一条只在写了个性化时带上，那句「主动检查」只在它跑的时候带上
+      ...r.groups
+        .flatMap((g) => g.rules)
+        .filter((x) => !['personal', 'proactive'].includes(x.key))
+        .map((x) => x.text),
+    ];
+    const topic = (await createAiTopic(db, A, {})).id;
+    const before = await page('colleague');
+    const first = await heard(A, topic);
+    for (const x of lines(before)) expect(first).toContain(x);
+
+    for (const [stage, body] of [
+      ['colleague', '每次先说结论，再说依据'],
+      ['routine', '定时的结果只写三行'],
+    ] as const) {
+      const now = (await page(stage)).skill!;
+      await saveStageBody(db, A.userId, A.workspaceId, stage, {
+        body,
+        base_skill_id: now.skill_id,
+        base_version_no: now.version_no,
+      });
+    }
+    const run = (await createAiTopic(db, A, {})).id;
+    await su.query(`update ai_sessions set kind = 'routine_run' where id = $1`, [run]);
+    const got = await heard(A, run);
+    for (const role of ['colleague', 'routine'])
+      for (const x of lines(await page(role))) expect(got).toContain(x);
+    expect(got).not.toContain(before.body!);
+    expect(await heard(A, (await createAiTopic(db, A, {})).id)).not.toContain('定时的结果只写三行');
   });
 
   it('别人的接口和操作记录里看不到写了什么，只记「改了个性化」，记在本人自己的空间', async () => {
