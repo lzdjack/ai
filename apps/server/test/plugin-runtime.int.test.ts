@@ -199,6 +199,7 @@ describe('由谁运行（M2v-4）', () => {
       service_url: null,
       executor: null,
       deploy_hosts: [],
+      upgrade_env: null,
     });
     expect((await row('b', hosted.id)).service).toMatchObject({ hosted: true, deploy: null });
   });

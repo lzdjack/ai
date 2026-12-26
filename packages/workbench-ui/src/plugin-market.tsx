@@ -24,6 +24,7 @@ import {
   type SetNoConfirmRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
+  type UpgradeModuleRequest,
 } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
@@ -49,6 +50,9 @@ import {
   InstallDrawer,
   ExecutorBanner,
   RuntimeDrawer,
+  UpgradeEnvFields,
+  addedEnv,
+  useUpgradeEnv,
   ServiceBanner,
   waysOf,
   PolicyDialog,
@@ -78,7 +82,7 @@ export interface MarketCalls extends PluginSettingsCalls {
   /** 改运行方式: whose service an installed plugin uses */
   setRuntime(id: string, body: SetModuleRuntimeRequest): Promise<ModuleRow>;
   /** `approve`: 同意并升级, everything the new version brings that needs the review (06 §12.7 第 2 条) */
-  upgrade(id: string, rev: number | null, approve?: boolean): Promise<ModuleRow>;
+  upgrade(id: string, body: UpgradeModuleRequest): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
   setAiTools(id: string, body: SetAiToolsRequest): Promise<ModuleRow>;
@@ -544,7 +548,7 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
         ? EXEC_BADGE[exec.state]
         : waitingCount(m)
           ? ['o', 'mk.badge.waiting']
-          : m.review?.length
+          : toReview(m)
             ? ['b', 'mk.badge.review']
             : m.upgradable
               ? ['o', 'mk.badge.upgrade']
@@ -795,7 +799,7 @@ function Detail(p: {
             <>
               {m.upgradable ? (
                 <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('upgrade')}>
-                  {m.review?.length ? t('mk.rv.open') : t('mk.upgrade', { v: m.version })}
+                  {toReview(m) ? t('mk.rv.open') : t('mk.upgrade', { v: m.version })}
                 </button>
               ) : null}
               {m.state === 'disabled' ? (
@@ -816,13 +820,24 @@ function Detail(p: {
       </div>
       <ScrollArea className="grow">
         <div className="col mk-body">
-          {m.review?.length ? (
+          {toReview(m) ? (
             <div className="cc-banner cc-banner-info">
               <RefreshIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
               <span className="col" style={{ gap: 2 }}>
                 <b>{t('mk.rv.banner', { v: m.version })}</b>
                 <span>
-                  {t('mk.rv.banner_sub', { n: m.review.length, old: m.installed_version ?? '' })}
+                  {t(
+                    !addedEnv(m).length
+                      ? 'mk.rv.banner_sub'
+                      : m.review?.length
+                        ? 'mk.rv.banner_both'
+                        : 'mk.rv.banner_env',
+                    {
+                      n: m.review?.length ?? 0,
+                      env: addedEnv(m).length,
+                      old: m.installed_version ?? '',
+                    },
+                  )}
                 </span>
               </span>
             </div>
@@ -1359,15 +1374,26 @@ function ActDialog(p: {
       );
     case 'upgrade':
     case 'enable':
-      if (p.kind === 'upgrade' && m.review?.length)
+      if (p.kind === 'upgrade' && toReview(m))
         return (
           <ReviewDrawer
             m={m}
-            items={m.review}
+            items={m.review ?? []}
             busy={busy}
             error={error}
             onClose={p.onClose}
-            onSubmit={() => run(() => calls.upgrade(m.id, m.rev, true), p.onDone)}
+            onSubmit={(env) =>
+              run(
+                () =>
+                  calls.upgrade(m.id, {
+                    // nothing listed to agree to: keys still waiting from before go on waiting
+                    ...(m.review?.length ? { approve: true } : {}),
+                    ...env,
+                    ...rev,
+                  }),
+                p.onDone,
+              )
+            }
           />
         );
       return (
@@ -1384,7 +1410,7 @@ function ActDialog(p: {
               () =>
                 p.kind === 'enable'
                   ? calls.setState(m.id, { state: 'enabled', ...rev })
-                  : calls.upgrade(m.id, m.rev),
+                  : calls.upgrade(m.id, rev),
               p.onDone,
             )
           }
@@ -1466,17 +1492,24 @@ const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
  * 复核新版本 (06 §12.7 第 2 条): what the service's new manifest brings that the admin agrees to first.
  * Until then the installed version runs.
  */
+/** An upgrade that waits for somebody: to agree to what it brings, or to fill in what it starts with. */
+const toReview = (m: ModuleRow) => !!m.review?.length || addedEnv(m).length > 0;
+
 function ReviewDrawer(p: {
   m: ModuleRow;
   items: ReviewItem[];
   busy: boolean;
   error: string | null;
   onClose: () => void;
-  onSubmit: () => void;
+  onSubmit: (env: Pick<UpgradeModuleRequest, 'deploy_env'>) => void;
 }) {
   const t = useT();
   const { m } = p;
   const old = m.installed_version ?? '';
+  const env = useUpgradeEnv(m);
+  const missing = env.blank.length
+    ? t('mk.svc.env_missing', { names: env.blank.map((e) => e.name).join(t('ob.list_sep')) })
+    : undefined;
   const fields = new Map(fieldsOf(m).map((f) => [f.key, f]));
   const line = (x: ReviewItem): [string, string] => {
     switch (x.kind) {
@@ -1509,7 +1542,7 @@ function ReviewDrawer(p: {
           <span className="cc-tag cc-tag-n mono">{`${old} → ${m.version}`}</span>
         </div>
       }
-      sub={t('mk.rv.title_sub')}
+      sub={t(env.fields.length ? 'mk.rv.title_env' : 'mk.rv.title_sub')}
       width={560}
       gap={16}
       onClose={p.onClose}
@@ -1522,38 +1555,42 @@ function ReviewDrawer(p: {
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-pri"
-            disabled={p.busy}
-            onClick={p.onSubmit}
+            disabled={p.busy || !!missing}
+            title={missing}
+            onClick={() => p.onSubmit(env.body)}
           >
             <CheckBoldIcon width={13} height={13} />
-            {t('mk.rv.agree')}
+            {t(p.items.length ? 'mk.rv.agree' : 'mk.rv.go')}
           </button>
         </>
       }
     >
-      <div className="col">
-        <div className="row" style={{ marginBottom: 4 }}>
-          <span className="mk-sec grow">{t('mk.rv.needs')}</span>
-          <span className="f12 t3">{t('mk.rv.count', { n: p.items.length })}</span>
+      {p.items.length ? (
+        <div className="col">
+          <div className="row" style={{ marginBottom: 4 }}>
+            <span className="mk-sec grow">{t('mk.rv.needs')}</span>
+            <span className="f12 t3">{t('mk.rv.count', { n: p.items.length })}</span>
+          </div>
+          {p.items.map((x) => {
+            const [title, sub] = line(x);
+            return (
+              <div
+                key={`${x.kind}/${x.name}`}
+                className={`row g12 mk-rv${x.kind === 'read_only' ? ' is-warn' : ''}`}
+              >
+                <span className={`cc-tag cc-tag-${REVIEW_TONE[x.kind]} mk-rv-k`}>
+                  {t(`mk.rv.kind.${x.kind}`)}
+                </span>
+                <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
+                  <span className="f13 w7">{title}</span>
+                  <span className="f12 t2">{sub}</span>
+                </span>
+              </div>
+            );
+          })}
         </div>
-        {p.items.map((x) => {
-          const [title, sub] = line(x);
-          return (
-            <div
-              key={`${x.kind}/${x.name}`}
-              className={`row g12 mk-rv${x.kind === 'read_only' ? ' is-warn' : ''}`}
-            >
-              <span className={`cc-tag cc-tag-${REVIEW_TONE[x.kind]} mk-rv-k`}>
-                {t(`mk.rv.kind.${x.kind}`)}
-              </span>
-              <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
-                <span className="f13 w7">{title}</span>
-                <span className="f12 t2">{sub}</span>
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      ) : null}
+      <UpgradeEnvFields m={m} env={env} />
       <div className="col g6">
         <div className="row">
           <span className="mk-sec grow">{t('mk.rv.rest')}</span>
@@ -1563,7 +1600,9 @@ function ReviewDrawer(p: {
       </div>
       <div className="cc-banner cc-banner-info">
         <HistoryIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
-        <span>{t('mk.rv.hold', { old })}</span>
+        <span>
+          {t(m.service?.run_by === 'executor' ? 'mk.rv.hold_exec' : 'mk.rv.hold', { old })}
+        </span>
       </div>
       {p.error ? <div className="ob-err">{p.error}</div> : null}
     </Drawer>

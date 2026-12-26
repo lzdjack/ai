@@ -531,10 +531,19 @@ export type ModuleServiceExecutor = Static<typeof ModuleServiceExecutor>;
  * A plugin whose tools are a remote MCP service somebody made (06 §12.6 第 4 条): which ways of running
  * it there are, and which this workspace chose once installed.
  */
+/** A variable the version on offer starts with; `added`: the one installed did not have it */
+export const ModuleUpgradeEnv = Type.Object({
+  name: Type.String(),
+  description: Type.String(),
+  secret: Type.Boolean(),
+  added: Type.Boolean(),
+});
+export type ModuleUpgradeEnv = Static<typeof ModuleUpgradeEnv>;
+
 export const ModuleService = Type.Object({
   /** the author's service may be used: data then goes through the author's servers */
   hosted: Type.Boolean(),
-  /** how to run it oneself; null: it cannot be */
+  /** how to run it oneself, as the version installed here says (not installed: the one on offer); null: it cannot be */
   deploy: Type.Union([McpDeploy, Type.Null()]),
   /** what this workspace uses once installed; null: not installed */
   run_by: Type.Union([Type.Enum(RUN_BY), Type.Null()]),
@@ -548,6 +557,11 @@ export const ModuleService = Type.Object({
   executor: Type.Union([ModuleServiceExecutor, Type.Null()]),
   /** run_by executor: the addresses the installer added to the author's hosts */
   deploy_hosts: Type.Array(Type.String()),
+  /**
+   * run_by executor: everything the version on offer starts with, when some of it is new and has to be
+   * filled in to upgrade (UpgradeModuleRequest.deploy_env); null: nothing to fill in
+   */
+  upgrade_env: Type.Union([Type.Array(ModuleUpgradeEnv), Type.Null()]),
 });
 export type ModuleService = Static<typeof ModuleService>;
 
@@ -861,11 +875,18 @@ export type SetInstallPolicyRequest = Static<typeof SetInstallPolicyRequest>;
  * to with it — its keys may be given, its scopes called, its secrets sent. Left out: keys and scopes
  * wait as before, and a version bringing anything else is refused until agreed to.
  */
-export const UpgradeModuleQuery = Type.Object({
-  rev: Type.Optional(Type.Integer()),
-  approve: Type.Optional(Type.Boolean()),
-});
-export type UpgradeModuleQuery = Static<typeof UpgradeModuleQuery>;
+export const UpgradeModuleRequest = Type.Object(
+  {
+    approve: Type.Optional(Type.Boolean()),
+    /** run_by executor: values of the variables the new version adds; the ones kept may be left out */
+    deploy_env: Type.Optional(DeployEnvValues),
+    /** 数据加密 on: every variable of the new version, sealed on the client — nobody here can add to the kept ones */
+    sealed_deploy_env: Type.Optional(CredentialEnvelope),
+    rev: Type.Optional(Type.Integer()),
+  },
+  { additionalProperties: false },
+);
+export type UpgradeModuleRequest = Static<typeof UpgradeModuleRequest>;
 
 /** The review after an upgrade: keys and Host API scopes; at least one of the two. */
 export const ApproveModulePermissionsRequest = Type.Object({
