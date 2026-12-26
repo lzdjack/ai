@@ -11,12 +11,17 @@ begin
   raise exception 'table % is append-only', tg_table_name using errcode = '42501';
 end $$;
 
--- tg_argv[0]: column holding the workspace id
+-- tg_argv[0]: column holding the workspace id; the rest: columns the system keeps for itself, an
+-- update of nothing else is not a change people made (06 §2.1)
 create or replace function cc_audit_probe() returns trigger
 language plpgsql as $$
 declare
   r jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  own text[] := tg_argv[1:] || '{rev,updated_at}';
 begin
+  if tg_op = 'UPDATE' and tg_nargs > 1 and to_jsonb(old) - own = r - own then
+    return null;
+  end if;
   insert into audit_probe (workspace_id, table_name, row_id, actor_user_id)
   values ((r ->> tg_argv[0])::uuid, tg_table_name, (r ->> 'id')::uuid,
           nullif(current_setting('app.current_user_id', true), '')::uuid);

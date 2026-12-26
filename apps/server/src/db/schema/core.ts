@@ -476,5 +476,5 @@ export const workspaceSsoProviders = workspaceTable(
       .where(sql`deleted_at is null`),
     enumCheck('workspace_sso_providers_protocol_check', 'protocol', ['oidc', 'saml']),
   ],
-  { definerAccess: true },
+  { unaudited: ['last_login_at'], definerAccess: true },
 );

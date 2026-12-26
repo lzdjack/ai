@@ -385,8 +385,16 @@ describe('账号与空间（P2）', () => {
         .status,
     ).toBe(204);
     const expired = await make({ role_key: 'member' });
+    // sent again to the same address: the first one stops working, and that is on record
+    const first = await make({ role_key: 'member', email: 'again@test.local' });
+    await make({ role_key: 'member', email: 'again@test.local' });
     const su = new pg.Client({ connectionString: t.superUrl });
     await su.connect();
+    const replaced = await su.query(
+      `select changed_fields from events where entity_id = $1 and action_kind = 'update'`,
+      [first.id],
+    );
+    expect(replaced.rows).toEqual([{ changed_fields: ['revoked_at'] }]);
     await su.query(
       `update workspace_invitations set expires_at = now() - interval '1 minute' where id = $1`,
       [expired.id],

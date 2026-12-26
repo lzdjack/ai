@@ -293,7 +293,7 @@ export const rounds = projectTable(
     enumCheck('rounds_risk_check', 'risk_level', ['L0', 'L1', 'L2']),
   ],
   // definer: sys_purge_project_evidence goes from a screenshot's round to its ticket
-  { definerAccess: true },
+  { unaudited: ['lessons_snapshot'], definerAccess: true },
 );
 
 export const roundRepoSlices = projectTable(
@@ -343,6 +343,7 @@ export const verifyRuns = projectTable(
       foreignColumns: [rounds.workspaceId, rounds.id],
     }),
   ],
+  { unaudited: ['second_review'] },
 );
 
 /**
@@ -421,7 +422,7 @@ export const evidences = projectTable(
     ),
   ],
   // definer: sys_purge_evidence marks expired files across workspaces, never reads their content
-  { definerAccess: true },
+  { unaudited: ['storage_state'], definerAccess: true },
 );
 
 /**
@@ -574,6 +575,8 @@ export const evalResults = projectTable(
     unique('eval_results_run_case_key').on(t.runId, t.caseId),
     enumCheck('eval_results_stage_check', 'stage', [...EVAL_STAGES]),
   ],
+  // scores a batch writes as it runs; what people did is in eval_runs
+  { audit: false },
 );
 
 /**
