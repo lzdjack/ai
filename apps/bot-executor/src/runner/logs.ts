@@ -94,8 +94,11 @@ export function logReader(o: LogReaderOptions) {
   const allowed = (real: string, roots: string[]) =>
     roots.some((r) => within(real, r)) && !never.some((n) => within(real, n));
 
-  /** The files at a location, newest first; every one of them is, by its real path, in an allowed folder. */
-  async function filesAt(pattern: string, roots: string[]): Promise<Found> {
+  /**
+   * The files at a location, newest first; every one of them is, by its real path, in an allowed folder.
+   * Late when its time ran out: a folder may hold very many.
+   */
+  async function filesAt(pattern: string, roots: string[], signal: AbortSignal): Promise<Found> {
     const none = (problem: LogPathProblem): Found => ({ problem, files: [] });
     const parts = pattern.split(/[\\/]/);
     const name = path.basename(pattern);
@@ -128,6 +131,7 @@ export function logReader(o: LogReaderOptions) {
     let outside = false;
     let shut = false;
     for (const n of names) {
+      if (signal.aborted) throw new Late();
       try {
         const real = await fs.realpath(path.join(dir, n));
         if (!allowed(real, roots)) {
@@ -171,11 +175,11 @@ export function logReader(o: LogReaderOptions) {
     }
   }
 
-  async function check(a: RunnerLogPlace): Promise<RunnerLogCheck> {
+  async function check(a: RunnerLogPlace, signal: AbortSignal): Promise<RunnerLogCheck> {
     const roots = o.roots();
     const timeOf = timeReader(a.timezone);
     const at: Found[] = [];
-    for (const p of a.paths) at.push(await filesAt(p, roots));
+    for (const p of a.paths) at.push(await filesAt(p, roots, signal));
     let last: { at: number | null; text: string } | null = null;
     const newest = at
       .flatMap((x, i) => x.files.map((f) => ({ f, i })))
@@ -184,11 +188,12 @@ export function logReader(o: LogReaderOptions) {
     for (const { f, i } of newest.slice(0, MAX_FILES)) {
       // each location is opened once at least: whether it can be read is what is being asked
       if (last && read.has(i)) continue;
+      if (signal.aborted) throw new Late();
       try {
         const { h, size } = await open(f, roots);
         try {
           read.add(i);
-          last ??= await lastRecord(h, f, size, timeOf);
+          last ??= await lastRecord(h, f, size, timeOf, signal);
         } finally {
           await h.close();
         }
@@ -196,6 +201,7 @@ export function logReader(o: LogReaderOptions) {
         if (!read.has(i)) at[i]!.problem ??= 'not_readable';
       }
     }
+    if (signal.aborted) throw new Late();
     for (const i of read) at[i]!.problem = null;
     return {
       paths: at.map((x, i) => ({
@@ -219,6 +225,7 @@ export function logReader(o: LogReaderOptions) {
     f: LogFile,
     size: number,
     timeOf: TimeOf,
+    signal: AbortSignal,
   ): Promise<{ at: number | null; text: string } | null> {
     let buf: Buffer;
     if (isGzip(f)) {
@@ -226,7 +233,7 @@ export function logReader(o: LogReaderOptions) {
       let left = o.maxBytes;
       for await (const c of unzipped(h)) {
         buf = Buffer.concat([buf, c]).subarray(-REACH);
-        if ((left -= c.length) <= 0) break;
+        if ((left -= c.length) <= 0 || signal.aborted) break;
       }
     } else buf = await slice(h, Math.max(0, size - REACH), size);
     let end = buf.length;
@@ -244,7 +251,12 @@ export function logReader(o: LogReaderOptions) {
     const to = a.to ? Date.parse(a.to) : null;
     const query = Buffer.from(a.query);
     const at: Found[] = [];
-    for (const p of a.paths) at.push(await filesAt(p, roots));
+    try {
+      for (const p of a.paths) at.push(await filesAt(p, roots, signal));
+    } catch (e) {
+      if (e instanceof Late) return { items: [], truncated: true };
+      throw e;
+    }
     const all = [...new Map(at.flatMap((x) => x.files).map((f) => [f.real, f])).values()].sort(
       (x, y) => y.mtime - x.mtime,
     );
@@ -256,6 +268,8 @@ export function logReader(o: LogReaderOptions) {
     let left = o.maxBytes;
     let opened = 0;
     const found: { key: number; at: number | null; text: string }[] = [];
+    const inSpan = (r: Raw) =>
+      r.at === null || ((from === null || r.at >= from) && (to === null || r.at <= to));
     const sort = () => found.sort((x, y) => y.key - x.key);
 
     for (const f of files.slice(0, MAX_FILES)) {
@@ -286,8 +300,7 @@ export function logReader(o: LogReaderOptions) {
         let mine = 0;
         /** one record, unless it is of another time or only what is masked of it matched */
         const take = (r: Raw) => {
-          if (r.at !== null && ((from !== null && r.at < from) || (to !== null && r.at > to)))
-            return;
+          if (!inSpan(r)) return;
           const text = maskedHit(r.text, a.query, a.mask_fields);
           if (text === null) return;
           found.push({ key: r.at ?? f.mtime, at: r.at, text: cutLog(text, a.query) });
@@ -298,7 +311,8 @@ export function logReader(o: LogReaderOptions) {
           let raws: Raw[] = [];
           for await (const b of forwards(file.h, left)) {
             left -= b.hi - b.lo;
-            raws.push(...hits(b, query, timeOf));
+            // those of another time first: they would push out the ones asked for
+            raws = raws.concat(hits(b, query, timeOf).filter(inSpan));
             if (raws.length > a.limit * 4) {
               raws = raws.slice(-a.limit * 2);
               truncated = true;
@@ -363,7 +377,7 @@ export function logReader(o: LogReaderOptions) {
     return { items, truncated };
   }
 
-  /** One call down the tunnel (KERNEL_LOGS); 504: its turn did not come in time. */
+  /** One call down the tunnel (KERNEL_LOGS); 504: its turn did not come, or it was not done, in time. */
   return async function answer(
     method: string,
     body: Buffer,
@@ -384,11 +398,13 @@ export function logReader(o: LogReaderOptions) {
       return {
         status: 200,
         body: await turn<object>(signal, () =>
-          method === '/check' ? check(a as RunnerLogPlace) : search(a as RunnerLogSearch, signal),
+          method === '/check'
+            ? check(a as RunnerLogPlace, signal)
+            : search(a as RunnerLogSearch, signal),
         ),
       };
     } catch (e) {
-      if (e instanceof Late) return { status: 504, body: { error: 'too many at once' } };
+      if (e instanceof Late) return { status: 504, body: { error: 'out of time' } };
       return { status: 500, body: { error: codeOf(e) ?? 'failed' } };
     }
   };

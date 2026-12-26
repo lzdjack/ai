@@ -359,6 +359,41 @@ describe('④ 上限', () => {
     closed(hs);
   });
 
+  it('.gz 里当天命中很多条，要的是中间一段', async () => {
+    const at = (i: number) => new Date(Date.UTC(2026, 9, 10) + i * 1000).toISOString();
+    const text = Array.from({ length: 5000 }, (_, i) => `${at(i)} ERROR boom ${i}`).join('\n');
+    const f = put('b.log.gz', zlib.gzipSync(text));
+    const r = await find(f, 'boom', { from: at(1000), to: at(1004) });
+    expect(r.items!.map((x) => Number(x.text.split(' ')[3]))).toEqual([
+      1004, 1003, 1002, 1001, 1000,
+    ]);
+    expect(r.truncated).toBe(false);
+  });
+
+  it('一行里有很长的 base64，不会卡住', async () => {
+    const f = put('a.log', `2026-10-10 13:55:36 ERROR boom {"img":"${'aB3d'.repeat(8192)}"}\n`);
+    const t = performance.now();
+    expect((await find(f, 'boom')).items).toHaveLength(1);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it('文件夹里文件特别多：看有哪些文件时到时间也停', async () => {
+    for (let i = 0; i < 300; i++) put(`n${i}.log`, `${line(i)}\n`);
+    const realpath = fsp.realpath.bind(fsp) as (p: string) => Promise<string>;
+    const slow = vi.spyOn(fsp, 'realpath').mockImplementation((async (p: string) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return realpath(p);
+    }) as unknown as typeof fsp.realpath);
+    const paths = [path.join(logs, '*.log')];
+    expect(await find(paths, 'boom', {}, { waitMs: 50 })).toEqual({ items: [], truncated: true });
+    const a = await reader({ waitMs: 50 })(
+      '/check',
+      Buffer.from(JSON.stringify({ paths, timezone: null, mask_fields: [] })),
+    );
+    expect(a.status).toBe(504);
+    expect(slow.mock.calls.length).toBeLessThan(100);
+  });
+
   it('到时间：停下、说只查了一部分，打开的文件都关掉', async () => {
     const hs = opened();
     put('a.log', `${line(1)}\n${`${'z'.repeat(99)}\n`.repeat(300_000)}`);
