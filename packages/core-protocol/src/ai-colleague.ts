@@ -124,7 +124,7 @@ export const AI_CAPABILITIES = [
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 /**
  * 回合读过的外部内容（§16.11）：外部工单、网页、执行器输出、仓库里的文件、插件返回、带不可信标记的记忆、
- * 查以前对话取回的内容
+ * 查以前对话取回的内容、服务器日志
  */
 export const AI_TAINT_SOURCES = [
   'ticket',
@@ -134,6 +134,7 @@ export const AI_TAINT_SOURCES = [
   'plugin',
   'memory',
   'history',
+  'logs',
 ] as const;
 export type AiTaintSource = (typeof AI_TAINT_SOURCES)[number];
 /**

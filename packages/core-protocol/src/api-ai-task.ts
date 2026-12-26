@@ -58,6 +58,8 @@ export const AiTaskBrief = Type.Object({
   ai_notes: Nullable(Type.String()),
   /** 找代码时看到的（§16.20.1 第 35 条）：一条一行，只是线索，修的时候可以推翻 */
   leads: Type.Array(Type.String()),
+  /** 这个项目打开着的服务器日志（§16.23.1 第 15 条）：名字和环境；没有打开的不写 */
+  logs: Type.Optional(Type.Array(Type.Object({ name: Type.String(), environment: Type.String() }))),
   /** 子任务：从哪个任务拆出来的 */
   parent_task_id: Nullable(uuid),
   /** 工作流的 AI 节点开的：第几轮（做完推到任务分支后请求检查）；其他任务没有 */
