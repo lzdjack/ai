@@ -47,7 +47,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
-import { startHub, type Hub } from '../realtime/hub.ts';
+import { RECENT_MAX_MS, startHub, type From, type Hub } from '../realtime/hub.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
@@ -79,7 +79,12 @@ const InvitationQuery = Type.Object({ invitation: Type.String({ minLength: 8, ma
 const WsQuery = Type.Object({
   ticket: Type.String(),
   since: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** a page that has just read its screens: the changes of the last so many ms, instead of `since` */
+  recent: Type.Optional(Type.Integer({ minimum: 0, maximum: RECENT_MAX_MS })),
 });
+
+const from = (q: Static<typeof WsQuery>): From =>
+  q.since !== undefined ? { since: q.since } : q.recent !== undefined ? { recent: q.recent } : null;
 
 export function accountRoutes(
   app: FastifyInstance,
@@ -559,7 +564,7 @@ export function accountRoutes(
     );
     f.get('/v1/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
       const q = req.query as Static<typeof WsQuery>;
-      void h.attach(socket, q.ticket, q.since ?? null).then(
+      void h.attach(socket, q.ticket, from(q)).then(
         (ok) => !ok && socket.close(4001, 'invalid ticket'),
         () => socket.close(1011, 'error'),
       );
@@ -573,7 +578,7 @@ export function accountRoutes(
     });
     f.get('/admin/api/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
       const q = req.query as Static<typeof WsQuery>;
-      void h.attach(socket, q.ticket, q.since ?? null, 'admin').then(
+      void h.attach(socket, q.ticket, from(q), 'admin').then(
         (ok) => !ok && socket.close(4001, 'invalid ticket'),
         () => socket.close(1011, 'error'),
       );

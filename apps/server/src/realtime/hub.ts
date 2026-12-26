@@ -3,13 +3,14 @@
 // connection of that workspace then reads the changes after its last sequence number inside the
 // user's own RLS context, so a client only ever receives rows it could have queried. Reconnecting
 // with `since` replays the gap; a gap beyond the window asks the client to reload (resync_required).
+// A page that has just read its screens knows no number yet: it asks for the `recent` changes instead.
 // A password reset or change NOTIFYs `cc_signed_out`: the user's connections are cut and access tokens issued
 // before it stop being accepted (06 §10.1), without asking the database on each request.
 // A NOTIFY may also arrive while a connection is being opened, between its two round trips to the
 // database: a sign-out is remembered for it until its ticket says whose it is, and it is registered
 // before its position is read, its changes waiting for the hello.
 import type { AiWatch, WsEnvelope } from '@cloudcraft/core-protocol';
-import { and, asc, eq, gt, max } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { changeStream, wsTickets } from '../db/schema/index.ts';
 import { consumeWsTicket, recentSignOuts, type TicketChannel } from '../repo/account-repo.ts';
@@ -20,6 +21,10 @@ import { startAiStream, type AiConn } from './ai-stream.ts';
 
 export const RESYNC_WINDOW = 1000;
 export const TICKET_SECONDS = 15;
+export const RECENT_MAX_MS = 60_000;
+
+/** Where a connection goes on from: after a change number, or the last so many ms; null: from now. */
+export type From = { since: number } | { recent: number } | null;
 
 export type WsChannel = Exclude<TicketChannel, 'admin_handoff'>;
 
@@ -46,12 +51,7 @@ export interface Hub {
     channel?: WsChannel,
   ): Promise<{ ticket: string; expires_in: number }>;
   /** returns false when the ticket is not valid (the caller closes the socket) */
-  attach(
-    socket: Socket,
-    ticket: string,
-    since: number | null,
-    channel?: WsChannel,
-  ): Promise<boolean>;
+  attach(socket: Socket, ticket: string, from: From, channel?: WsChannel): Promise<boolean>;
   /** whether the user's sessions were ended after this access token was issued */
   signedOut(userId: string, issuedAt: number): boolean;
   close(): Promise<void>;
@@ -145,7 +145,7 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
       return { ticket, expires_in: TICKET_SECONDS };
     },
 
-    async attach(socket, ticket, since, channel = 'client') {
+    async attach(socket, ticket, from, channel = 'client') {
       let closed = false;
       let c: Conn | null = null;
       const forget = () => c && conns.get(c.workspaceId)?.delete(c);
@@ -179,20 +179,42 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
       set.add(conn);
       conns.set(conn.workspaceId, set);
       try {
-        const head = await withWorkspaceTx(db, conn, (tx) =>
-          tx
-            .select({ seq: max(changeStream.streamSeq) })
+        const recent = from && 'recent' in from ? from.recent : 0;
+        const [at] = await withWorkspaceTx(db, conn, (tx) => {
+          // the time a change was written, not its number: numbers are given after the commit
+          const latest = tx
+            .select({ seq: changeStream.streamSeq, createdAt: changeStream.createdAt })
             .from(changeStream)
-            .where(and(eq(changeStream.workspaceId, conn.workspaceId))),
-        );
-        const top = head[0]?.seq ?? 0;
+            .where(
+              and(
+                eq(changeStream.workspaceId, conn.workspaceId),
+                isNotNull(changeStream.streamSeq),
+              ),
+            )
+            .orderBy(desc(changeStream.streamSeq))
+            .limit(recent ? RESYNC_WINDOW + 1 : 1)
+            .as('latest');
+          return tx
+            .select({
+              top: sql<number>`coalesce(max(${latest.seq}), 0)`.mapWith(Number),
+              before: sql<number | null>`min(${latest.seq}) filter (
+                where ${latest.createdAt} >= now() - ${recent} * interval '1 millisecond') - 1`.mapWith(
+                Number,
+              ),
+            })
+            .from(latest);
+        });
+        const top = at!.top;
+        const since = !from ? null : 'since' in from ? from.since : (at!.before ?? top);
         conn.last = top;
         if (since !== null && top - since <= RESYNC_WINDOW) conn.last = since;
         else if (since !== null) socket.send(env('resync_required', { from: since }));
-        socket.send(env('hello', { workspace_id: conn.workspaceId, seq: conn.last }));
+        socket.send(env('hello', { workspace_id: conn.workspaceId, seq: conn.last, head: top }));
         if (conn.last < top) pump(conn);
         // 工作台的连接上行只有一种：在看哪些 AI 会话（06 §16.9）
-        if (channel === 'client')
+        if (channel === 'client') {
+          // 一条一条来：每条都整个替换在看的会话，后说的不能先办完
+          let watched = Promise.resolve();
           socket.on('message', (raw) => {
             let m: AiWatch;
             try {
@@ -201,10 +223,13 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
               return;
             }
             if (m?.op !== 'ai.watch' || !Array.isArray(m.sessions)) return;
-            ai.watch(conn, m).catch((e: unknown) => {
-              if (!cutIfLeft(conn, e)) socket.close(1011, 'error');
-            });
+            watched = watched
+              .then(() => ai.watch(conn, m))
+              .catch((e: unknown) => {
+                if (!cutIfLeft(conn, e)) socket.close(1011, 'error');
+              });
           });
+        }
       } catch (e) {
         forget();
         if (!cutIfLeft(conn, e)) throw e;

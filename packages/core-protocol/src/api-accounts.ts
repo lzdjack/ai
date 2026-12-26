@@ -331,4 +331,5 @@ export interface ChangeData {
 export type WsEnvelope =
   | { v: 1; op: 'change'; ts: string; data: ChangeData }
   | { v: 1; op: 'resync_required'; ts: string; data: { from: number } }
-  | { v: 1; op: 'hello'; ts: string; data: { workspace_id: string; seq: number } };
+  /** `seq`: changes after it follow; `head`: the latest there was, so those up to it are from before */
+  | { v: 1; op: 'hello'; ts: string; data: { workspace_id: string; seq: number; head: number } };

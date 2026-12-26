@@ -212,20 +212,34 @@ interface Watcher {
 /** 一条连接上在看的会话：每次变动都把全部发一遍 */
 interface Watching {
   send: ((m: unknown) => void) | null;
+  /** 刚连上：会话列表要补最近多少毫秒的事件，说过一次就清掉 */
+  recent: number | null;
   watchers: Set<Watcher>;
+  /** 同一刻叫几次只发一遍 */
   push(): void;
 }
 const byLive = new WeakMap<AiLive, Watching>();
 function watching(live: AiLive): Watching {
   let w = byLive.get(live);
   if (!w) {
+    let due = false;
     const made: Watching = {
       send: null,
+      recent: null,
       watchers: new Set(),
       push() {
-        made.send?.({
-          op: 'ai.watch',
-          sessions: [...made.watchers].map((x) => x.at()).filter((x) => x !== null),
+        if (due) return;
+        due = true;
+        queueMicrotask(() => {
+          due = false;
+          if (!made.send) return;
+          const recent = made.recent;
+          made.recent = null;
+          made.send({
+            op: 'ai.watch',
+            ...(recent ? { recent_ms: recent } : {}),
+            sessions: [...made.watchers].map((x) => x.at()).filter((x) => x !== null),
+          });
         });
       },
     };
@@ -259,7 +273,7 @@ export interface AiSessionModel {
 
 /**
  * 一个会话：读、订阅、发命令。`id` 为空时什么都不读。`onUser` 在会话列表可能变了时叫（新建、删除、状态变化，
- * 以及重连以后）。
+ * 以及断线重连以后）。
  */
 export function useAiSession(
   calls: AiCalls,
@@ -271,8 +285,8 @@ export function useAiSession(
   const [failed, setFailed] = useState(false);
   const [streaming, setStreaming] = useState<AiStreaming | null>(null);
   const [sent, setSent] = useState<AiSent[]>([]);
-  const now = useRef({ id, detail, streaming });
-  now.current = { id, detail, streaming };
+  const now = useRef({ id, detail, streaming, failed });
+  now.current = { id, detail, streaming, failed };
   const user = useRef(onUser);
   user.current = onUser;
 
@@ -299,7 +313,7 @@ export function useAiSession(
     setSent([]);
   }, [id]);
 
-  // 订阅：每次连上（含重连）先重读，再说从哪一号接着收。同一条连接上可能同时看着几个会话（AI 同事页和工单页的
+  // 订阅：打开时读一次，连上后说从哪一号接着收；断线重连的先重读再说。同一条连接上可能同时看着几个会话（AI 同事页和工单页的
   // 工作项话题），服务端每次 ai.watch 都整个替换，所以每次都说全部在看的（watching）
   useEffect(() => {
     const all = watching(live);
@@ -316,8 +330,14 @@ export function useAiSession(
       all.push();
     };
     const ch = live.attach({
-      hello(fn) {
+      hello(fn, recent) {
         all.send = fn;
+        if (recent !== null) {
+          // 下面那次读的还作数，之后的由服务端补；读完时会再说一遍收到哪了
+          all.recent = recent;
+          if (now.current.failed) void load().then((d) => d && watch(d));
+          return all.push();
+        }
         user.current?.();
         void load().then((d) => watch(d));
       },
@@ -523,6 +543,24 @@ export function newestRead<T>(read: () => Promise<T>, show: (result: T) => void)
   };
 }
 
+/**
+ * 变过没有：和上次比，有一样换了就算。上次还空着的不算：那是第一次读到，跟着它读的东西打开时已经读过了；
+ * 变回空也不算，等它再读到。
+ */
+export const moved = (before: readonly unknown[], now: readonly unknown[]) =>
+  now.some((x, i) => x !== before[i] && x != null && before[i] != null);
+
+/** `keys` 里有一样变了（moved）就叫一次；打开时那次由用的地方自己读 */
+export function useMoved(fn: () => unknown, ...keys: unknown[]) {
+  const last = useRef(keys);
+  useEffect(() => {
+    const before = last.current;
+    last.current = keys;
+    if (moved(before, keys)) void fn();
+  }, keys);
+}
+
+const RETRY_MS = 5000;
 /** 会话列表：主对话在最前；`reload` 在列表可能变了时叫 */
 export function useAiSessions(calls: AiCalls) {
   const [items, setItems] = useState<AiSessionSummary[] | null>(null);
@@ -540,6 +578,12 @@ export function useAiSessions(calls: AiCalls) {
     [calls],
   );
   useEffect(() => void reload(), [reload]);
+  // 没读成就隔几秒再读，直到读成：连上时不会替它重读
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setInterval(() => void reload(), RETRY_MS);
+    return () => clearInterval(timer);
+  }, [failed, reload]);
   return { items, failed, reload };
 }
 
