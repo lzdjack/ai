@@ -1,18 +1,21 @@
 // One run on a computer, outliving the executor that started it (docs/06 §16.8: a run survives the
 // executor's restart). The executor starts this detached, with the run's folder as its argument; it
 // starts the command in a process group of its own with its output going straight to out.log, kills
-// the group when the time is up (on Windows the command is the sandbox's launcher, whose end is the
-// end of everything below it, sandbox/windows-launch.ts), and writes exit.json last. Node builtins only: it runs without the
-// executor's loader.
+// the group when the time is up or it printed too much (on Windows the command is the sandbox's launcher, whose end is the
+// end of everything below it, sandbox/windows-launch.ts), and writes exit.json last. Node builtins only,
+// also in what it imports: it runs without the executor's loader.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { processMark } from '../sandbox/process-mark.ts';
 
 interface Spec {
   argv: string[];
   cwd: string;
   env: Record<string, string>;
   timeout_ms: number;
+  /** most out.log may hold */
+  output_bytes: number;
   /** in a server computer the executor is root and every run is the ordinary user's */
   uid?: number;
   gid?: number;
@@ -33,6 +36,7 @@ const put = (name: string, data: unknown) => {
 };
 
 let timedOut = false;
+let tooMuch = false;
 const [command, ...args] = spec.argv as [string, ...string[]];
 const child = spawn(command, args, {
   cwd: spec.cwd,
@@ -52,21 +56,40 @@ if (child.pid)
   put('pid.json', {
     pid: child.pid,
     watcher: process.pid,
+    mark: processMark(process.pid),
     life: process.env.CC_COMPUTER_LIFE ?? '',
   });
-const timer = setTimeout(() => {
-  timedOut = true;
+const end = () => {
   try {
     process.kill(WINDOWS ? child.pid! : -child.pid!, 'SIGKILL');
   } catch {
     // gone already
   }
+};
+const timer = setTimeout(() => {
+  timedOut = true;
+  end();
 }, spec.timeout_ms);
+// looked at from outside, not passed through here: what the command leaves running goes on printing
+// after this ends
+const size = setInterval(() => {
+  if (timedOut || fs.fstatSync(out).size <= spec.output_bytes) return;
+  tooMuch = true;
+  clearInterval(size);
+  end();
+}, 1_000);
 child.on('exit', (code, signal) => {
   clearTimeout(timer);
+  clearInterval(size);
+  if (tooMuch)
+    fs.writeSync(
+      out,
+      `\nStopped: it printed more than ${Math.round(spec.output_bytes / 1024 ** 2)} MB.\n`,
+    );
   // ended by the executor, which on Windows shows only as an exit code
   const sent = path.join(dir, 'signal');
-  const by = timedOut ? 'SIGKILL' : fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8') : null;
+  const by =
+    timedOut || tooMuch ? 'SIGKILL' : fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8') : null;
   put(
     'exit.json',
     WINDOWS && by

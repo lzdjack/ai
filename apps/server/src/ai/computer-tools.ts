@@ -536,7 +536,7 @@ export function computerLink(
     name: 'computer_search',
     version: '1',
     description:
-      "Search the files in the working folder of the person's own computer for a text (regex: as a regular expression). Skips .git and node_modules.",
+      "Search the files in the working folder of the person's own computer for a text (regex: as a regular expression). Skips .git, node_modules and what git ignores (build output); to search an ignored folder, give it as path.",
     parameters: obj({
       pattern: str({ minLength: 1, maxLength: 500 }),
       path: opt(str({ maxLength: 1000 })),

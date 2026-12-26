@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { remove } from '@cloudcraft/kernel-git/files';
+import ignore, { type Ignore } from 'ignore';
 import type {
   BrowserActParams,
   BrowserOpenParams,
@@ -43,6 +44,7 @@ import {
   seatbeltProfile,
   windowsRun,
 } from '../sandbox/process.ts';
+import { processMark } from '../sandbox/process-mark.ts';
 import { deleteContainer, processStarted } from '../sandbox/windows-api.ts';
 import { RELAY_PORT, forScript } from '../sandbox/windows.ts';
 import type { ComputerEgress } from './egress.ts';
@@ -59,6 +61,8 @@ export class ComputerError extends Error {
 export interface ComputerLimits {
   /** most of a file or of a run's output one call returns */
   readBytes: number;
+  /** most a run may print: past it the run is ended, so it cannot fill the disk */
+  outputBytes: number;
   /** most a process.read waits for new output */
   readWaitMs: number;
   /** what searching looks at, and how much it returns */
@@ -72,6 +76,7 @@ export interface ComputerLimits {
 
 export const COMPUTER_LIMITS: ComputerLimits = {
   readBytes: 256 * 1024,
+  outputBytes: 256 * 1024 * 1024,
   readWaitMs: 30_000,
   searchFiles: 20_000,
   searchFileBytes: 1024 * 1024,
@@ -80,7 +85,7 @@ export const COMPUTER_LIMITS: ComputerLimits = {
   keepCount: 4_096,
 };
 
-/** folders searching and listing never go into */
+/** folders searching never goes into, whatever git ignores */
 const SKIP = new Set(['.git', 'node_modules']);
 const WINDOWS = process.platform === 'win32';
 const WRAPPER = path.join(import.meta.dirname, 'wrapper.ts');
@@ -88,6 +93,17 @@ const WRAPPER = path.join(import.meta.dirname, 'wrapper.ts');
 const sha256 = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const keyOf = (callId: string) => sha256(callId).slice(0, 32);
 const under = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+
+/** how much of `b` is whole characters: less than all of it when it ends inside a UTF-8 one */
+function wholeChars(b: Buffer): number {
+  for (let back = 1; back <= Math.min(3, b.length); back++) {
+    const c = b[b.length - back]!;
+    if ((c & 0xc0) === 0x80) continue;
+    const needs = c >= 0xf0 && c < 0xf8 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+    return c < 0xf8 && needs > back ? b.length - back : b.length;
+  }
+  return b.length;
+}
 
 function put(file: string, data: unknown) {
   const fd = fs.openSync(`${file}.tmp`, 'w', 0o600);
@@ -347,6 +363,7 @@ export function computerWorkspace(o: {
         ? { ...windowsArgv(key, p.command, cwd, b), cwd: o.dir }
         : { argv, cwd, env: envOf(runDir, tmp) }),
       timeout_ms: p.timeout_ms,
+      output_bytes: limits.outputBytes,
       ...(o.runAs ? { uid: o.runAs.uid, gid: o.runAs.gid } : {}),
     });
     try {
@@ -366,13 +383,19 @@ export function computerWorkspace(o: {
     return { started: true };
   }
 
-  /** how a run ended; also when whatever watched it is gone (killed, or never got to start it) */
-  function exitOf(runDir: string): ProcessReadResult['exited'] {
+  /**
+   * how a run ended; also when whatever watched it is gone (killed, or never got to start it).
+   * `whose`: also make sure the watcher's pid is still the watcher's (asking the system takes a moment)
+   */
+  function exitOf(runDir: string, whose = true): ProcessReadResult['exited'] {
     const exited = readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json'));
     if (exited) return exited;
-    const started = readJson<{ pid: number; watcher: number; life?: string }>(
-      path.join(runDir, 'pid.json'),
-    );
+    const started = readJson<{
+      pid: number;
+      watcher: number;
+      mark?: string | null;
+      life?: string;
+    }>(path.join(runDir, 'pid.json'));
     const pid = (started?.life ?? '') === life ? started?.watcher : undefined;
     const lost = { code: null, signal: null, timed_out: false };
     if (started && !pid) return lost;
@@ -381,21 +404,29 @@ export function computerWorkspace(o: {
       return age > 30_000 ? lost : undefined;
     }
     // the watcher writes exit.json before it ends: the run itself may be gone a moment earlier
-    if (alive(pid, path.join(runDir, 'pid.json'))) return undefined;
+    if (alive(pid) && (!whose || same(pid, started?.mark, path.join(runDir, 'pid.json'))))
+      return undefined;
     // the watcher is gone; one last look, it may have written it just now
     return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
   }
 
-  /** whether the process that wrote `record` is; Windows soon gives a pid to another one */
-  function alive(pid: number, record: string): boolean {
+  function alive(pid: number): boolean {
     try {
       process.kill(pid, 0);
+      return true;
     } catch {
       return false;
     }
-    if (!WINDOWS) return true;
-    const started = processStarted(pid);
-    return started === null || started <= fs.statSync(record).mtimeMs + 2_000;
+  }
+
+  /** whether `pid` still is the process that wrote `record`, as far as that can be told */
+  function same(pid: number, mark: string | null | undefined, record: string): boolean {
+    if (WINDOWS) {
+      const started = processStarted(pid);
+      return started === null || started <= fs.statSync(record).mtimeMs + 2_000;
+    }
+    const now = mark ? processMark(pid) : null;
+    return now === null || now === mark;
   }
 
   async function read(p: ProcessReadParams): Promise<ProcessReadResult> {
@@ -404,25 +435,26 @@ export function computerWorkspace(o: {
     const log = path.join(runDir, 'out.log');
     const from = p.after_offset ?? 0;
     const until = Date.now() + Math.min(p.wait_ms ?? 0, limits.readWaitMs);
-    for (;;) {
-      const exited = exitOf(runDir);
+    for (let first = true; ; first = false) {
+      const exited = exitOf(runDir, first);
       const size = fs.existsSync(log) ? fs.statSync(log).size : 0;
-      if (size > from || exited || Date.now() >= until) {
-        const n = Math.max(0, Math.min(size - from, limits.readBytes));
-        const buf = Buffer.alloc(n);
-        if (n) {
-          const fd = fs.openSync(log, 'r');
-          fs.readSync(fd, buf, 0, n, from);
-          fs.closeSync(fd);
-        }
-        const more = from + n < size;
+      const n = Math.max(0, Math.min(size - from, limits.readBytes));
+      const buf = Buffer.alloc(n);
+      if (n) {
+        const fd = fs.openSync(log, 'r');
+        fs.readSync(fd, buf, 0, n, from);
+        fs.closeSync(fd);
+      }
+      const more = from + n < size;
+      // a character cut in two waits for its other half, unless none is coming
+      const take = exited && !more ? n : wholeChars(buf);
+      if (take || exited || Date.now() >= until)
         return {
-          offset: from + n,
-          data: buf.toString('utf8'),
+          offset: from + take,
+          data: buf.toString('utf8', 0, take),
           more,
           ...(exited && !more ? { exited } : {}),
         };
-      }
       await new Promise((r) => setTimeout(r, 200));
     }
   }
@@ -461,8 +493,9 @@ export function computerWorkspace(o: {
       throw new ComputerError('bad_request', `${p.path} is not a file`);
     const all = fs.readFileSync(file);
     const truncated = all.length > limits.readBytes;
+    const part = all.subarray(0, limits.readBytes);
     return {
-      content: all.subarray(0, limits.readBytes).toString('utf8'),
+      content: part.toString('utf8', 0, truncated ? wholeChars(part) : part.length),
       sha256: sha256(all),
       size: all.length,
       truncated,
@@ -493,6 +526,33 @@ export function computerWorkspace(o: {
     return { entries };
   }
 
+  /** the .gitignore files above a place, the outermost first */
+  type Rules = { dir: string; rules: Ignore }[];
+
+  /**
+   * the rules inside `dir`, given those above it. Read here and not asked of git: a repository's own
+   * settings can make git run a program, and searching is not in the sandbox
+   */
+  function rulesIn(dir: string, above: Rules): Rules {
+    // a repository inside another one has only its own
+    const from = fs.existsSync(path.join(dir, '.git')) ? [] : above;
+    const file = path.join(dir, '.gitignore');
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    // like git, not through a link: that could lead out of the working folder
+    if (!st?.isFile() || st.size > limits.searchFileBytes) return from;
+    const rules = ignore({ ignorecase: false }).add(fs.readFileSync(file, 'utf8'));
+    return [...from, { dir, rules }];
+  }
+  /** the innermost file that says something about it decides */
+  function ignored(full: string, isDir: boolean, rules: Rules): boolean {
+    for (const r of rules.toReversed()) {
+      const rel = path.relative(r.dir, full).split(path.sep).join('/');
+      const said = r.rules.test(isDir ? `${rel}/` : rel);
+      if (said.ignored || said.unignored) return said.ignored;
+    }
+    return false;
+  }
+
   function search(
     p: { pattern: string; path?: string; regex?: boolean },
     b: Base,
@@ -510,12 +570,14 @@ export function computerWorkspace(o: {
     }
     const hits: FsSearchHit[] = [];
     let files = 0;
-    const walk = (dir: string): boolean => {
+    const walk = (dir: string, above: Rules): boolean => {
+      const rules = rulesIn(dir, above);
       for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
         if (SKIP.has(d.name)) continue;
         const full = path.join(dir, d.name);
+        if (ignored(full, d.isDirectory(), rules)) continue;
         if (d.isDirectory()) {
-          if (!walk(full)) return false;
+          if (!walk(full, rules)) return false;
           continue;
         }
         if (!d.isFile()) continue;
@@ -532,7 +594,16 @@ export function computerWorkspace(o: {
       }
       return true;
     };
-    const complete = walk(resolve(p.path, b));
+    const from = resolve(p.path, b);
+    // a folder asked for by name is searched even when ignored: then the rules that say so do not count
+    let above: Rules = [];
+    let dir = b.dir;
+    for (const name of path.relative(b.dir, from).split(path.sep).filter(Boolean)) {
+      above = rulesIn(dir, above);
+      dir = path.join(dir, name);
+      if (ignored(dir, true, above)) above = [];
+    }
+    const complete = walk(from, above);
     return { hits, more: !complete };
   }
 
@@ -576,8 +647,14 @@ export function computerWorkspace(o: {
     const made = fs.mkdirSync(path.dirname(file), { recursive: true });
     for (let d = path.dirname(file); made && under(d, made); d = path.dirname(d)) owned(d);
     const tmp = `${file}.cc-tmp`;
-    fs.writeFileSync(tmp, next);
+    // one left by a write cut short may be read only
+    fs.rmSync(tmp, { force: true });
+    // the new file takes the old one's place, and with it its permissions (a script stays executable)
+    const mode = old && !WINDOWS ? fs.statSync(file).mode & 0o777 : undefined;
+    fs.writeFileSync(tmp, next, { mode });
     owned(tmp);
+    // the mode a file is made with goes through the umask
+    if (mode !== undefined) fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, file);
     put(rec, { after: result.sha256, result });
     return result;
