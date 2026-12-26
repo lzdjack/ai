@@ -614,10 +614,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     const [ps, rs] = await Promise.all([setup.projects(), setup.repos()]);
     const all: Record<string, EnvironmentRow[]> = {};
     const e: Record<string, EnvironmentRow | null> = {};
-    for (const x of ps) {
-      all[x.id] = await setup.environments(x.id);
-      e[x.id] = all[x.id]!.find((v) => v.env_tier === 'test_gate') ?? null;
-    }
+    await Promise.all(
+      ps.map(async (x) => {
+        all[x.id] = await setup.environments(x.id);
+        e[x.id] = all[x.id]!.find((v) => v.env_tier === 'test_gate') ?? null;
+      }),
+    );
     setEnvs(e);
     setAllProjects(ps);
     setProjects(

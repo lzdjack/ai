@@ -19,7 +19,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { AiCalls, AiSessionModel } from './ai-data.ts';
+import { useMoved, type AiCalls, type AiSessionModel } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
 
 /** 某一刻在 tz 里是几月几日几点 */
@@ -94,29 +94,36 @@ export function routineSub(r: AiRoutine, t: Translate): string {
   return t('aic.routine.next', { at: dayTime(r.next_at, r.rule.timezone, t) });
 }
 
+const NONE: AiRoutine[] = [];
 export function useAiRoutines(calls: AiCalls, key: unknown) {
-  const [items, setItems] = useState<AiRoutine[]>([]);
+  const [read, setRead] = useState<AiRoutine[] | null>(null);
   const reload = useCallback(
     () =>
       calls.routines().then(
-        (r) => setItems(r.items),
+        (r) => setRead(r.items),
         () => {},
       ),
     [calls],
   );
-  useEffect(() => void reload(), [reload, key]);
-  return { items, reload };
+  useEffect(() => void reload(), [reload]);
+  useMoved(reload, key);
+  /** read：还没读到时为空 */
+  return { items: read ?? NONE, read, reload };
 }
 
 /** 主对话里按时间插的定时结果：定时列表变了（又跑了一次）就重读 */
 export function useAiRoutineResults(calls: AiCalls, key: unknown) {
   const [items, setItems] = useState<AiRoutineResultItem[]>([]);
-  useEffect(() => {
-    calls.routineResults().then(
-      (r) => setItems(r.items),
-      () => {},
-    );
-  }, [calls, key]);
+  const reload = useCallback(
+    () =>
+      calls.routineResults().then(
+        (r) => setItems(r.items),
+        () => {},
+      ),
+    [calls],
+  );
+  useEffect(() => void reload(), [reload]);
+  useMoved(reload, key);
   return items;
 }
 

@@ -54,7 +54,9 @@ import {
   AiRefused,
   changeFate,
   useAiSession,
+  newestRead,
   useAiSessions,
+  useMoved,
   type AiCalls,
   type AiLive,
   type AiSessionModel,
@@ -1332,7 +1334,7 @@ export function AiColleaguePage(p: {
   const { reload } = list;
   // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
   const rt = useAiRoutines(p.calls, list.items);
-  const results = useAiRoutineResults(p.calls, rt.items);
+  const results = useAiRoutineResults(p.calls, rt.read);
   const offers = useAiOffers(p.calls, list.items, picked === REMEMBERED);
   useEffect(() => {
     if (p.open) setPicked(p.open);
@@ -1343,14 +1345,10 @@ export function AiColleaguePage(p: {
   const book = useRemembered(p.calls);
   const feed = useAiFeed(p.calls);
   // 会话列表重读（刚答完一轮，或收到 feed_updated / routine_updated）时同步重读
-  const bookReload = book.reload;
-  const feedReload = feed.reload;
-  useEffect(() => {
-    if (list.items) {
-      void bookReload().catch(() => {});
-      void feedReload().catch(() => {});
-    }
-  }, [list.items, bookReload, feedReload]);
+  useMoved(() => {
+    void book.reload().catch(() => {});
+    void feed.reload().catch(() => {});
+  }, list.items);
   const id =
     onRemembered || onFeed
       ? (main?.id ?? null)
@@ -1450,20 +1448,29 @@ export function AiColleaguePage(p: {
   // 右栏「这个话题今天」「处理过的卡」：换话题、卡变了、回合变了时重读
   const [guard, setGuard] = useState<AiSessionGuard | null>(null);
   const d = model.detail;
-  const guardKey = `${id}:${d?.approvals.map((c) => c.id).join()}:${d?.turn?.state}:${d?.items.length}`;
-  useEffect(() => {
-    if (!id) return setGuard(null);
-    const midnight = new Date();
-    midnight.setHours(0, 0, 0, 0);
-    let live = true;
-    p.calls.guard(id, midnight.toISOString()).then(
-      (g) => live && setGuard(g),
-      () => live && setGuard(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [p.calls, id, guardKey]);
+  const loadedHere = d?.session.id === id;
+  const guardKey = loadedHere
+    ? `${id}:${d.approvals.map((c) => c.id).join()}:${d.turn?.state}:${d.items.length}`
+    : null;
+  const guardOf = useRef(id);
+  guardOf.current = id;
+  const readGuard = useMemo(
+    () =>
+      newestRead(
+        async () => {
+          if (!id) return null;
+          const midnight = new Date();
+          midnight.setHours(0, 0, 0, 0);
+          return p.calls.guard(id, midnight.toISOString()).catch(() => null);
+        },
+        (g: AiSessionGuard | null) => {
+          if (guardOf.current === id) setGuard(g);
+        },
+      ),
+    [p.calls, id],
+  );
+  useEffect(() => void readGuard(), [readGuard]);
+  useMoved(readGuard, guardKey);
   const g = guard;
   const counted = !!g && Object.values(g.today).some((n) => n > 0);
 
@@ -1489,7 +1496,7 @@ export function AiColleaguePage(p: {
   const task = useAiTask(
     p.calls,
     summary?.kind === 'task' ? id : null,
-    `${d?.items.length}:${d?.turn?.state}`,
+    loadedHere ? `${d.items.length}:${d.turn?.state}` : null,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   useEffect(() => {
