@@ -38,6 +38,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAboutTopic, type AiAbout, type AiCalls, type AiLive } from './ai-data.ts';
 import { askedAbout, failedText, SuggestionCard } from './ai-refs.tsx';
+import { AiText } from './ai-text.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { SIMILAR_AT, changedOnly, lineDiff, readImport, similarity } from './skill-text.ts';
 import { shortTime } from './ticket-map.ts';
@@ -694,7 +695,9 @@ function SkillAiCard(p: {
       ) : last?.failed ? (
         <div className="f12 sk-ai-note ai-warn">{failedText(last.failed, t)}</div>
       ) : last?.answer ? (
-        <div className="f12 t2 sk-ai-note">{last.answer}</div>
+        <div className="f12 t2 sk-ai-note">
+          <AiText text={last.answer} />
+        </div>
       ) : null}
       {waiting || last?.pending ? null : (
         <>

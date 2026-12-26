@@ -24,6 +24,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { askedAbout, ExplanationCard, failedText } from './ai-refs.tsx';
+import { AiText } from './ai-text.tsx';
 import { inheritedRound, keyLines, logRows, logTone, openingStep } from './round-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
 import type { LineAi } from './ticket-code.tsx';
@@ -249,7 +250,9 @@ function ExplainCard(p: { ai: LineAi; round: number; step: string; attempt: numb
           {last?.failed ? (
             <span className="f13 rv-red">{failedText(last.failed, t)}</span>
           ) : last?.answer ? (
-            <span className="f13 t2">{last.answer}</span>
+            <span className="f13 t2">
+              <AiText text={last.answer} />
+            </span>
           ) : (
             <span className="f13 t2">{t('ai.why.hint')}</span>
           )}

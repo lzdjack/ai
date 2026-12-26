@@ -30,6 +30,7 @@ import {
 import { AiCard, decidedNote } from './ai-cards.tsx';
 import type { AiSessionModel } from './ai-data.ts';
 import { askedAbout, failedText } from './ai-refs.tsx';
+import { AiText } from './ai-text.tsx';
 import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';
 import { errText } from './onboarding-parts.tsx';
 import { shortTime } from './ticket-map.ts';
@@ -698,7 +699,9 @@ function LineCard(p: {
                       ) : null}
                     </>
                   ) : (
-                    <div className="f13 t2 rv-qa-text">{a.answer}</div>
+                    <div className="f13 t2 rv-qa-text">
+                      <AiText text={a.answer} />
+                    </div>
                   )}
                 </div>
               </div>

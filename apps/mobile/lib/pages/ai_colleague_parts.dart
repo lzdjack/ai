@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/ai_text.dart';
 import '../core/logs.dart' show lookupHidden;
 import '../core/presence.dart';
 import '../core/session.dart';
@@ -1045,8 +1046,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               ],
               Text.rich(
                 TextSpan(
-                  text: x.text,
                   children: [
+                    ...aiTextSpans(x.text),
                     if (x.aborted ?? false)
                       TextSpan(
                         text: ' ${l.aicAborted}',
@@ -1254,7 +1255,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             AicLine(l.aicAnswering),
             const SizedBox(height: 8),
             if (v.streaming?.text.isNotEmpty ?? false)
-              Text(v.streaming!.text, style: v.streaming!.live ? say : say.copyWith(color: c.text3))
+              Text.rich(
+                TextSpan(children: aiTextSpans(v.streaming!.text)),
+                style: v.streaming!.live ? say : say.copyWith(color: c.text3),
+              )
             else
               Row(
                 children: [

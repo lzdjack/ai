@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/ai_text.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show ticketsProvider;
@@ -249,7 +250,10 @@ class _Said extends StatelessWidget {
         children: [
           Text([l.aicWho, ?at].join(' · '), style: TextStyle(fontSize: 12, color: c.text3)),
           const SizedBox(height: 6),
-          Text(text, style: TextStyle(fontSize: 15, color: c.text, height: 1.5)),
+          Text.rich(
+            TextSpan(children: aiTextSpans(text)),
+            style: TextStyle(fontSize: 15, color: c.text, height: 1.5),
+          ),
         ],
       ),
     );

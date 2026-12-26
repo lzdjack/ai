@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AiOrb } from './ai-colleague.tsx';
 import { useAboutTopic, type AiCalls, type AiLive } from './ai-data.ts';
 import { askedAbout, failedText } from './ai-refs.tsx';
+import { AiText } from './ai-text.tsx';
 import { errText } from './onboarding-parts.tsx';
 
 export interface SetupAi {
@@ -117,7 +118,9 @@ export function SetupAiDrawer(p: {
                 ) : a.failed ? (
                   <div className="f13 ai-warn">{failedText(a.failed, t)}</div>
                 ) : a.answer ? (
-                  <div className="f14 ob-ai-say">{a.answer}</div>
+                  <div className="f14 ob-ai-say">
+                    <AiText text={a.answer} />
+                  </div>
                 ) : a.pending ? (
                   <div className="row g6 f12 t2">
                     <span className="cc-spinner cc-spinner-sm" />

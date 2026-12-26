@@ -48,6 +48,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
 import {
@@ -719,7 +720,7 @@ export function AiConversation(p: AiConversationProps) {
               .join(' · ')}
           </AiLine>
           <div className="f14 aic-say">
-            {x.text}
+            <AiText text={x.text} />
             {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
           </div>
           {x === askedWhy ? (
@@ -886,7 +887,7 @@ export function AiConversation(p: AiConversationProps) {
               <AiLine>{t('aic.answering')}</AiLine>
               {s?.text ? (
                 <div className={`f14 aic-say${s.live ? '' : ' is-stale'}`}>
-                  {s.text}
+                  <AiText text={s.text} />
                   {s.live ? <i className="aic-caret" /> : null}
                 </div>
               ) : (

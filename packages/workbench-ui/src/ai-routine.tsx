@@ -21,6 +21,7 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useMoved, type AiCalls, type AiSessionModel } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
+import { AiText } from './ai-text.tsx';
 
 /** 某一刻在 tz 里是几月几日几点 */
 function wall(iso: string | Date, tz: string) {
@@ -201,7 +202,9 @@ export function AiRoutineResultBlock(p: { x: AiRoutineResultItem; h: AiCardHandl
             </span>
             {t('aic.who')}
           </div>
-          <div className="f14 aic-say">{x.result.text}</div>
+          <div className="f14 aic-say">
+            <AiText text={x.result.text} />
+          </div>
         </div>
       ) : null}
       {x.outcome !== 'done' ? <Missed outcome={x.outcome} reason={x.reason} /> : null}
@@ -263,7 +266,9 @@ function RunBlock(p: { run: Run; title: string; tz: string; h: AiCardHandlers })
             </span>
             {[t('aic.who'), last.at ? wall(last.at, tz).hm : null].filter(Boolean).join(' · ')}
           </div>
-          <div className="f14 aic-say">{last.text}</div>
+          <div className="f14 aic-say">
+            <AiText text={last.text} />
+          </div>
         </div>
       ) : null}
       {run.outcome === 'failed' || run.outcome === 'skipped' ? (
