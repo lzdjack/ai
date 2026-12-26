@@ -97,10 +97,12 @@ if (what === 'list') {
           folder: at,
         }),
       );
-      if (process.platform === 'linux')
+      if (process.platform === 'linux') {
+        const quoted = `'${at.replaceAll("'", `'\\''`)}'`;
         console.log(
-          `  sudo setfacl -R -m u:${user}:rX '${at}'\n  sudo setfacl -d -m u:${user}:rX '${at}'`,
+          `  sudo setfacl -R -m u:${user}:rX ${quoted}\n  sudo setfacl -d -m u:${user}:rX ${quoted}`,
         );
+      }
     }
   }
 } else {
