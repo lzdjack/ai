@@ -36,10 +36,12 @@ const PRIVATE_KEY =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)/g;
 /** a line that is nothing but encoded data, as the lines inside a private key are */
 const ENCODED = /^[ \t]*[A-Za-z0-9+/=]{60,}[ \t]*$/gm;
-const JWT = /eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
+// Lines of a log may be long, and whoever uses the service writes some of them. What follows starts at the
+// first character it can (the lookbehinds) or reaches so far and no further, so its time grows with the text.
+const JWT = /(?:(?<![\w-])eyJ[\w-]{5,}|eyJ[\w-]{5,2000})\.[\w-]{5,}\.[\w-]*/g;
 const BEARER = /\b((?:Bearer|Basic)\s+)[\w.~+/=-]{8,}/gi;
-const URL_USER = /([a-z][a-z0-9+.-]*:\/\/)[^/\s"'<>]+@/gi;
-const EMAIL = /([\w%+-])[\w.%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
+const URL_USER = /(?<![a-z0-9+.-])([a-z0-9+.-]+:\/\/)[^/\s"'<>]+@/gi;
+const EMAIL = /(?<![\w.%+-])([\w.%+-])[\w.%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
 const PHONE = /(^|\D)((?:86[- ]?)?1[3-9]\d)[- ]?\d{4}[- ]?(\d{4})(?!\d)/g;
 const ID_CARD = /(^|\D)(\d{17}[\dXx])(?![\dA-Za-z])/g;
 

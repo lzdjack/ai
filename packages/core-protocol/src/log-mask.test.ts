@@ -85,6 +85,23 @@ describe('日志打码（06 §16.23.1 第 20 条）：每种一正一反', () =>
     expect(cutLog('短的', '短')).toBe('短的');
   });
 
+  it.each([
+    ['base64', `img ${'aB3d'.repeat(16_384)}`],
+    ['像 JWT 开头的', `jwt ${'eyJabcde'.repeat(8192)}`],
+    ['token 后面全是空格', `token${' '.repeat(65_536)}x`],
+    ['一串 account', `by ${'account'.repeat(9363)}`],
+  ])('一行有 64KB 也不会卡住：%s', (_name, text) => {
+    const t = performance.now();
+    expect(maskLog(text, [])).toBe(text);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it('头里带证书的 JWT 很长，也整个盖住', () => {
+    expect(maskLog(`jwt eyJ${'aB3d'.repeat(1000)}.eyJzdWIiOiIx.SflKxwRJ ok`, [])).toBe(
+      'jwt ******** ok',
+    );
+  });
+
   it('搜的字只命中被盖住的部分时这条不给', () => {
     const line = 'user=13812342210 salary=12000 补卡失败';
     expect(maskedHit(line, '12342', ['salary'])).toBeNull();
