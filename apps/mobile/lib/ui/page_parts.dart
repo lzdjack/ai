@@ -166,9 +166,15 @@ class CcSection extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 7),
       child: Row(
         children: [
-          Text(
-            title,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text2),
+          // 名字可以是人起的（插件名），太长时省略
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width - 110),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text2),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(

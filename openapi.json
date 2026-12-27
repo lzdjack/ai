@@ -17789,6 +17789,7 @@
           "id",
           "title",
           "page",
+          "plugin",
           "description",
           "use_when",
           "not_for",
@@ -17820,14 +17821,24 @@
               }
             }
           },
+          "plugin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketAttachment"
+              }
+            ],
+            "nullable": true
+          },
           "description": {
             "type": "string"
           },
           "use_when": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "not_for": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "says": {
             "type": "array",

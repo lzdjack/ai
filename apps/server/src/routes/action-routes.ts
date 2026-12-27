@@ -48,9 +48,7 @@ export function actionRoutes(
     { schema: { params: Ws, response: { 200: ActionList } } },
     async (req) => {
       const { userId, ws } = who(req);
-      // 只给这个空间的人看
-      await inWorkspace(deps.db, userId, ws, async () => undefined);
-      return listActions(locale(req));
+      return inWorkspace(deps.db, userId, ws, (tx) => listActions(tx, userId, locale(req)));
     },
   );
   app.post(

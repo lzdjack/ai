@@ -1,23 +1,46 @@
-// 「给 AI 的说明 → 能做的操作」（docs/10 §3.5）：登记时写的说明原样给人看，不另写一遍。
-import type { ActionList } from '@cloudcraft/core-protocol';
+// 「给 AI 的说明 → 能做的操作」（docs/10 §3.5）：登记时写的说明原样给人看，不另写一遍。插件给 AI 用的功能排在后面，按插件分。
+import type { ActionLevel, ActionList, ActionView } from '@cloudcraft/core-protocol';
+import type { Tx } from '../db/client.ts';
 import { tr, type Locale } from '../service/i18n.ts';
+import { manifestOf } from '../service/module-keys.ts';
+import { toolsGivenToAi } from '../service/plugin-call-service.ts';
 import { ACTIONS } from './index.ts';
 import { titleOf } from './run.ts';
 
-export const listActions = (l: Locale): ActionList => ({
-  items: ACTIONS.map((a) => ({
+export async function listActions(tx: Tx, userId: string, l: Locale): Promise<ActionList> {
+  const t = (key: string) => tr(key, undefined, l);
+  const level = (x: ActionLevel, note = `action.level.${x}.note`) => ({
+    level: x,
+    level_name: t(`action.level.${x}`),
+    level_note: t(note),
+  });
+  const own = ACTIONS.map((a): ActionView => ({
     id: a.id,
     title: titleOf(a.id, l),
-    page: { key: a.page, title: tr(`action.page.${a.page}`, undefined, l) },
+    page: { key: a.page, title: t(`action.page.${a.page}`) },
+    plugin: null,
     description: a.description,
     use_when: a.use_when,
     not_for: a.not_for,
     says: a.examples.map((e) => e.say),
-    who: tr(`action.${a.id}.who`, undefined, l),
-    level: a.level,
-    level_name: tr(`action.level.${a.level}`, undefined, l),
-    level_note: tr(`action.level.${a.level}.note`, undefined, l),
-  })),
-  next_cursor: null,
-  has_more: false,
-});
+    who: t(`action.${a.id}.who`),
+    ...level(a.level),
+  }));
+  const plugins = (await toolsGivenToAi(tx, userId)).map(({ id, m, c, direct }): ActionView => {
+    const { name, permissions } = manifestOf(m);
+    const key = permissions?.find((p) => p.action === c.required_permission);
+    return {
+      id,
+      title: c.title ?? c.name,
+      page: { key: `plugin:${m.moduleId}`, title: name },
+      plugin: { id: m.moduleId, name },
+      description: c.description ?? '',
+      use_when: null,
+      not_for: null,
+      says: [],
+      who: key ? `${name} · ${key.name}` : t('action.plugin.who'),
+      ...(direct ? level('direct', 'action.plugin.direct.note') : level('confirm')),
+    };
+  });
+  return { items: [...own, ...plugins], next_cursor: null, has_more: false };
+}

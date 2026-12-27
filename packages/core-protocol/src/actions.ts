@@ -27,11 +27,14 @@ export type ActionState = Static<typeof ActionState>;
 export const ActionView = Type.Object({
   id: Type.String(),
   title: Type.String(),
-  /** 在哪一页，列表按它分组 */
+  /** 在哪一页，列表按它分组；插件的按插件分 */
   page: Type.Object({ key: Type.String(), title: Type.String() }),
+  /** 哪个插件的；自带的为空 */
+  plugin: Nullable(Type.Object({ id: Type.String(), name: Type.String() })),
   description: Type.String(),
-  use_when: Type.String(),
-  not_for: Type.String(),
+  /** 插件的清单里还没有这两项 */
+  use_when: Nullable(Type.String()),
+  not_for: Nullable(Type.String()),
   /** 真实的说法 */
   says: Type.Array(Type.String()),
   /** 谁能做 */

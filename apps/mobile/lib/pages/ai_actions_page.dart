@@ -1,5 +1,5 @@
 // 设置 → 全局 AI →「能做的操作」（docs/10 §3.5，定稿图 `移动端-设置-能做的操作`）：说一句话 AI 就能替人做的事，按页面分组、
-// 能搜索；点开看什么时候用、例子、权限、要不要确认。照 packages/workbench-ui/src/settings-ai-actions.tsx。
+// 能搜索，插件的按插件分；点开看什么时候用、例子、权限、要不要确认。照 packages/workbench-ui/src/settings-ai-actions.tsx。
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -59,7 +59,7 @@ class _AiActionsPageState extends ConsumerState<AiActionsPage> {
   }
 
   bool _has(ActionView a) {
-    final text = [a.title, a.description, a.useWhen, a.page.title, ...a.says].join('\n').toLowerCase();
+    final text = [a.title, a.description, ?a.useWhen, a.page.title, ...a.says].join('\n').toLowerCase();
     return _q.text.trim().toLowerCase().split(RegExp(r'\s+')).every(text.contains);
   }
 
@@ -75,11 +75,11 @@ class _AiActionsPageState extends ConsumerState<AiActionsPage> {
       foot: l.mAirActFoot,
       rows: (all) {
         final found = all.where(_has).toList();
-        final pages = {for (final a in found) a.page.key: a.page.title};
+        final pages = {for (final a in found) a.page.key: a};
         return [
           CcInput(controller: _q, icon: CupertinoIcons.search, placeholder: l.airActFind),
           for (final MapEntry(:key, :value) in pages.entries) ...[
-            CcSection(value),
+            CcSection(value.page.title, note: value.plugin == null ? null : l.airActPlugin),
             CcCard(
               children: [
                 for (final a in found)
@@ -140,12 +140,20 @@ class _AiActionPage extends StatelessWidget {
       foot: a.levelNote,
       rows: (_) => [
         CcCard(
-          children: [CcTwoLines(title: a.title, sub: a.page.title, large: true, trailing: _LevelTag(a))],
+          children: [
+            CcTwoLines(
+              title: a.title,
+              sub: a.plugin == null ? a.page.title : '${a.page.title} · ${l.airActPlugin}',
+              large: true,
+              trailing: _LevelTag(a),
+            ),
+          ],
         ),
-        ...part(l.mAirActDoes, [a.description]),
-        ...part(l.airActUseWhen, [a.useWhen]),
-        ...part(l.airActNotFor, [a.notFor]),
-        ...part(l.airActSays, a.says.map(l.airActSay)),
+        // 插件的清单里还没写的几项不列
+        if (a.description.isNotEmpty) ...part(l.mAirActDoes, [a.description]),
+        if (a.useWhen case final x?) ...part(l.airActUseWhen, [x]),
+        if (a.notFor case final x?) ...part(l.airActNotFor, [x]),
+        if (a.says.isNotEmpty) ...part(l.airActSays, a.says.map(l.airActSay)),
         CcSection(l.mAirActRights),
         CcCard(children: [CcKv(l.airActWho, a.who), CcKv(l.airActLevel, a.levelName)]),
       ],
