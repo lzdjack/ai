@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { canonicalJson, grants, type ActionState } from '@cloudcraft/core-protocol';
 import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
+import { guardOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
 import type { ClientSource, LoginClient } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
@@ -110,6 +111,8 @@ export async function runAction(
           throw new ApiFailure(409, 'action.key_reused');
         return { targetId: done.targetId, result: done.result, again: true };
       }
+      if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
+        throw new ApiFailure(403, 'ai.read_only');
       const target = await a.on.find(tx, String(args[a.ref]), true);
       const no = await refusalOf(tx, who.userId, a, target, args);
       if (no) throw new ApiFailure(no.status, no.code, no.data);

@@ -21,6 +21,7 @@ class AiSettingsPage extends ConsumerWidget {
     final l = L.of(context);
     final c = context.cc;
     final roles = ref.watch(aiRolesProvider);
+    final guard = ref.watch(aiGuardProvider).value?.guard;
     return CcReadPage<AiSettingsView>(
       back: l.setTitle,
       title: l.setNavAi,
@@ -69,6 +70,19 @@ class AiSettingsPage extends ConsumerWidget {
               },
             ],
           ),
+          if (guard != null) ...[
+            CcSection(l.aicWho),
+            CcCard(
+              children: [
+                CcKv(
+                  l.aiLookOnly,
+                  guard.readOnly ? l.mSetOn : l.aiLookOnlyOff,
+                  tone: guard.readOnly ? c.inkOrange : c.text3,
+                ),
+                CcKv(l.aigMaxChanges, '${guard.maxChanges}'),
+              ],
+            ),
+          ],
           CcSection(l.aiAct),
           CcCard(
             children: [

@@ -80,7 +80,7 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
             return { text: tr('ly.draft_done', { n: v.version_no }) };
           } catch (e) {
             if (e instanceof ApiFailure && e.code === 'layout.stale')
-              return { text: tr('ly.draft_stale') };
+              return { text: tr('ly.draft_stale'), refused: true };
             throw e;
           }
         }),

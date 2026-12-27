@@ -24,6 +24,7 @@ import {
   BellIcon,
   BookIcon,
   BranchIcon,
+  Button,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -48,7 +49,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { pressCard } from './card-press.ts';
+import { pressCard, type Fill } from './card-press.ts';
 import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
@@ -92,7 +93,7 @@ import {
   type ThisComputer,
 } from './ai-computer.tsx';
 import { LogLookupCard } from './log-lookups.tsx';
-import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
+import { failedText, RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import {
   TaskBrief,
   TaskMaterial,
@@ -408,16 +409,31 @@ function ToolLine({ item }: { item: AiItem }) {
   );
 }
 
-function TurnEnd({ item }: { item: AiItem }) {
+/** 改太多、管理员只让看：不是出错，说清楚停在哪、怎么接着 */
+const HELD = ['too_many_changes', 'read_only'];
+
+function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }) {
   const t = useT();
   const e = item.end;
   if (!e) return null;
   const doubt = e.calls.filter((c) => c.outcome === 'in_doubt').length;
   const notRun = e.calls.filter((c) => c.outcome === 'not_run').length;
+  if (HELD.includes(e.reason))
+    return (
+      <div className="row g8 f13 aic-held">
+        <WarnIcon width={14} height={14} />
+        <span className="grow">{failedText(e, t)}</span>
+        {onGoOn && e.reason === 'too_many_changes' ? (
+          <Button size="sm" onClick={onGoOn}>
+            {t('aic.end.go_on')}
+          </Button>
+        ) : null}
+      </div>
+    );
   return (
     <div className="row g6 f12 aic-end">
       <WarnIcon width={12} height={12} />
-      {t(`aic.end.${e.reason}`)}
+      {failedText(e, t)}
       {notRun ? ` · ${t('aic.end.not_run', { n: notRun })}` : ''}
       {doubt ? ` · ${t('aic.end.in_doubt', { n: doubt })}` : ''}
     </div>
@@ -721,7 +737,18 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} />);
-    else if (x.kind === 'turn_end') flow.push(<TurnEnd key={x.id} item={x} />);
+    else if (x.kind === 'turn_end')
+      flow.push(
+        <TurnEnd
+          key={x.id}
+          item={x}
+          onGoOn={
+            running || busy || i < items.length - 1
+              ? null
+              : () => void run(() => m.send(t('aic.end.go_on')))
+          }
+        />,
+      );
     else if (x.kind === 'assistant') {
       const e = ends.get(x.id);
       const u = e?.user ?? null;
@@ -1340,7 +1367,7 @@ export function AiColleaguePage(p: {
   /** at：直接打开「发布」标签，审核之后轮到我的那一步在那里做 */
   onOpenTicket: (id: string, at?: 'release') => void;
   /** 到这张单上写打回的意见 */
-  onSendBack: (id: string) => void;
+  onFill: Fill;
   /** 答了卡：工单列表重读 */
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
@@ -1437,12 +1464,10 @@ export function AiColleaguePage(p: {
     ...(ask
       ? {
           onPress: (text, ref) =>
-            pressCard(p.calls, ref, { fill: p.onSendBack, ask: () => ask(text, ref) }).then(
-              (done) => {
-                if (done) p.onChanged();
-                return done;
-              },
-            ),
+            pressCard(p.calls, ref, { fill: p.onFill, ask: () => ask(text, ref) }).then((done) => {
+              if (done) p.onChanged();
+              return done;
+            }),
         }
       : {}),
   });

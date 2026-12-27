@@ -77,7 +77,7 @@ export async function resumeClaim(
 export async function throughOutlet<T>(
   db: Db,
   call: OutletCall,
-  run: (idempotencyKey: string) => Promise<{ value: T; resultRef?: string }>,
+  run: (idempotencyKey: string) => Promise<{ value: T; resultRef?: string; refused?: boolean }>,
 ): Promise<T> {
   const { lease, tool } = call;
   const key = [lease.workspaceId, lease.durableSessionId, lease.token, call.callKey];
@@ -105,7 +105,7 @@ export async function throughOutlet<T>(
       status,
       resultRef ?? null,
     ]);
-  let out: { value: T; resultRef?: string };
+  let out: { value: T; resultRef?: string; refused?: boolean };
   try {
     out = await run(idempotencyKeyOf(lease, call.callKey));
   } catch (e) {
@@ -113,7 +113,7 @@ export async function throughOutlet<T>(
     throw e;
   }
   faultPoint('outlet:executed');
-  await finish('succeeded', out.resultRef);
+  await finish(out.refused ? 'failed' : 'succeeded', out.resultRef);
   faultPoint('outlet:done');
   return out.value;
 }

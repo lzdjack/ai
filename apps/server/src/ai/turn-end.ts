@@ -54,6 +54,10 @@ const WHY: Record<AiTurnEndReason, string> = {
   step_limit: 'This turn was stopped: it took too many steps or model requests.',
   same_call_failed: 'This turn was stopped: the same call kept failing.',
   too_many_blocks: 'This turn was stopped: too many actions were blocked by policy.',
+  too_many_changes:
+    'This turn was stopped: it had changed as many things as one answer may. What was done stays done; go on with the rest only when the person says so.',
+  read_only:
+    'This turn was stopped: an admin has set the AI to look only, so it may change nothing. It is taken up again by itself once that is switched off.',
   model_error: 'This turn ended early: the model did not answer.',
   no_model: 'This turn ended early: no model is set up.',
   interrupted: 'This turn ended early: it was interrupted.',

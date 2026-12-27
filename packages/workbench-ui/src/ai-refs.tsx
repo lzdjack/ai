@@ -6,7 +6,6 @@ import type {
   AiRef,
   AiSessionDetail,
   AiSuggestion,
-  AiTurnEndReason,
 } from '@cloudcraft/core-protocol';
 import {
   CodeIcon,
@@ -178,7 +177,7 @@ export interface AiAsked {
   /** 还在答 */
   pending: boolean;
   /** 没答完就结束了 */
-  failed: AiTurnEndReason | null;
+  failed: AiItem['end'] | null;
   /** 工具交出来的卡：最后一张算数 */
   suggestion: { id: number; card: AiSuggestion } | null;
   explanation: AiExplanation | null;
@@ -214,7 +213,7 @@ export function askedAbout(
     } else if (x.kind === 'tool') {
       if (x.suggestion) cur.suggestion = { id: x.id, card: x.suggestion };
       if (x.explanation) cur.explanation = x.explanation;
-    } else if (x.kind === 'turn_end' && x.end) cur.failed = x.end.reason;
+    } else if (x.kind === 'turn_end' && x.end) cur.failed = x.end;
   }
   // 最后一句是它、回合还在走：正在答
   const last = d.items.filter((x) => x.kind === 'user').at(-1);
@@ -226,7 +225,8 @@ export function askedAbout(
 }
 
 /** AI 回合没答完的原因，说给人听 */
-export const failedText = (r: AiTurnEndReason, t: Translate) => t(`aic.end.${r}`);
+export const failedText = (end: NonNullable<AiItem['end']>, t: Translate) =>
+  t(`aic.end.${end.reason}`, { n: end.calls.filter((c) => c.outcome === 'done').length });
 
 // ---------- 建议稿卡（PC-Skills 右栏） ----------
 

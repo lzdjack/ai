@@ -18,7 +18,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
-import '../ui/widgets.dart' show CcGlass;
+import '../ui/widgets.dart' show CcGlass, CcPrimaryButton;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
@@ -734,7 +734,8 @@ String? decidedNote(AiApprovalOutcome out, L l) {
 }
 
 /// 「做了一步」的说法（PC ai-cards.tsx aic.tool.*）
-String aicToolLabel(L l, String name, {String? about}) => switch (name) {
+String aicToolLabel(L l, String name, {String? about, String? did}) => switch (name) {
+  _ when did != null => did,
   _ when about != null => l.aicToolSaw(about),
   'view_attachment' => l.aicToolViewAttachment,
   'search_logs' => l.aicToolSearchLogs,
@@ -1011,12 +1012,47 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              '${aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about)}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
+              '${aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about, did: x.tool?.did)}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
               style: small,
             ),
           ),
         ],
       ),
+      AiItemKind.turnEnd
+          when x.end?.reason == AiTurnEndReason.tooManyChanges || x.end?.reason == AiTurnEndReason.readOnly =>
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+          decoration: BoxDecoration(color: c.orange.withValues(alpha: 0.11), borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Icon(CupertinoIcons.exclamationmark_triangle, size: 14, color: c.inkOrange),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      aicEndReason(l, x.end!),
+                      style: TextStyle(fontSize: 14, height: 1.5, color: c.inkOrange),
+                    ),
+                  ),
+                ],
+              ),
+              if (x.end!.reason == AiTurnEndReason.tooManyChanges && !running && x.id == items.last.id) ...[
+                const SizedBox(height: 10),
+                CcPrimaryButton(
+                  label: l.aicEndGoOn,
+                  secondary: true,
+                  onPressed: () => unawaited(_run(() => _n.send(l.aicEndGoOn))),
+                ),
+              ],
+            ],
+          ),
+        ),
       AiItemKind.turnEnd when x.end != null => Row(
         children: [
           Icon(CupertinoIcons.exclamationmark_triangle, size: 12, color: c.inkOrange),
@@ -1024,7 +1060,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           Expanded(
             child: Text(
               [
-                aicEndReason(l, x.end!.reason),
+                aicEndReason(l, x.end!),
                 if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0)
                   l.aicEndNotRun(n),
                 if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0)

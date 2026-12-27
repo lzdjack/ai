@@ -57,7 +57,7 @@ export type AiReviewer = (o: {
 
 export const guardOf = async (tx: Orm): Promise<AiGuard> => {
   const [r] = await tx.select({ g: aiSettings.guard }).from(aiSettings);
-  return r?.g ?? AI_GUARD_DEFAULTS;
+  return { ...AI_GUARD_DEFAULTS, ...r?.g };
 };
 
 /** 本人在「我的账号」给自己关掉的能力，记在个人同事身份的 settings 里 */
@@ -156,6 +156,9 @@ export type Plan =
 /** 先不做，记下来等人看结果时点头 */
 export const LATER: BlockDraft = { kind: 'later', reason: 'later' };
 
+/** 管理员打开了「AI 只能看、不能改」：会改东西的都不做，没有例外，也不能放行一次 */
+export const READ_ONLY: BlockDraft = { kind: 'capability', reason: 'read_only' };
+
 /** 第 1～3 层和规则：在一个事务里定这次怎么办。自动审查要调模型，留给调用方在事务外做 */
 export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiActionTier }> {
   const { tier, capability } = g.cls;
@@ -169,6 +172,7 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
     );
   if (before) return out({ kind: 'block', block: before as BlockDraft });
   const guard = await guardOf(tx);
+  if (guard.read_only && tier !== 'read') return out({ kind: 'block', block: READ_ONLY });
   if (capability) {
     const off = !guard.capabilities[capability]
       ? 'workspace'
@@ -321,6 +325,8 @@ export function laterWords(detail: string): string {
 export function blockText(b: BlockDraft): string {
   if (b.kind === 'later')
     return 'Not done now: a person has to agree to this action, and this task does not wait for people. It is noted and the person is asked about it when they look at the result; if they agree, you are told to do it then. Do not try it again or look for another way to do it; go on with the rest of the task.';
+  if (b.reason === READ_ONLY.reason)
+    return `${BLOCKED} an admin has set the AI to look only, so you may change nothing for now. Do not try another way. Tell the person that, and that they can still do it themselves with the buttons on the page.`;
   if (b.kind === 'capability')
     return `${BLOCKED} this kind of action is switched off for this person or workspace. Do not try it again; tell the person what you wanted to do.`;
   if (b.kind === 'auto_review')

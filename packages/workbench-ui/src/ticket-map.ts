@@ -14,6 +14,7 @@ import type {
 import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
+import { failedText } from './ai-refs.tsx';
 import { codePlace, lookupRail, noLogs } from './log-map.ts';
 import { clock, noPageLine, provenByTests, videoName } from './round-map.ts';
 import type {
@@ -648,7 +649,7 @@ function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
         note: t('wb.ai.asked_note', { at: x.at ? shortTime(x.at, t) : '' }),
       });
     } else if (x.kind === 'assistant' && x.text) say(x.text, x.at, 'committed');
-    else if (x.kind === 'turn_end' && x.end) say(t(`aic.end.${x.end.reason}`), x.at, 'failed');
+    else if (x.kind === 'turn_end' && x.end) say(failedText(x.end, t), x.at, 'failed');
     else if (x.kind === 'tool' && x.log_lookup) {
       answer = null;
       out.push({ kind: 'log', x: x.log_lookup });

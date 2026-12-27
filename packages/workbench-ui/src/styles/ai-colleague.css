@@ -354,6 +354,16 @@
 .aic-end {
   padding-left: 30px;
 }
+.aic-held {
+  padding: 9px 12px;
+  border-radius: 12px;
+  line-height: 1.5;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 11%, transparent);
+}
+.aic-held svg {
+  flex: none;
+}
 .aic-err {
   margin-top: 8px;
   color: var(--ink-red);

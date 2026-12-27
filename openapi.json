@@ -19360,11 +19360,21 @@
       "AiGuard": {
         "type": "object",
         "required": [
+          "read_only",
+          "max_changes",
           "capabilities",
           "tiers",
           "auto_review"
         ],
         "properties": {
+          "read_only": {
+            "type": "boolean"
+          },
+          "max_changes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
           "capabilities": {
             "type": "object",
             "required": [
@@ -19622,6 +19632,9 @@
                 "type": "boolean"
               },
               "about": {
+                "type": "string"
+              },
+              "did": {
                 "type": "string"
               }
             }
@@ -21899,6 +21912,8 @@
           "step_limit",
           "same_call_failed",
           "too_many_blocks",
+          "too_many_changes",
+          "read_only",
           "model_error",
           "no_model",
           "interrupted"

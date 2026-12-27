@@ -111,6 +111,46 @@ export function AiGuardCards({ g }: { g: AiGuardState }) {
   );
   return (
     <>
+      <Card className={guard.read_only ? 'aig-on' : ''} style={{ padding: '12px 16px 4px' }}>
+        <div className="row g12 aig-look">
+          <div className="col grow aig-txt">
+            <span className="wb-sec">{t('aig.read_only')}</span>
+            <span className="f12 t3">{t('aig.read_only.sub')}</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={guard.read_only}
+            aria-label={t('aig.read_only')}
+            disabled={!edit}
+            className={`cc-switch${guard.read_only ? ' on' : ''}`}
+            onClick={() => set({ read_only: !guard.read_only })}
+          />
+        </div>
+        {guard.read_only ? (
+          <div className="row g6 f12 aig-orange aig-foot">
+            <AlertIcon width={12} height={12} />
+            {t('aig.read_only.on')}
+          </div>
+        ) : null}
+        <div className="row g12 aig-row">
+          <div className="col grow aig-txt">
+            <span className="f13 w6">{t('aig.max_changes')}</span>
+            <span className="f12 t3">{t('aig.max_changes.sub')}</span>
+          </div>
+          <span className="row g6 f13 aig-stop">
+            <NumberBox
+              key={`${v.rev}:c`}
+              label={t('aig.max_changes')}
+              value={guard.max_changes}
+              max={200}
+              disabled={!edit}
+              onSave={(x) => set({ max_changes: x })}
+            />
+            {t('aig.max_changes.unit')}
+          </span>
+        </div>
+      </Card>
       <Card style={{ padding: '12px 16px 4px' }}>
         <Head title={t('aig.caps')} sub={t('aig.caps.sub')} />
         <div className="aig-caps">

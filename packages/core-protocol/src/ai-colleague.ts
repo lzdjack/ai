@@ -83,13 +83,17 @@ export const AI_APPROVAL_VIA = ['pc', 'mobile', 'auto_review', 'rule'] as const;
 export const AI_VOID_REASONS = ['interjected', 'stopped'] as const;
 export type AiVoidReason = (typeof AI_VOID_REASONS)[number];
 
-/** 回合没答完就结束的原因：前四个是人或熔断叫停的，后面是跑不下去了 */
+/** 回合没答完就结束的原因：前几个是人、熔断或设置叫停的，后面是跑不下去了 */
 export const AI_TURN_END_REASONS = [
   'stopped',
   'time_limit',
   'step_limit',
   'same_call_failed',
   'too_many_blocks',
+  /** 这一次改满了设置里的上限（docs/10 §6.4）：人说接着做，再从头数 */
+  'too_many_changes',
+  /** 管理员打开了「AI 只能看、不能改」：修单的任务停在原地等，关掉以后自己接着做 */
+  'read_only',
   'model_error',
   'no_model',
   'interrupted',
