@@ -34,6 +34,7 @@ import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
+import { TOO_MANY } from './turn-end.ts';
 
 export interface Reader {
   orm: Orm;
@@ -465,6 +466,8 @@ export async function transcript(
       const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
+      // 改满了没做的那一步不单列，停下的那句话说了后面的还没做
+      if (textOf(m).includes(TOO_MANY)) continue;
       items.push({
         ...base,
         kind: 'tool',

@@ -57,7 +57,7 @@ import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { Trip } from './breaker.ts';
 import type { StepDoor } from './step-door.ts';
-import { entriesSince, type Unfinished } from './turn-end.ts';
+import { entriesSince, TOO_MANY, type Unfinished } from './turn-end.ts';
 
 export interface AiToolWho {
   sessionId: string;
@@ -259,8 +259,6 @@ export interface ToolDeps {
 const CARD = 'cc.approval_id';
 /** 这次调用改了什么，做完写进结果给人看 */
 const DID = 'cc.did';
-const TOO_MANY =
-  'Not executed: this answer has already changed as many things as one answer may. Stop here.';
 
 export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
   return defineTool<object>({

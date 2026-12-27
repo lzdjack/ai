@@ -539,6 +539,8 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     // 做了的写着改了什么
     const did = d.items.flatMap((x) => (x.kind === 'tool' && x.tool?.did ? [x.tool.did] : []));
     expect(did.slice(-2)).toEqual(['tidy m1', 'tidy m2']);
+    // 没做的那一步不单列，停下的那句话说了后面的还没做
+    expect(d.items.filter((x) => x.kind === 'tool').at(-1)!.tool!.failed).toBe(false);
     // 不是被规则拦下的，不进被拦记录
     const blocked = await listAiBlocked(db, A.userId, A.workspaceId, {});
     expect(blocked.items.filter((x) => /m[34]$/.test(x.action))).toEqual([]);
