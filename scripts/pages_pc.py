@@ -2214,23 +2214,26 @@ def p_aiset_role_fixed():
 _ACT_LV = {"direct": '<span class="tag tg-g">直接做</span>', "undo": '<span class="tag tg-b">做完能撤回</span>', "confirm": '<span class="tag tg-o">先确认</span>'}
 _ACTIONS = [
     ("工单", [("打回", "把已经交付的修复退回去，AI 按意见再修一轮。", "direct")]),
-    ("发布", [("发测试", "把审核通过的最新一轮发到测试环境。没说哪个环境，用第一个。", "confirm")]),
-    ("设置 · 项目", [("加仓库", "把已经连上的代码仓库加到项目里。", "undo"), ("删项目", "删除项目，连同它的仓库设置、环境、账号和流程。", "confirm")]),
-    ("设置 · 成员与身份", [("改成员角色", "换掉一个人在空间里的角色，这个人能做的事跟着变。", "confirm")]),
+    ("设置 · 项目", [("加仓库", "把已经连上的代码仓库加到项目里。", "undo")]),
+    ("客户回访", [("查回访", "看一个客户的回访安排和结果。", "direct"), ("改回访时间", "把约好的回访挪到另一天。", "confirm")]),
 ]
+_ACT_PLUGINS = {"客户回访"}
 
 
 def p_aiset_actions():
-    """能做的操作（docs/10 §3.5）：按页面分组、能搜索，点开看什么时候用、不管什么、例子、权限和要不要确认"""
+    """能做的操作（docs/10 §3.5）：按页面分组、能搜索，点开看什么时候用、不管什么、例子、权限和要不要确认；插件的功能按插件分组，标出是插件的"""
     def kv(k, v):
         return f'<div class="row g10 f13" style="align-items:flex-start;padding:5px 0;line-height:1.6"><span class="t3" style="width:76px;flex:none">{k}</span><span class="grow" style="min-width:0">{v}</span></div>'
-    more = f'''<div style="{_AIR_BOX};padding:8px 14px;margin:0 0 10px">{kv("什么时候用", "人看了结果不满意，说了哪里不对。")}{kv("不管什么", "从头重修、暂停或取消工单；修复还没交付时补充说明。")}{kv("这样说", "「M-8 不行，按钮还是点不了，重新改」")}{kv("要什么权限", "是这张单的修复人")}{kv("要不要确认", "你说了就直接做；你没提、AI 自己想做时，先问你")}</div>'''
+    def box(*rows):
+        return f'<div style="{_AIR_BOX};padding:8px 14px;margin:0 0 10px">{"".join(rows)}</div>'
+    more = {"打回": box(kv("什么时候用", "人看了结果不满意，说了哪里不对。"), kv("不管什么", "从头重修、暂停或取消工单；修复还没交付时补充说明。"), kv("这样说", "「M-8 不行，按钮还是点不了，重新改」"), kv("要什么权限", "是这张单的修复人"), kv("要不要确认", "你说了就直接做；你没提、AI 自己想做时，先问你")),
+            "改回访时间": box(kv("要什么权限", "客户回访 · 改回访"), kv("要不要确认", "每次都先给你一张确认卡，你点了才做"))}
     groups = ""
     for g, xs in _ACTIONS:
-        rows = "".join(f'''<div style="border-top:1px solid var(--hair)"><div class="row g10" style="padding:9px 0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{_ACT_LV[l]}<span class="t3" style="display:inline-flex">{I("chevd" if n == "打回" else "chevr", 14, 2.2)}</span></div>{more if n == "打回" else ""}</div>''' for n, d, l in xs)
-        groups += f'<section class="col"><div class="f12 w7 t2" style="padding-bottom:7px">{g}</div>{rows}</section>'
+        rows = "".join(f'''<div style="border-top:1px solid var(--hair)"><div class="row g10" style="padding:9px 0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{_ACT_LV[l]}<span class="t3" style="display:inline-flex">{I("chevd" if n in more else "chevr", 14, 2.2)}</span></div>{more.get(n, "")}</div>''' for n, d, l in xs)
+        groups += f'<section class="col"><div class="row g8" style="padding-bottom:7px"><span class="f12 w7 t2">{g}</span>{'<span class="tag tg-n">插件</span>' if g in _ACT_PLUGINS else ""}</div>{rows}</section>'
     body = f'''<div class="row g8" style="height:36px;flex:none;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">{I("search",14,2.2,"color:var(--text-3)")}<span class="f13 t3 grow">搜一下，例如「重新改」「发到测试」</span></div>
-    <div class="f12 t3" style="line-height:1.6;margin-top:-8px">这些话就是发给 AI 的说明，跟着功能一起更新，只能看。想让它换个用法，写进「AI 同事」的「怎么做」。</div>{groups}'''
+    <div class="f12 t3" style="line-height:1.6;margin-top:-8px">这些话就是发给 AI 的说明，跟着功能一起更新，只能看。想让它换个用法，写进「AI 同事」的「怎么做」。</div>{groups}<div class="f12 t3" style="line-height:1.6;margin-top:-8px">没看到的插件功能，是还没给 AI 用，到「插件市场」里打开。</div>'''
     return p_aiset_roles() + '<!--OVERLAY-->' + _air_drawer("能做的操作", "说一句话，AI 就能替你做的事", "", body)
 
 
