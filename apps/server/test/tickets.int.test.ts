@@ -1986,13 +1986,18 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     const builtins = (await call('GET', skillsUrl())).body.items as Skill[];
     expect(builtins.map((s) => [s.skill_key, s.provenance, s.applies, s.editable])).toEqual([
       ['api-regression', 'official', false, false],
+      ['colleague', 'official', false, false],
       ['component-upgrade', 'official', false, false],
       ['intake-triage', 'official', false, false],
       ['layout', 'official', false, false],
+      ['learning', 'official', false, false],
       ['minimal-fix', 'official', true, false],
       ['morning-briefing', 'official', false, false],
       ['page-regression', 'official', false, false],
       ['proactive-check', 'official', false, false],
+      ['routine', 'official', false, false],
+      ['same-problem', 'official', false, false],
+      ['second-review', 'official', false, false],
     ]);
     const page = builtins.find((s) => s.skill_key === 'page-regression')!;
     const official = await call('POST', `${ws()}/skills/${page.id}/versions`, { body: 'x' });

@@ -742,15 +742,15 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（197 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（201 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含新建 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>197</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>201</em></button>
       <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>64</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>22</em></button>
-      <button class="chip-btn" data-cat="settings">设置 <em>85</em></button>
+      <button class="chip-btn" data-cat="settings">设置 <em>89</em></button>
       <button class="chip-btn" data-cat="state">排队与边界状态 <em>6</em></button>
     </div>
     <div class="gal" id="pc-gal">
@@ -904,6 +904,10 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-连接器-自定义字段-亮色.png" alt="PC-连接器-自定义字段 亮色"><img class="img-d" src="reference/images/pages/PC-连接器-自定义字段-暗色.png" alt="PC-连接器-自定义字段 暗色"><figcaption><b>[CF1 · 链路第 2 步 · 收单] 连接器 · 自定义字段</b> · 对方平台加的字段带进云匠；收单规则按字段把单分到对的项目，对不上的进「需处理」（Claude 定稿，06 §4.8）</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-连接器-添加字段-亮色.png" alt="PC-连接器-添加字段 亮色"><img class="img-d" src="reference/images/pages/PC-连接器-添加字段-暗色.png" alt="PC-连接器-添加字段 暗色"><figcaption><b>[CF1 · 链路第 2 步 · 收单] 连接器 · 添加字段</b> · 列出对方平台现有的字段，勾选后名称、类型和选项自动带过来（Claude 定稿）</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-自定义字段-各种状态-亮色.png" alt="PC-自定义字段-各种状态 亮色"><img class="img-d" src="reference/images/pages/PC-自定义字段-各种状态-暗色.png" alt="PC-自定义字段-各种状态 暗色"><figcaption><b>[CF1 · 链路第 2 步 · 收单] 自定义字段 · 各种状态</b> · 空态、没拿到、对方新增选项、对方删字段、移除在用的字段、没权限、插件不支持、试采提示（Claude 定稿）</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-给AI的说明-亮色.png" alt="全局 AI · 给 AI 的说明 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-给AI的说明-暗色.png" alt="全局 AI · 给 AI 的说明 暗色"><figcaption><b>全局 AI · 给 AI 的说明</b> · 每个 AI 岗位一行：和人对话、定时、分诊、认出同一个问题、搭界面、二次审查、从纠正里学、自动审查，写着默认、改过还是固定；改代码和写验收测试在项目的流程里改（<code>06</code> §16.26，Claude 定稿 · 12-26）</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-给AI的说明-AI同事-亮色.png" alt="给 AI 的说明 · AI 同事 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-给AI的说明-AI同事-暗色.png" alt="给 AI 的说明 · AI 同事 暗色"><figcaption><b>给 AI 的说明 · AI 同事</b> · 点开一个岗位看它收到的全部说明：「怎么做」能改、能恢复默认；系统固定的规则逐条写明，能看发给 AI 的原文；下面是它能用的工具（Claude 定稿 · 12-26）</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-给AI的说明-改做法-亮色.png" alt="给 AI 的说明 · 改做法 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-给AI的说明-改做法-暗色.png" alt="给 AI 的说明 · 改做法 暗色"><figcaption><b>给 AI 的说明 · 改做法</b> · 在抽屉里直接改，存好从下次开始干活时照新的；第一次改会建一份团队自己的 Skill，内置的不动；改到一半点空白处不会关掉（Claude 定稿 · 12-26）</figcaption></figure>
+      <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-给AI的说明-自动审查-亮色.png" alt="给 AI 的说明 · 自动审查 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-给AI的说明-自动审查-暗色.png" alt="给 AI 的说明 · 自动审查 暗色"><figcaption><b>给 AI 的说明 · 自动审查</b> · 替人把关的这一步全部固定，只能看；点「看发给 AI 的原文」每条下面显示原文（Claude 定稿 · 12-26）</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-AI同事能做什么-亮色.png" alt="全局 AI · AI 同事能做什么 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-AI同事能做什么-暗色.png" alt="全局 AI · AI 同事能做什么 暗色"><figcaption><b>[AC4] 全局 AI · AI 同事能做什么</b> · 空间级能力开关（每人还能在「我的账号」给自己关）；动作按查看 / 隔离工作区 / 超出工作区 / 对外写 / 不能撤回 / 合入发布分档，按命令、目的地、路径确定性归档；读过外部内容的一轮对外写一律问人；自动审查只看原话和动作，拦到阈值就停；右栏放行规则可收回</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-被拦记录-亮色.png" alt="全局 AI · 被拦记录 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-被拦记录-暗色.png" alt="全局 AI · 被拦记录 暗色"><figcaption><b>[AC4] 全局 AI · 被拦记录</b> · 规则拦下和自动审查拒绝的动作，写明原因、哪个对话、谁；「只放这一次」放行一模一样的这一个动作回原对话接着做，推送主分支这类硬规则不能放行</figcaption></figure>
       <figure data-cat="settings"><img class="img-l" src="reference/images/pages/PC-设置-全局AI-AI同事出网-亮色.png" alt="全局 AI · AI 同事出网 亮色"><img class="img-d" src="reference/images/pages/PC-设置-全局AI-AI同事出网-暗色.png" alt="全局 AI · AI 同事出网 暗色"><figcaption><b>[AC4d-3c] 全局 AI · AI 同事出网</b> · 执行器上的电脑连外面都经出口代理：验证环境什么都不放，任务工作区只放规则和项目的测试环境（只能看），草稿沙箱只放规则，个人电脑公网都能连、本机内网要写规则；云主机元数据一律不放。规则按「地址 + 路径开头」放行，分只读 / 能改、用在哪几种电脑、可带密钥；一次上传上限默认 20 MB；右栏是这周数字、最近出网记录和密钥替身的说明</figcaption></figure>
@@ -981,7 +985,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
 <!-- ========== 5 移动端 ========== -->
 <section class="pane" id="p-mobile" data-pane="mobile">
   <h2 class="ttl">第 5 步 · 移动端</h2>
-  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 55 张（176 屏，含插件市场与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
+  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 56 张（179 屏，含插件市场与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
   <p class="toggle-note">把鼠标移到红色编号上，下面对应的说明会高亮。</p>
   <div class="shot" id="mshot">
     <img class="img-l" src="reference/images/移动端-亮色.png" alt="移动端 亮色">
@@ -1029,6 +1033,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure><img class="img-l" src="reference/images/pages/移动端-设置-团队同事-亮色.png" alt="设置 · 团队同事（2 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-设置-团队同事-暗色.png" alt="设置 · 团队同事（2 屏） 暗色"><figcaption><b>[AC9 · SE8] 设置 · 团队同事（2 屏）</b> · 开关、第一次就找对代码的比例和平均每张单问几次、从打回里自己学、同一个问题合到一起修（SD）、怎么用（只读，问法和限额到电脑上改）；主对话早报里多了「分诊了几张、没把握几张」</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-设置-来源采集和连接器-亮色.png" alt="设置 · 来源采集和连接器（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-设置-来源采集和连接器-暗色.png" alt="设置 · 来源采集和连接器（3 屏） 暗色"><figcaption><b>设置 · 来源采集和连接器（3 屏）</b> · 从「设置 → 收单」点进来看采没采到、断了多久、为什么，能管连接器的人可以立即采集或重试 / 连接器按代码存储、工单平台、发布与通知分组，工单平台点开就是来源采集；更新令牌、改收单规则到电脑上做（Claude 定稿，01 §10.14a）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-设置-项目和全局AI-亮色.png" alt="设置 · 项目和全局 AI（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-设置-项目和全局AI-暗色.png" alt="设置 · 项目和全局 AI（3 屏） 暗色"><figcaption><b>设置 · 项目和全局 AI（3 屏）</b> · 每个项目差几项才能开工 / 点开看差的是哪一项、接了哪些仓库 / 全局 AI 连没连通、Bot 可以自己做的事、一次修复的上限和运行情况；都只看，到电脑上改（Claude 定稿，01 §10.14a）</figcaption></figure>
+      <figure><img class="img-l" src="reference/images/pages/移动端-设置-给AI的说明-亮色.png" alt="设置 · 给 AI 的说明（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-设置-给AI的说明-暗色.png" alt="设置 · 给 AI 的说明（3 屏） 暗色"><figcaption><b>设置 · 给 AI 的说明（3 屏）</b> · 全局 AI 往下翻，每个岗位一行 / 点开看怎么做、系统固定的规则和工具 / 全是固定的那一步；都只看，到电脑上改（<code>06</code> §16.26，Claude 定稿 · 12-26）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-电脑与看画面-亮色.png" alt="AI 同事 · 电脑与看画面 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-电脑与看画面-暗色.png" alt="AI 同事 · 电脑与看画面 暗色"><figcaption><b>[AC5-4] AI 同事 · 电脑与看画面</b> · 主对话点「电脑休眠中」弹出电脑浮层：我的电脑（休眠中、上次用、登录状态）和任务用的电脑（看画面）；看画面在手机上只能看，写 AI 正在做哪一步，要接手到电脑上（「在电脑上提醒我」）；同时开着的电脑满了时胶囊换成「电脑排队中 · 第 1」，任务卡第一步写「等电脑」</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-任务页-亮色.png" alt="AI 同事 · 任务页 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-任务页-暗色.png" alt="AI 同事 · 任务页 暗色"><figcaption><b>[AC6-7] AI 同事 · 任务页</b> · 和 PC 任务详情同一套内容：进行中看步骤和做过的事，点上面一条「任务信息」弹出来源、代码改动、验收检查和电脑；「停止」先弹确认浮层；已停止写停之前做到哪了，可以接着做</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-结果卡-亮色.png" alt="AI 同事 · 结果卡 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-结果卡-暗色.png" alt="AI 同事 · 结果卡 暗色"><figcaption><b>[AC6-6] AI 同事 · 结果卡</b> · 系统判定和各项检查在上、改了哪些文件和 AI 的说明往下看，对不上的标「未核实」；点一个证据看这项检查怎么跑、输出是什么；L2 和改了受保护文件的要在电脑上逐个文件审（「在电脑上提醒我」）；主对话里通过的可以直接去审核</figcaption></figure>

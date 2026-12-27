@@ -290,6 +290,51 @@ export const SetSkillStageRequest = Type.Object(
 );
 export type SetSkillStageRequest = Static<typeof SetSkillStageRequest>;
 
+/** 直接改一个环节的做法；`base_*` 是打开时看到的那一版，别人先改过就不收（06 §16.26） */
+export const SaveStageBodyRequest = Type.Object(
+  {
+    body: Type.String({ minLength: 1, maxLength: 20000, pattern: '\\S' }),
+    base_skill_id: Type.String({ format: 'uuid' }),
+    base_version_no: Type.Integer({ minimum: 1 }),
+  },
+  { additionalProperties: false },
+);
+export type SaveStageBodyRequest = Static<typeof SaveStageBodyRequest>;
+
+/** 一组固定的说明：`label` 按界面语言写给人看，`text` 是发给 AI 的原文 */
+export const AiRoleGroup = Type.Object({
+  key: Type.String(),
+  /** 一个岗位分几种场合时，这是哪一种 */
+  title: Type.Union([Type.String(), Type.Null()]),
+  rules: Type.Array(Type.Object({ key: Type.String(), label: Type.String(), text: Type.String() })),
+  tools: Type.Array(
+    Type.Object({ name: Type.String(), label: Type.String(), text: Type.String() }),
+  ),
+});
+export type AiRoleGroup = Static<typeof AiRoleGroup>;
+
+/** 一个 AI 岗位收到的全部说明（06 §16.26） */
+export const AiRoleView = Type.Object({
+  role: Type.String(),
+  name: Type.String(),
+  /** 什么时候用到 */
+  description: Type.String(),
+  /** 「怎么做」照哪份 Skill；空：这个岗位全是固定的 */
+  skill: Type.Union([SkillStageView, Type.Null()]),
+  body: Type.Union([Type.String(), Type.Null()]),
+  /** 能在这里直接改「怎么做」 */
+  can_write: Type.Boolean(),
+  groups: Type.Array(AiRoleGroup),
+});
+export type AiRoleView = Static<typeof AiRoleView>;
+
+export const AiRoleList = Type.Object({
+  items: Type.Array(AiRoleView),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type AiRoleList = Static<typeof AiRoleList>;
+
 /** One project as the Skill's page sees it (01 §13「启用到项目」「在哪些项目用」). */
 export const SkillProjectUse = Type.Object({
   project_id: Type.String(),

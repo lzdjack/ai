@@ -2,6 +2,7 @@
 // 连续没看自动暂停、主人离开就停。到点时代码先按本人权限查要关注的事（attention.ts，不调模型），同样的问题 24 小时
 // 内不再报；有新发现才叫醒 AI，由它照官方出卡 Skill「主动检查」用 find_attention 看一遍、交一张卡进「动态」。
 // 这里只管设置（开关、频率、查哪几项、超时判定）落到那条定时上，和「立即检查一次」。
+import { PROACTIVE_RULE } from '../ai/role-rules.ts';
 import {
   AI_PROACTIVE_CHECKS,
   AI_PROACTIVE_DEFAULT_CHECKS,
@@ -48,10 +49,6 @@ export interface ProactivePlan {
 const MANUAL_COOLDOWN_MS = 60_000;
 const DEDUPE_HOURS = 24;
 const VALID_STALE_HOURS = new Set<number>(AI_PROACTIVE_STALE_HOURS);
-/** 主动检查那条定时每次给 AI 的话（系统写的，不给人改；做法在 Skill 里） */
-const PROMPT =
-  'Proactive check: the system found something new that needs this person. Look it up and hand in one card.';
-
 type Schedule = typeof schedules.$inferSelect;
 type Config = typeof aiProactiveConfigs.$inferSelect;
 interface Mine {
@@ -110,7 +107,7 @@ async function ensureMine(tx: Tx, ctx: ActorCtx, who: Who): Promise<Mine> {
   const s = await addSchedule(tx, who, {
     kind: 'proactive',
     title: tr('aic.proactive.title'),
-    prompt: PROMPT,
+    prompt: PROACTIVE_RULE.text,
     rule: ruleOf('2h', '10:00', timezone),
     tools: ['find_attention'],
     deliver: 'routine',

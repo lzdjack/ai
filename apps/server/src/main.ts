@@ -1,4 +1,3 @@
-import { layoutTools } from './ai/layout-tools.ts';
 // cc-app (HTTP) and cc-sys (background tasks) are one program in two processes (docs/06 §1.2):
 // `main.ts app`, `main.ts sys`; `main.ts ai` is the pool of AI session workers (docs/06 §16.4), each a process
 // of its own (`ai-worker`, started by the pool). `main.ts vault` is the one the AI workers go to for anything that
@@ -12,18 +11,9 @@ import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
 import { aiReviewer } from './ai/reviewer.ts';
-import { computerLink } from './ai/computer-tools.ts';
-import { workTools } from './ai/work-tools.ts';
-import { taskTools } from './ai/task-tools.ts';
-import { memoryTools } from './ai/memory-tools.ts';
-import { teachTools } from './ai/teach-tools.ts';
-import { logTools } from './ai/log-tools.ts';
-import { recallTools } from './ai/recall-tools.ts';
-import { routineTools } from './ai/routine-tools.ts';
-import { findCodeTools } from './ai/find-code-tools.ts';
-import { triageTools } from './ai/triage-tools.ts';
 import { relayFrom } from './service/runner-relay.ts';
-import type { AiTool } from './ai/tools.ts';
+import { aiToolSet, shownTools } from './ai/tool-set.ts';
+import type { Vault } from './service/vault.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
@@ -89,6 +79,33 @@ configureSkills({ catalogMax: c.CC_AI_SKILL_CATALOG_MAX, staleDays: c.CC_LEARNIN
 const sources = role === 'ai-worker' ? null : await sourceSettings(c);
 const vaultSocket = path.join(c.CC_DATA_DIR, 'run', 'vault.sock');
 if (role === 'vault') await serveVault(vaultSocket, localVault(db, sources!, pluginSettings(c)));
+/** 会话用的整套工具；cc-app 也建一份，只给「给 AI 的说明」那一页读说明 */
+const toolSet = (vault: Vault) => {
+  const evidenceDir = path.join(c.CC_DATA_DIR, 'evidence');
+  const proxy = modelProxy(llmProxySocket(c));
+  const leaseSettings = aiWorkerSettings(c);
+  const find = findCodeSettings(c);
+  const connectors = sources?.connectors;
+  return aiToolSet({
+    work: {
+      db,
+      vault,
+      plugins: pluginSettings(c),
+      evidenceDir,
+      proxy,
+      attention: routineSettings(c).attention,
+      askMax: c.CC_AI_TASK_ASK_MAX,
+      find,
+    },
+    layout: { timeoutMs: c.CC_LAYOUT_QUERY_TIMEOUT_MS, viewTimeoutMs: c.CC_LAYOUT_VIEW_TIMEOUT_MS },
+    taskRecallMax: c.CC_AI_TASK_RECALL_MAX,
+    logs: logLookupSettings(c),
+    computer: computerSettings(c).tools,
+    vault,
+    findCode: { db, vault, evidenceDir, proxy, find, leaseSettings, connectors },
+    triage: { db, triage: triageSettings(c), leaseSettings, connectors },
+  });
+};
 if (role === 'app' || role === 'all') {
   // empty self-hosted instance: the first admin from CC_INIT_ADMIN_* (06 §10.1)
   await initInstanceAdmin(db, {
@@ -116,6 +133,7 @@ if (role === 'app' || role === 'all') {
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(llmProxySocket(c)),
+    aiTools: shownTools(toolSet(vaultClient(vaultSocket))),
     same: sameSettings(c),
     plugins: pluginSettings(c),
     apps: appSandboxSettings(c),
@@ -211,50 +229,11 @@ if (role === 'ai-worker' || role === 'all') {
   relayFrom(db);
   const vault =
     role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket);
-  const computer = computerLink(db, computerSettings(c).tools, vault);
-  const workDeps = {
-    db,
-    vault,
-    plugins: pluginSettings(c),
-    evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
-    proxy,
-    attention: routineSettings(c).attention,
-    handIn: computer.handIn,
-    askMax: c.CC_AI_TASK_ASK_MAX,
-    find: findCodeSettings(c),
-  };
-  // 结果卡上的按钮能调的工具：只含个人 AI 同事工具（不含团队同事分诊工具，§16.19「按钮」）
-  const aiTools: AiTool[] = [
-    ...workTools(workDeps),
-    ...layoutTools(workDeps, c.CC_LAYOUT_QUERY_TIMEOUT_MS, c.CC_LAYOUT_VIEW_TIMEOUT_MS),
-    ...taskTools(workDeps),
-    ...routineTools(workDeps, () => aiTools.filter((t) => !t.triageOnly).map((t) => t.name)),
-    ...memoryTools(workDeps),
-    ...teachTools(workDeps),
-    ...recallTools(workDeps, c.CC_AI_TASK_RECALL_MAX),
-    ...logTools(workDeps, logLookupSettings(c)),
-    ...computer.tools,
-    ...findCodeTools({
-      db,
-      vault,
-      evidenceDir: workDeps.evidenceDir,
-      proxy,
-      find: findCodeSettings(c),
-      leaseSettings: settings,
-      connectors: sources?.connectors,
-    }),
-    ...triageTools({
-      db,
-      triage: triageSettings(c),
-      leaseSettings: settings,
-      connectors: sources?.connectors,
-    }),
-  ];
   const worker = await startAiWorker({
     db,
     settings,
     notifications: notifications(db),
-    tools: aiTools,
+    tools: toolSet(vault),
     reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),

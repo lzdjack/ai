@@ -589,7 +589,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
     };
     const triageSkill = allSkills.items.find((s) => s.skill_key === triageKey);
     expect(triageSkill).toBeDefined();
-    expect(triageSkill!.latest.version_no).toBe(3);
+    expect(triageSkill!.latest.version_no).toBe(4);
 
     const pool = await projectSkillList(db, A.userId, A.workspaceId, A.projectId);
     expect(pool.items.find((s) => s.skill_key === triageKey)?.applies).toBe(false);
@@ -806,7 +806,7 @@ describe('AC9b 分诊回合（演练引擎集成测试）', () => {
       .body as unknown as TicketTriageView;
     expect(viewOwner.latest?.status).toBe('done');
     expect(viewOwner.latest?.missing_keys).toEqual(['repro_steps']); // error_text 已剔除
-    expect(viewOwner.latest?.skill).toMatchObject({ id: triageSkill!.id, version: 3 });
+    expect(viewOwner.latest?.skill).toMatchObject({ id: triageSkill!.id, version: 4 });
     expect(JSON.stringify(viewOwner.latest?.card)).toContain('ticket:M-901');
     expect(JSON.stringify(viewOwner.latest?.card)).toContain('ticket:M-902');
     // field 零件不含 button / diff

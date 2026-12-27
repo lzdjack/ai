@@ -57,7 +57,7 @@ function scriptOf(text: string): string | undefined {
 }
 
 /** 每次请求收到的对话和工具，测试看模型到底读到了什么 */
-export const asked: { text: string; messages: string[]; tools: string[] }[] = [];
+export const asked: { text: string; system: string; messages: string[]; tools: string[] }[] = [];
 const step: Step = (context) => {
   faux.appendResponses([step]);
   const at = context.messages.findLastIndex(
@@ -68,6 +68,9 @@ const step: Step = (context) => {
   const script = JSON.parse(scriptOf(textOf(context.messages[at]!))!) as Script;
   asked.push({
     text: textOf(context.messages[at]!),
+    system: context.messages
+      .flatMap((m) => (m.role === 'system' ? Object.values(m.sections ?? {}) : []))
+      .join('\n'),
     messages: context.messages.map((m) => `${m.role}: ${textOf(m)}`),
     tools: getCurrentTools(context.messages).map((x) => x.name),
   });

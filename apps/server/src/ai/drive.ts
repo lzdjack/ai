@@ -35,13 +35,7 @@ import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
 import type { AiReviewer } from './guard.ts';
-import {
-  backgroundHook,
-  INSTRUCTIONS,
-  FIND_CODE_INSTRUCTIONS,
-  SAME_INSTRUCTIONS,
-  TRIAGE_INSTRUCTIONS,
-} from './context.ts';
+import { backgroundHook } from './context.ts';
 import {
   inboxByClientId,
   markWithdrawn,
@@ -59,6 +53,14 @@ import {
 } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
+import {
+  colleagueInstructions,
+  findCodeInstructions,
+  sameInstructions,
+  triageInstructions,
+} from './role-rules.ts';
+import { inWorkspace } from '../service/iam-service.ts';
+import { resolveStageSkill } from '../service/skill-stages.ts';
 import { askInput, type Ask } from './refs.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
@@ -168,9 +170,22 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     poke();
   };
 
+  const colleagueSkill = () =>
+    inWorkspace(d.db, [...sessions.values()][0]!.ownerUserId!, lease.workspaceId, (tx, ctx) =>
+      resolveStageSkill(tx, ctx, 'colleague'),
+    );
+
   async function run(): Promise<void> {
     await loadSessions();
     const triage = [...sessions.values()].find((x) => x.kind === 'triage');
+    // 会话打开时定下来，跑着的时候不变，提示缓存才一直有效；团队改了「怎么做」，下次打开会话起照新的
+    const role = triage
+      ? triage.aboutKind !== 'request'
+        ? triageInstructions()
+        : triage.comparing
+          ? sameInstructions()
+          : findCodeInstructions()
+      : colleagueInstructions(await colleagueSkill());
     const { background, layoutSkill } = backgroundHook(s, inTx, sessionOf, {
       db: d.db,
       ws: lease.workspaceId,
@@ -194,20 +209,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     registry.install(
       defineExtension({
         name: 'cloudcraft',
-        sections: [
-          section(
-            'role',
-            () =>
-              !triage
-                ? INSTRUCTIONS
-                : triage.aboutKind === 'request'
-                  ? triage.comparing
-                    ? SAME_INSTRUCTIONS
-                    : FIND_CODE_INSTRUCTIONS
-                  : TRIAGE_INSTRUCTIONS,
-            { tag: false },
-          ),
-        ],
+        sections: [section('role', () => role, { tag: false })],
         tools: registrations,
         hooks: [
           toolGate(tools, toolDeps),

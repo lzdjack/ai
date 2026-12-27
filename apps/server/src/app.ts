@@ -1,6 +1,7 @@
 // HTTP entry of cc-app (docs/06 §1.2): request ids, the ApiError shape, a health check and the
 // RunnerTransport (HTTPS calls and the control tunnel) and the /v1 account routes with the WebSocket
 // (P2; routes → service → repo, contracts in core-protocol).
+import type { AiTool } from './ai/tools.ts';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,6 +95,8 @@ export function buildApp(o: {
   ops?: OpsSettings;
   /** the model proxy (main: over its control socket); without it 全局 AI shows it as not running */
   modelProxy?: ModelProxy;
+  /** what AI sessions may call, as the model is told (main: ai/tool-set.ts); without it 给 AI 的说明 lists no tools */
+  aiTools?: readonly AiTool[];
   /** putting the same problem together (main: CC_AI_SAME_*; 06 §16.22) */
   same?: SameSettings;
   /** running plugins' tools (06 §12.2); without it a call answers capability.unavailable */
@@ -211,7 +214,7 @@ export function buildApp(o: {
   requestRoutes(app, o.db, o.accounts, evidenceDir, () => sameGate(o.same, o.modelProxy));
   searchRoutes(app, o.db, o.accounts);
   workflowRoutes(app, o.db, o.accounts);
-  skillRoutes(app, o.db, o.accounts, o.sources);
+  skillRoutes(app, o.db, o.accounts, o.sources, o.aiTools ?? []);
   const layoutDeps = {
     db: o.db,
     vault: localVault(o.db, o.sources, o.plugins),
