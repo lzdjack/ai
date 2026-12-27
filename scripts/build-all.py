@@ -81,6 +81,7 @@ GENERATORS = [
     ("gen-server-logs.py",),        # 依赖 shell_pc、pages_pc、se_parts（SE10 查服务器日志）
     ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
+    ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
     ("gen-mobile-learning.py",),    # 依赖 se_parts_m（教它一次、AI 记住的）
     ("gen-mobile-one-line.py",),    # 依赖 se_parts_m（说一句就行、没联网时新建）
@@ -103,6 +104,7 @@ RENDERS = [
     ("v5/pc-ai-topic.html", "", "pages/PC-AI同事-话题"),
     ("v5/pc-ai-stop.html", "", "pages/PC-AI同事-任务已停止"),
     ("v5/pc-ai-cards.html", "", "pages/PC-AI同事-确认卡"),
+    ("v5/pc-ai-limits.html", "", "pages/PC-AI同事-发测试确认和停下来"),
     ("v5/pc-ai-routine.html", "", "pages/PC-AI同事-定时"),
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
     ("v5/pc-ai-uis.html", "", "pages/PC-AI同事-结果卡零件"),
@@ -306,7 +308,8 @@ RENDERS = [
     ("v5/pc-aiset.html", "", "pages/PC-设置-全局AI"),
     ("v5/pc-aiset-routes.html", "", "pages/PC-设置-全局AI-按单选模型"),
     ("v5/pc-aiset-route-new.html", "", "pages/PC-设置-全局AI-加一条按单选模型"),
-    ("v5/pc-aiset-guard.html", "", "pages/PC-设置-全局AI-AI同事能做什么"),
+    ("v5/pc-aiset-guard.html", "", "pages/PC-设置-全局AI-AI同事能做什么", 1440, 1060),
+    ("v5/pc-aiset-only-look.html", "", "pages/PC-设置-全局AI-AI只能看不能改", 1440, 1060),
     ("v5/pc-aiset-blocked.html", "", "pages/PC-设置-全局AI-被拦记录"),
     ("v5/pc-aiset-egress.html", "", "pages/PC-设置-全局AI-AI同事出网"),
     ("v5/pc-aiset-egress-rule.html", "", "pages/PC-设置-全局AI-加一条出网规则"),
@@ -343,6 +346,7 @@ RENDERS = [
     ("v5/onboard-pc-prod.html", "", "pages/PC-首次使用步骤器-正式环境"),
     ("v5/m-ai-topics.html", "", "pages/移动端-AI同事-话题与任务", 1440, 1000),
     ("v5/m-ai-cards.html", "", "pages/移动端-AI同事-确认卡", 1440, 1000),
+    ("v5/m-ai-limits.html", "", "pages/移动端-AI同事-发测试确认和停下来", 1440, 1000),
     ("v5/m-ai-routine.html", "", "pages/移动端-AI同事-定时", 1440, 1000),
     ("v5/m-ai-uis.html", "", "pages/移动端-AI同事-结果卡零件", 1440, 1000),
     ("v5/m-ai-memory.html", "", "pages/移动端-AI同事-AI记住的", 1440, 1000),
