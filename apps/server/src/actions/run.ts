@@ -11,7 +11,7 @@ import { sha256 } from '../service/auth-crypto.ts';
 import { tr, type Locale } from '../service/i18n.ts';
 import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
-import type { Action, Refusal, TargetRow } from './define.ts';
+import type { Action, ActionCard, Refusal, TargetRow } from './define.ts';
 
 export interface ActionWho {
   userId: string;
@@ -25,8 +25,8 @@ export interface ActionVia {
   clientSource: ClientSource;
   /** AI 照哪句话做的 */
   said?: { sessionId: string; entryId: number; via: LoginClient | null };
-  /** 出了确认卡的，谁点的 */
-  confirmed?: { by: string; via: LoginClient };
+  /** 出了确认卡的，谁点的，点的时候卡上写着什么 */
+  confirmed?: { by: string; via: LoginClient; card: ActionCard };
 }
 
 export interface ActionDone {
@@ -52,6 +52,31 @@ async function refusalOf(
   return a.check(tx, userId, target, args);
 }
 
+const badArgs = (a: Action, args: Record<string, unknown>) =>
+  Value.Check(a.input, args)
+    ? null
+    : new ApiFailure(400, 'action.bad_args', {
+        problems: Value.Errors(a.input, args).map((e) => `${e.instancePath} ${e.message}`.trim()),
+      });
+
+/** 卡上写的话；`check` 时现在做不成的直接抛出原因，不拿它去问人 */
+export async function cardOf(
+  db: Db,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+  check = false,
+): Promise<ActionCard> {
+  const bad = badArgs(a, args);
+  if (bad) throw bad;
+  return inWorkspace(db, who.userId, who.ws, async (tx) => {
+    const target = await a.on.find(tx, String(args[a.ref]), false);
+    const no = check && (await refusalOf(tx, who.userId, a, target, args));
+    if (no) throw new ApiFailure(no.status, no.code, no.data);
+    return a.card(tx, who.userId, target, args);
+  });
+}
+
 export async function runAction(
   db: Db,
   who: ActionWho,
@@ -60,10 +85,11 @@ export async function runAction(
   via: ActionVia,
 ): Promise<ActionDone> {
   const started = performance.now();
-  if (!Value.Check(a.input, args))
-    throw new ApiFailure(400, 'action.bad_args', {
-      problems: Value.Errors(a.input, args).map((e) => `${e.instancePath} ${e.message}`.trim()),
-    });
+  const bad = badArgs(a, args);
+  if (bad) throw bad;
+  // 先确认的，AI 送来时要有人点过的卡；人自己点按钮就是确认
+  if (a.level === 'confirm' && via.clientSource === 'ai' && !via.confirmed)
+    throw new ApiFailure(409, 'action.not_confirmed');
   const id = crypto.randomUUID();
   const digest = sha256(canonicalJson(args));
   return inWorkspace(
@@ -86,7 +112,14 @@ export async function runAction(
       }
       const target = await a.on.find(tx, String(args[a.ref]), true);
       const no = await refusalOf(tx, who.userId, a, target, args);
-      if (no) throw new ApiFailure(no.status, no.code);
+      if (no) throw new ApiFailure(no.status, no.code, no.data);
+      // 点的是卡上写的那些内容；出卡以后变了（换了环境、换了复测人）就不做，重新问
+      if (
+        via.confirmed &&
+        canonicalJson(await a.card(tx, who.userId, target, args)) !==
+          canonicalJson(via.confirmed.card)
+      )
+        throw new ApiFailure(409, 'action.card_changed');
       const result = await a.run(tx, ctx, who.userId, target, args);
       await tx.insert(actionRuns).values({
         id,
@@ -114,6 +147,9 @@ export async function runAction(
   );
 }
 
+/** 那句话里要填的几项 */
+const textOf = (data: unknown) => data as Record<string, string | number> | undefined;
+
 /** 这个对象上登记过的操作，他现在能不能做；页面按它把按钮变灰 */
 export function actionsOn(
   db: Db,
@@ -127,7 +163,7 @@ export function actionsOn(
     for (const a of ACTIONS) {
       if (a.on.type !== type) continue;
       const no = await refusalOf(tx, who.userId, a, await a.on.find(tx, id, false), null);
-      out.push({ id: a.id, can: !no, why: no && tr(`error.${no.code}`, undefined, locale) });
+      out.push({ id: a.id, can: !no, why: no && tr(`error.${no.code}`, textOf(no.data), locale) });
     }
     return out;
   });

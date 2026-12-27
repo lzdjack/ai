@@ -1,5 +1,5 @@
 // 点了结果卡或团队界面上的按钮（docs/10 §4.3，packages/workbench-ui/src/card-press.ts）：登记过的操作直接做，不经过 AI；
-// 还差人写的（打回的意见）就地填；别的照旧交给 AI。
+// 还差人写的（打回的意见）就地填，要人先看清再点的（发测试）打开那张单；别的照旧交给 AI。
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -44,7 +44,20 @@ Future<String?> pressCard(
   if (r.outcome == CardPressResultOutcome.ask) {
     await ask();
   } else if (r.outcome == CardPressResultOutcome.fill) {
-    if (context.mounted) await sendBackHere(context, ref, r.ticketId!, onUnbuilt: onUnbuilt);
+    if (!context.mounted) return null;
+    if (r.action == 'item.send_back') {
+      await sendBackHere(context, ref, r.ticketId!, onUnbuilt: onUnbuilt);
+    } else {
+      // 要人先看清再点的（发测试）：打开那张单，发布的到「发布」标签
+      final tab = r.action!.startsWith('release.') ? 4 : 0;
+      unawaited(
+        Navigator.of(context).push(
+          CupertinoPageRoute<void>(
+            builder: (_) => TicketPage(id: r.ticketId!, tab: tab, onUnbuilt: onUnbuilt),
+          ),
+        ),
+      );
+    }
   } else {
     ref.invalidate(ticketsProvider);
   }

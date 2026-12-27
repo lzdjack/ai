@@ -1,6 +1,7 @@
 // /v1 routes of the delivery segment (docs/06 §3.3; 05 steps 5–12), personal accounts (设置 → 我的账号)
 // and a project's release settings (06 §2.4 release_configs).
 import {
+  ActionHeaders,
   ApprovalRequest,
   DeliveryQuery,
   MergeReviewRequest,
@@ -19,14 +20,18 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { runAction } from '../actions/run.ts';
+import { toTest } from '../actions/release/to-test.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { listPersonalAccounts, savePersonalAccount } from '../service/personal-accounts.ts';
+import { actionKey } from './action-routes.ts';
 import { releaseSettings, saveReleaseConfig } from '../service/release-config-service.ts';
 import { releaseList } from '../service/release-list-service.ts';
+import { uiSource } from '../service/request-source.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
@@ -69,19 +74,26 @@ export function deliveryRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: StartTestReleaseRequest,
         response: { 200: StartedTestRelease },
       },
     },
     async (req) => {
       const { ws, id } = item(req);
-      return dl.startTestRelease(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof StartTestReleaseRequest>,
-      );
+      const r = req.body as Static<typeof StartTestReleaseRequest>;
+      const args = {
+        item: id,
+        round: r.round_no,
+        straight: true,
+        ...(r.environment_id ? { environment: r.environment_id } : {}),
+        ...(r.tester_id ? { tester: r.tester_id } : {}),
+      };
+      const { result } = await runAction(db, { userId: user(req), ws }, toTest, args, {
+        key: actionKey(req),
+        clientSource: uiSource(),
+      });
+      return result as Static<typeof StartedTestRelease>;
     },
   );
   app.post(

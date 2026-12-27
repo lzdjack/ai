@@ -15672,6 +15672,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

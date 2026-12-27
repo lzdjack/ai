@@ -5,9 +5,9 @@ import type { PluginToolKind } from '@cloudcraft/core-protocol';
 import { map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
-import { promptOf, type Action } from '../actions/define.ts';
+import { promptOf, type Action, type ActionCard } from '../actions/define.ts';
 import { ACTIONS } from '../actions/index.ts';
-import { runAction } from '../actions/run.ts';
+import { cardOf, runAction, titleOf } from '../actions/run.ts';
 import { searchActions, type Found } from '../actions/search.ts';
 import {
   planUse,
@@ -17,6 +17,7 @@ import {
   runUse,
 } from '../service/assistant-plugins.ts';
 import { material } from '../service/assistant-tools.ts';
+import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
@@ -38,6 +39,36 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
   });
   return { text: `Done: ${a.id} ${JSON.stringify(result)}` };
+}
+
+/** 卡上和操作记录里写的话；对象已经找不到的只写操作的名字，做的时候自会说为什么做不成 */
+async function saysOf(
+  d: WorkToolDeps,
+  who: AiToolWho,
+  a: Action,
+  args: Record<string, unknown>,
+): Promise<ActionCard> {
+  try {
+    return await cardOf(d.db, ownerOf(who), a, args);
+  } catch (e) {
+    if (e instanceof ApiFailure) return { text: titleOf(a.id, 'zh-CN'), fields: [] };
+    throw e;
+  }
+}
+
+/** 要先确认的：现在做不成就直接说原因，不拿它去问人 */
+async function cannot(
+  d: WorkToolDeps,
+  who: AiToolWho,
+  a: Action,
+  args: Record<string, unknown>,
+): Promise<string | null> {
+  if (a.level !== 'confirm') return null;
+  const no = await refusing(async () => {
+    await cardOf(d.db, ownerOf(who), a, args, true);
+    return { text: '' };
+  });
+  return no.text || null;
 }
 
 const parametersOf = (a: Action): TObject =>
@@ -67,8 +98,9 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     needsSource: true,
     effect: effectOf(a),
     classify: () => classOf(a),
-    describe: (args) => a.card(args).text,
-    fields: (args) => a.card(args).fields,
+    refuse: (args, who) => cannot(d, who, a, args),
+    describe: async (args, who) => (await saysOf(d, who, a, args)).text,
+    fields: async (args, who) => (await saysOf(d, who, a, args)).fields,
     run: (args, call) => refusing(() => doAction(d, call, a, args)),
   });
 
@@ -182,7 +214,7 @@ const doFound = (d: WorkToolDeps) =>
             'action.bad_args',
             wrong.map((e) => `${e.instancePath} ${e.message}`.trim()),
           ).text
-        : null;
+        : cannot(d, who, own, a.arguments ?? {});
     },
     async classify(a, who) {
       const own = ownOf(a);
@@ -193,7 +225,7 @@ const doFound = (d: WorkToolDeps) =>
     },
     async describe(a, who) {
       const own = ownOf(a);
-      if (own) return own.card(a.arguments ?? {}).text;
+      if (own) return (await saysOf(d, who, own, a.arguments ?? {})).text;
       const x = await pluginOf(d, who, a);
       const about = a.ticket ?? a.project;
       return tr(about ? 'ai.card.plugin_on' : 'ai.card.plugin', {
@@ -202,9 +234,9 @@ const doFound = (d: WorkToolDeps) =>
         about: about ?? '',
       });
     },
-    fields(a) {
+    async fields(a, who) {
       const own = ownOf(a);
-      if (own) return own.card(a.arguments ?? {}).fields;
+      if (own) return (await saysOf(d, who, own, a.arguments ?? {})).fields;
       return [
         { label: tr('ai.card.f.arguments'), value: JSON.stringify(a.arguments ?? {}, null, 1) },
       ];

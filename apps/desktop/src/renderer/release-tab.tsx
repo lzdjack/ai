@@ -8,6 +8,7 @@ import type {
   PersonalAccountRow,
   ReleaseStage,
   TicketDetail,
+  StartTestReleaseRequest,
 } from '@cloudcraft/core-protocol';
 import { useT } from '@cloudcraft/ui-kit';
 import {
@@ -72,6 +73,8 @@ export function useReleaseTab(o: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending>(null);
+  // 发测试没收到回应：再点还是同一个编号，不会发两遍
+  const unsettled = useRef<{ about: string; key: string } | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const [reject, setReject] = useState<
     { kind: 'mr' } | { kind: 'approval'; step: string } | { kind: 'test'; task: string } | null
@@ -130,6 +133,17 @@ export function useReleaseTab(o: {
   if (!o.detail || !view || view.ticket_id !== o.detail.id)
     return { panel: null, rail: null, dialogs: null, vm: null };
   const id = o.detail.id;
+  const startOnce = async (body: StartTestReleaseRequest) => {
+    const about = JSON.stringify([id, body]);
+    if (unsettled.current?.about !== about) unsettled.current = { about, key: crypto.randomUUID() };
+    try {
+      await calls.startTest(id, body, unsettled.current.key);
+      unsettled.current = null;
+    } catch (e) {
+      if (e instanceof ApiError) unsettled.current = null;
+      throw e;
+    }
+  };
   const vm = releaseVM(view, {
     ticket: o.detail,
     me: o.me.id,
@@ -149,7 +163,7 @@ export function useReleaseTab(o: {
     onTester: setTester,
     onStart: () =>
       act(startLabel, () =>
-        calls.startTest(id, {
+        startOnce({
           round_no: o.detail!.current_round,
           ...((tester ?? view.tester_id) ? { tester_id: (tester ?? view.tester_id)! } : {}),
         }),

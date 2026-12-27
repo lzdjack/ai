@@ -1211,8 +1211,9 @@ export function deliveryCalls(ws: string) {
       call<DeliveryView>('GET', roundNo ? `${d(id)}?round_no=${roundNo}` : d(id)),
     /** every ticket's releases the caller can see, for the Dock (docs/02 Dock「发布」定案) */
     releases: () => call<ReleaseList>('GET', `${w}/releases`),
-    startTest: (id: string, body: StartTestReleaseRequest) =>
-      call<unknown>('POST', `${d(id)}/test`, body),
+    /** key: this click; the same one again does not release twice (10 §13.2) */
+    startTest: (id: string, body: StartTestReleaseRequest, key: string) =>
+      call<unknown>('POST', `${d(id)}/test`, body, { [ACTION_KEY_HEADER]: key }),
     reviewMerge: (id: string, body: MergeReviewRequest) =>
       call<unknown>('POST', `${d(id)}/merge-review`, body),
     retest: (id: string, body: RetestRequest) => call<unknown>('POST', `${d(id)}/retest`, body),

@@ -16,7 +16,7 @@ import { UiLayout } from '@cloudcraft/ui-spec-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AiCalls } from './ai-data.ts';
 import { CardDone } from './ai-routine.tsx';
-import { pressCard } from './card-press.ts';
+import { pressCard, type Fill } from './card-press.ts';
 import type { OpLogCalls } from './oplog.tsx';
 import { errText } from './onboarding-parts.tsx';
 
@@ -66,7 +66,7 @@ export function useLayouts(p: {
   goTicket: (id: string) => void;
   goLink: (href: string) => void;
   /** 到这张单上写打回的意见 */
-  goSendBack: (id: string) => void;
+  goFill: Fill;
 }) {
   const t = useT();
   const [page, open] = useState<LayoutPage | null>(null);
@@ -94,9 +94,9 @@ export function useLayouts(p: {
         .catch((e) => setError(errText(e))),
     press: (text, ref) =>
       pressCard(p.ai, ref, {
-        fill: (id) => {
+        fill: (id, action) => {
           open(null);
-          p.goSendBack(id);
+          p.goFill(id, action);
         },
         ask: async () => {
           const id = await main();

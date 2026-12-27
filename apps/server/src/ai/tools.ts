@@ -23,6 +23,7 @@ import {
 } from '@cloudcraft/durable-session';
 import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
+import type { ActionVia } from '../actions/run.ts';
 import type { LoginClient } from '../db/events.ts';
 import { aiApprovals, aiInbox, aiRecordEntries, aiRecordSubmissions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
@@ -88,7 +89,7 @@ export interface AiToolCall extends AiToolWho {
 export interface CallSource {
   /** 定时自己跑的没有人说话 */
   said?: { entryId: number; via: LoginClient | null };
-  confirmed?: { by: string; via: LoginClient };
+  confirmed?: ActionVia['confirmed'];
 }
 
 /** 本回合的一次工具调用：模型看到的调用编号 → 哪个工具、成没成、返回给模型的文字 */
@@ -139,7 +140,7 @@ export interface AiTool {
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
-  fields?(args: object): AiCardField[];
+  fields?(args: object, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
   /** text 和 images 给模型，cards 给人看、模型看不到 */
   run(
     args: object,
@@ -157,7 +158,7 @@ export const defineAiTool = <P extends object>(
   > & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
-    fields?(args: ToolArgs<P>): AiCardField[];
+    fields?(args: ToolArgs<P>, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
     refuse?(args: ToolArgs<P>, who: AiToolWho): Promise<string | null>;
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     effectOf?(args: ToolArgs<P>, approved: boolean): ReturnType<NonNullable<AiTool['effectOf']>>;
@@ -549,12 +550,13 @@ async function rule(
     task: session.kind === 'task',
   };
   const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
+  const fields = (await tool.fields?.(args, who)) ?? [];
   const card = (more: Partial<CardDraft>): CardDraft => ({
     ...at,
     toolName: tool.name,
     args,
     description: action,
-    fields: tool.fields?.(args) ?? [],
+    fields,
     rationale: null,
     tier: cls.tier,
     riskLevel: HIGH_RISK.includes(cls.tier) ? 'high' : 'normal',
@@ -744,12 +746,25 @@ async function sourceOf(
       : [];
   const [card] = approvalId
     ? await tx
-        .select({ by: aiApprovals.decidedBy, via: aiApprovals.decidedVia })
+        .select({
+          by: aiApprovals.decidedBy,
+          via: aiApprovals.decidedVia,
+          text: aiApprovals.systemDescription,
+          fields: aiApprovals.fields,
+        })
         .from(aiApprovals)
         .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
     : [];
   return {
     ...(entry ? { said: { entryId: entry.id, via: (from?.channel as LoginClient) ?? null } } : {}),
-    ...(card ? { confirmed: { by: card.by!, via: card.via as LoginClient } } : {}),
+    ...(card
+      ? {
+          confirmed: {
+            by: card.by!,
+            via: card.via as LoginClient,
+            card: { text: card.text, fields: card.fields as AiCardField[] },
+          },
+        }
+      : {}),
   };
 }

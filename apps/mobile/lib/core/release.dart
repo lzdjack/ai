@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'onboarding.dart' show writableProjects;
+import 'push.dart' show newUuid;
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
@@ -1719,14 +1720,29 @@ class DeliveryNotifier extends AsyncNotifier<DeliveryView> {
     }
   }
 
+  /// the start that got no answer: tapped again it is the same one, not a second release (10 §13.2)
+  ({int round, String key})? _start;
+
   /// 发布到测试 for the round, to the default tester.
-  Future<void> startTest(int roundNo) => _did(
-    (api) => api.tickets.postWorkspacesTicketsByIdDeliveryTest(
-      ws: _ws,
-      id: id,
-      body: StartTestReleaseRequest(roundNo: roundNo),
-    ),
-  );
+  Future<void> startTest(int roundNo) async {
+    final last = _start;
+    final key = last != null && last.round == roundNo ? last.key : newUuid();
+    _start = (round: roundNo, key: key);
+    try {
+      await _did(
+        (api) => api.tickets.postWorkspacesTicketsByIdDeliveryTest(
+          ws: _ws,
+          id: id,
+          idempotencyKey: key,
+          body: StartTestReleaseRequest(roundNo: roundNo),
+        ),
+      );
+      _start = null;
+    } on ApiFailure catch (f) {
+      if (!f.offline) _start = null;
+      rethrow;
+    }
+  }
 
   /// 复测通过 / 打回 of the test release the caller tests.
   Future<void> retest(String taskId, {required bool pass, String? comment}) => _did(
