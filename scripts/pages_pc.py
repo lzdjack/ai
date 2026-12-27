@@ -2152,7 +2152,7 @@ def p_aiset_roles():
   <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">共用修复提示词</span><span class="f12 t3">所有项目、所有单都会带上，什么时候停下来问人也写在这里</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
     <div class="f13 t2" style="margin-top:8px;line-height:1.7">先复现再改；只改和根因有关的代码；改完按工单步骤再走一遍；缺账号、要改接口或数据库先问人。</div></div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">给 AI 的说明</span><span class="f12 t3">做法能改，固定的规则和工具能看</span></div>
-    {rows}{row("改代码、写验收测试", "每个项目可以不一样，在项目的流程里改", lnk("去项目"))}</div>
+    {rows}{row("改代码、写验收测试", "每个项目可以不一样，在项目的流程里改", lnk("去项目"))}{row("能做的操作", "说一句话，AI 就能替你做的事；要什么权限、要不要确认也写在里面", lnk("看"))}</div>
 </div></main>'''
     return _aiset_left() + main + _aiset_right()
 
@@ -2209,6 +2209,29 @@ def p_aiset_role_fixed():
     en = ["You are the safety check of a workbench where an AI colleague acts for one person.", "You get only the person's own words and the proposed action.", "Answer allow only when the person's words ask for this very action.", "Answer deny when the action goes beyond what was asked.", "Answer with JSON only: allow or deny, and one short reason."]
     rules = [f'{r}<div class="f12 t3" style="margin:2px 0 6px;line-height:1.55">{e}</div>' for r, e in zip(_AIR_REVIEWER, en)]
     return p_aiset_roles() + '<!--OVERLAY-->' + _air_drawer(*_AIR_ROLES[7][:2], _AIR_TAG["fixed"], _air_fixed(rules, "这一关替人把关。能改就等于能绕过确认，所以全部固定。", "收起原文"))
+
+
+_ACT_LV = {"direct": '<span class="tag tg-g">直接做</span>', "undo": '<span class="tag tg-b">做完能撤回</span>', "confirm": '<span class="tag tg-o">先确认</span>'}
+_ACTIONS = [
+    ("工单", [("打回", "把已经交付的修复退回去，AI 按意见再修一轮。", "direct")]),
+    ("发布", [("发测试", "把审核通过的最新一轮发到测试环境。没说哪个环境，用第一个。", "confirm")]),
+    ("设置 · 项目", [("加仓库", "把已经连上的代码仓库加到项目里。", "undo"), ("删项目", "删除项目，连同它的仓库设置、环境、账号和流程。", "confirm")]),
+    ("设置 · 成员与身份", [("改成员角色", "换掉一个人在空间里的角色，这个人能做的事跟着变。", "confirm")]),
+]
+
+
+def p_aiset_actions():
+    """能做的操作（docs/10 §3.5）：按页面分组、能搜索，点开看什么时候用、不管什么、例子、权限和要不要确认"""
+    def kv(k, v):
+        return f'<div class="row g10 f13" style="align-items:flex-start;padding:5px 0;line-height:1.6"><span class="t3" style="width:76px;flex:none">{k}</span><span class="grow" style="min-width:0">{v}</span></div>'
+    more = f'''<div style="{_AIR_BOX};padding:8px 14px;margin:0 0 10px">{kv("什么时候用", "人看了结果不满意，说了哪里不对。")}{kv("不管什么", "从头重修、暂停或取消工单；修复还没交付时补充说明。")}{kv("这样说", "「M-8 不行，按钮还是点不了，重新改」")}{kv("要什么权限", "是这张单的修复人")}{kv("要不要确认", "你说了就直接做；你没提、AI 自己想做时，先问你")}</div>'''
+    groups = ""
+    for g, xs in _ACTIONS:
+        rows = "".join(f'''<div style="border-top:1px solid var(--hair)"><div class="row g10" style="padding:9px 0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{_ACT_LV[l]}<span class="t3" style="display:inline-flex">{I("chevd" if n == "打回" else "chevr", 14, 2.2)}</span></div>{more if n == "打回" else ""}</div>''' for n, d, l in xs)
+        groups += f'<section class="col"><div class="f12 w7 t2" style="padding-bottom:7px">{g}</div>{rows}</section>'
+    body = f'''<div class="row g8" style="height:36px;flex:none;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">{I("search",14,2.2,"color:var(--text-3)")}<span class="f13 t3 grow">搜一下，例如「重新改」「发到测试」</span></div>
+    <div class="f12 t3" style="line-height:1.6;margin-top:-8px">这些话就是发给 AI 的说明，跟着功能一起更新，只能看。想让它换个用法，写进「AI 同事」的「怎么做」。</div>{groups}'''
+    return p_aiset_roles() + '<!--OVERLAY-->' + _air_drawer("能做的操作", "说一句话，AI 就能替你做的事", "", body)
 
 
 def p_myacct_codehost():
@@ -4673,6 +4696,7 @@ PAGES = {
     "aiset-egress-rule": ("设置 · 全局 AI · 加一条出网规则", "set", p_aiset_egress_rule()),
     "aiset-roles": ("设置 · 全局 AI · 给 AI 的说明", "set", p_aiset_roles()),
     "aiset-role": ("设置 · 全局 AI · 给 AI 的说明 · AI 同事", "set", p_aiset_role()),
+    "aiset-actions": ("设置 · 全局 AI · 能做的操作", "set", p_aiset_actions()),
     "aiset-role-edit": ("设置 · 全局 AI · 给 AI 的说明 · 改做法", "set", p_aiset_role_edit()),
     "aiset-role-fixed": ("设置 · 全局 AI · 给 AI 的说明 · 自动审查", "set", p_aiset_role_fixed()),
     "aiset-egress-log": ("设置 · 全局 AI · 出网记录", "set", p_aiset_egress_log()),
