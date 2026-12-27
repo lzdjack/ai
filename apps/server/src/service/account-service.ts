@@ -23,6 +23,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, countDistinct, eq, getTableColumns, gt, isNull, or, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import type { LoginClient } from '../db/events.ts';
 import {
   adminSessions,
   refreshTokens,
@@ -66,7 +67,7 @@ import { ssoEnforcedDomain } from '../repo/sso-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
-import { uiSource } from './request-source.ts';
+import { loginClient, uiSource } from './request-source.ts';
 
 export interface AccountSettings extends AuthSecrets {
   /** per hour and per e-mail / account (CC_AUTH_RATE_LIMIT_PER_HOUR) */
@@ -207,7 +208,8 @@ export const issueTokens = (
   s: AccountSettings,
   userId: string,
   deviceId?: string,
-): Promise<TokenPair> => addTokens(db.orm, s, userId, deviceId ?? null, crypto.randomUUID());
+): Promise<TokenPair> =>
+  addTokens(db.orm, s, userId, deviceId ?? null, crypto.randomUUID(), loginClient());
 
 async function addTokens(
   q: Db['orm'] | Tx,
@@ -215,17 +217,19 @@ async function addTokens(
   userId: string,
   deviceId: string | null,
   sessionId: string,
+  client: LoginClient,
 ): Promise<TokenPair> {
   const refresh = randomToken(32);
   await q.insert(refreshTokens).values({
     userId,
     sessionId,
     deviceId,
+    client,
     tokenHash: sha256(refresh),
     expiresAt: sql`now() + make_interval(days => ${REFRESH_TTL_DAYS})`,
   });
   return {
-    access_token: signAccessToken(s, userId),
+    access_token: signAccessToken(s, userId, Date.now(), client),
     expires_in: ACCESS_TTL_SECONDS,
     refresh_token: refresh,
   };
@@ -746,7 +750,7 @@ export async function refresh(db: Db, s: AccountSettings, token: string): Promis
         .set({ revokedAt: sql`now()`, endReason: 'rotated' })
         .where(eq(refreshTokens.id, row.id));
     }
-    return addTokens(tx, s, row.userId, row.deviceId, row.sessionId);
+    return addTokens(tx, s, row.userId, row.deviceId, row.sessionId, row.client);
   });
   // thrown out here: inside, it would undo ending the sign-ins
   if (!pair) throw new ApiFailure(401, 'auth.session_expired');

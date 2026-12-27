@@ -109,6 +109,9 @@ function relFile(filename) {
 
 // ---------- 规则 1：依赖边界 ----------
 
+/** 服务端里能用操作清单的几层（docs/10 §2.6） */
+const ACTION_USERS = new Set(['actions', 'ai', 'routes']);
+
 const boundaries = {
   meta: {
     type: 'problem',
@@ -120,6 +123,8 @@ const boundaries = {
       durable:
         '只有 packages/durable-session 能引用 pi-durable，要用的从它那里拿（docs/06 §16.2 D3）',
       crossRelative: '跨包引用要用包名（@cloudcraft/...），不要用相对路径穿过包目录',
+      actions:
+        '操作清单（apps/server/src/actions）只给 routes 和 ai 用，被它调用的 {{from}} 不能反过来用它（docs/10 §2.6）',
       nodeBuiltin:
         '纯浏览器包不能用 Node 内置模块或 Electron（{{spec}}）；宿主能力走 HostPlatformAdapter',
     },
@@ -161,6 +166,9 @@ const boundaries = {
         const to = elementOfDir(target);
         if (to.kind !== 'other' && to.dir !== from.dir)
           context.report({ node, messageId: 'crossRelative' });
+        const layer = /^apps\/server\/src\/([^/]+)\//.exec(rel)?.[1];
+        if (layer && !ACTION_USERS.has(layer) && target.startsWith('apps/server/src/actions/'))
+          context.report({ node, messageId: 'actions', data: { from: layer } });
       }
     };
 

@@ -43,6 +43,7 @@ export function AiRolesCard(p: {
   roles: AiRolesState;
   onOpen: (role: string) => void;
   onProjects: () => void;
+  onActions: () => void;
 }) {
   const t = useT();
   const { items, error } = p.roles;
@@ -88,6 +89,21 @@ export function AiRolesCard(p: {
             t('air.flow.d'),
             <button type="button" className="ob-lnk f12 air-go" onClick={p.onProjects}>
               {t('air.flow.go')}
+            </button>,
+          )
+        : null}
+      {items
+        ? row(
+            'actions',
+            t('air.act'),
+            t('air.act.d'),
+            <button
+              type="button"
+              className="ob-lnk f12 air-go"
+              aria-label={`${t('air.see')} ${t('air.act')}`}
+              onClick={p.onActions}
+            >
+              {t('air.see')}
             </button>,
           )
         : null}

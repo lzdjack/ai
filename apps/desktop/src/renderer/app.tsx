@@ -120,6 +120,7 @@ import {
   type ThisComputer,
   FileViewer,
   type OpenFile,
+  OpenSaid,
 } from '@cloudcraft/workbench-ui';
 import {
   useCallback,
@@ -218,6 +219,8 @@ function Shell(p: {
   sealed?: boolean;
   /** 看原文 of the AI's looks into the server logs (not in the demo) */
   logRaw?: ComponentProps<typeof LogRawContext.Provider>['value'];
+  /** 操作记录「去看这句话」（演示里没有） */
+  openSaid?: ComponentProps<typeof OpenSaid.Provider>['value'];
   children: ReactNode;
 }) {
   const t = useT();
@@ -253,7 +256,9 @@ function Shell(p: {
           />
         }
       >
-        <LogRawContext.Provider value={p.logRaw ?? null}>{p.children}</LogRawContext.Provider>
+        <LogRawContext.Provider value={p.logRaw ?? null}>
+          <OpenSaid.Provider value={p.openSaid ?? null}>{p.children}</OpenSaid.Provider>
+        </LogRawContext.Provider>
       </AppShell>
     </SealedContext.Provider>
   );
@@ -464,8 +469,15 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const live = useLive(ws);
   // this ticket's AI: the caller's work-item topic about it (06 §16.9)
   const topic = useAboutTopic(aiApi, live, selected ? { work_item_id: selected } : null);
-  // 「Skills」里「在 AI 同事里看」打开的话题
-  const [aiOpen, setAiOpen] = useState<string | null>(null);
+  // 「Skills」里「在 AI 同事里看」打开的话题；at：停在这一句上（操作记录「去看这句话」）
+  const [aiOpen, setAi] = useState<{ id: string | null; at?: number }>({ id: null });
+  const setAiOpen = (id: string | null) => setAi({ id });
+  const openSaid = useCallback((id: string, at: number) => {
+    setAi({ id, at });
+    setDock('ai');
+  }, []);
+  /** 从别处来，要在这张单上写打回的意见 */
+  const [sendBackOn, setSendBackOn] = useState<string | null>(null);
   const [skillOpen, setSkillOpen] = useState<string | null>(null);
   // 设置 → 成员与身份 reads again on a member, role or department change
   const followOrg = useCallback(
@@ -970,6 +982,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     const msg = e instanceof Error && e.message ? e.message : String(e);
     return t('ticket.action.review_failed', { msg });
   };
+  // 打回这一轮的编号：没收到回应再点一次还是它，不会打回两遍
+  const rejectKey = useMemo(
+    () => crypto.randomUUID(),
+    [detail?.id, current?.round_no, current?.review_rev],
+  );
   const review = async (body: {
     decision: 'approve' | 'reject';
     accept_failed_checks?: boolean;
@@ -982,16 +999,20 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     setReviewError(null);
     let d: Awaited<ReturnType<typeof calls.review>>;
     try {
-      d = await calls.review(detail.id, {
-        ...body,
-        round_no: current.round_no,
-        delivery_digest: current.delivery.delivery_digest,
-        review_rev: current.review_rev,
-        // passing it means the acceptance check was read too (06 §16.20.1 U8)
-        ...(body.decision === 'approve' && current.acceptance
-          ? { acceptance_version: current.acceptance.version }
-          : {}),
-      } as Parameters<typeof calls.review>[1]);
+      d = await calls.review(
+        detail.id,
+        {
+          ...body,
+          round_no: current.round_no,
+          delivery_digest: current.delivery.delivery_digest,
+          review_rev: current.review_rev,
+          // passing it means the acceptance check was read too (06 §16.20.1 U8)
+          ...(body.decision === 'approve' && current.acceptance
+            ? { acceptance_version: current.acceptance.version }
+            : {}),
+        } as Parameters<typeof calls.review>[1],
+        rejectKey,
+      );
     } catch (e) {
       // 409: what the page shows is stale (someone else confirmed, reviewed or the bot delivered again)
       if (e instanceof ApiError && e.status === 409) void loadDetail(detail.id);
@@ -1048,16 +1069,20 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     void loadList();
   };
   const unheld = current?.delivery ? checksOf(current.delivery, t) : null;
+  // 服务端执行前也问同一处（操作清单里「打回」的检查）
+  const mayReview =
+    !!current?.delivery && !!detail?.actions.some((a) => a.id === 'item.send_back' && a.can);
+  useEffect(() => {
+    if (!sendBackOn || detail?.id !== sendBackOn) return;
+    setSendBackOn(null);
+    if (mayReview) openReject();
+  }, [detail, sendBackOn]);
   const reviewTabs = useReviewTabs({
     calls,
     detail,
     tab,
     onTab: setTab,
-    canReview:
-      !!detail?.is_assignee &&
-      detail.status === 'in_review' &&
-      current?.status === 'delivered' &&
-      !!current.delivery,
+    canReview: mayReview,
     busy,
     reviewError,
     onApprove: () => void approve(),
@@ -1229,6 +1254,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     setTab(at);
     setDock('chat');
   };
+  const sendBackHere = (id: string) => {
+    setSendBackOn(id);
+    openTicket(id, 'chat');
+  };
   // the other results that wait for the caller, beside the one that is open
   const waitingMine = items.filter(
     (x) => x.is_assignee && x.status === 'in_review' && x.id !== selected,
@@ -1255,6 +1284,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       setDock('ai');
     },
     goTicket: (id) => openTicket(id, 'chat'),
+    goSendBack: (id) => sendBackHere(id),
     goLink: (href) => {
       if (href.startsWith('/tickets')) setDock('chat');
       else if (href.startsWith('/releases')) setDock('release');
@@ -1294,6 +1324,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     me,
     sealed,
     logRaw,
+    openSaid,
     search: <TopSearch search={search} onOpen={openFound} />,
     bell: (
       <NotifyBell
@@ -1475,7 +1506,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           tickets={items}
           releases={releases}
           sources={Object.values(sourceNames).map((x) => x.name)}
-          open={aiOpen}
+          open={aiOpen.id}
+          openAt={aiOpen.at ?? null}
+          onSendBack={sendBackHere}
           onOpenTicket={(id, at) => openTicket(id, at ?? 'chat')}
           onChanged={() => {
             void loadList();

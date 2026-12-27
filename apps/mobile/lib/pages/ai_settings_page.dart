@@ -10,6 +10,7 @@ import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
+import 'ai_actions_page.dart';
 import 'ai_role_page.dart';
 
 class AiSettingsPage extends ConsumerWidget {
@@ -90,6 +91,12 @@ class AiSettingsPage extends ConsumerWidget {
                     onTap: () =>
                         Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => AiRolePage(r.role))),
                   ),
+                CcTwoLines(
+                  title: l.airAct,
+                  sub: l.airActSub,
+                  onTap: () =>
+                      Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const AiActionsPage())),
+                ),
               ],
             )
           else if (roles.hasError)

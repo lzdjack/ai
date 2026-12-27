@@ -2,6 +2,7 @@
 // environments and tickets (06 §2.5).
 import fs from 'node:fs';
 import {
+  ActionHeaders,
   MergeTicketRequest,
   NotSameRequest,
   PlatformConfirmRequest,
@@ -55,15 +56,19 @@ import {
   TicketDetail,
   TicketList,
   TicketListQuery,
-  CLIENT_HEADER,
   Ok,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { sendBack } from '../actions/item/send-back.ts';
+import { actionsOn, runAction } from '../actions/run.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { localeOf } from '../service/i18n.ts';
+import { loginClient, uiSource } from '../service/request-source.ts';
+import { actionKey } from './action-routes.ts';
 import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import * as aiAccess from '../service/ai-access-service.ts';
@@ -135,6 +140,18 @@ const RemoteQuery = Type.Object({
 const BranchQuery = Type.Object({ q: Type.Optional(Type.String({ maxLength: 100 })) });
 const PluginQuery = Type.Object({ category: Type.Optional(Type.String()) });
 
+/** 页面审核时点打回：带上它看到的是哪一份交付，那份更新过就退回 */
+const sendBackArgs = (id: string, r: ReviewRequest) => ({
+  item: id,
+  comment: r.comment ?? '',
+  round: r.round_no,
+  seen: { delivery_digest: r.delivery_digest, review_rev: r.review_rev },
+  ...(r.reject_category ? { reject_category: r.reject_category } : {}),
+  ...(r.restart_from ? { restart_from: r.restart_from } : {}),
+  ...(r.location ? { location: r.location } : {}),
+  ...(r.attachment_ids ? { attachment_ids: r.attachment_ids } : {}),
+});
+
 export function sourceRoutes(
   app: FastifyInstance,
   db: Db,
@@ -151,6 +168,17 @@ export function sourceRoutes(
     return id;
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
+  /** 一张单，加上看的人现在能对它做什么 */
+  const detail = async (req: FastifyRequest, t: Promise<tk.TicketRecord>) => {
+    const { ws } = p<Static<typeof Item>>(req);
+    const { id, ...rest } = await t;
+    const locale = localeOf(req.headers['accept-language']);
+    return {
+      id,
+      ...rest,
+      actions: await actionsOn(db, { userId: user(req), ws }, 'ticket', id, locale),
+    };
+  };
 
   // the connector types this workspace can connect: its plugins' own too (06 §12.7 第 6 条)
   app.get(
@@ -492,23 +520,24 @@ export function sourceRoutes(
     { schema: { params: Item, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.ticketDetail(db, user(req), ws, id);
+      return detail(req, tk.ticketDetail(db, user(req), ws, id));
     },
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/review',
-    { schema: { params: Item, body: ReviewRequest, response: Detail } },
+    {
+      schema: { params: Item, headers: ActionHeaders, body: ReviewRequest, response: Detail },
+    },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.reviewTicket(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof ReviewRequest>,
-        s,
-        req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
-      );
+      const r = req.body as ReviewRequest;
+      if (r.decision === 'approve')
+        return detail(req, tk.approveTicket(db, user(req), ws, id, r, s, loginClient()));
+      await runAction(db, { userId: user(req), ws }, sendBack, sendBackArgs(id, r), {
+        key: actionKey(req),
+        clientSource: uiSource(),
+      });
+      return detail(req, tk.ticketDetail(db, user(req), ws, id));
     },
   );
   // 重新开一轮: approved, delivery not started (06 §5.1a)
@@ -517,7 +546,7 @@ export function sourceRoutes(
     { schema: { params: Item, body: ReopenRoundRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.reopenRound(db, user(req), ws, id, req.body as ReopenRoundRequest);
+      return detail(req, tk.reopenRound(db, user(req), ws, id, req.body as ReopenRoundRequest));
     },
   );
   // a person's files: the body is the file, read as it comes onto the disk, never whole in memory
@@ -558,12 +587,9 @@ export function sourceRoutes(
     { schema: { params: Item, body: CompleteTicketRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.completeTicket(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof CompleteTicketRequest>,
+      return detail(
+        req,
+        tk.completeTicket(db, user(req), ws, id, req.body as Static<typeof CompleteTicketRequest>),
       );
     },
   );
@@ -573,7 +599,10 @@ export function sourceRoutes(
     { schema: { params: Item, body: RetryRoundRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.retryRound(db, user(req), ws, id, req.body as Static<typeof RetryRoundRequest>);
+      return detail(
+        req,
+        tk.retryRound(db, user(req), ws, id, req.body as Static<typeof RetryRoundRequest>),
+      );
     },
   );
   // 我来接手 (06 §3.1, §5.6)
@@ -583,14 +612,14 @@ export function sourceRoutes(
   });
   app.post('/v1/workspaces/:ws/tickets/:id/takeover', { schema: { params: Item } }, async (req) => {
     const { ws, id } = p<Static<typeof Item>>(req);
-    return takeover.takeOver(db, s, user(req), ws, id);
+    return detail(req, takeover.takeOver(db, s, user(req), ws, id));
   });
   app.post(
     '/v1/workspaces/:ws/tickets/:id/takeover/cancel',
     { schema: { params: Item } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return takeover.cancelTakeover(db, user(req), ws, id);
+      return detail(req, takeover.cancelTakeover(db, user(req), ws, id));
     },
   );
   // 停止本轮 / 重新开始 (06 §3.1)
@@ -599,7 +628,7 @@ export function sourceRoutes(
     { schema: { params: Item, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return takeover.stopRound(db, user(req), ws, id);
+      return detail(req, takeover.stopRound(db, user(req), ws, id));
     },
   );
   app.post(
@@ -607,7 +636,7 @@ export function sourceRoutes(
     { schema: { params: Item, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return takeover.restartStopped(db, user(req), ws, id);
+      return detail(req, takeover.restartStopped(db, user(req), ws, id));
     },
   );
   app.post(
@@ -615,7 +644,10 @@ export function sourceRoutes(
     { schema: { params: Item, body: SelfDeliveryRequest } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return takeover.selfDeliver(db, s, user(req), ws, id, req.body as SelfDeliveryRequest);
+      return detail(
+        req,
+        takeover.selfDeliver(db, s, user(req), ws, id, req.body as SelfDeliveryRequest),
+      );
     },
   );
   // 我已在原单确认 (05 step 13, 06 §2.7)
@@ -625,7 +657,7 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const { external_id } = req.body as PlatformConfirmRequest;
-      return tk.confirmPlatform(db, user(req), ws, id, external_id);
+      return detail(req, tk.confirmPlatform(db, user(req), ws, id, external_id));
     },
   );
   // 同一个问题合到一起 / 不是同一个（06 §16.22 第 18 条）
@@ -634,7 +666,10 @@ export function sourceRoutes(
     { schema: { params: Item, body: MergeTicketRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return mergeTicket(db, user(req), ws, id, req.body as MergeTicketRequest, same.tellMax);
+      return detail(
+        req,
+        mergeTicket(db, user(req), ws, id, req.body as MergeTicketRequest, same.tellMax),
+      );
     },
   );
   app.post(
@@ -642,7 +677,7 @@ export function sourceRoutes(
     { schema: { params: Item, body: NotSameRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return notSame(db, user(req), ws, id, req.body as NotSameRequest);
+      return detail(req, notSame(db, user(req), ws, id, req.body as NotSameRequest));
     },
   );
   // 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1, 06 §3.1)
@@ -652,7 +687,7 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       await decideSourceRecall(db, user(req), ws, id, req.body as SourceRecallRequest);
-      return tk.ticketDetail(db, user(req), ws, id);
+      return detail(req, tk.ticketDetail(db, user(req), ws, id));
     },
   );
   // 独立复核: one doubt marked, a look that could not be run run again (M2g, 06 §5.7 item 6)
@@ -662,7 +697,7 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id, no, finding } = p<Static<typeof Finding>>(req);
       await markFinding(db, user(req), ws, id, no, finding, req.body as MarkFindingRequest);
-      return tk.ticketDetail(db, user(req), ws, id);
+      return detail(req, tk.ticketDetail(db, user(req), ws, id));
     },
   );
   app.post(
@@ -671,7 +706,7 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id, no } = p<Static<typeof Round>>(req);
       await retrySecondReview(db, user(req), ws, id, no);
-      return tk.ticketDetail(db, user(req), ws, id);
+      return detail(req, tk.ticketDetail(db, user(req), ws, id));
     },
   );
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)

@@ -14,7 +14,6 @@ import type {
   RestartChoices,
   SelfDeliveryRequest,
   TakeoverInfo,
-  TicketDetail,
   WorkflowGraph,
 } from '@cloudcraft/core-protocol';
 import { ROUND_STOPPED, workflowChain } from '@cloudcraft/core-protocol';
@@ -40,7 +39,13 @@ import { inWorkspace } from './iam-service.ts';
 import { settleTicketNotices } from './notify-service.ts';
 import { preparedBranch } from './runner-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import { deliverKey, startRound, ticketDetail, ticketSummary } from './ticket-service.ts';
+import {
+  deliverKey,
+  startRound,
+  ticketDetail,
+  ticketSummary,
+  type TicketRecord,
+} from './ticket-service.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
 type Ticket = typeof tickets.$inferSelect;
@@ -166,7 +171,7 @@ export async function takeOver(
   userId: string,
   ws: string,
   ticketId: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   const seen = await inWorkspace(db, userId, ws, async (tx) => {
     const c = await current(tx, userId, ticketId);
     takeable(c);
@@ -314,7 +319,7 @@ export async function selfDeliver(
   ws: string,
   ticketId: string,
   req: SelfDeliveryRequest,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   const text = {
     root_cause: req.root_cause.trim(),
     summary: req.summary.trim(),
@@ -410,7 +415,7 @@ export async function cancelTakeover(
   userId: string,
   ws: string,
   ticketId: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const c = await locked(tx, userId, ticketId);
     taken(c);
@@ -450,7 +455,7 @@ export async function stopRound(
   userId: string,
   ws: string,
   ticketId: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const c = await locked(tx, userId, ticketId);
     if (c.round.executorType === 'human') throw new ApiFailure(409, 'ticket.stop_taken');
@@ -477,7 +482,7 @@ export async function restartStopped(
   userId: string,
   ws: string,
   ticketId: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
       .select()

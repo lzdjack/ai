@@ -31,6 +31,9 @@ export const ACTION_KINDS = [
 ] as const;
 export const SCOPE_TYPES = ['workspace', 'project', 'org_unit', 'user'] as const;
 export const CLIENT_SOURCES = ['pc_ui', 'mobile_ui', 'ai', 'api', 'system_sync'] as const;
+/** 人在哪种客户端上：登录时定下，签在令牌里（docs/10 §2.5 规矩 5） */
+export const LOGIN_CLIENTS = ['pc', 'mobile'] as const;
+export type LoginClient = (typeof LOGIN_CLIENTS)[number];
 export const REVERT_MODES = [
   'soft_undelete',
   'version_pointer',

@@ -68,6 +68,7 @@ import {
   type Tx,
   withAllProjects,
 } from '../db/client.ts';
+import type { LoginClient } from '../db/events.ts';
 import {
   acceptanceChecks,
   connectors,
@@ -1364,7 +1365,7 @@ export function confirmPlatform(
   ws: string,
   ticketId: string,
   externalId: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
       .select()
@@ -1513,7 +1514,7 @@ export function completeTicket(
   ws: string,
   ticketId: string,
   req: CompleteTicketRequest,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
       .select()
@@ -1884,12 +1885,15 @@ async function roundTaskOf(
   };
 }
 
+/** 一张单的全部内容；接口再补上看的人能对它做什么（`TicketDetail.actions`，来自操作清单） */
+export type TicketRecord = Omit<TicketDetail, 'actions'>;
+
 export function ticketDetail(
   db: Db,
   userId: string,
   ws: string,
   id: string,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(
     db,
     userId,
@@ -2169,26 +2173,148 @@ export function ticketDetail(
   );
 }
 
+type Ticket = typeof tickets.$inferSelect;
+type Round = typeof rounds.$inferSelect;
+/** the delivery the reviewer saw; what is left out is not compared */
+type SeenDelivery = Partial<Pick<ReviewRequest, 'round_no' | 'delivery_digest' | 'review_rev'>>;
+
 /**
- * 待我审核 → 审核通过 / 打回重修 (06 §3.1, 05 step 4). Only an assignee, only the latest round with
- * the digest and review_rev the reviewer saw; one review per round (whoever writes first). Sending
- * back starts the next round at once with the comment; the reviewed flow's review step closes either
- * way (the decision is the review row). Approving a round that concluded no code has to change closes
- * the ticket (确认结单): nothing to merge, to release or to confirm on the source. A passed change goes on
- * by itself from here (startApproved).
+ * 这一轮交付现在能不能由这个人审：审核通过、打回、按钮要不要变灰都只看这里。Only an assignee, only
+ * the latest round as they saw it.
  */
-export function reviewTicket(
+export async function reviewable(
+  tx: Tx,
+  userId: string,
+  t: Ticket,
+  seen: SeenDelivery = {},
+): Promise<{ round: Round } | { status: 403 | 409; code: string }> {
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
+  if (!mine) return { status: 403, code: 'review.not_assignee' };
+  if (t.status !== 'in_review') return { status: 409, code: 'review.not_in_review' };
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  const other = <T>(a: T | undefined, b: T) => a !== undefined && a !== b;
+  if (
+    !round?.deliveryDigest ||
+    round.status !== 'delivered' ||
+    other(seen.round_no, round.roundNo) ||
+    other(seen.delivery_digest, round.deliveryDigest) ||
+    other(seen.review_rev, round.reviewRev)
+  )
+    return { status: 409, code: 'review.stale' };
+  return { round };
+}
+
+async function underReview(tx: Tx, userId: string, t: Ticket, seen?: SeenDelivery) {
+  const now = await reviewable(tx, userId, t, seen);
+  if ('code' in now) throw new ApiFailure(now.status, now.code);
+  return now.round;
+}
+
+/** One review per round (whoever writes first); the reviewed flow's review step closes with it. */
+async function writeReview(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  round: Round,
+  r: Pick<typeof reviews.$inferInsert, 'result' | 'rejectCategory' | 'location' | 'attachments'> & {
+    comment: string;
+    verdictId: string | null;
+  },
+) {
+  const { comment, verdictId, ...rest } = r;
+  try {
+    await insertRow(tx, ctx, reviews, {
+      projectId: t.projectId,
+      roundId: round.id,
+      deliveryDigest: round.deliveryDigest!,
+      reviewRev: round.reviewRev,
+      reviewerId: userId,
+      comment: comment || null,
+      riskLevel: round.riskLevel,
+      textSnapshot: comment || null,
+      gateVerdictId: verdictId,
+      ...rest,
+    });
+  } catch (e) {
+    if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
+    throw e;
+  }
+  await closeReviewGate(tx, ctx, round.flowInstanceId);
+}
+
+/** The task that made the round's change, and the check runner's verdict on it. */
+async function checkedChange(tx: Tx, round: Round) {
+  const task = round.flowInstanceId ? await roundTask(tx, round.flowInstanceId) : null;
+  return { task, verdict: task ? await latestVerdict(tx, task.id) : null };
+}
+
+/**
+ * 待我审核 → 打回重修 (06 §3.1, 05 step 4), in the caller's transaction, with the ticket locked: the
+ * next round starts at once with the comment. Returns the round it sent back.
+ */
+export async function sendBackIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  o: Pick<ReviewRequest, 'reject_category' | 'restart_from' | 'location' | 'attachment_ids'> & {
+    comment: string;
+    round?: number;
+    seen?: Omit<SeenDelivery, 'round_no'>;
+  },
+): Promise<number> {
+  const round = await underReview(tx, userId, t, { round_no: o.round, ...o.seen });
+  const comment = maskSecrets(o.comment.trim()).text;
+  const graph = round.workflowTemplateVersionId
+    ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+    : null;
+  const restartFrom = pickRestart(graph && restartChoices(graph, 'code_review'), o.restart_from);
+  const category = o.reject_category ?? null;
+  const location = o.location ?? null;
+  await writeReview(tx, ctx, userId, t, round, {
+    result: 'rejected',
+    comment,
+    rejectCategory: category,
+    location,
+    attachments: await attachmentsFor(tx, t.id, userId, o.attachment_ids),
+    verdictId: (await checkedChange(tx, round)).verdict?.id ?? null,
+  });
+  await restartRound(tx, ctx, t, {
+    cause: 'code_rejected',
+    comment,
+    roundId: round.id,
+    restartFrom,
+    category,
+    location,
+  });
+  await noteCorrection(tx, ctx, 'review', t.projectId, category);
+  return round.roundNo;
+}
+
+/**
+ * 待我审核 → 审核通过 (06 §3.1, 05 step 4). Approving a round that concluded no code has to change
+ * closes the ticket (确认结单): nothing to merge, to release or to confirm on the source. A passed
+ * change goes on by itself from here (startApproved).
+ */
+export function approveTicket(
   db: Db,
   userId: string,
   ws: string,
   id: string,
   req: ReviewRequest,
   reg: ConnectorSources,
-  from: 'phone' | 'pc' = 'pc',
-): Promise<TicketDetail> {
+  from: LoginClient,
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await reviewIn(tx, ctx, userId, id, req, reg, from);
-    if (req.decision === 'approve') await startApproved(tx, ctx, userId, id);
+    await approveIn(tx, ctx, userId, id, req, reg, from);
+    await startApproved(tx, ctx, userId, id);
   }).then(() => ticketDetail(db, userId, ws, id));
 }
 
@@ -2229,16 +2355,14 @@ async function mobileL2Approve(tx: Tx, projectId: string): Promise<boolean> {
   }.mobile_l2_approve;
 }
 
-/** reviewTicket inside a transaction of the caller's (a person's click, a confirmed AI card). */
-export async function reviewIn(
+async function approveIn(
   tx: Tx,
   ctx: ActorCtx,
   userId: string,
   id: string,
   req: ReviewRequest,
-  /** null: the caller cannot approve (the AI colleague only sends back and holds no keys, 06 §16.2 D9) */
-  reg: ConnectorSources | null,
-  from: 'phone' | 'pc' = 'pc',
+  reg: ConnectorSources,
+  from: LoginClient,
 ): Promise<void> {
   const [t] = await tx
     .select()
@@ -2246,48 +2370,21 @@ export async function reviewIn(
     .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
     .for('update');
   if (!t) throw new ApiFailure(404, 'ticket.not_found');
-  const [mine] = await tx
-    .select({ id: ticketAssignees.id })
-    .from(ticketAssignees)
-    .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
-  if (!mine) throw new ApiFailure(403, 'review.not_assignee');
-  if (t.status !== 'in_review') throw new ApiFailure(409, 'review.not_in_review');
-  const [round] = await tx
-    .select()
-    .from(rounds)
-    .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, t.currentRound)));
-  if (
-    !round ||
-    round.status !== 'delivered' ||
-    round.roundNo !== req.round_no ||
-    round.deliveryDigest !== req.delivery_digest ||
-    round.reviewRev !== req.review_rev
-  )
-    throw new ApiFailure(409, 'review.stale');
-  const comment = maskSecrets(req.comment?.trim() ?? '').text;
-  if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
-  const approve = req.decision === 'approve';
+  const round = await underReview(tx, userId, t, req);
   // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2); the
   // phone asks for a tick that the reviewer looked at it, files marked seen are not counted (02)
-  if (
-    approve &&
-    from === 'phone' &&
-    round.riskLevel === 'L2' &&
-    !(await mobileL2Approve(tx, t.projectId))
-  )
+  if (from === 'mobile' && round.riskLevel === 'L2' && !(await mobileL2Approve(tx, t.projectId)))
     throw new ApiFailure(409, 'review.l2_on_pc');
   // the template let the change through with checks that did not hold (06 §5.7): the reviewer says so
   const failed = (round.deliveryPayload as DeliveryCard).checks.some((c) => !c.ok);
-  if (approve && failed && !req.accept_failed_checks)
-    throw new ApiFailure(409, 'review.failed_checks');
+  if (failed && !req.accept_failed_checks) throw new ApiFailure(409, 'review.failed_checks');
   // the check runner's verdict on the task's change (06 §16.12 step 9): the review records which one it
   // saw; a failed one is let through only knowingly, and from L1 up (L0 per the risk rules) the reviewer
   // confirms the acceptance check with it (step 2)
-  const task = round.flowInstanceId ? await roundTask(tx, round.flowInstanceId) : null;
-  const verdict = task ? await latestVerdict(tx, task.id) : null;
-  if (approve && verdict?.result === 'fail' && !req.accept_failed_checks)
+  const { task, verdict } = await checkedChange(tx, round);
+  if (verdict?.result === 'fail' && !req.accept_failed_checks)
     throw new ApiFailure(409, 'review.failed_checks');
-  if (approve && verdict && task?.workItemId) {
+  if (verdict && task?.workItemId) {
     // the card shows the check, approving confirms the version it showed (§16.20.1 U8)
     const a = await acceptanceOfItem(tx, task.workItemId);
     const seen = a && req.acceptance_version === a.version;
@@ -2307,43 +2404,14 @@ export async function reviewIn(
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;
-  const restartFrom = approve
-    ? null
-    : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
-  const attachments = approve ? [] : await attachmentsFor(tx, t.id, userId, req.attachment_ids);
-  try {
-    await insertRow(tx, ctx, reviews, {
-      projectId: t.projectId,
-      roundId: round.id,
-      deliveryDigest: round.deliveryDigest!,
-      reviewRev: round.reviewRev,
-      result: approve ? 'approved' : 'rejected',
-      reviewerId: userId,
-      comment: comment || null,
-      rejectCategory: approve ? null : (req.reject_category ?? null),
-      riskLevel: round.riskLevel,
-      location: approve ? null : (req.location ?? null),
-      attachments,
-      textSnapshot: comment || null,
-      gateVerdictId: verdict?.id ?? null,
-    });
-  } catch (e) {
-    if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
-    throw e;
-  }
-  await closeReviewGate(tx, ctx, round.flowInstanceId);
-  if (!approve) {
-    await restartRound(tx, ctx, t, {
-      cause: 'code_rejected',
-      comment,
-      roundId: round.id,
-      restartFrom,
-      category: req.reject_category ?? null,
-      location: req.location ?? null,
-    });
-    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
-    return;
-  }
+  await writeReview(tx, ctx, userId, t, round, {
+    result: 'approved',
+    comment: maskSecrets(req.comment?.trim() ?? '').text,
+    rejectCategory: null,
+    location: null,
+    attachments: [],
+    verdictId: verdict?.id ?? null,
+  });
   if (round.deliveryMode === 'no_code_fix') {
     await closeTicket(tx, ctx, t, 'no_code_fix');
     await freezeApprovedRound(tx, ctx, round.id);
@@ -2357,7 +2425,6 @@ export async function reviewIn(
   } as never);
   await settleTicketNotices(tx, ctx, t.id, { events: ['round_delivered'] });
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
-  if (!reg) throw new Error('approving a review needs the connectors');
   await openPlatformConfirms(tx, ctx, reg, t);
   if (empty) await tellUsable(tx, ctx, t.id);
   await emitEvent(tx, ctx, 'ticket.code_approved', {
@@ -2388,7 +2455,7 @@ export async function reopenRound(
   ws: string,
   id: string,
   req: ReopenRoundRequest,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
       .select()
@@ -2754,7 +2821,7 @@ export function retryRound(
   ws: string,
   ticketId: string,
   req: RetryRoundRequest,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, (tx, ctx) => retryIn(tx, ctx, userId, ticketId, req)).then(
     () => ticketDetail(db, userId, ws, ticketId),
   );

@@ -11,6 +11,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { UiCard } from '@cloudcraft/ui-spec-react';
 import {
+  CheckIcon,
   ClockIcon,
   MessageIcon,
   ScrollArea,
@@ -22,6 +23,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useMoved, type AiCalls, type AiSessionModel } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
 import { AiText } from './ai-text.tsx';
+import { errText } from './onboarding-parts.tsx';
 
 /** 某一刻在 tz 里是几月几日几点 */
 function wall(iso: string | Date, tz: string) {
@@ -133,7 +135,18 @@ export interface AiCardHandlers {
   onDraft?: (slot: string, id: string) => void;
   onRef?: (ref: string) => void;
   onLink?: (href: string) => void;
-  onPress?: (label: string, ref: AiRef) => void;
+  /** 做完了给一句话，写在卡下面 */
+  onPress?: (label: string, ref: AiRef) => Promise<string | null>;
+}
+
+/** 点了卡上的按钮，直接做完了 */
+export function CardDone({ text }: { text: string }) {
+  return (
+    <div className="row g6 f12 aic-tool" role="status">
+      <CheckIcon width={12} height={12} />
+      {text}
+    </div>
+  );
 }
 
 /** 一次跑交的卡；标题右边写照哪份 Skill 出的 */
@@ -145,7 +158,8 @@ function ResultCard(p: {
 }) {
   const t = useT();
   const { onPress } = p.h;
-  return (
+  const [said, setSaid] = useState<{ done?: string; failed?: string }>({});
+  const card = (
     <UiCard
       spec={p.result.spec}
       title={p.title}
@@ -154,16 +168,28 @@ function ResultCard(p: {
       onLink={p.h.onLink}
       onAction={
         onPress
-          ? (a) =>
-              onPress(a.label, {
+          ? (a) => {
+              setSaid({});
+              void onPress(a.label, {
                 kind: 'card_action',
                 result_id: p.runId,
                 block: a.block,
                 ...(a.item === undefined ? {} : { item: a.item }),
-              })
+              }).then(
+                (done) => setSaid(done ? { done } : {}),
+                (e) => setSaid({ failed: errText(e) }),
+              );
+            }
           : undefined
       }
     />
+  );
+  return (
+    <>
+      {card}
+      {said.done ? <CardDone text={said.done} /> : null}
+      {said.failed ? <div className="cc-uis-fail">{said.failed}</div> : null}
+    </>
   );
 }
 

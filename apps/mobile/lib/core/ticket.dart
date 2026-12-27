@@ -12,6 +12,7 @@ import 'ai_colleague.dart' show tellSession;
 import 'evidence.dart' show reasonText;
 import 'local_store.dart';
 import 'logs.dart' show lookupHidden, lookupRound;
+import 'push.dart' show newUuid;
 import 'session.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
 
@@ -79,6 +80,10 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     ref.invalidate(ticketsProvider);
   }
 
+  /// 打回 this round under this number: pressed again without an answer to the first, it is not sent back twice
+  /// (10 §13.2)
+  ({int round, int rev, String key})? _back;
+
   /// 审核通过 or 打回 the round in review, as it was delivered when the page read it; a send-back may say which
   /// code line it is about. [acceptFailedChecks]: the reviewer ticked that checks did not hold (06 §5.7).
   Future<void> review({
@@ -91,11 +96,15 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   }) async {
     final d = state.requireValue;
     final r = d.rounds.last;
+    final back = _back;
+    final key = back != null && back.round == r.roundNo && back.rev == r.reviewRev ? back.key : newUuid();
+    _back = (round: r.roundNo, rev: r.reviewRev, key: key);
     try {
       await _took(
         (api) => api.tickets.postWorkspacesTicketsByIdReview(
           ws: _ws,
           id: id,
+          idempotencyKey: key,
           body: ReviewRequest(
             decision: approve ? ReviewRequestDecision.approve : ReviewRequestDecision.reject,
             roundNo: r.roundNo,
@@ -264,12 +273,8 @@ bool queued(TicketDetail d) => d.rounds.isNotEmpty && d.rounds.last.status == Ti
 TicketRound? reviewable(TicketDetail d) {
   if (d.rounds.isEmpty) return null;
   final r = d.rounds.last;
-  return d.status == TicketDetailStatus.inReview &&
-          d.isAssignee &&
-          r.status == TicketRoundStatus.delivered &&
-          r.delivery != null
-      ? r
-      : null;
+  // the server asks the same check before it does it (the action list's 打回)
+  return r.delivery != null && d.actions.any((a) => a.id == 'item.send_back' && a.can) ? r : null;
 }
 
 /// The round that waits for its reviewer, whoever looks at it: its result comes before the conversation

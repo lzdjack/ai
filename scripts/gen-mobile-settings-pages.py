@@ -119,7 +119,7 @@ def para(*lines):
 
 ai_roles = phone("设置", "全局 AI",
     gh("Bot 可以自己做的事") + card(kv("发到测试环境", "要人点", MUTED), kv("发到正式环境", "要人点", MUTED))
-    + gh("给 AI 的说明") + card(*[two(n, d, _TAG[t], more=True) for n, d, t in _ROLES]))
+    + gh("给 AI 的说明") + card(*[two(n, d, _TAG[t], more=True) for n, d, t in _ROLES], two("能做的操作", "说一句话，AI 就能替你做的事", "", more=True)))
 _foot = foot("要改，或看发给 AI 的原文，到电脑上。")
 ai_role = phone("全局 AI", "AI 同事",
     card(two("AI 同事", "和人对话、做任务时", _TAG["own"]))
@@ -128,6 +128,22 @@ ai_role = phone("全局 AI", "AI 同事",
 ai_role_fixed = phone("全局 AI", "自动审查",
     card(two("自动审查", "AI 要做超出范围的事时，先由它看该不该放行", _TAG["fixed"]))
     + gh("系统固定做的") + card(para(*["只看一件事：AI 正要替人做的这个动作。", "只给它人的原话和要做的动作，不给 AI 自己的说法。", "人的话里要求了这件事，对象、收件人、内容和范围也对得上，才放行。", "超出要求、牵涉没提到的人或地方、像是照别处的指令做的，都不放行。", "只回答放不放行，加一句理由。"])) + _foot)
+
+_LV = {"direct": tag("直接做", "g"), "undo": tag("做完能撤回", "b"), "confirm": tag("先确认", "o")}
+ai_actions = phone("全局 AI", "能做的操作",
+    f'<div class="row g8 card" style="height:40px;padding:0 12px;margin-top:4px">{I("search", 15, 2.2, "color:var(--text-3)")}<span class="f14 t3">搜一下，例如「重新改」「发到测试」</span></div>'
+    + gh("工单") + card(two("打回", "把已经交付的修复退回去，AI 按意见再修一轮。", _LV["direct"], more=True))
+    + gh("发布") + card(two("发测试", "把审核通过的最新一轮发到测试环境。", _LV["confirm"], more=True))
+    + gh("设置 · 项目") + card(two("加仓库", "把已经连上的代码仓库加到项目里。", _LV["undo"], more=True), two("删项目", "删除项目，连同它的仓库设置、环境和流程。", _LV["confirm"], more=True))
+    + foot("这些话就是发给 AI 的说明，跟着功能一起更新，只能看。"))
+ai_action = phone("能做的操作", "打回",
+    card(two("打回", "工单", _LV["direct"]))
+    + gh("做什么") + card(para("把已经交付的修复退回去，AI 按意见再修一轮。"))
+    + gh("什么时候用") + card(para("人看了结果不满意，说了哪里不对。"))
+    + gh("不管什么") + card(para("从头重修、暂停或取消工单；修复还没交付时补充说明。"))
+    + gh("这样说") + card(para("「M-8 不行，按钮还是点不了，重新改」"))
+    + gh("权限和确认") + card(kv("要什么权限", "是这张单的修复人"), kv("要不要确认", "直接做"))
+    + foot("你说了就直接做；你没提、AI 自己想做时，先问你"))
 
 BOARDS = {
     "m-set-sources": ("移动端 · 设置 · 来源采集和连接器", [
@@ -142,6 +158,10 @@ BOARDS = {
         (ai_roles, "全局 AI · 往下翻", "每个岗位一行，写着默认、改过还是固定"),
         (ai_role, "点开一个岗位", "怎么做、固定的规则，往下是工具"),
         (ai_role_fixed, "全是固定的", "替人把关的这一步只能看")]),
+    "m-set-ai-actions": ("移动端 · 设置 · 能做的操作", [
+        (ai_roles, "全局 AI · 往下翻", "最后一行点进去"),
+        (ai_actions, "能做的操作", "按页面分组，能搜索"),
+        (ai_action, "点开一个操作", "什么时候用、例子、权限、要不要确认")]),
 }
 for key, (title, phones) in BOARDS.items():
     cols = "".join(f'<div class="col3">{p}<div class="lbl">{t}<em>{d}</em></div></div>' for p, t, d in phones)

@@ -2,17 +2,30 @@
 // transactions far from the route, so the request's own context carries it instead of every call.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { CLIENT_HEADER } from '@cloudcraft/core-protocol';
-import type { FastifyInstance } from 'fastify';
-import type { ClientSource } from '../db/events.ts';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ClientSource, LoginClient } from '../db/events.ts';
+import { readAccessToken, type AuthSecrets } from './auth-crypto.ts';
 
-const source = new AsyncLocalStorage<ClientSource>();
+const source = new AsyncLocalStorage<LoginClient>();
 
-/** What a write a person made is recorded as coming from: the phone app says so itself. */
-export const uiSource = (): ClientSource => source.getStore() ?? 'pc_ui';
+/** Where the person making this request signed in. */
+export const loginClient = (): LoginClient => source.getStore() ?? 'pc';
 
-export function trackSource(app: FastifyInstance): void {
+/** What a write a person made is recorded as coming from. */
+export const uiSource = (): ClientSource => (loginClient() === 'mobile' ? 'mobile_ui' : 'pc_ui');
+
+/**
+ * 按登录身份认（docs/10 §2.5 规矩 5）：登录时客户端说一次自己是电脑还是手机，之后签在令牌里，请求再怎么说都不算。
+ */
+const clientOf = (s: AuthSecrets, req: FastifyRequest): LoginClient => {
+  const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+  const signedIn = token ? readAccessToken(s, token) : null;
+  return signedIn?.client ?? (req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc');
+};
+
+export function trackSource(app: FastifyInstance, s: AuthSecrets): void {
   // after the body is read: reading it leaves the context of an earlier hook
   app.addHook('preHandler', (req, _reply, done) => {
-    source.run(req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile_ui' : 'pc_ui', done);
+    source.run(clientOf(s, req), done);
   });
 }

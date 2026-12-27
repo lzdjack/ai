@@ -10,7 +10,6 @@ import '../api/export.dart';
 import '../core/ai_colleague.dart';
 import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
-import '../core/ticket.dart' show reviewable, ticketProvider;
 import '../core/tickets.dart' show shortTime;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
@@ -19,7 +18,8 @@ import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart' show aicToolLabel;
 import 'ai_computer_parts.dart' show AicComputerViewPage, AicTaskPcRow;
 import 'change_page.dart';
-import 'review_dock.dart' show TintButton, sendToPc, showFailure, showRejectSheet;
+import 'card_press.dart' show sendBackHere;
+import 'review_dock.dart' show TintButton, sendToPc, showFailure;
 import 'ticket_page.dart';
 
 const _white = Color(0xFFFFFFFF);
@@ -1831,14 +1831,7 @@ class _AicResultDockState extends ConsumerState<AicResultDock> {
   Future<void> _reject() async {
     setState(() => _busy = true);
     try {
-      final d = await ref.read(ticketProvider(widget.result.ticketId).future);
-      final round = reviewable(d);
-      if (!mounted) return;
-      if (round == null) {
-        _ticket();
-      } else {
-        await showRejectSheet(context, widget.result.ticketId, round);
-      }
+      await sendBackHere(context, ref, widget.result.ticketId, onUnbuilt: widget.onUnbuilt);
     } on ApiFailure catch (f) {
       if (mounted) await showFailure(context, f);
     } finally {

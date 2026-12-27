@@ -894,8 +894,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     );
     final say = TextStyle(fontSize: 14.5, color: c.text, height: 1.6);
     // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
-    // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
-    // in this conversation, so the tool runs as the one who pressed it
+    // and in the main conversation the routines' results (AC7b), each where it was planned; what a card's button
+    // leaves to the AI is said in this conversation, so the tool runs as the one who pressed it
     final night = widget.hello ? lastNight(ref.watch(ticketsProvider).value ?? const [], now) : null;
     final offers = widget.hello ? ref.watch(mainOffersProvider) : const <AiOffer>[];
     final later = <(DateTime, Widget)>[
@@ -911,7 +911,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               x,
               key: ValueKey('r${x.id}'),
               onUnbuilt: widget.onUnbuilt ?? () {},
-              press: (text, r) => ref.read(aiSessionProvider(widget.sessionId).notifier).send(text, refs: [r]),
+              ask: (text, r) => ref.read(aiSessionProvider(widget.sessionId).notifier).send(text, refs: [r]),
             ),
           ),
       for (final o in offers)

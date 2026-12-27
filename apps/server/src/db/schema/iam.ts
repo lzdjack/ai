@@ -19,6 +19,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { LOGIN_CLIENTS, type LoginClient } from '../events.ts';
 import { enumCheck, organizations, users, workspaces, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
@@ -162,6 +163,8 @@ export const refreshTokens = pgTable(
     /** one sign-in: the tokens it is refreshed into keep it, so signing out ends all of them */
     sessionId: uuid().notNull().defaultRandom(),
     deviceId: text(),
+    /** 在哪种客户端上登录的：换新令牌时照旧，之后的操作都按它记从哪来 */
+    client: text().$type<LoginClient>().notNull().default('pc'),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     revokedAt: ts(),
@@ -174,6 +177,7 @@ export const refreshTokens = pgTable(
   },
   (t) => [
     index('refresh_tokens_user_idx').on(t.userId),
+    enumCheck('refresh_tokens_client_check', 'client', LOGIN_CLIENTS),
     enumCheck('refresh_tokens_end_reason_check', 'end_reason', [
       'rotated',
       'signed_out',

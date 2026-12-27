@@ -152,6 +152,9 @@ Map<String, Object?> _detail(
   'rev': 1,
   'is_assignee': true,
   'mobile_l2_approve': l2OnPhone,
+  'actions': [
+    {'id': 'item.send_back', 'can': status == 'in_review', 'why': null},
+  ],
   'source': null,
   'missing_fixer': false,
   'attachments': <Object>[],
@@ -954,6 +957,7 @@ class TicketServer implements HttpClientAdapter {
             return _json(409, {'code': 'review.l2_on_pc', 'message': 'L2'});
           }
           d['status'] = approve ? 'approved' : 'rework';
+          ((d['actions']! as List).single as Map)['can'] = false;
           round['review'] = {
             'result': approve ? 'approved' : 'rejected',
             'reviewer_id': 'u1',

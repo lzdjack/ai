@@ -17,3 +17,4 @@ export * from './triage.ts';
 export * from './lessons.ts';
 export * from './modules.ts';
 export * from './layouts.ts';
+export * from './actions.ts';

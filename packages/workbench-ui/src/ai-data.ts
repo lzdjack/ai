@@ -1,6 +1,7 @@
 // AI 同事的一个会话在客户端的样子（docs/06 §16.9）：先读一次，再在同一条 WebSocket 上订阅它，之后的条目、回合现状、
 // 待确认卡由会话事件补上，正在生成的那段由逐字增量拼出来。命令都带客户端编号，回执说没收下时告诉用户为什么。
 import type {
+  CardPressResult,
   AiTaskDetail,
   AiTaskResult,
   AiTaskSummary,
@@ -62,6 +63,8 @@ export interface AiCalls {
   create(body: CreateAiTopicRequest): Promise<AiSessionSummary>;
   read(id: string, q?: { before?: number; limit?: number }): Promise<AiSessionDetail>;
   command(c: AiCommand): Promise<AiReceipt>;
+  /** 点了结果卡、团队界面上的按钮；key 是这次操作的编号 */
+  press(ref: AiRef, key: string): Promise<CardPressResult>;
   decide(id: string, decision: AiDecision): Promise<AiApprovalOutcome>;
   /** 话题右栏：从 since 起这个话题的审批统计，和最近答过的卡 */
   guard(sessionId: string, since: string): Promise<AiSessionGuard>;

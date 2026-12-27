@@ -22,6 +22,7 @@ import { toSnakeCase } from 'drizzle-orm/casing';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import {
   grants,
+  type OpLogHow,
   type OpLogItem,
   type OpLogList,
   type OpLogQuery,
@@ -30,6 +31,7 @@ import {
   type RestoreResult,
   type RestoreStep,
 } from '@cloudcraft/core-protocol';
+import { askOf } from '../ai/refs.ts';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import {
@@ -41,6 +43,9 @@ import {
   VERSION_FIELDS,
 } from '../db/revert-policy.ts';
 import {
+  actionRuns,
+  aiRecordEntries,
+  aiSessions,
   aiSettings,
   flowInstances,
   operationReverts,
@@ -662,6 +667,7 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
     .digest('hex');
   return {
     event: itemOf(ev, p.actor, a, await batchSize(tx, ev), (await stepsOf(tx, [ev])).get(ev.id)),
+    how: await howOf(tx, ev),
     changes,
     hidden,
     names: await namesIn(tx, changes),
@@ -669,6 +675,47 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
     steps,
     warnings,
     state_digest: digest,
+  };
+}
+
+const RUN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** 怎么来的（docs/10 §6.5）：改出这条记录的那次操作；原话按会话自己的行级规则读，别人读不到 */
+async function howOf(tx: Tx, ev: Ev): Promise<OpLogHow | null> {
+  if (!ev.requestId || !RUN_ID.test(ev.requestId)) return null;
+  const [r] = await tx
+    .select({
+      run: actionRuns,
+      confirmedBy: users.displayName,
+      entry: aiRecordEntries.record,
+    })
+    .from(actionRuns)
+    .leftJoin(users, eq(users.id, actionRuns.confirmedBy))
+    .leftJoin(aiSessions, eq(aiSessions.id, actionRuns.sessionId))
+    .leftJoin(
+      aiRecordEntries,
+      and(
+        eq(aiRecordEntries.durableSessionId, aiSessions.durableSessionId),
+        eq(aiRecordEntries.id, actionRuns.entryId),
+      ),
+    )
+    .where(eq(actionRuns.id, ev.requestId));
+  if (!r) return null;
+  const { run } = r;
+  return {
+    action: run.action,
+    client_source: run.clientSource,
+    said_via: run.saidVia,
+    confirmed:
+      run.confirmedVia && r.confirmedBy ? { name: r.confirmedBy, via: run.confirmedVia } : null,
+    said: run.sessionId
+      ? {
+          session_id: run.sessionId,
+          entry_id: run.entryId!,
+          text: r.entry ? (askOf(r.entry as Parameters<typeof askOf>[0])?.text ?? null) : null,
+        }
+      : null,
+    took_ms: run.tookMs,
   };
 }
 

@@ -1,0 +1,108 @@
+// 登记一个操作（docs/10 §3.1）：做什么、什么时候用、要什么权限、现在能不能做、怎么做，写在一处，按钮和 AI 都从这里走。
+// 说明文字就是发给 AI 的提示词，也原样显示在「能做的操作」里。
+import type {
+  ActionLevel,
+  ActionRepeat,
+  AiCardField,
+  CorePermission,
+} from '@cloudcraft/core-protocol';
+import type { Static, TObject } from 'typebox';
+import type { ActorCtx, Tx } from '../db/client.ts';
+import { hasText } from '../service/i18n.ts';
+
+/** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
+export interface TargetRow {
+  id: string;
+  projectId: string | null;
+}
+export interface TargetKind<T extends TargetRow> {
+  type: string;
+  /** 按编号或人说的名字找；找不到、看不见的抛 404。lock：接着要改它 */
+  find(tx: Tx, ref: string, lock: boolean): Promise<T>;
+}
+
+/** 为什么现在不能做；code 的话在词条 `error.<code>` 里 */
+export interface Refusal {
+  status: 400 | 403 | 404 | 409;
+  code: string;
+}
+
+export interface ActionSpec<I extends TObject, T extends TargetRow> {
+  /** 「哪一类.做什么」，定了不改；名字、谁能做、做完说的话在词条 `action.<id>.title/who/done` */
+  id: string;
+  /** 在哪一页：词条 `action.page.<page>` */
+  page: string;
+  /** 直接放在 AI 手边时的工具名；不写就只能去找 */
+  at_hand?: string;
+  /** 做了以后会怎样 */
+  description: string;
+  use_when: string;
+  /** 不管什么，防止和相似的操作弄混 */
+  not_for: string;
+  examples: readonly { say: string; args: Partial<Static<I>> }[];
+  input: I;
+  /** 只有页面会带的几项，不给 AI 看 */
+  page_only?: readonly (keyof Static<I> & string)[];
+  /** 要人自己填的几项（密码），AI 只知道填没填 */
+  by_person?: readonly (keyof Static<I> & string)[];
+  level: ActionLevel;
+  /** 会动到云匠外面时必填 */
+  repeat?: ActionRepeat;
+  /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
+  permission: CorePermission | null;
+  on: TargetKind<T>;
+  /** 哪一项说的是对象 */
+  ref: keyof Static<I> & string;
+  /** 现在能不能做；args 为 null 是页面在问按钮要不要变灰。只有这一处判断，执行前再跑一次 */
+  check(tx: Tx, userId: string, target: T, args: Static<I> | null): Promise<Refusal | null>;
+  /** 真正去做，用 service 里的代码；返回的结果会存下来，同一个编号再来就给这一份 */
+  run(
+    tx: Tx,
+    ctx: ActorCtx,
+    userId: string,
+    target: T,
+    args: Static<I>,
+  ): Promise<Record<string, unknown>>;
+  /** level 为 undoable 时必填 */
+  undo?(tx: Tx, ctx: ActorCtx, userId: string, result: Record<string, unknown>): Promise<void>;
+  /** 要问人时确认卡上写的话 */
+  card(args: Static<I>): { text: string; fields: AiCardField[] };
+}
+export type Action = ActionSpec<TObject, TargetRow>;
+
+export const defineAction = <I extends TObject, T extends TargetRow>(a: ActionSpec<I, T>): Action =>
+  a as unknown as Action;
+
+/** 发给 AI 的说明 */
+export const promptOf = (a: Action) =>
+  [
+    a.description,
+    `什么时候用：${a.use_when}`,
+    `不管什么：${a.not_for}`,
+    ...a.examples.map((e) => `例：「${e.say}」→ ${JSON.stringify(e.args)}`),
+  ].join('\n');
+
+/** 服务启动时核对一遍：编号重复、必填没写，直接启动不了 */
+export function checkActions(list: readonly Action[]): readonly Action[] {
+  const seen = new Set<string>();
+  for (const a of list) {
+    const bad = (why: string) => new Error(`action ${a.id}: ${why}`);
+    for (const k of [a.id, a.at_hand]) {
+      if (k === undefined) continue;
+      if (seen.has(k)) throw bad(`${k} is registered twice`);
+      seen.add(k);
+    }
+    for (const k of ['description', 'use_when', 'not_for'] as const)
+      if (!a[k].trim()) throw bad(`${k} is empty`);
+    if (!a.examples.length) throw bad('needs at least one example');
+    if (a.level === 'undoable' && !a.undo) throw bad('undoable needs undo');
+    for (const k of [a.ref, ...(a.page_only ?? []), ...(a.by_person ?? [])])
+      if (!(k in a.input.properties)) throw bad(`${k} is not in input`);
+    for (const k of [
+      ...['title', 'who', 'done'].map((x) => `action.${a.id}.${x}`),
+      `action.page.${a.page}`,
+    ])
+      if (!hasText(k)) throw bad(`no text ${k}`);
+  }
+  return list;
+}

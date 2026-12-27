@@ -1,0 +1,39 @@
+// 点了结果卡或团队界面上的按钮（docs/10 §4.3、docs/06 §16.19）：客户端只说点的是哪一个，调什么、参数是什么从存着的
+// 卡里取。登记进操作清单的直接做，不经过 AI；还缺要人填的几项就让页面去填；清单里没有的照旧交给 AI。
+import type { AiRef, CardPressResult } from '@cloudcraft/core-protocol';
+import { ACTIONS } from '../actions/index.ts';
+import { missingOf, runAction, type ActionVia } from '../actions/run.ts';
+import { inRead } from '../service/assistant-tools.ts';
+import { tr, type Locale } from '../service/i18n.ts';
+import type { LayoutContext } from '../service/layout-resolve.ts';
+import { layoutAction } from '../service/layout-service.ts';
+import { cardAction } from './refs.ts';
+
+export async function pressCard(
+  c: LayoutContext,
+  ref: AiRef,
+  via: ActionVia,
+  locale: Locale,
+): Promise<CardPressResult> {
+  const pressed =
+    ref.layout || ref.draft_id
+      ? await layoutAction(c, ref)
+      : await inRead(c, (tx) => cardAction(tx, ref));
+  const a = ACTIONS.find((x) => x.at_hand === pressed.tool);
+  if (!a) return { outcome: 'ask', action: null, text: null, ticket_id: null };
+  const args = Object.fromEntries(
+    Object.entries(pressed.args ?? {}).filter(([k]) => !a.page_only?.includes(k)),
+  );
+  const missing = missingOf(a, args);
+  if (missing.length && !missing.includes(a.ref)) {
+    const target = await inRead(c, (tx) => a.on.find(tx, String(args[a.ref]), false));
+    return { outcome: 'fill', action: a.id, text: null, ticket_id: target.id };
+  }
+  const { result } = await runAction(c.db, c, a, args, via);
+  return {
+    outcome: 'done',
+    action: a.id,
+    text: tr(`action.${a.id}.done`, result as Record<string, string | number>, locale),
+    ticket_id: null,
+  };
+}

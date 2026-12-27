@@ -209,7 +209,7 @@ def p_pwd():
 # =====================================================================
 # 4. M2k-4 操作记录：只看人做的 + 复杂设置的前后值
 # =====================================================================
-def oplog(sys_on):
+def oplog(sys_on, by_ai=False):
     bg = f'''<main class="glass pn grow" style="min-width:0;opacity:.72"><header class="thead"><div class="row g10"><div class="col grow"><h1>项目</h1><div class="f12 t3" style="margin-top:2px">OKR · 代码库、环境和审核规则</div></div><button class="cc-btn cc-btn-sm cc-btn-glass">{I("history",13,2.2)}操作记录 · 可恢复 3</button></div></header></main>'''
 
     def row(seq, tag, cls, title, sub, hint, on=False, sysr=False):
@@ -237,11 +237,7 @@ def oplog(sys_on):
     def grp(t):
         return f'<div class="row g6 f12 w7" style="padding:7px 12px;border-top:1px solid var(--hair);background:var(--well)">{I("chevd",12,2.4)}{t}</div>'
 
-    body = f'''<div class="row g8"><span class="cc-seg cc-seg-xs"><span class="on">全部变更记录</span><span>已删除 · 可恢复 (3)</span></span>{sel("授权范围", size="xs", w=96)}{sel("全部来源", size="xs", w=96)}<span class="grow"></span><span class="row g8 f12 t2">显示系统记录{sw(sys_on)}</span></div>
-<div class="row g12 grow" style="min-height:0;align-items:stretch">
-  <div class="col g8" style="width:302px;flex:none"><div class="row f11 t3 w7" style="padding:0 4px"><span class="grow">今天</span><span>{"含系统记录 38 条" if sys_on else "已收起系统记录 38 条"}</span></div>{"".join(rows)}<div class="row g6 f11 lnk w6" style="justify-content:center;margin-top:auto;padding:6px 0 2px">查看更早的记录 {I("chevd",11,2.4)}</div></div>
-  <div class="col g10 grow" style="min-width:0">
-    <div class="card" style="padding:12px 14px"><div class="row g8"><span class="tag tg-b">已修改</span><span class="f14 w7 grow">项目 OKR · 审核规则</span><span class="tag tg-g">可以恢复</span></div><div class="f11 t3" style="margin-top:6px">林某在 Mac-Work 上修改 · 6 分钟前 · 改了 3 项</div></div>
+    detail = f'''<div class="card" style="padding:12px 14px"><div class="row g8"><span class="tag tg-b">已修改</span><span class="f14 w7 grow">项目 OKR · 审核规则</span><span class="tag tg-g">可以恢复</span></div><div class="f11 t3" style="margin-top:6px">林某在 Mac-Work 上修改 · 6 分钟前 · 改了 3 项</div></div>
     <div class="card" style="padding:0;overflow:hidden"><div style="display:grid;grid-template-columns:150px 1fr 1fr;gap:8px;padding:8px 12px;background:var(--well);font-size:11px;font-weight:700;color:var(--text-3)"><span>内容</span><span>恢复后</span><span>现在</span></div>
       {kv("默认审核级别", "普通审核", "普通审核", False)}
       {grp("需要重点审核的目录")}
@@ -251,10 +247,22 @@ def oplog(sys_on):
       {kv("改动超过", "400 行", "800 行", child=True)}
       {kv("删除测试文件", "拦截", "拦截", False, True)}</div>
     <div class="row g6 f12 lnk w6" style="padding:0 4px">只看改了的 3 项 ›</div>
-    <div class="card" style="padding:12px 14px;margin-top:auto"><div class="f12 w7">恢复时会一起做</div><div class="f12 t2" style="margin-top:6px;line-height:1.6">把上面 3 项改回「恢复后」的值，正在跑的单不受影响，下一轮修复开始按旧规则审核。</div></div>
+    <div class="card" style="padding:12px 14px;margin-top:auto"><div class="f12 w7">恢复时会一起做</div><div class="f12 t2" style="margin-top:6px;line-height:1.6">把上面 3 项改回「恢复后」的值，正在跑的单不受影响，下一轮修复开始按旧规则审核。</div></div>'''
+    if by_ai:
+        # 怎么来的（docs/10 §6.5）：做的是哪个操作、从哪来、谁确认的、哪句话、用了多久
+        rows[0] = row("1868", "新增", "tg-g", "审核 · TK-20871 第 1 轮", "林某 · 通过 AI 同事 · 3 分钟前", "只能查看", True)
+        def how(k, v, right=""):
+            return f'<div class="row g8 f12" style="padding:7px 0;border-top:1px solid var(--hair);line-height:1.6;align-items:flex-start"><span class="t3" style="width:70px;flex:none">{k}</span><span class="grow" style="min-width:0">{v}</span>{right}</div>'
+        detail = f'''<div class="card" style="padding:12px 14px"><div class="row g8"><span class="tag tg-g">新增</span><span class="f14 w7 grow">审核 · TK-20871 第 1 轮</span><span class="tag tg-n">只能查看</span></div><div class="f11 t3" style="margin-top:6px">林某 · 通过 AI 同事 · 3 分钟前</div></div>
+    <div class="card" style="padding:12px 14px 5px"><div class="f12 w7" style="margin-bottom:7px">怎么来的</div>
+      {how("操作", "打回")}{how("从哪来", "AI 同事，按在手机上说的做")}{how("谁确认的", "说了就直接做，不用再确认")}{how("哪句话", "「TK-20871 不行，按钮还是点不了，重新改」", '<span class="lnk w6" style="flex:none">去看这句话</span>')}{how("用了多久", "0.2 秒")}</div>'''
+    body = f'''<div class="row g8"><span class="cc-seg cc-seg-xs"><span class="on">全部变更记录</span><span>已删除 · 可恢复 (3)</span></span>{sel("授权范围", size="xs", w=96)}{sel("全部来源", size="xs", w=96)}<span class="grow"></span><span class="row g8 f12 t2">显示系统记录{sw(sys_on)}</span></div>
+<div class="row g12 grow" style="min-height:0;align-items:stretch">
+  <div class="col g8" style="width:302px;flex:none"><div class="row f11 t3 w7" style="padding:0 4px"><span class="grow">今天</span><span>{"含系统记录 38 条" if sys_on else "已收起系统记录 38 条"}</span></div>{"".join(rows)}<div class="row g6 f11 lnk w6" style="justify-content:center;margin-top:auto;padding:6px 0 2px">查看更早的记录 {I("chevd",11,2.4)}</div></div>
+  <div class="col g10 grow" style="min-width:0">{detail}
   </div></div>'''
     dr = drawer("history", GRAD["blue"], "操作记录与数据恢复", "默认只看人做的改动 · 换令牌、已合入的 MR 只能查看，不能撤回", body,
-                f'<span class="f11 t3 grow">只显示你有权限查看的记录 · 恢复本身也会记一条</span><button class="cc-btn cc-btn-md cc-btn-glass">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("history",14,2.4)}恢复此条记录</button>', '<span class="tag tg-b">项目 · OKR</span>', 800)
+                f'<span class="f11 t3 grow">只显示你有权限查看的记录 · 恢复本身也会记一条</span><button class="cc-btn cc-btn-md cc-btn-glass">取消</button><button class="cc-btn cc-btn-md cc-btn-pri"{' style="display:none"' if by_ai else ""}>{I("history",14,2.4)}恢复此条记录</button>', '<span class="tag tg-b">项目 · OKR</span>', 800)
     return set_left("项目") + bg + "<!--OVERLAY-->" + dr
 
 
@@ -495,6 +503,7 @@ write("pc-doubt-states", p_doubt_states())
 write("pc-recalled", page("原单已撤回", "chat", p_recalled()))
 write("pc-myacct-pwd", page("我的账号 · 改密码", "set", p_pwd()))
 write("pc-oplog-people", page("操作记录 · 只看人做的", "set", oplog(False)))
+write("pc-oplog-how", page("操作记录 · 怎么来的", "set", oplog(False, True)))
 write("pc-oplog-system", page("操作记录 · 显示系统记录", "set", oplog(True)))
 write("pc-runners-drain", page("执行器 · 排空", "set", p_drain()))
 write("pc-runners-ops", page("执行器 · 运行状况", "set", p_ops()))

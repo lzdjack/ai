@@ -2,6 +2,7 @@
 // pages, the drawer that lists every recorded change the caller may see and restores a configuration
 // change or delete after a preview, and the 5-second undo bar shown right after a delete.
 import type {
+  OpLogHow,
   OpLogItem,
   OpLogList,
   OpLogQuery,
@@ -18,7 +19,15 @@ import {
   ShieldIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ago, dayTime, hm } from './intake-parts.tsx';
 import { Drawer } from './onboarding-drawers.tsx';
 import { errText } from './onboarding-parts.tsx';
@@ -36,6 +45,9 @@ export interface OpLogCalls {
     idempotencyKey: string,
   ): Promise<RestoreResult>;
 }
+
+/** 「去看这句话」：打开那个会话，停在那一句 */
+export const OpenSaid = createContext<((sessionId: string, entryId: number) => void) | null>(null);
 
 const SOURCES = ['pc_ui', 'mobile_ui', 'ai', 'api', 'system_sync'];
 const VERSION_FIELDS = ['current_version_id', 'version_id'];
@@ -520,6 +532,7 @@ function Detail(p: { t: Translate; data: RestorePreview; keep: number; done: boo
           {ok ? '' : ` · ${p.done ? t('ol.block.already_restored') : hintOf(t, ev)}`}
         </div>
       </Card>
+      {data.how ? <How t={t} how={data.how} /> : null}
       {whole.length ? (
         <Card className="ol-diff">
           <DiffHead t={t} />
@@ -572,6 +585,56 @@ const DiffHead = (p: { t: Translate }) => (
 );
 
 /** One line per setting, folded by group; what did not change is grey and can be left out. */
+/** 怎么来的（docs/10 §6.5）：做的是哪个操作、从哪来、谁确认的、哪句话、用了多久 */
+function How({ t, how }: { t: Translate; how: OpLogHow }) {
+  const open = useContext(OpenSaid);
+  const { said } = how;
+  const line = (k: string, v: string, right?: ReactNode) => (
+    <div className="row g8 f12 ol-how-r">
+      <span className="t3 ol-how-k">{t(`ol.how.${k}`)}</span>
+      <span className="grow ol-how-v">{v}</span>
+      {right}
+    </div>
+  );
+  const ai = how.client_source === 'ai';
+  return (
+    <Card className="ol-how">
+      <div className="f12 w7 ol-how-t">{t('ol.how')}</div>
+      {line('action', t(`action.${how.action}.title`))}
+      {line(
+        'from',
+        ai
+          ? t(how.said_via ? `ol.how.from.ai_${how.said_via}` : 'ol.how.from.ai')
+          : sourceName(t, how.client_source),
+      )}
+      {ai
+        ? line(
+            'confirmed',
+            how.confirmed
+              ? t(`ol.how.confirmed.${how.confirmed.via}`, { name: how.confirmed.name })
+              : t('ol.how.confirmed.none'),
+          )
+        : null}
+      {said
+        ? line(
+            'said',
+            said.text ? t('ol.how.said.text', { text: said.text }) : t('ol.how.said.private'),
+            said.text && open ? (
+              <button
+                type="button"
+                className="ob-lnk f12"
+                onClick={() => open(said.session_id, said.entry_id)}
+              >
+                {t('ol.how.said.go')}
+              </button>
+            ) : null,
+          )
+        : null}
+      {line('took', t('ol.how.took.n', { n: Math.max(0.1, Math.round(how.took_ms / 100) / 10) }))}
+    </Card>
+  );
+}
+
 function DiffTable(p: { t: Translate; rows: DiffRow[]; changed: number }) {
   const { t } = p;
   const [only, setOnly] = useState(false);

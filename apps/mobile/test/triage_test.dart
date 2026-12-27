@@ -382,6 +382,7 @@ class _TriageServer implements HttpClientAdapter {
           'rev': 1,
           'is_assignee': false,
           'mobile_l2_approve': false,
+          'actions': <Object>[],
           'source': null,
           'missing_fixer': !failedMode && assigneeChangedTo == null,
           'attachments': <Object>[],

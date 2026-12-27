@@ -33,7 +33,6 @@ import {
   AiSessionList,
   AiSessionQuery,
   AiSessionSummary,
-  CLIENT_HEADER,
   CreateAiTopicRequest,
   Ok,
 } from '@cloudcraft/core-protocol';
@@ -87,6 +86,7 @@ import { answerOffer, listOffers } from '../service/offer-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { loginClient } from '../service/request-source.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Ws = Type.Object({ ws: uuid });
@@ -180,7 +180,7 @@ export function aiRoutes(
         who(req),
         (req.params as Static<typeof One>).id,
         req.body as AiApprovalDecision,
-        req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc',
+        loginClient(),
         waker,
       ),
   );

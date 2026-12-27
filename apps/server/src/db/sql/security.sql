@@ -14,6 +14,18 @@ drop trigger if exists cc_append_only on acceptance_checks;
 drop trigger if exists cc_visible_to_creator on acceptance_checks;
 drop trigger if exists cc_audit_probe on acceptance_checks;
 
+-- action_runs (mixed, append-only)
+alter table action_runs enable row level security;
+alter table action_runs force row level security;
+drop policy if exists cc_tenant on action_runs;
+create policy cc_tenant on action_runs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on action_runs;
+drop trigger if exists cc_append_only on action_runs;
+revoke update, delete, truncate on action_runs from cc_app;
+create trigger cc_append_only before update or delete on action_runs for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on action_runs;
+drop trigger if exists cc_audit_probe on action_runs;
+
 -- ai_agent_profiles (workspace)
 alter table ai_agent_profiles enable row level security;
 alter table ai_agent_profiles force row level security;

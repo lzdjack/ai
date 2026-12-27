@@ -21,9 +21,10 @@ import {
   type ToolArgs,
   type ToolRegistration,
 } from '@cloudcraft/durable-session';
-import { and, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
-import { aiRecordEntries } from '../db/schema/index.ts';
+import type { LoginClient } from '../db/events.ts';
+import { aiApprovals, aiInbox, aiRecordEntries, aiRecordSubmissions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import {
   ApprovalSettled,
@@ -48,6 +49,7 @@ import { routineScope } from '../service/ai-routine-service.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
 import type { ToolCards } from './read.ts';
+import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { StepDoor } from './step-door.ts';
@@ -76,8 +78,17 @@ export interface AiToolCall extends AiToolWho {
   calls?: ReadonlyMap<string, TurnCall>;
   /** 这一回合人说的话（`needsSaid` 的工具才有） */
   said?: string;
+  /** 这次调用是怎么来的（`needsSource` 的工具才有），记进操作记录 */
+  source?: CallSource;
   /** 这次调用过了审查、规则或人的确认；直接做的和没认定的（`asked: 'submit'`）没有 */
   approved?: boolean;
+}
+
+/** 照哪句话做的、在哪种客户端上说的，出了确认卡的是谁点的（docs/10 §6.5）；都按会话记录查，不听模型说 */
+export interface CallSource {
+  /** 定时自己跑的没有人说话 */
+  said?: { entryId: number; via: LoginClient | null };
+  confirmed?: { by: string; via: LoginClient };
 }
 
 /** 本回合的一次工具调用：模型看到的调用编号 → 哪个工具、成没成、返回给模型的文字 */
@@ -103,6 +114,8 @@ export interface AiTool {
   needsCalls?: boolean;
   /** 要核对这一回合人的原话（`AiToolCall.said`） */
   needsSaid?: boolean;
+  /** 要记下是照哪句话做的（`AiToolCall.source`） */
+  needsSource?: boolean;
   /** 只在定时的回合里用（交卡）：不受冻结的工具限制，别的会话里拦下 */
   routineOnly?: boolean;
   /** 任务会话用不到：不给模型看，省掉每次请求都带的说明（§16.24）。只管看不看得到，权限照旧由各工具自己查 */
@@ -275,7 +288,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
         const live =
-          t.taints || t.needsTurn || t.needsCalls || t.needsSaid
+          t.taints || t.needsTurn || t.needsCalls || t.needsSaid || t.needsSource
             ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run
             : undefined;
         const turn = t.taints || t.needsTurn ? live?.inputs[0] : undefined;
@@ -289,6 +302,21 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
                 d.settings,
               )
             : undefined;
+        const source = t.needsSource
+          ? await withAiSessionTx(
+              d.db,
+              d.lease,
+              (tx) =>
+                sourceOf(
+                  tx,
+                  d.lease.durableSessionId,
+                  Number(api.conversationId),
+                  live,
+                  approvalId,
+                ),
+              d.settings,
+            )
+          : undefined;
         const work = throughOutlet(
           d.db,
           {
@@ -319,6 +347,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               signal,
               ...(t.needsCalls ? { calls: sofar?.calls } : {}),
               ...(t.needsSaid ? { said: sofar?.said } : {}),
+              ...(source ? { source } : {}),
               ...(approvalId === undefined ? {} : { approved: true }),
             });
             return { value: r, resultRef: r.resultRef };
@@ -652,4 +681,60 @@ async function turnSoFar(
       calls.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
   }
   return { calls, said: said.join('\n\n') };
+}
+
+/** 这次调用照的是这一回合里人说的最后一句；那句话从哪种客户端来，收件时按登录身份记着 */
+async function sourceOf(
+  tx: Orm,
+  durableSessionId: string,
+  conversationId: number,
+  run: { inputs: readonly number[]; first?: number } | undefined,
+  approvalId: string | undefined,
+): Promise<CallSource> {
+  const [entry] = run
+    ? await tx
+        .select({ id: aiRecordEntries.id })
+        .from(aiRecordEntries)
+        .where(
+          and(
+            eq(aiRecordEntries.durableSessionId, durableSessionId),
+            eq(aiRecordEntries.conversationId, conversationId),
+            gte(aiRecordEntries.id, run.first ?? 0),
+            inArray(sql`${aiRecordEntries.record} ->> 'kind'`, ASKED_KINDS),
+          ),
+        )
+        .orderBy(desc(aiRecordEntries.id))
+        .limit(1)
+    : [];
+  const [from] =
+    entry && run!.inputs.length
+      ? await tx
+          .select({ channel: aiInbox.channel })
+          .from(aiRecordSubmissions)
+          // 请求编号按 JSON 文字存（pg-storage.ts 的 enc）
+          .innerJoin(
+            aiInbox,
+            eq(sql`to_json(${aiInbox.id}::text)::text`, aiRecordSubmissions.requestId),
+          )
+          .where(
+            and(
+              eq(aiRecordSubmissions.durableSessionId, durableSessionId),
+              eq(aiRecordSubmissions.conversationId, conversationId),
+              inArray(aiRecordSubmissions.id, [...run!.inputs]),
+              ne(aiInbox.channel, 'app'),
+            ),
+          )
+          .orderBy(desc(aiRecordSubmissions.id))
+          .limit(1)
+      : [];
+  const [card] = approvalId
+    ? await tx
+        .select({ by: aiApprovals.decidedBy, via: aiApprovals.decidedVia })
+        .from(aiApprovals)
+        .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
+    : [];
+  return {
+    ...(entry ? { said: { entryId: entry.id, via: (from?.channel as LoginClient) ?? null } } : {}),
+    ...(card ? { confirmed: { by: card.by!, via: card.via as LoginClient } } : {}),
+  };
 }
