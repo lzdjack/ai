@@ -89,10 +89,14 @@ It takes effect at once and the card under your answer has undo; do not ask for 
     run: (a, call) =>
       refusing(async () => {
         const { ticket, lesson } = a;
-        if (!ticket && !lesson) return { text: 'Not done: give ticket, lesson, or both.' };
+        if (!ticket && !lesson)
+          return { text: 'Not done: give ticket, lesson, or both.', refused: true };
         const here = await sessionOf(d, call);
         if (!here)
-          return { text: 'Not done: things are taught only in the main conversation or a topic.' };
+          return {
+            text: 'Not done: things are taught only in the main conversation or a topic.',
+            refused: true,
+          };
         const t = ticket && (await oneTicket(d, call, ticket.ref));
         const trusted = call.approved === true;
         const { record, failures, view, already } = await acting(d, call, async (tx, ctx) => {
@@ -114,6 +118,7 @@ It takes effect at once and the card under your answer has undo; do not ask for 
         if (!record)
           return {
             text: 'Not done: the person did not clearly say that this holds from now on. Call teach again with ticket alone, so only this one changes; the card offers "always".',
+            refused: true,
           };
         const said: string[] = [];
         if (view.ticket)

@@ -1949,7 +1949,7 @@ def p_aiset_routes():
 
 
 # ---------- 设置 · 全局 AI · AI 同事能做什么（AC4：能力开关、动作分档、自动审查、放行规则、被拦记录）----------
-def _guard_main():
+def _guard_main(only_look=False):
     T = lambda on: f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
     sel = lambda v: f'<span class="cc-select cc-select-sm" style="width:168px;flex:none"><span class="cc-sel-val">{v}</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></span>'
     lockd = lambda v: f'<span class="row g6 f12 t3" style="width:168px;flex:none;padding-left:4px">{I("lock",12)}{v}</span>'
@@ -1963,6 +1963,10 @@ def _guard_main():
 <header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「上周拦下了哪些动作？」</span></div></header>
 <div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  <div class="card" style="padding:12px 16px 4px{";border-color:color-mix(in srgb,var(--orange) 45%,var(--stroke))" if only_look else ""}">
+    <div class="row g12" style="padding:0 0 9px"><div class="col grow" style="min-width:0;gap:2px"><span class="sec">AI 只能看、不能改</span><span class="f12 t3">打开以后，AI 照常能查、能答，什么都不改 · 人点按钮不受影响</span></div>{T(only_look)}</div>
+    {f'<div class="row g6 f12" style="padding:8px 0;border-top:1px solid var(--hair);color:var(--ink-orange)">{I("alert",12)}现在打开着：修单的任务停在原地等，关掉以后自己接着做</div>' if only_look else ""}
+    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">一次最多改几处</span><span class="f12 t3">一次回答里改满这个数就停下来，等人说要不要接着做</span></div><span class="row g6 f13" style="flex:none"><span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">20</span>处</span></div></div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">AI 同事能做的事</span><span class="f12 t3">关掉的整个空间都不能用 · 每个人还能在「我的账号」里给自己再关掉</span></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;column-gap:28px">
     {cap("用执行器上的电脑", "开浏览器复现、跑测试、看页面", True)}
@@ -2006,8 +2010,8 @@ def _guard_right():
   {rule("pnpm lint --fix", "执行器 bot-02 · 周某 12-11")}</div>''')
 
 
-def p_aiset_guard():
-    return _aiset_left() + _guard_main() + _guard_right()
+def p_aiset_guard(only_look=False):
+    return "<style>.root{height:1060px}</style>" + _aiset_left() + _guard_main(only_look) + _guard_right()
 
 
 # ---------- 设置 · 全局 AI · AI 同事出网（AC4d-3c：出网规则、密钥替身、上传上限、出网记录）----------
@@ -2282,7 +2286,7 @@ def p_aiset_blocked():
     <div class="row g6 f12 t3">{I("help",13,style="flex:none")}<span>「只放这一次」放行的是一模一样的这一个动作，回到原来的对话里接着做；以后再遇到还会拦</span></div>
   </div>
 </div>"""
-    return p_aiset_guard() + '<!--OVERLAY-->' + drw
+    return _aiset_left() + _guard_main() + _guard_right() + '<!--OVERLAY-->' + drw
 
 def p_aiset_route_dlg():
     def field(label, body, sub=""):
@@ -4694,6 +4698,7 @@ PAGES = {
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
     "aiset-guard": ("设置 · 全局 AI · AI 同事能做什么", "set", p_aiset_guard()),
+    "aiset-only-look": ("设置 · 全局 AI · AI 只能看、不能改", "set", p_aiset_guard(only_look=True)),
     "aiset-blocked": ("设置 · 全局 AI · 被拦记录", "set", p_aiset_blocked()),
     "aiset-egress": ("设置 · 全局 AI · AI 同事出网", "set", p_aiset_egress()),
     "aiset-egress-rule": ("设置 · 全局 AI · 加一条出网规则", "set", p_aiset_egress_rule()),

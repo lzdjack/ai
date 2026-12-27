@@ -67,7 +67,10 @@ const createRoutineTool = (d: WorkToolDeps) =>
     run: (a, call) =>
       refusing(async () => {
         if (a.kind === 'once' ? !a.at || Number.isNaN(Date.parse(a.at)) : !TIME.test(a.time ?? ''))
-          return { text: 'Not done: time must be "HH:MM" (or at an ISO date-time for once).' };
+          return {
+            text: 'Not done: time must be "HH:MM" (or at an ISO date-time for once).',
+            refused: true,
+          };
         const r = await acting(d, call, async (tx, ctx) => {
           // 定时、任务的会话里不能再建定时：只在本人看着的对话里
           const [here] = await tx

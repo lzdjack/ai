@@ -34,6 +34,7 @@ import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
+import { TOO_MANY } from './turn-end.ts';
 
 export interface Reader {
   orm: Orm;
@@ -241,6 +242,9 @@ const pick = <K extends keyof ToolCards>(c: ToolCards | undefined, keys: K[]) =>
 export interface ToolCards {
   /** 看的是哪一个（附件名） */
   about?: string;
+  /** 改了什么，一句话；做到一半发现不能做的带上 refused */
+  did?: string;
+  refused?: true;
   layout_draft?: LayoutDraftCard;
   suggestion?: AiSuggestion;
   explanation?: AiExplanation;
@@ -462,14 +466,17 @@ export async function transcript(
       const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
+      // 改满了没做的那一步不单列，停下的那句话说了后面的还没做
+      if (textOf(m).includes(TOO_MANY)) continue;
       items.push({
         ...base,
         kind: 'tool',
         text: stale ? label('ly.draft_stale') : '',
         tool: {
           name: tr.toolName ?? '',
-          failed: stale || tr.isError === true,
+          failed: stale || tr.isError === true || tr.details?.refused === true,
           ...(tr.details?.about ? { about: tr.details.about } : {}),
+          ...(tr.details?.did ? { did: tr.details.did } : {}),
         },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),

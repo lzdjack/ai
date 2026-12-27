@@ -39,6 +39,10 @@ export const NO_MODEL = 'cc.no_model';
 /** models.ts 在工作流 AI 步请求模型的次数到了上限时给出的错误 */
 export const STEP_REQUESTS = 'cc.step_requests';
 
+/** 一次回答里改满了，没做的那一步读到的话（tools.ts） */
+export const TOO_MANY =
+  'Not executed: this answer has already changed as many things as one answer may. Stop here.';
+
 /**
  * 供应商说账户没钱、额度用完时的几种说法：等多久都不会自己好，要人去充值。频率到顶（429、限流）过一会儿自己好，不算；
  * 权限不够、没开通也不算。
@@ -54,6 +58,10 @@ const WHY: Record<AiTurnEndReason, string> = {
   step_limit: 'This turn was stopped: it took too many steps or model requests.',
   same_call_failed: 'This turn was stopped: the same call kept failing.',
   too_many_blocks: 'This turn was stopped: too many actions were blocked by policy.',
+  too_many_changes:
+    'This turn was stopped: it had changed as many things as one answer may. What was done stays done; go on with the rest only when the person says so.',
+  read_only:
+    'This turn was stopped: an admin has set the AI to look only, so it may change nothing. It is taken up again by itself once that is switched off.',
   model_error: 'This turn ended early: the model did not answer.',
   no_model: 'This turn ended early: no model is set up.',
   interrupted: 'This turn ended early: it was interrupted.',

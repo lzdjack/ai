@@ -23,6 +23,7 @@ import {
 } from '@cloudcraft/durable-session';
 import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
+import type { ActionVia } from '../actions/run.ts';
 import type { LoginClient } from '../db/events.ts';
 import { aiApprovals, aiInbox, aiRecordEntries, aiRecordSubmissions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
@@ -36,9 +37,11 @@ import {
 } from './approvals.ts';
 import {
   blockText,
+  guardOf,
   LATER,
   markTaint,
   plan,
+  READ_ONLY,
   recordBlock,
   setAside,
   type ActionClass,
@@ -52,8 +55,9 @@ import type { ToolCards } from './read.ts';
 import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
+import type { Trip } from './breaker.ts';
 import type { StepDoor } from './step-door.ts';
-import { entriesSince, type Unfinished } from './turn-end.ts';
+import { entriesSince, TOO_MANY, type Unfinished } from './turn-end.ts';
 
 export interface AiToolWho {
   sessionId: string;
@@ -88,7 +92,7 @@ export interface AiToolCall extends AiToolWho {
 export interface CallSource {
   /** 定时自己跑的没有人说话 */
   said?: { entryId: number; via: LoginClient | null };
-  confirmed?: { by: string; via: LoginClient };
+  confirmed?: ActionVia['confirmed'];
 }
 
 /** 本回合的一次工具调用：模型看到的调用编号 → 哪个工具、成没成、返回给模型的文字 */
@@ -139,12 +143,19 @@ export interface AiTool {
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
-  fields?(args: object): AiCardField[];
+  fields?(args: object, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
   /** text 和 images 给模型，cards 给人看、模型看不到 */
   run(
     args: object,
     call: AiToolCall,
-  ): Promise<{ text: string; images?: FittedImage[]; resultRef?: string; cards?: ToolCards }>;
+  ): Promise<{
+    text: string;
+    images?: FittedImage[];
+    resultRef?: string;
+    cards?: ToolCards;
+    /** 没做：按业务规则退回来了 */
+    refused?: true;
+  }>;
   /** 回合停下时这次调用还没有结果：让正替它跑着的东西也停下。不写就是没有东西在别处跑着 */
   halt?(args: object, call: AiToolCall): Promise<void>;
 }
@@ -157,7 +168,7 @@ export const defineAiTool = <P extends object>(
   > & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
-    fields?(args: ToolArgs<P>): AiCardField[];
+    fields?(args: ToolArgs<P>, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
     refuse?(args: ToolArgs<P>, who: AiToolWho): Promise<string | null>;
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     effectOf?(args: ToolArgs<P>, approved: boolean): ReturnType<NonNullable<AiTool['effectOf']>>;
@@ -241,9 +252,13 @@ export interface ToolDeps {
   /** 自动审查；没有就转给人 */
   reviewer: AiReviewer | null;
   session(conversationId: ConversationId): Promise<AiToolSession>;
+  /** 停下这一回合 */
+  trip: Trip;
 }
 
 const CARD = 'cc.approval_id';
+/** 这次调用改了什么，做完写进结果给人看 */
+const DID = 'cc.did';
 
 export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
   return defineTool<object>({
@@ -291,6 +306,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
       });
       const { id: sessionId, ownerUserId, kind } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
+      const did = await api.memo<string>(DID, context);
       const { effect, taints } = t.effectOf?.(args, approvalId !== undefined) ?? t;
       const late = AbortSignal.timeout(d.settings.toolCallMs);
       const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, late]) : late;
@@ -363,7 +379,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               ...(source ? { source } : {}),
               ...(approvalId === undefined ? {} : { approved: true }),
             });
-            return { value: r, resultRef: r.resultRef };
+            return { value: r, resultRef: r.resultRef, refused: r.refused };
           },
         );
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
@@ -384,7 +400,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             ? `${r.text}\n[call id: ${api.callId}]`
             : r.text,
           false,
-          r.cards,
+          did ? { ...r.cards, did, ...(r.refused ? { refused: true } : {}) } : r.cards,
           r.images,
         );
       } catch (e) {
@@ -480,7 +496,8 @@ async function decide(
       d,
       session,
       at,
-      live?.run?.inputs[0],
+      { conversationId: api.conversationId, ...live?.run },
+      (did) => api.memo(DID, did, context),
       () => (said ??= turnSaid(api, live?.run?.first, call.id, context)),
     );
     if (ruled) return ruled;
@@ -494,6 +511,7 @@ async function decide(
         sleep: { signals: [ApprovalSettled.key(APPROVAL_KEY)], until: gate.expiresAt },
       };
     case 'approved':
+      if (await lookOnly(tool, args, session, d, inTx)) return { block: blockText(READ_ONLY) };
       await api.memo(CARD, gate.id, context);
       return undefined;
     case 'voided':
@@ -514,7 +532,8 @@ async function rule(
   d: ToolDeps,
   session: AiToolSession,
   at: { sessionId: string; callKey: string },
-  turn: number | undefined,
+  run: { conversationId: ConversationId; inputs?: readonly number[]; first?: number },
+  keep: (did: string) => Promise<unknown>,
   said: () => Promise<Said>,
 ): Promise<{ block: string } | null> {
   const who = {
@@ -538,10 +557,22 @@ async function rule(
   if (refused) return { block: refused };
   const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
   const action = await tool.describe(args, who);
+  // 一次回答里改满了就停下来问人（docs/10 §6.4）；修单的任务在自己的电脑和分支上改，有它自己的上限
+  if (cls.tier !== 'read' && !tool.env && session.kind !== 'task') {
+    const full = await inTx(
+      async (tx) =>
+        (await changedIn(tx, d.lease.durableSessionId, run)) >= (await guardOf(tx)).max_changes,
+    );
+    if (full) {
+      d.trip(run.conversationId, 'too_many_changes');
+      return { block: TOO_MANY };
+    }
+    await keep(action);
+  }
   const g: GuardInput = {
     ...at,
     ownerUserId: session.ownerUserId,
-    turn,
+    turn: run.inputs?.[0],
     tool: tool.name,
     args,
     action,
@@ -549,12 +580,13 @@ async function rule(
     task: session.kind === 'task',
   };
   const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
+  const fields = (await tool.fields?.(args, who)) ?? [];
   const card = (more: Partial<CardDraft>): CardDraft => ({
     ...at,
     toolName: tool.name,
     args,
     description: action,
-    fields: tool.fields?.(args) ?? [],
+    fields,
     rationale: null,
     tier: cls.tier,
     riskLevel: HIGH_RISK.includes(cls.tier) ? 'high' : 'normal',
@@ -576,7 +608,10 @@ async function rule(
     if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.via }));
     return { ...p, gateway };
   });
-  if (p.kind === 'block') return { block: blockText(p.block) };
+  if (p.kind === 'block') {
+    if (p.block.reason === READ_ONLY.reason && g.task) d.trip(run.conversationId, 'read_only');
+    return { block: blockText(p.block) };
+  }
   // 要人看的卡带上 AI 自己说的话；直接做的不读会话记录
   if (p.kind === 'ask') {
     const { rationale } = await said();
@@ -698,6 +733,42 @@ async function turnSoFar(
   return { calls, said: said.join('\n\n') };
 }
 
+/** 这一回合已经改了几处：结果里写着改了什么、又真做成了的 */
+async function changedIn(
+  tx: Orm,
+  durableSessionId: string,
+  run: { conversationId: ConversationId; first?: number },
+): Promise<number> {
+  if (run.first === undefined) return 0;
+  const details = sql`${aiRecordEntries.record} -> 'model' -> 0 -> 'details'`;
+  return tx.$count(
+    aiRecordEntries,
+    and(
+      eq(aiRecordEntries.durableSessionId, durableSessionId),
+      eq(aiRecordEntries.conversationId, Number(run.conversationId)),
+      gte(aiRecordEntries.id, run.first),
+      sql`${details} ->> 'did' is not null and ${details} ->> 'refused' is null`,
+    ),
+  );
+}
+
+/** 等人点确认的时候管理员打开了「AI 只能看、不能改」：点了也不做 */
+async function lookOnly(
+  tool: AiTool,
+  args: object,
+  session: AiToolSession,
+  d: ToolDeps,
+  inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
+): Promise<boolean> {
+  if (!(await inTx(guardOf)).read_only) return false;
+  const who = {
+    sessionId: session.id,
+    userId: session.ownerUserId,
+    workspaceId: d.lease.workspaceId,
+  };
+  return ((await tool.classify?.(args, who))?.tier ?? TIER_OF[tool.effect]) !== 'read';
+}
+
 /** 这次调用照的是这一回合里人说的最后一句；那句话从哪种客户端来，收件时按登录身份记着 */
 async function sourceOf(
   tx: Orm,
@@ -744,12 +815,25 @@ async function sourceOf(
       : [];
   const [card] = approvalId
     ? await tx
-        .select({ by: aiApprovals.decidedBy, via: aiApprovals.decidedVia })
+        .select({
+          by: aiApprovals.decidedBy,
+          via: aiApprovals.decidedVia,
+          text: aiApprovals.systemDescription,
+          fields: aiApprovals.fields,
+        })
         .from(aiApprovals)
         .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
     : [];
   return {
     ...(entry ? { said: { entryId: entry.id, via: (from?.channel as LoginClient) ?? null } } : {}),
-    ...(card ? { confirmed: { by: card.by!, via: card.via as LoginClient } } : {}),
+    ...(card
+      ? {
+          confirmed: {
+            by: card.by!,
+            via: card.via as LoginClient,
+            card: { text: card.text, fields: card.fields as AiCardField[] },
+          },
+        }
+      : {}),
   };
 }

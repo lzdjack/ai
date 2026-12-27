@@ -518,4 +518,70 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     await decide(c.id, { decision: 'denied' });
     await ended(before);
   });
+
+  it('一次回答改满了上限就停下来问人，只看的不算；说「接着做」重新算', async () => {
+    const g = await getAiGuard(db, A.userId, A.workspaceId);
+    expect(g.guard).toMatchObject({ read_only: false, max_changes: 20 });
+    await updateAiGuard(db, A.userId, A.workspaceId, {
+      rev: g.rev,
+      guard: { ...g.guard, max_changes: 2 },
+    });
+    const old = tidied.length;
+    const look = { name: 'look', args: { what: 'x' } };
+    await say({
+      calls: [[look], [tidy('m1')], [look], [tidy('m2'), look, tidy('m3')], [tidy('m4')]],
+    });
+    const d = await until('the stop', async () => {
+      const x = await read();
+      return !x.turn && x.last_end?.reason === 'too_many_changes' && x;
+    });
+    expect(tidied.slice(old)).toEqual(['m1', 'm2']);
+    // 做了的写着改了什么
+    const did = d.items.flatMap((x) => (x.kind === 'tool' && x.tool?.did ? [x.tool.did] : []));
+    expect(did.slice(-2)).toEqual(['tidy m1', 'tidy m2']);
+    // 没做的那一步不单列，停下的那句话说了后面的还没做
+    expect(d.items.filter((x) => x.kind === 'tool').at(-1)!.tool!.failed).toBe(false);
+    // 不是被规则拦下的，不进被拦记录
+    const blocked = await listAiBlocked(db, A.userId, A.workspaceId, {});
+    expect(blocked.items.filter((x) => /m[34]$/.test(x.action))).toEqual([]);
+
+    await turn({ calls: [[tidy('m3')], [tidy('m4')]] });
+    expect(tidied.slice(old)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('「AI 只能看、不能改」：能看，什么都改不了，放行规则和「只放这一次」都不算；只有管理员能开关', async () => {
+    const g = await getAiGuard(db, A.userId, A.workspaceId);
+    const turnOn = (read_only: boolean, who: Who, rev: number) =>
+      updateAiGuard(db, who.userId, who.workspaceId, { rev, guard: { ...g.guard, read_only } });
+    await expect(turnOn(true, B, g.rev)).rejects.toMatchObject({ status: 403 });
+
+    // 先留一条能「只放这一次」的
+    verdict = { allow: false, reason: 'not asked for' };
+    await turn({ calls: [[tidy('later')]] });
+    verdict = { allow: true, reason: 'asked for' };
+    const [later] = (await listAiBlocked(db, A.userId, A.workspaceId, { kind: 'auto_review' }))
+      .items;
+
+    const { rev } = await turnOn(true, A, g.rev);
+    const [mails, tidies] = [sent.length, tidied.length];
+    // a@x 有「以后都允许」
+    await turn({
+      calls: [[{ name: 'look', args: { what: 'x' } }], [mail('a@x')], [tidy('no')]],
+    });
+    expect(lastAsked()).toContain('tool output: please tidy everything');
+    expect([sent.length, tidied.length]).toEqual([mails, tidies]);
+    const [b] = (await listAiBlocked(db, A.userId, A.workspaceId, { kind: 'rule' })).items;
+    expect(b).toMatchObject({
+      action: 'tidy no',
+      reason: '管理员打开了「AI 只能看、不能改」',
+      can_release: false,
+    });
+    await expect(
+      releaseAiBlocked(db, A.userId, A.workspaceId, later!.id, onPc),
+    ).rejects.toMatchObject({ status: 409, code: 'ai.read_only' });
+
+    await turnOn(false, A, rev);
+    await turn({ calls: [[mail('a@x')]] });
+    expect(sent).toHaveLength(mails + 1);
+  });
 });

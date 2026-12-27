@@ -199,6 +199,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       door,
       reviewer: d.reviewer,
       session: sessionOf,
+      trip,
     };
     const tools = triage
       ? d.tools.filter((t) => forTriage(t, triage))

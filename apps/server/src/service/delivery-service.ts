@@ -51,6 +51,7 @@ import {
   type RollbackVerification,
   type MergeReviewRequest,
   type RetestRequest,
+  type StartedTestRelease,
   type RetryDeliveryRequest,
   type RunWhenFacts,
   type StartTestReleaseRequest,
@@ -568,6 +569,56 @@ export const ownPeople = async (tx: Tx, ticket: { id: string; createdBy: string 
     ...(await assigneesOf(tx, ticket.id)),
   ]),
 ];
+
+/** What was said, against the real names: the whole name first, then a name it is part of. */
+function namedIn<T extends { id: string; name: string }>(all: T[], said: string, what: string): T {
+  const want = said.trim().toLowerCase();
+  const byId = all.find((x) => x.id === want);
+  if (byId) return byId;
+  const same = all.filter((x) => x.name.trim().toLowerCase() === want);
+  const found = same.length ? same : all.filter((x) => x.name.toLowerCase().includes(want));
+  if (found.length === 1) return found[0]!;
+  const problems = (found.length ? found : all).slice(0, 20).map((x) => x.name);
+  throw new ApiFailure(
+    found.length ? 409 : 404,
+    `delivery.${what}_${found.length ? 'ambiguous' : 'not_found'}`,
+    { said, names: problems.join(tr('ob.list_sep')), problems },
+  );
+}
+
+/** The project's test environment said by name (a page gives the id). */
+export async function testEnvironmentNamed(tx: Tx, projectId: string, said: string) {
+  const all = await tx
+    .select({ id: environments.id, name: environments.name })
+    .from(environments)
+    .where(
+      and(
+        eq(environments.projectId, projectId),
+        eq(environments.envTier, 'test_gate'),
+        isNull(environments.deletedAt),
+      ),
+    )
+    .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
+  return namedIn(all, said, 'environment').id;
+}
+
+/** Who is to retest, said by name (a page gives the id): someone here who sees the project. */
+export async function testerNamed(tx: Tx, projectId: string, said: string) {
+  const all = await tx
+    .select({ id: users.id, name: users.displayName })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(
+      and(
+        eq(workspaceMembers.status, 'active'),
+        eq(workspaceMembers.accountType, 'human'),
+        isNull(workspaceMembers.deletedAt),
+        sql`${projectId}::uuid = any(app_visible_to(${users.id}))`,
+      ),
+    )
+    .orderBy(asc(users.displayName));
+  return namedIn(all, said, 'tester').id;
+}
 
 /**
  * Who retests when nobody is picked (repo_targets.retest_policy): one person, never "anyone".
@@ -1109,14 +1160,6 @@ async function gapsNow(
   });
 }
 
-export const startTestRelease = (
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  req: StartTestReleaseRequest,
-) => inWorkspace(db, userId, ws, (tx, ctx) => startDelivery(tx, ctx, userId, ticketId, req));
-
 /** The round `userId` passes goes on by itself, unless its workflow takes every step by hand (U9). */
 const goesOn = (graph: WorkflowGraph | null) => {
   const chain = graph && workflowChain(graph);
@@ -1140,8 +1183,15 @@ export async function startApproved(tx: Tx, ctx: ActorCtx, userId: string, ticke
   if (x?.t.status !== 'approved' || !x.round.workflowTemplateVersionId) return;
   if (!goesOn(await graphOfVersion(tx, x.round.workflowTemplateVersionId))) return;
   try {
-    await tx.transaction((sp) =>
-      startDelivery(sp, ctx, userId, ticketId, { round_no: x.round.roundNo }),
+    await tx.transaction(async (sp) =>
+      startDelivery(
+        sp,
+        ctx,
+        userId,
+        await planDelivery(sp, userId, await lockedTicket(sp, ticketId), {
+          round_no: x.round.roundNo,
+        }),
+      ),
     );
   } catch (e) {
     if (!(e instanceof ApiFailure)) throw e;
@@ -1223,21 +1273,26 @@ async function reviewsMrs(
   return true;
 }
 
-async function startDelivery(
+/** The delivery of this round that is already going, if there is one. */
+export async function deliveryGoing(tx: Tx, ticketId: string, roundNo: number) {
+  const f = await latestFlow(tx, ticketId);
+  if (f?.status !== 'running') return null;
+  const [r] = await tx.select().from(rounds).where(eq(rounds.id, f.roundId!));
+  return r?.roundNo === roundNo ? f.id : null;
+}
+
+/**
+ * Everything the delivery of this round would do, worked out before anything starts: what stands in the
+ * way is thrown. The check of 「发测试」, its confirmation card and the start itself all read this one.
+ */
+export async function planDelivery(
   tx: Tx,
-  ctx: ActorCtx,
   userId: string,
-  ticketId: string,
+  t: typeof tickets.$inferSelect,
   req: StartTestReleaseRequest,
-): Promise<{ flow_id: string; release_task_id?: string; release_no?: string }> {
-  const t = await lockedTicket(tx, ticketId);
-  const running = await latestFlow(tx, t.id);
-  // the same click from another device lands on the same task
-  if (running?.status === 'running') {
-    const [r] = await tx.select().from(rounds).where(eq(rounds.id, running.roundId!));
-    if (r?.roundNo === req.round_no) return { flow_id: running.id };
+) {
+  if ((await latestFlow(tx, t.id))?.status === 'running')
     throw new ApiFailure(409, 'delivery.already_running');
-  }
   if (t.status !== 'approved' || t.currentRound !== req.round_no)
     throw new ApiFailure(409, 'delivery.not_approved');
   // the report was withdrawn on its platform: a fixer decides first (M2k-1)
@@ -1321,7 +1376,26 @@ async function startDelivery(
       throw new ApiFailure(403, 'delivery.not_allowed');
     if (test) await needAccount(tx, userId, providers);
   }
+  return {
+    ticket: t,
+    round,
+    plan,
+    test,
+    /** the test environment, and whether there was more than one to pick from */
+    testEnv: test ? (testEnv ?? null) : null,
+    testEnvs: envs.filter((e) => e.envTier === 'test_gate').length,
+    /** who retests; null when this delivery has no retest */
+    testerId: inPlan(plan, 'retest') ? testerId : null,
+  };
+}
+export type DeliveryPlan = Awaited<ReturnType<typeof planDelivery>>;
 
+export async function startDelivery(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  { ticket: t, round, plan, test }: DeliveryPlan,
+): Promise<StartedTestRelease> {
   const flowId = await pgOrchestrator.startFlow(tx, ctx, {
     projectId: t.projectId,
     kind: 'delivery',
@@ -3366,7 +3440,7 @@ async function rollbacksAfter(
   return { rolled: out, wentBack };
 }
 
-async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {
+export async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {
   const want = [...new Set(ids.filter((x): x is string => !!x))];
   if (!want.length) return {};
   const rows = await tx

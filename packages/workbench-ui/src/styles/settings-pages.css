@@ -553,6 +553,15 @@
 }
 
 /* 全局 AI → AI 同事能做什么（定稿图 PC-设置-全局AI-AI同事能做什么、被拦记录） */
+.aig-look {
+  padding-bottom: 9px;
+}
+.aig-look .cc-switch {
+  flex: none;
+}
+.aig-on {
+  border-color: color-mix(in srgb, var(--orange) 45%, var(--stroke));
+}
 .aig-caps {
   display: grid;
   grid-template-columns: 1fr 1fr;

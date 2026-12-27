@@ -116,7 +116,7 @@ const newTicket = (d: WorkToolDeps) =>
     effect: 'idempotent',
     // 只在云匠里记一条、随时能删，不出卡
     classify: () => ({ tier: 'workspace' }),
-    describe: (a) => a.text.slice(0, 200),
+    describe: (a) => tr('ai.card.create_ticket', { text: a.text.slice(0, 200) }),
     run: (a, call) =>
       refusing(async () => {
         if ((await sessionOf(d, call))?.kind === 'task') return Refused('task.not_here');

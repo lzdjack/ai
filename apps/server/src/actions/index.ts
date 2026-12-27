@@ -2,5 +2,6 @@
 // 的（`cc/boundaries` 管着）。
 import { checkActions } from './define.ts';
 import { sendBack } from './item/send-back.ts';
+import { toTest } from './release/to-test.ts';
 
-export const ACTIONS = checkActions([sendBack]);
+export const ACTIONS = checkActions([sendBack, toTest]);

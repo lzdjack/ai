@@ -939,7 +939,7 @@ async function runOne(db: Db, lease: Lease) {
   });
 }
 
-/** 等电脑、等额度的任务到了最长时间，隔多久再看一次 */
+/** 等电脑、等额度、等「只能看」关掉的任务到了最长时间，隔多久再看一次 */
 const HOLD_MS = 5 * 60_000;
 
 /** 断了的任务到点接着做：以负责人的身份发一条；还没等到的再排一次，等的时间不算进最长时间 */
@@ -959,7 +959,11 @@ async function resumeStep(db: Db, lease: Lease, step: Extract<Step, { kind: 'res
         r.every,
       );
     }
-    if (done === 'sent' && step.runId && ['computer', 'quota', 'credit'].includes(r.wait ?? ''))
+    if (
+      done === 'sent' &&
+      step.runId &&
+      ['computer', 'quota', 'credit', 'read_only'].includes(r.wait ?? '')
+    )
       await giveBackTime(tx, step.runId, Date.now() - r.since);
     await completeWork(tx, lease, 'done');
   });

@@ -1254,9 +1254,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     setTab(at);
     setDock('chat');
   };
-  const sendBackHere = (id: string) => {
-    setSendBackOn(id);
-    openTicket(id, 'chat');
+  const fillHere = (id: string, action: string) => {
+    if (action === 'item.send_back') setSendBackOn(id);
+    openTicket(id, action.startsWith('release.') ? 'release' : 'chat');
   };
   // the other results that wait for the caller, beside the one that is open
   const waitingMine = items.filter(
@@ -1284,7 +1284,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       setDock('ai');
     },
     goTicket: (id) => openTicket(id, 'chat'),
-    goSendBack: (id) => sendBackHere(id),
+    goFill: fillHere,
     goLink: (href) => {
       if (href.startsWith('/tickets')) setDock('chat');
       else if (href.startsWith('/releases')) setDock('release');
@@ -1508,7 +1508,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           sources={Object.values(sourceNames).map((x) => x.name)}
           open={aiOpen.id}
           openAt={aiOpen.at ?? null}
-          onSendBack={sendBackHere}
+          onFill={fillHere}
           onOpenTicket={(id, at) => openTicket(id, at ?? 'chat')}
           onChanged={() => {
             void loadList();

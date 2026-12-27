@@ -58,6 +58,7 @@ import {
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, updateRow } from '../db/write.ts';
+import { guardOf } from '../ai/guard.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { outOfCredit } from '../ai/turn-end.ts';
 import type { AiWaker } from '../ai/wake.ts';
@@ -776,8 +777,10 @@ export async function completeTriageSubmissionTx(
     labels: 3,
     assignee: 4,
   };
+  // 「AI 只能看、不能改」打开着：建议照样留下，由人点采用
+  const readOnly = (await guardOf(tx)).read_only;
   const autoList = [...stored]
-    .filter((s) => !s.same_as_current && settings.apply[s.key] === 'auto')
+    .filter((s) => !readOnly && !s.same_as_current && settings.apply[s.key] === 'auto')
     .sort((a, b) => order[a.key] - order[b.key]);
 
   for (const s of autoList) {

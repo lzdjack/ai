@@ -14,6 +14,7 @@ import {
   tickets,
   workItems,
 } from '../db/schema/index.ts';
+import { guardOf } from '../ai/guard.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWorkerSettings } from '../ai/settings.ts';
 import { outOfCredit } from '../ai/turn-end.ts';
@@ -36,7 +37,10 @@ export type StepLimit =
   | 'too_many_blocks'
   | 'missing';
 
-const GIVE_UP: Record<Exclude<AiTurnEndReason, 'stopped'>, StepLimit> = {
+const GIVE_UP: Record<
+  Exclude<AiTurnEndReason, 'stopped' | 'too_many_changes' | 'read_only'>,
+  StepLimit
+> = {
   time_limit: 'timeout',
   step_limit: 'max_requests',
   same_call_failed: 'same_call_failed',
@@ -55,8 +59,8 @@ export interface Resume {
   order: number;
   /** 发出去的那条的编号（`resume:<停下时最后一条记录>:<第几次>`、`nudge:…`），下次停下时从它往后数 */
   msg: string;
-  /** 不算次数的等：电脑上线、频率恢复、充值、子任务做完 */
-  wait: 'computer' | 'quota' | 'credit' | 'children' | null;
+  /** 不算次数的等：电脑上线、频率恢复、充值、「AI 只能看、不能改」关掉、子任务做完 */
+  wait: 'computer' | 'quota' | 'credit' | 'read_only' | 'children' | null;
   since: number;
   every: number;
 }
@@ -129,7 +133,8 @@ export async function afterTaskTurn(
     task.nodeRunId && task.workflowInstanceId
       ? { flow_instance_id: task.workflowInstanceId, node_run_id: task.nodeRunId }
       : null;
-  if (end === 'stopped') return;
+  // 人停下的；一次改满了停下的只有对话
+  if (end === 'stopped' || end === 'too_many_changes') return;
   const [sent] = await tx
     .select({ order: aiInbox.orderNo, msg: aiInbox.clientMsgId })
     .from(aiInbox)
@@ -175,6 +180,8 @@ export async function afterTaskTurn(
   };
   const n = Number(times ?? 0);
 
+  // 「AI 只能看、不能改」打开着：等管理员关掉
+  if (end === 'read_only') return again('resume', n, s.taskWaitMs, 'read_only');
   // 电脑离线：等它上线，不算次数
   if (tail.computer && (!end || end === 'same_call_failed'))
     return again('resume', n, s.taskWaitMs, 'computer');
@@ -276,7 +283,7 @@ async function computerBack(tx: Tx, envId: string | null): Promise<boolean> {
 
 const SAY: Record<'resume' | 'nudge', string> = {
   resume:
-    'This task broke off (the model, the network or the computer was away) and is taken up again by the system. Look at what is already done on the branch and in the working folder, and go on from there on the same branch; do not start over.',
+    'This task broke off (the model, the network or the computer was away, or changes were switched off for a while) and is taken up again by the system. Look at what is already done on the branch and in the working folder, and go on from there on the same branch; do not start over.',
   nudge:
     'You stopped without handing anything in, and nobody is waiting to answer you. Go on by yourself: settle what is open with ask_person and default, finish, push, then call the tool that hands this task in. If part of it cannot be done, hand in the rest and say what is missing.',
 };
@@ -295,6 +302,7 @@ export async function resumeTask(tx: Tx, r: Resume): Promise<'gone' | 'wait' | '
     .where(eq(aiInbox.sessionId, r.session_id));
   if (t?.status !== 'active' || last?.order !== r.order) return 'gone';
   if (r.wait === 'computer' && !(await computerBack(tx, t.envId))) return 'wait';
+  if (r.wait === 'read_only' && (await guardOf(tx)).read_only) return 'wait';
   if (r.wait === 'children' && (await childrenBusy(tx, r.task_id))) return 'wait';
   const kids =
     r.wait === 'children'
@@ -333,12 +341,12 @@ export async function giveBackTime(tx: Tx, nodeRunId: string, waitedMs: number) 
     );
 }
 
-/** 到了最长时间，但任务正等着电脑、额度或充值：先不停，过一会儿再看 */
+/** 到了最长时间，但任务正等着电脑、额度、充值或「只能看」关掉：先不停，过一会儿再看 */
 export async function waitingToResume(tx: Tx, taskId: string): Promise<boolean> {
   const r = await tx.execute<{ ok: boolean }>(sql`
     select exists (select 1 from work_items
       where singleton_key like ${`${resumeKey(taskId)}%`} and status in ('queued', 'leased')
-        and payload->'resume'->>'wait' in ('computer', 'quota', 'credit')) as ok`);
+        and payload->'resume'->>'wait' in ('computer', 'quota', 'credit', 'read_only')) as ok`);
   return r.rows[0]?.ok === true;
 }
 

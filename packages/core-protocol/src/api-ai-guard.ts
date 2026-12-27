@@ -14,6 +14,10 @@ const Mode = Type.Enum(AI_TIER_MODES);
 
 export const AiGuard = Type.Object(
   {
+    /** AI 只能看、不能改：查和答照常，会改东西的一律不做；人自己点按钮不受影响 */
+    read_only: Type.Boolean(),
+    /** 一次回答里改满这么多处就停下来，等人说要不要接着做（docs/10 §6.4） */
+    max_changes: Type.Integer({ minimum: 1, maximum: 200 }),
     /** 空间级开关；关掉的谁都不能用 */
     capabilities: Type.Object(
       {
@@ -52,6 +56,8 @@ export type AiGuard = Static<typeof AiGuard>;
 
 /** 没改过设置的空间（D10；01 定稿图的默认值） */
 export const AI_GUARD_DEFAULTS: AiGuard = {
+  read_only: false,
+  max_changes: 20,
   capabilities: { computer: true, external_messages: true, local_run: true, local_direct: false },
   tiers: {
     read: 'direct',

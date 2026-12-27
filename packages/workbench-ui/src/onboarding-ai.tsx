@@ -118,7 +118,7 @@ export function SetupAiDrawer(p: {
                     {t('request.masked')}
                   </span>
                 ) : null}
-                {a.failed === 'no_model' ? (
+                {a.failed?.reason === 'no_model' ? (
                   <OfflineGuide />
                 ) : a.failed ? (
                   <div className="f13 ai-warn">{failedText(a.failed, t)}</div>

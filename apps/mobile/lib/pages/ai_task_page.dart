@@ -50,7 +50,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
     final l = L.of(context);
     final last = items.lastOrNull;
     final tool = last?.kind == AiItemKind.tool ? last?.tool : null;
-    final doing = tool == null ? null : aicToolLabel(l, tool.name, about: tool.about);
+    final doing = tool == null ? null : aicToolLabel(l, tool.name, about: tool.about, did: tool.did);
     if (!await confirmTaskStop(context, doing: doing)) return;
     await _do(ref.read(aiSessionProvider(widget.id).notifier).stop);
   }

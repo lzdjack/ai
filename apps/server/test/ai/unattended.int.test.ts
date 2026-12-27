@@ -23,6 +23,7 @@ import {
   type IntakeItem,
   type LaterAction,
   type StepAssignment,
+  type AiGuardView,
   type TicketDetail,
   type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
@@ -979,6 +980,34 @@ describe('断了自己接着做', () => {
     await su.query(`update ai_environments set state = 'online' where env_key = 'pc-1'`);
     d = await inReview(id);
     expect(d.rounds[0]!.resumed).toBe(1);
+    expect(await told(id, 'round_needs_help')).toEqual([]);
+  });
+
+  it('管理员打开「AI 只能看、不能改」：什么都没改就停下，不算次数也不交给人；关掉了自己接着做', async () => {
+    const lookOnly = async (on: boolean) => {
+      const { rev, guard } = (await call('GET', '/ai-guard')).body as unknown as AiGuardView;
+      const r = await call('PUT', '/ai-guard', { rev, guard: { ...guard, read_only: on } });
+      expect(r.status).toBe(200);
+    };
+    await lookOnly(true);
+    const title = '按钮点了没反应';
+    const id = await arrives(title, [...done]);
+    await until('the stop', async () => {
+      const r = await su.query<{ session_id: string }>(
+        'select session_id from ai_tasks where work_item_id = $1',
+        [id],
+      );
+      if (!r.rows[0]) return false;
+      const x = await readAiSession(db, D, r.rows[0].session_id, {});
+      return !x.turn && x.last_end?.reason === 'read_only';
+    });
+    await wait(1_000);
+    // 写验收检查的那一步就停下了，还没轮到改代码
+    expect(scripts.get(title)).toHaveLength(done.length);
+    expect((await detail(id)).rounds[0]).toMatchObject({ status: 'fixing', resumed: 0 });
+
+    await lookOnly(false);
+    await inReview(id);
     expect(await told(id, 'round_needs_help')).toEqual([]);
   });
 

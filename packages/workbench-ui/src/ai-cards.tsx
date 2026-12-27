@@ -29,11 +29,13 @@ import { hm } from './intake-parts.tsx';
 import { shortTime } from './ticket-map.ts';
 
 /** 有这个词条用它，没有用备用的（原因、工具名可能比词条多） */
-/** 「做了一步」的说法；看附件时说看的是哪一个 */
+/** 「做了一步」的说法：改了东西的说改了什么，看附件时说看的是哪一个 */
 export const toolLabel = (t: Translate, tool: AiItem['tool']) =>
-  tool?.about
-    ? t('aic.tool.saw', { name: tool.about })
-    : tOr(t, `aic.tool.${tool?.name ?? ''}`, 'aic.tool.other');
+  tool?.did
+    ? tool.did
+    : tool?.about
+      ? t('aic.tool.saw', { name: tool.about })
+      : tOr(t, `aic.tool.${tool?.name ?? ''}`, 'aic.tool.other');
 
 export const tOr = (
   t: Translate,

@@ -154,6 +154,17 @@ final aiSettingsProvider = AsyncNotifierProvider.autoDispose<AiSettingsNotifier,
   AiSettingsNotifier.new,
 );
 
+/// AI 同事能做什么（设置 → 全局 AI）：手机上只看
+final aiGuardProvider = FutureProvider.autoDispose<AiGuardView>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  try {
+    return await ref.read(apiProvider).aiGuard.getWorkspacesAiGuard(ws: ws);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
 class AiSettingsNotifier extends AsyncNotifier<AiSettingsView> {
   @override
   Future<AiSettingsView> build() async {

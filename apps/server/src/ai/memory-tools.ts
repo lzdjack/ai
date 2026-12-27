@@ -5,6 +5,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { aiSessions } from '../db/schema/index.ts';
 import { aiRemember } from '../service/ai-memory-service.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { tr } from '../service/i18n.ts';
 import { placeNamed } from '../service/teach-service.ts';
 import { acting, Refused, type WorkToolDeps } from './as-owner.ts';
 import { why } from './teach-tools.ts';
@@ -37,7 +38,7 @@ const rememberTool = (d: WorkToolDeps) =>
     }),
     effect: 'idempotent',
     needsTurn: true,
-    describe: (a) => a.text,
+    describe: (a) => tr('ai.card.remember', { text: a.text }),
     run: (a, call) =>
       saying(async () => {
         const r = await acting(d, call, async (tx) => {
@@ -68,6 +69,7 @@ const rememberTool = (d: WorkToolDeps) =>
         if (!r)
           return {
             text: 'Not done: memories are written only in the main conversation or a topic.',
+            refused: true,
           };
         return {
           text:

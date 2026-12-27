@@ -623,7 +623,7 @@ class AiAsked {
   String answer = '';
   String? at;
   bool pending = false;
-  AiTurnEndReason? failed;
+  End? failed;
 
   /// the last suggestion a tool handed back, with its item's id
   ({int id, AiSuggestion card})? suggestion;
@@ -649,7 +649,7 @@ List<AiAsked> askedAbout(AiSessionView v, bool Function(AiRef r) match) {
       if (x.suggestion != null) cur.suggestion = (id: x.id, card: x.suggestion!);
       if (x.explanation != null) cur.explanation = x.explanation;
     } else if (x.kind == AiItemKind.turnEnd && x.end != null) {
-      cur.failed = x.end!.reason;
+      cur.failed = x.end;
     }
   }
   // the last question, its turn still going: being answered
@@ -680,12 +680,16 @@ class AiDraftNotifier extends Notifier<String?> {
 }
 
 /// Why a turn ended before it answered, in the reader's words.
-String aicEndReason(L l, AiTurnEndReason r) => switch (r) {
+String aicEndReason(L l, End e) => switch (e.reason) {
   AiTurnEndReason.stopped => l.aicEndStopped,
   AiTurnEndReason.timeLimit => l.aicEndTimeLimit,
   AiTurnEndReason.stepLimit => l.aicEndStepLimit,
   AiTurnEndReason.sameCallFailed => l.aicEndSameCallFailed,
   AiTurnEndReason.tooManyBlocks => l.aicEndTooManyBlocks,
+  AiTurnEndReason.tooManyChanges => l.aicEndTooManyChanges(
+    e.calls.where((k) => k.outcome == AiCallOutcome.done).length,
+  ),
+  AiTurnEndReason.readOnly => l.aicEndReadOnly,
   AiTurnEndReason.modelError => l.aicEndModelError,
   AiTurnEndReason.noModel => l.aicEndNoModel,
   _ => l.aicEndInterrupted,
@@ -760,7 +764,7 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
         out.add(TopicLookup(look, hidden: lookupHidden(look) || (before is TopicLookup && before.hidden)));
         if (before is TopicLookup) before.hidden = false;
       case AiItemKind.turnEnd when x.end != null:
-        say(aicEndReason(l, x.end!.reason), x.at, TopicAnswerState.failed);
+        say(aicEndReason(l, x.end!), x.at, TopicAnswerState.failed);
       case AiItemKind.segment || AiItemKind.compaction:
         answer = null;
       default:

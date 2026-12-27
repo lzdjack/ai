@@ -8,6 +8,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type { Static, TObject } from 'typebox';
 import type { ActorCtx, Tx } from '../db/client.ts';
+import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
 
 /** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
@@ -23,8 +24,10 @@ export interface TargetKind<T extends TargetRow> {
 
 /** 为什么现在不能做；code 的话在词条 `error.<code>` 里 */
 export interface Refusal {
-  status: 400 | 403 | 404 | 409;
+  status: number;
   code: string;
+  /** 那句话里要填的，和页面接着要用的 */
+  data?: unknown;
 }
 
 export interface ActionSpec<I extends TObject, T extends TargetRow> {
@@ -65,10 +68,25 @@ export interface ActionSpec<I extends TObject, T extends TargetRow> {
   ): Promise<Record<string, unknown>>;
   /** level 为 undoable 时必填 */
   undo?(tx: Tx, ctx: ActorCtx, userId: string, result: Record<string, unknown>): Promise<void>;
-  /** 要问人时确认卡上写的话 */
-  card(args: Static<I>): { text: string; fields: AiCardField[] };
+  /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
+  card(tx: Tx, userId: string, target: T, args: Static<I>): Promise<ActionCard>;
+}
+export interface ActionCard {
+  text: string;
+  fields: AiCardField[];
 }
 export type Action = ActionSpec<TObject, TargetRow>;
+
+/** 用 service 里算「现在能不能做」的那段代码当 check：它抛出的就是原因 */
+export async function refusalFrom(fn: () => Promise<unknown>): Promise<Refusal | null> {
+  try {
+    await fn();
+    return null;
+  } catch (e) {
+    if (e instanceof ApiFailure) return { status: e.status, code: e.code, data: e.data };
+    throw e;
+  }
+}
 
 export const defineAction = <I extends TObject, T extends TargetRow>(a: ActionSpec<I, T>): Action =>
   a as unknown as Action;

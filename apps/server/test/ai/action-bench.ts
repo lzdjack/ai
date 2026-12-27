@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ACTION_KEY_HEADER,
+  KERNEL_COMMAND,
   LAYOUT_BUTTON_TOOLS,
+  type AiGuardView,
   type AiSessionDetail,
   type ApiError,
   type CardPressResult,
@@ -15,17 +17,28 @@ import {
   type UiSpec,
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
-import type { Action } from '../../src/actions/define.ts';
+import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
+import { toTest } from '../../src/actions/release/to-test.ts';
+import { cardOf } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { DO_ACTION } from '../../src/ai/action-tools.ts';
+import type { CallSource } from '../../src/ai/tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
 import { createDb, withWorkspaceTx } from '../../src/db/client.ts';
 import type { LoginClient } from '../../src/db/events.ts';
-import { repos, repoTargets } from '../../src/db/schema/index.ts';
+import {
+  connectors,
+  environments,
+  releaseConfigs,
+  repos,
+  repoTargets,
+  reviews,
+  roundRepoSlices,
+} from '../../src/db/schema/index.ts';
 import { insertRow } from '../../src/db/write.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import {
@@ -52,6 +65,8 @@ export interface DemoSpace extends Space {
   outsider: string;
   /** 例子里的单号 → 编号 */
   items: Map<string, string>;
+  /** 例子里说到的环境、人的名字 → 编号：页面上是从下拉框里选的 */
+  picked: Map<string, string>;
 }
 
 /** 做完的样子：改了哪些数据，或者为什么没做 */
@@ -65,8 +80,21 @@ export type Changes = Record<string, { before: string[]; after: string[] }>;
 /** 页面上专门的按钮走自己的接口，一起比；没有专门接口的，按卡上的按钮比 */
 const PAGE_BUTTONS: Record<
   string,
-  (t: TicketDetail, args: Args) => { url: string; body: object; button: string }
+  (
+    t: TicketDetail,
+    args: Args,
+    picked: Map<string, string>,
+  ) => { url: string; body: object; button: string }
 > = {
+  'release.to_test': (t, args, picked) => ({
+    button: '发布页「发测试」',
+    url: `/tickets/${t.id}/delivery/test`,
+    body: {
+      round_no: t.rounds.at(-1)!.round_no,
+      ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
+      ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
+    },
+  }),
   'item.send_back': (t, args) => {
     const r = t.rounds.at(-1)!;
     return {
@@ -259,19 +287,21 @@ export async function actionBench() {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  async function demoSpace(): Promise<DemoSpace> {
+  /** `ready`：单子都到了这个操作能做的那一步；不写就都在等审核 */
+  async function demoSpace(ready?: Action): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
-    await withWorkspaceTx(db, base, async (tx, ctx) => {
+    const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, repos, {
         sourceType: 'local',
         path: 'demo/web',
         cloneUrl: 'file:///nowhere/web.git',
         defaultBranch: 'main',
       });
-      await insertRow(tx, ctx, repoTargets, {
+      const target = await insertRow(tx, ctx, repoTargets, {
         projectId: base.projectId,
         repoId: r.id,
+        testBranch: 'test',
         probeState: 'done',
         autoDetectedMeta: {
           default_branch: 'main',
@@ -279,6 +309,7 @@ export async function actionBench() {
           asset_url_patterns: [],
         },
       });
+      return { repoId: r.id, targetId: target.id };
     });
     const items = new Map<string, string>();
     for (const no of itemsSaid()) items.set(no, await deliveredItem(base, no));
@@ -286,11 +317,94 @@ export async function actionBench() {
       await member(base.workspaceId, `${slug}-viewer`, base.projectId),
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
+    const picked = new Map<string, string>();
+    if (ready?.id === toTest.id) await readyToTest(base, { repoId, targetId, items, picked });
     await putButtons(base);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])
       await ensureMain(db, { userId, workspaceId: base.workspaceId });
-    return { ...base, slug, viewer, outsider, items };
+    return { ...base, slug, viewer, outsider, items, picked };
+  }
+
+  /** 单子都审核通过了，还没发；有两个测试环境、能发布的设置和一位测试 */
+  async function readyToTest(
+    s: Space,
+    o: {
+      repoId: string;
+      targetId: string;
+      items: Map<string, string>;
+      picked: Map<string, string>;
+    },
+  ) {
+    const { rows: people } = await su.query<{ id: string }>(
+      'insert into users (email, display_name) values ($1, $2) returning id',
+      [`tester-${s.workspaceId}@test.local`, '王敏'],
+    );
+    const tester = people[0]!.id;
+    o.picked.set('王敏', tester);
+    await su.query('insert into workspace_members (workspace_id, user_id) values ($1, $2)', [
+      s.workspaceId,
+      tester,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
+       values ($1, $2, 'core:tickets:view', 'project', $3)`,
+      [s.workspaceId, tester, s.projectId],
+    );
+    await withWorkspaceTx(db, s, async (tx, ctx) => {
+      for (const [i, [envCode, name, envTier]] of (
+        [
+          ['test', '测试环境', 'test_gate'],
+          ['pre', '预发环境', 'test_gate'],
+          ['prod', '正式环境', 'production'],
+        ] as const
+      ).entries()) {
+        const e = await insertRow(tx, ctx, environments, {
+          projectId: s.projectId,
+          envCode,
+          name,
+          envTier,
+          entryUrl: `http://${envCode}.test/`,
+          sortOrder: i,
+        });
+        o.picked.set(name.replace('环境', ''), e.id);
+      }
+      const c = await insertRow(tx, ctx, connectors, {
+        name: '命令发布',
+        pluginId: KERNEL_COMMAND,
+        category: 'release',
+      });
+      await insertRow(tx, ctx, releaseConfigs, {
+        projectId: s.projectId,
+        repoTargetId: o.targetId,
+        providerConnectorId: c.id,
+        targetRef: {},
+      });
+      for (const [no, id] of o.items) {
+        const { rows } = await su.query<{ id: string }>(
+          `with t as (update tickets set status = 'approved' where id = $1)
+           select id from rounds where ticket_id = $1`,
+          [id],
+        );
+        const roundId = rows[0]!.id;
+        await insertRow(tx, ctx, roundRepoSlices, {
+          projectId: s.projectId,
+          roundId,
+          repoId: o.repoId,
+          branch: `fix/main/${no}`,
+          startSha: 'b'.repeat(40),
+          headSha: 'a'.repeat(40),
+        });
+        await insertRow(tx, ctx, reviews, {
+          projectId: s.projectId,
+          roundId,
+          deliveryDigest: 'digest-1',
+          reviewRev: 0,
+          result: 'approved',
+          reviewerId: s.userId,
+        });
+      }
+    });
   }
 
   /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
@@ -470,7 +584,7 @@ export async function actionBench() {
     const seen = pages.get(id) ?? (await call(s, s.userId, 'GET', `/tickets/${id}`));
     if (seen.status !== 200) throw new Error(`no page to press on: ${JSON.stringify(seen.body)}`);
     pages.set(id, seen);
-    const b = PAGE_BUTTONS[a.id]!(seen.body as TicketDetail, args);
+    const b = PAGE_BUTTONS[a.id]!(seen.body as TicketDetail, args, s.picked);
     return call(s, userId, 'POST', b.url, { ...o, body: b.body });
   }
 
@@ -497,7 +611,10 @@ export async function actionBench() {
       ? { name: a.at_hand!, args: args as never }
       : { name: DO_ACTION, args: { action: a.id, arguments: args } as never };
 
-  /** 和 AI 同事说一句：假模型照剧本调工具。`unasked`：审查认为人没说过要做，先出确认卡，再点同意 */
+  /**
+   * 和 AI 同事说一句：假模型照剧本调工具。先确认的操作都出确认卡，点同意才做。`unasked`：审查认为人没说过要做，
+   * 不用先确认的也一样先出卡
+   */
   let said = 0;
   async function talk(
     s: DemoSpace,
@@ -507,7 +624,7 @@ export async function actionBench() {
     o: {
       client?: LoginClient;
       as?: Talk;
-      unasked?: { card(): Promise<void>; by: LoginClient };
+      unasked?: { card(said: ActionCard): Promise<unknown>; by: LoginClient };
     } = {},
   ) {
     const who = { userId, workspaceId: s.workspaceId };
@@ -536,11 +653,15 @@ export async function actionBench() {
         ? { card: d.approvals[0]! }
         : answered(d) && { card: null };
     });
-    if (!!first.card !== !!o.unasked)
-      throw new Error(first.card ? 'asked though the person said it' : 'did not ask first');
-    if (o.unasked) {
-      await o.unasked.card();
-      await decideAiCard(db, who, first.card!.id, { decision: 'approved' }, o.unasked.by, waker);
+    const asks = !!o.unasked || a.level === 'confirm';
+    if (first.card && !asks) throw new Error('asked though the person said it');
+    if (first.card) {
+      const c = first.card;
+      await o.unasked?.card({ text: c.description, fields: c.fields });
+      const yes = () =>
+        decideAiCard(db, who, c.id, { decision: 'approved' }, o.unasked?.by ?? 'pc', waker);
+      // 连点两下
+      await Promise.all([yes(), yes()]);
       await until('the turn', async () => answered(await readAiSession(db, who, main.id, {})));
     }
     const told = asked
@@ -550,12 +671,21 @@ export async function actionBench() {
     if (!told) throw new Error(`${a.id}: the tool was not called`);
     // 出卡前就拒绝的，外面多一层「没执行」
     const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
+    if (told.includes('set the AI to look only')) return 'ai.read_only';
     if (!no && !told.includes(`Done: ${a.id} `)) throw new Error(`${a.id}: ${told}`);
+    if (!no && asks && !first.card) throw new Error('did not ask first');
     return no ?? null;
   }
 
   /** 不经过模型，以这个人的身份跑一个工具 */
-  const runTool = (s: Space, userId: string, name: string, args: object, key: string) =>
+  const runTool = (
+    s: Space,
+    userId: string,
+    name: string,
+    args: object,
+    key: string,
+    source: CallSource = {},
+  ) =>
     tools
       .find((x) => x.name === name)!
       .run(args, {
@@ -565,12 +695,40 @@ export async function actionBench() {
         idempotencyKey: key,
         outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
         signal: new AbortController().signal,
+        source,
       });
 
-  /** 工作进程崩了重跑同一次调用：编号不变 */
-  function rerun(s: DemoSpace, a: Action, args: Args, key: string, as: Talk) {
+  /** 确认卡上写的 */
+  const cardFor = (s: Space, a: Action, args: Args) =>
+    cardOf(db, { userId: s.userId, ws: s.workspaceId }, a, args);
+
+  /** 工作进程崩了重跑同一次调用：编号不变。`card`：人点过同意的那张卡 */
+  function rerun(
+    s: DemoSpace,
+    a: Action,
+    args: Args,
+    key: string,
+    as: Talk,
+    card: ActionCard | null,
+  ) {
     const c = toolCall(a, args, as);
-    return runTool(s, s.userId, c.name, c.args, key);
+    return runTool(
+      s,
+      s.userId,
+      c.name,
+      c.args,
+      key,
+      card ? { confirmed: { by: s.userId, via: 'pc', card } } : {},
+    );
+  }
+
+  /** 管理员打开、关掉「AI 只能看、不能改」 */
+  async function lookOnly(s: DemoSpace, on: boolean) {
+    const { rev, guard } = (await call(s, s.userId, 'GET', '/ai-guard')).body as AiGuardView;
+    const r = await call(s, s.userId, 'PUT', '/ai-guard', {
+      body: { rev, guard: { ...guard, read_only: on } },
+    });
+    if (r.status >= 300) throw new Error(`ai-guard: ${JSON.stringify(r.body)}`);
   }
 
   /** 拿一句话去找，找到的按先后排 */
@@ -610,6 +768,8 @@ export async function actionBench() {
     card,
     talk,
     rerun,
+    cardFor,
+    lookOnly,
     find,
     installVisits,
     waysToTalk,
@@ -635,6 +795,10 @@ export async function actionBench() {
   };
 }
 export type ActionBench = Awaited<ReturnType<typeof actionBench>>;
+
+/** 出过确认卡的，只多出「等你确认」那条通知 */
+export const besidesCard = (more: string[]) =>
+  more.filter((x) => !/^- .*("ai_card"|"table_name":"notifications")/.test(x));
 
 /** 两次改的数据哪里不一样；一样就是空的 */
 export function differences(a: Changes, b: Changes): string[] {

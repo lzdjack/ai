@@ -89,6 +89,7 @@ export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string)
 
 export const Refused = (code: string, problems: string[] = []) => ({
   text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}`,
+  refused: true as const,
 });
 
 /** 业务上的拒绝告诉模型为什么，不算工具出错 */

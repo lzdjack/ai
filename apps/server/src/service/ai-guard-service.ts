@@ -28,7 +28,7 @@ import {
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { codeHostWriteOn, LATER, laterWords } from '../ai/guard.ts';
+import { codeHostWriteOn, guardOf, LATER, laterWords, READ_ONLY } from '../ai/guard.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
@@ -67,7 +67,7 @@ async function view(tx: Tx, userId: string): Promise<AiGuardView> {
   return {
     rev: row?.rev ?? 0,
     can_edit: admin,
-    guard: row?.guard ?? AI_GUARD_DEFAULTS,
+    guard: { ...AI_GUARD_DEFAULTS, ...row?.guard },
     my_off: await myOff(tx, userId),
     my_code_host_write: await codeHostWriteOn(tx, userId),
     code_hosts: await codeHostsOf(tx),
@@ -324,6 +324,7 @@ function blockedItem(
 
 /** 能力开关拦的记成 capability_off.<谁关的>.<能力>，这里换成人话；自动审查的理由是模型写的一句话 */
 function reasonText(reason: string): string {
+  if (reason === READ_ONLY.reason) return tr('aig.reason.read_only');
   if (reason === LATER.reason) return tr('aig.reason.later');
   const m = /^capability_off\.(workspace|person)\.(\w+)$/.exec(reason);
   if (!m) return reason;
@@ -358,6 +359,7 @@ export async function releaseAiBlocked(
     const item = blockedItem(r.b, r.title, r.user, userId, admin);
     if (!item.can_release) throw new ApiFailure(409, 'ai.cannot_release');
     if (item.released) return { item, wake: null };
+    if ((await guardOf(tx)).read_only) throw new ApiFailure(409, 'ai.read_only');
     const later = r.b.kind === 'later';
     if (later && o.via === 'mobile' && laterPcOnly(r.b))
       throw new ApiFailure(409, 'ai.later_on_pc');
