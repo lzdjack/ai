@@ -129,7 +129,7 @@ export function AiGuardCards({ g }: { g: AiGuardState }) {
         </div>
         {guard.read_only ? (
           <div className="row g6 f12 aig-orange aig-foot">
-            <AlertIcon width={12} height={12} />
+            <WarnIcon width={12} height={12} />
             {t('aig.read_only.on')}
           </div>
         ) : null}
