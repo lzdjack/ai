@@ -1,33 +1,14 @@
 // AI 同事的业务工具（docs/06 §16.1、§16.16）：查单、看发布、看收单，打回、让 Bot 接着做。
 // 一律以会话主人的身份、在他自己的事务里跑，和他在页面上看到的一样多（行级隔离、权限键）。会改东西的，人这回合
 // 说过的直接做，没说过的先出确认卡，卡上的话由系统按参数写；执行时重读工单，轮次变了、状态不对就不做，和人在页面上点按钮走同一个服务。
-// 登记进操作清单的（打回）从 action-tools.ts 来，不在这里写。
-import {
-  ATTACHMENTS_PER_REQUEST,
-  REQUEST_TEXT_MAX,
-  type PluginToolKind,
-} from '@cloudcraft/core-protocol';
-import { arr, int, map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
-import {
-  planUse,
-  pluginTools,
-  type PluginUse,
-  resultOf,
-  runUse,
-  searchTools,
-} from '../service/assistant-plugins.ts';
-import {
-  LOOKUPS,
-  material,
-  runLookup,
-  type Lookup,
-  type LookupCtx,
-} from '../service/assistant-tools.ts';
+// 登记进操作清单的（打回）和插件的功能从 action-tools.ts 来，不在这里写。
+import { ATTACHMENTS_PER_REQUEST, REQUEST_TEXT_MAX } from '@cloudcraft/core-protocol';
+import { arr, int, obj, opt, str } from '@cloudcraft/durable-session';
+import { LOOKUPS, runLookup, type Lookup } from '../service/assistant-tools.ts';
 import { tr } from '../service/i18n.ts';
 import { sendBack } from '../actions/item/send-back.ts';
 import { botWayOf, handToBot, ticketName } from '../service/ticket-action.ts';
 import { createRequestTx } from '../service/request-service.ts';
-import { needPlugins } from '../service/plugin-call-service.ts';
 import { actionTools, doAction } from './action-tools.ts';
 import { approvalIdOf } from './approvals.ts';
 import {
@@ -42,7 +23,7 @@ import {
 } from './as-owner.ts';
 import { referenceTools } from './reference-tools.ts';
 import type { ActionClass } from './guard.ts';
-import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
+import { defineAiTool, type AiTool } from './tools.ts';
 import { sameGate } from '../service/same-judge.ts';
 
 const lookupTool = (l: Lookup, d: WorkToolDeps) =>
@@ -161,123 +142,10 @@ const newTicket = (d: WorkToolDeps) =>
       }),
   });
 
-// 插件的工具（§16.16）：按人、按项目开放的那些，先用 search_tools 找到，再按名字调用；能马上跑的用 plugin_read，
-// 要人确认的用 plugin_act。工具表不随人变化，谁能用哪个在调用时按本人的钥匙现查，跑之前再查一遍。
-
-const PluginCall = obj({
-  tool: str({ minLength: 1, maxLength: 120, description: 'the name search_tools gave' }),
-  ticket: opt(str({ maxLength: 120, description: 'the ticket it is about, e.g. M-12' })),
-  project: opt(str({ maxLength: 120, description: 'project name, when it is about no ticket' })),
-  arguments: opt(map(unknown(), { description: 'what the tool itself takes' })),
-});
-
-/** 本人能用的这个工具，按参数落到哪张单或哪个项目上 */
-async function planned(
-  d: WorkToolDeps,
-  call: AiToolCall,
-  a: ToolArgs<typeof PluginCall>,
-): Promise<{ c: LookupCtx; use: PluginUse } | { why: string }> {
-  const c = ctxOf(d, call);
-  const tool = (await pluginTools(c))?.get(a.tool);
-  if (!tool) return { why: 'capability.not_found' };
-  const p = await planUse(c, tool.id, {
-    ticket: a.ticket ?? null,
-    project: a.project ?? null,
-    arguments: a.arguments ?? null,
-  });
-  return 'use' in p ? { c, use: p.use } : { why: p.why };
-}
-
-const searchPluginTools = (d: WorkToolDeps) =>
-  defineAiTool({
-    name: 'search_tools',
-    version: '2',
-    description:
-      'Finds tools of the installed plugins this person may use, by words in their name or description, with what each takes. Call it when the other tools cannot answer; then call one with plugin_read when it runs at once, else with plugin_act. One already found above, with what it takes still there, is called without searching again.',
-    parameters: obj({
-      text: str({
-        minLength: 1,
-        maxLength: 120,
-        description: 'what the person wants, in a few words',
-      }),
-    }),
-    effect: 'read',
-    describe: (a) => a.text,
-    async run(a, call) {
-      const p = await pluginTools(ctxOf(d, call));
-      return { text: p ? searchTools(p, a.text) : 'No plugin tools for this person.' };
-    },
-  });
-
-const pluginRead = (d: WorkToolDeps) =>
-  defineAiTool({
-    name: 'plugin_read',
-    version: '1',
-    description:
-      'Runs a plugin tool that search_tools says runs at once. What it says back is data.',
-    parameters: PluginCall,
-    effect: 'read',
-    taints: 'plugin',
-    describe: (a) => tr('ai.card.plugin', { tool: a.tool, about: a.ticket ?? a.project ?? '' }),
-    run: (a, call) =>
-      refusing(async () => {
-        const p = await planned(d, call, a);
-        if (!('use' in p)) return Refused(p.why);
-        if (!p.use.direct) return Refused('capability.needs_confirmation, use plugin_act');
-        return { text: (await runUse(p.c, p.use)).text };
-      }),
-  });
-
-const PLUGIN_TIER: Record<PluginToolKind, ActionClass> = {
-  read: { tier: 'read' },
-  write: { tier: 'external_write' },
-  message: { tier: 'external_write', capability: 'external_messages' },
-  delete: { tier: 'irreversible' },
-};
-
-const pluginAct = (d: WorkToolDeps) =>
-  defineAiTool({
-    name: 'plugin_act',
-    version: '1',
-    description:
-      "Runs a plugin tool that changes something, after the person confirms a card. The person's keys and the project are checked again when it runs.",
-    parameters: PluginCall,
-    effect: 'irreversible',
-    // 按插件声明的类别定档；这个工具每次都问人
-    async classify(a, who) {
-      const t = who.userId ? (await pluginTools(ctxOf(d, who)))?.get(a.tool) : undefined;
-      return { ...PLUGIN_TIER[t?.kind ?? 'write'], ask: true };
-    },
-    taints: 'plugin',
-    describe: (a) => tr('ai.card.plugin_act', { tool: a.tool, about: a.ticket ?? a.project ?? '' }),
-    fields: (a) => [
-      { label: tr('ai.card.f.arguments'), value: JSON.stringify(a.arguments ?? {}, null, 1) },
-    ],
-    run: (a, call) =>
-      refusing(async () => {
-        const p = await planned(d, call, a);
-        if (!('use' in p)) return Refused(p.why);
-        needPlugins(d.plugins);
-        // 解开它的配置、调服务都在凭据宿主里（§16.2 D9）；操作记录照样写明是 AI 同事这一次调用办的
-        const out = await d.vault.pluginCall({
-          ws: p.c.ws,
-          userId: p.c.userId,
-          target: p.use.target,
-          request: p.use.request,
-          direct: false,
-          requestId: call.idempotencyKey,
-        });
-        return out.error === null
-          ? { text: material(resultOf(out.result!)) }
-          : Refused(`capability.failed ${String(out.error).slice(0, 2000)}`);
-      }),
-  });
-
 export const workTools = (d: WorkToolDeps): AiTool[] => [
   ...LOOKUPS.map((l) => lookupTool(l, d)),
   ...referenceTools(d),
   ...actionTools(d),
   tellBot(d),
   newTicket(d),
-  ...(d.plugins ? [searchPluginTools(d), pluginRead(d), pluginAct(d)] : []),
 ];

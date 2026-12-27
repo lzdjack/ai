@@ -7,6 +7,7 @@ import { inRead } from '../service/assistant-tools.ts';
 import { tr, type Locale } from '../service/i18n.ts';
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import { layoutAction } from '../service/layout-service.ts';
+import { DO_ACTION } from './action-tools.ts';
 import { cardAction } from './refs.ts';
 
 export async function pressCard(
@@ -19,10 +20,13 @@ export async function pressCard(
     ref.layout || ref.draft_id
       ? await layoutAction(c, ref)
       : await inRead(c, (tx) => cardAction(tx, ref));
-  const a = ACTIONS.find((x) => x.at_hand === pressed.tool);
+  // 按钮上写的是放在手边的那个工具，或者「做操作」：编号和它要的几项写在同一层，卡上的参数不能套对象
+  const { action, ...given } = pressed.args ?? {};
+  const found = pressed.tool === DO_ACTION;
+  const a = ACTIONS.find((x) => (found ? x.id === action : x.at_hand === pressed.tool));
   if (!a) return { outcome: 'ask', action: null, text: null, ticket_id: null };
   const args = Object.fromEntries(
-    Object.entries(pressed.args ?? {}).filter(([k]) => !a.page_only?.includes(k)),
+    Object.entries(found ? given : (pressed.args ?? {})).filter(([k]) => !a.page_only?.includes(k)),
   );
   const missing = missingOf(a, args);
   if (missing.length && !missing.includes(a.ref)) {

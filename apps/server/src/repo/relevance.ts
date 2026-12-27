@@ -43,6 +43,35 @@ export async function mostSimilar<T extends Pickable>(
     .slice(0, limit);
 }
 
+/**
+ * 一句话说的是哪几样（docs/10 §4.3 找操作）：每样有好几行说明，中文没有空格，按两个字两个字比。先看这句话里有多少
+ * 被这样东西说到，差不多时看哪一行最像；一点都不沾的不给
+ */
+export async function bestTold<T extends { id: string; lines: readonly string[] }>(
+  tx: Tx | Orm,
+  items: readonly T[],
+  text: string,
+  limit: number,
+): Promise<T[]> {
+  const said = text.trim().toLowerCase();
+  if (!items.length || !said) return [];
+  const { rows } = await tx.execute<{ id: string; s: number }>(sql`
+    with told as (
+      select x->>'id' as id, max(bigm_similarity(l, ${said})) as near, show_bigm(string_agg(l, ' ')) as pairs
+        from jsonb_array_elements(${JSON.stringify(items.map(({ id, lines }) => ({ id, lines: lines.map((l) => l.toLowerCase()) })))}::jsonb) x,
+             jsonb_array_elements_text(x->'lines') l
+       group by 1)
+    select id, near::float8 + (select avg((w = any (told.pairs))::int)
+                                 from unnest(show_bigm(${said})) w)::float8 as s
+      from told`);
+  const score = new Map(rows.map((r) => [r.id, r.s]));
+  const of = (x: T) => score.get(x.id) ?? 0;
+  return items
+    .filter((x) => of(x) > 0)
+    .sort((a, b) => of(b) - of(a) || (a.id < b.id ? -1 : 1))
+    .slice(0, limit);
+}
+
 /** 总数不超过上限全带；超过时三分之一给最近更新的，其余按像不像挑，挑不满再用最近的补 */
 export async function pickRelevant<T extends Pickable>(
   tx: Tx | Orm,

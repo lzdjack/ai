@@ -104,8 +104,15 @@ export interface AiTool {
   description: string;
   parameters: ToolRegistration['parameters'];
   effect: AiEffectClass;
+  /** 这次不用往下走的（没有这件事、参数不对）：把原因告诉模型，不拿做不成的事去问人 */
+  refuse?(args: object, who: AiToolWho): Promise<string | null>;
   /** 这次调用落在哪一档、用到哪项能力（§16.2 D10）；不写按 effect 推 */
   classify?(args: object, who: AiToolWho): ActionClass | Promise<ActionClass>;
+  /**
+   * 一个工具管很多件事的（做操作）：这一次算哪种副作用、读回来的是不是外部内容，按参数和过没过确认定。`effect` 写
+   * 里面最重的；断了以后做没做过由出口认领按这一次的算（sys_claim_ai_outlet）
+   */
+  effectOf?(args: object, approved: boolean): { effect: AiEffectClass; taints?: AiTaintSource };
   /** 它返回的是外部内容：调用成功后这一回合算读过（§16.11） */
   taints?: AiTaintSource;
   /** 要知道这一回合读没读过外部内容（`AiToolCall.turn`）；只有要的工具才去读回合编号 */
@@ -144,11 +151,16 @@ export interface AiTool {
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
 export const defineAiTool = <P extends object>(
-  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'halt' | 'classify' | 'fields'> & {
+  t: Omit<
+    AiTool,
+    'parameters' | 'describe' | 'run' | 'halt' | 'refuse' | 'classify' | 'effectOf' | 'fields'
+  > & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
     fields?(args: ToolArgs<P>): AiCardField[];
+    refuse?(args: ToolArgs<P>, who: AiToolWho): Promise<string | null>;
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
+    effectOf?(args: ToolArgs<P>, approved: boolean): ReturnType<NonNullable<AiTool['effectOf']>>;
     run(args: ToolArgs<P>, call: AiToolCall): ReturnType<AiTool['run']>;
     halt?(args: ToolArgs<P>, call: AiToolCall): Promise<void>;
   },
@@ -239,7 +251,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
     description: t.description,
     parameters: t.parameters,
     // 不可逆的中断后不重跑；其余用同一个幂等键再来一次（§16.6）
-    replay: t.effect === 'irreversible' ? 'unsafe' : 'safe',
+    replay: t.effect === 'irreversible' && !t.effectOf ? 'unsafe' : 'safe',
     async execute(input, api, context) {
       const args = input as object;
       const say = (
@@ -279,6 +291,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
       });
       const { id: sessionId, ownerUserId, kind } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
+      const { effect, taints } = t.effectOf?.(args, approvalId !== undefined) ?? t;
       const late = AbortSignal.timeout(d.settings.toolCallMs);
       const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, late]) : late;
       // 不在这里等：pi-durable 已经记下这次调用开始了，此时停住再换人，不可逆的会被当成结果不确定
@@ -288,10 +301,10 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
         const live =
-          t.taints || t.needsTurn || t.needsCalls || t.needsSaid || t.needsSource
+          taints || t.needsTurn || t.needsCalls || t.needsSaid || t.needsSource
             ? (await api.snapshot(LiveDoc, api.conversationId, context))?.run
             : undefined;
-        const turn = t.taints || t.needsTurn ? live?.inputs[0] : undefined;
+        const turn = taints || t.needsTurn ? live?.inputs[0] : undefined;
         const sofar =
           t.needsCalls || t.needsSaid
             ? await withAiSessionTx(
@@ -323,7 +336,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             lease: d.lease,
             callKey,
             sessionId,
-            tool: { name: t.name, version: t.version, effect: t.effect },
+            tool: { name: t.name, version: t.version, effect },
             args,
             approvalId,
             envId,
@@ -356,12 +369,12 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
         work.catch(() => {});
         const r = await Promise.race([work, aborted(signal)]);
-        if (t.taints) {
+        if (taints) {
           if (turn !== undefined)
             await withAiSessionTx(
               d.db,
               d.lease,
-              (tx) => markTaint(tx, sessionId, turn, t.taints!),
+              (tx) => markTaint(tx, sessionId, turn, taints),
               d.settings,
             );
         }
@@ -378,7 +391,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         if (e instanceof OutletRefusedError && e.answer !== 'lease_lost')
           return say(REFUSED[e.answer], true);
         if (late.aborted && !context.abortSignal?.aborted)
-          return say(t.effect === 'read' ? 'Timed out.' : `Timed out. ${MAYBE_RUN}`, true);
+          return say(effect === 'read' ? 'Timed out.' : `Timed out. ${MAYBE_RUN}`, true);
         throw e;
       } finally {
         leave();
@@ -521,6 +534,8 @@ async function rule(
     const scope = await inTx((tx) => routineScope(tx, session.id));
     if (!tool.routineOnly && !scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
   } else if (tool.routineOnly) return { block: ROUTINE_ONLY };
+  const refused = await tool.refuse?.(args, who);
+  if (refused) return { block: refused };
   const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
   const action = await tool.describe(args, who);
   const g: GuardInput = {
