@@ -15,6 +15,8 @@ import { LayersIcon, RefreshIcon, HistoryIcon, PencilIcon, useT } from '@cloudcr
 import { UiLayout } from '@cloudcraft/ui-spec-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AiCalls } from './ai-data.ts';
+import { CardDone } from './ai-routine.tsx';
+import { pressCard } from './card-press.ts';
 import type { OpLogCalls } from './oplog.tsx';
 import { errText } from './onboarding-parts.tsx';
 
@@ -46,7 +48,8 @@ export interface LayoutHost {
   me: string;
   open(page: LayoutPage | null): void;
   ask(name: string): void;
-  press(label: string, ref: AiRef): Promise<void>;
+  /** 做完了给一句话，到别处接着办的给 null */
+  press(label: string, ref: AiRef): Promise<string | null>;
   onRef(ref: string): void;
   onLink(href: string): void;
   /** Leave the page; asks first when the editor has unsaved changes. */
@@ -62,6 +65,8 @@ export function useLayouts(p: {
   goAi: (id: string, text?: string) => void;
   goTicket: (id: string) => void;
   goLink: (href: string) => void;
+  /** 到这张单上写打回的意见 */
+  goSendBack: (id: string) => void;
 }) {
   const t = useT();
   const [page, open] = useState<LayoutPage | null>(null);
@@ -87,19 +92,26 @@ export function useLayouts(p: {
           p.goAi(id, t('ly.ask_text', { name }));
         })
         .catch((e) => setError(errText(e))),
-    press: async (text, ref) => {
-      const id = await main();
-      await p.ai.command({
-        type: 'send',
-        session_id: id,
-        client_msg_id: crypto.randomUUID(),
-        text,
-        mode: 'auto',
-        refs: [ref],
-      });
-      open(null);
-      p.goAi(id);
-    },
+    press: (text, ref) =>
+      pressCard(p.ai, ref, {
+        fill: (id) => {
+          open(null);
+          p.goSendBack(id);
+        },
+        ask: async () => {
+          const id = await main();
+          await p.ai.command({
+            type: 'send',
+            session_id: id,
+            client_msg_id: crypto.randomUUID(),
+            text,
+            mode: 'auto',
+            refs: [ref],
+          });
+          open(null);
+          p.goAi(id);
+        },
+      }),
     onRef: (ref) => {
       const ticket = p.tickets.find((x) => 'ticket:' + x.no === ref);
       if (ticket) {
@@ -200,6 +212,7 @@ export function LayoutContent({
   const { view, error, reload } = state;
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState('');
+  const [done, setDone] = useState<string | null>(null);
   if (error !== undefined)
     return error ? (
       <div className="cc-uis-fail">
@@ -252,15 +265,25 @@ export function LayoutContent({
           const item_ref = item === undefined ? undefined : entries?.[item]?.ref;
           setBusy(true);
           fail('');
+          setDone(null);
           void host
             .press(label, {
               kind: 'card_action',
               layout: { slot, ticket, version_no: layout.version_no, element: block, item_ref },
             })
+            .then((text) => {
+              setDone(text);
+              if (text) reload();
+            })
             .catch((e) => fail(errText(e)))
             .finally(() => setBusy(false));
         }}
       />
+      {done && (
+        <div className="aic-slot-done">
+          <CardDone text={done} />
+        </div>
+      )}
       {failure && <div className="cc-uis-fail">{failure}</div>}
     </>
   );

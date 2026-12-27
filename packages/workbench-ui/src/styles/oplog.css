@@ -267,3 +267,25 @@
   opacity: 0.5;
   cursor: wait;
 }
+
+/* 怎么来的（docs/10 §6.5） */
+.ol-how {
+  padding: 12px 14px 5px;
+}
+.ol-how-t {
+  margin-bottom: 7px;
+}
+.ol-how-r {
+  align-items: flex-start;
+  padding: 7px 0;
+  border-top: 1px solid var(--hair);
+  line-height: 1.6;
+}
+.ol-how-k {
+  flex: none;
+  width: 70px;
+}
+.ol-how-v {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -1,6 +1,7 @@
 // Shared by 设置 → 连接器 / 我的账号 / 执行器 / 全局 AI (P11b): what those pages call, the small popup
 // menu, and the header every page starts with.
 import type {
+  ActionView,
   AiBlockedItem,
   AiEgressEventList,
   AiEgressEventQuery,
@@ -109,6 +110,8 @@ export interface PlatformCalls {
   skillStages(): Promise<SkillStageView[]>;
   /** 每个 AI 岗位收到的全部说明，和直接改它的「怎么做」（06 §16.26） */
   aiRoles(): Promise<AiRoleView[]>;
+  /** 能做的操作（10 §3.5） */
+  actions(): Promise<ActionView[]>;
   saveStageBody(stage: string, body: SaveStageBodyRequest): Promise<SkillStageView>;
   setSkillStage(stage: string, body: SetSkillStageRequest): Promise<SkillStageView>;
   saveTeamAgent(body: UpdateTeamAgentRequest): Promise<TeamAgentView>;

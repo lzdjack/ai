@@ -2100,3 +2100,17 @@
 .aic-team-taught:hover {
   box-shadow: inset 0 0 0 1px var(--border-ctl-hover);
 }
+
+/* 从操作记录过来看的那一句 */
+.aic-me-wrap.is-sought .aic-me {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+
+/* 团队界面里点了按钮以后的那一句：和上面的卡片隔开，左边对齐 */
+.aic-slot-done {
+  margin-top: 8px;
+}
+.aic-slot-done .aic-tool {
+  padding-left: 0;
+}

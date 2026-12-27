@@ -29,6 +29,7 @@ import {
 } from './settings-ai-egress.tsx';
 import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
 import { useAiVision } from './settings-ai-vision.tsx';
+import { AiActionsDrawer } from './settings-ai-actions.tsx';
 import { AiRoleDrawer, AiRolesCard, useAiRoles } from './settings-ai-roles.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { LearnCard, TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
@@ -67,6 +68,7 @@ export function SettingsAi(p: {
   const teamAgent = useTeamAgent(platform);
   const roles = useAiRoles(platform);
   const [roleOpen, setRoleOpen] = useState<string | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const role = roles.items?.find((x) => x.role === roleOpen);
   const [egressLog, setEgressLog] = useState(false);
   const [blocked, setBlocked] = useState(!!p.blocked);
@@ -367,6 +369,7 @@ export function SettingsAi(p: {
               roles={roles}
               onOpen={setRoleOpen}
               onProjects={() => p.nav.onNav?.('projects')}
+              onActions={() => setActionsOpen(true)}
             />
             {guard.error ? <div className="ob-err">{guard.error}</div> : null}
             <AiGuardCards g={guard} />
@@ -446,6 +449,9 @@ export function SettingsAi(p: {
           </div>
         </ScrollArea>
       </aside>
+      {actionsOpen ? (
+        <AiActionsDrawer platform={platform} onClose={() => setActionsOpen(false)} />
+      ) : null}
       {role ? (
         <AiRoleDrawer
           platform={platform}

@@ -2,8 +2,10 @@
 // refresh token. The tokens are kept through HostPlatformAdapter.secureStorage: in the desktop client
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
-import { grants } from '@cloudcraft/core-protocol';
+import { ACTION_KEY_HEADER, grants } from '@cloudcraft/core-protocol';
 import type {
+  ActionList,
+  CardPressResult,
   AiTaskDetail,
   LogCheck,
   LogLookupEntries,
@@ -838,6 +840,7 @@ export function platformCalls(ws: string): PlatformCalls {
     skills: () => call<SkillList>('GET', `${w}/skills`).then((r) => r.items),
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
     requestStats: (days) => call<RequestStats>('GET', `${w}/requests/stats?days=${days}`),
+    actions: () => call<ActionList>('GET', `${w}/actions`).then((r) => r.items),
     aiRoles: () => call<AiRoleList>('GET', `${w}/ai-roles`).then((r) => r.items),
     saveStageBody: (stage, body) =>
       call<SkillStageView>('PUT', `${w}/skill-stages/${encodeURIComponent(stage)}/body`, body),
@@ -1042,8 +1045,9 @@ export function ticketCalls(ws: string) {
       call<LogLookupList>('GET', `${w}/tickets/${id}/log-lookups?limit=100`).then((r) => r.items),
     /** 看原文 */
     logEntries: (id: string) => call<LogLookupEntries>('GET', `${w}/log-lookups/${id}/entries`),
-    review: (id: string, body: ReviewRequest) =>
-      call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
+    /** key: this click; the same one again is not done twice (10 §13.2) */
+    review: (id: string, body: ReviewRequest, key: string) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body, { [ACTION_KEY_HEADER]: key }),
     /** 修复完成: closes an approved ticket; confirm_unfinished after the not-live reminder */
     complete: (id: string, body: { confirm_unfinished?: boolean }) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/complete`, body),
@@ -1116,6 +1120,13 @@ export function aiCalls(ws: string): AiCalls {
       return call<AiSessionDetail>('GET', `${a}/sessions/${id}${qs ? `?${qs}` : ''}`);
     },
     command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
+    press: (ref, key) =>
+      call<CardPressResult>(
+        'POST',
+        `/v1/workspaces/${ws}/card-press`,
+        { ref },
+        { [ACTION_KEY_HEADER]: key },
+      ),
     decide: (id, decision) =>
       call<AiApprovalOutcome>('POST', `${a}/approvals/${id}/decision`, decision),
     guard: (id, since) =>

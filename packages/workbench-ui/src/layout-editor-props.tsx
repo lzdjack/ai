@@ -83,6 +83,8 @@ export function Properties({
       </label>
     );
   }
+  /** 按钮里说的是哪张单 */
+  const itemArg = (tool: string) => (tool === 'send_back' ? 'item' : 'ticket');
   function conditions(
     args: Record<string, unknown>,
     schema: Record<string, Schema>,
@@ -101,11 +103,11 @@ export function Properties({
       };
       const opts = s.enum ?? s.anyOf?.map((o) => o.const) ?? s.items?.anyOf?.map((o) => o.const);
       const context =
-        list && k === 'ticket'
+        list && (k === 'ticket' || k === 'item')
           ? '$item.id'
           : side && k === 'project'
             ? '$ticket.project'
-            : side && k === 'ticket'
+            : side && (k === 'ticket' || k === 'item')
               ? '$ticket.ref'
               : null;
       return (
@@ -350,7 +352,7 @@ export function Properties({
                     tool,
                     args:
                       list && ['tell_bot', 'send_back', 'read_ticket'].includes(tool)
-                        ? { ticket: '$item.id' }
+                        ? { [itemArg(tool)]: '$item.id' }
                         : {},
                   }
                 : undefined,
@@ -363,7 +365,7 @@ export function Properties({
             {conditions(
               a.args,
               schema ?? {
-                ticket: {},
+                [itemArg(a.tool)]: {},
                 ...(a.tool === 'read_ticket'
                   ? {}
                   : {

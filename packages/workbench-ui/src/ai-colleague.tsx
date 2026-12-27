@@ -48,6 +48,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { pressCard } from './card-press.ts';
 import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
@@ -477,9 +478,11 @@ export interface AiConversationProps {
   results?: AiRoutineResultItem[];
   /** 只在主对话：AI 主动问的一句，按时间插在对话里 */
   offers?: OfferWorld;
-  /** 结果卡上点了什么 */
   initialText?: string;
+  /** 结果卡上点了什么 */
   cardHandlers?: AiCardHandlers;
+  /** 停在这一句上（操作记录「去看这句话」） */
+  seek?: number | null | undefined;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
   /** 任务：最近一次判定，改动写「还没提交」还是「已提交」看它 */
@@ -510,7 +513,24 @@ export function AiConversation(p: AiConversationProps) {
   const ends = useMemo(() => answerEnds(items), [items]);
   const last = items.at(-1);
   const tail = `${d?.session.id}:${last?.id}:${m.streaming?.text.length ?? 0}:${m.sent.length}:${d?.approvals.length}`;
-  useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [tail]);
+  // 去看某一句：往前读到它，停在那里标一下；这一版对话里没有它就照常停在最后
+  const seeking = useRef(p.seek ?? null);
+  const [sought, setSought] = useState<number | null>(null);
+  const spot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const at = seeking.current;
+    if (at === null || !d) return;
+    if (items.some((x) => x.id === at)) {
+      seeking.current = null;
+      setSought(at);
+    } else if (d.has_more && items[0] && items[0].id > at) void m.older().catch(() => {});
+    else seeking.current = null;
+  }, [d]);
+  // void：新版浏览器里它返回 Promise，React 会当成清理函数去调
+  useEffect(() => void spot.current?.scrollIntoView({ block: 'center' }), [sought]);
+  useEffect(() => {
+    if (seeking.current === null && sought === null) end.current?.scrollIntoView({ block: 'end' });
+  }, [tail]);
   useEffect(() => setError(null), [d?.session.id]);
 
   // 贴的截图、录屏先传上去，跟着下一句话交出去
@@ -547,14 +567,7 @@ export function AiConversation(p: AiConversationProps) {
     })),
     ...(p.results ?? []).map((x) => ({
       at: x.planned_at,
-      node: () => (
-        <AiRoutineResultBlock
-          key={`r${x.id}`}
-          x={x}
-          // 主对话里点的按钮：就在这里发，出错照常显示在输入框上面
-          h={{ ...p.cardHandlers, onPress: (text, ref) => void run(() => m.send(text, [ref])) }}
-        />
-      ),
+      node: () => <AiRoutineResultBlock key={`r${x.id}`} x={x} h={p.cardHandlers ?? {}} />,
     })),
     ...(p.offers?.items ?? []).map((o) => ({
       at: o.at,
@@ -678,7 +691,11 @@ export function AiConversation(p: AiConversationProps) {
       );
     else if (x.kind === 'user')
       flow.push(
-        <div key={x.id} className="col aic-me-wrap">
+        <div
+          key={x.id}
+          ref={x.id === sought ? spot : undefined}
+          className={`col aic-me-wrap${x.id === sought ? ' is-sought' : ''}`}
+        >
           {x.refs?.map((r) => (
             <RefQuote key={refKey(r)} r={r} image={p.requests?.image} />
           ))}
@@ -1318,8 +1335,12 @@ export function AiColleaguePage(p: {
   sources: string[];
   /** 打开这个会话（换工作项话题时从工单页带过来） */
   open?: string | null;
+  /** 停在这个会话的这一句上（操作记录「去看这句话」） */
+  openAt?: number | null;
   /** at：直接打开「发布」标签，审核之后轮到我的那一步在那里做 */
   onOpenTicket: (id: string, at?: 'release') => void;
+  /** 到这张单上写打回的意见 */
+  onSendBack: (id: string) => void;
   /** 答了卡：工单列表重读 */
   onChanged: () => void;
   /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
@@ -1391,8 +1412,8 @@ export function AiColleaguePage(p: {
     setPicked(REMEMBERED);
     void book.reload().catch(() => {});
   };
-  /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮由 press 发 */
-  const cards = (press?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
+  /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮登记过的直接做，别的用 ask 发给 AI */
+  const cards = (ask?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onDraft: (slot, id) => {
       const key = UI_SLOTS.find((x) => x === slot);
       if (key) p.onDraft?.(key, id);
@@ -1413,7 +1434,17 @@ export function AiColleaguePage(p: {
       else if (href.startsWith('/settings/sources')) p.onOpenSettings?.('sources');
       else if (href.startsWith('/settings/notify')) p.onOpenSettings?.('notify');
     },
-    ...(press ? { onPress: (text, ref) => void press(text, ref).catch(() => {}) } : {}),
+    ...(ask
+      ? {
+          onPress: (text, ref) =>
+            pressCard(p.calls, ref, { fill: p.onSendBack, ask: () => ask(text, ref) }).then(
+              (done) => {
+                if (done) p.onChanged();
+                return done;
+              },
+            ),
+        }
+      : {}),
   });
   const [routineDetail, setRoutineDetail] = useState<AiRoutineDetail | null>(null);
   const routineKey = `${routine?.id}:${routine?.status}:${routine?.last_run?.outcome}:${model.detail?.items.length}`;
@@ -1660,7 +1691,8 @@ export function AiColleaguePage(p: {
               : undefined
           }
           initialText={head.kind === 'main' ? p.initialText : undefined}
-          cardHandlers={cards()}
+          cardHandlers={cards((text, ref) => model.send(text, [ref]))}
+          seek={id === p.open ? p.openAt : null}
           result={
             head.kind === 'task' && task?.result ? (
               <TaskResultCard
