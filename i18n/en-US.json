@@ -8790,7 +8790,7 @@
   "request.files.bad": "Retry or remove it, then hand to AI",
   "request.files.full": "Up to {n} files",
   "request.title_of_file": "See attachment: {name}",
-  "request.masked": "Something that looked like a password was masked",
+  "request.masked": "Something that looked like a password was masked. It is best to change it",
   "request.row.waiting": "Code not found · open to say where",
   "request.row.attach": "Code not connected yet · open to decide",
   "request.row.no_build": "Connected, build command missing · open to see",

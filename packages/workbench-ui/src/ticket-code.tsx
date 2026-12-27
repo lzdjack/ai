@@ -1,6 +1,12 @@
 // The ticket's 代码改动 tab (design PC-代码改动): the round's change per repository, against where the
 // fix started or the round before, from the snapshots the executor uploaded with the delivery.
-import type { AiRef, DiffFile, DiffSnapshot, RoundRecord } from '@cloudcraft/core-protocol';
+import {
+  maskSecrets,
+  type AiRef,
+  type DiffFile,
+  type DiffSnapshot,
+  type RoundRecord,
+} from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
   Avatar,
@@ -599,7 +605,7 @@ function LineCard(p: {
       l.path === loc.path &&
       l.line === loc.line &&
       l.end_line === loc.end_line &&
-      (!!l.line || l.text === loc.text)
+      (!!l.line || l.text === (loc.text && maskSecrets(loc.text).text))
     );
   });
   const busy = !!d?.turn;
@@ -658,8 +664,9 @@ function LineCard(p: {
             <div key={a.q.id} className="rv-qa">
               <div className="row g8">
                 <Avatar name={ai.me} label={ai.me.slice(0, 1)} size={22} fontSize={10} />
-                <span className="f13 grow" style={{ minWidth: 0 }}>
+                <span className="col f13 grow" style={{ minWidth: 0 }}>
                   {a.q.text}
+                  {a.q.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
                 </span>
                 <span className="f11 t3" style={{ flex: 'none' }}>
                   {a.q.at ? shortTime(a.q.at, t) : ''}

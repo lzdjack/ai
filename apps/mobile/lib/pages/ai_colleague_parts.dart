@@ -55,7 +55,11 @@ class AicMark extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(size * .32),
-        gradient: LinearGradient(colors: [c.blue, c.purple], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        gradient: LinearGradient(
+          colors: [c.blue, c.purple],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
       ),
       child: Icon(CupertinoIcons.sparkles, size: size * .55, color: _white),
     );
@@ -90,7 +94,10 @@ class AicLine extends StatelessWidget {
       const AicMark(),
       const SizedBox(width: 8),
       Expanded(
-        child: Text(text, style: TextStyle(fontSize: 12, color: context.cc.text3)),
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 12, color: context.cc.text3),
+        ),
       ),
     ],
   );
@@ -104,10 +111,14 @@ String refLabel(AiRef r, L l) {
     if (r.kind == AiRefKind.code && x != null) {
       final file = x.path.split('/').last;
       if (x.line == null) return l.aiRefCodeRemoved(file);
-      return x.endLine != null ? l.aiRefCodeLines(file, x.line!, x.endLine!) : l.aiRefCodeLine(file, x.line!);
+      return x.endLine != null
+          ? l.aiRefCodeLines(file, x.line!, x.endLine!)
+          : l.aiRefCodeLine(file, x.line!);
     }
-    if (r.kind == AiRefKind.log) return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
-    if (r.kind == AiRefKind.skill || r.kind == AiRefKind.cardAction) return r.title ?? '';
+    if (r.kind == AiRefKind.log)
+      return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
+    if (r.kind == AiRefKind.skill || r.kind == AiRefKind.cardAction)
+      return r.title ?? '';
     return switch (r.setupStep) {
       AiRefSetupStep.repos => l.aiRefSetup(2, l.obS2Name),
       AiRefSetupStep.envs => l.aiRefSetup(3, l.obS3Name),
@@ -123,7 +134,11 @@ String refLabel(AiRef r, L l) {
     AiRefKind.cardAction => l.aiRefKindCardAction,
     _ => l.aiRefKindSetup,
   };
-  return [kind, place(), if (r.roundNo != null) l.aiRefRound(r.roundNo!)].where((x) => x.isNotEmpty).join(' · ');
+  return [
+    kind,
+    place(),
+    if (r.roundNo != null) l.aiRefRound(r.roundNo!),
+  ].where((x) => x.isNotEmpty).join(' · ');
 }
 
 /// The reference above the caller's words in a topic (ai-refs.tsx RefQuote): what it is, and the lines asked about.
@@ -163,7 +178,11 @@ class AicRefQuote extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   l.aiRefHead,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.text2,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -183,7 +202,12 @@ class AicRefQuote extends StatelessWidget {
                   x,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontFamily: 'Menlo', color: c.text2, height: 1.5),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFamily: 'Menlo',
+                    color: c.text2,
+                    height: 1.5,
+                  ),
                 ),
             ],
           ],
@@ -194,8 +218,16 @@ class AicRefQuote extends StatelessWidget {
 }
 
 class AicBubble extends StatelessWidget {
-  const AicBubble(this.text, {super.key, this.dim = false});
+  const AicBubble(
+    this.text, {
+    super.key,
+    this.dim = false,
+    this.masked = false,
+  });
   final String text;
+
+  /// something like a password in it was masked before it was kept: said under it
+  final bool masked;
 
   /// still waiting in line
   final bool dim;
@@ -203,7 +235,7 @@ class AicBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    return Align(
+    final bubble = Align(
       alignment: Alignment.centerRight,
       child: FractionallySizedBox(
         widthFactor: .78,
@@ -227,11 +259,30 @@ class AicBubble extends StatelessWidget {
                   end: Alignment.bottomCenter,
                 ),
               ),
-              child: Text(text, style: const TextStyle(fontSize: 14.5, color: _white, height: 1.4)),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  color: _white,
+                  height: 1.4,
+                ),
+              ),
             ),
           ),
         ),
       ),
+    );
+    if (!masked) return bubble;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        bubble,
+        const SizedBox(height: 4),
+        Text(
+          L.of(context).requestMasked,
+          style: TextStyle(fontSize: 11, color: c.text3),
+        ),
+      ],
     );
   }
 }
@@ -257,7 +308,8 @@ class _AicCardState extends ConsumerState<AicCard> {
   String? _note;
   var _noteOk = false;
 
-  AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
+  AiSessionNotifier get _n =>
+      ref.read(aiSessionProvider(widget.sessionId).notifier);
 
   /// [ok]: what [fn] says is good news (sent to the computer), not why the answer did not count
   Future<void> _run(Future<String?> Function() fn, {bool ok = false}) async {
@@ -295,11 +347,18 @@ class _AicCardState extends ConsumerState<AicCard> {
     if (approve && p.strongAuth) {
       final presence = ref.read(userPresenceProvider);
       if (await presence.kind() == null) return l.mAicCardVerifyNone;
-      if (!await presence.verify(l.aicCardVerifyReason(p.description))) return l.aicCardVerifyFailed;
+      if (!await presence.verify(l.aicCardVerifyReason(p.description)))
+        return l.aicCardVerifyFailed;
       strong = true;
     }
-    final out = await _n.decide(p.id, approve, remember: remember, strong: strong);
-    if (out.status == AiApprovalOutcomeStatus.voided || out.status == AiApprovalOutcomeStatus.expired) {
+    final out = await _n.decide(
+      p.id,
+      approve,
+      remember: remember,
+      strong: strong,
+    );
+    if (out.status == AiApprovalOutcomeStatus.voided ||
+        out.status == AiApprovalOutcomeStatus.expired) {
       if (nav.mounted) await showAicGone(nav.context, out);
       return null;
     }
@@ -319,12 +378,23 @@ class _AicCardState extends ConsumerState<AicCard> {
     final p = widget.card;
     final tainted = p.taintSources.isNotEmpty;
     final kind = p.strongAuth ? ref.watch(presenceKindProvider).value : null;
-    final left = (DateTime.parse(p.expiresAt).difference(DateTime.now()).inSeconds / 60).round().clamp(0, 1 << 30);
-    final valid = left >= 120 ? l.aicCardValidH((left / 60).round()) : l.aicCardValidM(left < 1 ? 1 : left);
+    final left =
+        (DateTime.parse(p.expiresAt).difference(DateTime.now()).inSeconds / 60)
+            .round()
+            .clamp(0, 1 << 30);
+    final valid = left >= 120
+        ? l.aicCardValidH((left / 60).round())
+        : l.aicCardValidM(left < 1 ? 1 : left);
     final (box, icon) = switch (p.tier) {
       AiApprovalCardTier.read => (c.btnOkBg, CupertinoIcons.eye),
-      AiApprovalCardTier.externalWrite => (c.btnPriBg, CupertinoIcons.chat_bubble),
-      AiApprovalCardTier.irreversible => (c.btnDangerBg, CupertinoIcons.exclamationmark_triangle),
+      AiApprovalCardTier.externalWrite => (
+        c.btnPriBg,
+        CupertinoIcons.chat_bubble,
+      ),
+      AiApprovalCardTier.irreversible => (
+        c.btnDangerBg,
+        CupertinoIcons.exclamationmark_triangle,
+      ),
       AiApprovalCardTier.beyond => (c.text3, CupertinoIcons.desktopcomputer),
       _ => (c.text3, CupertinoIcons.chevron_left_slash_chevron_right),
     };
@@ -339,7 +409,13 @@ class _AicCardState extends ConsumerState<AicCard> {
         : p.tier == AiApprovalCardTier.externalWrite
         ? l.aicCardApproveSend
         : l.aicCardApprove;
-    Widget button(String label, VoidCallback onTap, {int flex = 10, _Btn look = _Btn.plain, IconData? lead}) {
+    Widget button(
+      String label,
+      VoidCallback onTap, {
+      int flex = 10,
+      _Btn look = _Btn.plain,
+      IconData? lead,
+    }) {
       final ink = switch (look) {
         _Btn.plain => c.text,
         _Btn.link => c.inkBlue,
@@ -371,13 +447,20 @@ class _AicCardState extends ConsumerState<AicCard> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (lead != null) ...[Icon(lead, size: 15, color: ink), const SizedBox(width: 6)],
+                if (lead != null) ...[
+                  Icon(lead, size: 15, color: ink),
+                  const SizedBox(width: 6),
+                ],
                 Flexible(
                   child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
                   ),
                 ),
               ],
@@ -387,25 +470,30 @@ class _AicCardState extends ConsumerState<AicCard> {
       );
     }
 
-    Widget line(IconData i, String text, Color ink, {bool bold = false}) => Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(i, size: 13, color: ink),
+    Widget line(IconData i, String text, Color ink, {bool bold = false}) =>
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(i, size: 13, color: ink),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: ink,
+                    fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(fontSize: 12.5, color: ink, fontWeight: bold ? FontWeight.w700 : FontWeight.w400),
-            ),
-          ),
-        ],
-      ),
-    );
+        );
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -431,21 +519,31 @@ class _AicCardState extends ConsumerState<AicCard> {
                 width: 24,
                 height: 24,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(color: box, borderRadius: BorderRadius.circular(7)),
+                decoration: BoxDecoration(
+                  color: box,
+                  borderRadius: BorderRadius.circular(7),
+                ),
                 child: Icon(icon, size: 14, color: _white),
               ),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   p.description,
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                    height: 1.4,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Text(
-                  p.mobileAllowed ? valid : shortTime(p.createdAt, l, DateTime.now()),
+                  p.mobileAllowed
+                      ? valid
+                      : shortTime(p.createdAt, l, DateTime.now()),
                   style: TextStyle(fontSize: 11.5, color: c.text3),
                 ),
               ),
@@ -455,7 +553,10 @@ class _AicCardState extends ConsumerState<AicCard> {
             Container(
               margin: const EdgeInsets.only(top: 10),
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(color: tint(c.orange, .12), borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(
+                color: tint(c.orange, .12),
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -464,21 +565,37 @@ class _AicCardState extends ConsumerState<AicCard> {
                     children: [
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
-                        child: Icon(CupertinoIcons.exclamationmark_triangle, size: 14, color: c.inkOrange),
+                        child: Icon(
+                          CupertinoIcons.exclamationmark_triangle,
+                          size: 14,
+                          color: c.inkOrange,
+                        ),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           l.aicCardTaint,
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkOrange),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: c.inkOrange,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    l.aicCardTaintRead(p.taintSources.map((s) => _taint(l, s.json ?? '')).join(l.rtDot)),
-                    style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.45),
+                    l.aicCardTaintRead(
+                      p.taintSources
+                          .map((s) => _taint(l, s.json ?? ''))
+                          .join(l.rtDot),
+                    ),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: c.text2,
+                      height: 1.45,
+                    ),
                   ),
                 ],
               ),
@@ -487,39 +604,72 @@ class _AicCardState extends ConsumerState<AicCard> {
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Table(
-                columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
+                columnWidths: const {
+                  0: IntrinsicColumnWidth(),
+                  1: FlexColumnWidth(),
+                },
                 children: [
                   for (final f in p.fields)
                     TableRow(
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(right: 12, bottom: 6),
-                          child: Text(f.label, style: TextStyle(fontSize: 13, color: c.text3, height: 1.45)),
+                          child: Text(
+                            f.label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: c.text3,
+                              height: 1.45,
+                            ),
+                          ),
                         ),
                         Padding(
                           padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(f.value, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                          child: Text(
+                            f.value,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: c.text,
+                              height: 1.45,
+                            ),
+                          ),
                         ),
                       ],
                     ),
                 ],
               ),
             ),
-          if (p.strongAuth && p.mobileAllowed) line(CupertinoIcons.lock, l.mAicCardStrong, c.inkRed, bold: true),
-          if (p.reviewFailed) line(CupertinoIcons.checkmark_shield, l.aicCardReviewFailed, c.text2),
+          if (p.strongAuth && p.mobileAllowed)
+            line(CupertinoIcons.lock, l.mAicCardStrong, c.inkRed, bold: true),
+          if (p.reviewFailed)
+            line(
+              CupertinoIcons.checkmark_shield,
+              l.aicCardReviewFailed,
+              c.text2,
+            ),
           if (p.rationale case final why? when why.isNotEmpty)
             line(CupertinoIcons.sparkles, l.aicCardWhy(why), c.text3),
           if (!p.mobileAllowed)
             Container(
               margin: const EdgeInsets.only(top: 10),
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(
+                color: c.fill,
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Row(
                 children: [
-                  Icon(CupertinoIcons.desktopcomputer, size: 14, color: c.text2),
+                  Icon(
+                    CupertinoIcons.desktopcomputer,
+                    size: 14,
+                    color: c.text2,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(l.mAicCardPc, style: TextStyle(fontSize: 13, color: c.text2)),
+                    child: Text(
+                      l.mAicCardPc,
+                      style: TextStyle(fontSize: 13, color: c.text2),
+                    ),
                   ),
                 ],
               ),
@@ -527,13 +677,23 @@ class _AicCardState extends ConsumerState<AicCard> {
           const SizedBox(height: 12),
           Row(
             children: [
-              button(l.aicCardDeny, () => unawaited(_run(() => _decide(false)))),
+              button(
+                l.aicCardDeny,
+                () => unawaited(_run(() => _decide(false))),
+              ),
               const SizedBox(width: 8),
               if (!p.mobileAllowed)
-                button(l.mAicCardRemindPc, () => unawaited(_run(_remind, ok: true)), look: _Btn.link)
+                button(
+                  l.mAicCardRemindPc,
+                  () => unawaited(_run(_remind, ok: true)),
+                  look: _Btn.link,
+                )
               else ...[
                 if (p.canRemember) ...[
-                  button(l.aicCardRemember, () => unawaited(_run(() => _decide(true, remember: true)))),
+                  button(
+                    l.aicCardRemember,
+                    () => unawaited(_run(() => _decide(true, remember: true))),
+                  ),
                   const SizedBox(width: 8),
                 ],
                 button(
@@ -549,12 +709,21 @@ class _AicCardState extends ConsumerState<AicCard> {
           if (_note case final note?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(note, style: TextStyle(fontSize: 12.5, color: _noteOk ? c.inkGreen : c.inkOrange)),
+              child: Text(
+                note,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: _noteOk ? c.inkGreen : c.inkOrange,
+                ),
+              ),
             ),
           if (p.canRemember && p.mobileAllowed)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(l.aicCardRememberNote, style: TextStyle(fontSize: 11.5, color: c.text3, height: 1.45)),
+              child: Text(
+                l.aicCardRememberNote,
+                style: TextStyle(fontSize: 11.5, color: c.text3, height: 1.45),
+              ),
             ),
         ],
       ),
@@ -596,15 +765,26 @@ Future<void> showAicGone(BuildContext context, AiApprovalOutcome out) {
               width: 56,
               height: 56,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
-              child: Icon(expired ? CupertinoIcons.clock : CupertinoIcons.xmark, size: 26, color: c.text2),
+              decoration: BoxDecoration(
+                color: c.fill,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                expired ? CupertinoIcons.clock : CupertinoIcons.xmark,
+                size: 26,
+                color: c.text2,
+              ),
             ),
           ),
           const SizedBox(height: 14),
           Text(
             expired ? l.mAicVoidExpired : l.mAicVoidTitle,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -618,10 +798,17 @@ Future<void> showAicGone(BuildContext context, AiApprovalOutcome out) {
             child: Container(
               height: CcSize.mBtnH,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(
+                color: c.fill,
+                borderRadius: BorderRadius.circular(14),
+              ),
               child: Text(
                 l.mAicVoidOk,
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
               ),
             ),
           ),
@@ -666,12 +853,20 @@ class AicSettledRow extends StatelessWidget {
         _ => l.aicSettledOutcomePending,
       },
     };
-    final gone = x.status == AiSettledCardStatus.voided || x.status == AiSettledCardStatus.expired;
-    final result = [if (!gone) shortTime(x.at, l, DateTime.now()), ?tail].join(l.rtDot);
+    final gone =
+        x.status == AiSettledCardStatus.voided ||
+        x.status == AiSettledCardStatus.expired;
+    final result = [
+      if (!gone) shortTime(x.at, l, DateTime.now()),
+      ?tail,
+    ].join(l.rtDot);
     final ink = ok ? c.inkGreen : c.text3;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+      decoration: BoxDecoration(
+        color: c.fill,
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Row(
         children: [
           Icon(
@@ -686,7 +881,11 @@ class AicSettledRow extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             state,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: ok ? c.inkGreen : c.text2),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: ok ? c.inkGreen : c.text2,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -694,7 +893,11 @@ class AicSettledRow extends StatelessWidget {
               x.description,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: c.text,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -823,7 +1026,8 @@ class AicFeed extends ConsumerStatefulWidget {
 class _AicFeedState extends ConsumerState<AicFeed> {
   String? _error;
 
-  AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
+  AiSessionNotifier get _n =>
+      ref.read(aiSessionProvider(widget.sessionId).notifier);
 
   Future<void> _run(Future<void> Function() fn) async {
     final l = L.of(context);
@@ -846,21 +1050,31 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     final now = DateTime.now();
     final running = v.running;
     final small = TextStyle(fontSize: 12, color: c.text3);
-    Widget act(IconData icon, String label, VoidCallback? onTap) => GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 12, color: onTap == null ? tint(c.text3, .5) : c.text3),
-            const SizedBox(width: 4),
-            Text(label, style: small.copyWith(color: onTap == null ? tint(c.text3, .5) : c.text3)),
-          ],
-        ),
-      ),
-    );
+    Widget act(IconData icon, String label, VoidCallback? onTap) =>
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 12,
+                  color: onTap == null ? tint(c.text3, .5) : c.text3,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: small.copyWith(
+                    color: onTap == null ? tint(c.text3, .5) : c.text3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
     Widget divider(String text, {VoidCallback? onTap}) => GestureDetector(
       onTap: onTap,
       child: Row(
@@ -884,35 +1098,57 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
     // and in the main conversation the routines' results (AC7b), each where it was planned; a card's button is said
     // in this conversation, so the tool runs as the one who pressed it
-    final night = widget.hello ? lastNight(ref.watch(ticketsProvider).value ?? const [], now) : null;
-    final offers = widget.hello ? ref.watch(mainOffersProvider) : const <AiOffer>[];
+    final night = widget.hello
+        ? lastNight(ref.watch(ticketsProvider).value ?? const [], now)
+        : null;
+    final offers = widget.hello
+        ? ref.watch(mainOffersProvider)
+        : const <AiOffer>[];
     final later = <(DateTime, Widget)>[
       if (night != null)
-        (night.at, AicNightBlock(night, key: const ValueKey('night'), onUnbuilt: widget.onUnbuilt ?? () {})),
-      for (final x in [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled])
+        (
+          night.at,
+          AicNightBlock(
+            night,
+            key: const ValueKey('night'),
+            onUnbuilt: widget.onUnbuilt ?? () {},
+          ),
+        ),
+      for (final x in [
+        ...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled,
+      ])
         (DateTime.parse(x.at), AicSettledRow(x, key: ValueKey('s${x.id}'))),
       if (widget.hello)
-        for (final x in ref.watch(aiRoutineResultsProvider).value ?? const <AiRoutineResultItem>[])
+        for (final x
+            in ref.watch(aiRoutineResultsProvider).value ??
+                const <AiRoutineResultItem>[])
           (
             x.plannedAt,
             AicRoutineResultBlock(
               x,
               key: ValueKey('r${x.id}'),
               onUnbuilt: widget.onUnbuilt ?? () {},
-              press: (text, r) => ref.read(aiSessionProvider(widget.sessionId).notifier).send(text, refs: [r]),
+              press: (text, r) => ref
+                  .read(aiSessionProvider(widget.sessionId).notifier)
+                  .send(text, refs: [r]),
             ),
           ),
       for (final o in offers)
         (
           offerOf(o).at,
-          AicOffer(o, key: ValueKey('o${offerOf(o)}'), onDone: () => ref.read(answeredOffersProvider.notifier).add(o)),
+          AicOffer(
+            o,
+            key: ValueKey('o${offerOf(o)}'),
+            onDone: () => ref.read(answeredOffersProvider.notifier).add(o),
+          ),
         ),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     List<Widget> settledUntil(String? at, {bool all = false}) {
       if (at == null && !all) return const [];
       final until = at == null ? null : DateTime.parse(at);
       final out = <Widget>[];
-      while (later.isNotEmpty && (until == null || !later.first.$1.isAfter(until))) {
+      while (later.isNotEmpty &&
+          (until == null || !later.first.$1.isAfter(until))) {
         out.add(later.removeAt(0).$2);
       }
       return out;
@@ -956,8 +1192,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       AiItemKind.user => Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
-          AicBubble(x.text),
+          for (final r in x.refs ?? const <AiRef>[]) ...[
+            AicRefQuote(r),
+            const SizedBox(height: 6),
+          ],
+          AicBubble(x.text, masked: x.masked ?? false),
         ],
       ),
       // what was handed over: its state, not what the AI did (第 43 条)
@@ -965,7 +1204,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         id: x.requestId!,
         onTicket: (id) => Navigator.of(context).push(
           CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
+            builder: (_) =>
+                TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
           ),
         ),
       ),
@@ -974,7 +1214,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (leadsTaught.contains(x.id)) ...[
-            AicLine([l.aicWho, if (x.at != null) shortTime(x.at!, l, now)].join(' · ')),
+            AicLine(
+              [
+                l.aicWho,
+                if (x.at != null) shortTime(x.at!, l, now),
+              ].join(' · '),
+            ),
             const SizedBox(height: 10),
           ],
           AicTaught(
@@ -983,17 +1228,24 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             taught: x.taught!,
             sessionId: widget.sessionId,
             // nobody has said anything since
-            onAlways: running || items.any((y) => y.id > x.id && y.kind == AiItemKind.user)
+            onAlways:
+                running ||
+                    items.any((y) => y.id > x.id && y.kind == AiItemKind.user)
                 ? null
                 : () => unawaited(_run(() => _n.send(l.teachAlways))),
           ),
         ],
       ),
-      AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
+      AiItemKind.tool when x.logLookup != null => LookupRow(
+        x.logLookup!,
+        goesOn: widget.task != null,
+      ),
       AiItemKind.tool => Row(
         children: [
           Icon(
-            x.tool?.failed ?? false ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
+            x.tool?.failed ?? false
+                ? CupertinoIcons.exclamationmark_triangle
+                : CupertinoIcons.checkmark_alt,
             size: 12,
             color: x.tool?.failed ?? false ? c.inkOrange : c.text3,
           ),
@@ -1008,15 +1260,25 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       ),
       AiItemKind.turnEnd when x.end != null => Row(
         children: [
-          Icon(CupertinoIcons.exclamationmark_triangle, size: 12, color: c.inkOrange),
+          Icon(
+            CupertinoIcons.exclamationmark_triangle,
+            size: 12,
+            color: c.inkOrange,
+          ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
               [
                 aicEndReason(l, x.end!.reason),
-                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0)
+                if (x.end!.calls
+                        .where((k) => k.outcome == AiCallOutcome.notRun)
+                        .length
+                    case final n when n > 0)
                   l.aicEndNotRun(n),
-                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0)
+                if (x.end!.calls
+                        .where((k) => k.outcome == AiCallOutcome.inDoubt)
+                        .length
+                    case final n when n > 0)
                   l.aicEndInDoubt(n),
               ].join(' · '),
               style: small.copyWith(color: c.inkOrange),
@@ -1060,7 +1322,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               if (identical(x, askedWhy))
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: AicSayChip(l.teachJustThis, onTap: () => unawaited(_run(() => _n.send(l.teachJustThis)))),
+                  child: AicSayChip(
+                    l.teachJustThis,
+                    onTap: () =>
+                        unawaited(_run(() => _n.send(l.teachJustThis))),
+                  ),
                 ),
               if (e != null)
                 Wrap(
@@ -1076,7 +1342,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                             '',
                             running || ver.at <= 1
                                 ? null
-                                : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at - 1))),
+                                : () => unawaited(
+                                    _run(
+                                      () => _n.selectAttempt(u.id, ver.at - 1),
+                                    ),
+                                  ),
                           ),
                           Text('${ver.at} / ${ver.of}', style: small),
                           act(
@@ -1084,7 +1354,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                             '',
                             running || ver.at >= ver.of
                                 ? null
-                                : () => unawaited(_run(() => _n.selectAttempt(u.id, ver.at + 1))),
+                                : () => unawaited(
+                                    _run(
+                                      () => _n.selectAttempt(u.id, ver.at + 1),
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
@@ -1092,14 +1366,21 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                       act(
                         CupertinoIcons.refresh,
                         l.aicActRegenerate,
-                        running ? null : () => unawaited(_run(() => _n.regenerate(u!.id))),
+                        running
+                            ? null
+                            : () => unawaited(_run(() => _n.regenerate(u!.id))),
                       ),
                     act(
                       CupertinoIcons.arrow_branch,
                       l.aicActFork,
-                      () => unawaited(_run(() async => widget.onForked(await _n.fork(e.forkAt)))),
+                      () => unawaited(
+                        _run(
+                          () async => widget.onForked(await _n.fork(e.forkAt)),
+                        ),
+                      ),
                     ),
-                    if (u != null && !readOnly) Text(l.aicActNoRegenerate, style: small),
+                    if (u != null && !readOnly)
+                      Text(l.aicActNoRegenerate, style: small),
                   ],
                 ),
             ],
@@ -1131,7 +1412,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     for (final (i, x) in items.indexed) {
       body.addAll(settledUntil(x.at));
       if (x.kind == AiItemKind.material) continue;
-      if (t != null && x.kind == AiItemKind.tool && x.question == null && x.requestId == null && x.logLookup == null) {
+      if (t != null &&
+          x.kind == AiItemKind.tool &&
+          x.question == null &&
+          x.requestId == null &&
+          x.logLookup == null) {
         if (x.step == null) tools.add(x);
         continue;
       }
@@ -1149,14 +1434,21 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 8,
                     children: [
-                      Text(l.lyDraft, style: TextStyle(color: c.orange, fontSize: 12)),
+                      Text(
+                        l.lyDraft,
+                        style: TextStyle(color: c.orange, fontSize: 12),
+                      ),
                       Text(
                         draft.note,
-                        style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          color: c.text,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       UiLayout(view: draft.view),
                       Text(l.lyDraftSource, style: small),
-                      if (!draft.canSave) Text(l.errorLayoutForbidden, style: small),
+                      if (!draft.canSave)
+                        Text(l.errorLayoutForbidden, style: small),
                       Row(
                         children: [
                           Expanded(
@@ -1165,15 +1457,17 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                                   ? null
                                   : () => showCupertinoDialog<void>(
                                       context: context,
-                                      builder: (context) => CupertinoAlertDialog(
-                                        content: Text(l.lyDraftHint),
-                                        actions: [
-                                          CupertinoDialogAction(
-                                            onPressed: () => Navigator.pop(context),
-                                            child: Text(l.lyBack),
+                                      builder: (context) =>
+                                          CupertinoAlertDialog(
+                                            content: Text(l.lyDraftHint),
+                                            actions: [
+                                              CupertinoDialogAction(
+                                                onPressed: () =>
+                                                    Navigator.pop(context),
+                                                child: Text(l.lyBack),
+                                              ),
+                                            ],
                                           ),
-                                        ],
-                                      ),
                                     ),
                               child: Text(l.lyDraftPc),
                             ),
@@ -1186,7 +1480,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                                       _run(
                                         () => _n.send(
                                           l.lySave,
-                                          refs: [AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId)],
+                                          refs: [
+                                            AiRef(
+                                              kind: AiRefKind.cardAction,
+                                              draftId: draft.draftId,
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -1202,7 +1501,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       } else if (x.kind == AiItemKind.brief && x.brief != null) {
         body.add(AicTaskBrief(x.brief!));
       } else if (t != null && x.question != null) {
-        final answered = items.skip(i + 1).any((y) => y.kind == AiItemKind.user);
+        final answered = items
+            .skip(i + 1)
+            .any((y) => y.kind == AiItemKind.user);
         body.add(
           AicTaskQuestion(
             item: x,
@@ -1220,27 +1521,41 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       } else if (t?.state == AiTaskStateT.stopped &&
           identical(x, lastEnd) &&
           x.end?.reason == AiTurnEndReason.stopped) {
-        body.add(AicTaskStopped(item: x, items: items.take(i).toList(), task: t!));
+        body.add(
+          AicTaskStopped(item: x, items: items.take(i).toList(), task: t!),
+        );
       } else {
         body.add(one(x));
-        bool hidden(AiItem? y) => y?.logLookup != null && lookupHidden(y!.logLookup!);
-        if (hidden(x) && !hidden(items.elementAtOrNull(i + 1))) body.add(const LookupHiddenNote());
+        bool hidden(AiItem? y) =>
+            y?.logLookup != null && lookupHidden(y!.logLookup!);
+        if (hidden(x) && !hidden(items.elementAtOrNull(i + 1)))
+          body.add(const LookupHiddenNote());
       }
     }
     flush();
 
     final flow = <Widget>[
-      if (v.failed && d == null) Text(l.aicFailed, style: TextStyle(fontSize: 13, color: c.text3)),
-      if (d != null && d.hasMore && items.firstOrNull?.kind != AiItemKind.compaction)
+      if (v.failed && d == null)
+        Text(l.aicFailed, style: TextStyle(fontSize: 13, color: c.text3)),
+      if (d != null &&
+          d.hasMore &&
+          items.firstOrNull?.kind != AiItemKind.compaction)
         Center(
           child: CupertinoButton(
             padding: EdgeInsets.zero,
             minimumSize: const Size(0, CcSize.mTouch),
             onPressed: () => unawaited(_run(_n.older)),
-            child: Text(l.aicOlder, style: TextStyle(fontSize: 12, color: c.inkBlue)),
+            child: Text(
+              l.aicOlder,
+              style: TextStyle(fontSize: 12, color: c.inkBlue),
+            ),
           ),
         ),
-      if (widget.hello && d != null && items.isEmpty && night == null && offers.isEmpty) ...[
+      if (widget.hello &&
+          d != null &&
+          items.isEmpty &&
+          night == null &&
+          offers.isEmpty) ...[
         AicLine([l.aicWho, shortTime(d.session.createdAt, l, now)].join(' · ')),
         Text(l.mAicHello, style: say),
         const TeamTaughtRow(),
@@ -1264,7 +1579,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                 children: [
                   const CupertinoActivityIndicator(radius: 6),
                   const SizedBox(width: 6),
-                  Text(v.turnWaiting ? l.aicWaitingCard : l.aicThinking, style: small),
+                  Text(
+                    v.turnWaiting ? l.aicWaitingCard : l.aicThinking,
+                    style: small,
+                  ),
                 ],
               ),
             if (v.streaming != null && !v.streaming!.live) ...[
@@ -1275,7 +1593,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                   const SizedBox(width: 6),
                   Text(
                     l.aicRetrying,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkOrange),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.inkOrange,
+                    ),
                   ),
                 ],
               ),
@@ -1283,14 +1605,18 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           ],
         ),
       if (d != null && d.approvals.isNotEmpty)
-        AicLine(d.approvals.length == 1 ? l.aicCardLine : l.aicCardLines(d.approvals.length)),
+        AicLine(
+          d.approvals.length == 1
+              ? l.aicCardLine
+              : l.aicCardLines(d.approvals.length),
+        ),
       for (final p in d?.approvals ?? const <AiApprovalCard>[])
         AicCard(key: ValueKey(p.id), card: p, sessionId: widget.sessionId),
       for (final q in d?.queued ?? const <AiQueued>[])
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            AicBubble(q.text, dim: true),
+            AicBubble(q.text, dim: true, masked: q.masked ?? false),
             const SizedBox(height: 4),
             Text.rich(
               TextSpan(
@@ -1303,7 +1629,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                         onTap: () => unawaited(_run(() => _n.withdraw(id))),
                         child: Text(
                           l.aicWithdraw,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.inkBlue),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: c.inkBlue,
+                          ),
                         ),
                       ),
                     ),
@@ -1322,10 +1652,14 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             children: [
               AicBubble(s.text, dim: true),
               const SizedBox(height: 4),
-              Text(l.aicSending, style: TextStyle(fontSize: 11, color: c.text3)),
+              Text(
+                l.aicSending,
+                style: TextStyle(fontSize: 11, color: c.text3),
+              ),
             ],
           ),
-      if (_error != null) Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
+      if (_error != null)
+        Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
     ];
     // newest at the bottom: the list grows upwards from it
     return ShaderMask(
@@ -1350,7 +1684,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
 /// `.aicmp`: the input with the AI's colors around it; while an answer is on its way it steers, and the red
 /// button stops it.
 class AicComposer extends ConsumerStatefulWidget {
-  const AicComposer({super.key, required this.sessionId, required this.placeholder, this.plain = false});
+  const AicComposer({
+    super.key,
+    required this.sessionId,
+    required this.placeholder,
+    this.plain = false,
+  });
   final String sessionId;
   final String placeholder;
 
@@ -1432,7 +1771,10 @@ class _AicComposerState extends ConsumerState<AicComposer> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(left: 6, bottom: 6),
-            child: Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
+            child: Text(
+              _error!,
+              style: TextStyle(fontSize: 12, color: c.inkRed),
+            ),
           ),
         AicInputBar(
           controller: _text,
@@ -1503,7 +1845,11 @@ class AicInputBar extends StatelessWidget {
                 controller: controller,
                 focusNode: focusNode,
                 placeholder: placeholder,
-                placeholderStyle: TextStyle(fontSize: 14.5, color: c.text3, overflow: TextOverflow.ellipsis),
+                placeholderStyle: TextStyle(
+                  fontSize: 14.5,
+                  color: c.text3,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 style: TextStyle(fontSize: 14.5, color: c.text),
                 decoration: null,
                 padding: const EdgeInsets.symmetric(vertical: 9),
@@ -1576,7 +1922,10 @@ class AicSendButton extends StatelessWidget {
                   child: Container(
                     width: 11,
                     height: 11,
-                    decoration: BoxDecoration(color: _white, borderRadius: BorderRadius.circular(3)),
+                    decoration: BoxDecoration(
+                      color: _white,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
                   ),
                 )
               : busy
@@ -1592,13 +1941,17 @@ class AicSendButton extends StatelessWidget {
 class _AiEdge extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final r = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(18)).inflate(.75);
+    final r = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(18),
+    ).inflate(.75);
     canvas.drawRRect(
       r,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..shader = const LinearGradient(colors: ccAiTones).createShader(Offset.zero & size),
+        ..shader = const LinearGradient(colors: ccAiTones)
+            .createShader(Offset.zero & size),
     );
   }
 

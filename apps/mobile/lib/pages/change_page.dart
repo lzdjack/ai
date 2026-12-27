@@ -25,7 +25,14 @@ import 'preview_page.dart';
 import 'review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
-  const ChangePage({super.key, required this.id, this.file, this.back, required this.onUnbuilt, required this.onLog});
+  const ChangePage({
+    super.key,
+    required this.id,
+    this.file,
+    this.back,
+    required this.onUnbuilt,
+    required this.onLog,
+  });
   final String id;
 
   /// the page under this one, by name; the ticket otherwise
@@ -66,7 +73,11 @@ class _ChangePageState extends ConsumerState<ChangePage> {
         children: [
           Text(
             l.mCodePickTitle,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text),
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
           ),
           const SizedBox(height: 12),
           for (final (i, f) in files.indexed)
@@ -77,7 +88,11 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                 constraints: const BoxConstraints(minHeight: CcSize.mTouch),
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: i == 0 ? const Color(0x00000000) : c.hair)),
+                  border: Border(
+                    top: BorderSide(
+                      color: i == 0 ? const Color(0x00000000) : c.hair,
+                    ),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -91,20 +106,37 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                         style: TextStyle(
                           fontFamily: 'Menlo',
                           fontSize: 13,
-                          fontWeight: i == at ? FontWeight.w700 : FontWeight.w400,
+                          fontWeight: i == at
+                              ? FontWeight.w700
+                              : FontWeight.w400,
                           color: c.text,
                         ),
                       ),
                     ),
                     if (f.diff != null) ...[
                       const SizedBox(width: 8),
-                      Text('+${f.diff!.added}', style: TextStyle(fontSize: 12, color: c.inkGreen)),
+                      Text(
+                        '+${f.diff!.added}',
+                        style: TextStyle(fontSize: 12, color: c.inkGreen),
+                      ),
                       const SizedBox(width: 4),
-                      Text('−${f.diff!.deleted}', style: TextStyle(fontSize: 12, color: c.inkRed)),
+                      Text(
+                        '−${f.diff!.deleted}',
+                        style: TextStyle(fontSize: 12, color: c.inkRed),
+                      ),
                     ],
-                    if (ref.read(roundProvider(_key!)).value?.seen.contains('file:${f.key}') ?? false) ...[
+                    if (ref
+                            .read(roundProvider(_key!))
+                            .value
+                            ?.seen
+                            .contains('file:${f.key}') ??
+                        false) ...[
                       const SizedBox(width: 8),
-                      Icon(CupertinoIcons.checkmark_alt, size: 16, color: c.inkGreen),
+                      Icon(
+                        CupertinoIcons.checkmark_alt,
+                        size: 16,
+                        color: c.inkGreen,
+                      ),
                     ],
                   ],
                 ),
@@ -124,14 +156,19 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     final c = context.cc;
     final d = ref.watch(ticketProvider(widget.id)).value;
     // the round in review; otherwise the last one delivered
-    final round = d == null ? null : reviewable(d) ?? d.rounds.where((r) => r.delivery != null).lastOrNull;
+    final round = d == null
+        ? null
+        : reviewable(d) ?? d.rounds.where((r) => r.delivery != null).lastOrNull;
     _key = round == null ? null : (id: widget.id, no: round.roundNo);
     final async = _key == null ? null : ref.watch(roundProvider(_key!));
     final view = async?.value;
     final nav = CcNavBar(
       back: widget.back ?? l.wbListTitle,
       title: l.mCodeTitle,
-      trailing: CcNavButton(icon: CupertinoIcons.ellipsis, onTap: () => showTicketMenu(context, ref, widget.id)),
+      trailing: CcNavButton(
+        icon: CupertinoIcons.ellipsis,
+        onTap: () => showTicketMenu(context, ref, widget.id),
+      ),
     );
     if (view == null) {
       return CcPushedPage(
@@ -146,9 +183,13 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                     ? Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(l.mHomeLoadFailed, style: TextStyle(fontSize: 15, color: c.text2)),
+                          Text(
+                            l.mHomeLoadFailed,
+                            style: TextStyle(fontSize: 15, color: c.text2),
+                          ),
                           CupertinoButton(
-                            onPressed: () => ref.invalidate(roundProvider(_key!)),
+                            onPressed: () =>
+                                ref.invalidate(roundProvider(_key!)),
                             child: Text(l.mHomeRetry),
                           ),
                         ],
@@ -166,7 +207,8 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     final files = [for (final x in tree) ...x.files];
     final at = files.indexWhere((f) => f.key == _file);
     final file = files.isEmpty ? null : files[at < 0 ? 0 : at];
-    final repo = tree.where((x) => x.repo == file?.repo).firstOrNull ?? tree.firstOrNull;
+    final repo =
+        tree.where((x) => x.repo == file?.repo).firstOrNull ?? tree.firstOrNull;
     final reviewing = d != null && reviewable(d)?.roundNo == r.roundNo;
     final mono = TextStyle(fontFamily: 'Menlo', fontSize: 12, color: c.text3);
 
@@ -175,7 +217,9 @@ class _ChangePageState extends ConsumerState<ChangePage> {
       body.add(
         _Nothing(
           title: r.deliveredAt != null ? l.rvCodeConcluded : l.rvCodeNone,
-          hint: r.deliveredAt != null ? l.rvCodeConcludedHint : l.rvCodeNoneHint,
+          hint: r.deliveredAt != null
+              ? l.rvCodeConcludedHint
+              : l.rvCodeNoneHint,
         ),
       );
     } else {
@@ -201,10 +245,18 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                       file.path.split('/').last,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontFamily: 'Menlo', fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
+                      style: TextStyle(
+                        fontFamily: 'Menlo',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
                     ),
                   ),
-                  Text('${(at < 0 ? 0 : at) + 1} / ${files.length}', style: TextStyle(fontSize: 13, color: c.text3)),
+                  Text(
+                    '${(at < 0 ? 0 : at) + 1} / ${files.length}',
+                    style: TextStyle(fontSize: 13, color: c.text3),
+                  ),
                   const SizedBox(width: 6),
                   Icon(CupertinoIcons.chevron_down, size: 14, color: c.text2),
                 ],
@@ -219,7 +271,10 @@ class _ChangePageState extends ConsumerState<ChangePage> {
           children: [
             Expanded(
               child: CcSegmented<DiffBase>(
-                items: [(DiffBase.base, Text(l.mCodeVsBase)), (DiffBase.prev, Text(l.mCodeVsPrev))],
+                items: [
+                  (DiffBase.base, Text(l.mCodeVsBase)),
+                  (DiffBase.prev, Text(l.mCodeVsPrev)),
+                ],
                 value: vs,
                 // the first round has no round before it to compare with
                 onChanged: (v) => r.prevRoundNo == null
@@ -249,7 +304,9 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                 value: seen,
                 onChanged: (v) async {
                   try {
-                    await ref.read(roundProvider(_key!).notifier).markSeen(file.key, v);
+                    await ref
+                        .read(roundProvider(_key!).notifier)
+                        .markSeen(file.key, v);
                   } on ApiFailure catch (f) {
                     if (context.mounted) await showFailure(context, f);
                   }
@@ -257,7 +314,10 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                 label: l.mCodeSeenFile,
               ),
               const Spacer(),
-              Text(l.mCodeSeenCount(view.files.length, view.seenCount), style: TextStyle(fontSize: 12, color: c.text3)),
+              Text(
+                l.mCodeSeenCount(view.files.length, view.seenCount),
+                style: TextStyle(fontSize: 12, color: c.text3),
+              ),
             ],
           ),
         );
@@ -271,7 +331,10 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             children: [
               nav,
               Expanded(
-                child: ListView(padding: EdgeInsets.fromLTRB(16, 2, 16, reviewDockRoom(d)), children: body),
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(16, 2, 16, reviewDockRoom(d)),
+                  children: body,
+                ),
               ),
             ],
           ),
@@ -294,11 +357,22 @@ class _ChangePageState extends ConsumerState<ChangePage> {
   }
 
   /// The file's lines, or why there are none to show (never shown as "no change").
-  Widget _content(L l, CcColors c, RoundRecord r, DiffBase vs, ChangeRepo? repo, ChangeFile? file, bool reviewing) {
+  Widget _content(
+    L l,
+    CcColors c,
+    RoundRecord r,
+    DiffBase vs,
+    ChangeRepo? repo,
+    ChangeFile? file,
+    bool reviewing,
+  ) {
     if (repo == null) return const SizedBox.shrink();
     switch (repo.state) {
       case RepoState.loading:
-        return const Padding(padding: EdgeInsets.all(30), child: CupertinoActivityIndicator());
+        return const Padding(
+          padding: EdgeInsets.all(30),
+          child: CupertinoActivityIndicator(),
+        );
       case RepoState.failed:
         return _Note(l.rvCodeMissingFailed);
       case RepoState.isNew:
@@ -312,7 +386,12 @@ class _ChangePageState extends ConsumerState<ChangePage> {
       case RepoState.ok:
         break;
     }
-    if (file == null) return _Note(vs == DiffBase.prev ? l.rvCodeSame(r.prevRoundNo ?? 0) : l.rvCodeNoChange);
+    if (file == null)
+      return _Note(
+        vs == DiffBase.prev
+            ? l.rvCodeSame(r.prevRoundNo ?? 0)
+            : l.rvCodeNoChange,
+      );
     final diff = file.diff;
     if (diff == null || diff.patch == null) {
       return _Note(switch (diff?.notLoaded) {
@@ -339,7 +418,10 @@ class _ChangePageState extends ConsumerState<ChangePage> {
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _open.add(b.id)),
-            child: DiffHunkRow('⋯  ${l.rvCodeUnfold(b.lines.length)}', link: true),
+            child: DiffHunkRow(
+              '⋯  ${l.rvCodeUnfold(b.lines.length)}',
+              link: true,
+            ),
           ),
         );
       }
@@ -390,7 +472,10 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: c.stroke),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
         ),
         if (picked.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -406,7 +491,12 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             onFullFile: diff.full
                 ? () => Navigator.of(context).push(
                     CupertinoPageRoute<void>(
-                      builder: (_) => PreviewPage(id: widget.id, file: file.key, line: at, fromCode: true),
+                      builder: (_) => PreviewPage(
+                        id: widget.id,
+                        file: file.key,
+                        line: at,
+                        fromCode: true,
+                      ),
                     ),
                   )
                 : null,
@@ -464,7 +554,12 @@ class DiffLineRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cc;
     const size = 11.5;
-    final base = TextStyle(fontFamily: 'Menlo', fontSize: size, height: 21 / size, color: c.text);
+    final base = TextStyle(
+      fontFamily: 'Menlo',
+      fontSize: size,
+      height: 21 / size,
+      color: c.text,
+    );
     final bg = on
         ? tint(c.blue, .16)
         : switch (line.kind) {
@@ -584,7 +679,12 @@ class _LineCardState extends ConsumerState<_LineCard> {
     super.dispose();
   }
 
-  CodeLocation get _loc => rangeOf(widget.file.repo, widget.file.path, widget.file.status, widget.lines);
+  CodeLocation get _loc => rangeOf(
+    widget.file.repo,
+    widget.file.path,
+    widget.file.status,
+    widget.lines,
+  );
   bool get _one => widget.lines.length == 1;
 
   /// 「选中第 48 行」「选中第 45–49 行 · 5 行」「选中删掉的 2 行」
@@ -592,14 +692,23 @@ class _LineCardState extends ConsumerState<_LineCard> {
     final lines = widget.lines;
     if (_one) {
       final x = lines.first;
-      return x.newNo != null ? l.rvCodeLine(x.newNo!) : l.rvCodeLineRemoved(x.oldNo!);
+      return x.newNo != null
+          ? l.rvCodeLine(x.newNo!)
+          : l.rvCodeLineRemoved(x.oldNo!);
     }
     if (loc.line == null) return l.rvCodeLinesRemoved(lines.length);
-    return loc.endLine != null ? l.mCodeLines(loc.line!, lines.length, loc.endLine!) : l.rvCodeLine(loc.line!);
+    return loc.endLine != null
+        ? l.mCodeLines(loc.line!, lines.length, loc.endLine!)
+        : l.rvCodeLine(loc.line!);
   }
 
   /// the reference: where in which round; the server reads the lines from the delivery (06 §16.1)
-  AiRef get _ref => AiRef(kind: AiRefKind.code, workItemId: widget.id, roundNo: widget.round, location: _loc.wire);
+  AiRef get _ref => AiRef(
+    kind: AiRefKind.code,
+    workItemId: widget.id,
+    roundNo: widget.round,
+    location: _loc.wire,
+  );
 
   /// questions asked about these lines in this round (ticket-code.tsx LineCard)
   bool _here(AiRef r) {
@@ -618,17 +727,24 @@ class _LineCardState extends ConsumerState<_LineCard> {
   Future<void> _send(String q) async {
     final words = q.trim();
     final topic = ref.read(workItemTopicProvider(widget.id));
-    final busy = topic != null && ref.read(aiSessionProvider(topic)).detail?.turn != null;
+    final busy =
+        topic != null &&
+        ref.read(aiSessionProvider(topic)).detail?.turn != null;
     if (words.isEmpty || busy || _sending) return;
     setState(() {
       _sending = true;
       _error = null;
     });
     try {
-      await ref.read(workItemTopicProvider(widget.id).notifier).ask(words, refs: [_ref]);
+      await ref
+          .read(workItemTopicProvider(widget.id).notifier)
+          .ask(words, refs: [_ref]);
       _text.clear();
     } on ApiFailure catch (f) {
-      if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
+      if (mounted)
+        setState(
+          () => _error = f.offline ? L.of(context).mLoginServerDown : f.message,
+        );
     } on AiRefused catch (f) {
       if (mounted) setState(() => _error = f.toString());
     } finally {
@@ -650,8 +766,12 @@ class _LineCardState extends ConsumerState<_LineCard> {
     final d = view?.detail;
     final talk = view == null ? const <AiAsked>[] : askedAbout(view, _here);
     // cards wait in the topic: they show here while the last thing asked was about these lines
-    final lastUser = d?.items.where((x) => x.kind == AiItemKind.user).lastOrNull;
-    final cards = talk.isNotEmpty && talk.last.q.id == lastUser?.id ? d!.approvals : const <AiApprovalCard>[];
+    final lastUser = d?.items
+        .where((x) => x.kind == AiItemKind.user)
+        .lastOrNull;
+    final cards = talk.isNotEmpty && talk.last.q.id == lastUser?.id
+        ? d!.approvals
+        : const <AiApprovalCard>[];
     // one question at a time: the AI is still answering another one
     final busy = _sending || d?.turn != null;
     final can = !busy && _text.text.trim().isNotEmpty;
@@ -665,7 +785,10 @@ class _LineCardState extends ConsumerState<_LineCard> {
           children: [
             const CupertinoActivityIndicator(radius: 7),
             const SizedBox(width: 8),
-            Text(_one ? l.rvCodeAiThinking : l.rvCodeAiThinkingLines, style: TextStyle(fontSize: 13, color: c.text3)),
+            Text(
+              _one ? l.rvCodeAiThinking : l.rvCodeAiThinkingLines,
+              style: TextStyle(fontSize: 13, color: c.text3),
+            ),
           ],
         );
       }
@@ -678,7 +801,11 @@ class _LineCardState extends ConsumerState<_LineCard> {
               TextSpan(children: aiTextSpans(a.answer)),
               style: TextStyle(fontSize: 13.5, color: c.text, height: 1.5),
             ),
-          if (failed != null) Text(aicEndReason(l, failed), style: TextStyle(fontSize: 13, color: c.inkRed)),
+          if (failed != null)
+            Text(
+              aicEndReason(l, failed),
+              style: TextStyle(fontSize: 13, color: c.inkRed),
+            ),
           if (failed != null && last && !busy) ...[
             const SizedBox(height: 8),
             _Pill(
@@ -687,7 +814,9 @@ class _LineCardState extends ConsumerState<_LineCard> {
               fg: c.inkPurple,
               bg: tint(c.purple, .12),
               onTap: () => a.q.readOnly == true
-                  ? ref.read(aiSessionProvider(topic!).notifier).regenerate(a.q.id)
+                  ? ref
+                        .read(aiSessionProvider(topic!).notifier)
+                        .regenerate(a.q.id)
                   : _send(a.q.text),
             ),
           ],
@@ -732,10 +861,30 @@ class _LineCardState extends ConsumerState<_LineCard> {
                 CcAvatar(name: me, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(a.q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        a.q.text,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: c.text,
+                          height: 1.45,
+                        ),
+                      ),
+                      if (a.q.masked ?? false)
+                        Text(
+                          l.requestMasked,
+                          style: TextStyle(fontSize: 11, color: c.text3),
+                        ),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 6),
-                Text(shortTimeOf(a.q.at ?? '', l), style: TextStyle(fontSize: 11, color: c.text3)),
+                Text(
+                  shortTimeOf(a.q.at ?? '', l),
+                  style: TextStyle(fontSize: 11, color: c.text3),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -756,7 +905,10 @@ class _LineCardState extends ConsumerState<_LineCard> {
           Container(
             height: 40,
             padding: const EdgeInsets.only(left: 6, right: 5),
-            decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: c.fill,
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Row(
               children: [
                 Expanded(
@@ -771,9 +923,16 @@ class _LineCardState extends ConsumerState<_LineCard> {
                         : _one
                         ? l.rvCodeAskPh
                         : l.rvCodeAskPhLines,
-                    placeholderStyle: TextStyle(fontSize: 13.5, color: c.text3, overflow: TextOverflow.ellipsis),
+                    placeholderStyle: TextStyle(
+                      fontSize: 13.5,
+                      color: c.text3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     style: TextStyle(fontSize: 13.5, color: c.text),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 8,
+                    ),
                     maxLength: 600,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (v) => _send(v),
@@ -793,8 +952,15 @@ class _LineCardState extends ConsumerState<_LineCard> {
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: _sending
-                          ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 7)
-                          : const Icon(CupertinoIcons.arrow_up, size: 15, color: Color(0xFFFFFFFF)),
+                          ? const CupertinoActivityIndicator(
+                              color: Color(0xFFFFFFFF),
+                              radius: 7,
+                            )
+                          : const Icon(
+                              CupertinoIcons.arrow_up,
+                              size: 15,
+                              color: Color(0xFFFFFFFF),
+                            ),
                     ),
                   ),
                 ),
@@ -821,18 +987,25 @@ class _LineCardState extends ConsumerState<_LineCard> {
                   ),
                 if (widget.reviewing)
                   _Pill(
-                    icon: on ? CupertinoIcons.xmark : CupertinoIcons.arrow_uturn_left,
+                    icon: on
+                        ? CupertinoIcons.xmark
+                        : CupertinoIcons.arrow_uturn_left,
                     label: on ? l.rvCodeDetach : l.mCodeAttach,
                     fg: on ? c.text2 : c.inkRed,
                     bg: on ? c.fill : tint(c.red, .12),
-                    onTap: () => ref.read(attachedProvider(id).notifier).set(on ? null : loc),
+                    onTap: () => ref
+                        .read(attachedProvider(id).notifier)
+                        .set(on ? null : loc),
                   ),
               ],
             ),
           ],
           if (widget.reviewing && on) ...[
             const SizedBox(height: 8),
-            Text(l.mTkAttachedNote, style: TextStyle(fontSize: 12, color: c.text3)),
+            Text(
+              l.mTkAttachedNote,
+              style: TextStyle(fontSize: 12, color: c.text3),
+            ),
           ],
         ],
       ),
@@ -842,7 +1015,13 @@ class _LineCardState extends ConsumerState<_LineCard> {
 
 /// A small action under the picked line.
 class _Pill extends StatelessWidget {
-  const _Pill({required this.icon, required this.label, required this.fg, required this.bg, this.onTap});
+  const _Pill({
+    required this.icon,
+    required this.label,
+    required this.fg,
+    required this.bg,
+    this.onTap,
+  });
   final IconData icon;
   final String label;
   final Color fg;
@@ -858,7 +1037,10 @@ class _Pill extends StatelessWidget {
       child: Container(
         height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(15)),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(15),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -866,7 +1048,11 @@ class _Pill extends StatelessWidget {
             const SizedBox(width: 5),
             Text(
               label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
             ),
           ],
         ),
@@ -890,7 +1076,10 @@ class _Note extends StatelessWidget {
         borderRadius: BorderRadius.circular(CcSize.rXl),
         border: Border.all(color: c.stroke),
       ),
-      child: Text(text, style: TextStyle(fontSize: 13, color: c.text2, height: 1.55)),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 13, color: c.text2, height: 1.55),
+      ),
     );
   }
 }
@@ -910,7 +1099,11 @@ class _Nothing extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
           ),
           const SizedBox(height: 6),
           Text(

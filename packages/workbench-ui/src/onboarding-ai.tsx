@@ -113,6 +113,11 @@ export function SetupAiDrawer(p: {
             {asked.map((a) => (
               <div key={a.q.id} className="col g10">
                 <div className="wb-me">{a.q.text}</div>
+                {a.q.masked ? (
+                  <span className="f12 t3" style={{ alignSelf: 'flex-end' }}>
+                    {t('request.masked')}
+                  </span>
+                ) : null}
                 {a.failed === 'no_model' ? (
                   <OfflineGuide />
                 ) : a.failed ? (
