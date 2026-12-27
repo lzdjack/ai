@@ -5,7 +5,7 @@
 // through as a reading one; everything else waits for a confirm card, as a plugin's word that a tool only
 // reads cannot be checked.
 import crypto from 'node:crypto';
-import type { McpToolResult } from '@cloudcraft/core-protocol';
+import { maskSecrets, maskSecretsIn, type McpToolResult } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { givenOf, inRead, material, ticketsNamed, type LookupCtx } from './assistant-tools.ts';
@@ -141,11 +141,12 @@ export async function planUse(
   });
 }
 
+/** What the model gets of a plugin's answer: what looks like a password is masked first (§16.20.1 第 48 条). */
 export const resultOf = (r: McpToolResult) => {
-  const structured = r.structuredContent ? JSON.stringify(r.structuredContent) : '';
+  const structured = r.structuredContent && maskSecretsIn(r.structuredContent);
   return {
-    text: textOf(r).slice(0, RESULT_CHARS),
-    ...(structured && structured.length <= RESULT_CHARS ? { structured: r.structuredContent } : {}),
+    text: maskSecrets(textOf(r)).text.slice(0, RESULT_CHARS),
+    ...(structured && JSON.stringify(structured).length <= RESULT_CHARS ? { structured } : {}),
   };
 };
 
@@ -166,7 +167,10 @@ export async function runUse(
     });
     return out.error === null
       ? { text: material(resultOf(out.result!)), error: null }
-      : { text: `error: capability.failed ${material(out.error)}`, error: 'capability.failed' };
+      : {
+          text: `error: capability.failed ${material(out.error)}`,
+          error: 'capability.failed',
+        };
   } catch (e) {
     if (!(e instanceof ApiFailure)) throw e;
     return { text: `error: ${e.code}`, error: e.code };
