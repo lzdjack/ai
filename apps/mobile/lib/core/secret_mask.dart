@@ -49,9 +49,7 @@ final _reference = RegExp(
 );
 final _end = RegExp(r'^[ \t]*(?:$|[\r\n，。；！？、）,;!?)])');
 
-final _keyBlock = RegExp(
-  r'-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)',
-);
+final _keyBlock = RegExp(r'-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)');
 final _urlPassword = _re(
   r'''((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/:@"'<>?#'''
   '$_zh'
@@ -103,23 +101,23 @@ final _next = _re(
   '$_bare)',
 );
 
-bool _isSecret(String v) =>
-    v.length > 2 && !_notSecret.hasMatch(v) && !_hasZh.hasMatch(v[0]);
+final _field = RegExp(r'^[\w.-]{1,64}=');
 
-bool _looksRandom(String v) =>
-    v.length > 3 &&
-    _numberOrSign.hasMatch(v) &&
-    _isSecret(v) &&
-    !_reference.hasMatch(v);
+/// How a token starts: one even with Chinese in it.
+final _tokenStart = RegExp(r'^(?:glpat-|gh[pousr]_|github_pat_|xox[abp]-|sk-)');
+
+bool _isSecret(String v) => v.length > 2 && !_notSecret.hasMatch(v) && !_hasZh.hasMatch(v[0]);
+
+bool _looksRandom(String v) => v.length > 3 && _numberOrSign.hasMatch(v) && _isSecret(v) && !_reference.hasMatch(v);
 
 String _keep(bool yes, Match m) => yes ? '${m[1]}$secretMask' : m[0]!;
 
 String _maskBoth(Match m) {
   final (all, a, x, sep, y) = (m[0]!, m[1]!, m[5]!, m[6], m[7]);
   if (y != null && y.startsWith('***')) return all;
-  if (sep != null &&
-      y != null &&
-      (_looksRandom(y) || (sep.trim().isNotEmpty && _isSecret(y)))) {
+  // `user=…` after a space is the next field, not the password
+  final next = sep != null && sep.trim().isEmpty && _field.hasMatch(y ?? '');
+  if (sep != null && y != null && !next && (_looksRandom(y) || (sep.trim().isNotEmpty && _isSecret(y)))) {
     return '$a${m[2] == null && m[3] == null ? secretMask : x}$sep$secretMask';
   }
   final secret = m[4]!.isNotEmpty ? _isSecret(x) : _looksRandom(x);
@@ -130,8 +128,10 @@ String _maskNamed(Match m) {
   final (all, a, word, q, inside) = (m[0]!, m[1]!, m[2]!, m[3], m[4]);
   if (inside != null &&
       _hasZh.hasMatch(inside) &&
-      !_looksRandom(inside.split(_hasZh).first))
+      !_tokenStart.hasMatch(inside) &&
+      !_looksRandom(inside.split(_hasZh).first)) {
     return all;
+  }
   final v = inside ?? m[5]!;
   final plain = RegExp(r'token$', caseSensitive: false).hasMatch(word)
       ? RegExp(r'^[\d.,]+[kmw%]?[,;.]?$', caseSensitive: false).hasMatch(v)
@@ -141,29 +141,14 @@ String _maskNamed(Match m) {
 }
 
 /// What follows a match, as far as it takes to see whether the sentence ends there.
-String _after(Match m) =>
-    m.input.substring(m.end, m.end + 20 > m.input.length ? null : m.end + 20);
+String _after(Match m) => m.input.substring(m.end, m.end + 20 > m.input.length ? null : m.end + 20);
 
 String _mask(String text) => text
-    .replaceAllMapped(
-      _keyBlock,
-      (m) => m[0]!.replaceAll(RegExp(r'[^\r\n]+'), secretMask),
-    )
+    .replaceAllMapped(_keyBlock, (m) => m[0]!.replaceAll(RegExp(r'[^\r\n]+'), secretMask))
     .replaceAll(_knownToken, secretMask)
-    .replaceAllMapped(
-      _urlPassword,
-      (m) => RegExp(r'^\*{3}|^\d+[,;]$').hasMatch(m[2]!)
-          ? m[0]!
-          : '${m[1]}$secretMask@',
-    )
-    .replaceAllMapped(
-      _bearer,
-      (m) => _keep(RegExp(r'[\d=]').hasMatch(m[2]!), m),
-    )
-    .replaceAllMapped(
-      _keyValue,
-      (m) => _isSecret(m[3]!) ? '${m[1]}${m[2]}$secretMask${m[2]}' : m[0]!,
-    )
+    .replaceAllMapped(_urlPassword, (m) => RegExp(r'^\*{3}|^\d+[,;]$').hasMatch(m[2]!) ? m[0]! : '${m[1]}$secretMask@')
+    .replaceAllMapped(_bearer, (m) => _keep(RegExp(r'[\d=]').hasMatch(m[2]!), m))
+    .replaceAllMapped(_keyValue, (m) => _isSecret(m[3]!) ? '${m[1]}${m[2]}$secretMask${m[2]}' : m[0]!)
     .replaceAllMapped(_both, _maskBoth)
     .replaceAllMapped(_named, _maskNamed)
     .replaceAllMapped(_said, (m) {
@@ -179,11 +164,7 @@ String _mask(String text) => text
     })
     .replaceAllMapped(
       _pair,
-      (m) => _keep(
-        !m[3]!.startsWith('/') &&
-            (m[2] != null ? _isSecret(m[3]!) : _looksRandom(m[3]!)),
-        m,
-      ),
+      (m) => _keep(!m[3]!.startsWith('/') && (m[2] != null ? _isSecret(m[3]!) : _looksRandom(m[3]!)), m),
     )
     .replaceAllMapped(_next, (m) => _keep(_looksRandom(m[2]!), m));
 

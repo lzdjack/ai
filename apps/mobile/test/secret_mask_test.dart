@@ -6,14 +6,11 @@ import 'package:cloudcraft/core/secret_mask.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final cases = jsonDecode(
-    File('../../packages/core-protocol/src/secret-cases.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final cases =
+      jsonDecode(File('../../packages/core-protocol/src/secret-cases.json').readAsStringSync()) as Map<String, dynamic>;
 
   test('像密码的遮住，再遮一遍不变', () {
-    for (final [name, text, want]
-        in (cases['masked'] as List).cast<List<dynamic>>()) {
+    for (final [name, text, want] in (cases['masked'] as List).cast<List<dynamic>>()) {
       expect(maskSecrets(text as String).text, want, reason: name as String);
       expect(maskSecrets(want as String).text, want, reason: name);
     }

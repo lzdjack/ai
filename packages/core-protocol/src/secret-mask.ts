@@ -50,6 +50,8 @@ const NOT_SECRET = new RegExp(
   'i',
 );
 const HAS_ZH = new RegExp(`[${ZH}]`);
+/** 引号里写着汉字也算令牌的开头 */
+const TOKEN_START = /^(?:glpat-|gh[pousr]_|github_pat_|xox[abp]-|sk-)/;
 const isSecret = (v: string) => v.length > 2 && !NOT_SECRET.test(v) && !HAS_ZH.test(v[0]!);
 
 /** 没写冒号时要严一些：有数字或符号的一串，不是单号、日期、邮箱、地址 */
@@ -111,7 +113,9 @@ function mask(text: string): string {
     )
     .replace(BOTH, (m, a: string, zh, and, colon: string, x: string, sep?: string, y?: string) => {
       if (y?.startsWith('***')) return m;
-      if (sep && y && (looksRandom(y) || (sep.trim() && isSecret(y))))
+      // 空格后面的 `user=…` 是下一项，不是密码
+      const next = !sep?.trim() && /^[\w.-]{1,64}=/.test(y ?? '');
+      if (sep && y && !next && (looksRandom(y) || (sep.trim() && isSecret(y))))
         return a + ((zh ?? and) === undefined ? SECRET_MASK : x) + sep + SECRET_MASK;
       return (colon ? isSecret(x) : looksRandom(x))
         ? a + SECRET_MASK + m.slice(a.length + x.length)
@@ -119,8 +123,10 @@ function mask(text: string): string {
     })
     .replace(NAMED, (m, a: string, word: string, q?: string, inside?: string, bare?: string) => {
       const v = inside ?? bare ?? '';
-      // 引号里写着汉字的是一句说明，除非开头那一段就像密码
-      if (inside && HAS_ZH.test(inside) && !looksRandom(inside.split(HAS_ZH)[0]!)) return m;
+      // 引号里写着汉字的是一句说明，除非开头那一段就像密码或令牌
+      if (inside && HAS_ZH.test(inside)) {
+        if (!TOKEN_START.test(inside) && !looksRandom(inside.split(HAS_ZH)[0]!)) return m;
+      }
       // 用了多少 token、当前目录在哪，不是密码
       const plain = /token$/i.test(word)
         ? /^[\d.,]+[kmw%]?[,;.]?$/i.test(v)
