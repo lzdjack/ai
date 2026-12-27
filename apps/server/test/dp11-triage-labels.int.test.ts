@@ -264,7 +264,7 @@ describe('DP11c 分诊标签目录、内置 Skill 与模型/用量入库（06 §
       { userId: A.userId, workspaceId: A.workspaceId },
       (tx, ctx) => resolveStageSkill(tx, ctx, 'triage'),
     );
-    expect(skill.version).toBe(3);
+    expect(skill.version).toBe(4);
     expect(skill.body).toContain('read_ticket');
     expect(skill.body).toContain('labels_catalog');
 

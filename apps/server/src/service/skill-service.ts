@@ -190,13 +190,15 @@ export async function ensureBuiltinSkills(tx: Tx, ctx: ActorCtx): Promise<void> 
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtext('cc:skills'), hashtext(${ctx.workspaceId}))`,
   );
+  // nobody asked for these: they don't belong to whoever happened to come first (06 §2.11, item 5)
+  const bySystem: ActorCtx = { ...ctx, actorUserId: null, clientSource: 'system_sync' };
   const have = await officialSkills(tx);
   for (const b of BUILTINS) {
     const t = (k: string) => tr(`skill.builtin.${b.text}.${k}`);
     const found = have.get(b.key);
     const skill =
       found?.skill ??
-      (await insertRow(tx, ctx, skills, {
+      (await insertRow(tx, bySystem, skills, {
         skillKey: b.key,
         name: t('name'),
         description: t('desc'),
@@ -208,7 +210,7 @@ export async function ensureBuiltinSkills(tx: Tx, ctx: ActorCtx): Promise<void> 
         defaultOn: b.defaultOn,
       }));
     if ((found?.versionNo ?? 0) < b.version)
-      await insertRow(tx, ctx, skillVersions, {
+      await insertRow(tx, bySystem, skillVersions, {
         skillId: skill.id,
         versionNo: b.version,
         body: t('body'),
