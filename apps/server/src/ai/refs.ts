@@ -1,7 +1,7 @@
 // 引用（docs/06 §16.1）：人问的时候指着一处代码、一步日志、一份 Skill 或开工向导的一步。发送时按本人身份核对它指的
 // 东西在、看得见，补上名字，随这句话存进会话记录；给模型的只有编号和该用哪个工具去读，内容由它现查。
 import type { LayoutContext } from '../service/layout-resolve.ts';
-import { AI_ASK_ENTRY, type AiRef } from '@cloudcraft/core-protocol';
+import { AI_ASK_ENTRY, maskSecrets, type AiRef } from '@cloudcraft/core-protocol';
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
@@ -102,7 +102,12 @@ export async function resolveRefs(
           };
           if (r.kind === 'code') {
             if (!r.location) throw missing();
-            return { ...at, location: r.location };
+            // 选中的那几行只给人看，像密码的一样遮住再存
+            const { text, ...place } = r.location;
+            return {
+              ...at,
+              location: { ...place, ...(text ? { text: maskSecrets(text).text } : {}) },
+            };
           }
           if (!r.step_key || !r.attempt_no || !x.flow) throw missing();
           const [run] = await tx

@@ -222,8 +222,21 @@ describe('AI 同事替人办事', () => {
       NotFoundError,
     );
 
-    await say(A, a.id, { calls: [[{ name: 'read_ticket', args: { ticket: 'M-7' } }]] });
-    await ended(A, a.id, 1);
+    const at = { repo: 'web', path: 'src/login.ts', line: 3 };
+    await say(A, a.id, { calls: [[{ name: 'read_ticket', args: { ticket: 'M-7' } }]] }, [
+      {
+        kind: 'code',
+        work_item_id: ticketId,
+        round_no: 1,
+        location: { ...at, text: "password: 'Pick-3d3'" },
+      },
+    ]);
+    const d = await ended(A, a.id, 1);
+    // 选中的那行跟着存下来给人看，像密码的一样遮住
+    expect(d.items.find((x) => x.kind === 'user')?.refs?.[0]?.location).toEqual({
+      ...at,
+      text: "password: '********'",
+    });
     expect(lastAsked()).toContain('This topic is about ticket M-7');
     expect(lastAsked()).toMatch(/toolResult: M-7 status fixing.*Login button does nothing/s);
   });

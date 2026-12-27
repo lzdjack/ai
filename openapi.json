@@ -19353,6 +19353,9 @@
               "$ref": "#/components/schemas/AiRef"
             }
           },
+          "masked": {
+            "type": "boolean"
+          },
           "read_only": {
             "type": "boolean"
           },
@@ -19901,6 +19904,9 @@
             "items": {
               "$ref": "#/components/schemas/AiRef"
             }
+          },
+          "masked": {
+            "type": "boolean"
           }
         }
       },

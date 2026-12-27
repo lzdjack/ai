@@ -11,6 +11,7 @@ import {
   AI_TASK_BRIEF_ENTRY,
   AI_TURN_END_ENTRY,
   AI_WORKFLOW_MATERIAL_ENTRY,
+  SECRET_MASK,
   type AiCommandRun,
   type AiFileChange,
   type AiQuestion,
@@ -434,6 +435,7 @@ export async function transcript(
         kind: 'user',
         text: asked.text,
         ...(asked.refs ? { refs: asked.refs } : {}),
+        ...(asked.text.includes(SECRET_MASK) ? { masked: true } : {}),
         read_only: own && prev !== undefined,
         versions,
       };

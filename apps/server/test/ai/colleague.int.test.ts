@@ -265,6 +265,56 @@ describe('AI 同事会话', () => {
     expect(d.items.filter((x) => x.kind === 'assistant').at(-1)!.text).toBe('after stop');
     expect(d.items.filter((x) => x.kind === 'user')).toHaveLength(2);
   });
+
+  it('话里的密码先遮住再存：库里和发给模型的都没有原文，插话、停下并发送也一样；单号和提交号不动', async () => {
+    const s = await createAiTopic(db, A, { title: '登录密码是 Title-5t5 的单' });
+    expect(s.title).toBe('登录密码是 ******** 的单');
+    const kept = '单号 TK-20915，提交 479f6f31b3b4b6c3018d85727c86dce888f375ba';
+    const users = (d: AiSessionDetail) => d.items.filter((x) => x.kind === 'user');
+
+    await say(A, s.id, { calls: [['slow']], say: 'one', note: `登录密码是 Send-12345，${kept}` });
+    await until('running', async () => (await read(A, s.id)).turn);
+    await say(A, s.id, { calls: [['slow']], say: 'two', note: '测试账号 test01 / Steer-77x9' });
+    const waiting = (await read(A, s.id)).queued;
+    expect(waiting).toMatchObject([{ masked: true }]);
+    expect(waiting[0]!.text).toContain('测试账号 test01 / ********');
+    // 插话读到以后又在跑，这时停下并发送
+    const turn = await until('steered', async () => {
+      const d = await read(A, s.id);
+      return users(d).length === 2 && !d.queued.length && d.turn;
+    });
+    await cmd(A, {
+      type: 'stop_and_send',
+      session_id: s.id,
+      turn_id: turn.id,
+      text: JSON.stringify({ calls: [], say: 'three', note: 'password=Stop-88y1' }),
+    });
+    await ended(A, s.id, 1);
+    await say(A, s.id, { calls: [], say: 'four', note: kept });
+    const d = await ended(A, s.id, 2);
+
+    expect(users(d).map((x) => x.masked ?? false)).toEqual([true, true, true, false]);
+    expect(users(d)[0]!.text).toContain(`登录密码是 ********，${kept}`);
+    const seen = JSON.stringify(asked);
+    expect(seen).toContain(`登录密码是 ********，${kept}`);
+    const stored = (
+      await su.query<{ row: string }>(
+        `select t::text as row from ai_inbox t
+         union all select t::text from ai_record_entries t
+         union all select t::text from ai_session_views t
+         union all select t::text from ai_sessions t`,
+      )
+    ).rows
+      .map((x) => x.row)
+      .join('\n');
+    expect(stored).toContain('test01 / ********');
+    for (const secret of ['Title-5t5', 'Send-12345', 'Steer-77x9', 'Stop-88y1'])
+      expect([secret, stored.includes(secret), seen.includes(secret)]).toEqual([
+        secret,
+        false,
+        false,
+      ]);
+  });
 });
 
 describe('推送', () => {
