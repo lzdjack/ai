@@ -28,30 +28,6 @@ export type SkillMountMode = (typeof SKILL_MOUNT_MODES)[number];
 export const SKILL_BUDGET_TOKENS = 3000;
 export const SKILL_ALWAYS_ON_CAP = 1500;
 
-/** What a masked secret becomes. */
-export const SECRET_MASK = '********';
-// no run of characters can be shared out between two parts in many ways: a log's line may be long
-const SECRET_VALUE =
-  /((?:密码|口令|password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*(?:(?:是|为)\s*)?[:：=]\s*)(\S+)/gi;
-const ACCOUNT_PAIR =
-  /((?:测试账号|账号|帐号|账户|account|用户名|username|login)\s*(?:[:：]\s*)?[\w.@+-]{1,200}\s*(?:\/|:|：)\s*)(\S+)/gi;
-
-/**
- * Lines that look like an account's password or a key (01 §13.2): the value becomes ********, so
- * it never reaches a Skill. Returns the text and the 1-based lines changed.
- */
-export function maskSecrets(text: string): { text: string; lines: number[] } {
-  const lines: number[] = [];
-  const keep = (m: string, k: string, v: string) => (v === SECRET_MASK ? m : k + SECRET_MASK);
-  const out = text.split('\n').map((line, i) => {
-    let next = line.replace(SECRET_VALUE, keep);
-    if (next === line) next = line.replace(ACCOUNT_PAIR, keep);
-    if (next !== line) lines.push(i + 1);
-    return next;
-  });
-  return { text: out.join('\n'), lines };
-}
-
 /** Rough token count for budgets: a CJK character is about one token, other text about four chars. */
 export function estimateTokens(text: string): number {
   let wide = 0;

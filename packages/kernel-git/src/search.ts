@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { maskSecrets, SECRET_MASK, type CodeHit } from '@cloudcraft/core-protocol';
+import { maskSecrets, type CodeHit } from '@cloudcraft/core-protocol';
 import { remove } from './files.ts';
 import { errText, gitBase, headerOf, pinOf, revOf, runGit } from './index.ts';
 
@@ -61,32 +61,6 @@ const SECRET_FILE =
 /** A file that is there to hold secrets, by its name. */
 export const isSecretFile = (file: string) => SECRET_FILE.test(file.split('/').pop() ?? '');
 
-/** `"password": "x"`, `'api_key' => 'x'`: how code and settings files write what maskSecrets looks for */
-const QUOTED =
-  /((["'`])[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\2\s*(?::|=>?)\s*)(["'`])((?:(?!\3).)+)\3/gi;
-
-/** Secrets in lines of code masked; the number of lines stays. */
-export function maskCode(text: string): string {
-  let inKey = false;
-  return text
-    .split('\n')
-    .map((line) => {
-      // a private key pasted into a file: its lines say nothing by themselves
-      if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) {
-        inKey = !/-----END [A-Z ]*PRIVATE KEY-----/.test(line);
-        return SECRET_MASK;
-      }
-      if (inKey) {
-        if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) inKey = false;
-        return SECRET_MASK;
-      }
-      return maskSecrets(
-        line.replace(QUOTED, (_m, k: string, _q, q: string) => `${k}${q}${SECRET_MASK}${q}`),
-      ).text;
-    })
-    .join('\n');
-}
-
 /** What is looked for: the first line with something in it; empty when there is nothing to look for. */
 export const searchText = (query: string): string =>
   (
@@ -108,7 +82,7 @@ const ENCODED = /^[\s"'`+]*[A-Za-z0-9+/=]{48,}(?:\\n)?[\s"'`+,;]*$/;
  */
 export function hitOut(h: CodeHit, query: string): CodeHit | null {
   if (isSecretFile(h.path) || ENCODED.test(h.text)) return null;
-  const text = maskCode(h.text);
+  const text = maskSecrets(h.text).text;
   const at = text.indexOf(query);
   if (at < 0) return null;
   if (text.length <= MAX_LINE) return { ...h, text };
@@ -285,7 +259,7 @@ export function linesOf(file: string, text: string, from: number, to: number): C
     return { looked: true, found: false, why: 'too_large' };
   if (text.includes('\0')) return { looked: true, found: false, why: 'binary' };
   // masked whole: a private key's lines are told by the line it begins with
-  const all = maskCode(text.replace(/\r\n/g, '\n')).split('\n');
+  const all = maskSecrets(text.replace(/\r\n/g, '\n')).text.split('\n');
   if (all.at(-1) === '') all.pop();
   const first = Math.max(1, Math.floor(from) || 1);
   const last = Math.min(Math.floor(to) || first, first + READ_MAX_LINES - 1);

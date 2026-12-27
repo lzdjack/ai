@@ -26,6 +26,7 @@ export * from './intake.ts';
 export * from './round-record.ts';
 export * from './runner-transport.ts';
 export * from './workflow.ts';
+export * from './secret-mask.ts';
 export * from './skills.ts';
 export * from './host-platform.ts';
 export * from './notify.ts';
