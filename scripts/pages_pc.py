@@ -238,7 +238,7 @@ def p_aitopic():
     {ai_line("AI 同事 · 正在回答")}
     <div class="col g8" style="padding-left:30px"><span class="row g6 f12 t3">{I("loader",12,2.4)}正在查撤回相关的 2 个文件</span>
       <div class="f14" style="line-height:1.7">撤回走的是另一条路：先改本地状态再发请求，所以不会被旧列表覆盖，但有一处<span style="display:inline-block;width:2px;height:16px;background:var(--blue);vertical-align:-3px;margin-left:2px"></span></div></div>
-    <div class="col g4" style="align-items:flex-end"><div class="me" style="max-width:78%;opacity:.72">顺便看下考勤那边的分组列表</div><span class="row g6 f12 t3" style="padding-right:4px">{I("clock",12)}排队中 · AI 读到前可以撤回<span class="lnk" style="font-weight:600">撤回</span></span></div>
+    <div class="col g4" style="align-items:flex-end"><div class="me" style="max-width:78%;opacity:.72">顺便看下考勤那边，测试账号 test01 / ********</div><span class="f12 t3" style="padding-right:4px">已经遮住一段像密码的内容，建议换一个</span><span class="row g6 f12 t3" style="padding-right:4px">{I("clock",12)}排队中 · AI 读到前可以撤回<span class="lnk" style="font-weight:600">撤回</span></span></div>
   </div>
   <div style="padding:6px 40px 18px">
     <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">插话，AI 会在下一步读到…</span>{I("paperclip",17,style="color:var(--text-3)")}<button class="cc-btn cc-btn-sm cc-btn-sec">停下并发送</button><span class="snd" style="width:40px;height:40px;border-radius:13px;background:var(--btn-danger-bg)"><span style="width:12px;height:12px;border-radius:3px;background:#fff"></span></span></div>
