@@ -19,6 +19,7 @@
 //   checkerWrites: runtime account loses every write; the check runner's account reads and adds rows
 //     (evidence and verdicts, 06 §16.12), under the same workspace policy.
 //   audit: trigger cc_audit_probe records (table, row, actor, txid) for the events cross-check.
+//   unaudited: columns the system keeps for itself; an update of only those leaves no probe.
 import { BUILTIN_ROLES } from '@cloudcraft/core-protocol';
 import { TENANT_TABLES, type TenantTableMeta } from './schema/tenant.ts';
 import './schema/index.ts';
@@ -102,7 +103,7 @@ export function securitySql(): string {
     out.push(`drop trigger if exists cc_audit_probe on ${t.name};`);
     if (t.audit)
       out.push(
-        `create trigger cc_audit_probe after insert or update or delete on ${t.name} for each row execute function cc_audit_probe('${t.workspaceColumn}');`,
+        `create trigger cc_audit_probe after insert or update or delete on ${t.name} for each row execute function cc_audit_probe(${[t.workspaceColumn, ...t.unaudited].map((a) => `'${a}'`).join(', ')});`,
       );
   }
   out.push(

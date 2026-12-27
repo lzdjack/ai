@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { OpsMetric, OpsMetrics } from '@cloudcraft/core-protocol';
-import { grants } from '@cloudcraft/core-protocol';
+import { AI_TASK_NODE_KINDS, grants } from '@cloudcraft/core-protocol';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { BOT_NODE_KINDS, BOT_STEP, RELEASE_STEP } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
@@ -114,8 +114,8 @@ function hostFree(dir: string) {
 /** The numbers of the workspace the transaction is in, each against its threshold. */
 export async function measure(tx: Tx, s: OpsSettings): Promise<OpsMetric[]> {
   const q = await queueStats(tx, [BOT_STEP, RELEASE_STEP]);
-  // a round's time runs through its executor steps and the AI step's task
-  const r = await roundStats(tx, [...BOT_NODE_KINDS, 'ai_agent']);
+  // a round's time runs through its executor steps and the AI steps' tasks
+  const r = await roundStats(tx, [...BOT_NODE_KINDS, ...AI_TASK_NODE_KINDS]);
   const c = await collectStats(tx);
   const lag = await streamLag(tx);
   const host = hostFree(s.dataDir);

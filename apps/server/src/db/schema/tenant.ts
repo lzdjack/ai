@@ -43,6 +43,11 @@ export interface TenantTableMeta {
   workspaceColumn: string;
   /** business table: writes go through write.ts and must leave an event (audit probe trigger) */
   audit: boolean;
+  /**
+   * columns the system keeps for itself (caches, when something was last read, what a purge marks):
+   * a write that changes nothing else leaves no event and no probe
+   */
+  unaudited: string[];
   /** the SECURITY DEFINER functions (owned by cc_migrator) need to read/write it across workspaces */
   definerAccess: boolean;
   /** append-only for the runtime account */
@@ -97,6 +102,7 @@ export const GLOBAL_TABLES = [
 
 export interface TenantOptions {
   audit?: boolean;
+  unaudited?: string[];
   definerAccess?: boolean;
   appendOnly?: boolean;
   readOnly?: boolean;
@@ -124,6 +130,7 @@ export function registerTenantTable(
     scope,
     workspaceColumn,
     audit: o.audit ?? true,
+    unaudited: o.unaudited ?? [],
     definerAccess: o.definerAccess ?? false,
     appendOnly: o.appendOnly ?? false,
     readOnly: o.readOnly ?? false,

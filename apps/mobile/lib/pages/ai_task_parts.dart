@@ -799,6 +799,10 @@ class AicTaskBrief extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(b.goal, style: TextStyle(fontSize: 14, color: c.text2, height: 1.55)),
+          if (b.how != null) ...[
+            const SizedBox(height: 6),
+            Text(l.aicTaskBriefHow(b.how!), style: TextStyle(fontSize: 12.5, color: c.text3, height: 1.5)),
+          ],
           if (b.aiNotes != null) ...[
             const SizedBox(height: 6),
             Text(l.aicTaskBriefAi(b.aiNotes!), style: TextStyle(fontSize: 12.5, color: c.text3, height: 1.5)),

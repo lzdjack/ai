@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""插件清单设计图（M2w-2，`06` §12.7 第 2、7、8 条；第 4 张 M2v-4 补，§12.6 第 4 条），四张：
+"""插件清单设计图（M2w-2，`06` §12.7 第 2、7、8 条；第 4～6 张 M2v-4 补，§12.6 第 4、5 条），六张：
 1. 登记表单改成清单编辑器：没为云匠写清单的普通 MCP 服务生成草稿清单，工具一律当会改东西，市场里标「未声明清单」。
 2. 安装时逐项同意密钥：每个密钥写明用途，勾了才发给开发者的服务；密钥只发给存入时的服务地址。
 3. 刷新出新版本要复核：新要的数据、事件、密钥、能力，和改标只读的，管理员同意才生效；其余随新版本生效。
 4. 接入表单里写「别的团队怎么用」：能不能用我们的服务，能不能照部署说明自己部署。
+5. 跑在执行器上的插件，新版本启动要多填几项：升级窗口里先填，填好才能升。
+6. 已装插件的调用上限：右栏一张卡，点「改」弹小窗口。
 复用 gen-plugin-dist.py 的按来源市场、抽屉和样式，shell_pc.py 的外壳。
 用法：python3 scripts/gen-plugin-manifest.py
 """
@@ -225,6 +227,55 @@ def p_others():
     return page("插件市场 · 接入 MCP · 别的团队怎么用 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + HCSS + '<style>.root{height:1300px}</style>' + PD.left + PD.main + PD.right + dr)
 
 
-for name, fn in (("pc-manifest-draft", p_draft), ("pc-manifest-secrets", p_secrets), ("pc-manifest-review", p_review), ("pc-manifest-others", p_others)):
+# ---------- 5. 新版本启动要多填几项 ----------
+left_env = PD.left_run.replace("启动失败", "可升级", 1).replace('tag tg-r', 'tag tg-o', 1)
+main_env = PD.main_run.replace(PD.run_err, f'''<div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("refresh",15,2.3,"margin-top:1px;flex:none")}<div class="col" style="gap:3px"><b>有新版本 0.5.0</b><span class="f12" style="line-height:1.6">有 1 项要你同意，启动还要多填 2 项。升级之前，照旧按 0.4.2 跑。</span></div></div>''', 1)
+main_env = main_env.replace('<button class="cc-btn cc-btn-md cc-btn-sec">插件设置</button>', '<button class="cc-btn cc-btn-md cc-btn-sec">插件设置</button><button class="cc-btn cc-btn-md cc-btn-pri">复核新版本</button>', 1)
+right_ok = PD.right_run.replace('style="color:var(--ink-red)"><span class="cc-dot" style="background:var(--red)"></span>启动失败', '><span class="cc-dot" style="background:var(--green)"></span>运行中', 1)
+assert "有新版本 0.5.0" in main_env and "复核新版本" in main_env and "运行中" in right_ok
+
+
+def p_env():
+    body = f'''<div class="flab">要你同意才生效<span>1 项</span></div>
+  <div>{chg("新能力", "tg-n", "合并重复的报错 · 会改东西", "给角色勾上才能用；每次调用要人确认")}</div>
+  <div class="flab">新版本启动要填的<span>原来填过的接着用，这里只填多出来的</span></div>
+  <div class="col g12">{PD.envf("Sentry 组织的短名", "SENTRY_ORG", "tita")}
+  {PD.envf("合并报错用的令牌", "SENTRY_WRITE_TOKEN", "••••••••••••", True)}</div>
+  <div class="row g6 f12 t3" style="align-items:flex-start;line-height:1.55">{I("lock",12,2.2,"margin-top:3px;flex:none")}<span>加密后只发给测试组构建机，别处看不到。</span></div>
+  <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("history",14,2.3,"margin-top:2px;flex:none")}<span class="f12" style="line-height:1.6">先不升级就一直按 0.4.2 跑。升级后执行器重新起服务，一般不到一分钟。</span></div>'''
+    foot = f'<span class="f12 t3 grow">同意后记一条操作记录</span><button class="cc-btn cc-btn-md cc-btn-sec">先不升级</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}同意并升级</button>'
+    dr = PD.drawer("alert", GR["violet"], "复核「Sentry 报错收单」新版本", "新版本有几项要你看过、填好才能升", body, foot, '<span class="tag tg-n mono">0.4.2 → 0.5.0</span>', w=640)
+    return page("插件市场 · 新版本要填启动变量 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + left_env + main_env + right_ok + dr)
+
+
+# ---------- 6. 调用上限 ----------
+def limit_kv(k, v):
+    return f'<div class="kv2"><span class="t2">{k}</span><span class="f12 w6">{v}</span></div>'
+
+
+def num(label, hint, v, unit):
+    return (f'<div class="row g12" style="padding:10px 0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">{label}</span><span class="f12 t3">{hint}</span></div>'
+            f'<div class="inbox" style="width:132px;flex:none"><span class="grow">{v}</span><span class="f12 t3">{unit}</span></div></div>')
+
+
+left_ok = PD.left_run.replace("启动失败", "启用中", 1).replace('tag tg-r', 'tag tg-g', 1)
+main_ok = PD.main_run.replace(PD.run_err, "", 1)
+right_lim = right_ok.replace("</aside>", f'''<div class="card" style="padding:13px 14px">
+    <div class="row"><div class="mini grow">调用上限</div><span class="lnk w6 f12">改</span></div>
+    {limit_kv("每次最多等", "60 秒")}{limit_kv("同时最多", "4 个")}{limit_kv("每分钟最多", "120 次")}
+    <div class="f12 t3" style="margin-top:8px;line-height:1.55">到了上限就不再调，过一会儿再试；别的插件不受影响。</div>
+  </div></aside>''', 1)
+
+
+def p_limits():
+    dlg = f'''<div class="cc-scrim" style="z-index:var(--z-dialog)"></div><div class="cc-dialog" style="width:460px">
+  <div class="row g10" style="padding:18px 22px 8px"><div class="col grow" style="min-width:0;gap:2px"><span class="f17 w7">「Sentry 报错收单」的调用上限</span><span class="f12 t3">只管本空间，保存后下一次调用就按新的算</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
+  <div class="col" style="padding:0 22px 10px">{num("每次最多等", "超过就算没成功", "60", "秒")}{num("同时最多", "按钮、流程和 AI 一起算", "4", "个")}{num("每分钟最多", "只算这个插件的", "120", "次")}</div>
+  <div class="cc-drawer-ft"><span class="lnk w6 f12">恢复推荐值</span><span class="grow"></span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">保存</button></div></div>'''
+    return page("插件市场 · 调用上限 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + left_ok + main_ok + right_lim + dlg)
+
+
+for name, fn in (("pc-manifest-draft", p_draft), ("pc-manifest-secrets", p_secrets), ("pc-manifest-review", p_review), ("pc-manifest-others", p_others),
+                 ("pc-manifest-env", p_env), ("pc-market-limits", p_limits)):
     (OUT / f"{name}.html").write_text(fn(), encoding="utf-8")
     print("ok:", name)

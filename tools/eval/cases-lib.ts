@@ -1,5 +1,6 @@
 // pnpm eval:cases 的纯函数：命令行参数、花钱前的估算、每例结果怎么归类、成功率按口径分栏、改动文件重合。
 import type { Config } from '@cloudcraft/config';
+import { isAiTaskNode } from '@cloudcraft/core-protocol';
 import type { EvalStage } from '@cloudcraft/server';
 import type { Usage } from './common.ts';
 import { costOf, type Pricing } from './common.ts';
@@ -160,7 +161,7 @@ export const PLATFORM_PASSED = new Set<CaseStage>(['done', 'hidden', 'unchecked'
 /** 流程里第一个失败的步骤是哪类；按步骤种类认，不按节点 key */
 export function failedStage(nodeKind: string | null | undefined): CaseStage {
   if (nodeKind === 'host_prepare') return 'prepare';
-  if (nodeKind === 'ai_agent') return 'fix';
+  if (isAiTaskNode(nodeKind)) return 'fix';
   return 'verify';
 }
 

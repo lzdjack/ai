@@ -169,11 +169,12 @@ await withSim(c, async (simBase) => {
     if (useModel) {
       const used = await h.asOwner((tx) =>
         tx.execute<Record<string, unknown>>(sql`
-          select model, requests, failed, input::float8 as input, output::float8 as output,
-                 cache_read::float8 as cache_read
-            from app_ai_step_usage(${ticket.id}::uuid, ${new Date(t0 - MIN).toISOString()}::timestamptz)`),
+          select k.name as step, model, requests, failed, input::float8 as input,
+                 output::float8 as output, cache_read::float8 as cache_read
+            from (values ('写验收测试', 'acceptance'), ('改代码', 'code')) k(name, kind),
+                 app_ai_step_usage(${ticket.id}::uuid, k.kind, ${new Date(t0 - MIN).toISOString()}::timestamptz)`),
       );
-      console.log(`  用量 ${JSON.stringify(used.rows[0])}`);
+      for (const u of used.rows) console.log(`  用量 ${JSON.stringify(u)}`);
       console.log(`  根因：${d.rounds[0]?.delivery?.root_cause}`);
     }
     return { ...ticket, lookups: lookups.items };

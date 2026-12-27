@@ -13,6 +13,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../api/export.dart';
 import 'e2e.dart';
 import 'session.dart';
+import 'settings.dart' show mayManageConnectors;
 
 @immutable
 class OnboardingView {
@@ -460,9 +461,7 @@ Future<bool> onboardingNeeded(Ref ref, String ws) async {
   }
   try {
     final (d, r) = await (api.workspaces.getWorkspaces(ws: ws), api.repos.getWorkspacesRepos(ws: ws)).wait;
-    // an owner holds core:* (the same rule as grants() in packages/core-protocol/src/permissions.ts)
-    final may = d.permissions.contains('core:connectors:manage') || d.permissions.contains('core:*');
-    if (!may || (!started && r.items.isNotEmpty)) return false;
+    if (!mayManageConnectors(d.permissions) || (!started && r.items.isNotEmpty)) return false;
     if (!started) await _mark('$_startedKey$ws');
     return true;
   } on Object {

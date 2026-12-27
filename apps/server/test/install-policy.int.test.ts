@@ -320,7 +320,7 @@ describe('企业 MCP 服务整插件启用（06 §12.2「企业的界面」）',
     expect((await press('fe', own.id, 'count-items')).status).toBe(404);
     expect((await press('fe', own.id, 'list-items')).status).toBe(200);
 
-    await ok('owner', 'POST', `/modules/${own.id}/upgrade?approve=true`);
+    await ok('owner', 'POST', `/modules/${own.id}/upgrade`, { approve: true });
     const clear = `ext:${own.id}:do_clear_items`;
     expect((await row('owner', own.id)).review).toBeNull();
     expect((await press('fe', own.id, 'clear-items')).status).toBe(403);

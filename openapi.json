@@ -8455,24 +8455,18 @@
               "minLength": 1,
               "maxLength": 64
             }
-          },
-          {
-            "name": "rev",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "approve",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradeModuleRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -20943,6 +20937,9 @@
             },
             "nullable": true
           },
+          "how": {
+            "type": "string"
+          },
           "repro": {
             "type": "string",
             "nullable": true
@@ -27704,7 +27701,8 @@
           "run_by",
           "service_url",
           "executor",
-          "deploy_hosts"
+          "deploy_hosts",
+          "upgrade_env"
         ],
         "properties": {
           "hosted": {
@@ -27744,6 +27742,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "upgrade_env": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleUpgradeEnv"
+            },
+            "nullable": true
           }
         }
       },
@@ -27780,6 +27785,29 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          }
+        }
+      },
+      "ModuleUpgradeEnv": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "secret",
+          "added"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "boolean"
           }
         }
       },
@@ -39643,6 +39671,24 @@
         },
         "additionalProperties": false
       },
+      "UpgradeModuleRequest": {
+        "type": "object",
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
+          },
+          "sealed_deploy_env": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
       "UseWorkflowPresetRequest": {
         "type": "object",
         "required": [
@@ -39885,6 +39931,7 @@
           "node_kind": {
             "enum": [
               "host_prepare",
+              "acceptance_test",
               "ai_agent",
               "deterministic_verify",
               "human_gate",
@@ -39929,7 +39976,7 @@
               },
               "node_instructions": {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 4000
               }
             },
             "additionalProperties": false

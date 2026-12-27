@@ -38,6 +38,7 @@ import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
+import { uiSource } from './request-source.ts';
 
 /** A user's transaction in a workspace; not being a member reads as "no such workspace". */
 export async function inWorkspace<T>(
@@ -50,7 +51,7 @@ export async function inWorkspace<T>(
   via: { clientSource?: ClientSource; requestId?: string } = {},
 ): Promise<T> {
   return membersOnly(
-    withWorkspaceTx(db, { userId, workspaceId, clientSource: 'pc_ui', ...via }, fn, config),
+    withWorkspaceTx(db, { userId, workspaceId, clientSource: uiSource(), ...via }, fn, config),
   );
 }
 async function membersOnly<T>(run: Promise<T>): Promise<T> {
@@ -195,7 +196,7 @@ export async function createOrgWorkspace(
 ) {
   try {
     return await db.orm.transaction(async (tx) => {
-      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, 'pc_ui');
+      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, uiSource());
       return { id: ctx.workspaceId };
     });
   } catch (e) {
@@ -310,11 +311,11 @@ export function createInvitation(
     const token = randomToken(32);
     const code = newShortCode();
     const ttl = req.ttl_hours ?? 24;
-    if (req.email)
+    if (req.email) {
       // a resend replaces the pending invitation for the same address
-      await tx
-        .update(workspaceInvitations)
-        .set({ revokedAt: sql`now()`, rev: sql`${workspaceInvitations.rev} + 1` })
+      const pending = await tx
+        .select({ id: workspaceInvitations.id })
+        .from(workspaceInvitations)
         .where(
           and(
             sql`lower(${workspaceInvitations.invitedEmail}) = lower(${req.email})`,
@@ -322,6 +323,9 @@ export function createInvitation(
             isNull(workspaceInvitations.revokedAt),
           ),
         );
+      for (const p of pending)
+        await updateRow(tx, ctx, workspaceInvitations, p.id, { revokedAt: new Date() });
+    }
     const row = await insertRow(tx, ctx, workspaceInvitations, {
       invitedEmail: req.email ?? null,
       tokenHash: invitationHash(token),
@@ -417,7 +421,7 @@ export async function acceptInvitation(
   try {
     return await db.orm.transaction(async (tx) => {
       const wsId = await acceptRow(tx, userId, invitationHash(input));
-      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: 'pc_ui' };
+      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: uiSource() };
       const [member] = await tx
         .select()
         .from(workspaceMembers)

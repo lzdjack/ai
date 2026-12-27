@@ -841,7 +841,7 @@ describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面
     });
     // with nothing to agree to it is taken at once, by the refresh itself
     if ((await market('owner')).find((x) => x.id === id)!.upgradable)
-      await ok('owner', 'POST', `/modules/${id}/upgrade?approve=true`);
+      await ok('owner', 'POST', `/modules/${id}/upgrade`, { approve: true });
   };
   const waive = (who: Who, tools: Record<string, boolean>, rev?: number) =>
     call(who, 'PUT', `/modules/${id}/no-confirm`, { tools, ...(rev ? { rev } : {}) });
@@ -995,11 +995,11 @@ describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面
     )!;
     expect([m.installed_version, m.version, m.upgradable]).toEqual(['1.2.0', '1.3.0', true]);
     expect(m.review).toEqual([expect.objectContaining({ kind: 'read_only', name: 'add-item' })]);
-    expect(await call('owner', 'POST', `/modules/${id}/upgrade`)).toMatchObject({
+    expect(await call('owner', 'POST', `/modules/${id}/upgrade`, {})).toMatchObject({
       status: 409,
       body: { code: 'module.review_required' },
     });
-    await ok('owner', 'POST', `/modules/${id}/upgrade?approve=true`);
+    await ok('owner', 'POST', `/modules/${id}/upgrade`, { approve: true });
     expect((await press('ops', id, 'add-item', { title: '丙' })).status).toBe(200);
     expect(board.items).toContain('丙');
   });

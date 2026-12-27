@@ -1,0 +1,2 @@
+ALTER TABLE "workflow_nodes" DROP CONSTRAINT "workflow_nodes_kind_check";--> statement-breakpoint
+ALTER TABLE "workflow_nodes" ADD CONSTRAINT "workflow_nodes_kind_check" CHECK (node_kind in ('host_prepare', 'acceptance_test', 'ai_agent', 'deterministic_verify', 'human_gate', 'cr_merge', 'release_deploy', 'plugin_step'));

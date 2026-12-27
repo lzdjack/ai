@@ -175,6 +175,7 @@ export const pluginMarkets = workspaceTable(
       foreignColumns: [secretItems.workspaceId, secretItems.id],
     }),
   ],
+  { unaudited: ['name', 'synced_at', 'synced_sha', 'problems'] },
 );
 
 /**

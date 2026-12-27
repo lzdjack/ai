@@ -360,6 +360,19 @@ describe('数据加密（M3r，06 §2.10）', () => {
         )
       ).rows[0].n,
     ).toBe(0);
+    // each copy deleted and each executor's key taken back left its record, without the copy itself
+    const leaks = await su.query(
+      `select p.table_name from audit_probe p
+        where p.table_name in ('workspace_recovery_escrows', 'runner_keys')
+          and not exists (select 1 from events e where e.entity_id = p.row_id and e.txid = p.txid)`,
+    );
+    expect(leaks.rows).toEqual([]);
+    const dropped = await su.query<{ before: Record<string, unknown> }>(
+      `select before_snapshot as before from events
+        where entity_type = 'workspace_recovery_escrows' and action_kind = 'bind_change'`,
+    );
+    expect(dropped.rowCount).toBeGreaterThan(0);
+    expect(Object.keys(dropped.rows[0]!.before).sort()).toEqual(['recovery_key_id', 'user_id']);
     // and a secret in clear is taken again
     expect(
       (await api(A.userId, 'POST', envUrl, { ...account, role_name: 'ops', secret: PASSWORD }))

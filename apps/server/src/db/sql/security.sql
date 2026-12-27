@@ -429,7 +429,7 @@ drop trigger if exists cc_visible_to_creator on eval_cases;
 drop trigger if exists cc_audit_probe on eval_cases;
 create trigger cc_audit_probe after insert or update or delete on eval_cases for each row execute function cc_audit_probe('workspace_id');
 
--- eval_results (project, audit)
+-- eval_results (project)
 alter table eval_results enable row level security;
 alter table eval_results force row level security;
 drop policy if exists cc_tenant on eval_results;
@@ -438,7 +438,6 @@ drop policy if exists cc_definer on eval_results;
 drop trigger if exists cc_append_only on eval_results;
 drop trigger if exists cc_visible_to_creator on eval_results;
 drop trigger if exists cc_audit_probe on eval_results;
-create trigger cc_audit_probe after insert or update or delete on eval_results for each row execute function cc_audit_probe('workspace_id');
 
 -- eval_runs (workspace, audit)
 alter table eval_runs enable row level security;
@@ -487,7 +486,7 @@ create policy cc_definer on evidences to cc_migrator using (true) with check (tr
 drop trigger if exists cc_append_only on evidences;
 drop trigger if exists cc_visible_to_creator on evidences;
 drop trigger if exists cc_audit_probe on evidences;
-create trigger cc_audit_probe after insert or update or delete on evidences for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on evidences for each row execute function cc_audit_probe('workspace_id', 'storage_state');
 
 -- flow_instances (project, audit)
 alter table flow_instances enable row level security;
@@ -738,7 +737,7 @@ drop policy if exists cc_definer on plugin_markets;
 drop trigger if exists cc_append_only on plugin_markets;
 drop trigger if exists cc_visible_to_creator on plugin_markets;
 drop trigger if exists cc_audit_probe on plugin_markets;
-create trigger cc_audit_probe after insert or update or delete on plugin_markets for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on plugin_markets for each row execute function cc_audit_probe('workspace_id', 'name', 'synced_at', 'synced_sha', 'problems');
 
 -- project_skills (project, audit)
 alter table project_skills enable row level security;
@@ -828,7 +827,7 @@ drop policy if exists cc_definer on repos;
 drop trigger if exists cc_append_only on repos;
 drop trigger if exists cc_visible_to_creator on repos;
 drop trigger if exists cc_audit_probe on repos;
-create trigger cc_audit_probe after insert or update or delete on repos for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on repos for each row execute function cc_audit_probe('workspace_id', 'atlas_snapshot_key');
 
 -- request_files (workspace, audit, definer)
 alter table request_files enable row level security;
@@ -840,7 +839,7 @@ create policy cc_definer on request_files to cc_migrator using (true) with check
 drop trigger if exists cc_append_only on request_files;
 drop trigger if exists cc_visible_to_creator on request_files;
 drop trigger if exists cc_audit_probe on request_files;
-create trigger cc_audit_probe after insert or update or delete on request_files for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on request_files for each row execute function cc_audit_probe('workspace_id', 'deleted_at');
 
 -- review_marks (project)
 alter table review_marks enable row level security;
@@ -919,7 +918,7 @@ create policy cc_definer on rounds to cc_migrator using (true) with check (true)
 drop trigger if exists cc_append_only on rounds;
 drop trigger if exists cc_visible_to_creator on rounds;
 drop trigger if exists cc_audit_probe on rounds;
-create trigger cc_audit_probe after insert or update or delete on rounds for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on rounds for each row execute function cc_audit_probe('workspace_id', 'lessons_snapshot');
 
 -- runner_keys (workspace, audit, definer)
 alter table runner_keys enable row level security;
@@ -1198,7 +1197,7 @@ drop policy if exists cc_definer on verify_runs;
 drop trigger if exists cc_append_only on verify_runs;
 drop trigger if exists cc_visible_to_creator on verify_runs;
 drop trigger if exists cc_audit_probe on verify_runs;
-create trigger cc_audit_probe after insert or update or delete on verify_runs for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on verify_runs for each row execute function cc_audit_probe('workspace_id', 'second_review');
 
 -- work_items (workspace, definer)
 alter table work_items enable row level security;
@@ -1345,7 +1344,7 @@ create policy cc_definer on workspace_sso_providers to cc_migrator using (true) 
 drop trigger if exists cc_append_only on workspace_sso_providers;
 drop trigger if exists cc_visible_to_creator on workspace_sso_providers;
 drop trigger if exists cc_audit_probe on workspace_sso_providers;
-create trigger cc_audit_probe after insert or update or delete on workspace_sso_providers for each row execute function cc_audit_probe('workspace_id');
+create trigger cc_audit_probe after insert or update or delete on workspace_sso_providers for each row execute function cc_audit_probe('workspace_id', 'last_login_at');
 
 -- workspaces (workspace, audit, definer)
 alter table workspaces enable row level security;

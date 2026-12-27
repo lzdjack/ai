@@ -8,6 +8,7 @@ import type {
   RepoSettings,
   RoundLesson,
 } from '@cloudcraft/core-protocol';
+import { isAiTaskNode } from '@cloudcraft/core-protocol';
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { evalCases, flowInstances, projects, rounds } from '../db/schema/index.ts';
@@ -144,7 +145,7 @@ export function replayOf(c: FrozenCase): CaseReplay {
   }));
   const skills: Record<string, NodeSkills> = {};
   for (const n of c.plan.nodes)
-    if (n.node_kind === 'ai_agent' && (n.config as { skills?: NodeSkills } | undefined)?.skills)
+    if (isAiTaskNode(n.node_kind) && (n.config as { skills?: NodeSkills } | undefined)?.skills)
       skills[n.key] = (n.config as { skills: NodeSkills }).skills;
   return {
     ticket: {

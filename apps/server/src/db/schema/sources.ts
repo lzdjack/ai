@@ -265,6 +265,7 @@ export const repos = workspaceTable(
     enumCheck('repos_source_check', 'source_type', ['connector', 'local']),
     enumCheck('repos_access_check', 'access_mode', ['read_write', 'read_only']),
   ],
+  { unaudited: ['atlas_snapshot_key'] },
 );
 
 /**

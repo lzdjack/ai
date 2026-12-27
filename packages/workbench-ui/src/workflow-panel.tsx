@@ -3,8 +3,10 @@
 import { useState, type ReactNode } from 'react';
 import {
   AI_STEP_TOOLS,
+  NODE_INSTRUCTIONS_MAX,
   VERIFY_CHECKS,
   WORKFLOW_PHASES,
+  instructionsKey,
   isCodeReview,
   isProdRelease,
   isTestRelease,
@@ -25,11 +27,16 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { PluginFields, fieldArguments, type FieldValues } from './plugin-fields.tsx';
-import { KindIcon, PHASE_DOT } from './workflow-node.tsx';
+import { KindIcon, PHASE_DOT, handsInPage } from './workflow-node.tsx';
 import { chainOrder, gateNode, patchNode, setGateFail } from './workflow-graph.ts';
 
 /** what a step's texts may name; filled in with the ticket's own when the step runs */
 const STEP_VARS = '{{ticket}} {{title}} {{project}}';
+
+/** what the system does at 「写验收测试」 whatever its instructions say (06 §16.12) */
+const ACCEPTANCE_FIXED = ['apart', 'files', 'proof', 'once', 'cannot', 'common'] as const;
+/** What always holds for an AI step */
+const AI_STEP_FIXED = ['progress', 'ask', 'split', 'env', 'data', 'agree', 'judge'] as const;
 
 export interface Choice {
   key: string | null;
@@ -317,47 +324,108 @@ export function NodePanel(p: {
 
   const review = chain.findIndex(isCodeReview);
   const exec = chain.slice(0, review < 0 ? chain.length : review);
+  // the acceptance tests are written once: nothing goes back to that step
+  const again = exec.filter((x) => x.node_kind !== 'acceptance_test');
   const opt = (x: WorkflowNode): Choice => ({ key: x.key, label: `#${idx(x.key)} · ${x.title}` });
   const none: Choice = { key: null, label: t('wfe.p.back_none') };
+
+  const stepSkills = (x: WorkflowNode) => (
+    <StepSkills
+      key={x.key}
+      mounts={x.skill_bindings.skills}
+      pool={p.skills}
+      editable={editable}
+      onChange={(xs) => patch({ skill_bindings: { ...x.skill_bindings, skills: xs } })}
+    />
+  );
+  const instructions = (x: WorkflowNode, text: string) =>
+    patch({ skill_bindings: { ...x.skill_bindings, node_instructions: text } });
+
+  /** What the AI is told for this step: exactly the text shown, nothing when it is empty. */
+  const howTo = (x: WorkflowNode, title: string) => {
+    const standard = t(instructionsKey(x.node_kind)!);
+    const text = x.skill_bindings.node_instructions;
+    return (
+      <div className="cc-field">
+        <div className="cc-field-hd">
+          <span>{title}</span>
+          {editable && text !== standard ? (
+            <button
+              type="button"
+              className="ob-lnk f12 w6"
+              onClick={() => instructions(x, standard)}
+            >
+              {t('wfe.p.how_reset')}
+            </button>
+          ) : null}
+        </div>
+        <textarea
+          className="cc-textarea f12"
+          rows={11}
+          maxLength={NODE_INSTRUCTIONS_MAX}
+          readOnly={!editable}
+          value={text}
+          placeholder={t('wfe.p.how_ph')}
+          style={{ fontSize: 12, lineHeight: 1.55 }}
+          onChange={(e) => instructions(x, e.target.value)}
+        />
+      </div>
+    );
+  };
+  /** What the system does whatever the instructions say (task-brief.ts TASK_BACKGROUND). */
+  const fixedRules = (of: 'acc' | 'ai', keys: readonly string[]) => (
+    <Field title={t('wfe.p.fixed')} hint={t(`wfe.p.${of}.fixed_hint`)}>
+      <ul className="f12 t2 wf-fixed">
+        {keys.map((k) => (
+          <li key={k}>{t(`wfe.p.${of}.fixed.${k}`)}</li>
+        ))}
+      </ul>
+    </Field>
+  );
 
   const body = (): ReactNode => {
     if (!n) return null;
     const c = n.config;
     switch (n.node_kind) {
+      case 'acceptance_test': {
+        return (
+          <>
+            {howTo(n, t('wfe.p.acc.how'))}
+            {stepSkills(n)}
+            <Field title={t('wfe.p.acc.model')}>
+              <input
+                className="cc-input f12"
+                maxLength={200}
+                readOnly={!editable}
+                value={String(c.model ?? '')}
+                placeholder={t('wfe.p.acc.model_ph')}
+                onChange={(e) => {
+                  // empty leaves no key, the same as a template that never chose one
+                  const config: Record<string, unknown> = { ...c, model: e.target.value };
+                  if (!e.target.value.trim()) delete config.model;
+                  patch({ config });
+                }}
+              />
+            </Field>
+            {fixedRules('acc', ACCEPTANCE_FIXED)}
+          </>
+        );
+      }
       case 'ai_agent': {
         const tools = (c.allowed_tools as string[] | undefined) ?? [];
         return (
           <>
-            <SwitchRow
-              title={t('wfe.p.repro')}
-              sub={t('wfe.p.repro_sub')}
-              on={c.require_repro !== false}
-              disabled={!editable}
-              onChange={(on) => conf({ require_repro: on })}
-            />
-            <StepSkills
-              key={n.key}
-              mounts={n.skill_bindings.skills}
-              pool={p.skills}
-              editable={editable}
-              onChange={(xs) => patch({ skill_bindings: { ...n.skill_bindings, skills: xs } })}
-            />
-            <Field title={t('wfe.p.instructions')}>
-              <textarea
-                className="cc-textarea f12"
-                rows={3}
-                maxLength={2000}
-                readOnly={!editable}
-                value={n.skill_bindings.node_instructions}
-                placeholder={t('wfe.p.instructions_ph')}
-                style={{ minHeight: 54, fontSize: 12, lineHeight: 1.55 }}
-                onChange={(e) =>
-                  patch({
-                    skill_bindings: { ...n.skill_bindings, node_instructions: e.target.value },
-                  })
-                }
+            {howTo(n, t('wfe.p.ai.how'))}
+            {handsInPage(n) ? (
+              <SwitchRow
+                title={t('wfe.p.page_repro')}
+                sub={t('wfe.p.page_repro_sub')}
+                on={c.page_repro !== false}
+                disabled={!editable}
+                onChange={(on) => conf({ page_repro: on })}
               />
-            </Field>
+            ) : null}
+            {stepSkills(n)}
             <Field title={t('wfe.p.tools')} hint={t('wfe.p.tools_hint')}>
               <Toggles
                 all={AI_STEP_TOOLS}
@@ -379,6 +447,7 @@ export function NodePanel(p: {
                 onChange={(k) => editable && patch({ stage_mode: k })}
               />
             </Field>
+            {fixedRules('ai', AI_STEP_FIXED)}
           </>
         );
       }
@@ -425,7 +494,7 @@ export function NodePanel(p: {
           <Field title={t('wfe.p.back_review')} hint={t('wfe.p.back_hint')}>
             <Pick
               value={g.retry_routing.on_review_reject}
-              choices={[none, ...exec.map(opt)]}
+              choices={[none, ...again.map(opt)]}
               disabled={!editable}
               onChange={(k) => routing('on_review_reject', k)}
             />
@@ -435,7 +504,9 @@ export function NodePanel(p: {
         if (isTestRelease(n)) {
           const at = chain.indexOf(n);
           const back = chain.filter(
-            (x, i) => i < review || (i > review && i <= at && x.node_kind !== 'human_gate'),
+            (x, i) =>
+              (i < review && again.includes(x)) ||
+              (i > review && i <= at && x.node_kind !== 'human_gate'),
           );
           return (
             <>

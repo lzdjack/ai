@@ -1,6 +1,6 @@
 // 设置 (定稿图 `移动端-Skills与设置` screen 3, opened from the avatar): who is signed in, 「收单」 (each ticket
-// platform's collection), 「AI 与插件」 and 「我自己」 (07 M3f). 全局 AI, 连接器, 项目 and 来源采集 are set on
-// the PC; their rows say the phone does not have them yet. AI 同事出网 is shown read only (AC4d-3c).
+// platform's collection), 「AI 与插件」 and 「我自己」 (07 M3f). 全局 AI, 连接器, 项目, 来源采集 (`移动端-设置-*`) and AI 同事出网 are
+// shown read only: they are set on the PC.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,17 +15,17 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'account_page.dart';
+import 'ai_settings_page.dart';
+import 'connectors_page.dart';
 import 'egress_page.dart';
 import 'market_page.dart';
 import 'notify_page.dart';
 import 'org_page.dart';
+import 'projects_page.dart';
 import 'team_agent_page.dart';
 
 class SettingsPage extends ConsumerWidget {
-  const SettingsPage({super.key, required this.onUnbuilt});
-
-  /// a page the phone does not have yet
-  final VoidCallback onUnbuilt;
+  const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,6 +43,13 @@ class SettingsPage extends ConsumerWidget {
     final runners = ref.watch(runnersProvider).value;
     final online = runners?.where((r) => r.online).length;
     void go(Widget page) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
+    // this page stays under it and keeps what it read: read again on the way in
+    void live(Widget page) {
+      ref.invalidate(intakeSourcesProvider);
+      ref.invalidate(connectorsProvider);
+      go(page);
+    }
+
     return CcPushedPage(
       child: Column(
         children: [
@@ -86,12 +93,22 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 if (sources.isNotEmpty) ...[
                   CcSection(l.mSetIntake),
-                  CcGroup(rows: [for (final x in sources) _SourceRow(x, onTap: onUnbuilt)]),
+                  CcGroup(
+                    rows: [
+                      for (final x in sources)
+                        _SourceRow(x, onTap: () => live(SourcePage(x.connectorId, back: l.setTitle))),
+                    ],
+                  ),
                 ],
                 CcSection(l.mSetAiPlugins),
                 CcGroup(
                   rows: [
-                    CcIconRow(icon: CupertinoIcons.sparkles, color: c.purple, label: l.setNavAi, onTap: onUnbuilt),
+                    CcIconRow(
+                      icon: CupertinoIcons.sparkles,
+                      color: c.purple,
+                      label: l.setNavAi,
+                      onTap: () => go(const AiSettingsPage()),
+                    ),
                     CcIconRow(
                       icon: CupertinoIcons.person_2_fill,
                       color: c.teal,
@@ -121,13 +138,13 @@ class SettingsPage extends ConsumerWidget {
                           : expired > 0
                           ? l.mSetConnectorsExpired(expired, connectors.length)
                           : l.mSetConnectorsN(connectors.length),
-                      onTap: onUnbuilt,
+                      onTap: () => live(const ConnectorsPage()),
                     ),
                     CcIconRow(
                       icon: CupertinoIcons.square_stack_3d_up_fill,
                       color: c.indigo,
                       label: l.setNavProjects,
-                      onTap: onUnbuilt,
+                      onTap: () => go(const ProjectsPage()),
                     ),
                     CcIconRow(
                       icon: CupertinoIcons.person_2_fill,

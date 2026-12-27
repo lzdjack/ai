@@ -66,6 +66,7 @@ import { ssoEnforcedDomain } from '../repo/sso-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
+import { uiSource } from './request-source.ts';
 
 export interface AccountSettings extends AuthSecrets {
   /** per hour and per e-mail / account (CC_AUTH_RATE_LIMIT_PER_HOUR) */
@@ -795,7 +796,7 @@ async function noteInstructions(db: Db, userId: string) {
   if (!own) return;
   await withWorkspaceTx(
     db,
-    { userId, workspaceId: own.id, clientSource: 'pc_ui' },
+    { userId, workspaceId: own.id, clientSource: uiSource() },
     async (tx, ctx) => {
       await recordEvent(tx, ctx, {
         action: 'update',

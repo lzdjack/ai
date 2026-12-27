@@ -277,6 +277,10 @@ button.mk-place:hover {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+.mk-lim-in {
+  width: 132px;
+  flex: none;
+}
 .mk-exec-bad {
   color: var(--ink-red);
 }

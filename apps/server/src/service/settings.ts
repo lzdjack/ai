@@ -86,6 +86,7 @@ export function sourceSettings(c: Config): SourceSettings {
     connectors: kernelConnectors(),
     presetMarket: c.CC_PLUGIN_MARKET.trim() || null,
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+    callTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
     marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     repoGroups: {

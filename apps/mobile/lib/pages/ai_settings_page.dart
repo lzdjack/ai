@@ -1,0 +1,99 @@
+// 设置 → 全局 AI (定稿图 `移动端-设置-项目和全局AI` screen 3): whether the model answers, what Bot may do, the
+// limits and today's numbers. Read only: they are changed on the computer (packages/workbench-ui/src/settings-ai.tsx).
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../core/lessons.dart';
+import '../core/theme.dart';
+import '../core/tickets.dart' show shortTime;
+import '../l10n/app_localizations.dart';
+import '../ui/page_parts.dart';
+
+class AiSettingsPage extends ConsumerWidget {
+  const AiSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final c = context.cc;
+    return CcReadPage<AiSettingsView>(
+      back: l.setTitle,
+      title: l.setNavAi,
+      value: ref.watch(aiSettingsProvider),
+      onRetry: () => ref.invalidate(aiSettingsProvider),
+      foot: l.mSetAiPc,
+      rows: (v) {
+        final g = v.gateway;
+        final tried = v.lastTry;
+        String seconds(num ms) => l.aiSeconds((ms / 1000).toStringAsFixed(1));
+        final failedTry = v.proxyOnline && tried != null && !tried.ok;
+        return [
+          CcSection(l.aiConn),
+          CcCard(
+            children: [
+              if (!v.proxyOnline)
+                CcTwoLines(title: l.mSetState, sub: l.aiProxyOff, subColor: c.inkRed)
+              else if (tried == null)
+                CcKv(l.mSetState, l.aiTriedNone, tone: c.text3)
+              else if (failedTry)
+                CcTwoLines(
+                  title: l.mSetState,
+                  sub: l.aiTriedBad(shortTime(tried.at, l, DateTime.now()), tried.error ?? ''),
+                  subColor: c.inkRed,
+                )
+              else
+                CcKv(
+                  l.mSetState,
+                  l.aiTried(shortTime(tried.at, l, DateTime.now()), seconds(tried.ms)),
+                  tone: c.inkGreen,
+                ),
+              g.model == null
+                  ? CcTwoLines(title: l.aiModel, sub: l.aiModelNone, subColor: c.inkOrange)
+                  : CcKv(l.aiModel, g.model!, mono: true, strong: false),
+              if (g.model != null) CcKv(l.aiSee, v.visionModels.contains(g.model) ? l.mSetOn : l.aiSeeNot),
+              CcKv(l.aiHow, switch (g.api) {
+                'openai-completions' => l.aiApiOpenaiCompletions,
+                'openai-responses' => l.aiApiOpenaiResponses,
+                'anthropic-messages' => l.aiApiAnthropicMessages,
+                _ => g.source == AiGatewayViewSource.server ? l.aiFromServer : l.aiKeyNone,
+              }),
+              switch (g.source) {
+                AiGatewayViewSource.own => CcKv(l.aiKey, g.keyHint ?? '', mono: true, strong: false),
+                AiGatewayViewSource.server => CcKv(l.aiKey, l.aiKeyServer, tone: c.text3),
+                _ => CcKv(l.aiKey, l.aiKeyNone, tone: c.text3),
+              },
+            ],
+          ),
+          CcSection(l.aiAct),
+          CcCard(
+            children: [
+              CcKv(l.aiActRepro, v.browserRepro ? l.mSetOn : l.aiSeeNot, tone: v.browserRepro ? c.inkGreen : c.text3),
+              CcKv(l.aiActCode, l.taCapAlwaysOn),
+              CcKv(l.aiActMr, l.taCapAlwaysOn),
+              CcKv(l.aiActTest, l.mSetByHand, tone: c.text3),
+              CcKv(l.aiActProduction, l.mSetByHand, tone: c.text3),
+            ],
+          ),
+          CcSection(l.aiLim),
+          CcCard(
+            children: [
+              CcKv(l.aiLimTimeoutMinutes, '${v.limits.timeoutMinutes}'),
+              CcKv(l.aiLimMaxRequests, '${v.limits.maxRequests}'),
+              CcKv(l.aiLimAutoRetry, '${v.limits.autoRetry}'),
+            ],
+          ),
+          CcSection(l.aiRun),
+          CcCard(
+            children: [
+              CcKv(l.aiRunOnline, l.aiRunN(v.stats.runnersOnline)),
+              CcKv(l.aiRunCalls, l.aiRunTimes(v.stats.requests)),
+              CcKv(l.aiRunFailed, l.aiRunTimes(v.stats.failed), tone: v.stats.failed > 0 ? c.inkRed : null),
+              CcKv(l.aiRunAvg, v.stats.avgMs == null ? l.aiRunNoAvg : seconds(v.stats.avgMs!)),
+            ],
+          ),
+        ];
+      },
+    );
+  }
+}

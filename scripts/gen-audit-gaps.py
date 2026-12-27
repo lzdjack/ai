@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""全链路终审补齐 7 张高清设计板（T-08b / T-13 / T-14 / T-15 / 操作记录回滚）：
+"""全链路终审补齐 8 张高清设计板（T-08b / T-13 / T-14 / T-15 / 操作记录回滚）：
 1. reference/src/v5/pc-ws-switch.html        (1440×900)  → PC-头像菜单-切换空间与升级团队
 2. reference/src/v5/pc-invite-expired.html   (1440×900)  → PC-邀请失效与切号
 3. reference/src/v5/pc-project-workflow.html (1440×900)  → PC-设置-项目-流程模板
+   reference/src/v5/pc-project-workflow-fixed.html → PC-设置-项目-流程模板-AI修复系统固定做的
+   reference/src/v5/pc-project-workflow-acceptance.html → PC-设置-项目-流程模板-写验收测试
 4. reference/src/v5/pc-operation-log.html    (1440×900)  → PC-设置-操作记录与数据回滚
 5. reference/src/v5/pc-edge-extra.html       (1440×900)  → PC-工作台-边界补全
 6. reference/src/v5/pc-plugin-runtime.html   (1440×900)  → PC-插件运行态规范
@@ -10,6 +12,7 @@
 
 用法：python3 scripts/gen-audit-gaps.py
 """
+import json
 import pathlib
 import sys
 
@@ -161,12 +164,19 @@ def build_invite_expired():
 # =====================================================================
 # 3. PC-设置-项目-流程模板（T-08b：React Flow 式自由画布 + 节点级 Skills）
 # =====================================================================
-def build_project_workflow():
+def tr(key):
+    """和产品同一份词条"""
+    return json.loads((ROOT / "i18n" / "zh-CN.json").read_text(encoding="utf-8"))[key]
+
+
+def build_project_workflow(sel=3, low=False):
     """流程模板：React Flow 式自由画布。节点是一块块独立卡片，阶段（修复 / 交付）只是节点上的属性，
     不画区域框——以后加阶段、加节点、加分支都不用改版式。画布可拖动节点、缩放；点连线上的 ＋ 选节点类型插入新节点。
-    出厂模板执行段只有 1 个 AI 节点（06 §5「内置模板的执行段默认只有一个 AI 节点」）。"""
+    出厂模板改代码的 AI 节点只有 1 个（06 §5「内置模板的执行段默认只有一个 AI 节点」），前面一步是写验收测试。
+    sel=3 选中「AI 修复」并点开 ＋；sel=2 选中「写验收测试」，看它的右栏；low 把右栏滚到底、收起 ＋。"""
     KIND = {  # 渐变, 图标, 类型名, 类型字色
         "sys": ("#A3ACBB,#69717F", "server", "系统", "var(--text-2)"),
+        "acc": ("#C58BFF,#6A3DF0", "flag", "写测试", "var(--ink-purple)"),
         "ai": ("#C58BFF,#6A3DF0", "spark", "AI 步骤", "var(--ink-purple)"),
         "ver": ("#4FD6E6,#16A3C0", "shield", "机器检查", "var(--ink-teal)"),
         "rev": ("#FFC15A,#F08A00", "review", "人工确认", "var(--ink-orange)"),
@@ -177,14 +187,15 @@ def build_project_workflow():
     NW, NH = 230, 116
     # (序号, 类型, 阶段, 标题, 说明, 标签, x, y) —— 蛇形排布：第一行向右，第二行向左
     NODES = [
-        (1, "sys", "修复", "准备环境", "拉代码 · 装依赖 · 打开测试环境", [("tg-n", "逐仓库")], 70, 96),
-        (2, "ai", "修复", "AI 修复", "读单 → 复现 → 定位 → 改码", [("tg-p", "3 个 Skills"), ("tg-n", "交了复现才能改码")], 350, 96),
-        (3, "ver", "修复", "修后检查", "构建 · 类型检查 · 单测 · 回放", [("tg-n", "后端仓库跳过回放"), ("tg-p", "1 个 Skill")], 630, 96),
-        (4, "rev", "交付", "代码审查", "按改动风险分 L0–L2", [("tg-o", "审核人逐文件看")], 630, 452),
-        (5, "test", "交付", "发测试与复测", "合入测试分支 → 发测试 → 复测", [("tg-n", "逐仓库"), ("tg-o", "提单人复测")], 350, 452),
-        (6, "rel", "交付", "合主干与发正式", "修复人合主干 · 有权限的人发正式", [("tg-r", "必须真人")], 70, 452),
+        (1, "sys", "修复", "准备环境", "拉代码 · 装依赖 · 打开测试环境", [("tg-n", "逐仓库")], 70, 104),
+        (2, "acc", "修复", "写验收测试", "改代码之前，先写好怎么算修好", [], 350, 104),
+        (3, "ai", "修复", "AI 修复", "读单 → 复现 → 定位 → 改码", [("tg-p", "3 个 Skills"), ("tg-n", "交付要附页面复现")], 630, 104),
+        (4, "ver", "修复", "修后检查", "构建 · 类型检查 · 单测 · 回放", [("tg-n", "后端仓库跳过回放"), ("tg-p", "1 个 Skill")], 630, 380),
+        (5, "rev", "交付", "代码审查", "按改动风险分 L0–L2", [("tg-o", "审核人逐文件看")], 350, 380),
+        (6, "test", "交付", "发测试与复测", "合入测试分支 → 发测试 → 复测", [("tg-n", "逐仓库"), ("tg-o", "提单人复测")], 70, 380),
+        (7, "rel", "交付", "合主干与发正式", "修复人合主干 · 有权限的人发正式", [("tg-r", "必须真人")], 70, 548),
     ]
-    SEL = 2
+    SEL = sel
     P = {n[0]: (n[6], n[7]) for n in NODES}
 
     def tg(cls, t, h=20, fs=11):
@@ -205,7 +216,7 @@ def build_project_workflow():
         bar = ""
         if on:
             bar = (f'<div class="ftb" style="left:8px;top:-44px">'
-                   f'<span>{I("copy",14,2.2)}</span><span>{I("play",14,2.2)}</span><span style="color:var(--ink-red)">{I("x",14,2.4)}</span>'
+                   f'{"" if kind == "acc" else "<span>" + I("copy",14,2.2) + "</span>"}<span>{I("play",14,2.2)}</span><span style="color:var(--ink-red)">{I("x",14,2.4)}</span>'
                    f'<i></i><span>{I("more",14,2.2)}</span></div>')
         return f'''<div class="wnd{" on" if on else ""}" style="left:{x}px;top:{y}px;width:{NW}px;height:{NH}px">{bar}
   <div class="row g8">{ibox(kind, 28, 8, 14)}<span class="f11 w7" style="color:{tcol}">{tname}</span><span class="grow"></span>
@@ -215,7 +226,7 @@ def build_project_workflow():
   {"".join(hdl(*h) if isinstance(h, tuple) else hdl(h) for h in handles)}
 </div>'''
 
-    HANDLES = {1: ["r"], 2: ["l", "r", "b", ("t", "82%")], 3: ["l", "b", ("t", "22%")], 4: ["t", "l", ("t", "30%")], 5: ["r", "l", "t"], 6: ["r"]}
+    HANDLES = {1: ["r"], 2: ["l", "r"], 3: ["l", "b", ("b", "18%"), ("b", "80%")], 4: ["t", "l", ("t", "80%")], 5: ["r", "l", ("t", "30%")], 6: ["r", "b", ("t", "30%")], 7: ["t"]}
     nodes_html = "".join(node(*n, HANDLES[n[0]]) for n in NODES)
 
     def cx(i, f=.5):
@@ -233,12 +244,24 @@ def build_project_workflow():
         f'<path d="M{cx(3)} {P[3][1]+NH+6} L{cx(3)} {P[4][1]-8}" {A}/>'
         f'<path d="M{P[4][0]-6} {r2} L{P[5][0]+NW+7} {r2}" {A}/>'
         f'<path d="M{P[5][0]-6} {r2} L{P[6][0]+NW+7} {r2}" {A}/>'
-        # 没过回到 2：5 ↑ 2、4 ↖ 2、3 ⌒ 2
-        f'<path d="M{cx(5)} {P[5][1]-6} L{cx(5)} {P[2][1]+NH+9}" {O}/>'
-        f'<path d="M{cx(4,.3)} {P[4][1]-6} C {cx(4,.3)} {P[4][1]-70}, {cx(2,.78)} {P[2][1]+NH+70}, {cx(2,.78)} {P[2][1]+NH+9}" {O}/>'
-        f'<path d="M{cx(3,.22)} {P[3][1]-6} C {cx(3,.22)} {P[3][1]-58}, {cx(2,.82)} {P[2][1]-58}, {cx(2,.82)} {P[2][1]-9}" {O}/>'
+        f'<path d="M{cx(6)} {P[6][1]+NH+6} L{cx(6)} {P[7][1]-8}" {A}/>'
+        # 没过回到 3：4 ↑ 3、5 ↗ 3、6 ↗ 3
+        f'<path d="M{cx(4,.8)} {P[4][1]-6} L{cx(3,.8)} {P[3][1]+NH+9}" {O}/>'
+        f'<path d="M{cx(5,.3)} {P[5][1]-6} C {cx(5,.3)} {P[5][1]-90}, {cx(3,.18)} {P[3][1]+NH+90}, {cx(3,.18)} {P[3][1]+NH+9}" {O}/>'
+        f'<path d="M{cx(6,.3)} {P[6][1]-6} C {cx(6,.3)} {P[6][1]-120}, {cx(3,.18)} {P[3][1]+NH+110}, {cx(3,.18)} {P[3][1]+NH+9}" {O}/>'
     )
     mid23 = (P[2][0] + NW + P[3][0]) / 2
+    menu = "" if sel != 3 or low else f'''<span class="fplus open" style="left:{mid23-12}px;top:{r1-12}px">{I("plus",13,2.6)}</span>
+  <div class="fadd" style="left:{mid23-104}px;top:{r1+22}px">
+    <div class="f11 w6 t3" style="padding:4px 8px 6px">在 #2 和 #3 之间插入</div>
+    {"".join(f'<div class="fai{" on" if k == "ver" else ""}"{" style=opacity:.45" if k == "acc" else ""}>{ico}<div class="col" style="min-width:0"><span class="f13 w6">{t}</span><span class="f11 t3 ell">{d}</span></div></div>' for k, ico, t, d in [
+        ("acc", ibox("acc", 26, 8, 13), "写验收测试", "修之前先写，只能有一步"),
+        ("ai", ibox("ai", 26, 8, 13), "AI 步骤", "让 AI 按要求干活"),
+        ("ver", ibox("ver", 26, 8, 13), "机器检查", "跑构建、测试或脚本"),
+        ("rev", ibox("rev", 26, 8, 13), "人工确认", "停下来等人点通过"),
+        ("pkg", f'<span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--glass-2);border:1px solid var(--hair);flex:none;color:var(--text-2)">{I("pkg",14,2.2)}</span>', "插件步骤", "用已装插件提供的步骤"),
+    ])}
+  </div>'''
     canvas = f'''<div class="fc">
   <svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible">
     <defs>
@@ -247,17 +270,8 @@ def build_project_workflow():
       <marker id="fo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="var(--orange)"/></marker>
     </defs>{edges}
   </svg>
-  <span class="tag tg-o" style="position:absolute;right:calc(100% - {cx(5)-12}px);top:{(P[2][1]+NH+P[5][1])/2-11}px;height:22px;font-size:11px;background:var(--glass-elev);box-shadow:var(--shadow-ctl)">没过回到 2</span>
-  <span class="fplus open" style="left:{mid23-12}px;top:{r1-12}px">{I("plus",13,2.6)}</span>
-  <div class="fadd" style="left:{mid23-104}px;top:{r1+22}px">
-    <div class="f11 w6 t3" style="padding:4px 8px 6px">在 #2 和 #3 之间插入</div>
-    {"".join(f'<div class="fai{" on" if k == "ver" else ""}">{ico}<div class="col" style="min-width:0"><span class="f13 w6">{t}</span><span class="f11 t3 ell">{d}</span></div></div>' for k, ico, t, d in [
-        ("ai", ibox("ai", 26, 8, 13), "AI 步骤", "让 AI 按要求干活"),
-        ("ver", ibox("ver", 26, 8, 13), "机器检查", "跑构建、测试或脚本"),
-        ("rev", ibox("rev", 26, 8, 13), "人工确认", "停下来等人点通过"),
-        ("pkg", f'<span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--glass-2);border:1px solid var(--hair);flex:none;color:var(--text-2)">{I("pkg",14,2.2)}</span>', "插件步骤", "用已装插件提供的步骤"),
-    ])}
-  </div>
+  <span class="tag tg-o" style="position:absolute;left:{cx(3,.8)-40}px;top:{(P[3][1]+NH+P[4][1])/2-11}px;height:22px;font-size:11px;background:var(--glass-elev);box-shadow:var(--shadow-ctl)">没过回到 3</span>
+  {menu}
   {nodes_html}
 
   <div class="fpn" style="right:14px;top:14px;padding:6px 12px;gap:14px">
@@ -273,7 +287,7 @@ def build_project_workflow():
   <span class="f11 t3 mono" style="position:absolute;left:58px;bottom:18px">90%</span>
   <div class="fpn" style="right:14px;bottom:14px;width:168px;height:104px;padding:7px;display:block">
     <div style="position:relative;width:100%;height:100%;border-radius:8px;background:var(--well)">
-      {"".join(f'<span style="position:absolute;left:{12+(x-70)*0.16:.0f}px;top:{10+(y-96)*0.15:.0f}px;width:{NW*0.16:.0f}px;height:{NH*0.15:.0f}px;border-radius:3px;background:{"var(--btn-pri-bg)" if i == SEL else "color-mix(in srgb,var(--text) 24%,transparent)"}"></span>' for i, *_r, x, y in [(n[0], n[6], n[7]) for n in NODES])}
+      {"".join(f'<span style="position:absolute;left:{12+(x-70)*0.16:.0f}px;top:{8+(y-104)*0.115:.0f}px;width:{NW*0.16:.0f}px;height:{NH*0.115:.0f}px;border-radius:3px;background:{"var(--btn-pri-bg)" if i == SEL else "color-mix(in srgb,var(--text) 24%,transparent)"}"></span>' for i, *_r, x, y in [(n[0], n[6], n[7]) for n in NODES])}
       <span style="position:absolute;left:4px;top:4px;right:4px;bottom:4px;border-radius:5px;border:1.5px solid var(--focus-ring);background:color-mix(in srgb,var(--blue) 6%,transparent)"></span>
     </div>
   </div>
@@ -293,27 +307,35 @@ def build_project_workflow():
 </header>
 <div class="col grow" style="padding:12px 16px 16px;min-height:0">{canvas}</div></main>'''
 
-    def ms(n, t, last=False):
-        return (f'<span class="row g4"><span class="wfm">{n}</span><span class="f12 w6">{t}</span></span>'
-                + ("" if last else f'<span class="t3">{I("chevr",11,2.2)}</span>'))
-
     def sk(on, name, mode, tok):
         cb = f'<span class="cbx on">{I("check",11,3)}</span>' if on else '<span class="cbx"></span>'
         md = f'<span class="tag {"tg-p" if mode=="替换同名" else "tg-n"}" style="height:18px;font-size:10.5px;padding:0 6px">{mode}</span>' if mode else ""
         return f'<div class="row g8 f12{"" if on else " t3"}" style="min-height:26px">{cb}<span class="{"w6 " if on else ""}grow ell">{name}</span>{md}<span class="f11 t3 mono">{tok}</span></div>'
 
+    def how_to(title, key, h):
+        """发给 AI 的说明：和产品同一份词条"""
+        text = "<br>".join(l for l in tr(key).split("\n") if l)
+        return f'''<div class="cc-field">
+    <div class="cc-field-hd"><span>{title}</span><span class="lnk f12 w6">{tr("wfe.p.how_reset")}</span></div>
+    <div class="cc-input" style="display:block;height:{h}px;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--text-2);overflow:hidden;-webkit-mask-image:linear-gradient(#000 84%,transparent)">{text}</div>
+  </div>'''
+
+    def fixed_rules(of, keys):
+        rows = "".join(f"<li>{tr(f'wfe.p.{of}.fixed.{k}')}</li>" for k in keys)
+        return f'''<div class="cc-field">
+    <div class="cc-field-hd"><span>{tr("wfe.p.fixed")}</span><span class="cc-field-hint">{tr(f"wfe.p.{of}.fixed_hint")}</span></div>
+    <ul class="f12 t2" style="margin:0;padding:8px 10px 8px 24px;border-radius:12px;background:var(--well);border:1px solid var(--hair);line-height:1.6">{rows}</ul>
+  </div>'''
+
     right = f'''<aside class="glass pn" style="width:328px;flex:none;padding:16px;display:flex;flex-direction:column;gap:14px">
   <div class="row g10">
     {ibox("ai", 38, 11, 18)}
-    <div class="col grow" style="min-width:0"><span class="f16 w7">#2 · AI 修复</span><span class="f12 t3">AI 步骤</span></div>
+    <div class="col grow" style="min-width:0"><span class="f16 w7">#3 · AI 修复</span><span class="f12 t3">AI 步骤</span></div>
     <span class="cc-select cc-select-xs" style="width:92px"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple);flex:none"></i><span class="cc-sel-val">修复</span><span class="cc-sel-caret">{I("chevd",11)}</span></span>
   </div>
-  <div class="cc-field">
-    <div class="cc-field-hd"><span>进度条上显示</span><span class="cc-field-hint">只是里程碑，不拆成多步</span></div>
-    <div class="row g6" style="flex-wrap:wrap">{ms(1,"读单")}{ms(2,"复现")}{ms(3,"定位")}{ms(4,"改码", True)}</div>
-  </div>
+  {how_to(tr("wfe.p.ai.how"), "workflow.node.fix.instructions", 224)}
   <div class="row g10" style="padding:10px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
-    <div class="col grow" style="min-width:0"><span class="f13 w6">交了复现证据才能改代码</span><span class="f11 t3">没复现出来时 Bot 会停下来问人</span></div>
+    <div class="col grow" style="min-width:0"><span class="f13 w6">交付时要附页面复现步骤</span><span class="f11 t3">页面上看得到的问题，要写出在页面上怎么复现；看不到的写明原因</span></div>
     <span class="cc-switch on"></span>
   </div>
   <div class="cc-field">
@@ -327,10 +349,6 @@ def build_project_workflow():
     <div class="f11 t3" style="line-height:1.5">只在这一步加载，离开就卸掉。冲突时：安全红线 &gt; 本轮人工要求 &gt; 这一步 &gt; 项目 &gt; 部门</div>
   </div>
   <div class="cc-field">
-    <div class="cc-field-hd"><span>补充要求</span></div>
-    <div class="cc-input" style="height:auto;min-height:54px;align-items:flex-start;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--text-2)">切换分组后要确认控制台没有新增报错；导出文件名要合法。</div>
-  </div>
-  <div class="cc-field">
     <div class="cc-field-hd"><span>能用的工具</span><span class="cc-field-hint">读代码、跑测试总能用；不勾改代码，这一步的改动会撤掉</span></div>
     <div class="row g6" style="flex-wrap:wrap">{tg("tg-b","浏览器操作")}{tg("tg-b","改代码")}{tg("tg-g","提交交付")}</div>
   </div>
@@ -338,10 +356,41 @@ def build_project_workflow():
     <div class="cc-field-hd"><span>和上一步的关系</span><span class="cc-field-hint">接着上一步：沿用前一个 AI 步骤的对话；单独开始：重新读单</span></div>
     <div class="cc-seg cc-seg-xs" style="width:100%;display:flex"><span class="on" style="flex:1">接着上一步继续</span><span style="flex:1">单独开始</span></div>
   </div>
-  <span class="grow"></span>
+  {fixed_rules("ai", ("progress", "ask", "split", "env", "data", "agree", "judge"))}
   <div class="row g8 f11 t2" style="padding:9px 11px;border-radius:11px;background:var(--well);border:1px solid var(--hair);line-height:1.5;align-items:flex-start">
     {I("clock",13,2.2,"color:var(--text-3);flex:none;margin-top:2px")}
-    <span>发布后从<b>下一轮修复</b>开始用；正在修的 2 张单继续用 v3。</span>
+    <span>{tr("wfe.p.note").replace("{n}", "3")}</span>
+  </div>
+</aside>'''
+
+    # 右栏比屏幕高：没滚时底部羽化，滚到底时顶部羽化
+    fade = "to top" if low else "to bottom"
+    right = right.replace(
+        '<aside class="glass pn" style="width:328px;flex:none;padding:16px;display:flex;flex-direction:column;gap:14px">',
+        f'<aside class="glass pn" style="width:328px;flex:none;padding:16px;overflow:hidden"><div style="height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:{"flex-end" if low else "flex-start"};-webkit-mask-image:linear-gradient({fade},#000 93%,transparent)">'
+        '<div style="flex:none;display:flex;flex-direction:column;gap:14px">',
+    ).replace("</aside>", "</div></div></aside>")
+
+    if sel == 2:
+        right = f'''<aside class="glass pn" style="width:328px;flex:none;padding:16px;display:flex;flex-direction:column;gap:14px">
+  <div class="row g10">
+    {ibox("acc", 38, 11, 18)}
+    <div class="col grow" style="min-width:0"><span class="f16 w7">#2 · 写验收测试</span><span class="f12 t3">写测试</span></div>
+    <span class="cc-select cc-select-xs" style="width:92px"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple);flex:none"></i><span class="cc-sel-val">修复</span><span class="cc-sel-caret">{I("chevd",11)}</span></span>
+  </div>
+  {how_to(tr("wfe.p.acc.how"), "workflow.node.acceptance.instructions", 224)}
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>这一步挂的 Skills</span><span class="lnk f12 w6">+ 选 Skill</span></div>
+    <div class="col g4" style="padding:6px 10px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">{sk(True, "测试写法约定 v1", "叠加", "140t")}</div>
+  </div>
+  <div class="cc-field">
+    <div class="cc-field-hd"><span>{tr("wfe.p.acc.model")}</span></div>
+    <div class="cc-input" style="font-size:12px;color:var(--text-3)">{tr("wfe.p.acc.model_ph")}</div>
+  </div>
+  {fixed_rules("acc", ("apart", "files", "proof", "once", "cannot", "common"))}
+  <div class="row g8 f11 t2" style="padding:9px 11px;border-radius:11px;background:var(--well);border:1px solid var(--hair);line-height:1.5;align-items:flex-start">
+    {I("clock",13,2.2,"color:var(--text-3);flex:none;margin-top:2px")}
+    <span>{tr("wfe.p.note").replace("{n}", "3")}</span>
   </div>
 </aside>'''
 
@@ -885,6 +934,8 @@ FILES = {
     "pc-ws-switch.html": build_ws_switch(),
     "pc-invite-expired.html": build_invite_expired(),
     "pc-project-workflow.html": build_project_workflow(),
+    "pc-project-workflow-fixed.html": build_project_workflow(low=True),
+    "pc-project-workflow-acceptance.html": build_project_workflow(2),
     "pc-operation-log.html": build_operation_log(),
     "pc-edge-extra.html": build_edge_extra(),
     "pc-plugin-runtime.html": build_plugin_runtime(),

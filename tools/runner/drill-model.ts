@@ -205,7 +205,9 @@ export function drillAnswer(
   }
   const asked = (name: string) =>
     messages.slice(0, last).some((m) => m.tool_calls?.some((c) => c.function.name === name));
-  const blind = said.includes('acceptance check for the ticket before anyone changes the code');
+  const blind = said.includes(
+    'writes the acceptance tests for the ticket before anyone changes the code',
+  );
   const steps = blind ? blindSteps(x) : fixSteps(x, asked('request_check'), play);
   return steps[Math.min(done, steps.length - 1)]!;
 }

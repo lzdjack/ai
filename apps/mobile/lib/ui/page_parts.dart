@@ -5,9 +5,12 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../gen/tokens.dart';
+import '../l10n/app_localizations.dart';
 import 'widgets.dart';
 
 /// A page pushed over the tab bar's pages: wallpaper, safe area, and phone width.
@@ -367,6 +370,53 @@ class CcCard extends StatelessWidget {
   }
 }
 
+/// `.mkv`: a name at the left and what it holds at the right, a chevron when it opens something.
+class CcKv extends StatelessWidget {
+  const CcKv(this.name, this.value, {super.key, this.tone, this.onTap, this.mono = false, this.strong = true});
+  final String name;
+  final String value;
+  final Color? tone;
+  final VoidCallback? onTap;
+  final bool mono;
+  final bool strong;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: CcSize.mRowH),
+        child: Row(
+          children: [
+            Text(name, style: TextStyle(fontSize: 13, color: c.text2)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
+                  fontFamily: mono ? 'Menlo' : null,
+                  color: tone ?? c.text,
+                ),
+              ),
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// `.dock2`: the floating glass bar at the bottom with the page's button (and a line under it).
 class CcDock extends StatelessWidget {
   const CcDock({super.key, required this.child, this.note});
@@ -653,4 +703,178 @@ class CcIconRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A page of 设置 that shows what the server holds (`移动端-设置-*`): waiting, what went wrong with a way to read
+/// again, or the rows with where they are changed under them; the page's one button floats at the bottom.
+class CcReadPage<T> extends StatelessWidget {
+  const CcReadPage({
+    super.key,
+    required this.back,
+    required this.title,
+    required this.value,
+    required this.onRetry,
+    required this.rows,
+    required this.foot,
+    this.dock,
+  });
+  final String back;
+  final String title;
+  final AsyncValue<T> value;
+  final VoidCallback onRetry;
+  final List<Widget> Function(T value) rows;
+  final String foot;
+  final Widget? dock;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    // read again behind what is shown: the old rows stay
+    final v = value.value;
+    final body = v == null
+        ? Center(
+            child: value.hasError
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CcErrorText(ApiFailure.from(value.error!).message),
+                      CupertinoButton(onPressed: onRetry, child: Text(l.mHomeRetry)),
+                    ],
+                  )
+                : const CupertinoActivityIndicator(),
+          )
+        : ListView(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, dock == null ? 40 : ccDockRoom),
+            children: [
+              ...rows(v),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
+                child: Text(foot, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
+              ),
+            ],
+          );
+    return CcPushedPage(
+      child: Column(
+        children: [
+          CcNavBar(back: back, title: title),
+          Expanded(
+            child: dock == null
+                ? body
+                : Stack(
+                    children: [
+                      Positioned.fill(child: body),
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: CcDock(child: dock!),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A row of a [CcCard]: a name with a line under it, what it is at the right, a chevron when it opens something.
+class CcTwoLines extends StatelessWidget {
+  const CcTwoLines({
+    super.key,
+    required this.title,
+    this.sub = '',
+    this.subColor,
+    this.dot,
+    this.trailing,
+    this.onTap,
+    this.mono = false,
+    this.large = false,
+  });
+  final String title;
+  final String sub;
+  final Color? subColor;
+  final Color? dot;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  /// the line under is code (a branch, a command)
+  final bool mono;
+
+  /// what the page opens with: a bigger name, not cut
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: large ? 12 : 8),
+          child: Row(
+            children: [
+              if (dot != null) ...[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: large ? null : 1,
+                      overflow: large ? null : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: large ? 15 : 14,
+                        height: large ? 1.4 : null,
+                        fontWeight: large ? FontWeight.w700 : FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                    if (sub.isNotEmpty) ...[
+                      SizedBox(height: large ? 4 : 2),
+                      Text(
+                        sub,
+                        style: TextStyle(
+                          fontSize: large ? 13 : 12,
+                          height: 1.5,
+                          fontFamily: mono ? 'Menlo' : null,
+                          color: subColor ?? (large ? c.text2 : c.text3),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+              if (onTap != null) ...[
+                const SizedBox(width: 8),
+                Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What a page says when it has nothing to list.
+class CcEmptyLine extends StatelessWidget {
+  const CcEmptyLine(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+    child: Text(text, style: TextStyle(fontSize: 14, color: context.cc.text2)),
+  );
 }

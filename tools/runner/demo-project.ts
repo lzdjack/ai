@@ -20,7 +20,7 @@ export async function ensurePlugin(call: Call, ws: string, id: string, hostScope
     return;
   }
   if (found.installed_version !== found.version)
-    await call('POST', `${ws}/modules/${id}/upgrade?approve=true`);
+    await call('POST', `${ws}/modules/${id}/upgrade`, { approve: true });
   if (found.state !== 'enabled')
     await call('PUT', `${ws}/modules/${id}/state`, { state: 'enabled' });
 }

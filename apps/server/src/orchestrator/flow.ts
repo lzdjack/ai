@@ -1,6 +1,6 @@
 // Applies advance() to the database (docs/06 §3.6). Runs inside the caller's transaction — the same
 // one as the write that produced the signal — after locking the flow instance row.
-import { deliveryRejected } from '@cloudcraft/core-protocol';
+import { deliveryRejected, isAiTaskNode } from '@cloudcraft/core-protocol';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
@@ -55,7 +55,7 @@ export function workKindFor(node: PlanNode | undefined) {
   const kind = node?.node_kind;
   const c = node?.config ?? {};
   // an AI step is a task of the AI colleague's, not a step of an executor (06 §16.16)
-  if (kind === 'ai_agent') return AI_TASK_STEP;
+  if (isAiTaskNode(kind)) return AI_TASK_STEP;
   if (kind && BOT_NODE_KINDS.has(kind)) return BOT_STEP;
   if (kind === 'release_deploy' && c.slot === 'build') return BOT_STEP;
   // a command release deploys with the repository's own command: repository code, so a Bot executor
@@ -233,6 +233,10 @@ async function signal(
         // a step that is stopped gives its work back. A leased sandbox or plugin step is cut off; a step with
         // outside effects (merge, publish, release) is left to write back what it did. The work
         // item goes first: executors lock it before the node run, too
+        await cancelWork(tx, {
+          singletonKey: `ai_task_timeout:${c.nodeRunId}`,
+          queuedOnly: true,
+        });
         if (c.status === 'cancelled') {
           const key = `node_run:${c.nodeRunId}`;
           await cancelWork(tx, {
@@ -240,10 +244,6 @@ async function signal(
             kinds: [BOT_STEP, PLUGIN_STEP, AI_TASK_STEP],
           });
           await cancelWork(tx, { singletonKey: key, queuedOnly: true });
-          await cancelWork(tx, {
-            singletonKey: `ai_task_timeout:${c.nodeRunId}`,
-            queuedOnly: true,
-          });
           // the task doing an AI step stops too, in its owner's name (ai-node-service.ts)
           const stopped = runs.find((r) => r.id === c.nodeRunId);
           const of = (flow.plan as Plan).nodes.find((n) => n.key === stopped?.nodeKey);

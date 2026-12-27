@@ -7,7 +7,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   RUNNER_PATHS,
+  newKeyPair,
+  newRecoveryCode,
   pluginParts,
+  sealTo,
+  sealedId,
+  wrapWithCode,
   type CustomPlugin,
   type HeartbeatResponse,
   type ModuleRow,
@@ -436,14 +441,66 @@ describe('插件跑在安装方执行器（M3t）', () => {
       { module_id: plugin.id, revision: next.revision },
     ]);
     expect((await row(plugin.id)).service?.executor?.state).toBe('running');
-    await ok('b', 'POST', `/modules/${plugin.id}/upgrade?rev=${old.rev}`);
+    await ok('b', 'POST', `/modules/${plugin.id}/upgrade`, { rev: old.rev });
     const upgraded = (await ex.heartbeat(running)).plugins![0]!;
     expect(upgraded.revision).not.toBe(next.revision);
     expect(upgraded.deploy).toMatchObject({ run: 'ghcr.io/dev-tools/board:2.0', port: deadPort });
 
+    // a version that starts with more: this workspace fills the new one in to upgrade, and till then
+    // everything here goes by the version installed
+    await save({
+      ...notes,
+      run: 'ghcr.io/dev-tools/board:3.0',
+      env: [...notes.env, { name: 'BOARD_ORG', description: '组织的短名' }],
+    });
+    const waits = await row(plugin.id);
+    expect(waits.service).toMatchObject({
+      deploy: { run: 'ghcr.io/dev-tools/board:2.0', env: [{ name: 'BOARD_TOKEN' }] },
+      upgrade_env: [
+        { name: 'BOARD_TOKEN', added: false },
+        { name: 'BOARD_ORG', description: '组织的短名', secret: false, added: true },
+      ],
+    });
+    expect(
+      await call('b', 'PUT', `/modules/${plugin.id}/runtime`, {
+        deploy_env: { BOARD_TOKEN: KEY, BOARD_ORG: 'tita' },
+      }),
+    ).toMatchObject({ status: 400, body: { code: 'module.deploy_env_not_declared' } });
+    const upgradeWith = (deploy_env?: Record<string, string>) =>
+      call('b', 'POST', `/modules/${plugin.id}/upgrade`, { rev: waits.rev, deploy_env });
+    for (const env of [undefined, {}, { BOARD_ORG: '' }] as (Record<string, string> | undefined)[])
+      expect(await upgradeWith(env)).toMatchObject({
+        status: 400,
+        body: { code: 'module.deploy_env_required', data: { names: 'BOARD_ORG' } },
+      });
+    expect(await upgradeWith({ BOARD_ORG: 'tita', OTHER: 'x' })).toMatchObject({
+      status: 400,
+      body: { code: 'module.deploy_env_not_declared' },
+    });
+    expect((await row(plugin.id)).installed_version).toBe(waits.installed_version);
+    // the value kept goes on, next to the new one
+    expect((await upgradeWith({ BOARD_ORG: 'tita' })).status).toBe(200);
+    const third = (
+      await ex.heartbeat([{ module_id: plugin.id, revision: upgraded.revision, state: 'running' }])
+    ).plugins![0]!;
+    expect(third.deploy).toMatchObject({ run: 'ghcr.io/dev-tools/board:3.0' });
+    expect(openFromServer(keys.execKey, third.deploy!.env as never)).toMatchObject({
+      env: { BOARD_TOKEN: KEY, BOARD_ORG: 'tita' },
+    });
+    expect((await row(plugin.id)).service).toMatchObject({ upgrade_env: null });
+
+    // fewer variables need nothing filled in
+    await save({ ...notes, run: 'ghcr.io/dev-tools/board:4.0' });
+    expect((await row(plugin.id)).service).toMatchObject({ upgrade_env: null });
+    await ok('b', 'POST', `/modules/${plugin.id}/upgrade`, {});
+    const last = (
+      await ex.heartbeat([{ module_id: plugin.id, revision: third.revision, state: 'running' }])
+    ).plugins![0]!;
+    expect(last.deploy).toMatchObject({ run: 'ghcr.io/dev-tools/board:4.0' });
+
     // the executor stops: calls fail and nothing reaches the service; once its heartbeat is old it
     // is shown offline and calls are refused at once
-    await ex.heartbeat([{ module_id: plugin.id, revision: upgraded.revision, state: 'running' }]);
+    await ex.heartbeat([{ module_id: plugin.id, revision: last.revision, state: 'running' }]);
     ex.stop();
     await ex.closed;
     const before = callsTo(onExecutor);
@@ -464,5 +521,58 @@ describe('插件跑在安装方执行器（M3t）', () => {
       status: 409,
       body: { code: 'plugin.executor_unavailable', data: { state: 'offline' } },
     });
+
+    // 数据加密 on: the values kept cannot be opened here, so an upgrade that starts with more takes all
+    // of them again, sealed
+    const wsKey = await turnOnEncryption();
+    await save({
+      ...notes,
+      run: 'ghcr.io/dev-tools/board:5.0',
+      env: [...notes.env, { name: 'BOARD_ORG', description: '组织的短名' }],
+    });
+    const sealedEnv = await sealTo(
+      wsKey.publicKey,
+      sealedId(B.workspaceId, `deploy_env:${plugin.id}`),
+      { env: { BOARD_TOKEN: KEY, BOARD_ORG: 'tita' } },
+    );
+    const upgradeSealed = (body: object) =>
+      call('b', 'POST', `/modules/${plugin.id}/upgrade`, body);
+    expect(await upgradeSealed({ deploy_env: { BOARD_ORG: 'tita' } })).toMatchObject({
+      status: 400,
+      body: { code: 'module.deploy_env_required', data: { names: 'BOARD_TOKEN' } },
+    });
+    expect((await upgradeSealed({ sealed_deploy_env: sealedEnv })).status).toBe(200);
+    expect((await row(plugin.id)).service).toMatchObject({
+      deploy: { run: 'ghcr.io/dev-tools/board:5.0' },
+      upgrade_env: null,
+    });
   }, 60_000);
 });
+
+/** B's owner turns 数据加密 on; the workspace key. */
+async function turnOnEncryption() {
+  const h = await ok<{ token: string }>('b', 'POST', '/admin-handoff');
+  const res = await server.inject({
+    method: 'POST',
+    url: '/v1/auth/admin-handoff/exchange',
+    payload: { token: h.token },
+  });
+  const cookie = `cc_admin=${/cc_admin=([^;]+)/.exec(res.headers['set-cookie'] as string)![1]}`;
+  const key = await newKeyPair();
+  const mine = await newKeyPair();
+  const on = await server.inject({
+    method: 'POST',
+    url: '/admin/api/encryption/enable',
+    payload: {
+      public_key: key.publicKey,
+      holder_public_key: mine.publicKey,
+      holder_private_key: await wrapWithCode(newRecoveryCode(), mine.privateKey),
+      escrow: await sealTo(mine.publicKey, sealedId(B.workspaceId, 'workspace_key'), {
+        private_key: key.privateKey,
+      }),
+    },
+    headers: { cookie, 'x-csrf-token': res.json<{ csrf_token: string }>().csrf_token },
+  });
+  expect(on.statusCode).toBe(200);
+  return key;
+}

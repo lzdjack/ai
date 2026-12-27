@@ -58,6 +58,7 @@
     "eval": "tsx tools/eval/run.ts",
     "eval:cases": "tsx tools/eval/cases.ts",
     "eval:compare": "tsx tools/eval/compare.ts",
+    "same:try": "tsx apps/server/test/ai/same-try.ts",
     "runner:drain": "tsx tools/runner/drain.ts",
     "runner:remote": "tsx tools/runner/remote.ts",
     "mail:check": "tsx tools/accounts/mail-check.ts",

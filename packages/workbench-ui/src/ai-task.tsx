@@ -249,6 +249,9 @@ export function TaskBrief({ item }: { item: AiItem }) {
         </span>
       </div>
       <div className="f13 t2 aic-brief-txt">{b.goal}</div>
+      {b.how ? (
+        <div className="f12 t3 aic-brief-txt">{t('aic.task.brief_how', { text: b.how })}</div>
+      ) : null}
       {b.ai_notes ? (
         <div className="f12 t3 aic-brief-txt">{t('aic.task.brief_ai', { text: b.ai_notes })}</div>
       ) : null}

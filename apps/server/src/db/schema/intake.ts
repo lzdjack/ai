@@ -314,7 +314,7 @@ export const requestFiles = workspaceTable(
     index('request_files_sha_idx').on(t.workspaceId, t.sha256),
   ],
   // definer: the purge of unused uploads and the check that a file is still used, across workspaces
-  { definerAccess: true },
+  { unaudited: ['deleted_at'], definerAccess: true },
 );
 
 /**

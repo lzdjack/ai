@@ -22,6 +22,8 @@ import {
   aiSessionViews,
   aiSettings,
   aiTasks,
+  flowInstances,
+  nodeRuns,
   projects,
   repos,
   repoTargets,
@@ -41,6 +43,7 @@ import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { openLogs } from './log-search.ts';
+import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 import { joinsSame } from './ai-settings-service.ts';
@@ -67,7 +70,7 @@ export interface NewTask {
    */
   node?: { flowId: string; nodeRunId: string; roundNo: number; branch: string };
   /**
-   * 盲写验收检查（§16.12 第 2 步）：在自己的分支上只写检查，分支从这一轮的分支（还没改过）开；默认改代码
+   * 「写验收测试」这一步（§16.12 第 2 步）：在自己的分支上只写测试，分支从这一轮的分支（还没改过）开；默认改代码
    */
   kind?: 'code' | 'acceptance';
   /** 工作流材料：和任务单一起进第一个回合（drive.ts），另起一个回合时 AI 会没看到材料就先做完 */
@@ -136,6 +139,22 @@ async function logsOf(tx: Tx, userId: string, t: typeof tickets.$inferSelect | n
   return logs.length
     ? { logs: logs.map((x) => ({ name: x.s.name, environment: x.environmentName })) }
     : {};
+}
+
+/**
+ * 不是流程步骤的任务照什么干活：子任务用拆它的那一步在画布上的说明（那一步没写就没有），对话里开的用出厂的那份。
+ * 任务单上写出来，打开任务就看得到。
+ */
+async function howOf(tx: Tx, parent: typeof aiTasks.$inferSelect | null) {
+  if (!parent?.nodeRunId) return { how: tr('workflow.node.fix.instructions') };
+  const [run] = await tx
+    .select({ nodeKey: nodeRuns.nodeKey, plan: flowInstances.plan })
+    .from(nodeRuns)
+    .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
+    .where(eq(nodeRuns.id, parent.nodeRunId));
+  const step = (run?.plan as Plan | undefined)?.nodes.find((n) => n.key === run!.nodeKey);
+  const how = step?.config?.instructions as string | undefined;
+  return how ? { how } : {};
 }
 
 /**
@@ -215,6 +234,7 @@ export async function createTask(
   const brief: AiTaskBrief = {
     title: n.title,
     goal: n.goal,
+    ...(n.node ? {} : await howOf(tx, parent ?? null)),
     work_item: t
       ? {
           id: t.id,

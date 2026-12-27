@@ -1,6 +1,6 @@
 // Dialogs over the workbench (01 §3.4, §10.15; designs PC-打回原因, PC-手动新建工单): send a round
 // back with the reason the bot will read, and create a manual ticket that goes to the bot at once.
-import type { RestartChoices, RestartOption } from '@cloudcraft/core-protocol';
+import { isAiTaskNode, type RestartChoices, type RestartOption } from '@cloudcraft/core-protocol';
 import {
   BellIcon,
   CheckBoldIcon,
@@ -419,7 +419,7 @@ export function ApproveDialog(p: {
 const stepTag = (n: RestartOption) =>
   n.phase === 'delivery' || n.node_kind === 'human_gate'
     ? 'wb.reject.tag.delivery'
-    : n.node_kind === 'ai_agent'
+    : isAiTaskNode(n.node_kind)
       ? 'wb.reject.tag.ai'
       : n.node_kind === 'deterministic_verify'
         ? 'wb.reject.tag.gate'

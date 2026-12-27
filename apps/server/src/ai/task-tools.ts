@@ -157,9 +157,9 @@ async function tellStopped(d: WorkToolDeps, call: AiToolCall, taskId: string, mi
 const askPerson = (d: WorkToolDeps) =>
   defineAiTool({
     name: ASK_PERSON_TOOL,
-    version: '2',
+    version: '3',
     description:
-      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge at all. blocked: you truly cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
+      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge yourself, unless the instructions of this step tell you to ask people about it. blocked: you cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else, or something those instructions leave to people). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
     parameters: obj({
       question: str({ minLength: 1, maxLength: 1000 }),
       why: opt(str({ maxLength: 1000 })),
@@ -383,13 +383,13 @@ const requestCheckTool = (d: WorkToolDeps) =>
       }),
   });
 
-/** 盲写任务交出验收检查（§16.12 第 2 步）：提交号由系统按 Git 代理的记录取，交了以后才开始改代码 */
+/** 「写验收测试」的任务交出测试（§16.12 第 2 步）：提交号由系统按 Git 代理的记录取，交了以后才开始改代码 */
 const submitAcceptanceTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: SUBMIT_ACCEPTANCE_TOOL,
     version: '1',
     description:
-      "Only in a task that writes a ticket's acceptance check: hand in the tests you pushed to this task's branch. They are new test files and nothing else; the system runs them on the code before the change, on the change, and on the change with its code taken back out. Give the files as repo/path (e.g. web/src/__acceptance__/sort.test.ts) and a line the failing run on today's code prints, such as the assertion's expected value. If no test can check this ticket, give cannot with the reason instead. After this the task is closed.",
+      "Only in a task that writes a ticket's acceptance tests: hand in the tests you pushed to this task's branch. They are new test files and nothing else; the system runs them on the code before the change, on the change, and on the change with its code taken back out. Give the files as repo/path (e.g. web/src/__acceptance__/sort.test.ts) and a line the failing run on today's code prints, such as the assertion's expected value. If no test can check this ticket, give cannot with the reason instead. After this the task is closed.",
     parameters: obj({
       tests: opt(arr(str({ minLength: 3, maxLength: 400 }), { minItems: 1, maxItems: 10 })),
       expected_failure: opt(str({ minLength: 1, maxLength: 300 })),

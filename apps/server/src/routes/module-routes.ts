@@ -17,7 +17,7 @@ import {
   InstallModuleRequest,
   ModuleRecordQuery,
   ModuleRevQuery,
-  UpgradeModuleQuery,
+  UpgradeModuleRequest,
   SetAiToolsRequest,
   SetNoConfirmRequest,
   SetInstallPolicyRequest,
@@ -187,18 +187,10 @@ export function moduleRoutes(
   app.post(
     '/v1/workspaces/:ws/modules/:id/upgrade',
     {
-      schema: { params: Module, querystring: UpgradeModuleQuery },
+      schema: { params: Module, body: UpgradeModuleRequest },
     },
     async (req) =>
-      mod.upgradeModule(
-        db,
-        s,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        rev(req),
-        (req.query as UpgradeModuleQuery).approve ?? false,
-      ),
+      mod.upgradeModule(db, s, user(req), p(req).ws, p(req).id, req.body as UpgradeModuleRequest),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/permissions/approve',

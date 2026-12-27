@@ -2,7 +2,12 @@
 // in scenario tests in place of a model: the task pushes through the Git proxy (a git_pushes row) and
 // asks for the checks (requestCheck).
 import crypto from 'node:crypto';
-import type { AiClaim, DiagnosisCategory, TaskPageRepro } from '@cloudcraft/core-protocol';
+import {
+  isAiTaskNode,
+  type AiClaim,
+  type DiagnosisCategory,
+  type TaskPageRepro,
+} from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../src/db/client.ts';
 import type { Plan } from '../src/orchestrator/advance.ts';
@@ -15,8 +20,8 @@ import {
 /** What the AI colleague's task did for a round's AI step. */
 export interface TaskPlay {
   /**
-   * What the blind task handed in first, when the ticket had no acceptance check yet (06 §16.12 第 2
-   * 步): its test files, pushed to its own branch; by default it says it could not write one.
+   * What the task of the step that writes the acceptance tests handed in, when the ticket had none yet
+   * (06 §16.12 第 2 步): its test files, pushed to its own branch; by default it could not write one.
    */
   acceptance?: AcceptanceSubmission;
   delivery?: Record<string, unknown>;
@@ -85,7 +90,7 @@ export async function aiStepRunning(su: pg.Client, flowId: string) {
       where f.id = $1 and n.status = 'running'`,
     [flowId],
   );
-  return r.rows.some((x) => x.plan.nodes.find((n) => n.key === x.key)?.node_kind === 'ai_agent');
+  return r.rows.some((x) => isAiTaskNode(x.plan.nodes.find((n) => n.key === x.key)?.node_kind));
 }
 
 /** A push of the task's branch through the Git proxy. */
@@ -103,8 +108,8 @@ export async function pushed(
 }
 
 /**
- * The blind task cc-sys opened before the change, if the AI step started with one: it hands in
- * `play` (its test files pushed to its branch), and the step goes on to the task that changes code.
+ * The task of the step that writes the acceptance tests, if the flow is on it: it hands in `play` (its
+ * test files pushed to its branch), and the flow goes on to the step that changes code.
  * Returns the acceptance check's commits.
  */
 export async function playBlindTask(

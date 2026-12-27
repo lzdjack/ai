@@ -11,7 +11,14 @@ import {
   type Db,
 } from '../src/db/client.ts';
 import { events } from '../src/db/events.ts';
-import { flowInstances, nodeRuns, outbox, projects, workItems } from '../src/db/schema/index.ts';
+import {
+  flowInstances,
+  nodeRuns,
+  outbox,
+  projects,
+  repos,
+  workItems,
+} from '../src/db/schema/index.ts';
 import {
   RevConflictError,
   findUnmatchedProbes,
@@ -101,6 +108,26 @@ describe('平台骨架', () => {
       'projects',
       id,
     ]);
+    await su.query('set session_replication_role = origin');
+  });
+
+  it('只改系统自己维护的列不算漏写；带上别的列照样算', async () => {
+    const id = await asUser(A, async (tx, ctx) => {
+      const r = await insertRow(tx, ctx, repos, {
+        path: 'demo/atlas',
+        cloneUrl: 'https://git.test/demo/atlas.git',
+        defaultBranch: 'main',
+      });
+      return r.id;
+    });
+    const set = (patch: Partial<typeof repos.$inferInsert>) =>
+      asUser(A, (tx) => tx.update(repos).set(patch).where(eq(repos.id, id)));
+    await set({ atlasSnapshotKey: 'v1/demo/1', updatedAt: new Date() });
+    expect(await unmatched()).toEqual([]);
+    await set({ atlasSnapshotKey: 'v1/demo/2', defaultBranch: 'dev' });
+    expect(await unmatched()).toEqual(['repos']);
+    await su.query('set session_replication_role = replica');
+    await su.query('delete from audit_probe where row_id = $1', [id]);
     await su.query('set session_replication_role = origin');
   });
 

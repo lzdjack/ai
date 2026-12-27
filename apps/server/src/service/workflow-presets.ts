@@ -1,8 +1,10 @@
 // The five factory presets (docs/06 §5.1): standard frontend bug fix, backend / SDK unit tests,
-// single-trunk MR, merge to main only and high-compliance. The execution segment of each has one free-looping AI step.
+// single-trunk MR, merge to main only and high-compliance. The execution segment of each writes the
+// ticket's tests first, then has one free-looping AI step that changes the code.
 // Titles are data once a project uses a preset (people rename them), so they are written in the
 // workspace's language when the preset is copied.
 import {
+  instructionsKey,
   snakePosition,
   type WorkflowEdge,
   type WorkflowGraph,
@@ -16,6 +18,7 @@ type NodeSpec = Pick<WorkflowNode, 'key' | 'phase' | 'node_kind'> &
 
 function node(s: NodeSpec, i: number): WorkflowNode {
   const text = s.text ?? s.key;
+  const how = instructionsKey(s.node_kind);
   return {
     key: s.key,
     title: s.title ?? tr(`workflow.node.${text}.title`),
@@ -25,7 +28,11 @@ function node(s: NodeSpec, i: number): WorkflowNode {
     stage_mode: s.stage_mode ?? (s.node_kind === 'ai_agent' ? 'ai_phase' : null),
     fanout_mode: s.fanout_mode ?? 'per_ticket',
     config: s.config ?? {},
-    skill_bindings: s.skill_bindings ?? { skills: [], node_instructions: '' },
+    skill_bindings: s.skill_bindings ?? {
+      skills: [],
+      // how an AI step is to work: the step's own text, for the team to read and change
+      node_instructions: how ? tr(how) : '',
+    },
     // steps with outside effects run once and wait for a person (06 §2.4 retry_policy)
     retry_policy: s.retry_policy ?? { max_attempts: 1 },
     run_when: s.run_when ?? null,
@@ -40,13 +47,18 @@ const FRONTEND_TOOLS = ['browser', 'edit_code', 'submit_delivery'];
 const BACKEND_TOOLS = ['edit_code', 'submit_delivery'];
 
 const prepare: NodeSpec = { key: 'prepare', phase: 'execution', node_kind: 'host_prepare' };
+const acceptance: NodeSpec = {
+  key: 'acceptance',
+  phase: 'execution',
+  node_kind: 'acceptance_test',
+};
 const fix = (tools: string[], text = 'fix'): NodeSpec => ({
   key: 'fix',
   phase: 'execution',
   node_kind: 'ai_agent',
   text,
   config: {
-    require_repro: true,
+    page_repro: tools.includes('browser'),
     allowed_tools: tools,
   },
   retry_policy: { max_attempts: 3 },
@@ -88,6 +100,7 @@ const prodRelease: NodeSpec = {
 const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   standard_frontend: [
     prepare,
+    acceptance,
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
@@ -96,6 +109,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   ],
   backend_unit: [
     prepare,
+    acceptance,
     fix(BACKEND_TOOLS, 'fix_backend'),
     verify(['build', 'typecheck', 'unit'], 'verify_backend'),
     review,
@@ -105,6 +119,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   // no test branch: the fix branch goes to main through one MR, then to production (02 mr_only)
   single_trunk: [
     prepare,
+    acceptance,
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
@@ -119,6 +134,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   // nothing is released from here (a library, or a project released elsewhere): done once merged
   main_only: [
     prepare,
+    acceptance,
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     review,
@@ -128,6 +144,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   // for its own click (auto_start: false)
   high_compliance: [
     prepare,
+    acceptance,
     fix(FRONTEND_TOOLS),
     verify(['build', 'typecheck', 'unit', 'replay']),
     { ...review, config: { gate: 'code_review', line_by_line: true } },

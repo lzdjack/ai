@@ -54,6 +54,7 @@ import {
   type WorkflowGraph,
   type UsedSkill,
   type SkillsSnapshot,
+  isAiTaskNode,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
@@ -1975,7 +1976,7 @@ export function ticketDetail(
               key: n.key,
               title: n.title ?? null,
               status: last?.status ?? 'pending',
-              ...(n.node_kind === 'ai_agent'
+              ...(isAiTaskNode(n.node_kind)
                 ? {
                     milestones: AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`)),
                     milestone: at ? tr(`aic.task.step.${at}`) : null,
@@ -3245,12 +3246,18 @@ async function deliverOne(
   });
 }
 
-/** What the round's AI steps used, each version once (the latest finished run of each step). */
+/**
+ * What the round's AI steps used, each version once (the latest finished run of each step). A delivery
+ * kept from an earlier round brings what it was made with; acceptance tests kept from one do not.
+ */
 function roundUsedSkills(plan: Plan, runs: (typeof nodeRuns.$inferSelect)[]): UsedSkill[] {
   const seen = new Map<string, UsedSkill>();
-  for (const k of plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key)) {
+  for (const n of plan.nodes.filter((x) => isAiTaskNode(x.node_kind))) {
     const run = runs.find(
-      (r) => r.nodeKey === k && (r.status === 'done' || r.status === 'skipped_inherited'),
+      (r) =>
+        r.nodeKey === n.key &&
+        (r.status === 'done' ||
+          (r.status === 'skipped_inherited' && n.node_kind !== 'acceptance_test')),
     );
     for (const u of (run?.usedSkillVersions ?? []) as UsedSkill[])
       if (!seen.has(u.version_id)) seen.set(u.version_id, u);

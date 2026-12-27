@@ -37,10 +37,10 @@ class EgressPage extends ConsumerWidget {
                 children: [
                   CcCard(
                     children: [
-                      _Kv(l.aegKindVerify, l.aegKindVerifyLine, tone: c.inkRed),
-                      _Kv(l.aegKindTask, l.aegKindTaskLine, tone: c.inkBlue),
-                      _Kv(l.aegKindScratch, l.aegKindScratchLine, tone: c.inkBlue),
-                      _Kv(l.aegKindPersonal, l.aegKindPersonalLine, tone: c.inkGreen),
+                      CcKv(l.aegKindVerify, l.aegKindVerifyLine, tone: c.inkRed),
+                      CcKv(l.aegKindTask, l.aegKindTaskLine, tone: c.inkBlue),
+                      CcKv(l.aegKindScratch, l.aegKindScratchLine, tone: c.inkBlue),
+                      CcKv(l.aegKindPersonal, l.aegKindPersonalLine, tone: c.inkGreen),
                     ],
                   ),
                   CcSection(l.aegMRules(value.rules.length)),
@@ -63,9 +63,9 @@ class EgressPage extends ConsumerWidget {
                   const SizedBox(height: 10),
                   CcCard(
                     children: [
-                      _Kv(l.aegUpload, '${value.uploadLimitMb} MB'),
-                      _Kv(l.aegWeekSecret, l.aegMTimes(value.week.secret)),
-                      _Kv(
+                      CcKv(l.aegUpload, '${value.uploadLimitMb} MB'),
+                      CcKv(l.aegWeekSecret, l.aegMTimes(value.week.secret)),
+                      CcKv(
                         l.aegWeekBlocked,
                         l.aegMTimes(value.week.blocked),
                         tone: value.week.blocked > 0 ? c.inkRed : null,
@@ -107,53 +107,6 @@ String _kindName(L l, String kind) => switch (kind) {
   'scratch' => l.aegKindScratch,
   _ => l.aegKindPersonal,
 };
-
-/// `.mkv`: a name at the left and what it holds at the right, a chevron when it opens something.
-class _Kv extends StatelessWidget {
-  const _Kv(this.name, this.value, {this.tone, this.onTap, this.mono = false, this.strong = true});
-  final String name;
-  final String value;
-  final Color? tone;
-  final VoidCallback? onTap;
-  final bool mono;
-  final bool strong;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: CcSize.mRowH),
-        child: Row(
-          children: [
-            Text(name, style: TextStyle(fontSize: 13, color: c.text2)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                value,
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
-                  fontFamily: mono ? _mono : null,
-                  color: tone ?? c.text,
-                ),
-              ),
-            ),
-            if (onTap != null) ...[
-              const SizedBox(width: 6),
-              Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 /// 只读 / 能改
 Widget _rw(L l, bool write) => write ? CcTag(l.aegWrite, tone: CcTagTone.orange) : CcTag(l.aegRead);
@@ -328,26 +281,26 @@ class _RulePage extends StatelessWidget {
                 CcSection(l.aegRuleWhat),
                 CcCard(
                   children: [
-                    _Kv(l.aegRuleHost, r.host, mono: true),
-                    _Kv(l.aegRulePath, r.pathPrefix, mono: true),
-                    _Kv(l.aegRuleMethod, r.write ? l.aegWrite : l.aegRead),
-                    _Kv(l.aegRuleKinds, _kinds(l, r.kinds)),
+                    CcKv(l.aegRuleHost, r.host, mono: true),
+                    CcKv(l.aegRulePath, r.pathPrefix, mono: true),
+                    CcKv(l.aegRuleMethod, r.write ? l.aegWrite : l.aegRead),
+                    CcKv(l.aegRuleKinds, _kinds(l, r.kinds)),
                   ],
                 ),
                 if (r.write) _Note(l.aegMWriteWarn, orange: true),
                 CcSection(l.aegRuleSecret),
                 if (s == null)
-                  CcCard(children: [_Kv(l.aegRuleEnv, l.aegSecretNone, strong: false)])
+                  CcCard(children: [CcKv(l.aegRuleEnv, l.aegSecretNone, strong: false)])
                 else ...[
                   CcCard(
                     children: [
-                      _Kv(l.aegRuleEnv, s.env, mono: true),
+                      CcKv(l.aegRuleEnv, s.env, mono: true),
                       if (s.setByName != null)
-                        _Kv(
+                        CcKv(
                           l.aegMSetBy,
                           [s.setByName!, if (s.setAt != null) shortTime(s.setAt!, l, DateTime.now())].join(' '),
                         ),
-                      _Kv(l.aegMWeekUses, l.aegMTimes(s.weekUses)),
+                      CcKv(l.aegMWeekUses, l.aegMTimes(s.weekUses)),
                     ],
                   ),
                   _Note(l.aegMSecretNote, icon: CupertinoIcons.lock),

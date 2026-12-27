@@ -149,7 +149,7 @@ final sameStatsProvider = FutureProvider.autoDispose<RequestStats?>((ref) async 
   }
 });
 
-/// 全局 AI 的设置：手机上只用「从打回里自己学」和「同一个问题合到一起修」这两项
+/// 全局 AI 的设置：手机上能改的只有「从打回里自己学」和「同一个问题合到一起修」，其余只看（设置 → 全局 AI）
 final aiSettingsProvider = AsyncNotifierProvider.autoDispose<AiSettingsNotifier, AiSettingsView>(
   AiSettingsNotifier.new,
 );
