@@ -68,6 +68,9 @@ Map<String, Object?> _detail(String id, String title) => {
   'rev': 1,
   'is_assignee': true,
   'mobile_l2_approve': false,
+  'actions': [
+    {'id': 'item.send_back', 'can': false, 'why': null},
+  ],
   'source': null,
   'missing_fixer': false,
   'attachments': <Object>[],

@@ -1,6 +1,6 @@
 // AI 同事的定时（AC7a，图「移动端-AI同事-定时」第 2 屏）：每次跑的结果按时间排，能暂停、继续、删除；
 // 要改几点跑、做什么回主对话说。照 Skill 交了结果卡（AC7b）的，这里和主对话里都画那张卡（lib/ui_spec/ui_card.dart），
-// 卡上的按钮发进主对话按点的人走。照 packages/workbench-ui/src/ai-routine.tsx。
+// 卡上的按钮登记过的直接做，别的发进主对话按点的人走。照 packages/workbench-ui/src/ai-routine.tsx。
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -18,6 +18,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import '../ui_spec/ui_card.dart';
+import 'card_press.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart' show TicketPage;
@@ -118,38 +119,58 @@ List<_Run> _runsOf(List<AiRoutineRun> runs, List<AiItem> items) {
   ];
 }
 
-/// 结果卡上按钮点下去：把按钮上的字连同「点的是哪张卡哪一块哪一条」的引用发进主对话（ai-routine.tsx AiCardHandlers.onPress）
-typedef AicCardPress = Future<void> Function(String label, AiRef ref);
+/// 结果卡上按钮要交给 AI 的：把按钮上的字连同「点的是哪张卡哪一块哪一条」的引用发进主对话
+typedef AicCardAsk = Future<void> Function(String label, AiRef ref);
 
 /// 定时交的一张结果卡（ai-routine.tsx ResultCard）：工单号开工单（不在手上的列表里就去工单页），网址用浏览器开，
-/// 站内的 /tickets 去工单页；按钮按点的人走主对话
-class AicResultCard extends ConsumerWidget {
+/// 站内的 /tickets 去工单页；按钮见 card_press.dart
+class AicResultCard extends ConsumerStatefulWidget {
   const AicResultCard({
     super.key,
     required this.result,
     required this.runId,
     required this.title,
     required this.onUnbuilt,
-    this.press,
+    this.ask,
   });
   final AiRoutineResultAiRoutineResultCard result;
   final String runId;
   final String title;
   final VoidCallback onUnbuilt;
-  final AicCardPress? press;
+  final AicCardAsk? ask;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AicResultCard> createState() => _AicResultCardState();
+}
+
+class _AicResultCardState extends ConsumerState<AicResultCard> {
+  String? _done;
+  String? _failed;
+
+  Future<void> _press(AicCardAsk ask, UiAction a) async {
+    setState(() => _done = _failed = null);
+    final at = AiRef(kind: AiRefKind.cardAction, resultId: widget.runId, block: a.block, item: a.item);
+    try {
+      final done = await pressCard(context, ref, at, ask: () => ask(a.label, at), onUnbuilt: widget.onUnbuilt);
+      if (mounted) setState(() => _done = done);
+    } on ApiFailure catch (f) {
+      if (mounted) setState(() => _failed = f.offline ? L.of(context).mLoginServerDown : f.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l = L.of(context);
+    final result = widget.result;
     void tickets() {
       Navigator.of(context).popUntil((r) => r.isFirst);
       ref.read(shellTabProvider.notifier).select(CcTab.chat);
     }
 
-    final press = this.press;
-    return UiCard(
+    final ask = widget.ask;
+    final card = UiCard(
       spec: result.spec,
-      title: title,
+      title: widget.title,
       note: result.skill == null ? null : l.aicRoutineBySkill(result.skill!.name),
       onRef: (r) {
         final no = r.startsWith('ticket:') ? r.substring(7) : null;
@@ -160,7 +181,7 @@ class AicResultCard extends ConsumerWidget {
         unawaited(
           Navigator.of(context).push(
             CupertinoPageRoute<void>(
-              builder: (_) => TicketPage(id: t.id, onUnbuilt: onUnbuilt),
+              builder: (_) => TicketPage(id: t.id, onUnbuilt: widget.onUnbuilt),
             ),
           ),
         );
@@ -172,11 +193,12 @@ class AicResultCard extends ConsumerWidget {
           tickets();
         }
       },
-      onAction: press == null
-          ? null
-          : (a) => unawaited(
-              press(a.label, AiRef(kind: AiRefKind.cardAction, resultId: runId, block: a.block, item: a.item)),
-            ),
+      onAction: ask == null ? null : (a) => unawaited(_press(ask, a)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [card, if (_done case final x?) CardDone(x), if (_failed case final x?) CcErrorText(x)],
     );
   }
 }
@@ -184,10 +206,10 @@ class AicResultCard extends ConsumerWidget {
 /// 主对话里的一次定时结果（ai-routine.tsx AiRoutineResultBlock）：分隔线「今天 09:00 · 早报」，下面是交的卡、
 /// AI 那句话，或没跑成的一行灰字；不进模型的上下文
 class AicRoutineResultBlock extends StatelessWidget {
-  const AicRoutineResultBlock(this.x, {super.key, required this.onUnbuilt, this.press});
+  const AicRoutineResultBlock(this.x, {super.key, required this.onUnbuilt, this.ask});
   final AiRoutineResultItem x;
   final VoidCallback onUnbuilt;
-  final AicCardPress? press;
+  final AicCardAsk? ask;
 
   @override
   Widget build(BuildContext context) {
@@ -216,7 +238,7 @@ class AicRoutineResultBlock extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         if (r is AiRoutineResultAiRoutineResultCard)
-          AicResultCard(result: r, runId: x.id, title: x.title, onUnbuilt: onUnbuilt, press: press)
+          AicResultCard(result: r, runId: x.id, title: x.title, onUnbuilt: onUnbuilt, ask: ask)
         else if (r is AiRoutineResultAiRoutineResultText)
           _Said(text: r.text),
         if (x.outcome != AiRoutineResultItemOutcome.done) ...[
@@ -290,7 +312,7 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
   }
 
   /// 卡上的按钮：发进主对话，按点的人走正常的调工具流程，再回到主对话看确认卡（ai-colleague.tsx 同）
-  Future<void> _press(String label, AiRef r) async {
+  Future<void> _ask(String label, AiRef r) async {
     final main = ref.read(aiSessionsProvider).value?.where((s) => s.kind == AiSessionSummaryKind.main).firstOrNull;
     if (main == null) return;
     await ref.read(aiSessionProvider(main.id).notifier).send(label, refs: [r]);
@@ -351,14 +373,10 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
       _seen = true;
       final ws = ref.read(authProvider).workspaceId!;
       unawaited(
-        ref
-            .read(apiProvider)
-            .ai
-            .postWorkspacesAiRoutinesByIdSeen(ws: ws, id: r.id)
-            .then((_) {
-              ref.invalidate(aiRoutinesProvider);
-              ref.invalidate(aiFeedProvider);
-            }, onError: (_) {}),
+        ref.read(apiProvider).ai.postWorkspacesAiRoutinesByIdSeen(ws: ws, id: r.id).then((_) {
+          ref.invalidate(aiRoutinesProvider);
+          ref.invalidate(aiFeedProvider);
+        }, onError: (_) {}),
       );
     }
     final runs = detail == null ? const <_Run>[] : _runsOf(detail.runs, items);
@@ -506,7 +524,7 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
                     ),
                   ),
                 for (final x in runs.reversed)
-                  _RunBlock(run: x, title: r?.title ?? '', onUnbuilt: widget.onUnbuilt, press: _press),
+                  _RunBlock(run: x, title: r?.title ?? '', onUnbuilt: widget.onUnbuilt, ask: _ask),
               ],
             ),
           ),
@@ -517,11 +535,11 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
 }
 
 class _RunBlock extends StatelessWidget {
-  const _RunBlock({required this.run, required this.title, required this.onUnbuilt, required this.press});
+  const _RunBlock({required this.run, required this.title, required this.onUnbuilt, required this.ask});
   final _Run run;
   final String title;
   final VoidCallback onUnbuilt;
-  final AicCardPress press;
+  final AicCardAsk ask;
 
   @override
   Widget build(BuildContext context) {
@@ -546,7 +564,7 @@ class _RunBlock extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           if (run.run.result case final AiRoutineResultAiRoutineResultCard card)
-            AicResultCard(result: card, runId: run.run.id, title: title, onUnbuilt: onUnbuilt, press: press)
+            AicResultCard(result: card, runId: run.run.id, title: title, onUnbuilt: onUnbuilt, ask: ask)
           else if (said != null)
             _Said(text: said.text, at: said.at == null ? null : _dayTime(DateTime.parse(said.at!), l)),
           if (o == AiRoutineRunOutcome.failed || o == AiRoutineRunOutcome.skipped) ...[

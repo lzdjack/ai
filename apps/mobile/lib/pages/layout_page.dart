@@ -16,6 +16,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import '../ui_spec/ui_layout.dart';
+import 'card_press.dart';
 import 'layout_diff.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'ticket_page.dart';
@@ -34,6 +35,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
   bool folded = false;
   bool sending = false;
   String? error;
+  String? done;
   String? scope;
   Future<LayoutView>? pending;
 
@@ -80,6 +82,29 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
   void switchTab(CcTab tab) {
     ref.read(shellTabProvider.notifier).select(tab);
     Navigator.of(context).popUntil((x) => x.isFirst);
+  }
+
+  /// 登记过的操作直接做；别的交给 AI
+  Future<void> press(String text, AiRef action) async {
+    if (sending) return;
+    setState(() {
+      sending = true;
+      error = done = null;
+    });
+    String? failed;
+    var talk = false;
+    try {
+      done = await pressCard(context, ref, action, ask: () async => talk = true, onUnbuilt: widget.onUnbuilt);
+    } on ApiFailure catch (f) {
+      failed = f.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      sending = false;
+      error = failed;
+    });
+    if (talk) return ask(text, action);
+    if (failed == null) reload();
   }
 
   Future<void> ask(String text, [AiRef? action]) async {
@@ -190,6 +215,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
             if (widget.ticket == null && layout != null)
               Text(l.lySavedPhone(layout.versionNo), style: TextStyle(color: c.text3, fontSize: 12)),
             if (error != null) Text(error!, style: TextStyle(color: c.inkRed)),
+            if (done case final x?) CardDone(x),
             if (layout == null) ...[
               Icon(CupertinoIcons.square_stack_3d_up, color: c.inkBlue, size: 40),
               Text(
@@ -247,7 +273,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
                   final rows = v.spec!.elements[a.block]!.props['items'] as List?;
                   final item = a.item == null ? null : rows?[a.item!] as Map?;
                   unawaited(
-                    ask(
+                    press(
                       a.label,
                       AiRef(
                         kind: AiRefKind.cardAction,

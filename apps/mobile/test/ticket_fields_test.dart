@@ -70,6 +70,9 @@ Map<String, Object?> _detail(Map<String, Object?> s, {Map<String, Object?>? fiel
   'rev': 1,
   'is_assignee': true,
   'mobile_l2_approve': false,
+  'actions': [
+    {'id': 'item.send_back', 'can': s['status'] == 'in_review', 'why': null},
+  ],
   'attachments': <Object>[],
   'created_by_name': s['source'] == null ? '周某' : null,
   'assignees': [

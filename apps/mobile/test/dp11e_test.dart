@@ -83,6 +83,9 @@ Map<String, Object?> _ticketDetail({
   'rev': 1,
   'is_assignee': true,
   'mobile_l2_approve': false,
+  'actions': [
+    {'id': 'item.send_back', 'can': status == 'in_review', 'why': null},
+  ],
   'source': null,
   'missing_fixer': false,
   'attachments': <Object>[],

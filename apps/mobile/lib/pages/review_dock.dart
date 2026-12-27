@@ -937,6 +937,8 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    // opened from a card, nothing else holds the ticket
+    ref.watch(ticketProvider(widget.id));
     final sha = changeOf(widget.round.delivery!).sha;
     final at = ref.watch(attachedProvider(widget.id));
     final uploading = ref.watch(attachmentsProvider(_pics).select((a) => a.uploading > 0));
