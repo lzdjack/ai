@@ -20,6 +20,7 @@ import { ACTIONS } from '../../src/actions/index.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
+import { DO_ACTION } from '../../src/ai/action-tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
 import { createDb, withWorkspaceTx } from '../../src/db/client.ts';
@@ -36,7 +37,7 @@ import {
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from '../fixtures.ts';
+import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
@@ -101,6 +102,10 @@ const WHERE_FROM: Record<string, string[]> = {
     'took_ms',
   ],
 };
+export const waysToTalk = (a: Action): Talk[] => [
+  ...(a.at_hand ? ['at_hand' as const] : []),
+  'found',
+];
 const onCards = (a: Action) => LAYOUT_BUTTON_TOOLS.some((x) => x === a.at_hand);
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
@@ -135,6 +140,42 @@ const delivery = (branch: string): DeliveryCard => ({
   model: null,
 });
 
+/** 演示空间里可以装的插件：查的直接用，改的先确认 */
+export const VISITS = 'visits';
+const visitsTool = (name: string, title: string, description: string, more: object = {}) => ({
+  name,
+  kind: 'tool',
+  title,
+  description,
+  input_schema: { type: 'object', properties: { customer: { type: 'string', title: '客户' } } },
+  ...more,
+});
+const visits = {
+  manifest: {
+    id: VISITS,
+    name: '客户回访',
+    version: '1.0.0',
+    permissions: [{ action: 'visits:edit', name: '改回访' }],
+    contributes: {
+      capabilities: [
+        visitsTool('list', '查回访', '看有哪些回访、约在什么时候', { read_only: true }),
+        visitsTool('plan', '约回访', '给一个客户新约一次回访', {
+          required_permission: 'visits:edit',
+        }),
+        visitsTool('move', '改回访时间', '把约好的回访挪到别的时间', {
+          required_permission: 'visits:edit',
+        }),
+      ],
+    },
+  },
+  onCall: (call: { tool?: string }) => ({
+    content: [{ type: 'text', text: `客户回访 ${call.tool}：好了` }],
+  }),
+};
+
+/** 说一件事有两种说法：直接叫手边的那个工具，或者找到以后用「做操作」 */
+export type Talk = 'at_hand' | 'found';
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function actionBench() {
@@ -145,12 +186,23 @@ export async function actionBench() {
   const { settings } = testAccounts();
   const sources = testSources();
   const evidenceDir = path.join(os.tmpdir(), t.name);
+  const stopPlugins = await serveTestPlugins(db, sources, [visits]);
+  const plugins = {
+    hostUrl: 'http://127.0.0.1:9/v1/host',
+    timeoutMs: 2000,
+    attempts: 1,
+    retrySeconds: 1,
+    concurrency: 4,
+    stepTimeoutMs: 4000,
+    stepAttempts: 1,
+  };
   const app = buildApp({
     db,
     evidenceDir,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
     sources,
+    plugins,
   });
   await app.ready();
   const notes = notifications(workerDb);
@@ -158,8 +210,8 @@ export async function actionBench() {
   const errors: unknown[] = [];
   const deps = {
     db: workerDb,
-    vault: localVault(workerDb, sources, undefined),
-    plugins: undefined,
+    vault: localVault(workerDb, sources, plugins),
+    plugins,
     evidenceDir,
   };
   const tools = workTools(deps);
@@ -179,7 +231,7 @@ export async function actionBench() {
   async function call(
     s: DemoSpace,
     userId: string,
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     url: string,
     o: { body?: object; key?: string; client?: LoginClient } = {},
   ) {
@@ -239,6 +291,26 @@ export async function actionBench() {
     for (const userId of [base.userId, viewer, outsider])
       await ensureMain(db, { userId, workspaceId: base.workspaceId });
     return { ...base, slug, viewer, outsider, items };
+  }
+
+  /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
+  async function installVisits(s: DemoSpace) {
+    for (const [method, url, body] of [
+      ['POST', 'install', { host_scopes: [] }],
+      ['PUT', 'ai-tools', { tools: { list: 'direct', plan: 'ask', move: 'ask' } }],
+    ] as const) {
+      const r = await call(s, s.userId, method, `/modules/${VISITS}/${url}`, { body });
+      if (r.status >= 300) throw new Error(`${url}: ${JSON.stringify(r.body)}`);
+    }
+    for (const [type, id] of [
+      ['workspace', null],
+      ['project', s.projectId],
+    ])
+      await su.query(
+        `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
+         values ($1, $2, $3, $4, $5)`,
+        [s.workspaceId, s.userId, `ext:${VISITS}:visits:edit`, type, id],
+      );
   }
 
   /** 团队界面上给每个例子摆一个按钮 */
@@ -420,6 +492,11 @@ export async function actionBench() {
     return r;
   }
 
+  const toolCall = (a: Action, args: Args, as: Talk = waysToTalk(a)[0]!) =>
+    as === 'at_hand'
+      ? { name: a.at_hand!, args: args as never }
+      : { name: DO_ACTION, args: { action: a.id, arguments: args } as never };
+
   /** 和 AI 同事说一句：假模型照剧本调工具。`unasked`：审查认为人没说过要做，先出确认卡，再点同意 */
   let said = 0;
   async function talk(
@@ -427,11 +504,15 @@ export async function actionBench() {
     userId: string,
     a: Action,
     args: Args,
-    o: { client?: LoginClient; unasked?: { card(): Promise<void>; by: LoginClient } } = {},
+    o: {
+      client?: LoginClient;
+      as?: Talk;
+      unasked?: { card(): Promise<void>; by: LoginClient };
+    } = {},
   ) {
     const who = { userId, workspaceId: s.workspaceId };
     const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
-    const script: Script = { calls: [[{ name: a.at_hand!, args: args as never }]] };
+    const script: Script = { calls: [[toolCall(a, args, o.as)]] };
     const text = JSON.stringify(script);
     saidSo = !o.unasked;
     const had = (await readAiSession(db, who, main.id, {})).items.at(-1)?.id ?? 0;
@@ -467,23 +548,35 @@ export async function actionBench() {
       .at(-1)
       ?.messages.findLast((m) => m.startsWith('toolResult: '));
     if (!told) throw new Error(`${a.id}: the tool was not called`);
-    const no = /^toolResult: Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
+    // 出卡前就拒绝的，外面多一层「没执行」
+    const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
     if (!no && !told.includes(`Done: ${a.id} `)) throw new Error(`${a.id}: ${told}`);
     return no ?? null;
   }
 
-  /** 工作进程崩了重跑同一次调用：编号不变 */
-  function rerun(s: DemoSpace, a: Action, args: Args, key: string) {
-    return tools
-      .find((x) => x.name === a.at_hand)!
+  /** 不经过模型，以这个人的身份跑一个工具 */
+  const runTool = (s: Space, userId: string, name: string, args: object, key: string) =>
+    tools
+      .find((x) => x.name === name)!
       .run(args, {
         sessionId: crypto.randomUUID(),
-        userId: s.userId,
+        userId,
         workspaceId: s.workspaceId,
         idempotencyKey: key,
         outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
         signal: new AbortController().signal,
       });
+
+  /** 工作进程崩了重跑同一次调用：编号不变 */
+  function rerun(s: DemoSpace, a: Action, args: Args, key: string, as: Talk) {
+    const c = toolCall(a, args, as);
+    return runTool(s, s.userId, c.name, c.args, key);
+  }
+
+  /** 拿一句话去找，找到的按先后排 */
+  async function find(s: Space, userId: string, text: string): Promise<string[]> {
+    const r = await runTool(s, userId, 'find_action', { text }, crypto.randomUUID());
+    return [...r.text.matchAll(/"action":"([^"]+)"/g)].map((m) => m[1]!);
   }
 
   /** 这个空间里做过的操作，连同它留下的操作记录写的是从哪来 */
@@ -517,6 +610,9 @@ export async function actionBench() {
     card,
     talk,
     rerun,
+    find,
+    installVisits,
+    waysToTalk,
     refusal,
     call,
     runs,
@@ -528,6 +624,7 @@ export async function actionBench() {
       ] as const,
     async stop() {
       await worker.stop(1000);
+      await stopPlugins();
       await notes.close();
       await app.close();
       await workerDb.close();

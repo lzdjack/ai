@@ -11,7 +11,7 @@ import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
 import { newAiSession, outsideWorld, type AiSession } from './seed.ts';
-import { steps } from './model.ts';
+import { steps, type Script } from './model.ts';
 import type { WorkerConfig } from './worker.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
@@ -108,14 +108,14 @@ async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 30
 }
 const rows = async <T>(q: string, ...params: unknown[]) => (await su.query(q, params)).rows as T[];
 
-async function ask(n: number): Promise<AiSession> {
+async function ask(script: Script): Promise<AiSession> {
   const s = await newAiSession(db, S);
   await withWorkspaceTx(db, S, (tx) =>
     postAiInbox(tx, {
       sessionId: s.sessionId,
       clientMsgId: 'ask',
       kind: 'message',
-      payload: { text: JSON.stringify(steps(n)) },
+      payload: { text: JSON.stringify(script) },
     }),
   );
   return s;
@@ -130,7 +130,7 @@ const finished = async () =>
   ).map((r) => r.id);
 const effects = (s: AiSession) =>
   rows<{ worker: string }>(
-    `select worker from test_effects where session_id = $1 and tool = 'charge'`,
+    `select worker from test_effects where session_id = $1 and tool like 'charge%'`,
     s.sessionId,
   );
 const claimStatus = async (s: AiSession) =>
@@ -143,7 +143,7 @@ const claimStatus = async (s: AiSession) =>
 
 describe('旧进程醒来', () => {
   it('停在出口前面：别人接手以后它过不了出口，外面一次都没执行', async () => {
-    const s = await ask(1);
+    const s = await ask(steps(1));
     const old = startWorker({ faults: 'outlet:before:stop' });
     await until('old worker to stop', old.hit);
     startWorker();
@@ -160,7 +160,7 @@ describe('旧进程醒来', () => {
   }, 60_000);
 
   it('停在认领之后：先记成结果不确定，醒来补执行的那一次会更正，总共还是一次', async () => {
-    const s = await ask(1);
+    const s = await ask(steps(1));
     const old = startWorker({ faults: 'outlet:claimed:stop' });
     await until('old worker to stop', old.hit);
     startWorker();
@@ -174,6 +174,20 @@ describe('旧进程醒来', () => {
     expect(await effects(s)).toEqual([{ worker: old.name }]);
   }, 60_000);
 });
+
+it('按参数才知道不可逆的（做操作）：停在认领之后，接手的不再做一次，总共还是一次', async () => {
+  const s = await ask({ calls: [['charge_as_told']] });
+  const old = startWorker({ faults: 'outlet:claimed:stop' });
+  await until('old worker to stop', old.hit);
+  startWorker();
+  await until('the other worker to finish', async () =>
+    (await finished()).includes(s.durableSessionId),
+  );
+  expect(await effects(s)).toEqual([]);
+  old.proc.kill('SIGCONT');
+  await until('the doubt to settle', async () => (await claimStatus(s)) === 'succeeded');
+  expect(await effects(s)).toEqual([{ worker: old.name }]);
+}, 60_000);
 
 /** 给这些故障点每个都杀一次、冻一次、发一次版，会话要全部跑完 */
 async function storm(points: readonly string[]) {
@@ -201,7 +215,8 @@ async function storm(points: readonly string[]) {
     crew = crew.filter((w) => !w.hit());
     while (crew.length < 3) crew.push(next());
     const open = asked.length - (await finished()).filter((id) => asked.includes(id)).length;
-    if (fired < total) for (let i = open; i < 10; i++) asked.push((await ask(6)).durableSessionId);
+    if (fired < total)
+      for (let i = open; i < 10; i++) asked.push((await ask(steps(6))).durableSessionId);
     else if (open === 0) break;
     if (Date.now() > end)
       throw new Error(

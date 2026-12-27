@@ -1,5 +1,5 @@
-// AI 同事用插件的工具（docs/06 §16.16）：先搜到本人能用的工具和参数；管理员放行的读工具马上跑，
-// 别的要先出确认卡、批准后才调插件，读工具的入口调不了它。工作进程是正式代码，模型是假的，插件是测试插件。
+// AI 同事用插件的功能（docs/06 §16.16、docs/10 §4.3）：先找到本人能用的和它要的参数；管理员放行的只读功能马上跑，
+// 别的要先出确认卡、批准后才调插件，没有卡的那次做不了。工作进程是正式代码，模型是假的，插件是测试插件。
 import os from 'node:os';
 import path from 'node:path';
 import type { AiCommand, AiSessionView } from '@cloudcraft/core-protocol';
@@ -20,12 +20,13 @@ import { notifications, type Notifications } from '../../src/realtime/notificati
 import {
   aiCommand,
   createAiTopic,
+  decideAiCard,
   listAiSessions,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
+import { getAiGuard, updateAiGuard } from '../../src/service/ai-guard-service.ts';
 import { layoutPreview } from '../../src/service/layout-service.ts';
-import { toolName } from '../../src/service/assistant-plugins.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../../src/service/plugin-event-service.ts';
 import { localVault, type Vault } from '../../src/service/vault.ts';
@@ -39,8 +40,8 @@ const PLUGIN = path.resolve(
   import.meta.dirname,
   '../../../../fixtures/plugins/test-plugin/index.ts',
 );
-const STATUS = toolName(`${ID}.status`);
-const ASK = toolName(`${ID}.ask`);
+const STATUS = `${ID}.status`;
+const ASK = `${ID}.ask`;
 
 let t: TestDb;
 let db: Db;
@@ -194,30 +195,33 @@ const callsMade = () =>
     (await tx.select().from(workItems)).filter((w) => w.kind === 'plugin_call'),
   );
 
-describe('AI 同事用插件的工具', () => {
-  it('搜到工具和参数，放行的读工具马上跑，写工具要先确认', async () => {
+describe('AI 同事用插件的功能', () => {
+  it('找到功能和参数，放行的只读功能马上跑，会改东西的先确认', async () => {
     const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
     await say(main.id, {
       calls: [
-        [{ name: 'search_tools', args: { text: 'status confirm 状态 确认' } }],
-        [{ name: 'plugin_read', args: { tool: STATUS, ticket: 'M-7' } }],
-        [{ name: 'plugin_read', args: { tool: ASK, ticket: 'M-7' } }],
+        [{ name: 'find_action', args: { text: '查看状态，请人确认' } }],
+        [{ name: 'do_action', args: { action: STATUS, ticket: 'M-7' } }],
+        // 做不成的在出卡前就说清楚
+        [{ name: 'do_action', args: { action: ASK, ticket: 'M-999' } }],
+        [{ name: 'do_action', args: { action: `${ID}.nope`, ticket: 'M-7' } }],
       ],
     });
     await ended(main.id, 1);
     const seen = lastAsked();
     expect(seen).toContain(STATUS);
-    expect(seen).toContain('"runs_at_once":false');
+    expect(seen).toContain('"confirms_first":true');
     expect(seen).toContain('确认编号');
     expect(seen).toContain('状态正常 M-7');
-    expect(seen).toContain('Not done: capability.needs_confirmation');
+    expect(seen).toContain('Not done: no such ticket: M-999');
+    expect(seen).toContain('Not done: capability.not_found');
     const before = (await callsMade()).length;
 
     // 流程里免确认只管流程：AI 同事用同一个工具，照样先出卡
     await ok('PUT', `/modules/${ID}/no-confirm`, { tools: { ask: true } });
     await say(main.id, {
       calls: [
-        [{ name: 'plugin_act', args: { tool: ASK, ticket: 'M-7', arguments: { key: 'k1' } } }],
+        [{ name: 'do_action', args: { action: ASK, ticket: 'M-7', arguments: { key: 'k1' } } }],
       ],
     });
     const card = await until('a card', async () => {
@@ -228,7 +232,7 @@ describe('AI 同事用插件的工具', () => {
       const v = rows[0]?.view;
       return v?.turn?.state === 'waiting' && v.approvals[0];
     });
-    expect(card.description).toContain('test-plugin__ask');
+    expect(card.description).toBe('用「测试插件」的「请人确认部署」，关于 M-7');
     expect(card.fields[0]!.value).toContain('"key": "k1"');
     expect(await callsMade()).toHaveLength(before);
     await withWorkspaceTx(db, A, (tx) =>
@@ -248,8 +252,46 @@ describe('AI 同事用插件的工具', () => {
     expect(await callsMade()).toHaveLength(before + 1);
   });
 
+  it('「以后都允许」只放行一模一样的那件事：换了参数、换了别的功能照样问', async () => {
+    const guard = await getAiGuard(db, A.userId, A.workspaceId);
+    const set = async (read: 'direct' | 'ask') => {
+      const g = await getAiGuard(db, A.userId, A.workspaceId);
+      await updateAiGuard(db, A.userId, A.workspaceId, {
+        rev: g.rev,
+        guard: { ...g.guard, tiers: { ...g.guard.tiers, read } },
+      });
+    };
+    expect(guard.guard.tiers.read).toBe('direct');
+    await set('ask');
+    const topic = await createAiTopic(db, A, {});
+    let answers = 0;
+    /** 做一次；问了就按 `remember` 同意，返回问没问 */
+    const act = async (args: object, remember = false) => {
+      await say(topic.id, { calls: [[{ name: 'do_action', args: args as never }]] });
+      const d = await until('a card or the answer', async () => {
+        const x = await readAiSession(db, A, topic.id, {});
+        const said = x.items.filter((i) => i.kind === 'assistant' && !i.aborted).length;
+        return x.turn?.state === 'waiting'
+          ? { card: x.approvals[0]! }
+          : !x.turn && !x.queued.length && said > answers && { card: null };
+      });
+      if (d.card) {
+        expect(d.card.can_remember).toBe(true);
+        await decideAiCard(db, A, d.card.id, { decision: 'approved', remember }, 'pc', waker);
+      }
+      await ended(topic.id, ++answers);
+      expect(lastAsked()).toContain('状态正常');
+      return d.card !== null;
+    };
+    const same = { action: STATUS, ticket: 'M-7' };
+    expect(await act(same, true)).toBe(true);
+    expect(await act(same)).toBe(false);
+    expect(await act({ action: STATUS, ticket: 'M-7', arguments: { deep: true } })).toBe(true);
+    await set('direct');
+  });
+
   /** 不经过模型，直接跑一个工具 */
-  const run = (name: string, args: object) =>
+  const run = (name: string, args: object, approved = false) =>
     workTools({ db, vault, plugins, evidenceDir: os.tmpdir() })
       .find((x) => x.name === name)!
       .run(args, {
@@ -257,6 +299,7 @@ describe('AI 同事用插件的工具', () => {
         userId: A.userId,
         workspaceId: A.workspaceId,
         idempotencyKey: 'direct',
+        approved,
         outlet: { durableSessionId: A.workspaceId, token: 1, callKey: 'direct' },
         signal: new AbortController().signal,
       });
@@ -267,11 +310,11 @@ describe('AI 同事用插件的工具', () => {
     const login = { login: true };
     await say(topic.id, {
       calls: [
-        [{ name: 'plugin_read', args: { tool: STATUS, ticket: 'M-7', arguments: login } }],
+        [{ name: 'do_action', args: { action: STATUS, ticket: 'M-7', arguments: login } }],
         [
           {
-            name: 'plugin_read',
-            args: { tool: STATUS, ticket: 'M-7', arguments: { ...login, fail: true } },
+            name: 'do_action',
+            args: { action: STATUS, ticket: 'M-7', arguments: { ...login, fail: true } },
           },
         ],
       ],
@@ -284,9 +327,9 @@ describe('AI 同事用插件的工具', () => {
     expect(seen).toContain('登录失败：测试账号 test01 / ********');
 
     // 要人确认的那种（确认以后跑的就是这一段）
-    const act = { tool: ASK, ticket: 'M-7', arguments: login };
-    expect((await run('plugin_act', act)).text).toContain(`test01 / ********，${kept}`);
-    const failed = await run('plugin_act', { ...act, arguments: { ...login, fail: true } });
+    const act = { action: ASK, ticket: 'M-7', arguments: login };
+    expect((await run('do_action', act, true)).text).toContain(`test01 / ********，${kept}`);
+    const failed = await run('do_action', { ...act, arguments: { ...login, fail: true } }, true);
     expect(failed.text).toContain('登录失败：测试账号 test01 / ********');
 
     const stored = await su.query<{ row: string }>(
@@ -300,9 +343,9 @@ describe('AI 同事用插件的工具', () => {
   });
 
   it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {
-    const read = { tool: STATUS, ticket: 'M-7' };
-    const write = { tool: ASK, ticket: 'M-7', arguments: { key: 'k2' } };
-    expect((await run('plugin_read', read)).text).toContain('状态正常');
+    const read = { action: STATUS, ticket: 'M-7' };
+    const write = { action: ASK, ticket: 'M-7', arguments: { key: 'k2' } };
+    expect((await run('do_action', read)).text).toContain('状态正常');
     const keys = async (permissions: string[]) => {
       const r = (
         (await ok('GET', '/roles')).items as { id: string; key: string; rev: number }[]
@@ -310,15 +353,17 @@ describe('AI 同事用插件的工具', () => {
       await ok('PATCH', `/roles/${r.id}`, { rev: r.rev, permissions });
     };
     await keys(['core:tickets:view']);
-    expect((await run('search_tools', { text: 'confirm 确认' })).text).not.toContain(ASK);
-    expect((await run('plugin_act', write)).text).toContain('capability.not_found');
+    expect((await run('find_action', { text: '请人确认部署' })).text).not.toContain(ASK);
+    expect((await run('do_action', write, true)).text).toContain('capability.not_found');
     await keys(['core:tickets:view', `ext:${ID}:records:write`]);
-    expect((await run('plugin_read', read)).text).toContain('状态正常');
+    // 没有确认过的那次做不了
+    expect((await run('do_action', write)).text).toContain('capability.needs_confirmation');
+    expect((await run('do_action', read)).text).toContain('状态正常');
     const rev = ((await ok('GET', '/modules')).items as { id: string; rev: number }[]).find(
       (x) => x.id === ID,
     )!.rev;
     await ok('PUT', `/modules/${ID}/state`, { state: 'disabled', rev });
-    expect((await run('plugin_read', read)).text).toContain('capability.not_found');
+    expect((await run('do_action', read)).text).toContain('capability.not_found');
   });
 });
 
