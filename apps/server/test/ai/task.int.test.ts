@@ -272,6 +272,14 @@ describe('AI 同事的任务', () => {
         [{ name: 'start_task', args: { title: 'Nested', goal: 'no' } }],
         // 建了会自己开修，一张接一张停不下来
         [{ name: 'new_ticket', args: { text: '顺手发现的另一个问题' } }],
+        // 换「做操作」的名字也绕不过去，找也找不到
+        [{ name: 'find_action', args: { text: '打回' } }],
+        [
+          {
+            name: 'do_action',
+            args: { action: 'item.send_back', arguments: { item: 'M-1', comment: '不行' } },
+          },
+        ],
       ],
       say: 'tried',
     });
@@ -279,6 +287,8 @@ describe('AI 同事的任务', () => {
     expect(d.approvals).toEqual([]);
     expect(lastAsked()).toContain('Tool start_task is not available');
     expect(lastAsked()).toContain('Tool new_ticket is not available');
+    expect(lastAsked()).toContain('toolResult: Nothing found.');
+    expect(lastAsked()).toContain('Not done: task.not_here');
     expect((await listAiSessions(db, A)).items.filter((x) => x.kind === 'task')).toHaveLength(1);
     expect((await su.query('select count(*)::int as n from ticket_requests')).rows).toEqual(
       before.rows,

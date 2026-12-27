@@ -12,7 +12,7 @@ import type { AiEffectClass } from '@cloudcraft/core-protocol';
 import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
 import type { Db } from '../../src/db/client.ts';
 
-type ToolName = 'charge' | 'lookup' | 'slow' | 'broken';
+type ToolName = 'charge' | 'charge_as_told' | 'lookup' | 'slow' | 'broken';
 /** 内置工具（core-tools.ts）要带自己的参数 */
 type Call = ToolName | { name: string; args: Parameters<typeof fauxToolCall>[1] };
 export interface Script {
@@ -119,6 +119,7 @@ export function testTools(
     name: ToolName,
     effect: AiEffectClass,
     run: (signal: AbortSignal) => Promise<void> = async () => {},
+    effectOf?: AiTool['effectOf'],
   ) =>
     defineAiTool({
       name,
@@ -126,6 +127,7 @@ export function testTools(
       description: name,
       parameters: obj({ step: num() }),
       effect,
+      effectOf,
       describe: (a) => `${name} ${a.step}`,
       async run(a, call) {
         await run(call.signal);
@@ -138,6 +140,8 @@ export function testTools(
     });
   return [
     tool('charge', 'irreversible'),
+    // 像「做操作」那样，按参数才知道不可逆
+    tool('charge_as_told', 'irreversible', undefined, () => ({ effect: 'irreversible' })),
     tool('lookup', 'read'),
     tool(
       'slow',

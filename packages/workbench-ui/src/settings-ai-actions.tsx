@@ -1,5 +1,5 @@
 // 设置 → 全局 AI →「能做的操作」（docs/10 §3.5，设计图 PC-设置-全局AI-能做的操作）：说一句话 AI 就能替人做的事，按页面分组、
-// 能搜索。说明就是发给 AI 的那一份，跟着功能一起更新，只能看。
+// 能搜索，插件的按插件分。说明就是发给 AI 的那一份，跟着功能一起更新，只能看。
 import type { ActionView } from '@cloudcraft/core-protocol';
 import {
   BookIcon,
@@ -19,7 +19,7 @@ const TONE: Record<ActionView['level'], string> = { direct: 'g', undoable: 'b', 
 export const actionsFound = (items: ActionView[], q: string) => {
   const words = q.trim().toLowerCase().split(/\s+/);
   return items.filter((a) => {
-    const text = [a.title, a.description, a.use_when, a.page.title, ...a.says]
+    const text = [a.title, a.description, a.use_when ?? '', a.page.title, ...a.says]
       .join('\n')
       .toLowerCase();
     return words.every((w) => text.includes(w));
@@ -42,13 +42,15 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
   }, [p.onClose]);
 
   const found = actionsFound(items ?? [], q);
-  const pages = [...new Map(found.map((a) => [a.page.key, a.page.title]))];
-  const fact = (k: string, v: string) => (
-    <div className="row g10 f13 air-fact">
-      <span className="t3 air-fact-k">{t(`air.act.${k}`)}</span>
-      <span className="grow air-cell">{v}</span>
-    </div>
-  );
+  const pages = [...new Map(found.map((a) => [a.page.key, a]))];
+  // 插件的清单里还没写的几项不列
+  const fact = (k: string, v: string | null) =>
+    v ? (
+      <div className="row g10 f13 air-fact">
+        <span className="t3 air-fact-k">{t(`air.act.${k}`)}</span>
+        <span className="grow air-cell">{v}</span>
+      </div>
+    ) : null;
   return (
     <>
       <div className="cc-scrim" onClick={p.onClose} />
@@ -87,9 +89,12 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
             <div className="f12 t3 air-hint" style={{ marginTop: -8 }}>
               {t('air.act.hint')}
             </div>
-            {pages.map(([key, title]) => (
+            {pages.map(([key, { page, plugin }]) => (
               <section key={key} className="col">
-                <div className="f12 w7 t2 air-page">{title}</div>
+                <div className="row g8 air-page">
+                  <span className="f12 w7 t2 ell">{page.title}</span>
+                  {plugin ? <span className="cc-tag cc-tag-n">{t('air.act.plugin')}</span> : null}
+                </div>
                 {found
                   .filter((a) => a.page.key === key)
                   .map((a) => (
@@ -102,7 +107,9 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
                       >
                         <span className="col g2 grow air-cell">
                           <span className="f13 w6 ell">{a.title}</span>
-                          <span className="f12 t3 ell">{a.description}</span>
+                          {a.description ? (
+                            <span className="f12 t3 ell">{a.description}</span>
+                          ) : null}
                         </span>
                         <span className={`cc-tag cc-tag-${TONE[a.level]}`}>{a.level_name}</span>
                         {open === a.id ? (
@@ -126,6 +133,11 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
             ))}
             {items && !found.length ? (
               <div className="f13 t3 ol-empty">{t('air.act.none')}</div>
+            ) : null}
+            {items ? (
+              <div className="f12 t3 air-hint" style={{ marginTop: -8 }}>
+                {t('air.act.plugin_hint')}
+              </div>
             ) : null}
           </div>
         </ScrollArea>

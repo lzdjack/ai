@@ -69,7 +69,7 @@ export function describeParts(occasion: UiCardOccasion): string {
     'Parts:',
     ...lines,
     rules,
-    'Every number, row, and field carries "source": the id of the tool call in this turn it came from; a stats value must appear in that call\'s result. Links are paths in this app ("/tickets") or addresses from this turn\'s tool results. A button\'s args may use "$item.ref" for the row it sits on, or "$item.id" for the part of its ref after the colon (M-12 for ticket:M-12).',
+    'Every number, row, and field carries "source": the id of the tool call in this turn it came from; a stats value must appear in that call\'s result. Links are paths in this app ("/tickets") or addresses from this turn\'s tool results. A button\'s args may use "$item.ref" for the row it sits on, or "$item.id" for the part of its ref after the colon (M-12 for ticket:M-12). For an action found with find_action the button\'s tool is "do_action" and its args are {"action": its id, plus what it takes}, all on one level.',
     example,
   ].join('\n');
 }

@@ -171,9 +171,14 @@ describe('AI 同事的定时', () => {
   it('确认卡建定时，到点只用冻结的工具跑，跑完通知；连续没人看暂停，主人走了就停', async () => {
     await ensureMain(db, A);
     const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
-    // 每次做什么：查单（允许），再查发布（没勾，被拦），最后交一句早报
+    // 每次做什么：查单（允许），再查发布、找操作、做操作（没勾，都被拦），最后交一句早报
     const job: Script = {
-      calls: [[{ name: 'find_tickets', args: {} }], [{ name: 'list_releases', args: {} }]],
+      calls: [
+        [{ name: 'find_tickets', args: {} }],
+        [{ name: 'list_releases', args: {} }],
+        [{ name: 'find_action', args: { text: '打回' } }],
+        [{ name: 'do_action', args: { action: 'item.send_back', arguments: {} } }],
+      ],
       say: 'Morning brief: nothing waits for you.',
     };
     const create: Script = {
@@ -259,6 +264,8 @@ describe('AI 同事的定时', () => {
       expect.arrayContaining([
         { name: 'find_tickets', failed: false },
         { name: 'list_releases', failed: true },
+        { name: 'find_action', failed: true },
+        { name: 'do_action', failed: true },
       ]),
     );
     expect(items.at(-1)).toMatchObject({
@@ -468,8 +475,8 @@ describe('AI 同事的定时', () => {
 
     // 操作清单里还没有的按钮：页面照旧交给 AI，按点的人在主对话里调工具，会动东西的弹确认卡
     const ref: AiRef = { kind: 'card_action', result_id: results[0]!.id, block: 'l', item: 0 };
-    expect(
-      await pressCard(
+    const press = () =>
+      pressCard(
         {
           db,
           vault: localVault(db, testSources(), undefined),
@@ -481,8 +488,18 @@ describe('AI 同事的定时', () => {
         ref,
         { key: 'b1', clientSource: 'pc_ui' },
         'zh-CN',
-      ),
-    ).toMatchObject({ outcome: 'ask' });
+      );
+    expect(await press()).toMatchObject({ outcome: 'ask' });
+    // 按钮写的是「做操作」加编号：同样不经过 AI；还缺要人填的，就打开那张单让人填
+    const button = async (tool: string, args: object) =>
+      su.query(
+        `update schedule_fires set result = jsonb_set(result, '{spec,elements,l,props,button}',
+           (result #> '{spec,elements,l,props,button}') || $2) where id = $1`,
+        [results[0]!.id, { tool, args }],
+      );
+    await button('do_action', { action: 'item.send_back', item: '$item.id' });
+    expect(await press()).toMatchObject({ outcome: 'fill', action: 'item.send_back' });
+    await button('tell_bot', { ticket: '$item.id', round: 1, instruction: 'x' });
     await aiCommand(
       db,
       A,

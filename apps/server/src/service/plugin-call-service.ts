@@ -553,9 +553,25 @@ export interface AssistantTool {
   projects: { id: string; name: string }[];
 }
 
+/** The tools somebody who manages plugins gave the AI colleague, of the plugins that are on for the person. */
+export async function toolsGivenToAi(
+  tx: Tx,
+  userId: string,
+): Promise<Omit<AssistantTool, 'projects'>[]> {
+  return (await offered(tx, userId)).flatMap(({ m }) => {
+    const given = new Map(aiToolsOf(m).map((t) => [t.name, t]));
+    return assistantToolsOf(manifestOf(m)).flatMap((c) => {
+      const t = given.get(c.name);
+      return t && t.mode !== 'off'
+        ? [{ id: `${m.moduleId}.${c.name}`, m, c, direct: t.mode === 'direct', kind: t.kind }]
+        : [];
+    });
+  });
+}
+
 /** Read again for every question: a plugin switched off is gone from it at once. */
 export async function assistantCatalog(tx: Tx, userId: string): Promise<AssistantTool[]> {
-  const all = await offered(tx, userId);
+  const all = await toolsGivenToAi(tx, userId);
   if (!all.length) return [];
   const seen = await tx
     .select({ id: projects.id, name: projects.name })
@@ -564,25 +580,9 @@ export async function assistantCatalog(tx: Tx, userId: string): Promise<Assistan
     .orderBy(asc(projects.createdAt));
   const perms = new Map<string, Set<string>>();
   for (const p of seen) perms.set(p.id, await permissionsOf(tx, userId, p.id));
-  return all.flatMap(({ m }) => {
-    const given = new Map(aiToolsOf(m).map((t) => [t.name, t]));
-    return assistantToolsOf(manifestOf(m)).flatMap((c) => {
-      const t = given.get(c.name);
-      if (!t || t.mode === 'off') return [];
-      const where = seen.filter((p) => capGate(m, c, perms.get(p.id)!).allowed);
-      return where.length
-        ? [
-            {
-              id: `${m.moduleId}.${c.name}`,
-              m,
-              c,
-              direct: t.mode === 'direct',
-              kind: t.kind,
-              projects: where,
-            },
-          ]
-        : [];
-    });
+  return all.flatMap((x) => {
+    const where = seen.filter((p) => capGate(x.m, x.c, perms.get(p.id)!).allowed);
+    return where.length ? [{ ...x, projects: where }] : [];
   });
 }
 

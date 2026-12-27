@@ -134,8 +134,9 @@ ai_actions = phone("全局 AI", "能做的操作",
     f'<div class="row g8 card" style="height:40px;padding:0 12px;margin-top:4px">{I("search", 15, 2.2, "color:var(--text-3)")}<span class="f14 t3">搜一下，例如「重新改」「发到测试」</span></div>'
     + gh("工单") + card(two("打回", "把已经交付的修复退回去，AI 按意见再修一轮。", _LV["direct"], more=True))
     + gh("发布") + card(two("发测试", "把审核通过的最新一轮发到测试环境。", _LV["confirm"], more=True))
-    + gh("设置 · 项目") + card(two("加仓库", "把已经连上的代码仓库加到项目里。", _LV["undo"], more=True), two("删项目", "删除项目，连同它的仓库设置、环境和流程。", _LV["confirm"], more=True))
-    + foot("这些话就是发给 AI 的说明，跟着功能一起更新，只能看。"))
+    + gh("设置 · 项目") + card(two("加仓库", "把已经连上的代码仓库加到项目里。", _LV["undo"], more=True))
+    + gh("客户回访", "插件") + card(two("查回访", "看一个客户的回访安排和结果。", _LV["direct"], more=True), two("改回访时间", "把约好的回访挪到另一天。", _LV["confirm"], more=True))
+    + foot("这些话就是发给 AI 的说明，只能看。没看到的插件功能，是还没给 AI 用，到「插件市场」里打开。"))
 ai_action = phone("能做的操作", "打回",
     card(two("打回", "工单", _LV["direct"]))
     + gh("做什么") + card(para("把已经交付的修复退回去，AI 按意见再修一轮。"))
@@ -144,6 +145,11 @@ ai_action = phone("能做的操作", "打回",
     + gh("这样说") + card(para("「M-8 不行，按钮还是点不了，重新改」"))
     + gh("权限和确认") + card(kv("要什么权限", "是这张单的修复人"), kv("要不要确认", "直接做"))
     + foot("你说了就直接做；你没提、AI 自己想做时，先问你"))
+ai_action_plugin = phone("能做的操作", "改回访时间",
+    card(two("改回访时间", "客户回访 · 插件", _LV["confirm"]))
+    + gh("做什么") + card(para("把约好的回访挪到另一天。"))
+    + gh("权限和确认") + card(kv("要什么权限", "客户回访 · 改回访"), kv("要不要确认", "先确认"))
+    + foot("每次都先给你一张确认卡，你点了才做"))
 
 BOARDS = {
     "m-set-sources": ("移动端 · 设置 · 来源采集和连接器", [
@@ -159,9 +165,9 @@ BOARDS = {
         (ai_role, "点开一个岗位", "怎么做、固定的规则，往下是工具"),
         (ai_role_fixed, "全是固定的", "替人把关的这一步只能看")]),
     "m-set-ai-actions": ("移动端 · 设置 · 能做的操作", [
-        (ai_roles, "全局 AI · 往下翻", "最后一行点进去"),
-        (ai_actions, "能做的操作", "按页面分组，能搜索"),
-        (ai_action, "点开一个操作", "什么时候用、例子、权限、要不要确认")]),
+        (ai_actions, "能做的操作", "按页面分组，插件的标出来"),
+        (ai_action, "点开一个操作", "什么时候用、例子、权限、要不要确认"),
+        (ai_action_plugin, "点开插件的功能", "做什么、权限、要不要确认")]),
 }
 for key, (title, phones) in BOARDS.items():
     cols = "".join(f'<div class="col3">{p}<div class="lbl">{t}<em>{d}</em></div></div>' for p, t, d in phones)

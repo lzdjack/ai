@@ -1,15 +1,15 @@
-// What plugins bring to the AI colleague (docs/06 §16.16, §12.3, §12.6 item 5). The model's own tool list
-// does not change from person to person: it finds a plugin's tools with search_tools and calls them by
-// name through plugin_read or plugin_act. What there is comes new each time from the plugins switched on
-// now and the person's own keys. A tool runs at once only when somebody who manages plugins let it
-// through as a reading one; everything else waits for a confirm card, as a plugin's word that a tool only
-// reads cannot be checked.
-import crypto from 'node:crypto';
+// What plugins bring to the AI colleague (docs/06 §16.16, §12.3, §12.6 item 5; docs/10 §4.3). The model's own
+// tool list does not change from person to person: it finds a plugin's tools together with the registered
+// actions and has them done by their id (ai/action-tools.ts). What there is comes new each time from the
+// plugins switched on now and the person's own keys. A tool runs at once only when somebody who manages
+// plugins let it through as a reading one; everything else waits for a confirm card, as a plugin's word that
+// a tool only reads cannot be checked.
 import { maskSecrets, maskSecretsIn, type McpToolResult } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { givenOf, inRead, material, ticketsNamed, type LookupCtx } from './assistant-tools.ts';
 import { ApiFailure } from './errors.ts';
+import { manifestOf } from './module-keys.ts';
 import {
   assistantCatalog,
   needPlugins,
@@ -17,9 +17,6 @@ import {
   type AssistantTool,
 } from './plugin-call-service.ts';
 
-/** tools one search names */
-const FOUND = 10;
-const SAYS_CHARS = 600;
 const ARGUMENT_CHARS = 4_000;
 const RESULT_CHARS = 8_000;
 /** a reading tool holds up the answer: it gets less time than a button */
@@ -36,57 +33,15 @@ const PluginArgs = Type.Object({
   arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
-/** A tool name every model API takes, the same for the same tool each time. */
-export function toolName(id: string): string {
-  const plain = id.replace('.', '__');
-  if (/^[A-Za-z0-9_-]{1,64}$/.test(plain)) return plain;
-  const hash = crypto.createHash('sha256').update(id).digest('hex').slice(0, 8);
-  return `${plain.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 55)}_${hash}`;
-}
+export const pluginNameOf = (x: AssistantTool) => manifestOf(x.m).name;
 
-const objectSchema = (s: unknown): Record<string, unknown> =>
-  s && typeof s === 'object' && (s as { type?: unknown }).type === 'object'
-    ? (JSON.parse(JSON.stringify(s)) as Record<string, unknown>)
-    : { type: 'object' };
-
-const pluginOf = (x: AssistantTool) => (x.m.manifestJson as { name: string }).name;
-
-/** Every plugin tool the person may use, by the name the model calls it by. */
-export async function pluginTools(c: LookupCtx): Promise<Map<string, AssistantTool> | null> {
-  if (!c.plugins) return null;
-  const all = await inRead(c, (tx) => assistantCatalog(tx, c.userId));
-  return all.length ? new Map(all.map((x) => [toolName(x.id), x])) : null;
-}
-
-/** Finds tools by their words, the best first. */
-export function searchTools(tools: Map<string, AssistantTool>, text: string): string {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = [...tools.entries()]
-    .map(([name, x]) => {
-      const says =
-        `${x.id} ${pluginOf(x)} ${x.c.title ?? ''} ${x.c.description ?? ''}`.toLowerCase();
-      return { name, x, score: words.filter((w) => says.includes(w)).length };
-    })
-    .filter((f) => f.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, FOUND);
-  if (!found.length) return 'Nothing matches; try other words.';
-  return material({
-    tools: found.map(({ name, x }) => ({
-      name,
-      plugin: pluginOf(x),
-      title: x.c.title ?? x.c.name,
-      description: (x.c.description ?? '').slice(0, SAYS_CHARS),
-      runs_at_once: x.direct,
-      projects: x.projects.map((p) => p.name),
-      arguments: objectSchema(x.c.input_schema),
-    })),
-  });
-}
+/** Every plugin tool the person may use. */
+export const pluginTools = async (c: LookupCtx): Promise<AssistantTool[]> =>
+  c.plugins ? inRead(c, (tx) => assistantCatalog(tx, c.userId)) : [];
 
 /** One tool as the model wants it run. */
 export interface PluginUse {
-  direct: boolean;
+  tool: AssistantTool;
   target: { moduleId: string; tool: string };
   /** about a ticket, else a project */
   request: { ticket_id?: string; project_id?: string; arguments: Record<string, unknown> };
@@ -100,19 +55,19 @@ export async function planUse(
   c: LookupCtx,
   id: string,
   args: Record<string, unknown> | null,
-): Promise<{ use: PluginUse } | { error: string; why: string }> {
+): Promise<{ use: PluginUse } | { why: string }> {
   const given = givenOf(args);
-  const no = (why: string, error = 'ai.bad_arguments') => ({ error, why: `error: ${why}` });
+  const no = (why: string) => ({ why });
   if (!given || !Value.Check(PluginArgs, given)) return no('invalid arguments');
   const a = given as Static<typeof PluginArgs>;
   if (JSON.stringify(a.arguments ?? {}).length > ARGUMENT_CHARS) return no('arguments too long');
   return inRead(c, async (tx) => {
     const tool = (await assistantCatalog(tx, c.userId)).find((x) => x.id === id);
-    if (!tool) return no('capability.not_found', 'capability.not_found');
+    if (!tool) return no('capability.not_found');
     let at: { ticket: string | null; project: string };
     if (a.ticket) {
       const [t] = (await ticketsNamed(tx, [a.ticket])).found;
-      if (!t) return no(`no such ticket: ${a.ticket}`, 'ticket.not_found');
+      if (!t) return no(`no such ticket: ${a.ticket}`);
       at = { ticket: t.id, project: t.projectId };
     } else {
       const named = a.project?.trim().toLowerCase();
@@ -122,15 +77,13 @@ export async function planUse(
       if (found.length !== 1)
         return no(
           `name the ticket or one of these projects: ${tool.projects.map((p) => p.name).join(', ')}`,
-          'capability.project_required',
         );
       at = { ticket: null, project: found[0]!.id };
     }
-    if (!tool.projects.some((p) => p.id === at.project))
-      return no('auth.forbidden', 'auth.forbidden');
+    if (!tool.projects.some((p) => p.id === at.project)) return no('auth.forbidden');
     return {
       use: {
-        direct: tool.direct,
+        tool,
         target: { moduleId: tool.m.moduleId, tool: tool.c.name },
         request: {
           ...(at.ticket ? { ticket_id: at.ticket } : { project_id: at.project }),
