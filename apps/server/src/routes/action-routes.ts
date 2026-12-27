@@ -1,0 +1,74 @@
+// 操作清单给页面用的两处（docs/10 §3.5、§4.3）：「能做的操作」列表，点了卡上的按钮。
+import crypto from 'node:crypto';
+import {
+  ACTION_KEY_HEADER,
+  ActionHeaders,
+  ActionList,
+  CardPressRequest,
+  CardPressResult,
+} from '@cloudcraft/core-protocol';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Type, type Static } from 'typebox';
+import { listActions } from '../actions/view.ts';
+import { pressCard } from '../ai/card-press.ts';
+import type { AccountSettings } from '../service/account-service.ts';
+import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { ApiFailure } from '../service/errors.ts';
+import { localeOf } from '../service/i18n.ts';
+import type { LayoutContext } from '../service/layout-resolve.ts';
+import { uiSource } from '../service/request-source.ts';
+import { inWorkspace } from '../service/iam-service.ts';
+
+const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
+
+/** 这次操作的编号（docs/10 §13.2）：客户端每次点击带一个，网络不好重送时不变；没带的当成一次新的 */
+export function actionKey(req: FastifyRequest): string {
+  const key = req.headers[ACTION_KEY_HEADER];
+  if (key === undefined) return crypto.randomUUID();
+  if (typeof key !== 'string' || !key.trim() || key.length > 200)
+    throw new ApiFailure(400, 'action.bad_key');
+  return key;
+}
+
+export function actionRoutes(
+  app: FastifyInstance,
+  a: AccountSettings,
+  deps: Omit<LayoutContext, 'userId' | 'ws'>,
+) {
+  const who = (req: FastifyRequest) => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const userId = m ? verifyAccessToken(a, m[1]!) : null;
+    if (!userId) throw new ApiFailure(401, 'auth.unauthenticated');
+    return { userId, ws: (req.params as Static<typeof Ws>).ws };
+  };
+  const locale = (req: FastifyRequest) => localeOf(req.headers['accept-language']);
+
+  app.get(
+    '/v1/workspaces/:ws/actions',
+    { schema: { params: Ws, response: { 200: ActionList } } },
+    async (req) => {
+      const { userId, ws } = who(req);
+      // 只给这个空间的人看
+      await inWorkspace(deps.db, userId, ws, async () => undefined);
+      return listActions(locale(req));
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/card-press',
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: CardPressRequest,
+        response: { 200: CardPressResult },
+      },
+    },
+    async (req) =>
+      pressCard(
+        { ...deps, ...who(req) },
+        (req.body as CardPressRequest).ref,
+        { key: actionKey(req), clientSource: uiSource() },
+        locale(req),
+      ),
+  );
+}

@@ -72,9 +72,9 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
-    // 产品代码不写死中文文案（第 4 条）
+    // 产品代码不写死中文文案（第 4 条）；操作清单里的说明是发给 AI 的提示词，写在登记的地方（10 §3.1）
     files: ['apps/**', 'packages/**', 'plugins/**'],
-    ignores: TESTS,
+    ignores: [...TESTS, 'apps/server/src/actions/**'],
     rules: { 'cc/no-hardcoded-cjk': 'error' },
   },
   {

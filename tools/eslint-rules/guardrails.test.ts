@@ -47,6 +47,12 @@ const violations: Array<[string, string, string, string]> = [
     'cc/boundaries',
   ],
   [
+    '底层反过来用操作清单',
+    'apps/server/src/service/a.ts',
+    "import { ACTIONS } from '../actions/index.ts';",
+    'cc/boundaries',
+  ],
+  [
     '按插件名分支',
     'apps/server/src/a.ts',
     "export const f = (e: string) => e === 'pi';",
@@ -114,6 +120,11 @@ describe('防跑偏检查', () => {
         'apps/server/src/a.ts',
         "import '@cloudcraft/core-protocol';\nexport const f = (c: { canSteer: boolean }) => c.canSteer;",
       ],
+      [
+        'apps/server/src/routes/a.ts',
+        "import { ACTIONS } from '../actions/index.ts';\nexport { ACTIONS };",
+      ],
+      ['apps/server/src/actions/item/a.ts', "export const use_when = '人看了结果不满意';"],
       ['plugins/connector-demo/src/a.ts', "import '@cloudcraft/core-protocol';"],
       [
         'packages/workbench-ui/src/a.tsx',

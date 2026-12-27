@@ -15,7 +15,6 @@ import type {
   ComputerDeviceCode,
   ComputerList,
 } from '@cloudcraft/core-protocol';
-import { CLIENT_HEADER } from '@cloudcraft/core-protocol';
 import { obj, str } from '@cloudcraft/durable-session';
 import type { RouteOptions } from 'fastify';
 import pg from 'pg';
@@ -138,8 +137,7 @@ async function api<T = Record<string, unknown>>(
     method: method as 'GET',
     url: `/v1/workspaces/${as.workspaceId}${url}`,
     headers: {
-      authorization: `Bearer ${signAccessToken(settings, as.userId)}`,
-      ...(client ? { [CLIENT_HEADER]: client } : {}),
+      authorization: `Bearer ${signAccessToken(settings, as.userId, Date.now(), client)}`,
     },
     ...(payload ? { payload } : {}),
   });

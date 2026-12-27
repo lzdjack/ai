@@ -200,6 +200,7 @@ function tagOf(path: string) {
 interface RouteSchema {
   params?: Json;
   querystring?: Json;
+  headers?: Json;
   body?: Json;
   response?: Record<string, Json>;
 }
@@ -226,6 +227,7 @@ export function openApiOf(routes: RouteOptions[]) {
       for (const [where, s] of [
         ['path', schema.params],
         ['query', schema.querystring],
+        ['header', schema.headers],
       ] as const) {
         if (!s?.properties) continue;
         const required = new Set((s.required as string[] | undefined) ?? []);

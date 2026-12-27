@@ -92,8 +92,24 @@ export interface RestoreStep {
   data?: Record<string, string | number>;
 }
 
+/** 怎么来的（10 §6.5）：操作清单里的哪个操作改出来的，从哪来、谁确认的、哪句话、用了多久 */
+export interface OpLogHow {
+  /** 操作清单里的编号，名字在 i18n action.<id>.title */
+  action: string;
+  client_source: string;
+  /** AI 照人的话做的：那句话是在电脑还是手机上说的 */
+  said_via: 'pc' | 'mobile' | null;
+  /** 点了确认卡的人；没有出卡的是 null */
+  confirmed: { name: string; via: 'pc' | 'mobile' } | null;
+  /** 哪句话：原话只有说的人自己看得到，别人看到的 text 是 null，也打不开 */
+  said: { session_id: string; entry_id: number; text: string | null } | null;
+  took_ms: number;
+}
+
 export interface RestorePreview {
   event: OpLogItem;
+  /** null：不是操作清单里的操作改的 */
+  how: OpLogHow | null;
   /** 恢复后 vs 现在, by column */
   changes: Array<{ field: string; restored: unknown; current: unknown }>;
   /** more was changed than `changes` says: only who manages the row sees those values */

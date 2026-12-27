@@ -11,6 +11,7 @@ import type { AiCommand } from '@cloudcraft/core-protocol';
 import type { UiSpec } from '@cloudcraft/ui-spec';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { pressCard } from '../../src/ai/card-press.ts';
 import { routineTools } from '../../src/ai/routine-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
@@ -394,9 +395,9 @@ describe('AI 同事的定时', () => {
                   props: {
                     items: [row('M-7'), row('M-99'), row('M-8')],
                     button: {
-                      label: '打回',
-                      tool: 'send_back',
-                      args: { ticket: '$item.id', round: 1, comment: 'x' },
+                      label: '补充',
+                      tool: 'tell_bot',
+                      args: { ticket: '$item.id', round: 1, instruction: 'x' },
                     },
                   },
                 },
@@ -465,7 +466,23 @@ describe('AI 同事的定时', () => {
     ]);
     expect((await listRoutineResults(db, O)).items).toEqual([]);
 
-    // 点卡上的「打回」：按点的人在主对话里调工具，会动东西的弹确认卡
+    // 操作清单里还没有的按钮：页面照旧交给 AI，按点的人在主对话里调工具，会动东西的弹确认卡
+    const ref: AiRef = { kind: 'card_action', result_id: results[0]!.id, block: 'l', item: 0 };
+    expect(
+      await pressCard(
+        {
+          db,
+          vault: localVault(db, testSources(), undefined),
+          plugins: undefined,
+          evidenceDir: os.tmpdir(),
+          userId: A.userId,
+          ws: A.workspaceId,
+        },
+        ref,
+        { key: 'b1', clientSource: 'pc_ui' },
+        'zh-CN',
+      ),
+    ).toMatchObject({ outcome: 'ask' });
     await aiCommand(
       db,
       A,
@@ -473,8 +490,8 @@ describe('AI 同事的定时', () => {
         type: 'send',
         session_id: main.id,
         mode: 'auto',
-        text: '打回',
-        refs: [{ kind: 'card_action', result_id: results[0]!.id, block: 'l', item: 0 }],
+        text: '补充',
+        refs: [ref],
         client_msg_id: 'b1',
       } as AiCommand,
       waker,
@@ -484,7 +501,7 @@ describe('AI 同事的定时', () => {
       return d.turn?.state === 'waiting' && d.approvals[0];
     });
     expect(ask.description).toContain('M-7');
-    expect(lastAsked()).toContain('card_button="打回" run="send_back"');
+    expect(lastAsked()).toContain('card_button="补充" run="tell_bot"');
     await decideAiCard(db, A, ask.id, { decision: 'denied' }, 'pc', waker);
     await until('the turn', async () => !(await readAiSession(db, A, main.id, {})).turn);
     // 别人的卡、卡上没有的那一块，都点不了

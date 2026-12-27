@@ -1,6 +1,7 @@
 // 给 AI 会话的输入（docs/06 §16.3 ai_inbox）：接口进程写、持有会话的 worker 取。写入和「有活了」在同一事务，
 // 并且先锁会话行，所以和 worker 还会话（releaseAiSession）、出确认卡（approvals.ts）不会错过对方。
 import type {
+  AiInboxChannel,
   AiInboxKind,
   AiInboxStatus,
   AiRejectReason,
@@ -22,6 +23,8 @@ export interface InboxInput {
   kind: AiInboxKind;
   payload?: Record<string, unknown>;
   expectedTurnId?: number;
+  /** 人说的：在哪种客户端上；不写是云匠自己写的 */
+  channel?: AiInboxChannel;
   /** 团队同事替谁发起的这一回合（重新分诊时记点击人，06 §16.18.1） */
   onBehalfOf?: string | null;
 }
@@ -83,6 +86,7 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
       workspaceId: session.workspaceId,
       sessionId: m.sessionId,
       clientMsgId: m.clientMsgId,
+      ...(m.channel ? { channel: m.channel } : {}),
       kind: voided.length && m.kind === 'message' ? 'steer' : m.kind,
       payload: {
         ...m.payload,

@@ -890,6 +890,13 @@
       "when": 1798300223899,
       "tag": "0126_grey_nuke",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1798390922804,
+      "tag": "0127_curved_malice",
+      "breakpoints": true
     }
   ]
 }

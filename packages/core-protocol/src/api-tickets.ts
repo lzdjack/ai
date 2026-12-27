@@ -1,5 +1,6 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
+import { ActionState } from './actions.ts';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { TicketSourceFields } from './intake.ts';
@@ -791,6 +792,8 @@ export const TicketCan = Type.Object({
 
 export const TicketDetail = Type.Object({
   id: Type.String(),
+  /** 操作清单里登记在工单上的操作，看的人现在能不能做、不能做时为什么（10 §3.1） */
+  actions: Type.Array(ActionState),
   no: Type.String(),
   title: Type.String(),
   body: Type.String(),

@@ -221,7 +221,7 @@ export function askOf(e: Pick<EntryRecord, 'kind' | 'data' | 'model'>): Ask | un
  * 别人的、不存在的、那一块没有按钮的都退回。
  */
 import { layoutAction } from '../service/layout-service.ts';
-async function cardAction(tx: Orm, r: AiRef, c?: LayoutContext): Promise<AiRef> {
+export async function cardAction(tx: Orm, r: AiRef, c?: LayoutContext): Promise<AiRef> {
   if ([r.result_id, r.layout, r.draft_id].filter((x) => x !== undefined).length !== 1)
     throw missing();
   if (r.layout || r.draft_id) {

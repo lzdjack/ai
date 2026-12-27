@@ -1166,6 +1166,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/actions": {
+      "get": {
+        "operationId": "getWorkspacesActions",
+        "tags": [
+          "actions"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/admin-handoff": {
       "post": {
         "operationId": "postWorkspacesAdminHandoff",
@@ -3954,6 +3995,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CapabilityList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/card-press": {
+      "post": {
+        "operationId": "postWorkspacesCardPress",
+        "tags": [
+          "card-press"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardPressRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardPressResult"
                 }
               }
             }
@@ -16288,6 +16388,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17629,6 +17737,120 @@
               "USER_CREDENTIAL_EXPIRED"
             ],
             "nullable": true
+          }
+        }
+      },
+      "ActionList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionView"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ActionState": {
+        "type": "object",
+        "required": [
+          "id",
+          "can",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "can": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ActionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "page",
+          "description",
+          "use_when",
+          "not_for",
+          "says",
+          "who",
+          "level",
+          "level_name",
+          "level_note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "page": {
+            "type": "object",
+            "required": [
+              "key",
+              "title"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "use_when": {
+            "type": "string"
+          },
+          "not_for": {
+            "type": "string"
+          },
+          "says": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "who": {
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "direct",
+              "undoable",
+              "confirm"
+            ],
+            "type": "string"
+          },
+          "level_name": {
+            "type": "string"
+          },
+          "level_note": {
+            "type": "string"
           }
         }
       },
@@ -22401,6 +22623,49 @@
           },
           "gate": {
             "$ref": "#/components/schemas/ActionGate"
+          }
+        }
+      },
+      "CardPressRequest": {
+        "type": "object",
+        "required": [
+          "ref"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/AiRef"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CardPressResult": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "action",
+          "text",
+          "ticket_id"
+        ],
+        "properties": {
+          "outcome": {
+            "enum": [
+              "done",
+              "fill",
+              "ask"
+            ],
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticket_id": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -37161,6 +37426,7 @@
         "type": "object",
         "required": [
           "id",
+          "actions",
           "no",
           "title",
           "body",
@@ -37201,6 +37467,12 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionState"
+            }
           },
           "no": {
             "type": "string"

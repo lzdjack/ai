@@ -12,6 +12,7 @@ import type { Db } from './db/client.ts';
 import { notifications } from './realtime/notifications.ts';
 import { relayAcross } from './service/runner-relay.ts';
 import { apiErrorOf } from './routes/api-error.ts';
+import { actionRoutes } from './routes/action-routes.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
 import { encryptionRoutes } from './routes/encryption-routes.ts';
@@ -139,7 +140,7 @@ export function buildApp(o: {
     reply.header('x-request-id', req.id);
   });
 
-  trackSource(app);
+  trackSource(app, o.accounts);
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
     const send = (status: number, body: ApiError) => reply.status(status).send(body);
@@ -223,6 +224,7 @@ export function buildApp(o: {
     ...o.layouts,
   };
   layoutRoutes(app, o.accounts, layoutDeps);
+  actionRoutes(app, o.accounts, layoutDeps);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);

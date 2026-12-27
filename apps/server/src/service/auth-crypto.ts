@@ -2,6 +2,7 @@
 // tokens, opaque refresh tokens and tickets stored as sha256, one-time codes stored as a peppered
 // HMAC with a per-row salt (no global UNIQUE on it).
 import crypto from 'node:crypto';
+import type { LoginClient } from '../db/events.ts';
 
 export interface AuthSecrets {
   authSecret: string;
@@ -55,20 +56,25 @@ export const REFRESH_TTL_DAYS = 30;
 /** a refresh token just traded in still works this long: the answer with the new one may be lost */
 export const REFRESH_GRACE_SECONDS = 10;
 
-/** cc1.<payload>.<sig>: user id, issue time (ms) and expiry, signed; nothing secret inside. */
-export function signAccessToken(s: AuthSecrets, userId: string, now = Date.now()): string {
+/** cc1.<payload>.<sig>: user id, client, issue time (ms) and expiry, signed; nothing secret inside. */
+export function signAccessToken(
+  s: AuthSecrets,
+  userId: string,
+  now = Date.now(),
+  client: LoginClient = 'pc',
+): string {
   const exp = Math.floor(now / 1000) + ACCESS_TTL_SECONDS;
-  const payload = b64u(Buffer.from(JSON.stringify({ sub: userId, iat: now, exp })));
+  const payload = b64u(Buffer.from(JSON.stringify({ sub: userId, client, iat: now, exp })));
   const sig = b64u(crypto.createHmac('sha256', s.authSecret).update(`cc1.${payload}`).digest());
   return `cc1.${payload}.${sig}`;
 }
 
-/** The user and the issue time (ms), or null when the token is malformed, forged or expired. */
+/** The user, the client they signed in on and the issue time (ms), or null when the token is malformed, forged or expired. */
 export function readAccessToken(
   s: AuthSecrets,
   token: string,
   now = Date.now(),
-): { userId: string; issuedAt: number } | null {
+): { userId: string; client: LoginClient; issuedAt: number } | null {
   const [v, payload, sig] = token.split('.');
   if (v !== 'cc1' || !payload || !sig) return null;
   const want = crypto.createHmac('sha256', s.authSecret).update(`cc1.${payload}`).digest();
@@ -77,11 +83,16 @@ export function readAccessToken(
   try {
     const p = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
       sub: string;
+      client: LoginClient;
       iat?: number;
       exp: number;
     };
     if (p.exp * 1000 <= now) return null;
-    return { userId: p.sub, issuedAt: p.iat ?? (p.exp - ACCESS_TTL_SECONDS) * 1000 };
+    return {
+      userId: p.sub,
+      client: p.client,
+      issuedAt: p.iat ?? (p.exp - ACCESS_TTL_SECONDS) * 1000,
+    };
   } catch {
     return null;
   }

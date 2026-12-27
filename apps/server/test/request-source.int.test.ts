@@ -1,4 +1,5 @@
-// 操作记录里的「来源」（docs/06 §2.8）：手机应用的请求带着 CLIENT_HEADER，记成手机；没带的记成电脑端。
+// 操作记录里的「来源」（docs/06 §2.8、docs/10 §2.5）：在手机上登录的记成手机，在电脑上登录的记成电脑端；请求里另外说
+// 自己是谁不算。
 import { CLIENT_HEADER, type AiSettingsView, type OpLogList } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -22,8 +23,9 @@ async function call<T>(s: Space, phone: boolean, method: string, url: string, pa
     url,
     payload: payload as object,
     headers: {
-      authorization: `Bearer ${signAccessToken(settings, s.userId)}`,
-      ...(phone ? { [CLIENT_HEADER]: 'mobile' } : {}),
+      authorization: `Bearer ${signAccessToken(settings, s.userId, Date.now(), phone ? 'mobile' : 'pc')}`,
+      // 说的和登录时的相反
+      [CLIENT_HEADER]: phone ? 'pc' : 'mobile',
     },
   });
   expect(res.statusCode, res.body).toBeLessThan(300);
@@ -64,7 +66,7 @@ afterAll(async () => {
   await t?.drop();
 });
 
-it('手机上做的记成手机，电脑上做的记成电脑端，按来源筛得出来', async () => {
+it('手机上做的记成手机，电脑上做的记成电脑端，请求头冒充不了；按来源筛得出来', async () => {
   await setPrompt(A, true, '在手机上改的');
   await setPrompt(A, false, '在电脑上改的');
   for (const source of ['mobile_ui', 'pc_ui']) {

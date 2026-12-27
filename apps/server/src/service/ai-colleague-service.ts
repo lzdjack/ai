@@ -45,6 +45,7 @@ import { ApiFailure } from './errors.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { loginClient } from './request-source.ts';
 import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { decideAiApproval } from '../ai/approvals.ts';
@@ -630,6 +631,7 @@ export async function aiCommand(
       const row = await postAiInbox(tx, {
         sessionId: prepared.row.id,
         clientMsgId: p.clientMsgId,
+        channel: loginClient(),
         kind: p.kind,
         payload: p.payload,
         expectedTurnId: p.expectedTurnId,

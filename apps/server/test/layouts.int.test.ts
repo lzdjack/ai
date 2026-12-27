@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { CLIENT_HEADER, type LayoutView, type UiSpec } from '@cloudcraft/core-protocol';
+import type { LayoutView, UiSpec } from '@cloudcraft/core-protocol';
 import { localVault } from '../src/service/vault.ts';
 import { inRead } from '../src/service/assistant-tools.ts';
 import { resolveLayout } from '../src/service/layout-resolve.ts';
@@ -66,8 +66,7 @@ async function call(
       (path.startsWith('operation-logs') || path.startsWith('ai/') ? '' : 'layouts/') +
       path,
     headers: {
-      authorization: 'Bearer ' + signAccessToken(settings, user),
-      [CLIENT_HEADER]: 'mobile',
+      authorization: 'Bearer ' + signAccessToken(settings, user, Date.now(), 'mobile'),
       'idempotency-key': crypto.randomUUID(),
     },
     payload: body,

@@ -1,0 +1,140 @@
+// 统一执行（docs/10 §2.6、§13.2）：找到对象、查权限、看现在能不能做、去做、留记录，全在一个事务里。按钮、AI 都走这里。
+import crypto from 'node:crypto';
+import { canonicalJson, grants, type ActionState } from '@cloudcraft/core-protocol';
+import { and, eq, sql } from 'drizzle-orm';
+import { Value } from 'typebox/value';
+import type { Db, Tx } from '../db/client.ts';
+import type { ClientSource, LoginClient } from '../db/events.ts';
+import { actionRuns } from '../db/schema/index.ts';
+import { ApiFailure } from '../service/errors.ts';
+import { sha256 } from '../service/auth-crypto.ts';
+import { tr, type Locale } from '../service/i18n.ts';
+import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
+import { ACTIONS } from './index.ts';
+import type { Action, Refusal, TargetRow } from './define.ts';
+
+export interface ActionWho {
+  userId: string;
+  ws: string;
+}
+
+/** 这次操作是怎么来的；都由服务端自己认，不听对方说 */
+export interface ActionVia {
+  /** 这次操作的编号：同一个编号再来一次，得到上次的结果 */
+  key: string;
+  clientSource: ClientSource;
+  /** AI 照哪句话做的 */
+  said?: { sessionId: string; entryId: number; via: LoginClient | null };
+  /** 出了确认卡的，谁点的 */
+  confirmed?: { by: string; via: LoginClient };
+}
+
+export interface ActionDone {
+  /** 做的是哪个对象 */
+  targetId: string;
+  result: Record<string, unknown>;
+  /** 早就做过了，这是上次的结果 */
+  again: boolean;
+}
+
+/** 现在能不能做：权限和 check，页面变灰和执行前问的是同一个 */
+async function refusalOf(
+  tx: Tx,
+  userId: string,
+  a: Action,
+  target: TargetRow,
+  args: Record<string, unknown> | null,
+): Promise<Refusal | null> {
+  if (a.permission) {
+    const perms = await permissionsOf(tx, userId, target.projectId ?? undefined);
+    if (!grants(perms, a.permission)) return { status: 403, code: 'auth.forbidden' };
+  }
+  return a.check(tx, userId, target, args);
+}
+
+export async function runAction(
+  db: Db,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+  via: ActionVia,
+): Promise<ActionDone> {
+  const started = performance.now();
+  if (!Value.Check(a.input, args))
+    throw new ApiFailure(400, 'action.bad_args', {
+      problems: Value.Errors(a.input, args).map((e) => `${e.instancePath} ${e.message}`.trim()),
+    });
+  const id = crypto.randomUUID();
+  const digest = sha256(canonicalJson(args));
+  return inWorkspace(
+    db,
+    who.userId,
+    who.ws,
+    async (tx, ctx) => {
+      // 同一个编号同时到两次：后一次等前一次做完，再看有没有做过
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('cc:action'), hashtext(${`${who.ws}:${who.userId}:${via.key}`}))`,
+      );
+      const [done] = await tx
+        .select()
+        .from(actionRuns)
+        .where(and(eq(actionRuns.userId, who.userId), eq(actionRuns.runKey, via.key)));
+      if (done) {
+        if (done.action !== a.id || done.argsDigest !== digest)
+          throw new ApiFailure(409, 'action.key_reused');
+        return { targetId: done.targetId, result: done.result, again: true };
+      }
+      const target = await a.on.find(tx, String(args[a.ref]), true);
+      const no = await refusalOf(tx, who.userId, a, target, args);
+      if (no) throw new ApiFailure(no.status, no.code);
+      const result = await a.run(tx, ctx, who.userId, target, args);
+      await tx.insert(actionRuns).values({
+        id,
+        workspaceId: who.ws,
+        action: a.id,
+        runKey: via.key,
+        argsDigest: digest,
+        userId: who.userId,
+        projectId: target.projectId,
+        targetType: a.on.type,
+        targetId: target.id,
+        clientSource: via.clientSource,
+        saidVia: via.said?.via,
+        confirmedBy: via.confirmed?.by,
+        confirmedVia: via.confirmed?.via,
+        sessionId: via.said?.sessionId,
+        entryId: via.said?.entryId,
+        result,
+        tookMs: Math.round(performance.now() - started),
+      });
+      return { targetId: target.id, result, again: false };
+    },
+    undefined,
+    { clientSource: via.clientSource, requestId: id },
+  );
+}
+
+/** 这个对象上登记过的操作，他现在能不能做；页面按它把按钮变灰 */
+export function actionsOn(
+  db: Db,
+  who: ActionWho,
+  type: string,
+  id: string,
+  locale: Locale,
+): Promise<ActionState[]> {
+  return inWorkspace(db, who.userId, who.ws, async (tx) => {
+    const out: ActionState[] = [];
+    for (const a of ACTIONS) {
+      if (a.on.type !== type) continue;
+      const no = await refusalOf(tx, who.userId, a, await a.on.find(tx, id, false), null);
+      out.push({ id: a.id, can: !no, why: no && tr(`error.${no.code}`, undefined, locale) });
+    }
+    return out;
+  });
+}
+
+/** 还要人填的几项（卡上的按钮没带打回的意见） */
+export const missingOf = (a: Action, args: Record<string, unknown>): string[] =>
+  (a.input.required as string[]).filter((k) => args[k] === undefined || args[k] === '');
+
+export const titleOf = (id: string, locale?: Locale) => tr(`action.${id}.title`, undefined, locale);

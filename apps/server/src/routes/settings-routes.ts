@@ -4,7 +4,6 @@ import {
   AiBlockedItem,
   AiBlockedList,
   AiBlockedQuery,
-  CLIENT_HEADER,
   ReleaseAiBlockedRequest,
   AiEgressEventList,
   AiEgressEventQuery,
@@ -52,6 +51,7 @@ import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { loginClient } from '../service/request-source.ts';
 import * as retention from '../service/evidence-retention-service.ts';
 import * as ownerPolicy from '../service/project-owner-policy-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
@@ -293,7 +293,7 @@ export function settingsRoutes(
     async (req) =>
       guard.releaseAiBlocked(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id, {
         waker,
-        via: req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc',
+        via: loginClient(),
         strongAuth: (req.body as ReleaseAiBlockedRequest).strong_auth === true,
       }),
   );

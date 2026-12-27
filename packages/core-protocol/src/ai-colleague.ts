@@ -18,8 +18,9 @@ export const AI_SESSION_STATUSES = ['active', 'archived'] as const;
 
 export const AI_TRUST = ['trusted', 'untrusted'] as const;
 
-/** 二期加 IM、邮件（§16.15） */
-export const AI_INBOX_CHANNELS = ['app'] as const;
+/** 这条输入从哪来：app 是云匠自己写的，pc、mobile 是人在电脑、手机上说的（按登录身份认）；二期加 IM、邮件（§16.15） */
+export const AI_INBOX_CHANNELS = ['app', 'pc', 'mobile'] as const;
+export type AiInboxChannel = (typeof AI_INBOX_CHANNELS)[number];
 /**
  * regenerate：从那句话之前分叉出新版本重答；select：换到另一个版本；fork：从某一条起开一个新话题（§16.2 D7）。
  * 这三种改的是话题看哪条对话、或者要分叉记录，只有持有会话的 worker 能做，所以也走收件箱。

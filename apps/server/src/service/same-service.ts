@@ -8,7 +8,6 @@ import {
   type MergeTicketRequest,
   type NotSameRequest,
   type SameEvidence,
-  type TicketDetail,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
@@ -33,7 +32,7 @@ import { filesOf, masked, stopMoved, ticketFor, TITLE_MAX } from './request-tick
 import { isUsable } from './round-notice.ts';
 import { publishTicket } from './supplement-service.ts';
 import { tellJoined, tellSplit } from './same-tell.ts';
-import { releaseFacts, ticketDetail, ticketNo } from './ticket-service.ts';
+import { releaseFacts, ticketDetail, ticketNo, type TicketRecord } from './ticket-service.ts';
 import { hasActiveRelease } from './triage-service.ts';
 import { clearRecall } from './source-recall-service.ts';
 
@@ -185,7 +184,7 @@ export function mergeTicket(
   id: string,
   req: MergeTicketRequest,
   tellMax?: number,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const { t, o } = await heldTickets(tx, id, req.into);
     if (!(await mayCreateIn(tx, userId, o.projectId)))
@@ -235,7 +234,7 @@ export function notSame(
   ws: string,
   id: string,
   req: NotSameRequest,
-): Promise<TicketDetail> {
+): Promise<TicketRecord> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const { t, o } = await heldTickets(tx, id, req.ticket_id);
     await needCancel(tx, userId, t.projectId);

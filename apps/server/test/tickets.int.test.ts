@@ -25,7 +25,6 @@ import {
   type StepAssignment,
   type TicketDetail,
   type TicketSummary,
-  CLIENT_HEADER,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
@@ -2376,7 +2375,9 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
     });
     await waitStatus(id, 'in_review');
     const comment = '加上加载中的状态，密码是 ********';
-    expect((await tell(1, comment.replace('********', 'Back-7k7'))).text).toContain('(reject)');
+    expect((await tell(1, comment.replace('********', 'Back-7k7'))).text).toContain(
+      'Done: item.send_back',
+    );
     const second = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(second).toMatchObject({ status: 'fixing', current_round: 2 });
     const flow2 = (second.rounds as { flow_id: string }[])[1]!.flow_id;
@@ -2815,9 +2816,9 @@ describe('我来接手（M1b）', () => {
       delivery_digest: full.delivery!.delivery_digest,
       review_rev: full.review_rev,
     };
-    const phone = await call('POST', `${ws()}/tickets/${tk.id}/review`, approve, undefined, {
-      [CLIENT_HEADER]: 'mobile',
-    });
+    const onPhone = `Bearer ${signAccessToken(settings, A.userId, Date.now(), 'mobile')}`;
+    const viaPhone = () => call('POST', `${ws()}/tickets/${tk.id}/review`, approve, onPhone);
+    const phone = await viaPhone();
     expect([phone.status, phone.body.code]).toEqual([409, 'review.l2_on_pc']);
     expect((await detail(tk.id)).mobile_l2_approve).toBe(false);
     // 发到 PC: a notice of the caller's own that opens the change on the computer
@@ -2833,10 +2834,6 @@ describe('我来接手（M1b）', () => {
       [A.projectId],
     );
     expect((await detail(tk.id)).mobile_l2_approve).toBe(true);
-    const viaPhone = () =>
-      call('POST', `${ws()}/tickets/${tk.id}/review`, approve, undefined, {
-        [CLIENT_HEADER]: 'mobile',
-      });
     expect((await viaPhone()).status).toBe(200);
     await su.query(
       `update projects set risk_rules = risk_rules - 'mobile_l2_approve' where id = $1`,
@@ -4185,12 +4182,10 @@ describe('AI 同事查单、打回（AC3e）', () => {
     const waiting = (await aiTool('find_tickets', { waiting_for_me: 'review' })).text;
     expect(waiting).toContain('导出按钮没反应');
 
-    const back = { ticket: no, round: 1, comment: '只展开在用的分组' };
+    const back = { item: no, round: 1, comment: '只展开在用的分组' };
     expect((await aiTool('send_back', back, member)).text).toContain('review.not_assignee');
-    expect((await aiTool('send_back', { ...back, round: 2 })).text).toContain(
-      'review.round_changed',
-    );
-    expect((await aiTool('send_back', back)).text).toContain(`Sent ${no} back`);
+    expect((await aiTool('send_back', { ...back, round: 2 })).text).toContain('review.stale');
+    expect((await aiTool('send_back', back)).text).toContain('Done: item.send_back');
     expect((await aiTool('send_back', back)).text).toContain('review.not_in_review');
     const after = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(after).toMatchObject({ status: 'fixing', current_round: 2 });

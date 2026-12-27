@@ -714,3 +714,20 @@ export type AiWsEvent =
   | { op: 'ai.resync'; data: { session_id: string } }
   /** 会话列表变了：新建、删除、状态变化 */
   | { op: 'ai.user'; data: { user_seq: number; kind: string; ref_id: string | null } };
+
+/** POST …/card-press：点了结果卡或团队界面上的哪个按钮，只说位置，调什么由服务端从存着的卡里取 */
+export const CardPressRequest = Type.Object({ ref: AiRef }, { additionalProperties: false });
+export type CardPressRequest = Static<typeof CardPressRequest>;
+
+export const CardPressResult = Type.Object({
+  /**
+   * done：做完了；fill：还有要人填的（打回的意见），到那张单上填；ask：这个按钮要 AI 来办，照旧在对话里发出去
+   */
+  outcome: Type.Enum(['done', 'fill', 'ask']),
+  action: Nullable(Type.String()),
+  /** done：做了什么，一句话 */
+  text: Nullable(Type.String()),
+  /** fill：在哪张单上填 */
+  ticket_id: Nullable(Type.String()),
+});
+export type CardPressResult = Static<typeof CardPressResult>;
