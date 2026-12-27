@@ -19,6 +19,7 @@ import { insertRow } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
+  createAiTopic,
   listAiSessions,
   readAiSession,
   type Who,
@@ -247,18 +248,58 @@ describe('AI 同事用插件的工具', () => {
     expect(await callsMade()).toHaveLength(before + 1);
   });
 
+  /** 不经过模型，直接跑一个工具 */
+  const run = (name: string, args: object) =>
+    workTools({ db, vault, plugins, evidenceDir: os.tmpdir() })
+      .find((x) => x.name === name)!
+      .run(args, {
+        sessionId: A.workspaceId,
+        userId: A.userId,
+        workspaceId: A.workspaceId,
+        idempotencyKey: 'direct',
+        outlet: { durableSessionId: A.workspaceId, token: 1, callKey: 'direct' },
+        signal: new AbortController().signal,
+      });
+
+  it('插件返回的密码先遮住再给 AI：正文、结构化内容、出错信息都是，单号和提交号不动', async () => {
+    const kept = '单号 TK-20915，提交 479f6f31b3b4b6c3018d85727c86dce888f375ba';
+    const topic = await createAiTopic(db, A, {});
+    const login = { login: true };
+    await say(topic.id, {
+      calls: [
+        [{ name: 'plugin_read', args: { tool: STATUS, ticket: 'M-7', arguments: login } }],
+        [
+          {
+            name: 'plugin_read',
+            args: { tool: STATUS, ticket: 'M-7', arguments: { ...login, fail: true } },
+          },
+        ],
+      ],
+    });
+    await ended(topic.id, 1);
+    const seen = lastAsked();
+    expect(seen).toContain(`测试账号 test01 / ********，${kept}`);
+    expect(seen).toContain('"password":"********","build":20915');
+    expect(seen).toContain('capability.failed');
+    expect(seen).toContain('登录失败：测试账号 test01 / ********');
+
+    // 要人确认的那种（确认以后跑的就是这一段）
+    const act = { tool: ASK, ticket: 'M-7', arguments: login };
+    expect((await run('plugin_act', act)).text).toContain(`test01 / ********，${kept}`);
+    const failed = await run('plugin_act', { ...act, arguments: { ...login, fail: true } });
+    expect(failed.text).toContain('登录失败：测试账号 test01 / ********');
+
+    const stored = await su.query<{ row: string }>(
+      `select t::text as row from ai_record_entries t
+       union all select t::text from ai_session_views t
+       union all select t::text from work_items t`,
+    );
+    expect(stored.rows.some((x) => x.row.includes('test01 / ********'))).toBe(true);
+    for (const text of [JSON.stringify(asked), ...stored.rows.map((x) => x.row)])
+      expect(text).not.toContain('Plug-9Qx7');
+  });
+
   it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {
-    const run = (name: string, args: object) =>
-      workTools({ db, vault, plugins, evidenceDir: os.tmpdir() })
-        .find((x) => x.name === name)!
-        .run(args, {
-          sessionId: A.workspaceId,
-          userId: A.userId,
-          workspaceId: A.workspaceId,
-          idempotencyKey: 'direct',
-          outlet: { durableSessionId: A.workspaceId, token: 1, callKey: 'direct' },
-          signal: new AbortController().signal,
-        });
     const read = { tool: STATUS, ticket: 'M-7' };
     const write = { tool: ASK, ticket: 'M-7', arguments: { key: 'k2' } };
     expect((await run('plugin_read', read)).text).toContain('状态正常');

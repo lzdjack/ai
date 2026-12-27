@@ -2,7 +2,13 @@
 // secrets masked on the host, sent when the step ends. The page reads it whole, so it keeps to 4 MiB
 // (recordings may be bigger: EVIDENCE_LIMIT is the upload cap, not this).
 import { redactText, redactUrl, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
-import type { BrowserStep, StepLog, StepLogLine, StepLogSection } from '@cloudcraft/core-protocol';
+import {
+  KNOWN_TOKEN,
+  type BrowserStep,
+  type StepLog,
+  type StepLogLine,
+  type StepLogSection,
+} from '@cloudcraft/core-protocol';
 
 const LOG_LIMIT = 4 * 1024 * 1024;
 
@@ -13,8 +19,6 @@ const LINE = 2000;
 // eslint-disable-next-line no-control-regex -- terminal colour codes are control characters
 const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g;
 const URL_LIKE = /\bhttps?:\/\/[^\s"'<>)\]]+/g;
-const KNOWN_TOKEN =
-  /\b(?:glpat-|gh[pousr]_|github_pat_|sk-|cc_run_key_|xox[abp]-)[A-Za-z0-9_-]{8,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g;
 
 const clean = (s: string) =>
   redactText(

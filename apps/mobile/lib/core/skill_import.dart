@@ -1,7 +1,6 @@
 // 导入 Skill on the phone (01 §13.2b): a .md / .txt file, a file link of a connected code source, or pasted text.
-// The rules are the PC's: `readImport` and `similarity` from packages/workbench-ui/src/skill-text.ts, `maskSecrets`
-// from packages/core-protocol/src/skills.ts (the server masks again before it keeps anything), and what is sent from
-// ImportDialog in packages/workbench-ui/src/skills-page.tsx.
+// The rules are the PC's: `readImport` and `similarity` from packages/workbench-ui/src/skill-text.ts, and what is sent
+// from ImportDialog in packages/workbench-ui/src/skills-page.tsx.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -16,32 +15,6 @@ import 'skills.dart';
 const skillBodyChars = 20000;
 const skillNameChars = 40;
 const skillDescChars = 200;
-
-/// What a masked secret becomes (core-protocol SECRET_MASK).
-const secretMask = '********';
-
-final _secretValue = RegExp(
-  r'((?:密码|口令|password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*(?:是|为)?\s*[:：=]\s*)(\S+)',
-  caseSensitive: false,
-);
-final _accountPair = RegExp(
-  r'((?:测试账号|账号|帐号|账户|account|用户名|username|login)\s*[:：]?\s*[\w.@+-]+\s*(?:\/|:|：)\s*)(\S+)',
-  caseSensitive: false,
-);
-
-/// Lines that look like an account's password or a key: the text with their values masked, and their 1-based numbers.
-({String text, List<int> lines}) maskSecrets(String text) {
-  final lines = <int>[];
-  String keep(Match m) => m[2] == secretMask ? m[0]! : '${m[1]}$secretMask';
-  final out = text.split('\n').indexed.map((x) {
-    final (i, line) = x;
-    var next = line.replaceAllMapped(_secretValue, keep);
-    if (next == line) next = line.replaceAllMapped(_accountPair, keep);
-    if (next != line) lines.add(i + 1);
-    return next;
-  }).toList();
-  return (text: out.join('\n'), lines: lines);
-}
 
 String _cut(String s, int n) => s.length > n ? s.substring(0, n) : s;
 

@@ -200,6 +200,8 @@ export const AiItem = Type.Object({
   at: Nullable(Type.String()),
   /** user：带着的引用 */
   refs: Type.Optional(Type.Array(AiRef)),
+  /** user：话里有一段像密码，存下来之前遮住了 */
+  masked: Type.Optional(Type.Boolean()),
   /** user：这一轮只用过只读工具，能重答；动过东西的只能分叉 */
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
@@ -260,6 +262,8 @@ export const AiQueued = Type.Object({
   client_msg_id: Nullable(Type.String()),
   text: Type.String(),
   refs: Type.Optional(Type.Array(AiRef)),
+  /** 话里有一段像密码，存下来之前遮住了 */
+  masked: Type.Optional(Type.Boolean()),
 });
 
 /** 等人确认的卡（§16.10）：要做什么由系统按工具和参数写，不是 AI 的原话 */

@@ -194,8 +194,11 @@ class AicRefQuote extends StatelessWidget {
 }
 
 class AicBubble extends StatelessWidget {
-  const AicBubble(this.text, {super.key, this.dim = false});
+  const AicBubble(this.text, {super.key, this.dim = false, this.masked = false});
   final String text;
+
+  /// something like a password in it was masked before it was kept: said under it
+  final bool masked;
 
   /// still waiting in line
   final bool dim;
@@ -203,7 +206,7 @@ class AicBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    return Align(
+    final bubble = Align(
       alignment: Alignment.centerRight,
       child: FractionallySizedBox(
         widthFactor: .78,
@@ -232,6 +235,15 @@ class AicBubble extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!masked) return bubble;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        bubble,
+        const SizedBox(height: 4),
+        Text(L.of(context).requestMasked, style: TextStyle(fontSize: 11, color: c.text3)),
+      ],
     );
   }
 }
@@ -957,7 +969,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
-          AicBubble(x.text),
+          AicBubble(x.text, masked: x.masked ?? false),
         ],
       ),
       // what was handed over: its state, not what the AI did (第 43 条)
@@ -1290,7 +1302,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            AicBubble(q.text, dim: true),
+            AicBubble(q.text, dim: true, masked: q.masked ?? false),
             const SizedBox(height: 4),
             Text.rich(
               TextSpan(

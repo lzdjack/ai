@@ -5,6 +5,7 @@
 // reviews, test results and statuses people and the state machine decide are not theirs to write.
 import {
   CONFIRM_ENTITY,
+  maskSecrets,
   pluginEventType,
   type DeliveryCard,
   type HostDiff,
@@ -309,7 +310,7 @@ export function hostRework(
   return asPlugin(c, 'tickets.triggerRework', async (tx, ctx, m) => {
     if (req.reason_code === 'contract_updated')
       throw new ApiFailure(400, 'host.rework_reason_reserved');
-    const note = req.note.trim();
+    const note = maskSecrets(req.note.trim()).text;
     if (!note) throw new ApiFailure(400, 'review.comment_required');
     const t = await lockedTicket(tx, ticketId);
     const comment = tr('plugin.rework_comment', { plugin: manifestOf(m).name, note });

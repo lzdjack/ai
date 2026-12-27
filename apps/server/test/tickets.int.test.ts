@@ -2326,9 +2326,12 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
       );
 
     // ---- while it works: the words go to the task, and show as read ----
-    const words = '我已在群里和后端确认：schedule 字段会修好；前端只要兜住空值。';
+    // 像密码的存之前就遮住：单子上、给任务的话里都没有原文
+    const words =
+      '我已在群里和后端确认：schedule 字段会修好；前端只要兜住空值。账号 test01 / ********';
+    const typed = words.replace('********', 'Note-6h6');
     expect((await tell(1, words, reporter)).text).toContain('bot_instruct.not_assignee');
-    expect((await tell(1, words)).text).toContain('(supplement)');
+    expect((await tell(1, typed)).text).toContain('(supplement)');
     for (let i = 0; i < 100 && (await roundOf()).supplements[0]?.status !== 'read'; i++)
       await new Promise((res) => setTimeout(res, 100));
     const note = (await roundOf()).supplements[0]!;
@@ -2372,7 +2375,8 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
       },
     });
     await waitStatus(id, 'in_review');
-    expect((await tell(1, '加上加载中的状态')).text).toContain('(reject)');
+    const comment = '加上加载中的状态，密码是 ********';
+    expect((await tell(1, comment.replace('********', 'Back-7k7'))).text).toContain('(reject)');
     const second = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(second).toMatchObject({ status: 'fixing', current_round: 2 });
     const flow2 = (second.rounds as { flow_id: string }[])[1]!.flow_id;
@@ -2380,12 +2384,11 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
     // the same task, on the same branch, told what was said
     const again = await nodeTask(flow2);
     expect([again.id, again.session_id, again.branch]).toEqual([task.id, task.session_id, branch]);
-    expect(((await nodeMaterial(flow2)).review as { comment: string }).comment).toBe(
-      '加上加载中的状态',
-    );
+    expect(((await nodeMaterial(flow2)).review as { comment: string }).comment).toBe(comment);
     const ev = await su.query(
       `select distinct client_source from events where entity_type = 'reviews' and entity_id in
-       (select id from reviews where comment = '加上加载中的状态')`,
+       (select id from reviews where comment = $1)`,
+      [comment],
     );
     expect(ev.rows).toEqual([{ client_source: 'ai' }]);
   }, 60_000);

@@ -7,6 +7,7 @@ import {
   LESSON_PENDING_PER_USER_MAX,
   LESSON_TEXT_MAX,
   maskSecrets,
+  SECRET_MASK,
   type ApproveLessonRequest,
   type CreatedLesson,
   LESSON_MATCH_MAX,
@@ -57,14 +58,17 @@ const PROJECT = 'core:projects:manage';
 const TEAM = 'core:workspace:manage';
 const permissionOf = (projectId: string | null) => (projectId ? PROJECT : TEAM);
 
-/** 记住的一句话：去掉标签和控制符，1～300 字；像有密码或密钥的不收（第 48 条） */
+/** 记住的一句话：去掉标签和控制符，1～300 字；像有密码或密钥的、话里已经遮过一段的不收（第 48 条） */
 export function lessonText(raw: string, max = LESSON_TEXT_MAX): string {
   const text = plain(raw);
   const reason = !text
     ? 'empty'
     : [...text].length > max
       ? 'too_long'
-      : maskSecrets(raw).lines.length || maskSecrets(text).lines.length || redact(text) !== text
+      : raw.includes(SECRET_MASK) ||
+          maskSecrets(raw).lines.length ||
+          maskSecrets(text).lines.length ||
+          redact(text) !== text
         ? 'secret'
         : null;
   if (reason) throw new ApiFailure(422, 'lesson.text_invalid', { reason, max });

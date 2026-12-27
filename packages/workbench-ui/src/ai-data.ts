@@ -53,6 +53,7 @@ import type {
   UpdateAiConstraintRequest,
   ViewInput,
 } from '@cloudcraft/core-protocol';
+import { maskSecrets } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -406,7 +407,13 @@ export function useAiSession(
       const cid = newId();
       setSent((xs) => [
         ...xs,
-        { client_msg_id: cid, text, refs, users: users(now.current.detail) },
+        {
+          client_msg_id: cid,
+          // 存下来的是遮过的，发的时候就先这样显示
+          text: maskSecrets(text).text,
+          refs,
+          users: users(now.current.detail),
+        },
       ]);
       try {
         await command(how(cid));

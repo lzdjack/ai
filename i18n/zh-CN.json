@@ -8790,7 +8790,7 @@
   "request.files.bad": "重试或去掉它，再交给 AI",
   "request.files.full": "最多附 {n} 个",
   "request.title_of_file": "看附件：{name}",
-  "request.masked": "已经遮住一段像密码的内容",
+  "request.masked": "已经遮住一段像密码的内容，建议换一个",
   "request.row.waiting": "没找到代码 · 点开告诉它",
   "request.row.attach": "代码还没接进来 · 点开看看",
   "request.row.no_build": "接进来了，还差构建命令 · 点开看看",

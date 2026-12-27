@@ -316,6 +316,16 @@ describe('plugin capabilities (06 §12.2)', () => {
     await confirmStep('ops');
     const failed = await ended(failing);
     expect([failed.status, failed.errorRaw]).toEqual(['failed', '执行失败：目标拒绝']);
+    // a login the service repeats is masked before it is kept: the step's log is read by the AI too
+    const login =
+      '测试账号 test01 / ********，单号 TK-20915，提交 479f6f31b3b4b6c3018d85727c86dce888f375ba';
+    const said = await ended(await stepFlow('ops', { login: true }, 'status'));
+    expect(said.structuredOutput).toEqual({
+      text: login,
+      structured: { password: '********', build: 20915 },
+    });
+    const refusedLogin = await ended(await stepFlow('ops', { login: true, fail: true }, 'status'));
+    expect(refusedLogin.errorRaw).toBe(`登录失败：${login}`);
     const declining = await stepFlow('ops');
     await confirmStep('ops', false);
     const declined = await ended(declining);

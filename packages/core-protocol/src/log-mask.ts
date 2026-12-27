@@ -1,7 +1,7 @@
 // What a server's log says, before anyone reads it (docs/06 §16.23.1 第 20、21 条): passwords, tokens and
 // cookies, numbers that are a person's, and the fields the project names are masked. Done where the log is
 // read and again on the server, so masking twice leaves what masking once left.
-import { maskSecrets, SECRET_MASK } from './skills.ts';
+import { maskSecrets, SECRET_MASK } from './secret-mask.ts';
 
 /** names whose value is a secret wherever it is written; a header's value is the rest of its line */
 const HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'set-cookie'];

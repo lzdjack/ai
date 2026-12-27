@@ -4,6 +4,7 @@
 // gets them with its task. The status only goes forward, so a late or repeated report changes nothing.
 import crypto from 'node:crypto';
 import {
+  maskSecrets,
   SUPPLEMENT_STATUSES,
   type HeartbeatResponse,
   type SupplementAck,
@@ -85,7 +86,8 @@ export async function addSupplement(
     throw new ApiFailure(409, 'bot_instruct.too_many');
   const note: StoredSupplement = {
     id: crypto.randomUUID(),
-    text,
+    // 像密码的先遮住再存（§16.20.1 第 48 条）
+    text: maskSecrets(text).text,
     by: userId,
     at: new Date().toISOString(),
     status: 'sent',

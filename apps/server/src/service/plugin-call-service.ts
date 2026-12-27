@@ -10,6 +10,8 @@ import {
   assistantToolsOf,
   extKey,
   fieldsOfSchema,
+  maskSecrets,
+  maskSecretsIn,
   McpToolResult,
   secretFieldsOf,
   type ActionGate,
@@ -261,15 +263,19 @@ async function usable(
 
 // ---------- running a call ----------
 
-/** What a plugin gave back, or why the call did not succeed. */
+/**
+ * What a plugin gave back, or why the call did not succeed. Why is kept, and the AI may read it: a service that
+ * repeats the login it was given has it masked here (§16.20.1 第 48 条).
+ */
 function outcomeOf(r: { error: string | null; result?: unknown }) {
-  if (r.error !== null) return { result: null, error: (redact(r.error) as string).slice(0, 1000) };
+  const why = (s: string) => maskSecrets(redact(s) as string).text.slice(0, 1000);
+  if (r.error !== null) return { result: null, error: why(r.error) };
   if (!Value.Check(McpToolResult, r.result))
     return { result: null, error: 'the plugin answered with something that is not a tool result' };
   const result = r.result;
   return {
     result,
-    error: result.isError ? textOf(result).slice(0, 1000) || 'the tool reported an error' : null,
+    error: result.isError ? why(textOf(result)) || 'the tool reported an error' : null,
   };
 }
 
@@ -1025,7 +1031,10 @@ async function cutOffCall(
   };
 }
 
-/** A flow's plugin step ended: what it said goes on its node run, then the flow goes on. */
+/**
+ * A flow's plugin step ended: what it said goes on its node run, then the flow goes on. The AI reads the run's
+ * log, so what looks like a password is masked before it is kept (§16.20.1 第 48 条).
+ */
 async function finishStep(
   tx: Tx,
   ctx: ActorCtx,
@@ -1040,8 +1049,10 @@ async function finishStep(
     ...(result
       ? {
           structuredOutput: {
-            text: textOf(result).slice(0, 20_000),
-            ...(result.structuredContent ? { structured: result.structuredContent } : {}),
+            text: maskSecrets(textOf(result)).text.slice(0, 20_000),
+            ...(result.structuredContent
+              ? { structured: maskSecretsIn(result.structuredContent) }
+              : {}),
           },
         }
       : {}),

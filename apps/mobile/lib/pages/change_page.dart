@@ -732,7 +732,14 @@ class _LineCardState extends ConsumerState<_LineCard> {
                 CcAvatar(name: me, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(a.q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(a.q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                      if (a.q.masked ?? false)
+                        Text(l.requestMasked, style: TextStyle(fontSize: 11, color: c.text3)),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Text(shortTimeOf(a.q.at ?? '', l), style: TextStyle(fontSize: 11, color: c.text3)),

@@ -25,6 +25,7 @@ import {
   deliveryStepKey,
   failedCheckText,
   KERNEL_COMMAND,
+  maskSecrets,
   grants,
   isApproval,
   isCodeReview,
@@ -1540,7 +1541,7 @@ export function reviewMerge(
       throw new ApiFailure(403, 'merge.not_reviewer');
     // the head the reviewer saw; a newer push means looking again (06 §6.3)
     if (mr.headSha !== req.expected_head_sha) throw new ApiFailure(409, 'merge.head_changed');
-    const comment = req.comment?.trim() ?? '';
+    const comment = maskSecrets(req.comment?.trim() ?? '').text;
     if (req.decision === 'approve') {
       const [repo] = await tx.select().from(repos).where(eq(repos.id, mr.repoId));
       // merging uses the reviewer's own code-source account (06 §6.1, Plane B)
@@ -1854,7 +1855,7 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
       throw new ApiFailure(409, 'retest.stale');
     const rt = { ...asked.rt, version: pending.map((x) => x.rt.version ?? '').join(' · ') };
     const rec = asked.rec;
-    const comment = req.comment?.trim() ?? '';
+    const comment = maskSecrets(req.comment?.trim() ?? '').text;
     if (req.decision === 'pass') {
       // who was put on the ticket since does not pass their own work
       const own = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).other_tester;
@@ -1967,7 +1968,7 @@ export function approveDelivery(
     const permission = c.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run';
     if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, permission)))
       throw new ApiFailure(403, 'approval.not_allowed');
-    const comment = req.comment?.trim() ?? '';
+    const comment = maskSecrets(req.comment?.trim() ?? '').text;
     // who let it go on or sent it back stays with the step (DeliveryView.approval_records)
     const record = (result: ApprovalRecordView['result']) =>
       updateRow(tx, ctx, nodeRuns, gate.id, {

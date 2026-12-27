@@ -55,6 +55,7 @@ import {
   type UsedSkill,
   type SkillsSnapshot,
   isAiTaskNode,
+  maskSecrets,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
@@ -2263,7 +2264,7 @@ export async function reviewIn(
     round.reviewRev !== req.review_rev
   )
     throw new ApiFailure(409, 'review.stale');
-  const comment = req.comment?.trim() ?? '';
+  const comment = maskSecrets(req.comment?.trim() ?? '').text;
   if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
   const approve = req.decision === 'approve';
   // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2); the
@@ -2416,7 +2417,7 @@ export async function reopenRound(
       });
       return;
     }
-    const comment = req.comment?.trim() ?? '';
+    const comment = maskSecrets(req.comment?.trim() ?? '').text;
     if (!comment) throw new ApiFailure(400, 'review.comment_required');
     const restartFrom = pickRestart(facts.restart, req.restart_from);
     const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, round!.id));
@@ -2807,7 +2808,7 @@ export async function retryIn(
   // a check only judges what the AI steps left: what is run again is their work
   const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
   const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
-  const note = req.note?.trim();
+  const note = maskSecrets(req.note?.trim() ?? '').text;
   await updateRow(tx, ctx, rounds, round.id, {
     status: 'fixing',
     helpReason: null,

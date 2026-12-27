@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/secret_mask.dart';
 import '../core/session.dart';
 import '../core/skill_import.dart';
 import '../core/skills.dart';

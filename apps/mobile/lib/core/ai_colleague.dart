@@ -15,6 +15,7 @@ import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'logs.dart' show lookupHidden;
 import 'push.dart' show newUuid;
+import 'secret_mask.dart';
 import 'session.dart';
 import 'tickets.dart' show shortTime;
 
@@ -324,7 +325,8 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
 
   Future<void> _say(String text, Map<String, Object?> Function(String cid) how, {String? as}) async {
     final cid = as ?? newUuid();
-    state = state.copy(sent: [...state.sent, AiSent(cid, text, _users(state.detail))]);
+    // what is kept has its passwords masked: shown like that from the start
+    state = state.copy(sent: [...state.sent, AiSent(cid, maskSecrets(text).text, _users(state.detail))]);
     try {
       await _command(how(cid));
     } on Object {

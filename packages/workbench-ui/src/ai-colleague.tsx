@@ -683,6 +683,7 @@ export function AiConversation(p: AiConversationProps) {
             <RefQuote key={refKey(r)} r={r} image={p.requests?.image} />
           ))}
           <div className="aic-me">{x.text}</div>
+          {x.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
           <Remember onRemember={() => p.onRemember(x.id)} />
         </div>,
       );
@@ -923,6 +924,9 @@ export function AiConversation(p: AiConversationProps) {
           {queued.map((q, i) => (
             <div key={q.client_msg_id ?? `s${i}`} className="col g4 aic-queued">
               <div className="aic-me is-queued">{q.text}</div>
+              {'masked' in q && q.masked ? (
+                <span className="f12 t3">{t('request.masked')}</span>
+              ) : null}
               <span className="row g6 f12 t3">
                 <ClockIcon width={12} height={12} />
                 {'sending' in q

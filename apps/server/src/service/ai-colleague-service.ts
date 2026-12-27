@@ -3,6 +3,7 @@
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
   maskSecrets,
+  SECRET_MASK,
   SEND_TO_PC,
   type AiAboutKind,
   type AiApprovalDecision,
@@ -285,7 +286,10 @@ export async function createAiTopic(
     const of = await aboutOf(tx, who, req);
     if (!of)
       return {
-        row: await newSession(tx, who, { kind: 'topic', title: req.title }),
+        row: await newSession(tx, who, {
+          kind: 'topic',
+          title: req.title && maskSecrets(req.title).text,
+        }),
         fresh: true,
       };
     // 关于同一样东西的话题一个人只有一个：已经有了就回到原来那个
@@ -385,7 +389,12 @@ export async function liveState(
     ...rows.filter((x) => x.status === 'queued'),
   ].map((x) => {
     const { text, refs } = x.payload as Partial<Ask>;
-    return { client_msg_id: x.clientMsgId, text: text ?? '', ...(refs ? { refs } : {}) };
+    return {
+      client_msg_id: x.clientMsgId,
+      text: text ?? '',
+      ...(refs ? { refs } : {}),
+      ...(text?.includes(SECRET_MASK) ? { masked: true } : {}),
+    };
   });
   return {
     view,
@@ -499,9 +508,9 @@ export async function aiCommand(
       expectedTurnId?: number;
       clientMsgId: string;
     }[] = [];
-    /** 问的那句话连同核对过的引用 */
+    /** 问的那句话连同核对过的引用；像密码的在这里就遮住，原文不存也不给模型（§16.20.1 第 48 条） */
     const asked = async (c: { text: string; refs?: AiRef[] }) => ({
-      text: c.text,
+      text: maskSecrets(c.text).text,
       ...(c.refs
         ? {
             refs: await resolveRefs(
@@ -849,7 +858,7 @@ export async function createAiConstraint(
   if (!said) throw new ApiFailure(422, 'ai.not_your_words');
   const text = (body.text ?? said).trim();
   if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
-  if (maskSecrets(text).lines.length)
+  if (text.includes(SECRET_MASK) || maskSecrets(text).lines.length)
     throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'secret' });
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [c] = await tx

@@ -1283,7 +1283,7 @@ def m_ai_topic():
   {_ailine("AI 同事")}
   <div style="font-size:14.5px;line-height:1.6;color:var(--text-3)">撤回走的是另一条路：先改本地状态再发请求，所以…</div>
   <div class="row g6 f12" style="color:var(--ink-orange);font-weight:600">{I("loader",12,2.4)}回答中断，正在重试</div>
-  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub" style="opacity:.7">顺便看下考勤那边</span><span class="f11 t3">排队中 · AI 读到前可以 <span class="lnk" style="font-weight:600">撤回</span></span></div>""")}
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub" style="opacity:.7">考勤的测试账号 test01 / ********</span><span class="f11 t3">已经遮住一段像密码的内容，建议换一个</span><span class="f11 t3">排队中 · AI 读到前可以 <span class="lnk" style="font-weight:600">撤回</span></span></div>""")}
 {_aicmp("插话，AI 会在下一步读到…", stop=True)}'''
     return phone(inner)
 

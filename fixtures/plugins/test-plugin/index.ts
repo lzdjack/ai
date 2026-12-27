@@ -108,7 +108,14 @@ function onResource(req: { uri: string }) {
   return { uri: req.uri, mimeType: 'text/html', text: '<p>not an app</p>' };
 }
 
+/** what a service that repeats a login answers, beside numbers that are none */
+const LOGIN = '测试账号 test01 / Plug-9Qx7，单号 TK-20915，提交 479f6f31b3b4b6c3018d85727c86dce888f375ba';
+
 async function onCall(call: Call, host: Host) {
+  if (call.arguments.login === true)
+    return call.arguments.fail === true
+      ? { content: text(`登录失败：${LOGIN}`), isError: true }
+      : { content: text(LOGIN), structuredContent: { password: 'Plug-9Qx7', build: 20915 } };
   if (call.tool === 'ask') {
     // no Host API scope approved: the core gives no address to call back
     if (!host.url) return { content: text('没有发出确认：没有获准回调'), isError: true };

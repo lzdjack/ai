@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cloudcraft/core/secret_mask.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/skill_import.dart';
 import 'package:cloudcraft/core/theme.dart';
