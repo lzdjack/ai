@@ -123,12 +123,7 @@ const _keep = Object();
 
 @immutable
 class AiSessionView {
-  const AiSessionView({
-    this.detail,
-    this.failed = false,
-    this.streaming,
-    this.sent = const [],
-  });
+  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const []});
   final AiSessionDetail? detail;
 
   /// the session could not be read
@@ -136,19 +131,13 @@ class AiSessionView {
   final AiStreaming? streaming;
   final List<AiSent> sent;
 
-  AiSessionView copy({
-    Object? detail = _keep,
-    bool? failed,
-    Object? streaming = _keep,
-    List<AiSent>? sent,
-  }) => AiSessionView(
-    detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
-    failed: failed ?? this.failed,
-    streaming: identical(streaming, _keep)
-        ? this.streaming
-        : streaming as AiStreaming?,
-    sent: sent ?? this.sent,
-  );
+  AiSessionView copy({Object? detail = _keep, bool? failed, Object? streaming = _keep, List<AiSent>? sent}) =>
+      AiSessionView(
+        detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
+        failed: failed ?? this.failed,
+        streaming: identical(streaming, _keep) ? this.streaming : streaming as AiStreaming?,
+        sent: sent ?? this.sent,
+      );
 
   /// waiting only for a card to be answered: the input stays as it is, not counted as answering (PC-AI同事)
   bool get waiting => turnWaiting && detail!.approvals.isNotEmpty;
@@ -158,8 +147,7 @@ class AiSessionView {
   bool get running => detail?.turn != null && !waiting;
 }
 
-int _users(AiSessionDetail? d) =>
-    d?.items.where((x) => x.kind == AiItemKind.user).length ?? 0;
+int _users(AiSessionDetail? d) => d?.items.where((x) => x.kind == AiItemKind.user).length ?? 0;
 
 /// New items: the same id replaces, the rest go after.
 List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
@@ -179,12 +167,10 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
 }
 
 List<T> _list<T>(Object? v, T Function(Map<String, Object?>) of) => [
-  for (final x in (v as List?) ?? const [])
-    of((x as Map).cast<String, Object?>()),
+  for (final x in (v as List?) ?? const []) of((x as Map).cast<String, Object?>()),
 ];
 
-T? _one<T>(Object? v, T Function(Map<String, Object?>) of) =>
-    v is Map ? of(v.cast<String, Object?>()) : null;
+T? _one<T>(Object? v, T Function(Map<String, Object?>) of) => v is Map ? of(v.cast<String, Object?>()) : null;
 
 AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
   final turn = _one(e['turn'], Turn.fromJson);
@@ -199,9 +185,7 @@ AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
       parentSessionId: s.parentSessionId,
       workItemId: s.workItemId,
       about: s.about,
-      turnState: turn == null
-          ? AiTurnState.idle
-          : AiTurnState.fromJson(turn.state.json!),
+      turnState: turn == null ? AiTurnState.idle : AiTurnState.fromJson(turn.state.json!),
       pendingCards: approvals.length,
       task: s.task,
       createdAt: s.createdAt,
@@ -222,8 +206,7 @@ AiStreaming? _withDelta(AiStreaming? s, Map<String, Object?> d) {
   final attempt = (d['attempt'] as num).toInt();
   final epoch = (d['run_epoch'] as num).toInt();
   final offset = (d['offset'] as num).toInt();
-  final same =
-      s != null && s.turn == turn && s.attempt == attempt && s.epoch == epoch;
+  final same = s != null && s.turn == turn && s.attempt == attempt && s.epoch == epoch;
   final base = same ? s.text : '';
   // a part is missing in between: the session event brings the whole text
   if (offset > base.length) return s;
@@ -237,8 +220,9 @@ AiStreaming? _withDelta(AiStreaming? s, Map<String, Object?> d) {
 }
 
 /// One session: read, watched, and spoken to.
-final aiSessionProvider = NotifierProvider.autoDispose
-    .family<AiSessionNotifier, AiSessionView, String>(AiSessionNotifier.new);
+final aiSessionProvider = NotifierProvider.autoDispose.family<AiSessionNotifier, AiSessionView, String>(
+  AiSessionNotifier.new,
+);
 
 class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
   AiSessionNotifier(this.sessionId);
@@ -267,12 +251,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     return {
       'session_id': d.session.id,
       'last_seq': d.headSeq,
-      if (s != null) ...{
-        'turn_id': s.turn,
-        'attempt': s.attempt,
-        'run_epoch': s.epoch,
-        'offset': s.text.length,
-      },
+      if (s != null) ...{'turn_id': s.turn, 'attempt': s.attempt, 'run_epoch': s.epoch, 'offset': s.text.length},
     };
   }
 
@@ -280,13 +259,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     try {
       final d = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId);
       if (!ref.mounted) return;
-      _set(
-        state.copy(
-          detail: d,
-          failed: false,
-          streaming: d.turn == null ? null : _keep,
-        ),
-      );
+      _set(state.copy(detail: d, failed: false, streaming: d.turn == null ? null : _keep));
       if (watch) ref.read(aiWireProvider).push();
     } on Object {
       if (ref.mounted) state = state.copy(failed: true);
@@ -319,13 +292,8 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
         if (x == null) return;
         // the part answered is in the items now
         final done =
-            d['turn'] == null ||
-            ((d['items'] as List?) ?? const []).any(
-              (i) => (i as Map)['kind'] == 'assistant',
-            );
-        _set(
-          state.copy(detail: _withEvent(x, d), streaming: done ? null : _keep),
-        );
+            d['turn'] == null || ((d['items'] as List?) ?? const []).any((i) => (i as Map)['kind'] == 'assistant');
+        _set(state.copy(detail: _withEvent(x, d), streaming: done ? null : _keep));
       case 'ai.delta':
         state = state.copy(streaming: _withDelta(state.streaming, d));
       case 'ai.snapshot':
@@ -347,31 +315,18 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
   Future<AiReceipt> _command(Map<String, Object?> c) async {
     final AiReceipt r;
     try {
-      r = await _ai.postWorkspacesAiCommands(
-        ws: _ws,
-        body: AiCommand.fromJson({...c, 'session_id': sessionId}),
-      );
+      r = await _ai.postWorkspacesAiCommands(ws: _ws, body: AiCommand.fromJson({...c, 'session_id': sessionId}));
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
-    if (r.status == AiReceiptStatus.rejected)
-      throw AiRefused(r.reason?.json ?? 'rejected');
+    if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
     return r;
   }
 
-  Future<void> _say(
-    String text,
-    Map<String, Object?> Function(String cid) how, {
-    String? as,
-  }) async {
+  Future<void> _say(String text, Map<String, Object?> Function(String cid) how, {String? as}) async {
     final cid = as ?? newUuid();
     // what is kept has its passwords masked: shown like that from the start
-    state = state.copy(
-      sent: [
-        ...state.sent,
-        AiSent(cid, maskSecrets(text).text, _users(state.detail)),
-      ],
-    );
+    state = state.copy(sent: [...state.sent, AiSent(cid, maskSecrets(text).text, _users(state.detail))]);
     try {
       await _command(how(cid));
     } on Object {
@@ -392,11 +347,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     final d = state.detail;
     final first = d?.items.firstOrNull;
     if (d == null || first == null || !d.hasMore) return;
-    final more = await _ai.getWorkspacesAiSessionsById(
-      ws: _ws,
-      id: sessionId,
-      before: first.id,
-    );
+    final more = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId, before: first.id);
     final x = state.detail;
     if (!ref.mounted || x == null) return;
     final have = {for (final i in x.items) i.id};
@@ -416,12 +367,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
 
   /// Reads one entry again: what a card says changed under it (a sentence taught, the ticket moved).
   Future<void> refresh(int entryId) async {
-    final d = await _ai.getWorkspacesAiSessionsById(
-      ws: _ws,
-      id: sessionId,
-      before: entryId + 1,
-      limit: 1,
-    );
+    final d = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId, before: entryId + 1, limit: 1);
     final x = state.detail;
     if (!ref.mounted || x == null) return;
     final now = {for (final i in d.items) i.id: i};
@@ -441,92 +387,56 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
 
   /// [refs]: what the words are about (06 §16.1): the AI reads them itself. [as]: the number the message goes under;
   /// sent again under the same one it is taken once
-  Future<void> send(String text, {List<AiRef> refs = const [], String? as}) =>
-      _say(
-        text,
-        as: as,
-        (cid) => {
-          'type': 'send',
-          'client_msg_id': cid,
-          'mode': 'auto',
-          'text': text,
-          if (refs.isNotEmpty) 'refs': _wire(refs),
-        },
-      );
+  Future<void> send(String text, {List<AiRef> refs = const [], String? as}) => _say(
+    text,
+    as: as,
+    (cid) => {
+      'type': 'send',
+      'client_msg_id': cid,
+      'mode': 'auto',
+      'text': text,
+      if (refs.isNotEmpty) 'refs': _wire(refs),
+    },
+  );
 
   Future<void> stop() async {
     final turn = state.detail?.turn;
-    if (turn != null)
-      await _command({
-        'type': 'stop',
-        'client_msg_id': newUuid(),
-        'turn_id': turn.id,
-      });
+    if (turn != null) await _command({'type': 'stop', 'client_msg_id': newUuid(), 'turn_id': turn.id});
   }
 
   Future<void> stopAndSend(String text) async {
     final turn = state.detail?.turn;
     if (turn == null) return send(text);
-    await _say(
-      text,
-      (cid) => {
-        'type': 'stop_and_send',
-        'client_msg_id': cid,
-        'turn_id': turn.id,
-        'text': text,
-      },
-    );
+    await _say(text, (cid) => {'type': 'stop_and_send', 'client_msg_id': cid, 'turn_id': turn.id, 'text': text});
   }
 
-  Future<void> withdraw(String target) => _command({
-    'type': 'withdraw',
-    'client_msg_id': newUuid(),
-    'target_client_msg_id': target,
-  });
+  Future<void> withdraw(String target) =>
+      _command({'type': 'withdraw', 'client_msg_id': newUuid(), 'target_client_msg_id': target});
 
-  Future<void> regenerate(int entryId) => _command({
-    'type': 'regenerate',
-    'client_msg_id': newUuid(),
-    'entry_id': entryId,
-  });
+  Future<void> regenerate(int entryId) =>
+      _command({'type': 'regenerate', 'client_msg_id': newUuid(), 'entry_id': entryId});
 
-  Future<void> selectAttempt(int entryId, int attempt) => _command({
-    'type': 'select_attempt',
-    'client_msg_id': newUuid(),
-    'entry_id': entryId,
-    'attempt': attempt,
-  });
+  Future<void> selectAttempt(int entryId, int attempt) =>
+      _command({'type': 'select_attempt', 'client_msg_id': newUuid(), 'entry_id': entryId, 'attempt': attempt});
 
   /// The new topic's id.
   Future<String> fork(int entryId) async {
     final next = newUuid();
-    await _command({
-      'type': 'fork',
-      'client_msg_id': newUuid(),
-      'entry_id': entryId,
-      'new_session_id': next,
-    });
+    await _command({'type': 'fork', 'client_msg_id': newUuid(), 'entry_id': entryId, 'new_session_id': next});
     ref.invalidate(aiSessionsProvider);
     return next;
   }
 
   /// Only the first answer to a card counts, from the phone or the computer (06 §16.10). [remember]: 以后都允许;
   /// [strong]: the person was checked on this phone (face or fingerprint) for a card that can't be undone.
-  Future<AiApprovalOutcome> decide(
-    String cardId,
-    bool approve, {
-    bool remember = false,
-    bool strong = false,
-  }) async {
+  Future<AiApprovalOutcome> decide(String cardId, bool approve, {bool remember = false, bool strong = false}) async {
     final AiApprovalOutcome out;
     try {
       out = await _ai.postWorkspacesAiApprovalsByIdDecision(
         ws: _ws,
         id: cardId,
         body: AiApprovalDecision(
-          decision: approve
-              ? AiApprovalDecisionDecision.approved
-              : AiApprovalDecisionDecision.denied,
+          decision: approve ? AiApprovalDecisionDecision.approved : AiApprovalDecisionDecision.denied,
           remember: remember ? true : null,
           strongAuth: strong ? true : null,
         ),
@@ -536,9 +446,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     }
     // counted, or already settled: either way the card is not answered again
     final d = state.detail;
-    if (ref.mounted &&
-        d != null &&
-        out.status != AiApprovalOutcomeStatus.notAllowed) {
+    if (ref.mounted && d != null && out.status != AiApprovalOutcomeStatus.notAllowed) {
       state = state.copy(
         detail: AiSessionDetail(
           session: d.session,
@@ -573,36 +481,28 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
 
 /// The cards of a topic answered, expired or voided since midnight, each folded into one line of the conversation
 /// (PC ai-colleague.tsx guard); read again when the cards, the turn or the items change.
-final aiSessionGuardProvider = FutureProvider.autoDispose
-    .family<AiSessionGuard, String>((ref, id) async {
-      ref.watch(
-        aiSessionProvider(id).select(
-          (v) =>
-              '${v.detail?.approvals.map((c) => c.id).join()}:${v.detail?.turn?.state}:${v.detail?.items.length}',
-        ),
-      );
-      final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-      if (ws == null) throw ApiFailure('auth.signed_out', '');
-      final now = DateTime.now();
-      try {
-        return await ref
-            .read(apiProvider)
-            .ai
-            .getWorkspacesAiSessionsByIdGuard(
-              ws: ws,
-              id: id,
-              since: DateTime(now.year, now.month, now.day).toUtc(),
-            );
-      } on Object catch (e) {
-        throw ApiFailure.from(e);
-      }
-    });
+final aiSessionGuardProvider = FutureProvider.autoDispose.family<AiSessionGuard, String>((ref, id) async {
+  ref.watch(
+    aiSessionProvider(id).select(
+      (v) => '${v.detail?.approvals.map((c) => c.id).join()}:${v.detail?.turn?.state}:${v.detail?.items.length}',
+    ),
+  );
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  final now = DateTime.now();
+  try {
+    return await ref
+        .read(apiProvider)
+        .ai
+        .getWorkspacesAiSessionsByIdGuard(ws: ws, id: id, since: DateTime(now.year, now.month, now.day).toUtc());
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
 /// The caller's sessions, the main conversation first; all pages at once (at most 10): topics are few and the
 /// list is searched.
-final aiSessionsProvider = FutureProvider.autoDispose<List<AiSessionSummary>>((
-  ref,
-) async {
+final aiSessionsProvider = FutureProvider.autoDispose<List<AiSessionSummary>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) throw ApiFailure('auth.signed_out', '');
   final ai = ref.read(apiProvider).ai;
@@ -632,31 +532,25 @@ class AiAbout {
 
   bool matches(AiSessionSummary s) =>
       s.parentSessionId == null &&
-      (workItemId != null
-          ? s.workItemId == workItemId
-          : s.about?.kind.json == 'skill' && s.about?.skillId == skillId);
+      (workItemId != null ? s.workItemId == workItemId : s.about?.kind.json == 'skill' && s.about?.skillId == skillId);
 
-  CreateAiTopicRequest get request =>
-      CreateAiTopicRequest(workItemId: workItemId, skillId: skillId);
+  CreateAiTopicRequest get request => CreateAiTopicRequest(workItemId: workItemId, skillId: skillId);
 
   @override
-  bool operator ==(Object other) =>
-      other is AiAbout &&
-      other.workItemId == workItemId &&
-      other.skillId == skillId;
+  bool operator ==(Object other) => other is AiAbout && other.workItemId == workItemId && other.skillId == skillId;
   @override
   int get hashCode => Object.hash(workItemId, skillId);
 }
 
 /// The caller's topic of a thing. Opening the thing finds the one there is and makes none; the first question makes
 /// it and sends itself into it.
-final aboutTopicProvider = NotifierProvider.autoDispose
-    .family<AboutTopicNotifier, String?, AiAbout>(AboutTopicNotifier.new);
+final aboutTopicProvider = NotifierProvider.autoDispose.family<AboutTopicNotifier, String?, AiAbout>(
+  AboutTopicNotifier.new,
+);
 
 /// A ticket's topic (06 §16.9).
-NotifierProvider<AboutTopicNotifier, String?> workItemTopicProvider(
-  String workItemId,
-) => aboutTopicProvider(AiAbout.workItem(workItemId));
+NotifierProvider<AboutTopicNotifier, String?> workItemTopicProvider(String workItemId) =>
+    aboutTopicProvider(AiAbout.workItem(workItemId));
 
 class AboutTopicNotifier extends Notifier<String?> {
   AboutTopicNotifier(this.about);
@@ -668,16 +562,9 @@ class AboutTopicNotifier extends Notifier<String?> {
     return all?.where(about.matches).firstOrNull?.id ?? stateOrNull;
   }
 
-  Future<void> ask(
-    String text, {
-    List<AiRef> refs = const [],
-    String? as,
-  }) async {
+  Future<void> ask(String text, {List<AiRef> refs = const [], String? as}) async {
     final id = state;
-    if (id != null)
-      return ref
-          .read(aiSessionProvider(id).notifier)
-          .send(text, refs: refs, as: as);
+    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text, refs: refs, as: as);
     final made = await askAboutTopic(ref, about, text, refs: refs, as: as);
     if (ref.mounted) state = made;
   }
@@ -686,13 +573,7 @@ class AboutTopicNotifier extends Notifier<String?> {
 /// Asks in the caller's topic of a thing, making it first if there is none yet (the server hands back the one there
 /// is); also what was written without network, once there is some (core/outbox.dart). [as]: the number it goes under;
 /// sent again under the same one it is taken once. The topic's id.
-Future<String> askAboutTopic(
-  Ref ref,
-  AiAbout about,
-  String text, {
-  List<AiRef> refs = const [],
-  String? as,
-}) async {
+Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const [], String? as}) async {
   final ws = ref.read(authProvider).workspaceId!;
   final ai = ref.read(apiProvider).ai;
   final String made;
@@ -706,13 +587,7 @@ Future<String> askAboutTopic(
 }
 
 /// Says [text] in the session [id].
-Future<void> tellSession(
-  Ref ref,
-  String id,
-  String text, {
-  List<AiRef> refs = const [],
-  String? as,
-}) async {
+Future<void> tellSession(Ref ref, String id, String text, {List<AiRef> refs = const [], String? as}) async {
   final AiReceipt r;
   try {
     r = await ref
@@ -733,13 +608,11 @@ Future<void> tellSession(
     throw ApiFailure.from(e);
   }
   ref.invalidate(aiSessionsProvider);
-  if (r.status == AiReceiptStatus.rejected)
-    throw AiRefused(r.reason?.json ?? 'rejected');
+  if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
 }
 
 /// References as they go over the wire: the generated toJson leaves enums and nested objects as they are.
-List<Object?> _wire(List<AiRef> refs) =>
-    jsonDecode(jsonEncode(refs)) as List<Object?>;
+List<Object?> _wire(List<AiRef> refs) => jsonDecode(jsonEncode(refs)) as List<Object?>;
 
 /// A question asked with references and what came back (ai-refs.tsx AiAsked).
 class AiAsked {
@@ -773,8 +646,7 @@ List<AiAsked> askedAbout(AiSessionView v, bool Function(AiRef r) match) {
       cur.answer = cur.answer.isEmpty ? x.text : '${cur.answer}\n\n${x.text}';
       cur.at = x.at;
     } else if (x.kind == AiItemKind.tool) {
-      if (x.suggestion != null)
-        cur.suggestion = (id: x.id, card: x.suggestion!);
+      if (x.suggestion != null) cur.suggestion = (id: x.id, card: x.suggestion!);
       if (x.explanation != null) cur.explanation = x.explanation;
     } else if (x.kind == AiItemKind.turnEnd && x.end != null) {
       cur.failed = x.end!.reason;
@@ -785,18 +657,14 @@ List<AiAsked> askedAbout(AiSessionView v, bool Function(AiRef r) match) {
   if (cur != null && d.turn != null && last?.id == cur.q.id) {
     cur.pending = true;
     final s = v.streaming?.text ?? '';
-    if (s.isNotEmpty)
-      cur.answer = cur.answer.isEmpty ? s : '${cur.answer}\n\n$s';
+    if (s.isNotEmpty) cur.answer = cur.answer.isEmpty ? s : '${cur.answer}\n\n$s';
   }
   return out;
 }
 
 /// Words put into a session's input from elsewhere (an example that needs finishing, 第一次打开). Kept until
 /// the input takes them: it may not be on screen yet.
-final aiDraftProvider =
-    NotifierProvider.family<AiDraftNotifier, String?, String>(
-      AiDraftNotifier.new,
-    );
+final aiDraftProvider = NotifierProvider.family<AiDraftNotifier, String?, String>(AiDraftNotifier.new);
 
 class AiDraftNotifier extends Notifier<String?> {
   AiDraftNotifier(this.sessionId);
@@ -882,25 +750,14 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
     switch (x.kind) {
       case AiItemKind.user:
         answer = null;
-        out.add(
-          TopicAsked(
-            x.text,
-            l.wbAiAskedNote(x.at == null ? '' : shortTime(x.at!, l, now)),
-          ),
-        );
+        out.add(TopicAsked(x.text, l.wbAiAskedNote(x.at == null ? '' : shortTime(x.at!, l, now))));
       case AiItemKind.assistant when x.text.isNotEmpty:
         say(x.text, x.at, TopicAnswerState.committed);
       case AiItemKind.tool when x.logLookup != null:
         final look = x.logLookup!;
         final before = out.lastOrNull;
         answer = null;
-        out.add(
-          TopicLookup(
-            look,
-            hidden:
-                lookupHidden(look) || (before is TopicLookup && before.hidden),
-          ),
-        );
+        out.add(TopicLookup(look, hidden: lookupHidden(look) || (before is TopicLookup && before.hidden)));
         if (before is TopicLookup) before.hidden = false;
       case AiItemKind.turnEnd when x.end != null:
         say(aicEndReason(l, x.end!.reason), x.at, TopicAnswerState.failed);
@@ -909,74 +766,55 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
       default:
     }
   }
-  if (d.turn != null)
-    out.add(TopicAnswer(TopicAnswerState.pending, v.streaming?.text ?? '', ''));
+  if (d.turn != null) out.add(TopicAnswer(TopicAnswerState.pending, v.streaming?.text ?? '', ''));
   for (final c in d.approvals) {
     out.add(TopicCard(c));
   }
   for (final q in d.queued) {
     out.add(
-      TopicAsked(
-        q.text,
-        q.clientMsgId != null ? l.aicQueued : l.aicQueuedRead,
-        withdraw: q.clientMsgId,
-        dim: true,
-      ),
+      TopicAsked(q.text, q.clientMsgId != null ? l.aicQueued : l.aicQueuedRead, withdraw: q.clientMsgId, dim: true),
     );
   }
   for (final s in v.sent) {
-    if (!d.queued.any((x) => x.clientMsgId == s.clientMsgId))
-      out.add(TopicAsked(s.text, l.aicSending, dim: true));
+    if (!d.queued.any((x) => x.clientMsgId == s.clientMsgId)) out.add(TopicAsked(s.text, l.aicSending, dim: true));
   }
   return out;
 }
 
 /// The caller's routines (AC7a, ai-routine.tsx useAiRoutines).
-final aiRoutinesProvider = FutureProvider.autoDispose<List<AiRoutine>>((
-  ref,
-) async {
+final aiRoutinesProvider = FutureProvider.autoDispose<List<AiRoutine>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) throw ApiFailure('auth.signed_out', '');
   try {
-    return (await ref.read(apiProvider).ai.getWorkspacesAiRoutines(ws: ws))
-        .items;
+    return (await ref.read(apiProvider).ai.getWorkspacesAiRoutines(ws: ws)).items;
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
 });
 
 /// One routine's runs, newest last; what each run said is in its session.
-final aiRoutineProvider = FutureProvider.autoDispose
-    .family<AiRoutineDetail, String>((ref, id) async {
-      final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-      if (ws == null) throw ApiFailure('auth.signed_out', '');
-      try {
-        return await ref
-            .read(apiProvider)
-            .ai
-            .getWorkspacesAiRoutinesById(ws: ws, id: id);
-      } on Object catch (e) {
-        throw ApiFailure.from(e);
-      }
-    });
+final aiRoutineProvider = FutureProvider.autoDispose.family<AiRoutineDetail, String>((ref, id) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  try {
+    return await ref.read(apiProvider).ai.getWorkspacesAiRoutinesById(ws: ws, id: id);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
 /// The routines' results in the main conversation (AC7b, ai-routine.tsx useAiRoutineResults), the last 7 days:
 /// read again when the routines are.
-final aiRoutineResultsProvider =
-    FutureProvider.autoDispose<List<AiRoutineResultItem>>((ref) async {
-      final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-      if (ws == null) throw ApiFailure('auth.signed_out', '');
-      ref.watch(aiRoutinesProvider);
-      try {
-        return (await ref
-                .read(apiProvider)
-                .ai
-                .getWorkspacesAiRoutineResults(ws: ws))
-            .items;
-      } on Object catch (e) {
-        throw ApiFailure.from(e);
-      }
-    });
+final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResultItem>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiRoutinesProvider);
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiRoutineResults(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
 /// 主对话里 AI 主动问的一句（SE9b，ai-offers.tsx useAiOffers）：告诉全队、整理成 Skill、两个仓库放在一起；会话列表重读时
 /// 跟着重读
@@ -1001,10 +839,7 @@ final aiOffersProvider = FutureProvider.autoDispose<List<AiOffer>>((ref) async {
 bool sameOffer(AiOffer a, AiOffer b) => offerOf(a) == offerOf(b);
 
 /// 答了「好」的几句，留在原地说结果
-final answeredOffersProvider =
-    NotifierProvider.autoDispose<AnsweredOffers, List<AiOffer>>(
-      AnsweredOffers.new,
-    );
+final answeredOffersProvider = NotifierProvider.autoDispose<AnsweredOffers, List<AiOffer>>(AnsweredOffers.new);
 
 class AnsweredOffers extends Notifier<List<AiOffer>> {
   @override
@@ -1024,16 +859,14 @@ final mainOffersProvider = Provider.autoDispose<List<AiOffer>>((ref) {
 });
 
 /// AI 记住的（SE5a，ai-memory.tsx useRemembered）：一个列表，等我点头的在前；「话题和任务」最下面那一行的数字也用它。
-final rememberedProvider =
-    AsyncNotifierProvider.autoDispose<RememberedNotifier, RememberedList>(
-      RememberedNotifier.new,
-    );
+final rememberedProvider = AsyncNotifierProvider.autoDispose<RememberedNotifier, RememberedList>(
+  RememberedNotifier.new,
+);
 
 /// 「AI 记住的」里正在搜的字；条数一直是全部的
-final rememberedQueryProvider =
-    NotifierProvider.autoDispose<RememberedQueryNotifier, String>(
-      RememberedQueryNotifier.new,
-    );
+final rememberedQueryProvider = NotifierProvider.autoDispose<RememberedQueryNotifier, String>(
+  RememberedQueryNotifier.new,
+);
 
 class RememberedQueryNotifier extends Notifier<String> {
   @override
@@ -1061,26 +894,21 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
     return all;
   }
 
-  RememberedList _joined(RememberedList now, RememberedList next) =>
-      RememberedList(
-        items: [...now.items, ...next.items],
-        nextCursor: next.nextCursor,
-        hasMore: next.hasMore,
-        total: next.total,
-        toDecide: next.toDecide,
-        taught: next.taught,
-      );
+  RememberedList _joined(RememberedList now, RememberedList next) => RememberedList(
+    items: [...now.items, ...next.items],
+    nextCursor: next.nextCursor,
+    hasMore: next.hasMore,
+    total: next.total,
+    toDecide: next.toDecide,
+    taught: next.taught,
+  );
 
   Future<RememberedList> _page(String ws, String? cursor, String q) async {
     try {
       return await ref
           .read(apiProvider)
           .remembered
-          .getWorkspacesRemembered(
-            ws: ws,
-            q: q.isEmpty ? null : q,
-            cursor: cursor,
-          );
+          .getWorkspacesRemembered(ws: ws, q: q.isEmpty ? null : q, cursor: cursor);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
@@ -1091,25 +919,21 @@ class RememberedNotifier extends AsyncNotifier<RememberedList> {
     final now = state.value;
     final cursor = now?.nextCursor;
     if (now == null || cursor == null) return;
-    final next = await _page(
-      ref.read(authProvider).workspaceId!,
-      cursor,
-      ref.read(rememberedQueryProvider),
-    );
+    final next = await _page(ref.read(authProvider).workspaceId!, cursor, ref.read(rememberedQueryProvider));
     if (!ref.mounted || !identical(state.value, now)) return;
     state = AsyncData(_joined(now, next));
   }
 }
 
 /// 等谁点头：最多写三个人，没有人能点就写管理员
-String decidersText(List<String> names, L l) => names.isEmpty
-    ? l.rememberedAdmin
-    : names.take(3).join(l.rememberedNamesSep);
+String decidersText(List<String> names, L l) =>
+    names.isEmpty ? l.rememberedAdmin : names.take(3).join(l.rememberedNamesSep);
 
 /// 一个任务的详情（AC6-7d，ai-task.tsx useAiTask）：页头、任务信息、结果卡都读它。状态和步骤是服务端按记录推算的；
 /// 每回一条、回合起停都重读一次，和电脑上一样。
-final aiTaskProvider = AsyncNotifierProvider.autoDispose
-    .family<AiTaskNotifier, AiTaskDetail, String>(AiTaskNotifier.new);
+final aiTaskProvider = AsyncNotifierProvider.autoDispose.family<AiTaskNotifier, AiTaskDetail, String>(
+  AiTaskNotifier.new,
+);
 
 class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
   AiTaskNotifier(this.sessionId);
@@ -1119,15 +943,9 @@ class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
   Future<AiTaskDetail> build() async {
     final ws = ref.watch(authProvider.select((a) => a.workspaceId));
     if (ws == null) throw ApiFailure('auth.signed_out', '');
-    ref.watch(
-      aiSessionProvider(sessionId)
-          .select((v) => (v.detail?.items.length, v.detail?.turn?.state)),
-    );
+    ref.watch(aiSessionProvider(sessionId).select((v) => (v.detail?.items.length, v.detail?.turn?.state)));
     try {
-      return await ref
-          .read(apiProvider)
-          .ai
-          .getWorkspacesAiSessionsByIdTask(ws: ws, id: sessionId);
+      return await ref.read(apiProvider).ai.getWorkspacesAiSessionsByIdTask(ws: ws, id: sessionId);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
@@ -1135,17 +953,11 @@ class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
 }
 
 /// 「动态」收件箱（AC7d，06 §16.2 D13）：按筛选条件读最近 30 天的主动检查发现与定时结果
-final aiFeedProvider = FutureProvider.autoDispose.family<AiFeedList, Filter>((
-  ref,
-  filter,
-) async {
+final aiFeedProvider = FutureProvider.autoDispose.family<AiFeedList, Filter>((ref, filter) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) throw StateError('no workspace');
   try {
-    return await ref
-        .read(apiProvider)
-        .ai
-        .getWorkspacesAiFeed(ws: ws, filter: filter);
+    return await ref.read(apiProvider).ai.getWorkspacesAiFeed(ws: ws, filter: filter);
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
