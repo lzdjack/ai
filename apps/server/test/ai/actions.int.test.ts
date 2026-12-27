@@ -5,8 +5,9 @@ import type { ActionList, TicketDetail } from '@cloudcraft/core-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
+import { toTest } from '../../src/actions/release/to-test.ts';
 import { tr } from '../../src/service/i18n.ts';
-import { actionBench, differences, VISITS, type ActionBench } from './action-bench.ts';
+import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
 
 let b: ActionBench;
 beforeAll(async () => {
@@ -19,10 +20,13 @@ afterAll(() => b?.stop());
 
 const args = (e: Action['examples'][number]) => e.args as Record<string, unknown>;
 
+/** 告诉模型的结果 */
+const result = (r: { text: string }) => JSON.parse(r.text.slice(r.text.indexOf('{'))) as object;
+
 describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
   it('这一级确认、这些要人自己填的内容，下面查得到', () => {
-    // 做完能撤回、先确认、要人自己填：第一个这样的操作登记时，把它那几条检查一起补上（docs/10 §14.2）
-    expect(a.level).toBe('direct');
+    // 做完能撤回、要人自己填：第一个这样的操作登记时，把它那几条检查一起补上（docs/10 §14.2）
+    expect(['direct', 'confirm']).toContain(a.level);
     expect(a.by_person ?? []).toEqual([]);
     expect(b.waysToPress(a).length).toBeGreaterThan(0);
     // 「同一个编号、内容换了」要用第二个例子
@@ -32,7 +36,7 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
   it.each(a.examples.map((e) => [e.say, e] as const))(
     '按钮和说话改的一样：%s',
     async (_say, e) => {
-      const talked = await b.demoSpace();
+      const talked = await b.demoSpace(a);
       const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args(e)));
       expect(byTalk.refused).toBeNull();
       expect(Object.keys(byTalk.changes)).toEqual(
@@ -44,18 +48,18 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
           client_source: 'ai',
           said_via: 'pc',
           words: true,
-          confirmed: false,
+          confirmed: a.level === 'confirm',
           logged: ['ai'],
         },
       ]);
       for (const { name, press } of b.waysToPress(a)) {
-        const s = await b.demoSpace();
+        const s = await b.demoSpace(a);
         const client = name === '卡上的按钮' ? 'mobile' : 'pc';
         const pressed = await b.watching(s, async () =>
           b.refusal(await press(s, s.userId, a, args(e), { client })),
         );
         expect(pressed.refused, name).toBeNull();
-        expect(differences(pressed.changes, byTalk.changes), name).toEqual([]);
+        expect(besidesCard(differences(byTalk.changes, pressed.changes)), name).toEqual([]);
         expect(await b.runs(s), name).toMatchObject([
           {
             action: a.id,
@@ -74,10 +78,10 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
   const e = a.examples[0]!;
   it('找到以后用「做操作」做，和直接叫手边的工具一样；参数不对的先说清楚，不出卡', async () => {
     const [first, ...others] = b.waysToTalk(a);
-    const one = await b.demoSpace();
+    const one = await b.demoSpace(a);
     const direct = await b.watching(one, () => b.talk(one, one.userId, a, args(e), { as: first }));
     for (const as of others) {
-      const s = await b.demoSpace();
+      const s = await b.demoSpace(a);
       const found = await b.watching(s, () => b.talk(s, s.userId, a, args(e), { as }));
       expect(found.refused).toBeNull();
       expect(differences(found.changes, direct.changes)).toEqual([]);
@@ -89,10 +93,16 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
   }, 60_000);
 
   it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
-    const [s, plain] = [await b.demoSpace(), await b.demoSpace()];
+    const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
     const asked = await b.watching(s, () =>
       b.talk(s, s.userId, a, args(e), {
-        unasked: { by: 'mobile', card: async () => expect(await b.runs(s)).toEqual([]) },
+        unasked: {
+          by: 'mobile',
+          card: async (said) => {
+            expect(await b.runs(s)).toEqual([]);
+            expect(said).toEqual(await b.cardFor(s, a, args(e)));
+          },
+        },
       }),
     );
     expect(asked.refused).toBeNull();
@@ -101,15 +111,44 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
     ]);
     const direct = await b.watching(plain, () => b.talk(plain, plain.userId, a, args(e)));
     expect(direct.refused).toBeNull();
-    // 多出来的只有「等你确认」那条通知
-    const more = differences(asked.changes, direct.changes);
-    expect(more.filter((x) => !/^- .*("ai_card"|"table_name":"notifications")/.test(x))).toEqual(
-      [],
+    expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
+  }, 60_000);
+
+  if (a.level === 'confirm')
+    it('AI 不能自己确认：没有人点过的卡，或者点过以后内容变了，都不做', async () => {
+      const s = await b.demoSpace(a);
+      const card = await b.cardFor(s, a, args(e));
+      for (const as of b.waysToTalk(a))
+        for (const [given, no] of [
+          [null, 'action.not_confirmed'],
+          [{ ...card, text: `${card.text}！` }, 'action.card_changed'],
+        ] as const) {
+          const outcome = await b.watching(s, async () => {
+            const r = await b.rerun(s, a, args(e), crypto.randomUUID(), as, given);
+            return /^Not done: ([a-z0-9_.]+)\./.exec(r.text)?.[1] ?? r.text;
+          });
+          expect(outcome).toEqual({ refused: no, changes: {} });
+        }
+    }, 60_000);
+
+  it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
+    const s = await b.demoSpace(a);
+    const late = await b.watching(s, () =>
+      b.talk(s, s.userId, a, args(e), {
+        unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
+      }),
     );
+    expect(late.refused).toBe('ai.read_only');
+    for (const as of b.waysToTalk(a))
+      expect(await b.talk(s, s.userId, a, args(e), { as }), as).toBe('ai.read_only');
+    expect(await b.runs(s)).toEqual([]);
+    const { press } = b.waysToPress(a)[0]!;
+    expect(b.refusal(await press(s, s.userId, a, args(e)))).toBeNull();
+    expect(await b.runs(s)).toHaveLength(1);
   }, 60_000);
 
   it('没权限的、看不见的，按钮和说话都做不了，原因一样，数据没变', async () => {
-    const s = await b.demoSpace();
+    const s = await b.demoSpace(a);
     for (const who of [s.viewer, s.outsider]) {
       const talked = await b.watching(s, () => b.talk(s, who, a, args(e)));
       expect(talked).toEqual({ refused: expect.any(String), changes: {} });
@@ -139,7 +178,7 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
 
   it('同一个编号送几次都只做一次，得到上次的结果；内容换了的不认', async () => {
     for (const { name, press } of b.waysToPress(a)) {
-      const s = await b.demoSpace();
+      const s = await b.demoSpace(a);
       const key = crypto.randomUUID();
       const both = await Promise.all([1, 2].map(() => press(s, s.userId, a, args(e), { key })));
       expect(both.map(b.refusal), name).toEqual([null, null]);
@@ -156,18 +195,63 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
     }
     // AI 那边断了重跑
     for (const as of b.waysToTalk(a)) {
-      const s = await b.demoSpace();
+      const s = await b.demoSpace(a);
       const key = crypto.randomUUID();
-      const first = await b.rerun(s, a, args(e), key, as);
+      const card = a.level === 'confirm' ? await b.cardFor(s, a, args(e)) : null;
+      const first = await b.rerun(s, a, args(e), key, as, card);
       expect(first.text, as).toContain(`Done: ${a.id}`);
       const again = await b.watching(s, async () => {
-        expect(await b.rerun(s, a, args(e), key, as)).toEqual(first);
+        expect(result(await b.rerun(s, a, args(e), key, as, card))).toEqual(result(first));
         return null;
       });
       expect(again.changes, as).toEqual({});
     }
   }, 60_000);
 });
+
+it('发测试：点确认之前情况变了，再查一遍，不发；点两下只发一次', async () => {
+  const s = await b.demoSpace(toTest);
+  const [first, other] = toTest.examples.map(args) as [
+    Record<string, unknown>,
+    Record<string, unknown>,
+  ];
+  const flows = async () =>
+    (
+      await b.su.query(
+        "select 1 from flow_instances where workspace_id = $1 and kind = 'delivery'",
+        [s.workspaceId],
+      )
+    ).rowCount;
+  // 卡还在等的时候，别人把这一轮打回了
+  const back = () =>
+    b.su.query("update tickets set status = 'in_review' where id = $1", [
+      s.items.get(String(first.item)),
+    ]);
+  expect(await b.talk(s, s.userId, toTest, first, { unasked: { by: 'pc', card: back } })).toBe(
+    'delivery.not_approved',
+  );
+  expect(await flows()).toBe(0);
+  // 环境改了名：和卡上写的不一样了
+  const rename = () =>
+    b.su.query(
+      "update environments set name = '新测试' where workspace_id = $1 and env_code = 'test'",
+      [s.workspaceId],
+    );
+  expect(await b.talk(s, s.userId, toTest, other, { unasked: { by: 'pc', card: rename } })).toBe(
+    'action.card_changed',
+  );
+  expect(await flows()).toBe(0);
+  expect(await b.talk(s, s.userId, toTest, other)).toBeNull();
+  expect(await flows()).toBe(1);
+  // 已经在发了，再说一次不会再发
+  expect(await b.talk(s, s.userId, toTest, other)).toBe('delivery.already_running');
+  // 找不到、分不清的说出有哪些，不猜
+  for (const [more, no] of [
+    [{ environment: '灰度' }, 'delivery.environment_not_found'],
+    [{ tester: '李四' }, 'delivery.tester_not_found'],
+  ] as const)
+    expect(await b.talk(s, s.userId, toTest, { item: 'M-3', ...more })).toBe(no);
+}, 60_000);
 
 it('「能做的操作」照登记的原样列出来；别的空间的人看不到', async () => {
   const [s, other] = [await b.demoSpace(), await b.demoSpace()];

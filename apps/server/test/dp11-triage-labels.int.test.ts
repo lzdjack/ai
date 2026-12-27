@@ -7,6 +7,7 @@
 import os from 'node:os';
 import {
   defaultTeamAgentSettings,
+  type AiGuardView,
   type CodeSourceConnector,
   type TicketDetail,
   type TicketTriageView,
@@ -384,5 +385,19 @@ describe('DP11c 分诊标签目录、内置 Skill 与模型/用量入库（06 §
     expect(row!.usage!.requests).toBeGreaterThanOrEqual(2);
     expect(row!.usage!.input + row!.usage!.cacheRead + row!.usage!.cacheWrite).toBeGreaterThan(0);
     expect(row!.usage!.output).toBeGreaterThan(0);
+
+    // 管理员打开「AI 只能看、不能改」：建议照样留下，不自动生效，由人点采用
+    const g = (await call('GET', `${wsA()}/ai-guard`, A.userId)).body as unknown as AiGuardView;
+    const on = await call('PUT', `${wsA()}/ai-guard`, A.userId, {
+      rev: g.rev,
+      guard: { ...g.guard, read_only: true },
+    });
+    expect(on.status).toBe(200);
+    const second = await newTicket(db, A, { title: '又一张导出很慢的单', body: '导出卡住' });
+    const kept = await pumpTriageUntil(second.id, (v) => v.latest?.status === 'done');
+    expect(kept.latest!.suggestions.map((f) => f.key)).toEqual(['labels']);
+    const after = (await call('GET', `${wsA()}/tickets/${second.id}`, A.userId))
+      .body as unknown as TicketDetail;
+    expect(after.labels).toEqual([]);
   }, 30_000);
 });
