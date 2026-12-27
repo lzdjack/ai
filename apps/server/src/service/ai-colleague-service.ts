@@ -858,7 +858,7 @@ export async function createAiConstraint(
   if (!said) throw new ApiFailure(422, 'ai.not_your_words');
   const text = (body.text ?? said).trim();
   if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
-  if (maskSecrets(text).lines.length)
+  if (text.includes(SECRET_MASK) || maskSecrets(text).lines.length)
     throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'secret' });
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [c] = await tx
