@@ -113,6 +113,7 @@ import { inPlan, planStages, retestPlanned, roundStages, stagesOf } from './deli
 import { policiesOf } from './scoped-config-service.ts';
 import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
+import { memberNamed, namedIn } from './named.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
@@ -570,22 +571,6 @@ export const ownPeople = async (tx: Tx, ticket: { id: string; createdBy: string 
   ]),
 ];
 
-/** What was said, against the real names: the whole name first, then a name it is part of. */
-function namedIn<T extends { id: string; name: string }>(all: T[], said: string, what: string): T {
-  const want = said.trim().toLowerCase();
-  const byId = all.find((x) => x.id === want);
-  if (byId) return byId;
-  const same = all.filter((x) => x.name.trim().toLowerCase() === want);
-  const found = same.length ? same : all.filter((x) => x.name.toLowerCase().includes(want));
-  if (found.length === 1) return found[0]!;
-  const problems = (found.length ? found : all).slice(0, 20).map((x) => x.name);
-  throw new ApiFailure(
-    found.length ? 409 : 404,
-    `delivery.${what}_${found.length ? 'ambiguous' : 'not_found'}`,
-    { said, names: problems.join(tr('ob.list_sep')), problems },
-  );
-}
-
 /** The project's test environment said by name (a page gives the id). */
 export async function testEnvironmentNamed(tx: Tx, projectId: string, said: string) {
   const all = await tx
@@ -599,26 +584,12 @@ export async function testEnvironmentNamed(tx: Tx, projectId: string, said: stri
       ),
     )
     .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
-  return namedIn(all, said, 'environment').id;
+  return namedIn(all, said, 'delivery.environment').id;
 }
 
 /** Who is to retest, said by name (a page gives the id): someone here who sees the project. */
-export async function testerNamed(tx: Tx, projectId: string, said: string) {
-  const all = await tx
-    .select({ id: users.id, name: users.displayName })
-    .from(workspaceMembers)
-    .innerJoin(users, eq(users.id, workspaceMembers.userId))
-    .where(
-      and(
-        eq(workspaceMembers.status, 'active'),
-        eq(workspaceMembers.accountType, 'human'),
-        isNull(workspaceMembers.deletedAt),
-        sql`${projectId}::uuid = any(app_visible_to(${users.id}))`,
-      ),
-    )
-    .orderBy(asc(users.displayName));
-  return namedIn(all, said, 'tester').id;
-}
+export const testerNamed = (tx: Tx, projectId: string, said: string) =>
+  memberNamed(tx, projectId, said, 'delivery.tester');
 
 /**
  * Who retests when nobody is picked (repo_targets.retest_policy): one person, never "anyone".
