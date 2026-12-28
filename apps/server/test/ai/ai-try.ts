@@ -2,13 +2,16 @@
 // 正式的服务和 AI 工作进程，跑在临时库上，跑完删掉；用假模型，不花钱。需要 PostgreSQL（pnpm dev:up）。
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
-// 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+// 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
+// 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
 import crypto from 'node:crypto';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { tr } from '../../src/service/i18n.ts';
+import type { AccessKeyList } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
 import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
+import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
 const say = (line = '') => console.log(line);
 let bad = 0;
@@ -201,6 +204,38 @@ async function threeKeys(b: ActionBench) {
   check('作废以后马上不能用', no ? [no] : []);
 }
 
+/** 在一台电脑上把命令行的几种用法走一遍；终端里的样子原样打出来 */
+async function commandLine(b: ActionBench) {
+  const a = ACTIONS.find((x) => x.level === 'confirm')!;
+  const s = await b.demoSpace(a);
+  const pc = computer(b, s);
+  const words = b.wordsOf(a, a.examples[0]!.args as Record<string, unknown>);
+  const go = async (what: string, argv: string[], exit: number, o: CliOptions = {}) => {
+    const r = await pc.cli(argv, o);
+    for (const line of `${r.err}${r.out}`.trim().split('\n')) say(`      ${line}`);
+    check(`${what}，退出时是 ${exit}`, r.exit === exit ? [] : [`是 ${r.exit}`]);
+    return r;
+  };
+  try {
+    await go('没登录', ['你好'], 3);
+    await go('登录，本人在浏览器里点了同意', ['login', '--url', b.url], 0);
+    const left = await go('没有人看着，不替人点', ['--json', words], 2);
+    check('标准输出只有一行结果，这时什么都没做', [
+      ...(left.out.trim().split('\n').length === 1 ? [] : ['不止一行']),
+      ...((await b.runs(s)).length ? ['做了'] : []),
+    ]);
+    await go('喊停', ['stop'], 0);
+    await go('有人看着，按 n 不做', [words], 1, { keys: [['n 不做：', `n${ENTER}`]] });
+    await go('按 y 才做', [words], 0, { keys: [['n 不做：', `y${ENTER}`]] });
+    check('一共只做了一次', (await b.runs(s)).length === 1 ? [] : ['次数不对']);
+    await go('退出登录', ['logout'], 0);
+    const { body } = await b.call(s, s.userId, 'GET', '/access-keys');
+    check('钥匙在服务器上也没了', (body as AccessKeyList).items.length ? ['还在'] : []);
+  } finally {
+    pc.done();
+  }
+}
+
 const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> }> = {
   找: { title: '说一句话找到能做的事', run: findAndDo },
   2: {
@@ -211,6 +246,7 @@ const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> 
   },
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },
   钥匙: { title: '三种用途的登录钥匙：谁来确认，作废马上生效', run: threeKeys },
+  命令行: { title: '在终端里用：谁来确认，退出时的数字', run: commandLine },
 };
 
 const wanted = process.argv.slice(2);

@@ -5,13 +5,18 @@
   "type": "module",
   "description": "让别的程序找云匠的 AI 同事：说一句话、收回答和进度、人工确认、喊停（10 §9.2）",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./login": "./src/login.ts"
   },
   "publishConfig": {
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./login": {
+        "types": "./dist/login.d.ts",
+        "default": "./dist/login.js"
       }
     }
   },

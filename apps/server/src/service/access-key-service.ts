@@ -1,22 +1,46 @@
-// 登录钥匙（docs/10 §9.3、§6.7）：新建、列出、作废，和拿着钥匙来的请求认成谁。原文只在新建时给一次，库里只有摘要。
+// 登录钥匙（docs/10 §9.3、§6.7）：新建、列出、作废，命令行登录（§9.5），和拿着钥匙来的请求认成谁。原文只在新建时给一次，
+// 库里只有摘要。
+import crypto from 'node:crypto';
 import {
+  ACCESS_KEY_PER_DAY,
+  ACCESS_KEY_PER_MINUTE,
   ACCESS_KEY_PREFIX,
   type AccessKey,
   type AccessKeyChoice,
   type AccessKeyList,
   type AccessKeySelf,
+  CLI_LOGIN_CODE_SECONDS,
+  CLI_LOGIN_DAYS,
+  type CliLogin,
+  type CliLoginCode,
+  type CliLoginExchange,
+  type CliLoginRequest,
   type CreateAccessKeyRequest,
   type CreatedAccessKey,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { Db, Orm, Tx } from '../db/client.ts';
-import { accessKeys, aiInbox, aiSessions, aiSessionViews } from '../db/schema/index.ts';
+import {
+  accessKeys,
+  aiInbox,
+  aiSessions,
+  aiSessionViews,
+  workspaces,
+  wsTickets,
+} from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
-import { announceKeyEnded, hitRateLimit, useAccessKey } from '../repo/account-repo.ts';
+import {
+  announceKeyEnded,
+  consumeWsTicket,
+  hitRateLimit,
+  useAccessKey,
+} from '../repo/account-repo.ts';
 import type { AiWaker } from '../ai/wake.ts';
+import { limit, type AccountSettings } from './account-service.ts';
 import { sha256, randomToken } from './auth-crypto.ts';
 import { ApiFailure } from './errors.ts';
+import { tr, type Locale } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 
 export const DEFAULT_ACCESS_KEY_IDLE_DAYS = 90;
@@ -147,6 +171,68 @@ export async function createAccessKey(
     });
     return { item, key };
   });
+}
+
+/** 看不见的字和控制字符不进名字，免得看着像另一台电脑 */
+const DEVICE_MAX = 30;
+const deviceName = (s: string) =>
+  [...s.replace(/\p{C}/gu, '').trim()].slice(0, DEVICE_MAX).join('') || '?';
+
+/** 本人在同意页上点了同意（10 §9.5）：给一个短码，钥匙等命令行来换的时候才建 */
+export async function approveCliLogin(
+  db: Db,
+  who: Owner,
+  q: CliLoginRequest,
+): Promise<CliLoginCode> {
+  const code = randomToken(32);
+  await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
+    tx.insert(wsTickets).values({
+      userId: who.userId,
+      workspaceId: who.workspaceId,
+      channel: 'cli_login',
+      challenge: q.challenge,
+      device: deviceName(q.device),
+      tokenHash: sha256(code),
+      expiresAt: new Date(Date.now() + CLI_LOGIN_CODE_SECONDS * 1000),
+    }),
+  );
+  return { code };
+}
+
+/** 命令行拿短码换钥匙：先作废短码再核对，拿错一次也不能再试；是不是还在这个空间里，这时再认一次 */
+export async function exchangeCliLogin(
+  db: Db,
+  a: AccountSettings,
+  q: CliLoginExchange,
+  ip: string,
+  locale: Locale,
+): Promise<CliLogin> {
+  await limit(db, a, 'cli_login', [`ip:${ip}`]);
+  const t = await consumeWsTicket(db.orm, sha256(q.code), 'cli_login');
+  const challenge = crypto.createHash('sha256').update(q.verifier).digest();
+  const wanted = Buffer.from(t?.challenge ?? '', 'base64url');
+  if (!t || wanted.length !== challenge.length || !crypto.timingSafeEqual(wanted, challenge))
+    throw new ApiFailure(401, 'access_key.code_invalid');
+  const who = { userId: t.user_id, workspaceId: t.workspace_id };
+  const { item, key } = await createAccessKey(
+    db,
+    who,
+    {
+      name: tr('access_key.cli_name', { device: t.device! }, locale),
+      use: 'me',
+      allowed: null,
+      can_confirm: true,
+      expires_in_days: CLI_LOGIN_DAYS,
+      per_minute: ACCESS_KEY_PER_MINUTE.default,
+      per_day: ACCESS_KEY_PER_DAY.default,
+    },
+    [],
+    a.accessKeyIdleDays ?? DEFAULT_ACCESS_KEY_IDLE_DAYS,
+  );
+  const [ws] = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
+    tx.select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, who.workspaceId)),
+  );
+  return { key, workspace_name: ws!.name, expires_at: item.expires_at };
 }
 
 /**

@@ -1,5 +1,5 @@
-// 让别的程序找云匠的 AI 同事（docs/10 §9.2～§9.4）。只做四件事：说一句话、收回答和进度、人工确认、喊停；没有「指明做
-// 哪个操作」。底下就是电脑和手机在用的接口：说话和喊停是 POST …/ai/commands，确认是 POST …/ai/approvals/:id/decision，
+// 让别的程序找云匠的 AI 同事（docs/10 §9.2～§9.4）。说一句话、收回答和进度、人工确认、喊停，和作废自己这把钥匙；
+// 没有「指明做哪个操作」。命令行登录在 ./login.ts。底下就是电脑和手机在用的接口：说话和喊停是 POST …/ai/commands，确认是 POST …/ai/approvals/:id/decision，
 // 回答从 /v1/ws 推过来；断了自己重连，从收到的地方接着收。接口的类型只在这里面用，不漏到给人用的类型里。
 import type {
   AccessKeySelf,
@@ -12,10 +12,12 @@ import type {
   AiSessionDetail,
   AiSessionSummary,
   AiWsEvent,
-  ApiError,
   TicketAttachment,
   WsTicket,
 } from '@cloudcraft/core-protocol';
+import { CloudcraftError, request, trimUrl } from './http.ts';
+
+export { CloudcraftError };
 
 export interface ConnectOptions {
   /** 云匠的地址 */
@@ -28,6 +30,8 @@ export interface ConnectOptions {
   show?: 'text' | 'voice';
   /** 说的是哪张单，例如 `M-8`；跟着第一句话一起告诉 AI */
   about?: string;
+  /** 云匠的话用哪种语言写，例如 `zh-CN`、`en-US` */
+  language?: string | undefined;
 }
 
 /** 截图、录像，或者一份文字（日志）：文件的路径，或名字加内容 */
@@ -38,10 +42,12 @@ export interface SayOptions {
   about?: string;
 }
 
-/** 回答，一边想一边出。replace：前面这一段不算了，从这里重新写 */
+/** 回答，一边想一边出，分成几段。replace：这一段前面给过的不算了，从这里重新写 */
 export interface TextEvent {
   type: 'text';
   text: string;
+  /** 第几段，从 0 数 */
+  part: number;
   replace?: true;
 }
 /** 做了一件事，一句话 */
@@ -63,6 +69,8 @@ export interface ConfirmEvent {
   expires_at: string;
   /** 这把钥匙能不能答；不能的在本人的手机或电脑上点 */
   can_answer: boolean;
+  /** 有人答了，或者作废了；在手机、电脑上点的也算 */
+  answered: Promise<void>;
   approve(): Promise<void>;
   reject(): Promise<void>;
 }
@@ -96,25 +104,14 @@ export interface Cloudcraft {
   say(text: string, o?: SayOptions): Promise<Turn>;
   /** 现在这个对话的编号，还没说过话是空的；记下来，下次 connect 时能接着说 */
   readonly session: string | null;
+  /** 喊停这个对话里正在做的和排着的，不管是哪个程序说的；没有在做的为假 */
+  stop(): Promise<boolean>;
+  /** 作废这把钥匙，马上生效 */
+  endKey(): Promise<void>;
   /** 不再收了；AI 那边照旧做完 */
   close(): void;
 }
 
-/** 云匠没接，或者这一次做不下去了：`code` 是「领域.原因」 */
-export class CloudcraftError extends Error {
-  override name = 'CloudcraftError';
-  code: string;
-  /** HTTP 状态；不是接口退回的为 0 */
-  status: number;
-  constructor(code: string, message: string, status = 0) {
-    super(message);
-    this.code = code;
-    this.status = status;
-  }
-}
-
-const CALL_MS = 30_000;
-const UPLOAD_MS = 300_000;
 /** 这么久没收到推送，就自己去读一次 */
 const QUIET_MS = 20_000;
 const RETRY_MS = [300, 1000, 2000, 5000, 10_000];
@@ -152,6 +149,8 @@ class Conversation implements Cloudcraft {
   readonly #writing = new Writing((e) => this.#turns.forEach((t) => t.push(e)));
   /** 收到第几号 */
   #seq = 0;
+  /** 还没答的确认卡 */
+  readonly #openCards = new Map<string, { answered: Promise<void>; settle: () => void }>();
   #running: AiSessionDetail['turn'] = null;
   #socket: WebSocket | undefined;
   #listening = false;
@@ -159,7 +158,7 @@ class Conversation implements Cloudcraft {
 
   constructor(o: ConnectOptions) {
     this.#o = o;
-    this.#base = o.url.replace(/\/+$/, '');
+    this.#base = trimUrl(o.url);
     this.#about = o.about;
     this.session = o.session ?? null;
   }
@@ -179,22 +178,32 @@ class Conversation implements Cloudcraft {
     this.#socket?.close();
   }
 
+  async stop() {
+    if (!this.session) return false;
+    const d = await this.#read(this.session, 1);
+    if (!d.turn && !d.queued.length) return false;
+    for (const t of this.#turns) t.stopped = true;
+    await this.#halt(
+      d.turn,
+      d.queued.flatMap((q) => q.client_msg_id ?? []),
+    );
+    return true;
+  }
+
+  async endKey() {
+    await this.call('DELETE', '/v1/access-key');
+  }
+
   // ---------- 调接口 ----------
 
-  async call<T>(method: string, path: string, body?: unknown, type?: string): Promise<T> {
-    const raw = type !== undefined;
-    const r = await fetch(this.#base + path, {
+  call<T>(method: string, path: string, body?: unknown, type?: string): Promise<T> {
+    return request<T>(this.#base + path, {
       method,
-      headers: {
-        authorization: `Bearer ${this.#o.key}`,
-        ...(body === undefined ? {} : { 'content-type': type ?? 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-      signal: AbortSignal.timeout(raw ? UPLOAD_MS : CALL_MS),
+      key: this.#o.key,
+      body,
+      type,
+      language: this.#o.language,
     });
-    if (r.ok) return (r.status === 204 ? undefined : await r.json()) as T;
-    const e = (await r.json().catch(() => null)) as Partial<ApiError> | null;
-    throw new CloudcraftError(e?.code ?? 'sdk.http', e?.message ?? `HTTP ${r.status}`, r.status);
   }
 
   /** 这把钥匙是哪个空间的、能不能点确认 */
@@ -300,25 +309,19 @@ class Conversation implements Cloudcraft {
     turn.stopped = true;
     // 收到的可能慢半拍，先读一次现在在做哪一轮
     this.#take(await this.#read(session_id, 1), false);
-    const id = () => `sdk:${crypto.randomUUID()}`;
-    for (const target_client_msg_id of turn.waiting)
-      await this.#command({
-        type: 'withdraw',
-        session_id,
-        client_msg_id: id(),
-        target_client_msg_id,
-      });
-    if (this.#running)
-      await this.#command({
-        type: 'stop',
-        session_id,
-        client_msg_id: id(),
-        turn_id: this.#running.id,
-      });
+    await this.#halt(this.#running, [...turn.waiting]);
     await this.#settle();
   }
 
-  async #confirmOf(c: AiApprovalCard): Promise<ConfirmEvent> {
+  /** 还没读到的收回，正在做的停下 */
+  async #halt(running: AiSessionDetail['turn'], unread: string[]) {
+    const c = () => ({ session_id: this.session!, client_msg_id: `sdk:${crypto.randomUUID()}` });
+    for (const target_client_msg_id of unread)
+      await this.#command({ type: 'withdraw', ...c(), target_client_msg_id });
+    if (running) await this.#command({ type: 'stop', ...c(), turn_id: running.id });
+  }
+
+  async #confirmOf(c: AiApprovalCard, answered: Promise<void>): Promise<ConfirmEvent> {
     const { can_confirm } = await this.#who();
     const decide = async (decision: 'approved' | 'denied') => {
       const r = await this.call<AiApprovalOutcome>(
@@ -335,6 +338,7 @@ class Conversation implements Cloudcraft {
       fields: c.fields,
       expires_at: c.expires_at,
       can_answer: can_confirm && !c.strong_auth,
+      answered,
       approve: () => decide('approved'),
       reject: () => decide('denied'),
     };
@@ -426,12 +430,24 @@ class Conversation implements Cloudcraft {
         if (x.question && !x.question.chose) t.asked = x.question;
       }
     }
-    for (const c of d.approvals)
+    for (const c of d.approvals) {
+      let open = this.#openCards.get(c.id);
+      if (!open) {
+        let settle = () => {};
+        open = { answered: new Promise<void>((r) => (settle = r)), settle };
+        this.#openCards.set(c.id, open);
+      }
       for (const t of this.#turns)
         if (!t.cards.has(c.id)) {
           t.cards.add(c.id);
-          t.push(this.#confirmOf(c));
+          t.push(this.#confirmOf(c, open.answered));
         }
+    }
+    for (const [id, open] of this.#openCards)
+      if (!d.approvals.some((c) => c.id === id)) {
+        this.#openCards.delete(id);
+        open.settle();
+      }
     for (const t of this.#turns)
       for (const x of d.done ?? [])
         if (t.done(x)) {
@@ -511,7 +527,7 @@ class Writing {
   #from: string | undefined;
   /** 上一段的全文 */
   #last = '';
-  #first = true;
+  #part = 0;
 
   constructor(emit: (e: TextEvent) => void) {
     this.#emit = emit;
@@ -531,7 +547,7 @@ class Writing {
 
   whole(text: string) {
     if (text) this.#show(text);
-    if (this.#shown) this.#first = false;
+    if (this.#shown) this.#part++;
     this.#last = text || this.#last;
     this.#shown = '';
     this.#from = undefined;
@@ -558,11 +574,12 @@ class Writing {
   }
 
   #show(full: string) {
-    const gap = this.#first ? '' : '\n\n';
+    const part = this.#part;
+    const gap = part ? '\n\n' : '';
     if (full.startsWith(this.#shown)) {
       const text = full.slice(this.#shown.length);
-      if (text) this.#emit({ type: 'text', text: this.#shown ? text : gap + text });
-    } else this.#emit({ type: 'text', text: gap + full, replace: true });
+      if (text) this.#emit({ type: 'text', part, text: this.#shown ? text : gap + text });
+    } else this.#emit({ type: 'text', part, text: gap + full, replace: true });
     this.#shown = full;
   }
 }

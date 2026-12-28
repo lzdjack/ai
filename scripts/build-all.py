@@ -397,6 +397,8 @@ RENDERS = [
     ("v5/login-invite-only-m.html", "", "pages/移动端-登录-仅邀请注册", 520, 1000),
     ("v5/sso-pc.html", "", "pages/PC-登录-单点登录", 1920, 900),
     ("v5/sso-error-pc.html", "", "pages/PC-登录-单点登录-异常"),
+    ("v5/cli-login-pc.html", "", "pages/PC-命令行登录"),
+    ("v5/cli-login-ends-pc.html", "", "pages/PC-命令行登录-结果"),
     ("v5/sso-m.html", "", "pages/移动端-单点登录", 1880, 1000),
     ("v5/e2e-setup-pc.html", "", "pages/PC-数据加密-打开", 1920, 900),
     ("v5/e2e-recover-pc.html", "", "pages/PC-数据加密-找回"),

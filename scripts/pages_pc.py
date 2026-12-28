@@ -3678,6 +3678,7 @@ def _keys_card():
     <div class="row g8"><span class="sec grow">登录钥匙</span><span class="f12 t3">让你的程序和别的 AI 也能找 AI 同事</span><span class="cc-btn cc-btn-xs cc-btn-pri">{I("plus",12,2.6)}新建钥匙</span></div>
     <div style="margin-top:8px">
     {row("me","客厅音箱","7f2a","3 分钟前用过","你能做的都行","2027-03-27 到期")}
+    {row("me","命令行 · 小林的 MacBook Pro","e83b","刚刚用过","你能做的都行，能用它确认","2027-03-27 到期")}
     {row("my_ai","写代码的助手","c04d","昨天用过","你能做的都行，会改东西的都先问你","2027-01-26 到期")}
     {row("others","官网反馈窗口","91be","1 小时前用过","只能提一个问题","2027-12-27 到期")}
     {row("me","旧的日报脚本","20aa","9 月 21 日用过","你能做的都行","2027-06-01 到期","90 天没用，停了")}</div>

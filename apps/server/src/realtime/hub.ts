@@ -31,7 +31,7 @@ const TIMER_MAX = 2 ** 31 - 1;
 /** Where a connection goes on from: after a change number, or the last so many ms; null: from now. */
 export type From = { since: number } | { recent: number } | null;
 
-export type WsChannel = Exclude<TicketChannel, 'admin_handoff'>;
+export type WsChannel = Exclude<TicketChannel, 'admin_handoff' | 'cli_login'>;
 
 interface Socket {
   send(data: string): void;

@@ -26,6 +26,7 @@ const MOBILE = [
   'POST /v1/auth/logout',
   'POST /v1/auth/sso/start',
   'POST /v1/auth/sso/exchange',
+  'POST /v1/auth/cli/exchange',
   'POST /v1/auth/password-reset',
   'POST /v1/auth/initial-password',
   'GET /v1/auth/reset-link',

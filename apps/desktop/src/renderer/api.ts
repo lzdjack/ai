@@ -4,6 +4,8 @@
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import { ACTION_KEY_HEADER, grants } from '@cloudcraft/core-protocol';
 import type {
+  CliLoginCode,
+  CliLoginRequest,
   AccessKeyList,
   CreatedAccessKey,
   ActionList,
@@ -373,6 +375,9 @@ const signedIn = (t: TokenPair, remember = true) =>
   save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
 
 export const api = {
+  /** 命令行登录（10 §9.5）：同意以后拿短码交给那台电脑 */
+  cliLogin: (ws: string, body: CliLoginRequest) =>
+    call<CliLoginCode>('POST', `/v1/workspaces/${ws}/access-keys/cli-login`, body),
   /** 企业管理后台 ↗: a 60-second one-time code for `/admin/#token=…` (06 §10.1) */
   adminHandoff: (ws: string) => call<AdminHandoff>('POST', `/v1/workspaces/${ws}/admin-handoff`),
   /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a code for one */
