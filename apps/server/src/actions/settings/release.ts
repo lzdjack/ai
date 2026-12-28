@@ -39,7 +39,7 @@ const Who = Type.Object(
       description:
         'assignee 工单的修复人，reporter 提单人，anyone 有发布权限的人（复测不能选），users 指定的人',
     }),
-    users: Type.Optional(Type.Array(said('人的名字，照人说的写'), { minItems: 1, maxItems: 50 })),
+    users: Type.Optional(Type.Array(said('人的名字，照人说的写'), { maxItems: 50 })),
   },
   closed,
 );
