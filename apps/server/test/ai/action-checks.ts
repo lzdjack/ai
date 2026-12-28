@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
 import { tr } from '../../src/service/i18n.ts';
 import { actionBench, besidesCard, differences, type ActionBench } from './action-bench.ts';
+import { asked } from './model.ts';
+import { SECRET } from './settings-bench.ts';
 
 let b: ActionBench;
 /** 开一个演示环境给这个文件用；`bench()` 在测试里拿 */
@@ -17,6 +19,8 @@ export function useBench(): () => ActionBench {
   }, 60_000);
   afterEach(() => {
     expect(b.errors.splice(0).slice(0, 3)).toEqual([]);
+    // 存着的密码一次都没给模型看过
+    expect(asked.filter((x) => JSON.stringify(x).includes(SECRET))).toEqual([]);
   });
   afterAll(() => b?.stop());
   return () => b;
