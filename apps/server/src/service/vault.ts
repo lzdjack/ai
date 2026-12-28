@@ -39,6 +39,13 @@ import type { PluginSettings } from './plugin-event-service.ts';
 import { repoGuides, type RepoFile } from './skill-assist-service.ts';
 import { repoDirs } from './repo-dirs.ts';
 import type { SourceSettings } from './source-service.ts';
+import {
+  SETTING_JOBS,
+  type SettingAnswer,
+  type SettingAsk,
+  type SettingJob,
+  type SettingWho,
+} from './vault-settings.ts';
 
 export interface VaultPluginCall {
   ws: string;
@@ -139,6 +146,8 @@ export interface Vault {
   repoGuides(ws: string, userId: string): Promise<RepoFile[]>;
   /** an open task of this person's, its repositories and branch; null: no such task or no repository */
   taskGit(ws: string, userId: string, taskId: string): Promise<TaskGit | null>;
+  /** 改设置的操作要用密钥、要连外面平台的一步（vault-settings.ts） */
+  setting<K extends SettingJob>(who: SettingWho, job: K, ask: SettingAsk<K>): SettingAnswer<K>;
 }
 
 /** What a secret is replaced with. */
@@ -260,6 +269,12 @@ export function localVault(
       const r = await searchService(at.svc, at.source, ask, at.fields, signal);
       return scrub(r, at.svc.reach.token ? [at.svc.reach.token] : []);
     },
+    setting: <K extends SettingJob>(who: SettingWho, job: K, ask: SettingAsk<K>) =>
+      (SETTING_JOBS[job] as (...x: unknown[]) => unknown)(
+        { db, sources },
+        who,
+        ask,
+      ) as SettingAnswer<K>,
     repoGuides: (ws, userId) => repoGuides(db, sources, userId, ws),
     taskGit: (ws, userId, taskId) =>
       inWorkspace(db, userId, ws, async (tx) => {

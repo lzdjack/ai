@@ -74,7 +74,7 @@ async function cannot(
   return no.text || null;
 }
 
-const parametersOf = (a: Action): TObject =>
+export const parametersOf = (a: Action): TObject =>
   Type.Object(
     Object.fromEntries(
       Object.entries(a.input.properties).filter(

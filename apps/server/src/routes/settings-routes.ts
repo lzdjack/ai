@@ -54,6 +54,14 @@ import {
   revokeAiRule,
 } from '../actions/settings/ai.ts';
 import {
+  aiSites,
+  aiVision,
+  releaseAiAction,
+  sitesArgs,
+  tryAi,
+} from '../actions/settings/ai-reach.ts';
+import {
+  checkRunnerAddress,
   drainRunner,
   renameRunnerAction,
   revokeRunnerAction,
@@ -69,7 +77,6 @@ import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { loginClient } from '../service/request-source.ts';
 import * as retention from '../service/evidence-retention-service.ts';
 import * as ownerPolicy from '../service/project-owner-policy-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
@@ -135,17 +142,13 @@ export function settingsRoutes(
     {
       schema: {
         params: Ws,
+        headers: ActionHeaders,
         body: CheckRunnerConnectRequest,
         response: { 200: RunnerConnectCheck },
       },
     },
-    (req) =>
-      connect.checkRunnerConnect(
-        db,
-        user(req),
-        p(req).ws,
-        (req.body as CheckRunnerConnectRequest).url,
-      ),
+    async (req) =>
+      (await act(req, checkRunnerAddress, req.body as CheckRunnerConnectRequest)).found,
   );
   app.post(
     R,
@@ -267,11 +270,18 @@ export function settingsRoutes(
   app.put(`${AI}/gateway`, { schema: { params: Ws, body: SetAiGatewayRequest } }, async (req) =>
     ai.setAiGateway(db, proxy, user(req), p(req).ws, req.body as SetAiGatewayRequest),
   );
-  app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
-    ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  app.post(
+    `${AI}/try`,
+    { schema: { params: Ws, headers: ActionHeaders } },
+    async (req) => (await act(req, tryAi, {})).try,
   );
-  app.put(`${AI}/vision`, { schema: { params: Ws, body: SetAiVisionRequest } }, async (req) =>
-    ai.setAiVision(db, proxy, user(req), p(req).ws, req.body as SetAiVisionRequest),
+  app.put(
+    `${AI}/vision`,
+    { schema: { params: Ws, headers: ActionHeaders, body: SetAiVisionRequest } },
+    async (req) => {
+      const { error, said } = await act(req, aiVision, req.body as SetAiVisionRequest);
+      return { settings: await ai.getAiSettings(db, proxy, user(req), p(req).ws), error, said };
+    },
   );
 
   // ---------- 全局 AI · 服务端电脑的出网规则 (AC4d-3) ----------
@@ -282,15 +292,13 @@ export function settingsRoutes(
   );
   app.put(
     E,
-    { schema: { params: Ws, body: UpdateAiEgressRequest, response: Egress } },
-    async (req) =>
-      egress.updateAiEgress(
-        db,
-        s.masterKey,
-        user(req),
-        p(req).ws,
-        req.body as UpdateAiEgressRequest,
-      ),
+    {
+      schema: { params: Ws, headers: ActionHeaders, body: UpdateAiEgressRequest, response: Egress },
+    },
+    async (req) => {
+      await act(req, aiSites, sitesArgs(req.body as UpdateAiEgressRequest));
+      return egress.getAiEgress(db, user(req), p(req).ws);
+    },
   );
 
   app.get(
@@ -345,14 +353,18 @@ export function settingsRoutes(
   app.post(
     `${G}/blocked/:id/release`,
     {
-      schema: { params: Item, body: ReleaseAiBlockedRequest, response: { 200: AiBlockedItem } },
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: ReleaseAiBlockedRequest,
+        response: { 200: AiBlockedItem },
+      },
     },
-    async (req) =>
-      guard.releaseAiBlocked(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id, {
-        waker,
-        via: loginClient(),
-        strongAuth: (req.body as ReleaseAiBlockedRequest).strong_auth === true,
-      }),
+    async (req) => {
+      const { id } = p(req);
+      await act(req, releaseAiAction, { blocked: id, ...(req.body as ReleaseAiBlockedRequest) });
+      return guard.aiBlockedItem(db, user(req), p(req).ws, id);
+    },
   );
 
   // ---------- 全局 AI · 按单选模型 (M2f-2) ----------

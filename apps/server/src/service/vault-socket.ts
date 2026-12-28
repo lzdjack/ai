@@ -4,6 +4,7 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import { ApiFailure } from './errors.ts';
+import { isSettingJob, type SettingWho } from './vault-settings.ts';
 import type { Vault, VaultCodeAsk, VaultLogAsk, VaultPluginCall } from './vault.ts';
 
 const MAX_BODY = 1024 * 1024;
@@ -16,6 +17,8 @@ const CODE_MS = 30_000;
 const PLACES_MS = 60_000;
 /** a service's log is waited for 25 seconds (log-search.ts) */
 const LOG_MS = 40_000;
+/** a platform asked for a setting, as long as its whole list is waited for */
+const SETTING_MS = 150_000;
 
 type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
 
@@ -36,6 +39,9 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
       let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string } & {
         ask?: VaultCodeAsk;
         log?: VaultLogAsk;
+        who?: SettingWho;
+        job?: string;
+        setting?: unknown;
         query?: string;
         limit?: number;
         path?: string;
@@ -66,12 +72,17 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                     ? () => v.remotePlaces(body.ask!)
                     : req.method === 'POST' && req.url === '/search-log' && body.log
                       ? () => v.searchLog(body.log!, left.signal)
-                      : null;
+                      : req.method === 'POST' &&
+                          req.url === '/setting' &&
+                          body.who &&
+                          isSettingJob(body.job)
+                        ? () => v.setting(body.who!, body.job as never, body.setting as never)
+                        : null;
       // the turn was stopped: whoever is asked for it is left too
       const left = new AbortController();
       res.on('close', () => left.abort());
       if (!run) return send(404);
-      run().then(
+      (run() as Promise<unknown>).then(
         (ok) => send(200, { ok }),
         (e: unknown) => {
           if (left.signal.aborted) return;
@@ -123,6 +134,7 @@ export function vaultClient(socketPath: string): Vault {
     remotePlaces: (ask) => call('/remote-places', { ask }, PLACES_MS),
     searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
     searchLog: (log, signal) => call('/search-log', { log }, LOG_MS, signal),
+    setting: (who, job, setting) => call('/setting', { who, job, setting }, SETTING_MS) as never,
     readPlace: (ask, path, from, to) => call('/read-place', { ask, path, from, to }, CODE_MS),
   };
 }

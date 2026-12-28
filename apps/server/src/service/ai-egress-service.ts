@@ -13,7 +13,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   aiEgressEvents,
   aiEnvironments,
@@ -25,11 +25,12 @@ import {
   type AiEgressStored,
 } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
-import { canEdit, need, rowToChange } from './ai-settings-service.ts';
+import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
-import { secretColumns } from './secrets.ts';
+import { namedIn } from './named.ts';
+import type { SecretColumns } from './secrets.ts';
 import { ticketNo } from './ticket-service.ts';
 
 const RECENT = 20;
@@ -217,84 +218,138 @@ async function toWire(
   });
 }
 
-export async function updateAiEgress(
-  db: Db,
-  masterKey: Buffer,
-  userId: string,
-  ws: string,
-  req: UpdateAiEgressRequest,
-): Promise<AiEgressView> {
-  const envs = new Set<string>();
-  for (const r of req.rules) {
-    if (!r.secret_env) continue;
-    if (RESERVED.has(r.secret_env) || r.secret_env.startsWith('CC_'))
-      throw new ApiFailure(400, 'ai_egress.env_reserved', { env: r.secret_env });
-    if (envs.has(r.secret_env))
-      throw new ApiFailure(400, 'ai_egress.env_repeated', { env: r.secret_env });
-    envs.add(r.secret_env);
-  }
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s } = await rowToChange(tx, ctx);
-    const before = s.egress?.rules ?? [];
-    const kept = new Set<string>();
-    const rules: AiEgressStored['rules'] = [];
-    for (const r of req.rules) {
-      const id = r.id ?? crypto.randomUUID();
-      const old = before.find((b) => b.id === id);
-      let secretId: string | null = null;
-      let setBy: string | null = null;
-      let setAt: string | null = null;
-      if (r.secret_env) {
-        if (r.secret_value) {
-          const cols = await secretColumns(tx, masterKey, { value: r.secret_value });
-          secretId = (
-            await insertRow(tx, ctx, secretItems, {
-              credentialClass: 'workspace_secret',
-              ...cols,
-            })
-          ).id;
-          setBy = userId;
-          setAt = new Date().toISOString();
-        } else if (old?.secret_id) {
-          secretId = old.secret_id;
-          setBy = old.secret_set_by;
-          setAt = old.secret_set_at;
-          kept.add(secretId);
-        } else throw new ApiFailure(400, 'ai_egress.secret_required', { host: r.host });
-      }
-      rules.push({
+/** 一条规则，不带密钥的值 */
+export type EgressSite = Omit<UpdateAiEgressRequest['rules'][number], 'secret_value'>;
+type SiteWords = Partial<Pick<EgressSite, 'path_prefix' | 'write' | 'kinds' | 'note'>>;
+/** 页面送来整张表（`rules`）；说话只说要加、要改、要删的那几条 */
+export interface EgressChange {
+  add?: ({ host: string } & SiteWords)[];
+  change?: ({ site: string; host?: string } & SiteWords)[];
+  remove?: string[];
+  upload_limit_mb?: number;
+  rules?: EgressSite[];
+}
+interface EgressTable {
+  upload_limit_mb: number;
+  rules: EgressSite[];
+}
+
+/** 人说的是哪一条：主机名，不是整站的连路径 */
+export const siteName = (r: Pick<EgressSite, 'host' | 'path_prefix'>) =>
+  `${r.host}${r.path_prefix === '/' ? '' : r.path_prefix}`;
+
+/** 照要改的算出改完是什么样；页面和说话都从这里过 */
+export async function plannedEgress(
+  tx: Tx,
+  a: EgressChange,
+): Promise<{ now: EgressTable; next: EgressTable }> {
+  const [row] = await tx.select({ egress: aiSettings.egress }).from(aiSettings);
+  const now: EgressTable = {
+    upload_limit_mb: row?.egress?.upload_limit_mb ?? AI_EGRESS_DEFAULT_UPLOAD_MB,
+    rules: (row?.egress?.rules ?? []).map(
+      ({ id, host, path_prefix, write, kinds, secret_env, note }) => ({
         id,
-        host: r.host.toLowerCase(),
-        path_prefix: r.path_prefix,
-        write: r.write,
-        kinds: r.kinds,
-        secret_env: r.secret_env,
-        secret_id: secretId,
-        secret_set_by: setBy,
-        secret_set_at: setAt,
-        note: r.note.trim(),
+        host,
+        path_prefix,
+        write,
+        kinds,
+        secret_env,
+        note,
+      }),
+    ),
+  };
+  const find = (said: string) =>
+    namedIn(
+      now.rules.map((r) => ({ id: r.id!, name: siteName(r) })),
+      said,
+      'ai_egress.rule',
+    ).id;
+  let rules = a.rules?.map((r) => ({ ...r, host: r.host.toLowerCase(), note: r.note.trim() }));
+  if (!rules) {
+    const gone = new Set((a.remove ?? []).map(find));
+    const changed = new Map((a.change ?? []).map(({ site, ...c }) => [find(site), c]));
+    rules = now.rules
+      .filter((r) => !gone.has(r.id!))
+      .map((r) => {
+        const c = changed.get(r.id!);
+        // 真的密钥会跟着发到新地址去：要人自己在页面上改
+        if (c?.host && c.host !== r.host && r.secret_env)
+          throw new ApiFailure(409, 'ai_egress.secret_moves', { host: r.host });
+        return c ? { ...r, ...c } : r;
       });
+    for (const s of a.add ?? [])
+      rules.push({
+        path_prefix: '/',
+        write: false,
+        kinds: ['task'],
+        secret_env: null,
+        note: '',
+        ...s,
+      });
+  }
+  const envs = new Set<string>();
+  for (const { secret_env: env } of rules) {
+    if (!env) continue;
+    if (RESERVED.has(env) || env.startsWith('CC_'))
+      throw new ApiFailure(400, 'ai_egress.env_reserved', { env });
+    if (envs.has(env)) throw new ApiFailure(400, 'ai_egress.env_repeated', { env });
+    envs.add(env);
+  }
+  return { now, next: { upload_limit_mb: a.upload_limit_mb ?? now.upload_limit_mb, rules } };
+}
+
+/** `sealed`：人这次填的密钥，封好的，按第几条；没填的留着原来的 */
+export async function saveEgress(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  { upload_limit_mb, rules: next }: EgressTable,
+  sealed: Record<string, SecretColumns>,
+  rev?: number,
+): Promise<void> {
+  const { s } = await rowToChange(tx, ctx);
+  const before = s.egress?.rules ?? [];
+  const kept = new Set<string>();
+  const rules: AiEgressStored['rules'] = [];
+  for (const [i, r] of next.entries()) {
+    const id = r.id ?? crypto.randomUUID();
+    const old = before.find((b) => b.id === id);
+    let secret: Pick<
+      AiEgressStored['rules'][number],
+      'secret_id' | 'secret_set_by' | 'secret_set_at'
+    > = { secret_id: null, secret_set_by: null, secret_set_at: null };
+    const typed = r.secret_env ? sealed[i] : undefined;
+    if (typed) {
+      const { id: secret_id } = await insertRow(tx, ctx, secretItems, {
+        credentialClass: 'workspace_secret',
+        ...typed,
+      });
+      secret = { secret_id, secret_set_by: userId, secret_set_at: new Date().toISOString() };
+    } else if (r.secret_env) {
+      if (!old?.secret_id) throw new ApiFailure(400, 'ai_egress.secret_required', { host: r.host });
+      kept.add(old.secret_id);
+      const { secret_id, secret_set_by, secret_set_at } = old;
+      secret = { secret_id, secret_set_by, secret_set_at };
     }
-    await updateRow(
-      tx,
-      ctx,
-      aiSettings,
-      s.id,
-      { egress: { upload_limit_mb: req.upload_limit_mb, rules } },
-      { expectedRev: req.rev },
-    );
-    // values no rule uses any more are wiped
-    for (const b of before)
-      if (b.secret_id && !kept.has(b.secret_id))
-        await updateRow(
-          tx,
-          ctx,
-          secretItems,
-          b.secret_id,
-          { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
-          { revertMode: 'non_revertible' },
-        );
-    return view(tx, userId);
-  });
+    rules.push({ ...r, id, ...secret });
+  }
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    { egress: { upload_limit_mb, rules } },
+    { expectedRev: rev },
+  );
+  // values no rule uses any more are wiped
+  for (const b of before)
+    if (b.secret_id && !kept.has(b.secret_id))
+      await updateRow(
+        tx,
+        ctx,
+        secretItems,
+        b.secret_id,
+        { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
+        { revertMode: 'non_revertible' },
+      );
 }

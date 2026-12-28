@@ -1,11 +1,15 @@
 // 执行器：改名字、暂停接活做完能撤回；改连接地址、改能不能开电脑、停用先确认。登记新的要人到那台机器上做。
 import {
+  CheckRunnerConnectRequest,
   RenameRunnerRequest,
   RunnerComputerSlots,
   SaveRunnerConnectRequest,
   type RunnerComputerSlots as Slots,
+  type RunnerConnectCheck,
 } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
+import { ApiFailure } from '../../service/errors.ts';
+import { inWorkspace } from '../../service/iam-service.ts';
 import { tr } from '../../service/i18n.ts';
 import {
   computersSettable,
@@ -19,6 +23,7 @@ import {
   updateRunnerComputers,
 } from '../../service/runner-admin-service.ts';
 import {
+  checkRunnerConnect,
   normalizeRunnerUrl,
   savedRunnerUrl,
   saveRunnerConnect,
@@ -252,5 +257,60 @@ export const runnerAddress = defineAction({
       address(await savedRunnerUrl(tx, w.id)),
       address(a.url && normalizeRunnerUrl(a.url)),
     ),
+  }),
+});
+
+type Checked = { url: string; found: RunnerConnectCheck };
+
+export const checkRunnerAddress = defineAction({
+  ...same,
+  id: 'settings.check_runner_address',
+  description:
+    '让云匠服务器自己打开执行器连接地址，看打不打得开、证书是不是自签的。只看，不改地址。',
+  use_when: '人问执行器连接地址通不通，或者想换地址前先试一下。',
+  not_for: '改这个地址；看某一台执行器在不在线；测试连接器。',
+  examples: [
+    { say: '执行器的连接地址能打开吗', args: {} },
+    {
+      say: '先试试 http://localhost:8080 执行器能不能连',
+      args: { url: 'http://localhost:8080' },
+    },
+    { say: '检查一下执行器连接地址', args: {} },
+  ],
+  input: Type.Object(
+    {
+      url: Type.Optional(
+        Type.String({
+          ...CheckRunnerConnectRequest.properties.url,
+          description: '要试的地址，用人说的原样；人没说就不写，试现在用的',
+        }),
+      ),
+    },
+    closed,
+  ),
+  level: 'direct',
+  on: SPACE,
+  ref: null,
+  check: (tx, _userId, w, a) =>
+    refusalFrom(async () => {
+      if (!a) return;
+      if (a.url) return void normalizeRunnerUrl(a.url);
+      if (!(await savedRunnerUrl(tx, w.id))) throw new ApiFailure(409, 'runner.connect_none');
+    }),
+  async prepare(host, who, w, a): Promise<Checked> {
+    const url =
+      a.url ?? (await inWorkspace(host.db, who.userId, who.ws, (tx) => savedRunnerUrl(tx, w.id)))!;
+    return { url: normalizeRunnerUrl(url), found: await checkRunnerConnect(url) };
+  },
+  async run(_tx, _ctx, _userId, _w, _a, { prepared }) {
+    const { url, found } = prepared as Checked;
+    const how = found.reachable
+      ? tr(found.self_signed ? 'ai.card.runner.opens_own' : 'ai.card.runner.opens')
+      : tr(`ex.addr.why.${found.error}`);
+    return { address: url, how, found };
+  },
+  card: async (tx, _userId, w, a) => ({
+    text: tr('ai.card.runner.check_address'),
+    fields: [row('address', a.url ?? (await savedRunnerUrl(tx, w.id)) ?? '')],
   }),
 });

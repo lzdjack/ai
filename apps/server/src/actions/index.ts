@@ -16,6 +16,7 @@ import {
   editAiRoute,
   revokeAiRule,
 } from './settings/ai.ts';
+import { aiSites, aiVision, releaseAiAction, tryAi } from './settings/ai-reach.ts';
 import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
 import { deleteLog, logSettings, openLogs } from './settings/logs.ts';
@@ -27,6 +28,7 @@ import {
   toggleSkill,
 } from './settings/project.ts';
 import {
+  checkRunnerAddress,
   drainRunner,
   renameRunnerAction,
   revokeRunnerAction,
@@ -64,6 +66,7 @@ export const ACTIONS = checkActions([
   runnerComputers,
   revokeRunnerAction,
   runnerAddress,
+  checkRunnerAddress,
   // 设置 · 来源采集、连接器
   collectNowAction,
   deleteTriggerAction,
@@ -76,4 +79,8 @@ export const ACTIONS = checkActions([
   editAiRoute,
   deleteAiRoute,
   changeTeamAgent,
+  aiSites,
+  releaseAiAction,
+  aiVision,
+  tryAi,
 ]);

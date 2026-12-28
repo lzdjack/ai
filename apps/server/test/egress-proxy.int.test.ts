@@ -8,11 +8,8 @@ import tls from 'node:tls';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDb, type Db } from '../src/db/client.ts';
-import {
-  getAiEgress,
-  listAiEgressEvents,
-  updateAiEgress,
-} from '../src/service/ai-egress-service.ts';
+import { getAiEgress, listAiEgressEvents } from '../src/service/ai-egress-service.ts';
+import { updateAiEgress } from './ai-setting.ts';
 import { setMyCodeHostWrite } from '../src/service/ai-guard-service.ts';
 import {
   egressPlaceholder,

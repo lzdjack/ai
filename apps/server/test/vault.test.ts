@@ -53,6 +53,9 @@ describe('凭据宿主', () => {
         a.place === 'p'
           ? { looked: true, items: [{ path: 'a.ts', line: limit, text: query }] }
           : null,
+      setting: () => {
+        throw new Error('not asked here');
+      },
       readPlace: async () => ({ looked: false, reason: 'timeout' }),
       remotePlaces: async () => ({ items: [], complete: false }),
       // answers only once the one asking has left

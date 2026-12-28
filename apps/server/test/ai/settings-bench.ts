@@ -1,6 +1,8 @@
 // 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
 // 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
 import type {
+  AiEgressView,
+  RunnerConnectInfo,
   AiGuard,
   AiGuardView,
   AiSettingsView,
@@ -15,6 +17,7 @@ import type {
   WorkflowGraph,
   WorkflowTemplateView,
 } from '@cloudcraft/core-protocol';
+import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import {
@@ -27,6 +30,7 @@ import {
   triggers,
 } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
+import type { ModelProxy } from '../../src/service/model-proxy.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
 import { createSkill } from '../../src/service/skill-service.ts';
 import type { SourceSettings } from '../../src/service/source-service.ts';
@@ -228,11 +232,60 @@ async function aiInUse(su: pg.Pool, s: Space, picked: Map<string, string>) {
           [s.workspaceId, s.userId, action],
         ),
       );
+    for (const action of ['清理旧分支', '给客户群发通知'])
+      picked.set(
+        action,
+        await one(
+          `insert into ai_blocked_actions (workspace_id, session_id, call_key, owner_user_id, kind,
+             tool_name, tier, action_digest, action, detail, reason)
+           values ($1, gen_random_uuid(), $3, $2, 'rule', 'demo', 'external_write', $3, $3, '', '空间的规则拦下的')
+           returning id`,
+          [s.workspaceId, s.userId, action],
+        ),
+      );
+    const site = randomUUID();
+    picked.set('api.example.com', site);
+    await c.query(
+      `insert into ai_settings (workspace_id, egress, vision_models) values ($1, $2, $3)`,
+      [
+        s.workspaceId,
+        JSON.stringify({
+          upload_limit_mb: 20,
+          rules: [
+            {
+              id: site,
+              host: 'api.example.com',
+              path_prefix: '/',
+              write: false,
+              kinds: ['task'],
+              secret_env: null,
+              secret_id: null,
+              secret_set_by: null,
+              secret_set_at: null,
+              note: '',
+            },
+          ],
+        }),
+        JSON.stringify([{ api: 'openai-completions', address: 'server:demo', model: 'model-b' }]),
+      ],
+    );
     await c.query('commit');
   } finally {
     c.release();
   }
 }
+
+/** 演示用的模型服务：问什么都通 */
+export const demoProxy = {
+  info: async () => ({
+    api: 'openai-completions',
+    model: 'model-a',
+    address: 'demo',
+    port: 1,
+    key: { public_key: '', fingerprint: '' },
+  }),
+  try: async () => ({ ok: true, ms: 5, error: null }),
+} as unknown as ModelProxy;
 
 const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   'settings.recheck': () => ({
@@ -349,6 +402,57 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
     url: '/runners/connect',
     body: { url: args.url },
   }),
+  'settings.check_runner_address': async ({ args, get }) => ({
+    url: '/runners/connect/check',
+    body: { url: args.url ?? (await get<RunnerConnectInfo>('/runners/connect')).url },
+  }),
+  'settings.ai_sites': async ({ args, id, get }) => {
+    const v = await get<AiEgressView>('/ai-egress');
+    const gone = ((args.remove ?? []) as string[]).map(id);
+    const changed = new Map(
+      ((args.change ?? []) as Args[]).map(({ site, ...c }) => [id(site), c] as const),
+    );
+    return {
+      method: 'PUT',
+      url: '/ai-egress',
+      body: {
+        rev: v.rev,
+        upload_limit_mb: args.upload_limit_mb ?? v.upload_limit_mb,
+        rules: [
+          ...v.rules
+            .filter((r) => !gone.includes(r.id))
+            .map(({ secret, id: at, host, path_prefix, write, kinds, note }) => ({
+              id: at,
+              host,
+              path_prefix,
+              write,
+              kinds,
+              note,
+              secret_env: secret?.env ?? null,
+              ...changed.get(at),
+            })),
+          ...((args.add ?? []) as Args[]).map((r) => ({
+            path_prefix: '/',
+            write: false,
+            kinds: ['task'],
+            secret_env: null,
+            note: '',
+            ...r,
+          })),
+        ],
+      },
+    };
+  },
+  'settings.release_ai_action': ({ args, id }) => ({
+    url: `/ai-guard/blocked/${id(args.blocked)}/release`,
+    body: {},
+  }),
+  'settings.ai_vision': ({ args }) => ({
+    method: 'PUT',
+    url: '/ai-settings/vision',
+    body: { model: args.model, on: args.on },
+  }),
+  'settings.try_ai': () => ({ url: '/ai-settings/try' }),
   'settings.collect_now': ({ args, id }) => ({
     url: `/connectors/${id(args.connector)}/collect`,
   }),
@@ -442,8 +546,21 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
     ),
 };
 
+const MORE: Record<string, Partial<Stage>> = {
+  'settings.try_ai': { unlogged: true },
+  'settings.release_ai_action': { held: true },
+  'settings.check_runner_address': {
+    asks: true,
+    ready: async ({ s, su }) => {
+      await su.query('update workspaces set runner_server_url = $2 where id = $1', [
+        s.workspaceId,
+        'http://127.0.0.1:9',
+      ]);
+    },
+  },
+};
 export const SETTINGS_STAGES: Record<string, Stage> = Object.fromEntries(
-  Object.entries(BUTTONS).map(([id, press]) => [id, { press: async (x) => press(x) }]),
+  Object.entries(BUTTONS).map(([id, press]) => [id, { press: async (x) => press(x), ...MORE[id] }]),
 );
 
 const modelRoute = async (id: string, get: PageAt['get']) =>

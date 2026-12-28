@@ -6,6 +6,7 @@ import type { TicketDetail } from '@cloudcraft/core-protocol';
 import type { TurnEvent } from '@cloudcraft/sdk';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
+import { parametersOf } from '../../src/ai/action-tools.ts';
 import { tr } from '../../src/service/i18n.ts';
 import { actionBench, besidesCard, differences, type ActionBench } from './action-bench.ts';
 import { asked } from './model.ts';
@@ -41,8 +42,11 @@ const sameNo = (code: string | null) => code?.replace('.named_', '.');
 export const checkActions = (actions: readonly Action[]) =>
   describe.each(actions.map((a) => [a.id, a] as const))('%s', (_id, a) => {
     it('这些要人自己填的内容，下面查得到', () => {
-      // 要人自己填：第一个这样的操作登记时，把它那几条检查一起补上（docs/10 §14.2）
-      expect(a.by_person ?? []).toEqual([]);
+      // 要人自己填的：例子里没有，AI 也看不到有这一项（填了以后记不记原文，看登记它的那个测试）
+      const mine = a.by_person ?? [];
+      const shown = Object.keys(parametersOf(a).properties);
+      expect(shown.filter((k) => (mine as readonly string[]).includes(k))).toEqual([]);
+      expect(a.examples.filter((x) => mine.some((k) => k in args(x)))).toEqual([]);
       expect(b.waysToPress(a).length).toBeGreaterThan(0);
       // 「同一个编号、内容换了」要用第二个例子
       expect(a.examples.length).toBeGreaterThan(1);
@@ -61,7 +65,7 @@ export const checkActions = (actions: readonly Action[]) =>
           expect.arrayContaining(['action_runs', ...(logs ? ['events'] : [])]),
         );
         // 不只是记了一笔：真的改了东西
-        expect(Object.keys(byTalk.changes).length).toBeGreaterThan(1);
+        expect(Object.keys(byTalk.changes).length > 1).toBe(!b.asks(a));
         expect(await b.runs(talked)).toMatchObject([
           {
             action: a.id,
@@ -195,8 +199,11 @@ export const checkActions = (actions: readonly Action[]) =>
         expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
       expect(await b.runs(s)).toEqual([]);
       const { press } = b.waysToPress(a)[0]!;
-      expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBeNull();
-      expect(await b.runs(s)).toHaveLength(1);
+      const held = b.held(a);
+      expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBe(
+        held ? 'ai.read_only' : null,
+      );
+      expect(await b.runs(s)).toHaveLength(held ? 0 : 1);
     }, 60_000);
 
     if (a.level === 'undoable')

@@ -30,7 +30,6 @@ import {
 } from '../db/schema/index.ts';
 import { settleLaterNotice } from '../ai/card-notice.ts';
 import { codeHostWriteOn, guardOf, LATER, laterOf, laterWords, READ_ONLY } from '../ai/guard.ts';
-import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
@@ -355,17 +354,93 @@ function reasonText(reason: string): string {
 }
 
 /**
- * 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了。修单时先没做的（§16.20.1 U3）放行后马上叫醒当时那个
- * 会话去做；空间要求验证本人的那一档、手机上看不全的，和确认卡一样管。
+ * 被拦下、还能放行的，新的在前，自己看得到的那些；页面点的那一条（`id`）不管能不能放都给，由 assertReleasable 说
+ * 为什么不能。`name`：人和 AI 说的是做什么、对什么做
  */
-export async function releaseAiBlocked(
+export async function releasable(tx: Tx, userId: string, id: string | null, lock = false) {
+  const b = aiBlockedActions;
+  const admin = await canEdit(tx, userId);
+  const q = tx
+    .select()
+    .from(b)
+    .where(
+      and(
+        admin ? undefined : eq(b.ownerUserId, userId),
+        id
+          ? eq(b.id, id)
+          : and(
+              isNull(b.releasedAt),
+              inArray(b.kind, RELEASABLE),
+              gte(b.createdAt, new Date(Date.now() - BLOCKED_DAYS * DAY_MS)),
+            ),
+      ),
+    )
+    .orderBy(desc(b.createdAt), desc(b.id));
+  const rows = await (lock ? q.for('update') : q);
+  return rows.map((r) => {
+    const item = blockedItem(r, null, null, userId, admin);
+    return { ...r, detail: item.detail, name: [r.action, item.detail].filter(Boolean).join(' · ') };
+  });
+}
+type Releasable = Awaited<ReturnType<typeof releasable>>[number];
+
+/** 现在能不能放：修单时先没做的，空间要求验证本人的那一档和确认卡一样管 */
+export async function assertReleasable(tx: Tx, userId: string, b: Releasable, strongAuth: boolean) {
+  if (!blockedItem(b, null, null, userId, await canEdit(tx, userId)).can_release)
+    throw new ApiFailure(409, 'ai.cannot_release');
+  if (b.releasedAt) return;
+  if ((await guardOf(tx)).read_only) throw new ApiFailure(409, 'ai.read_only');
+  if (b.kind === 'later' && !strongAuth && (await laterStrongAuth(tx, b.tier)))
+    throw new ApiFailure(409, 'ai.later_strong_auth');
+}
+
+/**
+ * 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了。修单时先没做的（§16.20.1 U3）放行后要叫醒当时那个
+ * 会话去做，返回它；手机上看不全的不能在手机上点。
+ */
+export async function releaseBlocked(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  { id, kind, releasedAt }: Releasable,
+  via: 'pc' | 'mobile',
+): Promise<string | null> {
+  if (releasedAt) return null;
+  const [r] = await tx.select().from(aiBlockedActions).where(eq(aiBlockedActions.id, id));
+  const later = kind === 'later';
+  if (later && via === 'mobile' && laterPcOnly(r!)) throw new ApiFailure(409, 'ai.later_on_pc');
+  const [b] = await tx
+    .update(aiBlockedActions)
+    .set({
+      releasedAt: sql`now()`,
+      releasedBy: userId,
+      releasedVia: via,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(aiBlockedActions.id, id))
+    .returning();
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'update',
+    entityType: 'ai_blocked_actions',
+    entityId: id,
+    before: null,
+    after: { action: b!.action },
+    revertMode: 'non_revertible',
+  });
+  if (!later) return null;
+  await settleLaterNotice(tx, ctx.workspaceId, b!);
+  return doLater(tx, b!);
+}
+
+/** 放行以后页面上的那一条 */
+export function aiBlockedItem(
   db: Db,
   userId: string,
   ws: string,
   id: string,
-  o: { waker: AiWaker; via: 'pc' | 'mobile'; strongAuth: boolean },
 ): Promise<AiBlockedItem> {
-  const { item, wake } = await inWorkspace(db, userId, ws, async (tx) => {
+  return inWorkspace(db, userId, ws, async (tx) => {
     const admin = await canEdit(tx, userId);
     const [r] = await tx
       .select({ b: aiBlockedActions, title: aiSessions.title, user: users.displayName })
@@ -379,33 +454,8 @@ export async function releaseAiBlocked(
         ),
       );
     if (!r) throw new ApiFailure(404, 'ai.blocked_not_found');
-    const item = blockedItem(r.b, r.title, r.user, userId, admin);
-    if (!item.can_release) throw new ApiFailure(409, 'ai.cannot_release');
-    if (item.released) return { item, wake: null };
-    if ((await guardOf(tx)).read_only) throw new ApiFailure(409, 'ai.read_only');
-    const later = r.b.kind === 'later';
-    if (later && o.via === 'mobile' && laterPcOnly(r.b))
-      throw new ApiFailure(409, 'ai.later_on_pc');
-    if (later && !o.strongAuth && (await laterStrongAuth(tx, r.b.tier)))
-      throw new ApiFailure(409, 'ai.later_strong_auth');
-    const [b] = await tx
-      .update(aiBlockedActions)
-      .set({
-        releasedAt: sql`now()`,
-        releasedBy: userId,
-        releasedVia: o.via,
-        updatedAt: sql`now()`,
-      })
-      .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
-      .returning();
-    if (b && later) await settleLaterNotice(tx, ws, b);
-    return {
-      item: blockedItem(b ?? r.b, r.title, r.user, userId, admin),
-      wake: b && later ? await doLater(tx, b) : null,
-    };
+    return blockedItem(r.b, r.title, r.user, userId, admin);
   });
-  if (wake) o.waker.wake(wake);
-  return item;
 }
 
 /**

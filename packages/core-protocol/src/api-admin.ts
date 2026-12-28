@@ -416,6 +416,7 @@ export const AUDIT_TYPES = [
   'access_keys',
   'ai_agent_profiles',
   'ai_allow_rules',
+  'ai_blocked_actions',
   'layout.preview_as',
   'rollbacks',
   AUDIT_EXPORT_TYPE,

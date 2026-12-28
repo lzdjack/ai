@@ -50,6 +50,10 @@ export interface Stage {
   anyone?: true;
   /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
   unlogged?: true;
+  /** 只问一下，除了记一笔什么都不改 */
+  asks?: true;
+  /** 「AI 只能看」打开时，页面上的按钮也做不了 */
+  held?: true;
   /** 做完能撤回的：查它改的东西现在是什么样，$1 是空间；不写就看各项设置 */
   now?: string;
 }

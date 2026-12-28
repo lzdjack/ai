@@ -141,13 +141,9 @@ function peerChain(host: string, port: number, timeoutMs: number) {
  * go there, and the server answers there behind whatever proxy the deployment puts in front.
  */
 export async function checkRunnerConnect(
-  db: Db,
-  userId: string,
-  ws: string,
   raw: string,
   timeoutMs = 5000,
 ): Promise<RunnerConnectCheck> {
-  await inWorkspace(db, userId, ws, (tx) => need(tx, userId));
   const url = normalizeRunnerUrl(raw);
   const u = new URL(url);
   let self_signed: RunnerConnectCheck['self_signed'] = null;

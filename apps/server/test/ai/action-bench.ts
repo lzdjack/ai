@@ -59,7 +59,7 @@ import { STAGES, type Press } from './action-stages.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
-import { settledProject } from './settings-bench.ts';
+import { demoProxy, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
 export type Example = Action['examples'][number];
@@ -92,6 +92,7 @@ const TALK =
 /** 只说明「从哪来」的几项（单独核对），和每次都不同的编号 */
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],
+  ai_blocked_actions: ['released_via'],
   events: ['client_source', 'seq', 'txid'],
   action_runs: [
     'client_source',
@@ -235,6 +236,7 @@ export async function actionBench(o: BenchOptions = {}) {
     accounts: settings,
     sources,
     plugins,
+    modelProxy: demoProxy,
     ...o.app,
   });
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
@@ -246,6 +248,7 @@ export async function actionBench(o: BenchOptions = {}) {
     vault: localVault(workerDb, sources, plugins),
     plugins,
     evidenceDir,
+    proxy: demoProxy,
   };
   const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
@@ -962,7 +965,9 @@ export async function actionBench(o: BenchOptions = {}) {
     },
     /** 看得见单子的人就能做，还是要有权限 */
     anyone: (a: Action) => !!STAGES[a.id]!.anyone,
-    unlogged: (a: Action) => !!STAGES[a.id]!.unlogged,
+    unlogged: (a: Action) => !!STAGES[a.id]!.unlogged || !!STAGES[a.id]!.asks,
+    asks: (a: Action) => !!STAGES[a.id]!.asks,
+    held: (a: Action) => !!STAGES[a.id]!.held,
     /** 这个操作在页面上有哪几种按钮 */
     waysToPress: (a: Action) =>
       [
