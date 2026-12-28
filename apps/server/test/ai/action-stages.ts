@@ -1,0 +1,485 @@
+// 每个操作在演示空间里的两件事：单子怎么到能做这件事的那一步，页面上的按钮怎么点（docs/10 §14.2）。
+// 新登记一个操作，在这里加一行。
+import crypto from 'node:crypto';
+import type { DeliveryCard, SecondReview, TicketDetail } from '@cloudcraft/core-protocol';
+import type pg from 'pg';
+import { type ActorCtx, type Db, type Tx, withWorkspaceTx } from '../../src/db/client.ts';
+import {
+  connectors,
+  environments,
+  infoRequests,
+  platformConfirms,
+  projects,
+  releaseTasks,
+  requestFiles,
+  reviews,
+  triageResults,
+  verifyRuns,
+} from '../../src/db/schema/index.ts';
+import type { StoredTriageSuggestion } from '../../src/db/schema/triage.ts';
+import { insertRow } from '../../src/db/write.ts';
+import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
+import type { Space } from '../fixtures.ts';
+
+type Args = Record<string, unknown>;
+
+/** 演示空间准备好了，单子也建好了，还没到这个操作能做的那一步 */
+export interface Ready {
+  s: Space;
+  db: Db;
+  su: pg.Pool;
+  /** 例子里的单号 → 编号 */
+  items: Map<string, string>;
+  /** 例子里说到的名字 → 编号；页面上点的是哪一条，也记在这里 */
+  picked: Map<string, string>;
+  /** 在这个空间里但看不见这个项目的人 */
+  others: string[];
+  /** 加一位能看单子的人 */
+  person(name: string): Promise<string>;
+  /** 空间的主人先在页面上做一件别的事 */
+  press(action: string, args: Args): Promise<void>;
+}
+export interface Press {
+  method?: 'POST' | 'PUT';
+  url: string;
+  body?: object;
+  file?: { name: string; bytes: Buffer };
+}
+export interface Stage {
+  /** 单子从哪一步开始准备：修好了等审核（不写就是它）、正在修、刚建好还没开始 */
+  from?: 'in_review' | 'fixing' | 'new';
+  ready?(x: Ready): Promise<void>;
+  /** 例子里写不死的参数，说话的时候一起给 */
+  more?(picked: Map<string, string>): Args;
+  /** 页面上的按钮；这个例子页面上没有对应的按钮就是 null */
+  press(
+    t: TicketDetail,
+    args: Args,
+    picked: Map<string, string>,
+    items: Map<string, string>,
+  ): Press | null;
+  /** 看得见单子的人都能做：只有看不见的人做不了 */
+  anyone?: true;
+}
+
+const inSpace = (x: Ready, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
+  withWorkspaceTx(x.db, x.s, act);
+const roundIds = async (x: Ready) =>
+  (
+    await x.su.query<{ id: string; ticket_id: string }>(
+      'select id, ticket_id from rounds where ticket_id = any($1)',
+      [[...x.items.values()]],
+    )
+  ).rows;
+const setTickets = (x: Ready, set: string, more: unknown[] = []) =>
+  x.su.query(`update tickets set ${set} where id = any($1)`, [[...x.items.values()], ...more]);
+const lastRound = (t: TicketDetail) => t.rounds.at(-1)!;
+const review = (t: TicketDetail) => ({
+  round_no: lastRound(t).round_no,
+  delivery_digest: lastRound(t).delivery?.delivery_digest ?? '',
+  review_rev: lastRound(t).review_rev,
+});
+
+/** 审核通过了，还没开始发 */
+async function approved(x: Ready) {
+  await setTickets(x, "status = 'approved'");
+  const rounds = await roundIds(x);
+  await inSpace(x, async (tx, ctx) => {
+    for (const r of rounds)
+      await insertRow(tx, ctx, reviews, {
+        projectId: x.s.projectId,
+        roundId: r.id,
+        deliveryDigest: 'digest-1',
+        reviewRev: 0,
+        result: 'approved',
+        reviewerId: x.s.userId,
+      });
+  });
+}
+
+/** 分诊给过建议；`suggest`：每张单建议了什么 */
+const sorted =
+  (suggest?: (no: string, x: Ready) => StoredTriageSuggestion[]) =>
+  async (x: Ready): Promise<void> => {
+    x.picked.set('王敏', await x.person('王敏'));
+    await inSpace(x, async (tx, ctx) => {
+      for (const [i, name] of ['会员中心', '运营后台'].entries()) {
+        const p = await insertRow(tx, ctx, projects, { name, slug: `other-${i}` });
+        x.picked.set(name, p.id);
+      }
+      for (const [no, ticketId] of x.items) {
+        const r = await insertRow(tx, ctx, triageResults, {
+          ticketId,
+          runNo: 1,
+          trigger: 'created',
+          status: 'done',
+          suggestions: suggest?.(no, x) ?? [],
+          finishedAt: new Date(),
+        });
+        x.picked.set(`result:${no}`, r.id);
+      }
+    });
+  };
+
+/** AI 同事问了提单人两件事，走到哪一步 */
+const question =
+  (status: string, channel: string, keys: string[]) =>
+  async (x: Ready): Promise<void> => {
+    await sorted()(x);
+    await inSpace(x, async (tx, ctx) => {
+      for (const [no, ticketId] of x.items) {
+        const q = await insertRow(tx, ctx, infoRequests, {
+          ticketId,
+          triageResultId: x.picked.get(`result:${no}`)!,
+          keys,
+          channel,
+          status,
+          body: '请补充一下',
+        });
+        x.picked.set(`question:${no}`, q.id);
+      }
+    });
+  };
+
+/** 单子是从别的平台收来的 */
+async function collected(x: Ready, keys: Record<string, string>) {
+  await inSpace(x, async (tx, ctx) => {
+    const c = await insertRow(tx, ctx, connectors, {
+      name: '示例平台',
+      pluginId: 'demo-source',
+      category: 'ticket_source',
+    });
+    x.picked.set('connector', c.id);
+  });
+  for (const [no, id] of x.items)
+    await x.su.query(
+      'update tickets set connector_id = $2, external_id = $3, external_key = $4 where id = $1',
+      [id, x.picked.get('connector'), `ext-${no}`, keys[no] ?? `REQ-${no}`],
+    );
+}
+
+/** 另一个模型看过这一轮改动 */
+const secondLook = (second: Omit<SecondReview, 'at'>) => async (x: Ready) => {
+  const rounds = await roundIds(x);
+  await inSpace(x, async (tx, ctx) => {
+    for (const r of rounds)
+      await insertRow(tx, ctx, verifyRuns, {
+        projectId: x.s.projectId,
+        roundId: r.id,
+        verdict: {},
+        passed: true,
+        secondReview: { ...second, at: '2026-12-01T02:00:00.000Z' },
+      });
+  });
+};
+const doubt = (id: string, text: string) => ({
+  id,
+  doubt: text,
+  basis: '看了改动',
+  location: null,
+});
+
+const eachRunning =
+  (act: (tx: Tx, ctx: ActorCtx, x: Ready, id: string) => Promise<unknown>) => (x: Ready) =>
+    inSpace(x, async (tx, ctx) => {
+      for (const id of x.items.values()) await act(tx, ctx, x, id);
+    });
+const takenOver = eachRunning((tx, ctx, x, id) => takeOverIn(tx, ctx, x.s.userId, id, 'fix/mine'));
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(64, 1),
+]);
+/** 人在对话里发过的一张图 */
+async function sentPicture(x: Ready) {
+  await inSpace(x, async (tx, ctx) => {
+    const f = await insertRow(tx, ctx, requestFiles, {
+      uploadedBy: x.s.userId,
+      name: '截图.png',
+      sha256: crypto.createHash('sha256').update(PNG).digest('hex'),
+      contentType: 'image/png',
+      sizeBytes: PNG.length,
+    });
+    x.picked.set('picture', f.id);
+  });
+}
+
+/** 正式环境已经生效的单；别的只发到了测试 */
+async function live(x: Ready, nos: string[]) {
+  const rounds = await roundIds(x);
+  const { rows } = await x.su.query<{ id: string }>(
+    'select id from repos where workspace_id = $1',
+    [x.s.workspaceId],
+  );
+  await inSpace(x, async (tx, ctx) => {
+    const env = await insertRow(tx, ctx, environments, {
+      projectId: x.s.projectId,
+      envCode: 'prod',
+      name: '正式环境',
+      envTier: 'production',
+      entryUrl: 'http://prod.test/',
+      sortOrder: 0,
+    });
+    for (const no of nos.filter((n) => x.items.has(n)))
+      await insertRow(tx, ctx, releaseTasks, {
+        projectId: x.s.projectId,
+        seqNo: Number(no.slice(2)),
+        ticketId: x.items.get(no)!,
+        roundId: rounds.find((r) => r.ticket_id === x.items.get(no))!.id,
+        repoId: rows[0]!.id,
+        environmentId: env.id,
+        sourceBranch: `fix/main/${no}`,
+        status: 'effective',
+      });
+  });
+}
+
+/** 工单页的按钮：地址后半段和要带的内容 */
+const page =
+  (path: string, body?: (t: TicketDetail, args: Args) => object) =>
+  (t: TicketDetail, args: Args): Press => ({
+    url: `/tickets/${t.id}/${path}`,
+    ...(body ? { body: body(t, args) } : {}),
+  });
+const without = (args: Args, ...keys: string[]) =>
+  Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'item' && !keys.includes(k)));
+const rest = (_t: TicketDetail, args: Args) => without(args);
+const ask =
+  (path: string, body?: (args: Args) => object): Stage['press'] =>
+  (t, args, picked) => ({
+    url: `/tickets/${t.id}/info-requests/${picked.get(`question:${t.no}`)}/${path}`,
+    ...(body ? { body: body(args) } : {}),
+  });
+const triageField = (
+  t: TicketDetail,
+  picked: Map<string, string>,
+  field: unknown,
+  path: string,
+  body?: object,
+): Press => ({
+  url: `/tickets/${t.id}/triage/${picked.get(`result:${t.no}`)}/fields/${String(field)}/${path}`,
+  ...(body ? { body } : {}),
+});
+
+export const STAGES: Record<string, Stage> = {
+  'item.send_back': {
+    press: page('review', (t, args) => ({
+      decision: 'reject',
+      comment: args.comment,
+      ...review(t),
+    })),
+  },
+  'item.approve': {
+    async ready(x) {
+      for (const [no, id] of x.items)
+        if (no === 'M-3')
+          await x.su.query(
+            `update rounds set delivery_payload = jsonb_set(delivery_payload, '{checks}', $2)
+              where ticket_id = $1`,
+            [
+              id,
+              JSON.stringify([{ key: 'typecheck', ok: false } as DeliveryCard['checks'][number]]),
+            ],
+          );
+    },
+    press: page('review', (t, args) => ({ decision: 'approve', ...without(args), ...review(t) })),
+  },
+  'item.retry': {
+    from: 'fixing',
+    async ready(x) {
+      await setTickets(x, "status = 'needs_help'");
+      await x.su.query(
+        "update rounds set status = 'needs_help', help_reason = 'step_failed' where ticket_id = any($1)",
+        [[...x.items.values()]],
+      );
+    },
+    press: page('retry', rest),
+  },
+  'item.reopen': {
+    async ready(x) {
+      await approved(x);
+      // 交付之后项目换过流程：改动不变也能按新的再走一遍
+      await x.su.query(
+        `update rounds set workflow_template_version_id = null where ticket_id = any($1)`,
+        [[...x.items.values()]],
+      );
+      await x.su.query(
+        `insert into node_runs (workspace_id, project_id, flow_instance_id, node_key, attempt_no, status, result)
+         select f.workspace_id, f.project_id, f.id, n ->> 'key', 1, 'succeeded', '{}'
+           from flow_instances f, jsonb_array_elements(f.plan -> 'nodes') n
+          where f.ticket_id = any($1) and n ->> 'node_kind' = 'ai_agent'`,
+        [[...x.items.values()]],
+      );
+    },
+    press: page('reopen', (t, args) => ({ round_no: lastRound(t).round_no, ...without(args) })),
+  },
+  'item.stop': { from: 'fixing', press: page('stop') },
+  'item.restart': {
+    from: 'fixing',
+    ready: eachRunning((tx, ctx, x, id) => stopIn(tx, ctx, x.s.userId, id)),
+    press: page('restart'),
+  },
+  'item.take_over': { from: 'fixing', press: page('takeover') },
+  'item.give_back': { from: 'fixing', ready: takenOver, press: page('takeover/cancel') },
+  'item.hand_in': { from: 'fixing', ready: takenOver, press: page('self-delivery', rest) },
+  'item.complete': {
+    async ready(x) {
+      await approved(x);
+      await live(x, ['M-8']);
+    },
+    press: page('complete', rest),
+  },
+  'item.platform_done': {
+    async ready(x) {
+      await approved(x);
+      await collected(x, { 'M-12': 'OKR-412' });
+      await inSpace(x, async (tx, ctx) => {
+        for (const [no, ticketId] of x.items)
+          await insertRow(tx, ctx, platformConfirms, {
+            projectId: x.s.projectId,
+            ticketId,
+            connectorId: x.picked.get('connector')!,
+            externalId: `ext-${no}`,
+          });
+      });
+    },
+    press: page('platform-confirm', (t) => ({
+      external_id: t.platform_confirms[0]!.external_id,
+    })),
+  },
+  'item.recall_decide': {
+    async ready(x) {
+      await collected(x, {});
+      await setTickets(x, "source_recalled_at = now(), source_recall_kind = 'recalled'");
+    },
+    press: page('source-recall', rest),
+  },
+  'item.merge': {
+    press: (t, args, _picked, items) => ({
+      url: `/tickets/${t.id}/merge`,
+      body: { into: items.get(String(args.into)), rev: t.rev },
+    }),
+  },
+  'item.not_same': {
+    press: (t, args, _picked, items) => ({
+      url: `/tickets/${t.id}/not-same`,
+      body: { ticket_id: items.get(String(args.other)), rev: t.rev },
+    }),
+  },
+  'item.answer': {
+    from: 'new',
+    ready: question('sent', 'in_app', ['account', 'repro_steps', 'expected']),
+    press: ask('answer', ({ answers }) => ({ answers })),
+  },
+  'item.send_question': {
+    from: 'new',
+    ready: question('pending_confirm', 'in_app', ['account', 'expected']),
+    press: ask('confirm'),
+  },
+  'item.skip_question': {
+    from: 'new',
+    ready: question('sent', 'in_app', ['account', 'expected']),
+    press: ask('skip'),
+  },
+  'item.resend_question': {
+    from: 'new',
+    ready: question('failed', 'source_comment', ['account', 'expected']),
+    press: ask('resend'),
+  },
+  'item.retriage': {
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      await x.su.query(
+        `update ai_agent_profiles set settings = settings || '{"enabled": true}'
+          where workspace_id = $1 and kind = 'team'`,
+        [x.s.workspaceId],
+      );
+    },
+    press: page('triage/retriage', rest),
+  },
+  'item.adopt': {
+    from: 'new',
+    ready: sorted((_no, x) => [
+      {
+        key: 'assignee',
+        value: x.picked.get('王敏')!,
+        reason: '上次就是王敏修的',
+        confidence: 'high',
+        previous: x.s.userId,
+      },
+      { key: 'severity', value: 'P1', reason: '影响下单', confidence: 'high', previous: 'P2' },
+    ]),
+    press: (t, args, picked) => triageField(t, picked, args.field, 'adopt'),
+  },
+  'item.change': {
+    from: 'new',
+    ready: sorted(),
+    press: (t, args, picked) =>
+      triageField(t, picked, args.field, 'change', {
+        value: picked.get(String(args.value)) ?? args.value,
+      }),
+  },
+  'item.move_project': {
+    from: 'new',
+    ready: sorted(),
+    press: (t, args, picked) =>
+      triageField(t, picked, 'project', 'change', { value: picked.get(String(args.project)) }),
+  },
+  'item.undo': {
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      for (const [no, field, value] of [
+        ['M-12', 'assignee', '王敏'],
+        ['M-3', 'severity', 'P1'],
+        ['M-8', 'severity', 'P1'],
+      ])
+        await x.press('item.change', { item: no, field, value });
+    },
+    press: (t, args, picked) => (args.field ? triageField(t, picked, args.field, 'undo') : null),
+  },
+  'item.add_attachment': {
+    ready: sentPicture,
+    more: (picked) => ({ files: [picked.get('picture')] }),
+    press: (t) => ({ url: `/tickets/${t.id}/attachments`, file: { name: '截图.png', bytes: PNG } }),
+    anyone: true,
+  },
+  'item.mark_seen': {
+    press: (t, args) => ({
+      ...page(`rounds/${lastRound(t).round_no}/marks`, rest)(t, args),
+      method: 'PUT',
+    }),
+    anyone: true,
+  },
+  'item.mark_doubt': {
+    ready: secondLook({
+      status: 'done',
+      model: 'other',
+      error: null,
+      findings: [doubt('d1', '没考虑断网'), doubt('d2', '重复点会提交两次')],
+    }),
+    press: (t, args) => ({
+      ...page(
+        `rounds/${lastRound(t).round_no}/second-review/findings/${String(args.doubt)}`,
+        (_t, a) => ({ mark: a.mark }),
+      )(t, args),
+      method: 'PUT',
+    }),
+  },
+  'item.recheck': {
+    ready: secondLook({ status: 'failed', model: 'other', error: 'timeout', findings: [] }),
+    press: (t, args) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, args),
+  },
+  'release.to_test': {
+    press: (t, args, picked) => ({
+      url: `/tickets/${t.id}/delivery/test`,
+      body: {
+        round_no: lastRound(t).round_no,
+        ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
+        ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
+      },
+    }),
+  },
+  'item.send_to_pc': { press: page('send-to-pc'), anyone: true },
+};
