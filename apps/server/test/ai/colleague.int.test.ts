@@ -422,8 +422,9 @@ describe('推送', () => {
       streamIntervalMs: 20,
     });
     try {
-      const s = await newTopic(A);
+      // 先听再建：建完马上编号，后听的就漏了
       await stream.watch(c, { op: 'ai.watch', sessions: [] });
+      const s = await newTopic(A);
       const kinds = () =>
         got
           .filter((x) => x.ref === s.id && x.kind !== 'session_created')
