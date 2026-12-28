@@ -1,5 +1,5 @@
 import { tr as label } from '../service/i18n.ts';
-import type { LayoutDraftCard } from '@cloudcraft/core-protocol';
+import type { AiFormCard, LayoutDraftCard } from '@cloudcraft/core-protocol';
 // 以用户身份读 AI 会话的记录（docs/06 §16.9）：接口和实时推送用。走 pi-durable 的同一个存储适配包，只是事务是
 // 只读的、以这个用户的身份进空间，所以别人的会话在这里根本读不到（RLS 按写入单位的主人判断）。
 //
@@ -246,6 +246,7 @@ export interface ToolCards {
   did?: string;
   refused?: true;
   layout_draft?: LayoutDraftCard;
+  form?: Omit<AiFormCard, 'done'>;
   suggestion?: AiSuggestion;
   explanation?: AiExplanation;
   change?: AiFileChange;
@@ -480,6 +481,7 @@ export async function transcript(
         },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
+        ...(tr.details?.form ? { form: { ...tr.details.form, done: false } } : {}),
         ...pick(tr.details, [
           'change',
           'command',
