@@ -527,6 +527,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         ...v,
         credential: await sealedCredential(ws, 'connector', v.credential),
       }),
+    verifyStored: (id) => call<VerifyResult>('POST', `${w}/connectors/${id}/verify`),
     createConnector: async (v) =>
       call<ConnectorRow>('POST', `${w}/connectors`, {
         ...v,

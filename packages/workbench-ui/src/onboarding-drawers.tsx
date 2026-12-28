@@ -209,6 +209,13 @@ export function ConnectorDrawer(p: {
     !!plugin &&
     filled(plugin.config_schema, config) &&
     (edit ? !credTouched || credFilled : credFilled);
+  // 什么都没改，测的就是存着的
+  const saved = stringsOf(edit?.config);
+  const untouched =
+    !!edit &&
+    !credTouched &&
+    Object.entries(config).every(([k, v]) => v.trim() === (saved[k] ?? ''));
+  const canTest = ready && (credFilled || untouched) && !busy;
   const trimmed = (vals: Record<string, string>) =>
     Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, v.trim()]));
   const body = () => ({ plugin_id: pluginId, config: trimmed(config), credential: trimmed(cred) });
@@ -216,7 +223,8 @@ export function ConnectorDrawer(p: {
     setBusy('verify');
     setError(null);
     try {
-      const r = await p.calls.verify(body());
+      const r =
+        edit && untouched ? await p.calls.verifyStored(edit.id) : await p.calls.verify(body());
       setCheck(r);
       if (r.ok && ticketEdit) setS1(false);
       if (r.ok && r.normalized_url && plugin) {
@@ -346,7 +354,8 @@ export function ConnectorDrawer(p: {
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-glass"
-            disabled={!ready || !credFilled || !!busy}
+            disabled={!canTest}
+            title={credFilled || !edit || untouched ? undefined : t('ik.cd.test.hint')}
             onClick={verify}
           >
             <BoltIcon />
@@ -510,8 +519,8 @@ export function ConnectorDrawer(p: {
                     type="button"
                     className="cc-btn cc-btn-glass"
                     style={{ height: 'var(--ctl-md)' }}
-                    disabled={!ready || !credFilled || !!busy}
-                    title={credFilled ? undefined : t('ik.cd.test.hint')}
+                    disabled={!canTest}
+                    title={credFilled || untouched ? undefined : t('ik.cd.test.hint')}
                     onClick={verify}
                   >
                     <BoltIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />

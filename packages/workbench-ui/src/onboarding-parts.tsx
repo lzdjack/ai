@@ -46,6 +46,8 @@ export interface OnboardingCalls extends OpLogCalls {
     config: Record<string, unknown>;
     credential: Record<string, unknown>;
   }): Promise<VerifyResult>;
+  /** 用存着的地址和令牌测 */
+  verifyStored(id: string): Promise<VerifyResult>;
   createConnector(v: {
     plugin_id: string;
     name: string;

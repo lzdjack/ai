@@ -307,6 +307,15 @@ describe('intake (06 §4)', () => {
         })
       ).body.code,
     ).toBe('trigger.condition_invalid');
+    // a project that is not this workspace's is not collected into
+    expect(
+      (
+        await call('PUT', `${ws()}/connectors/${src}/triggers`, {
+          project_id: crypto.randomUUID(),
+          condition: { tag: 'a' },
+        })
+      ).body.code,
+    ).toBe('project.not_found');
     const old = report({ tags: ['a'], entered_at: new Date(Date.now() - 3600_000).toISOString() });
     platform.reports.push(old);
     const pv = await call('POST', `${ws()}/connectors/${src}/triggers/preview`, {

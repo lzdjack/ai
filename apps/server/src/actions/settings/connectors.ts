@@ -1,11 +1,45 @@
-// 连接器和来源采集：立即采集直接做；删规则、删连接器先确认，能在「操作记录」里恢复。连一个新的要填令牌，由人在页面上做。
+// 连接器和来源采集：立即采集、测试连接直接做；改设置、改 AI 能看哪些代码、删规则、删连接器先确认，删掉的能在「操作记录」里
+// 恢复。令牌由人在页面上填，AI 看不到；测试只用存着的地址，不会把令牌发到一个刚说的地址去。
+import {
+  AiAccess,
+  AiAccessGroup,
+  UpdateConnectorRequest,
+  type VerifyResult,
+} from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
+import {
+  plannedAccess,
+  saveAiAccess,
+  type AiAccessChange,
+} from '../../service/ai-access-service.ts';
+import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { collectable, collectNow, deleteTrigger } from '../../service/intake-service.ts';
-import { deleteConnector, removableConnector } from '../../service/source-service.ts';
-import { defineAction, refusalFrom } from '../define.ts';
-import { beforeAfter, CONNECTOR, row, said, TICKET_SOURCE, TRIGGER } from './targets.ts';
+import { listsRepos } from '../../service/plugins.ts';
+import {
+  assertCanDisable,
+  deleteConnector,
+  removableConnector,
+  saveConnector,
+  settingsOf,
+  type ConnectorChange,
+} from '../../service/source-service.ts';
+import { typesIn } from '../../service/workspace-connectors.ts';
+import { defineAction, refusalFrom, type ActionHost } from '../define.ts';
+import {
+  beforeAfter,
+  changedNames,
+  changes,
+  CONNECTOR,
+  list,
+  Rev,
+  row,
+  said,
+  TICKET_SOURCE,
+  TRIGGER,
+  type Change,
+} from './targets.ts';
 
 const closed = { additionalProperties: false };
 const Reason = Type.Optional(
@@ -117,5 +151,263 @@ export const deleteConnectorAction = defineAction({
       ),
       row('secret', tr(`ai.card.delete_connector.${a.purge_secret ? 'purge' : 'keep'}`)),
     ],
+  }),
+});
+
+// ---------- 测试、改设置 ----------
+
+const Which = said('哪个连接器，用人说的名字；不止一个就先问');
+type Connector = Awaited<ReturnType<typeof CONNECTOR.find>>;
+
+export const testConnector = defineAction({
+  id: 'settings.test_connector',
+  page: 'connectors',
+  description:
+    '用存着的地址和令牌去平台上连一次，看通不通、是哪个账号、要多久。什么都不改，也不能拿来试一个新地址。',
+  use_when: '人问某个连接器还通不通、令牌是不是过期了，或者说测一下连接。',
+  not_for: '改地址或换令牌；试采；试模型通不通；看执行器连不连得上。',
+  examples: [
+    { say: '测一下示例工单源还通不通', args: { connector: '示例工单源' } },
+    { say: '备用工单源的令牌是不是过期了，试一下', args: { connector: '备用工单源' } },
+    { say: '示例工单源连得上吗', args: { connector: '示例工单源' } },
+  ],
+  input: Type.Object({ connector: Which }, closed),
+  level: 'direct',
+  permission: 'core:connectors:manage',
+  on: CONNECTOR,
+  ref: 'connector',
+  check: async () => null,
+  prepare: (host, who, c) => host.vault.setting(who, 'test', c.id),
+  async run(_tx, _ctx, _userId, c, _a, { prepared }) {
+    const v = prepared as VerifyResult;
+    return {
+      connector: c.name,
+      what: v.ok
+        ? tr('ai.card.test_connector.ok', { who: v.identity ?? '—', ms: v.latency_ms })
+        : tr('ai.card.test_connector.failed', { error: v.error_raw ?? '' }),
+      verify: v,
+    };
+  },
+  card: async (_tx, _userId, c) => ({
+    text: tr('ai.card.test_connector', { name: c.name }),
+    fields: [row('connector', c.name)],
+  }),
+});
+
+interface Edit {
+  name?: string;
+  status?: 'enabled' | 'disabled';
+  config?: Record<string, unknown>;
+  credential?: Record<string, unknown>;
+}
+const shown = (v: unknown) =>
+  v === undefined || v === '' || v === null
+    ? tr('ai.card.empty')
+    : typeof v === 'string'
+      ? v
+      : JSON.stringify(v);
+
+/** 改了哪几项；这种连接器没有的设置不收 */
+async function editsOf(tx: Tx, host: ActionHost, c: Connector, a: Edit): Promise<Change[]> {
+  const known = settingsOf(await typesIn(tx, host.connectors), c);
+  const odd = Object.keys(a.config ?? {}).filter((k) => known && !known.has(k));
+  if (known && odd.length)
+    throw new ApiFailure(400, 'connector.setting_unknown', {
+      said: list(odd),
+      names: list([...known].map(([k, name]) => (k === name ? k : `${k}（${name}）`))),
+    });
+  const now = c.config as Record<string, unknown>;
+  const state = (s: string) => tr(`ai.card.connector.${s === 'disabled' ? 'disabled' : 'enabled'}`);
+  const all: Change[] = [
+    [tr('ai.card.f.name'), c.name, a.name?.trim() ?? c.name],
+    [tr('ai.card.f.state'), state(c.status), state(a.status ?? c.status)],
+    ...Object.entries(a.config ?? {}).map(([k, v]): Change => [
+      known?.get(k) ?? k,
+      shown(now[k]),
+      shown(v),
+    ]),
+  ];
+  return all.filter(([, was, next]) => was !== next);
+}
+
+const Edits = UpdateConnectorRequest.properties;
+export const editConnector = defineAction({
+  id: 'settings.edit_connector',
+  page: 'connectors',
+  description:
+    '改一个连接器：名字、地址这类设置、停用或启用。改了设置会先照新的连一次，连不上就不保存。停用后收单、建分支这些都停，还有仓库或发布配置在用就停不了。',
+  use_when: '人说平台换了地址、给连接器改名，或者先停用、重新启用它。',
+  not_for: '填或者换令牌（要人自己在连接器里填）；删掉连接器；改采集条件；改 AI 能看哪些代码。',
+  examples: [
+    { say: '备用工单源先停用', args: { connector: '备用工单源', status: 'disabled' } },
+    {
+      say: '示例工单源的地址换成 http://new.test 了',
+      args: { connector: '示例工单源', config: { base_url: 'http://new.test' } },
+    },
+    { say: '把备用工单源改名叫老工单', args: { connector: '备用工单源', name: '老工单' } },
+  ],
+  input: Type.Object(
+    {
+      connector: Which,
+      name: Type.Optional({ ...Edits.name, description: '改成什么名字；没说就不写' }),
+      status: Type.Optional({ ...Edits.status, description: 'disabled 停用，enabled 启用' }),
+      config: Type.Optional(
+        Type.Record(Type.String(), Type.Unknown(), {
+          description:
+            '只写要改的几项，键用这种连接器的设置名（地址多半是 base_url）；写错了会告诉你有哪几项。不写令牌、密码',
+        }),
+      ),
+      credential: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      rev: Rev,
+    },
+    closed,
+  ),
+  page_only: ['rev'],
+  by_person: ['credential'],
+  level: 'confirm',
+  permission: 'core:connectors:manage',
+  on: CONNECTOR,
+  ref: 'connector',
+  check: (tx, _userId, c, a) =>
+    refusalFrom(async () => {
+      if (!a) return;
+      if (!a.name?.trim() && !a.status && !a.config && !a.credential)
+        throw new ApiFailure(400, 'action.nothing_said');
+      if (a.status === 'disabled') await assertCanDisable(tx, c);
+    }),
+  prepare: async (host, who, c, { config, credential }): Promise<ConnectorChange | null> =>
+    config || credential
+      ? host.vault.setting(who, 'change', { id: c.id, config, credential })
+      : null,
+  async run(tx, ctx, _userId, c, a, { host, prepared }) {
+    const change = prepared as ConnectorChange | null;
+    const edits = await editsOf(tx, host, c, a as Edit);
+    await saveConnector(tx, ctx, c.id, a as Edit & { rev?: number }, change);
+    return {
+      connector: c.name,
+      what: changedNames([
+        ...edits,
+        ...(change?.sealed ? [[tr('ai.card.f.secret'), '', ''] as Change] : []),
+      ]),
+      ...(change ? { verify: change.verify } : {}),
+    };
+  },
+  async card(tx, _userId, c, a, host) {
+    const edits = await editsOf(tx, host, c, a as Edit);
+    return {
+      text: tr('ai.card.edit_connector', { name: c.name }),
+      fields: [
+        ...changes(edits),
+        // 令牌会跟着去新地址；原来选的分组是旧平台上的
+        ...(a.config && Object.keys(a.config).length
+          ? [row('secret', tr('ai.card.edit_connector.secret'))]
+          : []),
+        ...(a.config && (c.aiAccess as AiAccess).mode === 'groups'
+          ? [row('ai_code', tr('ai.card.edit_connector.ai_code'))]
+          : []),
+      ],
+    };
+  },
+});
+
+// ---------- AI 能看哪些代码 ----------
+
+const accessText = ({ mode, groups }: AiAccess) =>
+  mode === 'attached'
+    ? tr('ai.card.ai_code.attached')
+    : tr('ai.card.ai_code.groups', {
+        groups: list(
+          groups.map((g) =>
+            tr('ai.card.ai_code.group', { path: g.path, level: tr(`cn.ai.${g.level}`) }),
+          ),
+        ),
+      });
+
+async function accessPlan(tx: Tx, host: ActionHost, c: Connector, a: AiAccessChange) {
+  if (!listsRepos(await typesIn(tx, host.connectors), c.pluginId))
+    throw new ApiFailure(404, 'connector.no_repo_list');
+  return plannedAccess(c.aiAccess as AiAccess, a);
+}
+
+export const aiCode = defineAction({
+  id: 'settings.ai_code',
+  page: 'connectors',
+  description:
+    '改 AI 在一个代码平台上能看哪些代码：只看接进来的仓库，或者再加上某几个分组里的全部仓库，每个分组可以只看、也可以能改。',
+  use_when: '人说让 AI 能看、能改某个分组的代码，不让它看某个分组了，或者只许看接进来的仓库。',
+  not_for: '把仓库接进项目；AI 的电脑能访问哪些网址；改连接器的地址；让 AI 做某类事要不要先问。',
+  examples: [
+    {
+      say: '让 AI 能看示例代码库的 web 分组',
+      args: { connector: '示例代码库', add: [{ path: 'web', level: 'look' }] },
+    },
+    {
+      say: '示例代码库里 AI 不能看 shop 分组了',
+      args: { connector: '示例代码库', remove: ['shop'] },
+    },
+    {
+      say: 'AI 在示例代码库只能看接进来的仓库',
+      args: { connector: '示例代码库', mode: 'attached' },
+    },
+  ],
+  input: Type.Object(
+    {
+      connector: Which,
+      mode: Type.Optional(
+        Type.Literal('attached', { description: '人说只许看接进来的仓库才写；加、去掉分组时不写' }),
+      ),
+      add: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              path: Type.String({
+                ...AiAccessGroup.properties.path,
+                description: '分组的路径，和平台上写的一样，例如 web 或 web/hr',
+              }),
+              level: Type.Enum(['look', 'fix'], {
+                description:
+                  'look 只看，fix 能改；人没说能改就写 look。已经有的分组再写一次就是改这一项',
+              }),
+            },
+            closed,
+          ),
+          { minItems: 1, maxItems: 20 },
+        ),
+      ),
+      remove: Type.Optional(
+        Type.Array(said('去掉哪个分组，写路径'), { minItems: 1, maxItems: 20 }),
+      ),
+      ai_access: Type.Optional(AiAccess),
+      rev: Rev,
+    },
+    closed,
+  ),
+  page_only: ['ai_access', 'rev'],
+  level: 'confirm',
+  permission: 'core:connectors:manage',
+  on: CONNECTOR,
+  ref: 'connector',
+  check: (_tx, _userId, c, a) =>
+    refusalFrom(async () => {
+      if (!a) return;
+      if (!a.mode && !a.add && !a.remove && !a.ai_access)
+        throw new ApiFailure(400, 'action.nothing_said');
+      if (a.mode && (a.add || a.remove)) throw new ApiFailure(400, 'connector.ai_groups_invalid');
+      plannedAccess(c.aiAccess as AiAccess, a as AiAccessChange);
+    }),
+  async run(tx, ctx, _userId, c, a, { host }) {
+    const next = await accessPlan(tx, host, c, a as AiAccessChange);
+    return {
+      connector: c.name,
+      what: accessText(next),
+      saved: await saveAiAccess(tx, ctx, c.id, next, a.rev),
+    };
+  },
+  card: async (tx, _userId, c, a, host) => ({
+    text: tr('ai.card.ai_code', { name: c.name }),
+    fields: beforeAfter(
+      accessText(c.aiAccess as AiAccess),
+      accessText(await accessPlan(tx, host, c, a as AiAccessChange)),
+    ),
   }),
 });

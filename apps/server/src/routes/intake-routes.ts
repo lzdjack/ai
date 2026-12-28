@@ -21,6 +21,7 @@ import { Type, type Static } from 'typebox';
 import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { collectNowAction, deleteTriggerAction } from '../actions/settings/connectors.ts';
+import { saveRule, ticketFields, trialCollect } from '../actions/settings/intake.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { pressed } from './action-routes.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -72,9 +73,13 @@ export function intakeRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/connectors/:id/triggers',
-    { schema: { params: Item, body: SaveTriggerRequest } },
-    async (req) =>
-      ik.saveTrigger(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as never),
+    { schema: { params: Item, headers: ActionHeaders, body: SaveTriggerRequest } },
+    async (req) => {
+      const { ws, id } = p<ItemP>(req);
+      const saved = await act(req, saveRule, { connector: id, rule: req.body });
+      const { items } = await ik.listTriggers(db, s, user(req), ws, id);
+      return items.find((t) => t.id === saved.id);
+    },
   );
   app.delete(
     '/v1/workspaces/:ws/triggers/:id',
@@ -89,16 +94,9 @@ export function intakeRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/connectors/:id/triggers/preview',
-    { schema: { params: Item, body: PreviewTriggerRequest } },
+    { schema: { params: Item, headers: ActionHeaders, body: PreviewTriggerRequest } },
     async (req) =>
-      ik.previewTrigger(
-        db,
-        s,
-        user(req),
-        p<ItemP>(req).ws,
-        p<ItemP>(req).id,
-        req.body as PreviewTriggerRequest,
-      ),
+      (await act(req, trialCollect, { connector: p<ItemP>(req).id, rule: req.body })).preview,
   );
   // the platform's custom fields brought with its reports (06 §4.8)
   app.get(
@@ -111,19 +109,18 @@ export function intakeRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: SaveTicketFieldsRequest,
         response: { 200: SaveTicketFieldsResponse },
       },
     },
     async (req) =>
-      sf.saveTicketFields(
-        db,
-        s,
-        user(req),
-        p<ItemP>(req).ws,
-        p<ItemP>(req).id,
-        req.body as SaveTicketFieldsRequest,
-      ),
+      (
+        await act(req, ticketFields, {
+          connector: p<ItemP>(req).id,
+          ...(req.body as SaveTicketFieldsRequest),
+        })
+      ).saved,
   );
   app.get(
     '/v1/workspaces/:ws/tickets/field-filters',

@@ -55,6 +55,7 @@ import {
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
+import { demoPlatforms } from './demo-platforms.ts';
 import { STAGES, type Press } from './action-stages.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
@@ -93,6 +94,8 @@ const TALK =
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],
   ai_blocked_actions: ['released_via'],
+  // 同一个密钥每次封出来的都不一样
+  secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
   action_runs: [
     'client_source',
@@ -217,7 +220,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
   const su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
   const { settings } = testAccounts();
-  const sources = testSources();
+  const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   const stopPlugins = await serveTestPlugins(db, sources, [visits]);
   const plugins = {
@@ -249,6 +252,7 @@ export async function actionBench(o: BenchOptions = {}) {
     plugins,
     evidenceDir,
     proxy: demoProxy,
+    connectors: sources.connectors,
   };
   const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */

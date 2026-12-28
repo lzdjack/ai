@@ -20,6 +20,7 @@ import { updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith } from './iam-service.ts';
+import { namedIn } from './named.ts';
 import { notify } from './notify-service.ts';
 import { lastChangeOf } from './oplog-service.ts';
 import { need, openConnector, type SourceSettings } from './source-service.ts';
@@ -48,7 +49,7 @@ export async function lockConnector(tx: Tx, id: string): Promise<Connector> {
 }
 
 /** The platform's fields, asked now, outside any transaction. */
-async function askFields(
+export async function askFields(
   db: Db,
   s: SourceSettings,
   userId: string,
@@ -131,55 +132,72 @@ export async function listSourceFields(
   return { items: defs, next_cursor: null, has_more: false };
 }
 
+/** 页面送来选好的全部；说话只说要加、要去掉的名字 */
+export interface FieldsChange {
+  add?: string[];
+  remove?: string[];
+  field_unmatched?: SaveTicketFieldsRequest['field_unmatched'];
+  keys?: string[];
+}
+
+/** What the platform has is only asked when a field is new, so taking one away also works while it is down. */
+export const needsDefs = (c: Connector, a: FieldsChange) =>
+  !!a.add?.length || !!a.keys?.some((k) => !c.ticketFields.some((f) => f.key === k));
+
+/** The fields after this change; `defs`: the platform's fields now. */
+export function plannedFields(
+  c: Connector,
+  a: FieldsChange,
+  defs: SourceFieldDef[],
+): SaveTicketFieldsRequest {
+  const named = (all: SourceFieldDef[], said: string) =>
+    namedIn(
+      all.map((f) => ({ id: f.key, name: f.name })),
+      said,
+      'connector.field',
+    ).id;
+  const gone = new Set((a.remove ?? []).map((x) => named(c.ticketFields, x)));
+  const keys = a.keys ?? [
+    ...c.ticketFields.map((f) => f.key).filter((k) => !gone.has(k)),
+    ...(a.add ?? []).map((x) => named(defs, x)),
+  ];
+  return { keys: [...new Set(keys)], field_unmatched: a.field_unmatched ?? c.fieldUnmatched };
+}
+
 /**
  * Which fields come with the reports, and what becomes of a report no rule takes (06 §4.8 items 11 and
- * 13). Names and options are the platform's, never the client's; it is only asked when a field is new,
- * so taking one away also works while the platform is down.
+ * 13). Names and options are the platform's, never the client's.
  */
 export async function saveTicketFields(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
+  tx: Tx,
+  ctx: ActorCtx,
+  c: Connector,
   req: SaveTicketFieldsRequest,
+  defs: SourceFieldDef[],
 ): Promise<SaveTicketFieldsResponse> {
   if (req.keys.length > SOURCE_FIELD_LIMITS.fields)
     throw new ApiFailure(400, 'connector.fields_too_many', { max: SOURCE_FIELD_LIMITS.fields });
-  const had = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    const c = await lockConnector(tx, id);
-    if (c.category !== 'ticket_source') throw new ApiFailure(404, 'connector.not_found');
-    return new Set(c.ticketFields.map((f) => f.key));
+  const now = refreshed(c.ticketFields, defs);
+  const next = req.keys.map((key): TicketField => {
+    const f = now.find((x) => x.key === key);
+    if (f) return f;
+    const d = defs.find((x) => x.key === key);
+    if (!d)
+      throw new ApiFailure(502, 'connector.fields_failed', { error_raw: `no such field: ${key}` });
+    return { ...d, missing: false };
   });
-  const defs = req.keys.some((k) => !had.has(k)) ? await askFields(db, s, userId, ws, id) : [];
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    const c = await lockConnector(tx, id);
-    const now = refreshed(c.ticketFields, defs);
-    const next = req.keys.map((key): TicketField => {
-      const f = now.find((x) => x.key === key);
-      if (f) return f;
-      const d = defs.find((x) => x.key === key);
-      if (!d)
-        throw new ApiFailure(502, 'connector.fields_failed', {
-          error_raw: `no such field: ${key}`,
-        });
-      return { ...d, missing: false };
-    });
-    await assertNotInUse(tx, c, next);
-    if (same(next, c.ticketFields) && req.field_unmatched === c.fieldUnmatched)
-      return { ticket_fields: next, field_unmatched: c.fieldUnmatched, event_id: null };
-    await updateRow(tx, ctx, connectors, id, {
-      ticketFields: next,
-      fieldUnmatched: req.field_unmatched,
-    } as never);
-    return {
-      ticket_fields: next,
-      field_unmatched: req.field_unmatched,
-      event_id: await lastChangeOf(tx, id),
-    };
-  });
+  await assertNotInUse(tx, c, next);
+  if (same(next, c.ticketFields) && req.field_unmatched === c.fieldUnmatched)
+    return { ticket_fields: next, field_unmatched: c.fieldUnmatched, event_id: null };
+  await updateRow(tx, ctx, connectors, c.id, {
+    ticketFields: next,
+    fieldUnmatched: req.field_unmatched,
+  } as never);
+  return {
+    ticket_fields: next,
+    field_unmatched: req.field_unmatched,
+    event_id: await lastChangeOf(tx, c.id),
+  };
 }
 
 /** A field a rule still has a condition on is not taken away; also not by a restore (操作记录). */

@@ -46,12 +46,18 @@ import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { codeSourceOf, connectorOf, listsRepos, type ConnectorRegistry } from './plugins.ts';
+import {
+  codeSourceOf,
+  connectorOf,
+  listsRepos,
+  type ConnectorRegistry,
+  type Connectors,
+} from './plugins.ts';
 import { probeRepo } from './probe.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
-import { credentialOf, secretColumns } from './secrets.ts';
+import { credentialOf, secretColumns, type SecretColumns } from './secrets.ts';
 import { repoDirs } from './repo-dirs.ts';
 import { policyPatch, releaseDefaults } from './scoped-config-service.ts';
 import { assertOwnComputer } from './local-folders.ts';
@@ -263,94 +269,160 @@ const forgetRemote = (ws: string, connectorId: string) => {
   for (const k of cache.keys()) if (k.startsWith(`${ws}:${connectorId}:`)) cache.delete(k);
 };
 
+/** 测试连接: what is stored, as it is — never sent to an address someone only typed. */
+export async function testStored(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  id: string,
+): Promise<VerifyResult> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:connectors:manage');
+    await sharedConnector(tx, id);
+    const o = await openConnector(tx, s, id);
+    if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, o.config);
+    return { ...o, plugin: await pluginFor(tx, s, ws, o.connector.pluginId, o.config) };
+  });
+  return o.plugin.verify(o.config, o.credential);
+}
+
+/** The settings a connector can have, key → name: its type's, and what is stored besides. null: its type does not say. */
+export function settingsOf(
+  types: Connectors,
+  c: Pick<typeof connectors.$inferSelect, 'pluginId' | 'config'>,
+): Map<string, string> | null {
+  const schema = types.get(c.pluginId)?.manifest.configSchema as
+    { properties?: Record<string, { title?: string }> } | undefined;
+  if (!schema?.properties || !Object.keys(schema.properties).length) return null;
+  return new Map([
+    ...Object.keys(c.config as object).map((k) => [k, k] as const),
+    ...Object.entries(schema.properties).map(([k, f]) => [k, f.title ?? k] as const),
+  ]);
+}
+
+/** Settings and a credential that were verified, ready to be written; the credential is sealed. */
+export interface ConnectorChange {
+  verify: VerifyResult;
+  config: Record<string, unknown>;
+  /** the settings were given, or the platform gave its address in another form */
+  given: boolean;
+  sealed: SecretColumns | null;
+}
+
 /**
- * 编辑连接器: settings or credential changes are verified first with what will be stored (a field left
- * out keeps the stored value) and a new credential replaces the old ciphertext in place. Disabling
- * refuses with connector.in_use while repositories or release settings use it.
+ * Verified with what will be stored — a field left out keeps the stored value — outside any transaction
+ * (network). A connector whose settings do not work is not changed.
  */
+export async function connectorChange(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  id: string,
+  req: Pick<UpdateConnectorRequest, 'config' | 'credential'>,
+): Promise<ConnectorChange> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:connectors:manage');
+    await sharedConnector(tx, id);
+    const o = await openConnector(tx, s, id);
+    const fresh = Object.fromEntries(
+      Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
+    );
+    const config = { ...o.config, ...(req.config ?? {}) };
+    if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
+    // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
+    if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
+      throw new ApiFailure(400, 'encryption.plaintext_refused');
+    return {
+      plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
+      config,
+      credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
+      rotated: Object.keys(fresh).length > 0,
+    };
+  });
+  const verify = await o.plugin.verify(o.config, o.credential);
+  if (!verify.ok) throwVerifyFailure(verify);
+  return {
+    verify,
+    config: verify.normalized_url ? { ...o.config, url: verify.normalized_url } : o.config,
+    given: req.config !== undefined || !!verify.normalized_url,
+    sealed: o.rotated
+      ? await inWorkspace(db, userId, ws, (tx) => secretColumns(tx, s.masterKey, o.credential))
+      : null,
+  };
+}
+
+/** Disabling refuses with connector.in_use while repositories or release settings use it. */
+export async function assertCanDisable(tx: Tx, c: typeof connectors.$inferSelect) {
+  if (c.status === 'disabled') return;
+  const usage = await usageOf(tx, c.id);
+  if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
+}
+
+/** 编辑连接器: a new credential replaces the old ciphertext in place. */
+export async function saveConnector(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: Pick<UpdateConnectorRequest, 'name' | 'status' | 'rev'>,
+  change: ConnectorChange | null,
+) {
+  const c = await sharedConnector(tx, id);
+  if (req.status === 'disabled') await assertCanDisable(tx, c);
+  if (change?.sealed && c.secretId) {
+    const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
+    await updateRow(tx, ctx, secretItems, c.secretId, {
+      ...change.sealed,
+      keyEpoch: (sec?.keyEpoch ?? 0) + 1,
+    } as never);
+  }
+  return await updateRow(
+    tx,
+    ctx,
+    connectors,
+    id,
+    {
+      ...(req.name ? { name: req.name.trim() } : {}),
+      ...(change?.given ? { config: change.config } : {}),
+      // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
+      // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
+      ...(change && !isDeepStrictEqual(change.config, c.config)
+        ? { aiAccess: { mode: 'attached', groups: [] } }
+        : {}),
+      ...(req.status ? { status: req.status } : {}),
+    } as never,
+    { expectedRev: req.rev },
+  );
+}
+
+export function readConnector(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const c = await sharedConnector(tx, id);
+    const [sec] = c.secretId
+      ? await tx
+          .select({ hint: secretItems.hint })
+          .from(secretItems)
+          .where(eq(secretItems.id, c.secretId))
+      : [];
+    return connectorRow(c, sec?.hint ?? '');
+  });
+}
+
+/** Settings and credential of a connector the core keeps itself (代码来源): verified, then written. */
 export async function updateConnector(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
-  req: UpdateConnectorRequest,
+  req: Pick<UpdateConnectorRequest, 'config' | 'credential'>,
 ) {
-  const reverify = req.config !== undefined || req.credential !== undefined;
-  // read what is stored, verify outside any transaction (network), then write
-  const merged = reverify
-    ? await inWorkspace(db, userId, ws, async (tx) => {
-        await need(tx, userId, 'core:connectors:manage');
-        await sharedConnector(tx, id);
-        const o = await openConnector(tx, s, id);
-        const fresh = Object.fromEntries(
-          Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
-        );
-        const config = { ...o.config, ...(req.config ?? {}) };
-        if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
-        // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
-        if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
-          throw new ApiFailure(400, 'encryption.plaintext_refused');
-        return {
-          plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
-          config,
-          credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
-          rotated: Object.keys(fresh).length > 0,
-        };
-      })
-    : null;
-  const check = merged ? await merged.plugin.verify(merged.config, merged.credential) : null;
-  if (check && !check.ok) throwVerifyFailure(check);
-  const nextConfig =
-    merged && check?.normalized_url
-      ? { ...merged.config, url: check.normalized_url }
-      : merged?.config;
-  const out = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const change = await connectorChange(db, s, { userId, ws }, id, req);
+  await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:connectors:manage');
-    const c = await sharedConnector(tx, id);
-    if (req.status === 'disabled' && c.status !== 'disabled') {
-      const usage = await usageOf(tx, id);
-      if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
-    }
-    if (merged?.rotated && c.secretId) {
-      const sealed = await secretColumns(tx, s.masterKey, merged.credential);
-      const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
-      await updateRow(tx, ctx, secretItems, c.secretId, {
-        ...sealed,
-        keyEpoch: (sec?.keyEpoch ?? 0) + 1,
-      } as never);
-    }
-    const row = await updateRow(
-      tx,
-      ctx,
-      connectors,
-      id,
-      {
-        ...(req.name ? { name: req.name.trim() } : {}),
-        ...(nextConfig && (req.config || check?.normalized_url) ? { config: nextConfig } : {}),
-        // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
-        // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
-        ...(nextConfig && !isDeepStrictEqual(nextConfig, c.config)
-          ? { aiAccess: { mode: 'attached', groups: [] } }
-          : {}),
-        ...(req.status ? { status: req.status } : {}),
-      } as never,
-      { expectedRev: req.rev },
-    );
-    const [sec] = row.secretId
-      ? await tx
-          .select({ hint: secretItems.hint })
-          .from(secretItems)
-          .where(eq(secretItems.id, row.secretId))
-      : [];
-    return {
-      ...connectorRow(row, sec?.hint ?? ''),
-      ...(check ? { verify: check } : {}),
-      ...(check?.normalized_url ? { normalized_url: check.normalized_url } : {}),
-    };
+    await saveConnector(tx, ctx, id, {}, change);
   });
-  forgetRemote(ws, id);
-  return out;
+  const { normalized_url } = change.verify;
+  return { id, ...(normalized_url ? { normalized_url } : {}) };
 }
 
 /** What goes with a shared connector when it is deleted — people's own accounts under it; refused while in use. */
@@ -437,10 +509,11 @@ export function remoteRepos(
 ) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
-    const key = `${ws}:${connectorId}:${q.search ?? ''}:${q.page}`;
+    const o = await opened(tx, s, connectorId);
+    // its version too: settings are also changed by the AI's process, which cannot clear this one's
+    const key = `${ws}:${connectorId}:${o.connector.rev}:${q.search ?? ''}:${q.page}`;
     const hit = cache.get(key);
     if (hit && !q.refresh && Date.now() - hit.at < CACHE_MS) return hit.value;
-    const o = await opened(tx, s, connectorId);
     const r = await o.plugin.listRepos(o.config, o.credential, {
       search: q.search,
       page: q.page,

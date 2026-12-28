@@ -4,10 +4,14 @@ import { checkActions } from './define.ts';
 import { sendBack } from './item/send-back.ts';
 import { toTest } from './release/to-test.ts';
 import {
+  aiCode,
   collectNowAction,
   deleteConnectorAction,
   deleteTriggerAction,
+  editConnector,
+  testConnector,
 } from './settings/connectors.ts';
+import { saveRule, ticketFields, trialCollect } from './settings/intake.ts';
 import {
   addAiRoute,
   changeAiGuard,
@@ -69,7 +73,13 @@ export const ACTIONS = checkActions([
   checkRunnerAddress,
   // 设置 · 来源采集、连接器
   collectNowAction,
+  trialCollect,
+  saveRule,
+  ticketFields,
   deleteTriggerAction,
+  testConnector,
+  editConnector,
+  aiCode,
   deleteConnectorAction,
   // 设置 · 全局 AI
   changeAiSettings,

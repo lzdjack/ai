@@ -1,7 +1,10 @@
 // 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
 // 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
 import type {
+  AiAccessGroup,
   AiEgressView,
+  ConnectorList,
+  TriggerRow,
   RunnerConnectInfo,
   AiGuard,
   AiGuardView,
@@ -27,11 +30,13 @@ import {
   projects,
   repos,
   runners,
+  secretItems,
   triggers,
 } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
 import type { ModelProxy } from '../../src/service/model-proxy.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
+import { secretColumns } from '../../src/service/secrets.ts';
 import { createSkill } from '../../src/service/skill-service.ts';
 import type { SourceSettings } from '../../src/service/source-service.ts';
 import {
@@ -42,6 +47,7 @@ import {
   type StepEdit,
 } from '../../src/service/workflow-service.ts';
 import type { Space } from '../fixtures.ts';
+import { DEMO_FIELDS } from './demo-platforms.ts';
 import type { Args, PageAt, Press, Stage } from './action-stages.ts';
 
 /** 环境账号存着的密码：给 AI 看的、留下的记录里都不能有它 */
@@ -100,11 +106,29 @@ export async function settledProject(
       const x = await insertRow(tx, ctx, runners, { name, drainMode, status: 'online' });
       picked.set(name, x.id);
     }
-    for (const name of ['示例工单源', '备用工单源']) {
-      const c = await insertRow(tx, ctx, connectors, {
+    const connect = async (name: string, more: Partial<typeof connectors.$inferInsert>) => {
+      const secret = await insertRow(tx, ctx, secretItems, {
+        credentialClass: 'shared_readonly',
+        ...(await secretColumns(tx, sources.masterKey, { token: SECRET })),
+      });
+      return insertRow(tx, ctx, connectors, {
         name,
         pluginId: 'demo-tickets',
         category: 'ticket_source',
+        config: { base_url: 'http://old.test' },
+        secretId: secret.id,
+        ...more,
+      });
+    };
+    const codeSource = await connect('示例代码库', {
+      pluginId: 'demo-code',
+      category: 'code_source',
+      aiAccess: { mode: 'groups', groups: [{ path: 'shop', level: 'look' }] },
+    });
+    picked.set('示例代码库', codeSource.id);
+    for (const name of ['示例工单源', '备用工单源']) {
+      const c = await connect(name, {
+        ticketFields: DEMO_FIELDS.slice(1).map((f) => ({ ...f, missing: false })),
       });
       picked.set(name, c.id);
       if (name === '备用工单源') continue;
@@ -287,6 +311,33 @@ export const demoProxy = {
   try: async () => ({ ok: true, ms: 5, error: null }),
 } as unknown as ModelProxy;
 
+/** 抽屉里那条规则改完的样子：没改的原样送回去 */
+async function ruleOnPage({ args, s, id, get }: PageAt) {
+  const { items } = await get<{ items: TriggerRow[] }>(
+    `/connectors/${id(args.connector)}/triggers`,
+  );
+  const project = args.project === '不分项目' ? null : s.projectId;
+  const now = items.find((t) => t.project_id === project)!;
+  const { default: other, values } = (args.priority ?? {}) as Partial<
+    TriggerRow['priority_mapping']
+  >;
+  return {
+    project_id: project,
+    mode: now.mode,
+    poll_interval_sec: args.poll_interval_sec ?? now.poll_interval_sec,
+    retry_count: now.retry_count,
+    stale_after_sec: now.stale_after_sec,
+    condition: { ...now.condition, ...(args.condition as object) },
+    priority_mapping: {
+      default: other ?? now.priority_mapping.default,
+      values: { ...now.priority_mapping.values, ...values },
+    },
+    env_field_mapping: now.env_field_mapping,
+    field_conditions: now.field_conditions,
+    rev: now.rev,
+  };
+}
+
 const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   'settings.recheck': () => ({
     url: '/onboarding/health-check',
@@ -456,6 +507,60 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   'settings.collect_now': ({ args, id }) => ({
     url: `/connectors/${id(args.connector)}/collect`,
   }),
+  'settings.trial_collect': async (x) => {
+    const { condition, field_conditions, project_id } = await ruleOnPage(x);
+    return {
+      url: `/connectors/${x.id(x.args.connector)}/triggers/preview`,
+      body: { condition, field_conditions, project_id },
+    };
+  },
+  'settings.collect_rule': async (x) => ({
+    method: 'PUT',
+    url: `/connectors/${x.id(x.args.connector)}/triggers`,
+    body: await ruleOnPage(x),
+  }),
+  'settings.ticket_fields': async ({ args, id, get }) => {
+    const { items } = await get<ConnectorList>('/connectors');
+    const c = items.find((x) => x.id === id(args.connector))!;
+    const key = (name: string) => DEMO_FIELDS.find((f) => f.name === name)!.key;
+    const gone = ((args.remove ?? []) as string[]).map(key);
+    return {
+      method: 'PUT',
+      url: `/connectors/${c.id}/ticket-fields`,
+      body: {
+        keys: [
+          ...(c.ticket_fields ?? []).map((f) => f.key).filter((k) => !gone.includes(k)),
+          ...((args.add ?? []) as string[]).map(key),
+        ],
+        field_unmatched: args.field_unmatched ?? c.field_unmatched,
+      },
+    };
+  },
+  'settings.test_connector': ({ args, id }) => ({
+    url: `/connectors/${id(args.connector)}/verify`,
+  }),
+  'settings.edit_connector': async ({ args: { connector, ...change }, id, get }) => {
+    const { items } = await get<ConnectorList>('/connectors');
+    const c = items.find((x) => x.id === id(connector))!;
+    return { method: 'PATCH', url: `/connectors/${c.id}`, body: { ...change, rev: c.rev } };
+  },
+  'settings.ai_code': async ({ args, id, get }) => {
+    const { items } = await get<ConnectorList>('/connectors');
+    const c = items.find((x) => x.id === id(args.connector))!;
+    const gone = (args.remove ?? []) as string[];
+    const groups =
+      args.mode === 'attached'
+        ? []
+        : [
+            ...(c.ai_access?.groups ?? []).filter((g) => !gone.includes(g.path)),
+            ...((args.add ?? []) as AiAccessGroup[]),
+          ];
+    return {
+      method: 'PUT',
+      url: `/connectors/${c.id}/ai-access`,
+      body: { ai_access: { mode: groups.length ? 'groups' : 'attached', groups }, rev: c.rev },
+    };
+  },
   'settings.delete_trigger': ({ args, id }) => ({
     method: 'DELETE',
     url: `/triggers/${id(args.rule)}`,
@@ -548,6 +653,11 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
 
 const MORE: Record<string, Partial<Stage>> = {
   'settings.try_ai': { unlogged: true },
+  'settings.test_connector': { asks: true },
+  'settings.trial_collect': { asks: true },
+  'settings.ticket_fields': {
+    now: `select id, ticket_fields, field_unmatched from connectors where workspace_id = $1 order by id`,
+  },
   'settings.release_ai_action': { held: true },
   'settings.check_runner_address': {
     asks: true,

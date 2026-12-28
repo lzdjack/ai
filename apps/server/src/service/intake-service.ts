@@ -84,7 +84,7 @@ import { notify } from './notify-service.ts';
 import { handleSourceCommentsReplyTx } from './info-request-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
-import { checkedConditions, lockConnector, markMissing } from './source-field-service.ts';
+import { checkedConditions, markMissing } from './source-field-service.ts';
 import { keepValues, mergeValues, rulesTaking, uncovered, withTexts } from './source-fields.ts';
 import { onlyPlace } from './request-places.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
@@ -167,7 +167,7 @@ async function triggerRow(
 }
 
 /** The condition with the plugin's defaults filled in; 400 naming the fields that are wrong. */
-function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unknown>) {
+export function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unknown>) {
   const v = withSchemaDefaults(plugin.manifest.triggerSchema, structuredClone(raw)) as Record<
     string,
     unknown
@@ -208,65 +208,80 @@ export async function listTriggers(
   };
 }
 
+/** 这个连接器上，一个项目的那条采集规则；`null`：不分项目的那条 */
+export async function savedRule(tx: Tx, connectorId: string, projectId: string | null) {
+  const [t] = await tx
+    .select()
+    .from(triggers)
+    .where(
+      and(
+        projectId ? eq(triggers.projectId, projectId) : isNull(triggers.projectId),
+        eq(triggers.connectorId, connectorId),
+        isNull(triggers.deletedAt),
+      ),
+    );
+  return t ?? null;
+}
+
+/** 存着的那条的写法，和页面送来的一样 */
+export const ruleAsSaved = (t: Rule): SaveTriggerRequest => ({
+  project_id: t.projectId,
+  mode: t.mode as TriggerRow['mode'],
+  poll_interval_sec: t.pollIntervalSec,
+  retry_count: t.retryCount,
+  stale_after_sec: t.staleAfterSec,
+  condition: t.condition as Record<string, unknown>,
+  priority_mapping: mappingOf(t.priorityMapping, DEFAULT_PRIORITY_MAPPING),
+  env_field_mapping: mappingOf(t.envFieldMapping, DEFAULT_ENV_MAPPING),
+  field_conditions: t.fieldConditions,
+});
+
+/** 这种平台的采集条件有哪几项 */
+export const conditionKeys = (plugin: TicketSourceConnector) =>
+  Object.keys((plugin.manifest.triggerSchema as { properties?: object }).properties ?? {});
+
 /**
  * A project's trigger on this connector, or the one that names no project, created or changed (06 §4.1).
  * A new trigger only takes reports that enter the target state from now on. Collection is queued at once.
+ * `condition`: from checkedCondition.
  */
 export async function saveTrigger(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  connectorId: string,
+  tx: Tx,
+  ctx: ActorCtx,
+  connector: Pick<typeof connectors.$inferSelect, 'id' | 'ticketFields'>,
   req: SaveTriggerRequest,
-) {
-  const got = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const { plugin } = await sourceConnector(tx, s, connectorId);
-    const connector = await lockConnector(tx, connectorId);
-    if (connector.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
-    if (req.project_id) {
-      const [project] = await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
-      if (!project) throw new ApiFailure(404, 'project.not_found');
-    }
-    const values = {
-      mode: req.mode ?? 'poll',
-      pollIntervalSec: req.poll_interval_sec ?? TRIGGER_DEFAULTS.poll_interval_sec,
-      retryCount: req.retry_count ?? TRIGGER_DEFAULTS.retry_count,
-      staleAfterSec: req.stale_after_sec ?? TRIGGER_DEFAULTS.stale_after_sec,
-      condition: checkedCondition(plugin, req.condition),
-      priorityMapping: req.priority_mapping ?? DEFAULT_PRIORITY_MAPPING,
-      envFieldMapping: req.env_field_mapping ?? DEFAULT_ENV_MAPPING,
-      ...(req.field_conditions
-        ? { fieldConditions: checkedConditions(req.field_conditions, connector.ticketFields) }
-        : {}),
-    };
-    const [existing] = await tx
-      .select()
-      .from(triggers)
-      .where(
-        and(
-          req.project_id ? eq(triggers.projectId, req.project_id) : isNull(triggers.projectId),
-          eq(triggers.connectorId, connectorId),
-          isNull(triggers.deletedAt),
-        ),
-      );
-    const row = existing
-      ? await updateRow(tx, ctx, triggers, existing.id, values as never, {
-          expectedRev: req.rev,
-        })
-      : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
-    await enqueueWork(tx, ctx, {
-      kind: INTAKE_COLLECT,
-      singletonKey: singletonOf(connectorId),
-      payload: { connector_id: connectorId },
-    });
-    return { row, plugin, picked: connector.ticketFields };
+  condition: Record<string, unknown>,
+): Promise<string> {
+  if (req.project_id) {
+    const [project] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
+    if (!project) throw new ApiFailure(404, 'project.not_found');
+  }
+  const values = {
+    mode: req.mode ?? 'poll',
+    pollIntervalSec: req.poll_interval_sec ?? TRIGGER_DEFAULTS.poll_interval_sec,
+    retryCount: req.retry_count ?? TRIGGER_DEFAULTS.retry_count,
+    staleAfterSec: req.stale_after_sec ?? TRIGGER_DEFAULTS.stale_after_sec,
+    condition,
+    priorityMapping: req.priority_mapping ?? DEFAULT_PRIORITY_MAPPING,
+    envFieldMapping: req.env_field_mapping ?? DEFAULT_ENV_MAPPING,
+    ...(req.field_conditions
+      ? { fieldConditions: checkedConditions(req.field_conditions, connector.ticketFields) }
+      : {}),
+  };
+  const connectorId = connector.id;
+  const existing = await savedRule(tx, connectorId, req.project_id);
+  const row = existing
+    ? await updateRow(tx, ctx, triggers, existing.id, values as never, { expectedRev: req.rev })
+    : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
+  await enqueueWork(tx, ctx, {
+    kind: INTAKE_COLLECT,
+    singletonKey: singletonOf(connectorId),
+    payload: { connector_id: connectorId },
   });
-  return triggerRow(got.row, got.plugin, got.picked);
+  return row.id;
 }
 
 /** Soft delete (06 §2.11); a restore collects from then on, never the reports it missed. */
@@ -306,7 +321,7 @@ async function openedSource(
 }
 
 /** The connector's rules. Which project a report goes to is decided over all of them (withAllProjects). */
-const rulesOf = (tx: Tx, connectorId: string) =>
+export const rulesOf = (tx: Tx, connectorId: string) =>
   tx
     .select()
     .from(triggers)

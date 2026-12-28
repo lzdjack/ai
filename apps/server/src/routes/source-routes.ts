@@ -57,13 +57,19 @@ import {
   TicketList,
   TicketListQuery,
   Ok,
+  type VerifyResult,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { sendBack } from '../actions/item/send-back.ts';
 import type { Action } from '../actions/define.ts';
 import { actionsOn, runAction } from '../actions/run.ts';
-import { deleteConnectorAction } from '../actions/settings/connectors.ts';
+import {
+  aiCode,
+  deleteConnectorAction,
+  editConnector,
+  testConnector,
+} from '../actions/settings/connectors.ts';
 import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
@@ -242,11 +248,27 @@ export function sourceRoutes(
   // 编辑 / 停用 / 删除连接器 (06 §10.3 item 1, edit mode)
   app.patch(
     '/v1/workspaces/:ws/connectors/:id',
-    { schema: { params: Item, body: UpdateConnectorRequest } },
+    { schema: { params: Item, headers: ActionHeaders, body: UpdateConnectorRequest } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      const body = req.body as Static<typeof UpdateConnectorRequest>;
-      return src.updateConnector(db, s, user(req), ws, id, body);
+      const { verify } = (await press(req, ws, editConnector, {
+        connector: id,
+        ...(req.body as UpdateConnectorRequest),
+      })) as { verify?: VerifyResult };
+      return {
+        ...(await src.readConnector(db, user(req), ws, id)),
+        ...(verify ? { verify } : {}),
+        ...(verify?.normalized_url ? { normalized_url: verify.normalized_url } : {}),
+      };
+    },
+  );
+  // 测试连接：用存着的地址和令牌
+  app.post(
+    '/v1/workspaces/:ws/connectors/:id/verify',
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return (await press(req, ws, testConnector, { connector: id })).verify;
     },
   );
   app.delete(
@@ -286,11 +308,17 @@ export function sourceRoutes(
   app.put(
     '/v1/workspaces/:ws/connectors/:id/ai-access',
     {
-      schema: { params: Item, body: SaveAiAccessRequest, response: { 200: SaveAiAccessResponse } },
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: SaveAiAccessRequest,
+        response: { 200: SaveAiAccessResponse },
+      },
     },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return aiAccess.saveAiAccess(db, s, user(req), ws, id, req.body as SaveAiAccessRequest);
+      const body = req.body as SaveAiAccessRequest;
+      return (await press(req, ws, aiCode, { connector: id, ...body })).saved;
     },
   );
   app.get('/v1/workspaces/:ws/code-services', { schema: { params: Ws } }, async (req) =>

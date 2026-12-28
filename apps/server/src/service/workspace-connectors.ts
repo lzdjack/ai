@@ -13,7 +13,7 @@ import type { ActorCtx, Tx } from '../db/client.ts';
 import { currentWorkspace, installedRows, mcpOf, signedTarget } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
-import type { ConnectorRegistry, Connectors } from './plugins.ts';
+import { kernelConnectors, type ConnectorRegistry, type Connectors } from './plugins.ts';
 import { keyHolders, sealedGit } from './sealed-git.ts';
 import { liveWorkspaceKey } from './secrets.ts';
 import { typeConnectors } from './service-connectors.ts';
@@ -59,6 +59,10 @@ export async function connectorsIn(tx: Tx, s: ConnectorSources): Promise<Connect
   }
   return out;
 }
+
+/** 只看装了哪几种连接器、各要填什么，不去连它们，所以用不到主密钥 */
+export const typesIn = (tx: Tx, connectors: ConnectorRegistry = kernelConnectors()) =>
+  connectorsIn(tx, { masterKey: Buffer.alloc(0), connectors });
 
 /** The plugin each of the workspace's connector types belongs to: itself for a deployment's own. */
 export async function typeOwners(tx: Tx): Promise<Map<string, string>> {
