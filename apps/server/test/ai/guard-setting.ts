@@ -5,6 +5,8 @@ import { runAction } from '../../src/actions/run.ts';
 import { changeAiGuard } from '../../src/actions/settings/ai.ts';
 import type { Db } from '../../src/db/client.ts';
 import { getAiGuard } from '../../src/service/ai-guard-service.ts';
+import { localVault } from '../../src/service/vault.ts';
+import { testSources } from '../fixtures.ts';
 
 export async function saveGuard(
   db: Db,
@@ -13,7 +15,7 @@ export async function saveGuard(
   { rev, guard }: UpdateAiGuardRequest,
 ): Promise<AiGuardView> {
   await runAction(
-    db,
+    { db, vault: localVault(db, testSources(), undefined) },
     { userId, ws },
     changeAiGuard,
     { ...guard, rev },

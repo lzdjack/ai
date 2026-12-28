@@ -7,9 +7,13 @@ import type {
   CorePermission,
 } from '@cloudcraft/core-protocol';
 import type { Static, TObject } from 'typebox';
-import type { ActorCtx, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import type { LoginClient } from '../db/events.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
+import type { SameSettings } from '../service/same-settings.ts';
+import type { Vault } from '../service/vault.ts';
 
 /** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
 export interface TargetRow {
@@ -30,7 +34,26 @@ export interface Refusal {
   data?: unknown;
 }
 
-export interface ActionSpec<I extends TObject, T extends TargetRow> {
+/** 做操作要用到的服务。读代码平台、要密钥的事只经 vault：确认卡点完是在 AI 回合进程里做的，那里没有主密钥 */
+export interface ActionHost {
+  db: Db;
+  vault: Vault;
+  /** 装了哪些连接器；不传只有自带的几种 */
+  connectors?: ConnectorRegistry;
+  /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */
+  find?: { same: SameSettings };
+}
+
+/** 做的时候另外给的 */
+export interface RunWith<P = unknown> {
+  host: ActionHost;
+  /** prepare 读回来的 */
+  prepared: P;
+  /** 人是在哪里点的、说的 */
+  client: LoginClient;
+}
+
+export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown> {
   /** 「哪一类.做什么」，定了不改；名字、谁能做、做完说的话在词条 `action.<id>.title/who/done` */
   id: string;
   /** 在哪一页：词条 `action.page.<page>` */
@@ -60,6 +83,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow> {
   ref: (keyof Static<I> & string) | null;
   /** 现在能不能做；args 为 null 是页面在问按钮要不要变灰。只有这一处判断，执行前再跑一次 */
   check(tx: Tx, userId: string, target: T, args: Static<I> | null): Promise<Refusal | null>;
+  /** 要先问代码平台的，在事务外做完：事务里不做网络调用。抛出的原因和 check 的一样给人看 */
+  prepare?(host: ActionHost, who: { userId: string; ws: string }, target: T): Promise<P>;
   /** 真正去做，用 service 里的代码；返回的结果会存下来，同一个编号再来就给这一份 */
   run(
     tx: Tx,
@@ -67,6 +92,7 @@ export interface ActionSpec<I extends TObject, T extends TargetRow> {
     userId: string,
     target: T,
     args: Static<I>,
+    more: RunWith<P>,
   ): Promise<Record<string, unknown>>;
   /** level 为 undoable 时必填；多数用 service 里的 undoWrites：照这次留下的操作记录写回去 */
   undo?(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void>;
@@ -96,8 +122,9 @@ export async function refusalFrom(fn: () => Promise<unknown>): Promise<Refusal |
   }
 }
 
-export const defineAction = <I extends TObject, T extends TargetRow>(a: ActionSpec<I, T>): Action =>
-  a as unknown as Action;
+export const defineAction = <I extends TObject, T extends TargetRow, P = unknown>(
+  a: ActionSpec<I, T, P>,
+): Action => a as unknown as Action;
 
 /** 说的是哪一个；没说就是空的 */
 export const saidOf = (a: Action, args: Record<string, unknown>) =>

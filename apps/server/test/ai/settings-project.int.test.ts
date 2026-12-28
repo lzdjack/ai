@@ -25,7 +25,7 @@ it('后来又改过同一样的，不撤回，改的是别的不挡着', async (
   expect(await b.undo(s, s.userId, first!.id)).toBe('action.changed_since');
   expect(await b.undo(s, s.userId, keep!.id)).toBe('action.cannot_undo');
   expect(await b.undo(s, s.userId, last!.id)).toBeNull();
-  expect(await b.settingsNow(s)).toContainEqual({
+  expect(await b.nowOf(s, noOwner)).toContainEqual({
     t: 'projects',
     row: expect.objectContaining({ no_owner_policy: 'wait', evidence_keep_days: 60 }),
   });

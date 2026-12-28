@@ -5,14 +5,23 @@ import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { guardOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
-import type { ClientSource, SpokenVia } from '../db/events.ts';
+import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { tr, type Locale } from '../service/i18n.ts';
+import { spokenVia } from '../service/request-source.ts';
 import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
-import { saidOf, type Action, type ActionCard, type Refusal, type TargetRow } from './define.ts';
+import { takeBack, UNDO } from './undo.ts';
+import {
+  saidOf,
+  type Action,
+  type ActionCard,
+  type ActionHost,
+  type Refusal,
+  type TargetRow,
+} from './define.ts';
 
 export interface ActionWho {
   userId: string;
@@ -82,8 +91,31 @@ export async function cardOf(
   });
 }
 
+/** 事务外先读回来的；读不成的原因先留着，做过了的照样给上次的结果 */
+async function preparedFor(
+  host: ActionHost,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+): Promise<{ ok: unknown } | { no: ApiFailure }> {
+  if (!a.prepare) return { ok: undefined };
+  try {
+    const target = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
+      a.on.find(tx, saidOf(a, args), false),
+    );
+    return { ok: await a.prepare(host, who, target) };
+  } catch (e) {
+    if (e instanceof ApiFailure) return { no: e };
+    throw e;
+  }
+}
+
+/** 人在哪里点的头：确认卡上点的，不然就是说这句话、点这个按钮的地方 */
+const clientOf = (via: ActionVia): LoginClient =>
+  (via.confirmed?.via ?? via.said?.via ?? spokenVia()) === 'mobile' ? 'mobile' : 'pc';
+
 export async function runAction(
-  db: Db,
+  host: ActionHost,
   who: ActionWho,
   a: Action,
   args: Record<string, unknown>,
@@ -97,8 +129,9 @@ export async function runAction(
     throw new ApiFailure(409, 'action.not_confirmed');
   const id = crypto.randomUUID();
   const digest = sha256(canonicalJson(args));
+  const before = await preparedFor(host, who, a, args);
   return inWorkspace(
-    db,
+    host.db,
     who.userId,
     who.ws,
     async (tx, ctx) => {
@@ -127,7 +160,12 @@ export async function runAction(
           canonicalJson(via.confirmed.card)
       )
         throw new ApiFailure(409, 'action.card_changed');
-      const result = await a.run(tx, ctx, who.userId, target, args);
+      if ('no' in before) throw before.no;
+      const result = await a.run(tx, ctx, who.userId, target, args, {
+        host,
+        prepared: before.ok,
+        client: clientOf(via),
+      });
       await tx.insert(actionRuns).values({
         id,
         workspaceId: who.ws,
@@ -161,20 +199,20 @@ export async function runAction(
 
 /** 一个按钮按填的内容分成两个操作的；网络不好重送时，情况已经变了，还是上次那个 */
 export async function runOneOf(
-  db: Db,
+  host: ActionHost,
   who: ActionWho,
   pick: () => Promise<Action>,
   args: Record<string, unknown>,
   via: ActionVia,
 ): Promise<ActionDone> {
-  const done = await inWorkspace(db, who.userId, who.ws, async (tx) =>
+  const done = await inWorkspace(host.db, who.userId, who.ws, async (tx) =>
     tx
       .select({ action: actionRuns.action })
       .from(actionRuns)
       .where(and(eq(actionRuns.userId, who.userId), eq(actionRuns.runKey, via.key))),
   );
   const a = ACTIONS.find((x) => x.id === done[0]?.action) ?? (await pick());
-  return runAction(db, who, a, args, via);
+  return runAction(host, who, a, args, via);
 }
 
 /** 撤回自己做过的一次；后来又被改过的不动，整次都不撤（docs/10 §6.8） */
@@ -184,6 +222,8 @@ export async function undoAction(
   runId: string,
   clientSource: ClientSource,
 ): Promise<void> {
+  const started = performance.now();
+  const id = crypto.randomUUID();
   await inWorkspace(
     db,
     who.userId,
@@ -200,10 +240,24 @@ export async function undoAction(
       if (!a?.undo) throw new ApiFailure(409, 'action.cannot_undo');
       if (!(await mayDo(tx, who.userId, a, run.projectId)))
         throw new ApiFailure(403, 'auth.forbidden');
-      await a.undo(tx, ctx, run);
+      await takeBack(tx, ctx, a, run);
+      await tx.insert(actionRuns).values({
+        id,
+        workspaceId: who.ws,
+        action: UNDO,
+        runKey: id,
+        argsDigest: sha256(run.id),
+        userId: who.userId,
+        projectId: run.projectId,
+        targetType: run.targetType,
+        targetId: run.targetId,
+        clientSource,
+        result: { undoes: run.id },
+        tookMs: Math.round(performance.now() - started),
+      });
     },
     undefined,
-    { clientSource, requestId: crypto.randomUUID() },
+    { clientSource, requestId: id },
   );
 }
 

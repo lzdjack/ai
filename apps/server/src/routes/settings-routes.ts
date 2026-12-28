@@ -42,7 +42,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Action } from '../actions/define.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { keepEvidence, noOwner } from '../actions/settings/project.ts';
 import {
@@ -61,7 +61,6 @@ import {
   runnerComputers,
 } from '../actions/settings/runners.ts';
 import type { AiWaker } from '../ai/wake.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as egress from '../service/ai-egress-service.ts';
 import * as guard from '../service/ai-guard-service.ts';
@@ -87,12 +86,13 @@ type P = Static<typeof Item>;
 
 export function settingsRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: SourceSettings,
   waker: AiWaker,
   proxy?: ModelProxy,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -102,7 +102,7 @@ export function settingsRoutes(
   const p = (req: FastifyRequest) => req.params as P;
   /** 人点了按钮：走操作清单里的那一个 */
   const act = async (req: FastifyRequest, action: Action, args: object) =>
-    (await runAction(db, { userId: user(req), ws: p(req).ws }, action, { ...args }, pressed(req)))
+    (await runAction(host, { userId: user(req), ws: p(req).ws }, action, { ...args }, pressed(req)))
       .result;
 
   // ---------- 执行器 ----------

@@ -18,10 +18,9 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Action } from '../actions/define.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { collectNowAction, deleteTriggerAction } from '../actions/settings/connectors.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { pressed } from './action-routes.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -40,7 +39,13 @@ const DeleteTriggerQuery = Type.Pick(DeleteConfigQuery, ['reason'], {
   additionalProperties: false,
 });
 
-export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
+export function intakeRoutes(
+  app: FastifyInstance,
+  host: ActionHost,
+  a: AccountSettings,
+  s: SourceSettings,
+) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -51,7 +56,7 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   const act = async (req: FastifyRequest, action: Action, args: object) =>
     (
       await runAction(
-        db,
+        host,
         { userId: user(req), ws: p<{ ws: string }>(req).ws },
         action,
         { ...args },

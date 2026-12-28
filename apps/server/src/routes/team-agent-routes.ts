@@ -7,10 +7,10 @@ import {
   UpdateTeamAgentRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ActionHost } from '../actions/define.ts';
 import { Type, type Static } from 'typebox';
 import { runAction } from '../actions/run.ts';
 import { changeTeamAgent } from '../actions/settings/team-agent.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -21,7 +21,8 @@ const uuid = Type.String({ format: 'uuid' });
 const Ws = Type.Object({ ws: uuid });
 type P = Static<typeof Ws>;
 
-export function teamAgentRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
+export function teamAgentRoutes(app: FastifyInstance, host: ActionHost, a: AccountSettings) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -47,7 +48,7 @@ export function teamAgentRoutes(app: FastifyInstance, db: Db, a: AccountSettings
     },
     async (req) => {
       const who = { userId: user(req), ws: p(req).ws };
-      await runAction(db, who, changeTeamAgent, { ...(req.body as object) }, pressed(req));
+      await runAction(host, who, changeTeamAgent, { ...(req.body as object) }, pressed(req));
       return team.getTeamAgent(db, who.userId, who.ws);
     },
   );

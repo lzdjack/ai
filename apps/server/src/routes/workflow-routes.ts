@@ -8,10 +8,9 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Action } from '../actions/define.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { activateFlow, editFlow, publishFlow, usePreset } from '../actions/settings/workflow.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -29,7 +28,8 @@ const Version = Type.Object({
 });
 type P = Static<typeof Version>;
 
-export function workflowRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
+export function workflowRoutes(app: FastifyInstance, host: ActionHost, a: AccountSettings) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -40,7 +40,7 @@ export function workflowRoutes(app: FastifyInstance, db: Db, a: AccountSettings)
   /** 做完再看一遍这个项目的流程 */
   const press = async (req: FastifyRequest, a: Action, args: object) => {
     const { ws, id } = p(req);
-    await runAction(db, { userId: user(req), ws }, a, { project: id, ...args }, pressed(req));
+    await runAction(host, { userId: user(req), ws }, a, { project: id, ...args }, pressed(req));
     return wf.workflowTemplate(db, user(req), ws, id);
   };
   const base = '/v1/workspaces/:ws/projects/:id/workflow';
