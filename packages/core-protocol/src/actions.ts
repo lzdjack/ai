@@ -2,8 +2,8 @@
 import { Type, type Static } from 'typebox';
 import { Nullable, Page } from './schema-kit.ts';
 
-/** direct 直接做；undoable 做完能撤回；confirm 先确认（10 第 5 章） */
-export const ACTION_LEVELS = ['direct', 'undoable', 'confirm'] as const;
+/** direct 直接做；undoable 做完能撤回；confirm 先确认；person AI 准备好，差的那一步由人自己填（10 §1.3） */
+export const ACTION_LEVELS = ['direct', 'undoable', 'confirm', 'person'] as const;
 export type ActionLevel = (typeof ACTION_LEVELS)[number];
 /** 会动到云匠外面的操作重复做有没有关系：safe 没关系，once 只能做一次（10 §13.2） */
 export const ACTION_REPEATS = ['safe', 'once'] as const;

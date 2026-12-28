@@ -14,7 +14,12 @@ import { useEffect, useState } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import type { PlatformCalls } from './settings-parts.tsx';
 
-const TONE: Record<ActionView['level'], string> = { direct: 'g', undoable: 'b', confirm: 'o' };
+const TONE: Record<ActionView['level'], string> = {
+  direct: 'g',
+  undoable: 'b',
+  confirm: 'o',
+  person: 'o',
+};
 
 export const actionsFound = (items: ActionView[], q: string) => {
   const words = q.trim().toLowerCase().split(/\s+/);

@@ -47,6 +47,8 @@ export interface ActionDone {
   result: Record<string, unknown>;
   /** 早就做过了，这是上次的结果 */
   again: boolean;
+  /** 这次 prepare 读回来的：只给按钮的接口用，不进记录、不给 AI；没读成的没有 */
+  prepared?: unknown;
 }
 
 const mayDo = async (tx: Tx, userId: string, a: Action, projectId: string | null) =>
@@ -91,6 +93,28 @@ export async function cardOf(
   });
 }
 
+/** 要人自己填最后一步的：现在能不能做、先填好哪些；做不成的直接抛出原因 */
+export async function formOf(
+  host: ActionHost,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+) {
+  const bad = badArgs(a, args);
+  if (bad) throw bad;
+  return inWorkspace(host.db, who.userId, who.ws, async (tx) => {
+    const target = await a.on.find(tx, saidOf(a, args), false);
+    const no = await refusalOf(tx, who.userId, a, target, args);
+    if (no) throw new ApiFailure(no.status, no.code, no.data);
+    return {
+      action: a.id,
+      ...(await a.card(tx, who.userId, target, args, host)),
+      left: leftOf(a.id),
+      values: await a.form!(tx, who.userId, target, args, host),
+    };
+  });
+}
+
 /** 事务外先读回来的；读不成的原因先留着，做过了的照样给上次的结果 */
 async function preparedFor(
   host: ActionHost,
@@ -132,12 +156,15 @@ export async function runAction(
   const started = performance.now();
   const bad = badArgs(a, args);
   if (bad) throw bad;
+  if (a.level === 'person' && via.clientSource === 'ai')
+    throw new ApiFailure(409, 'action.by_person');
   // 先确认的，AI 送来时要有人点过的卡；人自己点按钮就是确认
   if (a.level === 'confirm' && via.clientSource === 'ai' && !via.confirmed)
     throw new ApiFailure(409, 'action.not_confirmed');
   const id = crypto.randomUUID();
   const digest = sha256(canonicalJson(withoutSecrets(a, args)));
   const before = await preparedFor(host, who, a, args);
+  const prepared = 'ok' in before ? before.ok : undefined;
   return inWorkspace(
     host.db,
     who.userId,
@@ -154,7 +181,7 @@ export async function runAction(
       if (done) {
         if (done.action !== a.id || done.argsDigest !== digest)
           throw new ApiFailure(409, 'action.key_reused');
-        return { targetId: done.targetId, result: done.result, again: true };
+        return { targetId: done.targetId, result: done.result, again: true, prepared };
       }
       if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
         throw new ApiFailure(403, 'ai.read_only');
@@ -171,7 +198,7 @@ export async function runAction(
       if ('no' in before) throw before.no;
       const result = await a.run(tx, ctx, who.userId, target, args, {
         host,
-        prepared: before.ok,
+        prepared,
         client: clientOf(via),
       });
       await tx.insert(actionRuns).values({
@@ -198,7 +225,7 @@ export async function runAction(
         result,
         tookMs: Math.round(performance.now() - started),
       });
-      return { targetId: target.id, result, again: false };
+      return { targetId: target.id, result, again: false, prepared };
     },
     undefined,
     { clientSource: via.clientSource, requestId: id },
@@ -294,5 +321,8 @@ export function actionsOn(
 /** 还要人填的几项（卡上的按钮没带打回的意见） */
 export const missingOf = (a: Action, args: Record<string, unknown>): string[] =>
   ((a.input.required ?? []) as string[]).filter((k) => args[k] === undefined || args[k] === '');
+
+/** 还差哪一步要人自己做 */
+export const leftOf = (id: string, locale?: Locale) => tr(`action.${id}.left`, undefined, locale);
 
 export const titleOf = (id: string, locale?: Locale) => tr(`action.${id}.title`, undefined, locale);
